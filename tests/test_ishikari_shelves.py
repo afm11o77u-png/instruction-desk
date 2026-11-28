@@ -11,6 +11,7 @@ class IshikariShelvesTest(unittest.TestCase):
     def setUp(self):
         self.c = sqlite3.connect(':memory:', isolation_level=None)
 
+    @unittest.skipUnless(m.SEED_PATH.is_file(), 'real layout is kept outside git')
     def test_seed_save_conflict_history_and_xlsx(self):
         state = m.read(self.c)
         self.assertEqual((state['version'], len(state['data']['blocks']), len(state['data']['items'])), (0, 726, 122))
@@ -30,6 +31,7 @@ class IshikariShelvesTest(unittest.TestCase):
         self.assertEqual(len(rows), 122)
         self.assertIn(['ニチレイ新', 99], [r[:2] for r in rows])
 
+    @unittest.skipUnless(m.SEED_PATH.is_file(), 'real layout is kept outside git')
     def test_rejects_overlap_and_bad_values(self):
         data = m.read(self.c)['data']
         a, b = data['blocks'][3], data['blocks'][4]

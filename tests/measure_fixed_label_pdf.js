@@ -37,7 +37,9 @@ function materializePreview(formatId, sheets) {
   let html
   if (format.kind === 'page-image') {
     const destName = path.basename(format.imageFile)
-    fs.copyFileSync(path.join(ROOT, format.imageFile), path.join(dir, destName))
+    // Real label images live outside git (data/local-assets/).
+    const src = [path.join(ROOT, 'data', 'local-assets', format.imageFile), path.join(ROOT, format.imageFile)].find(f => fs.existsSync(f))
+    fs.copyFileSync(src || path.join(ROOT, 'data', 'local-assets', format.imageFile), path.join(dir, destName))
     html = fixedLabelPreviewHtml(formatId, sheets).replace(format.imageUrl, destName)
   } else {
     html = fixedLabelPreviewHtml(formatId, sheets)
