@@ -1,4 +1,5 @@
 import ssl
+import local_assets
 import base64, importlib.util, json, shutil, sqlite3, os, re, sys, tempfile, threading, webbrowser
 from pathlib import Path
 from contextlib import closing
@@ -1189,7 +1190,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             if path.endswith('.xlsx'):
                 if method != 'GET': return self.reply(405, {'error':'使えない操作です。'})
                 state = ishikari_shelves.read(c)
-                if state['version'] == 0:
+                if state['version'] == 0 and ishikari_shelves.TEMPLATE_XLSX.is_file():
                     return self.reply(200, ishikari_shelves.TEMPLATE_XLSX.read_bytes(), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
                 return self.reply(200, ishikari_shelves.build_xlsx(state['data']), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                                   {'Content-Disposition': "attachment; filename*=UTF-8''%E7%9F%B3%E7%8B%A9%E5%80%89%E5%BA%AB2F_%E6%A3%9A%E7%95%AA%E5%8F%B7.xlsx"})
@@ -1626,14 +1627,15 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     return self.reply(403, '主管理者・管理者だけが利用できます。', 'text/plain; charset=utf-8')
             files[path]='customer-accounts.html' if path=='/customer-accounts' else path[1:]
         if path in files:
-            f=ROOT/files[path]
+            f=local_assets.path(files[path]) if files[path] in local_assets.MOVED else ROOT/files[path]
+            if not f.is_file(): return self.reply(404,{'error':'not found'})
             return self.reply(200,f.read_bytes(),{'html':'text/html; charset=utf-8','js':'text/javascript; charset=utf-8','css':'text/css; charset=utf-8','jpg':'image/jpeg','png':'image/png'}[f.suffix[1:]])
         if path.startswith('/fixed-label/'):
             rel=path[len('/fixed-label/'):]
             if not rel or '/' in rel or rel in ('.','..') or '..' in rel:
                 return self.reply(404,{'error':'見つかりません。'})
-            f=(ROOT/'fixed-label'/rel).resolve()
-            root=(ROOT/'fixed-label').resolve()
+            f=(local_assets.LOCAL/'fixed-label'/rel).resolve()
+            root=(local_assets.LOCAL/'fixed-label').resolve()
             if root not in f.parents and f!=root: return self.reply(404,{'error':'見つかりません。'})
             if not f.is_file(): return self.reply(404,{'error':'見つかりません。'})
             kinds={'jpg':'image/jpeg','jpeg':'image/jpeg','png':'image/png','pdf':'application/pdf'}
@@ -2124,6 +2126,8 @@ def exe_drop_settings():
 EXE_DROP_DIR, EXE_DROP_ENABLED = exe_drop_settings()
 
 if __name__=='__main__':
+    try: print('local-assets', local_assets.migrate(), flush=True)
+    except Exception as e: print('local-assets migrate failed:', type(e).__name__, flush=True)
     initialize()
     if EXE_DROP_ENABLED:
         name_exe.DropWatcher(DATA, EXE_DROP_DIR, log=lambda m: print(m, flush=True)).start()

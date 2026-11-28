@@ -34,6 +34,7 @@ class BihinOrderHelpersTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             kintai_bihin_order._parse_packing(0, required=True)
 
+    @unittest.skipUnless(kintai_bihin_order.REPO_FIXTURE_TEMPLATE.is_file(), 'real order template is kept outside git')
     def test_fixture_template_resolves(self):
         path, src = kintai_bihin_order.resolve_template_path()
         self.assertTrue(path.is_file())
@@ -117,6 +118,7 @@ class BihinOrderHelpersTest(unittest.TestCase):
             self.assertEqual(digits, f'Y\n数量：{q}')
             self.assertNotIn(f'数量：{q} 1', digits)
 
+    @unittest.skipUnless(kintai_bihin_order.REPO_FIXTURE_TEMPLATE.is_file(), 'real order template is kept outside git')
     def test_fill_writes_qty_number_only_into_mapped_yellow_cells(self):
         """品名照合で黄欄 D のみ数値転記。単位は結合せず、品名セルは書き換えない。"""
         path, _ = kintai_bihin_order.resolve_template_path()
@@ -171,6 +173,7 @@ class BihinOrderHelpersTest(unittest.TestCase):
         # two-char backslash-n must not appear as body text
         self.assertNotRegex(compose, r"body='[^']*\\n")
 
+    @unittest.skipUnless(kintai_bihin_order.REPO_FIXTURE_TEMPLATE.is_file(), 'real order template is kept outside git')
     def test_fill_does_not_overwrite_template_and_preserves_parts(self):
         path, _ = kintai_bihin_order.resolve_template_path()
         before = path.read_bytes()
@@ -212,6 +215,7 @@ class BihinOrderHelpersTest(unittest.TestCase):
             self.assertIn('drawing', rels)
             self.assertIn('printerSettings', rels)
 
+    @unittest.skipUnless(kintai_bihin_order.REPO_FIXTURE_TEMPLATE.is_file(), 'real order template is kept outside git')
     def test_fill_rejects_unmapped_without_guess(self):
         path, _ = kintai_bihin_order.resolve_template_path()
         with self.assertRaises(ValueError) as ctx:
@@ -229,6 +233,7 @@ class BihinOrderHelpersTest(unittest.TestCase):
         self.assertIn('未知の備品XYZ', msg)
         self.assertIn('itemId=99', msg)
 
+    @unittest.skipUnless(kintai_bihin_order.REPO_FIXTURE_TEMPLATE.is_file(), 'real order template is kept outside git')
     def test_fill_item_id_and_cell_override(self):
         path, _ = kintai_bihin_order.resolve_template_path()
         # 名前が曖昧でも orderQtyCell / itemId マップで確定
@@ -249,6 +254,7 @@ class BihinOrderHelpersTest(unittest.TestCase):
             self.assertRegex(sheet, r'<c r="D26"[^>]*>\s*<v>4</v>')
             self.assertRegex(sheet, r'<c r="D21"[^>]*>\s*<v>7</v>')
 
+    @unittest.skipUnless(kintai_bihin_order.REPO_FIXTURE_TEMPLATE.is_file(), 'real order template is kept outside git')
     def test_fill_multi_color_hiq(self):
         path, _ = kintai_bihin_order.resolve_template_path()
         blob = kintai_bihin_order.fill_order_workbook(
@@ -444,6 +450,7 @@ class BihinOrderStoreTest(unittest.TestCase):
             pq = sheet['rows'][0].get('purchaseQty')
             self.assertTrue(pq in (None, 0))
 
+    @unittest.skipUnless(kintai_bihin_order.REPO_FIXTURE_TEMPLATE.is_file(), 'real order template is kept outside git')
     def test_excel_mode_without_placeholder_keeps_attach_flow(self):
         v = self._ct_vendor(bodyTemplate='添付をご確認ください。')
         it = self._item(
@@ -476,6 +483,7 @@ class BihinOrderStoreTest(unittest.TestCase):
             self.assertRegex(sheet, r'<c r="D23"[^>]*>\s*<v>3</v>')
         self.assertEqual(kintai_bihin.get_sheet(self.c, 2026, 10)['rows'][0]['purchaseQty'], 6)
 
+    @unittest.skipUnless(kintai_bihin_order.REPO_FIXTURE_TEMPLATE.is_file(), 'real order template is kept outside git')
     def test_excel_mode_with_placeholder_replaces(self):
         v = self._ct_vendor(bodyTemplate='前置き\n\n{注文内容}\n\n後書き')
         it = self._item(
@@ -650,6 +658,7 @@ class BihinOrderStoreTest(unittest.TestCase):
         hints = kintai_bihin_order.settings_bundle(self.c)['hints']
         self.assertIn('箱・巻・個', hints['orderUnit'])
 
+    @unittest.skipUnless(kintai_bihin_order.REPO_FIXTURE_TEMPLATE.is_file(), 'real order template is kept outside git')
     def test_regenerate_mail_does_not_readd_purchase(self):
         v = self._ct_vendor()
         it = self._item(
@@ -771,6 +780,7 @@ class BihinOrderStoreTest(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(saved['rows'][0]['closingQty'], 0)
 
+    @unittest.skipUnless(kintai_bihin_order.REPO_FIXTURE_TEMPLATE.is_file(), 'real order template is kept outside git')
     def test_group_same_vendor(self):
         v = self._ct_vendor()
         a = self._item(
@@ -813,6 +823,7 @@ class BihinOrderStoreTest(unittest.TestCase):
             self.assertIsNotNone(d22)
             self.assertNotIn('<v>1</v>', d22.group(0))
 
+    @unittest.skipUnless(kintai_bihin_order.REPO_FIXTURE_TEMPLATE.is_file(), 'real order template is kept outside git')
     def test_ct_planning_unmapped_blocks_purchase(self):
         v = self._ct_vendor()
         it = self._item(
@@ -832,6 +843,7 @@ class BihinOrderStoreTest(unittest.TestCase):
         if sheet['rows']:
             self.assertTrue(sheet['rows'][0].get('purchaseQty') in (None, 0))
 
+    @unittest.skipUnless(kintai_bihin_order.REPO_FIXTURE_TEMPLATE.is_file(), 'real order template is kept outside git')
     def test_body_vendor_unchanged_when_ct_excel_exists(self):
         """他仕入先の本文モードは Excel マップの影響を受けない。"""
         body_v = self._vendor(name='別仕入先', mode='body')
@@ -991,10 +1003,11 @@ class BihinOrderUiContractTest(unittest.TestCase):
         self.assertIn('kintai_bihin_order.schema', src)
         # シフト非破壊
         self.assertNotIn('DROP TABLE', inspect.getsource(kintai_bihin_order.schema))
-        fixture = ROOT / 'assets' / 'bihin-order' / '注文書_エンパイア発寒支店.xlsx'
-        self.assertTrue(fixture.is_file())
-        self.assertGreater(fixture.stat().st_size, 10000)
-        kintai_bihin_order.validate_order_template(fixture)
+        # Real template lives outside git (data/local-assets/); validate it only where present.
+        fixture = kintai_bihin_order.REPO_FIXTURE_TEMPLATE
+        if fixture.is_file():
+            self.assertGreater(fixture.stat().st_size, 10000)
+            kintai_bihin_order.validate_order_template(fixture)
 
 
 if __name__ == '__main__':

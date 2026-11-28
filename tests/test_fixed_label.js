@@ -37,8 +37,12 @@ for (const exp of expectedImageFormats) {
   assert.ok(f, exp.id)
   assert.strictEqual(f.name, exp.name)
   assert.strictEqual(f.kind, 'page-image')
-  assert.ok(fs.existsSync(path.join(ROOT, exp.file)), exp.file)
-  assert.ok(fs.existsSync(path.join(ROOT, exp.file.replace(/\.jpg$/, '.pdf'))), exp.file + ' pdf')
+  // Real label images live outside git (data/local-assets/); check them only where present.
+  const assets = path.join(ROOT, 'data', 'local-assets')
+  if (fs.existsSync(path.join(assets, 'fixed-label'))) {
+    assert.ok(fs.existsSync(path.join(assets, exp.file)), exp.file)
+    assert.ok(fs.existsSync(path.join(assets, exp.file.replace(/\.jpg$/, '.pdf'))), exp.file + ' pdf')
+  }
 }
 assert.strictEqual(getFixedLabelFormat('ishiya-2242').sourcePageRotate, 180)
 

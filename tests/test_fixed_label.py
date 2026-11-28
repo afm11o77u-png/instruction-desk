@@ -82,6 +82,7 @@ class FixedLabelWiringTest(unittest.TestCase):
         self.assertIn('sourcePageRotate: 180', FIXED)
         self.assertIn("path.startswith('/fixed-label/')", SERVER)
 
+    @unittest.skipUnless((ROOT / 'data' / 'local-assets' / 'fixed-label').is_dir(), 'real label images are kept outside git')
     def test_bundled_page_image_assets(self):
         assets = [
             'fixed-label/2239-nittetuft.jpg',
@@ -94,7 +95,7 @@ class FixedLabelWiringTest(unittest.TestCase):
             'fixed-label/2242-ishiya.pdf',
         ]
         for rel in assets:
-            path = ROOT / rel
+            path = ROOT / 'data' / 'local-assets' / rel
             self.assertTrue(path.is_file(), rel)
             self.assertGreater(path.stat().st_size, 1000, rel)
 
@@ -122,6 +123,7 @@ class FixedLabelUnitTest(unittest.TestCase):
 class FixedLabelPrintMeasureTest(unittest.TestCase):
     """Headless Chrome がある環境では 1/3/10 枚のページ数と MediaBox を証明する。"""
 
+    @unittest.skipUnless((ROOT / 'data' / 'local-assets' / 'fixed-label').is_dir(), 'real label images are kept outside git')
     def test_pdf_page_counts_for_sheet_inputs(self):
         chrome = None
         for candidate in (
