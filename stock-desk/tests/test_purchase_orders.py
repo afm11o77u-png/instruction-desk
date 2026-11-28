@@ -37,8 +37,8 @@ def set_price(c, supplier_id, product_id, size, price):
 def seed(c):
     cu = stock.save_customer(c, {'name': '発注テスト病院', 'address': '札幌市', 'active': True})
     su = stock.save_supplier(c, {
-        'name': '発注テスト仕入先', 'address': '石狩', 'phone': '011-000-0000',
-        'fax': '011-000-0001', 'contact': '山田', 'active': True,
+        'name': '発注テスト仕入先', 'address': '石狩', 'phone': '000-000-0005',
+        'fax': '000-000-0001', 'contact': '山田', 'active': True,
     })
     su2 = stock.save_supplier(c, {'name': '別仕入先', 'active': True})
     pr1 = stock.save_product(c, {
@@ -65,8 +65,8 @@ def seed(c):
     loc = stock.save_location(c, {'siteName': '発注テスト倉庫', 'active': True})
     stock_orders.save_company_profile(c, {
         'companyName': 'テスト商事', 'companyBranch': '石狩支店',
-        'companyAddress': '北海道石狩市1-1', 'companyTel': '0123-45-6789',
-        'companyFax': '0123-45-6790', '_canWrite': True,
+        'companyAddress': '北海道石狩市1-1', 'companyTel': '0000-00-0006',
+        'companyFax': '0000-00-0007', '_canWrite': True,
     })
     return {
         'customer': cu, 'supplier': su, 'supplier2': su2,
@@ -165,7 +165,7 @@ class PurchaseOrdersTest(unittest.TestCase):
             html = stock_orders.preview_purchase_order_html(c, po_body(
                 fx, token='po-prev-token',
                 orderDate='2026-10-09', ordererName='担当太郎',
-                supplierContact='山田', supplierFax='011-000-0001',
+                supplierContact='山田', supplierFax='000-000-0001',
             ))
             self.assertIn('発注書', html)
             self.assertIn('テスト商事', html)
@@ -179,14 +179,14 @@ class PurchaseOrdersTest(unittest.TestCase):
             self.assertIn('po-blank', html)
             self.assertNotIn('担当太郎', html)
             self.assertNotIn('山田', html)
-            self.assertNotIn('011-000-0001', html)
+            self.assertNotIn('000-000-0001', html)
             self.assertNotIn('2026-10-09', html)
             # company from settings store (always print same five fields)
             self.assertIn('北海道石狩市1-1', html)
             self.assertIn('支店', html)
             self.assertIn('石狩支店', html)
             self.assertIn('TEL', html)
-            self.assertIn('0123-45-6789', html)
+            self.assertIn('0000-00-0006', html)
             po = stock_orders.save_purchase_order(c, po_body(fx, token='po-save-for-html'))
             c.commit()
             saved_html = stock_orders.purchase_order_html(c, po['id'])

@@ -16,7 +16,10 @@ from openpyxl.worksheet.properties import PageSetupProperties
 XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 BRANCHES = ('石狩', '千歳', '東', '函館', '帯広', '西')
 WEEKDAYS = '月火水木金土日'
-TEMPLATE = Path(__file__).resolve().parent / 'assets' / 'branch-label-billing-template.xlsx'
+import local_assets
+
+# Real template stays outside git (data/local-assets/).
+TEMPLATE = local_assets.path('assets/branch-label-billing-template.xlsx')
 
 
 def _day_count(year, month):
@@ -89,6 +92,8 @@ def export(year: int, month: int, entries=(), *, scope='all'):
         raise ValueError('Excelの出力範囲を確認してください。')
     day_count = _day_count(year, month)
     rows = _validated_entries(entries, day_count) if entries != () else {}
+    if not TEMPLATE.is_file():
+        return 404, {'error': 'Excelのひな形がありません（data/local-assets/assets/）。'}
     workbook = load_workbook(TEMPLATE)
     try:
         title = '各支店ラベル集計'

@@ -21,6 +21,7 @@ def _export(year=2026, month=11, entries=(), scope='all'):
     return blob, headers
 
 
+@unittest.skipUnless(lb.TEMPLATE.is_file(), 'real template is kept outside git (data/local-assets/)')
 class LabelBillingXlsxTest(unittest.TestCase):
     def setUp(self):
         self.entries = [

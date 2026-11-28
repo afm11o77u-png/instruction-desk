@@ -10,9 +10,13 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+import local_assets
+
 ROOT = Path(__file__).resolve().parent
-SEED_PATH = ROOT / 'ishikari_2f_seed.json'
-TEMPLATE_XLSX = ROOT / 'stock-desk' / 'static' / 'ishikari-2f.xlsx'
+# Real layout and template live outside git (data/local-assets/).
+SEED_PATH = local_assets.path('ishikari_2f_seed.json')
+TEMPLATE_XLSX = local_assets.path('stock-desk/static/ishikari-2f.xlsx')
+EMPTY_GRID = dict(columns=[36] * 56, rows=[27] * 50, blocks=[], items=[])
 
 MAX_BLOCKS = 3000
 MAX_ITEMS = 3000
@@ -22,6 +26,8 @@ ITEM_FIELDS = ('name', 'shelf', 'branch', 'all_branch', 'rack', 'note')
 
 
 def seed():
+    if not SEED_PATH.is_file():
+        return copy.deepcopy(EMPTY_GRID)
     return json.loads(SEED_PATH.read_text(encoding='utf-8'))
 
 
@@ -58,11 +64,11 @@ def _int(value, label, low, high):
     return value
 
 
-def validate(data):
+def validate(data, base=None):
     """画面から届いた内容を確認し、決まった形に整える。おかしな値は保存しない。"""
     if not isinstance(data, dict):
         raise ValueError('保存する内容を読めませんでした。')
-    base = seed()
+    base = base or seed()
     columns, rows = base['columns'], base['rows']  # 方眼（列幅・行高）は固定
     blocks, items = data.get('blocks'), data.get('items')
     if not isinstance(blocks, list) or not isinstance(items, list):
@@ -125,7 +131,7 @@ def validate(data):
 
 def save(c, data, base_version, user_name=''):
     """base_version が今の版と違えば保存しない（他の人の保存を上書きしない）。"""
-    clean = validate(data)
+    clean = validate(data, read(c)['data'])
     schema(c)
     c.execute('BEGIN IMMEDIATE')
     try:
@@ -165,7 +171,11 @@ def build_xlsx(data):
     import openpyxl
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
-    wb = openpyxl.load_workbook(str(TEMPLATE_XLSX))
+    if TEMPLATE_XLSX.is_file():
+        wb = openpyxl.load_workbook(str(TEMPLATE_XLSX))
+    else:
+        wb = openpyxl.Workbook()
+        wb.create_sheet()
     ws, lst = wb.worksheets[0], wb.worksheets[1]
     for rng in list(ws.merged_cells.ranges):
         ws.unmerge_cells(str(rng))

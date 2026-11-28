@@ -991,10 +991,11 @@ class BihinOrderUiContractTest(unittest.TestCase):
         self.assertIn('kintai_bihin_order.schema', src)
         # シフト非破壊
         self.assertNotIn('DROP TABLE', inspect.getsource(kintai_bihin_order.schema))
-        fixture = ROOT / 'assets' / 'bihin-order' / '注文書_エンパイア発寒支店.xlsx'
-        self.assertTrue(fixture.is_file())
-        self.assertGreater(fixture.stat().st_size, 10000)
-        kintai_bihin_order.validate_order_template(fixture)
+        # Real template lives outside git (data/local-assets/); validate it only where present.
+        fixture = kintai_bihin_order.REPO_FIXTURE_TEMPLATE
+        if fixture.is_file():
+            self.assertGreater(fixture.stat().st_size, 10000)
+            kintai_bihin_order.validate_order_template(fixture)
 
 
 if __name__ == '__main__':

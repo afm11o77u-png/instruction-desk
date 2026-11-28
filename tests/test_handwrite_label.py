@@ -72,8 +72,9 @@ class HandwriteLabelWiringTest(unittest.TestCase):
         self.assertIn('id="labelmodefixed"', INDEX)
         self.assertIn('id="labelmodeticket"', INDEX)
 
+    @unittest.skipUnless((ROOT / 'data' / 'local-assets' / 'fixed-label').is_dir(), 'real sample is kept outside git')
     def test_sample_reference_asset(self):
-        path = ROOT / 'fixed-label' / '2238-customer-handwrite.pdf'
+        path = ROOT / 'data' / 'local-assets' / 'fixed-label' / '2238-customer-handwrite.pdf'
         self.assertTrue(path.is_file(), str(path))
         self.assertGreater(path.stat().st_size, 1000)
 

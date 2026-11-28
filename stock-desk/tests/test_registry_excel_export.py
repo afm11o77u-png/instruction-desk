@@ -95,15 +95,15 @@ class RegistryExcelExportTests(unittest.TestCase):
         folder, path, c = newdb()
         try:
             active = stock.save_customer(c, {
-                'name': '出力病院', 'kana': 'シュツリョクビョウイン', 'phone': '011-000-0099',
+                'name': '出力病院', 'kana': 'シュツリョクビョウイン', 'phone': '000-000-0008',
                 'address': '札幌', 'contact': '山田', 'active': True,
             })
             stopped = stock.save_customer(c, {
-                'name': '停止顧客', 'kana': 'テイシ', 'phone': '0120-00-0001',
+                'name': '停止顧客', 'kana': 'テイシ', 'phone': '0000-00-0009',
                 'address': '小樽', 'contact': '鈴木', 'active': False,
             })
             other = stock.save_customer(c, {
-                'name': '別顧客', 'kana': 'ベツ', 'phone': '011-111-2222',
+                'name': '別顧客', 'kana': 'ベツ', 'phone': '000-000-0010',
                 'active': True,
             })
             c.commit()
@@ -124,7 +124,7 @@ class RegistryExcelExportTests(unittest.TestCase):
             self.assertEqual(len(rows), 2)
             self.assertEqual(rows[1][0], str(active['id']))
             self.assertEqual(rows[1][1], '出力病院')
-            self.assertEqual(rows[1][4], '011-000-0099')
+            self.assertEqual(rows[1][4], '000-000-0008')
             self.assertEqual(rows[1][7], '使用中')
             all_blob, all_name = excel_export.export_xlsx(c, {
                 'kind': ['customers'], 'scope': ['all'],
@@ -135,7 +135,7 @@ class RegistryExcelExportTests(unittest.TestCase):
             self.assertEqual(ids, {str(active['id']), str(stopped['id']), str(other['id'])})
             stopped_row = next(r for r in all_rows[1:] if r[0] == str(stopped['id']))
             self.assertEqual(stopped_row[7], '停止')
-            self.assertEqual(stopped_row[4], '0120-00-0001')
+            self.assertEqual(stopped_row[4], '0000-00-0009')
             after = snapshot_counts(c)
             self.assertEqual(before, after)
             # HTTP GET + readonly
@@ -156,7 +156,7 @@ class RegistryExcelExportTests(unittest.TestCase):
         folder, path, c = newdb()
         try:
             s = stock.save_supplier(c, {
-                'name': '試験仕入', 'phone': '0133-00-0099', 'address': '石狩',
+                'name': '試験仕入', 'phone': '0000-00-0011', 'address': '石狩',
                 'contact': '伊藤', 'active': True,
             })
             c.commit()
@@ -164,7 +164,7 @@ class RegistryExcelExportTests(unittest.TestCase):
             rows = read_sheet_rows(blob, '仕入先')
             self.assertEqual(rows[0], ['仕入先ID', '仕入先名', '住所', '電話番号', '担当者', '使用状態'])
             self.assertEqual(rows[1][0], str(s['id']))
-            self.assertEqual(rows[1][3], '0133-00-0099')
+            self.assertEqual(rows[1][3], '0000-00-0011')
         finally:
             c.close()
             folder.cleanup()

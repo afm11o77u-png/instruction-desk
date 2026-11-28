@@ -3,10 +3,10 @@ import stock
 
 
 def seed(c):
-    aoba = stock.save_customer(c, {'name': 'あおば記念病院', 'kana': 'アオバキネンビョウイン', 'address': '札幌市西区架空1-1', 'phone': '011-000-0001', 'contact': '佐藤', 'active': True})
-    kashiwa = stock.save_customer(c, {'name': 'かしわ食品 本店', 'kana': 'カシワショクホンテン', 'address': '札幌市北区架空2-2', 'phone': '011-000-0002', 'contact': '高橋', 'active': True})
-    hokko = stock.save_supplier(c, {'name': '北光繊維', 'address': '石狩市架空3-3', 'phone': '0133-00-0001', 'contact': '伊藤', 'active': True})
-    maruzen = stock.save_supplier(c, {'name': '丸善被服', 'address': '小樽市架空4-4', 'phone': '0134-00-0002', 'contact': '渡辺', 'active': True})
+    aoba = stock.save_customer(c, {'name': 'あおば記念病院', 'kana': 'アオバキネンビョウイン', 'address': '札幌市西区架空1-1', 'phone': '000-000-0001', 'contact': '佐藤', 'active': True})
+    kashiwa = stock.save_customer(c, {'name': 'かしわ食品 本店', 'kana': 'カシワショクホンテン', 'address': '札幌市北区架空2-2', 'phone': '000-000-0002', 'contact': '高橋', 'active': True})
+    hokko = stock.save_supplier(c, {'name': '北光繊維', 'address': '石狩市架空3-3', 'phone': '0000-00-0003', 'contact': '伊藤', 'active': True})
+    maruzen = stock.save_supplier(c, {'name': '丸善被服', 'address': '小樽市架空4-4', 'phone': '0000-00-0004', 'contact': '渡辺', 'active': True})
     first = stock.save_product(c, {
         'code': 'SCR-100', 'name': '白スクラブ', 'color': '白', 'supplierId': hokko['id'], 'active': True,
         'sizes': ['M', 'L', 'LL', '2L'],

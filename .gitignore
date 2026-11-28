@@ -99,3 +99,16 @@ data/name-label-setup/
 # 統合ネームラベル exe 置き場（中身は git に含めない）
 name-label-exe-drop/*.exe
 name-label-exe-drop/*.EXE
+
+# 実データのファイル（顧客・取引先名入りのひな形・見本・配置図）は git に入れない。
+# 置き場所は data/local-assets/（local_assets.py が元の場所から移す）。
+data/local-assets/
+# 混入チェック用の名前リストなど（リポジトリに入れない）
+data/local-private/
+/ishikari_2f_seed.json
+/stock-desk/static/ishikari-2f.xlsx
+/assets/bihin-order/
+/assets/branch-label-billing-template.xlsx
+/fixed-label/
+/request-building.png
+/ネーム了承の手順.pdf

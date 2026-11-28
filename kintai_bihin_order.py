@@ -20,6 +20,7 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, BadZipFile
 
 import kintai_bihin
+import local_assets
 
 # --- modes ---
 MODE_EXCEL = 'excel'
@@ -47,7 +48,7 @@ DEFAULT_BODY_INLINE = (
 
 # Desktop path on the office PC (read-only). Cloud / other PCs use repo fixture when missing.
 DESKTOP_TEMPLATE = Path(r'C:\Users\zfm11\Desktop\注文書_エンパイア発寒支店.xlsx')
-REPO_FIXTURE_TEMPLATE = Path(__file__).resolve().parent / 'assets' / 'bihin-order' / '注文書_エンパイア発寒支店.xlsx'
+REPO_FIXTURE_TEMPLATE = local_assets.LOCAL / 'assets' / 'bihin-order' / '注文書_エンパイア発寒支店.xlsx'
 
 # Empire CT Planning order form layout (注文書_エンパイア発寒支店.xlsx).
 # Yellow input cells are qty column D19–D31. Product names are pre-printed in B;
