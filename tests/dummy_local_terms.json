@@ -107,5 +107,8 @@
  "stock.split.7": "別注(ダミー顧客UK㈱)",
  "stock.split.8": "別注(ダミー顧客TK)",
  "wr.default.name": "ダミー顧客JV",
- "wr.default.part": "ダミー店AS"
+ "wr.default.part": "ダミー店AS",
+ "wr.kind.example.store": "ダミー拠点説明",
+ "wr.page.example.name": "ダミーページ名",
+ "wr.page.example.store": "ダミー拠点頁"
 }
