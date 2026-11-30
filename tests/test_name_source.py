@@ -137,3 +137,224 @@ class NameSourceTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def _json_payload(rows, schema_version=1, **extra):
+    data = {'schemaVersion': schema_version, 'rows': rows}
+    data.update(extra)
+    return data
+
+
+def _spec(kind, customer='サンプル商事', hidden=False, pending='', identity='', extra=None):
+    spec = {
+        'specVersion': 1,
+        'app': {
+            'kind': kind,
+            'customerIndex': 1,
+            'customerReading': 'さんぷるしょうじ',
+            'settingsIdentity': identity,
+            'sourceRow': 1,
+            'previousSourceRow': 0,
+            'hiddenCustomer': hidden,
+            'pending': pending,
+        },
+        'label': {'size': 'large', 'layout': 'HeadingName'},
+        'text': {'format': '大ネーム'},
+        'fonts': {'family': 'HG丸ゴシック'},
+        'bands': {'upperMm': 12, 'lowerMm': 12},
+        'input': {'needsName': True},
+        'colors': {'fixedColor': ''},
+        'barcode': {'type': 'none'},
+    }
+    if extra:
+        spec.update(extra)
+    return spec
+
+
+def _row(customer='サンプル商事', placement='白衣：左胸', form_name='大ネーム',
+         kind='row', note='', name_id='', memo='', assignee='', spec=None, **fields):
+    item = {
+        'kind': kind, 'customer': customer, 'placement': placement, 'size': '大', 'color': '白',
+        'font': 'HG丸ゴシック', 'font_size': '上段 14pt', 'bold': '標準', 'lines': '2段',
+        'name_rule': '', 'fixed_text': customer, 'band': '上12mm／下12mm', 'note': note,
+        'memo': memo, 'assignee': assignee, 'name_id': name_id, 'form_name': form_name, 'dims': '80×50',
+        'spec': spec if spec is not None else _spec(0, customer),
+    }
+    item.update(fields)
+    return item
+
+
+class NameSourceJsonTest(unittest.TestCase):
+    def test_schema_adds_spec_column(self):
+        c = sqlite3.connect(':memory:')
+        c.row_factory = sqlite3.Row
+        c.execute('''CREATE TABLE name_source_rows (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, position REAL NOT NULL, kind TEXT NOT NULL DEFAULT 'row',
+            format_id INTEGER, customer TEXT NOT NULL DEFAULT '', placement TEXT NOT NULL DEFAULT '',
+            size TEXT NOT NULL DEFAULT '', color TEXT NOT NULL DEFAULT '', font TEXT NOT NULL DEFAULT '',
+            font_size TEXT NOT NULL DEFAULT '', bold TEXT NOT NULL DEFAULT '', lines TEXT NOT NULL DEFAULT '',
+            name_rule TEXT NOT NULL DEFAULT '', fixed_text TEXT NOT NULL DEFAULT '', band TEXT NOT NULL DEFAULT '',
+            note TEXT NOT NULL DEFAULT '', memo TEXT NOT NULL DEFAULT '', assignee TEXT NOT NULL DEFAULT '',
+            form_name TEXT NOT NULL DEFAULT '', dims TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT '')''')
+        c.execute('''CREATE TABLE name_source_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, actor TEXT NOT NULL DEFAULT '',
+            action TEXT NOT NULL, row_id INTEGER, format_id INTEGER, detail TEXT NOT NULL DEFAULT '{}')''')
+        c.execute("INSERT INTO name_source_rows(position, kind, customer) VALUES(1,'row','サンプル商事')")
+        name_source.schema(c)
+        for table in ('name_source_rows', 'name_source_history'):
+            cols = {r[1] for r in c.execute(f'PRAGMA table_info({table})')}
+            self.assertIn('spec', cols, table)
+        row = c.execute('SELECT spec, customer FROM name_source_rows').fetchone()
+        self.assertIsNone(row['spec'])
+
+    def test_import_json_preview_apply_and_preserve(self):
+        c = _db()
+        big, small, other = _web(c)
+        # 既存行（WEB紐づけ・メモあり、specなし）
+        c.execute(
+            "INSERT INTO name_source_rows(position, kind, format_id, customer, placement, form_name, memo, assignee, updated_at, updated_by) "
+            "VALUES(1,'row',?,'サンプル商事','白衣：左胸','大ネーム','残すメモ','担当A','','')",
+            (big,))
+        rows = [
+            _row(spec=_spec(10, hidden=True, pending='印刷保留の例')),
+            _row(kind='note', placement='', form_name='大ネーム', note='部署: 総務部、製造部', spec={}),
+            _row(kind='note', placement='', form_name='大ネーム', note='役職: 課長、主任', spec={}, size='', color='', font='', font_size='', bold='', lines='', band='', dims='', fixed_text=''),
+            _row(customer='見本商店', placement='帽子：後頭部', form_name='小ネーム', spec=_spec(11, customer='見本商店')),
+        ]
+        payload = _json_payload(rows, exportedAt='2026-11-30T10:00:00+09:00', app='togo-name-label')
+
+        code, body = name_source.import_json(_h(), c, {'data': payload})
+        self.assertEqual(code, 200)
+        # 文言が違うので既存1行は削除、JSON 4行は追加（初回は内容不一致になりうる）
+        self.assertEqual(body['preview']['counts']['added'], 4)
+        self.assertEqual(body['preview']['counts']['deleted'], 1)
+        self.assertEqual(c.execute('SELECT COUNT(*) FROM name_source_rows').fetchone()[0], 1)
+        self.assertFalse(any(i['op']=='changed' and any(d['field'] in ('memo','assignee','name_id') for d in i.get('diffs') or []) for i in body['preview']['items']))
+
+        # 確認なしでは反映しない
+        self.assertEqual(c.execute('SELECT COUNT(*) FROM name_source_history').fetchone()[0], 0)
+
+        code, body = name_source.import_json(_h(), c, {'data': payload, 'filename': 'dummy.json', 'confirm': True})
+        self.assertEqual(code, 200)
+        self.assertEqual(body['done'], {'added': 4, 'changed': 0, 'deleted': 1, 'same': 0})
+        stored = list(c.execute('SELECT * FROM name_source_rows ORDER BY position, id'))
+        self.assertEqual(len(stored), 4)
+        self.assertEqual([r['kind'] for r in stored], ['row', 'note', 'note', 'row'])
+        # 削除された既存行の紐づけは残らない。新規行の name_id は空。
+        self.assertIsNone(stored[0]['format_id'])
+        spec0 = json.loads(stored[0]['spec'])
+        self.assertTrue(spec0['app']['hiddenCustomer'])
+        self.assertEqual(spec0['app']['pending'], '印刷保留の例')
+        self.assertEqual(spec0['specVersion'], 1)
+        # キー順を並べ替えていない（specVersion が app より前）
+        self.assertLess(stored[0]['spec'].find('specVersion'), stored[0]['spec'].find('"app"'))
+        self.assertEqual(c.execute("SELECT COUNT(*) FROM name_source_history WHERE action='JSON取り込み'").fetchone()[0], 1)
+        hist = c.execute("SELECT actor FROM name_source_history WHERE action='JSON取り込み'").fetchone()
+        self.assertEqual(hist['actor'], 'テスト')
+
+        # 再取込はすべて変更なし。空の name_id / memo / assignee で上書きしない
+        # 先にメモと紐づけを付ける
+        c.execute('UPDATE name_source_rows SET format_id=?, memo=?, assignee=? WHERE id=?',
+                  (big, '残すメモ', '担当A', stored[0]['id']))
+        code, body = name_source.import_json(_h(), c, {'data': payload})
+        self.assertEqual(code, 200)
+        self.assertEqual(body['preview']['counts'], {'added': 0, 'changed': 0, 'deleted': 0, 'same': 4})
+        code, body = name_source.import_json(_h(), c, {'data': payload, 'confirm': True})
+        self.assertEqual(code, 200)
+        again = c.execute('SELECT format_id, memo, assignee FROM name_source_rows WHERE id=?', (stored[0]['id'],)).fetchone()
+        self.assertEqual(again['format_id'], big)
+        self.assertEqual(again['memo'], '残すメモ')
+        self.assertEqual(again['assignee'], '担当A')
+
+        # 同じ app.kind のまま貼付け部位だけ変える → 変更（削除+追加ではない）
+        rows[0]['placement'] = '白衣：左袖'
+        code, body = name_source.import_json(_h(), c, {'data': _json_payload(rows)})
+        self.assertEqual(code, 200)
+        self.assertEqual(body['preview']['counts']['changed'], 1)
+        self.assertEqual(body['preview']['counts']['added'], 0)
+        self.assertEqual(body['preview']['counts']['deleted'], 0)
+        self.assertEqual(body['preview']['items'][0]['diffs'][0]['field'], 'placement')
+
+    def test_import_json_errors_and_spec_validation(self):
+        c = _db()
+        # schemaVersion
+        code, body = name_source.import_json(_h(), c, {'data': _json_payload([], schema_version=2)})
+        self.assertEqual(code, 400)
+        self.assertEqual(body['errors'][0]['column'], 'schemaVersion')
+        self.assertIsNone(body['errors'][0]['row'])
+
+        # leading note
+        code, body = name_source.import_json(_h(), c, {'data': _json_payload([
+            _row(kind='note', note='部署: 総務部', spec={}),
+            _row(spec=_spec(1)),
+        ])})
+        self.assertEqual(code, 400)
+        self.assertEqual(body['errors'][0]['row'], 1)
+        self.assertEqual(body['errors'][0]['column'], 'kind')
+
+        # spec はオブジェクトのみ
+        code, body = name_source.import_json(_h(), c, {'data': _json_payload([_row(spec=['not', 'object'])])})
+        self.assertEqual(code, 400)
+        self.assertEqual(body['errors'][0]['row'], 1)
+        self.assertEqual(body['errors'][0]['column'], 'spec')
+
+        code, body = name_source.save_cell(_h(), c, {'id': 1, 'field': 'spec', 'value': [1, 2]})
+        # 行がない
+        self.assertEqual(code, 404)
+        name_source.import_json(_h(), c, {'data': _json_payload([_row(spec=_spec(3))]), 'confirm': True})
+        rid = c.execute('SELECT id FROM name_source_rows').fetchone()[0]
+        code, body = name_source.save_cell(_h(), c, {'id': rid, 'field': 'spec', 'value': [1, 2]})
+        self.assertEqual(code, 400)
+        code, body = name_source.save_cell(_h(), c, {'id': rid, 'field': 'spec', 'value': 'not-json'})
+        self.assertEqual(code, 400)
+        code, body = name_source.save_cell(_h(), c, {'id': rid, 'field': 'spec', 'value': {'specVersion': 1, 'app': {'kind': 3}}})
+        self.assertEqual(code, 200)
+        self.assertEqual(body['spec']['app']['kind'], 3)
+
+        # 主管理者以外
+        code, body = name_source.import_json(_h('sales'), c, {'data': _json_payload([_row(spec=_spec(4))])})
+        self.assertEqual(code, 403)
+
+        # 重複する app.kind
+        code, body = name_source.import_json(_h(), c, {'data': _json_payload([
+            _row(spec=_spec(8)),
+            _row(customer='見本商店', placement='帽子：後頭部', form_name='小ネーム', spec=_spec(8, customer='見本商店')),
+        ])})
+        self.assertEqual(code, 400)
+        self.assertEqual({e['row'] for e in body['errors']}, {1, 2})
+        self.assertEqual(body['errors'][0]['column'], 'spec')
+
+    def test_import_json_backup_and_settings_identity(self):
+        import tempfile, shutil
+        root = tempfile.mkdtemp(prefix='ns-json-')
+        prev = name_source.DATA_DIR
+        try:
+            # ファイルDB（バックアップ先）と、同じファイルへの接続
+            db_path = Path(root) / 'instructions.sqlite3'
+            c = sqlite3.connect(str(db_path))
+            c.row_factory = sqlite3.Row
+            c.execute('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)')
+            c.execute('CREATE TABLE orders (id INTEGER PRIMARY KEY, payload TEXT NOT NULL DEFAULT "{}")')
+            c.execute('CREATE TABLE users (id INTEGER PRIMARY KEY, login TEXT, name TEXT, role TEXT, active INTEGER DEFAULT 1, must_change INTEGER DEFAULT 0)')
+            names.schema(c)
+            name_source.schema(c)
+            name_source.bind(root)
+            # settingsIdentity だけで照合（app.kind なし）
+            spec_a = _spec(kind=None)
+            spec_a['app'].pop('kind')
+            spec_a['app']['settingsIdentity'] = 'サンプル商事｜大ネーム｜0｜白衣：左胸'
+            payload = _json_payload([_row(spec=spec_a)])
+            code, body = name_source.import_json(_h(), c, {'data': payload, 'filename': 'dummy.json', 'confirm': True})
+            self.assertEqual(code, 200)
+            self.assertTrue(body['backup'])
+            backup_dir = Path(root) / body['backup']
+            self.assertTrue((backup_dir / 'instructions.sqlite3').is_file())
+            # 再取込は変更なし
+            code, body = name_source.import_json(_h(), c, {'data': payload})
+            self.assertEqual(code, 200)
+            self.assertEqual(body['preview']['counts']['same'], 1)
+            c.close()
+        finally:
+            name_source.DATA_DIR = prev
+            shutil.rmtree(root, ignore_errors=True)

@@ -25,3 +25,9 @@ body:has(#namesourcedesk:not([hidden])){overflow:hidden}body:has(#namesourcedesk
 .nslegend{display:flex;gap:8px;margin:0;font-size:.8rem}
 .nsbulk{position:relative;font-size:.8rem;font-weight:400}.nsbulk summary{cursor:pointer;color:#186438}
 .nsbulk div{position:absolute;z-index:5;top:1.6em;left:0;display:flex;flex-direction:column;gap:4px;padding:6px;background:#fff;border:1px solid #c9dcc9;border-radius:6px;box-shadow:0 4px 12px rgba(0,0,0,.12)}
+
+#nsjsonbox{margin-top:10px;flex:0 0 auto}
+#nsjsonpre{margin-top:8px;max-height:36vh;overflow:auto;border:1px solid #d5ead4;border-radius:8px;padding:8px 10px;background:#fff}
+#nsjsoncounts{margin:0 0 6px;font-size:.85rem;color:#3d5344}
+#nsjsonerrors{margin:0 0 6px;padding-left:1.2em;color:#8a1f11;font-size:.85rem}
+.nsjsonact{display:flex;gap:8px;justify-content:flex-end;margin-top:8px}

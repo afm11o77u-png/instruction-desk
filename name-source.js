@@ -1,13 +1,13 @@
 // ネーム情報（ソース）：Excelの表をそのまま編集し、WEBのネーム情報とは差分を見て行ごとに反映する。
 (function(){
 const NOTE_SPAN=['placement','size','color','font','font_size','bold','lines','name_rule','fixed_text','band','note','memo'];
-let ns={columns:[],rows:[],syncFields:[],canEdit:false},nsDiffData=null;
+let ns={columns:[],rows:[],syncFields:[],canEdit:false},nsDiffData=null,nsJson=null;
 const nsEsc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function nsMount(){
  if(document.getElementById('namesourcedesk'))return;
  const base=document.getElementById('nameinfodesk');if(!base)return;
  const sec=document.createElement('section');sec.id='namesourcedesk';sec.hidden=true;
- sec.innerHTML=`<form id="nsbar"><input id="nsq" placeholder="絞り込み" maxlength="80" aria-label="絞り込み"><button type="button" class="primary" id="nsdiffopen">差分を確認</button><button type="button" id="nsexport">Excel書き出し</button><button type="button" id="nsimport" hidden>Excel取り込み</button><button type="button" id="nsadd" hidden>行を追加</button><input type="file" id="nsfile" accept=".xlsx" hidden></form><p id="nsstatus"></p><div class="nswrap"><table id="nstable"></table></div>`;
+ sec.innerHTML=`<form id="nsbar"><input id="nsq" placeholder="絞り込み" maxlength="80" aria-label="絞り込み"><button type="button" class="primary" id="nsdiffopen">差分を確認</button><button type="button" id="nsexport">Excel書き出し</button><button type="button" id="nsimport" hidden>Excel取り込み</button><button type="button" id="nsadd" hidden>行を追加</button><input type="file" id="nsfile" accept=".xlsx" hidden></form><p id="nsstatus"></p><div class="nswrap"><table id="nstable"></table></div><div id="nsjsonbox" hidden><button type="button" id="nsjsonopen">JSON取り込み</button><input type="file" id="nsjsonfile" accept=".json,application/json" hidden><div id="nsjsonpre" hidden><p id="nsjsoncounts"></p><ul id="nsjsonerrors"></ul><div id="nsjsondiff"></div><div class="nsjsonact"><button type="button" class="primary" id="nsjsonapply" hidden>反映</button><button type="button" id="nsjsoncancel">閉じる</button></div></div></div>`;
  base.after(sec);
  const dlg=document.createElement('dialog');dlg.id='nsdiff';
  dlg.innerHTML=`<div class="dialoghead"><h2>差分</h2><span id="nscounts"></span><button type="button" id="nsrelink" hidden>再照合</button><button type="button" class="quiet" id="nsdiffclose">閉じる ×</button></div><div class="dialogbody" id="nsdiffbody"></div><div class="dialog-actions"><button type="button" class="primary" id="nsapply" hidden>反映</button></div>`;
@@ -22,6 +22,10 @@ function nsMount(){
  $('#nsrelink').onclick=()=>nsDiff(true);
  $('#nsdiffclose').onclick=()=>dlg.close();
  $('#nsapply').onclick=nsApply;
+ $('#nsjsonopen').onclick=()=>$('#nsjsonfile').click();
+ $('#nsjsonfile').onchange=nsJsonImport;
+ $('#nsjsonapply').onclick=nsJsonApply;
+ $('#nsjsoncancel').onclick=nsJsonClose;
  $('#nstable').addEventListener('click',nsClick);
 }
 async function loadNameSource(){
@@ -29,6 +33,7 @@ async function loadNameSource(){
  nsMount();$('#namesourcedesk').hidden=false;
  try{ns=await api('/api/name-source')}catch(e){$('#nsstatus').textContent=e.message;return}
  $('#nsimport').hidden=$('#nsadd').hidden=!ns.canEdit;
+ $('#nsjsonbox').hidden=!ns.canEdit;
  nsPaint();
 }
 window.loadNameSource=loadNameSource;
@@ -114,5 +119,59 @@ async function nsApply(){
  if(!toWeb&&!toSrc){toast('反映する行を選んでください。');return}
  if(!confirm(`ソース→WEB ${toWeb}件\nWEB→ソース ${toSrc}件\n反映します（反映前にバックアップします）。`))return;
  try{const r=await api('/api/name-source/apply',{choices});toast(`反映しました（バックアップ：${r.backup||'なし'}）`);await loadNameSource();await nsDiff(false)}catch(e){toast(e.message)}
+}
+
+function nsJsonClose(){
+ nsJson=null;$('#nsjsonfile').value='';$('#nsjsonpre').hidden=true;$('#nsjsonapply').hidden=true;
+ $('#nsjsoncounts').textContent='';$('#nsjsonerrors').innerHTML='';$('#nsjsondiff').innerHTML='';
+}
+function nsJsonErr(errors){
+ $('#nsjsonerrors').innerHTML=(errors||[]).map(e=>{
+  const where=e.row!=null?`${e.row}行目 ${nsEsc(e.column||'')}`:nsEsc(e.column||'');
+  return `<li>${where}${e.message?'：'+nsEsc(e.message):''}</li>`;
+ }).join('');
+}
+const NSJ_OPS=[['added','追加'],['changed','変更'],['deleted','削除']];
+function nsJsonPaint(pre){
+ const c=pre.counts||{};
+ $('#nsjsoncounts').textContent=`追加 ${c.added||0}　変更 ${c.changed||0}　削除 ${c.deleted||0}　変更なし ${c.same||0}`+(pre.orderChanged?'　並びを更新':'');
+ const items=pre.items||[];
+ let html='';
+ for(const [op,label] of NSJ_OPS){
+  const list=items.filter(i=>i.op===op);if(!list.length)continue;
+  html+=`<section class="nsgroup"><h3>${label} ${list.length}</h3><table><tbody>`+list.map(i=>{
+   const head=`<b>${nsEsc(i.customer||'')}</b><small>${nsEsc(i.kind==='note'?(i.note||i.form_name||''):(i.placement||''))} ${nsEsc(i.form_name&&i.kind!=='note'?i.form_name:'')} ${nsEsc(i.name_id||'')} ${i.kind==='note'?'補足':''}</small>`;
+   if(op==='changed'){
+    return `<tr><td>${head}</td><td>${(i.diffs||[]).map(d=>`<div class="nsd"><span>${nsEsc(d.label||d.field)}</span><s>${nsEsc(d.before)}</s><i>${nsEsc(d.after)}</i></div>`).join('')}</td></tr>`;
+   }
+   return `<tr><td>${head}</td><td></td></tr>`;
+  }).join('')+'</tbody></table></section>';
+ }
+ $('#nsjsondiff').innerHTML=(html?'<p class="nslegend"><s>いま</s><i>JSON</i></p>':'')+html;
+}
+async function nsJsonImport(){
+ const file=$('#nsjsonfile').files[0];$('#nsjsonfile').value='';if(!file)return;
+ let text;try{text=await file.text()}catch(e){toast('ファイルを読めませんでした。');return}
+ let data;try{data=JSON.parse(text)}catch(e){nsJson=null;$('#nsjsonpre').hidden=false;$('#nsjsonapply').hidden=true;$('#nsjsoncounts').textContent='';$('#nsjsondiff').innerHTML='';nsJsonErr([{column:'data',message:'JSONとして読めません。'}]);return}
+ nsJson={data,filename:file.name};
+ try{
+  const r=await api('/api/name-source/import-json',{data,filename:file.name});
+  $('#nsjsonpre').hidden=false;nsJsonErr([]);nsJsonPaint(r.preview);
+  $('#nsjsonapply').hidden=!ns.canEdit;
+ }catch(e){
+  $('#nsjsonpre').hidden=false;$('#nsjsonapply').hidden=true;$('#nsjsoncounts').textContent='';$('#nsjsondiff').innerHTML='';
+  nsJsonErr(e.errors||[{column:'data',message:e.message||'確認できませんでした。'}]);
+ }
+}
+async function nsJsonApply(){
+ if(!nsJson){toast('ファイルを選んでください。');return}
+ const c=($('#nsjsoncounts').textContent||'');
+ if(!confirm(`${c}\n反映します（反映前にバックアップします）。`))return;
+ try{
+  const r=await api('/api/name-source/import-json',{data:nsJson.data,filename:nsJson.filename,confirm:true});
+  toast(`反映しました（バックアップ：${r.backup||'なし'}）`);nsJsonClose();await loadNameSource();
+ }catch(e){
+  nsJsonErr(e.errors||[{column:'data',message:e.message||'反映できませんでした。'}]);
+ }
 }
 })();
