@@ -1,4 +1,4 @@
-"""明日佳：Excel 83–86 行に合わせた3段更新と実習生用（ふりがな空き）追加。"""
+"""〇〇：Excel 83–86 行に合わせた3段更新と実習生用（ふりがな空き）追加。"""
 import dummy_local_terms  # noqa: F401  (dummy customer words)
 import json
 import sqlite3
@@ -307,7 +307,7 @@ class AshukaNameFormatsTest(unittest.TestCase):
                 _add_format(c, other, 'x', '大ネーム', fid=150, heading='他社')
                 report = names.correct_ashuka_name_formats(c, data_dir)
                 self.assertTrue(report.get('skipped'))
-                self.assertEqual(report.get('reason'), '明日佳顧客なし')
+                self.assertEqual(report.get('reason'), '対象の顧客なし')
                 row = c.execute('SELECT heading FROM name_formats WHERE id=150').fetchone()
                 self.assertEqual(row['heading'], '他社')
 

@@ -202,6 +202,24 @@
       saveDisplay(Number(b.dataset.removePhoto), { remove_photo: true }, b.closest('.web-product-row'));
     }
   }
+  async function ensureLocalTerms() {
+    if (typeof globalThis.LOCAL_TERMS !== 'undefined') return;
+    if (typeof document === 'undefined') return;
+    await new Promise((resolve) => {
+      const script = document.createElement('script');
+      script.src = '/local-terms.js';
+      script.onload = script.onerror = () => resolve();
+      (document.head || document.documentElement).appendChild(script);
+    });
+  }
+  /* 別ブランド用は顧客名を含めない。表示名だけ local_terms から足す。 */
+  function uniformCategoryLabel(cat) {
+    if (cat === '別ブランド用') {
+      const part = String(((globalThis.LOCAL_TERMS || {})['wr.default.part']) || '').trim();
+      if (part) return part + '用';
+    }
+    return cat;
+  }
   /* 見本画像（uniform-samples/）から選んで、写真のアップロードと同じ保存をする */
   let sampleManifest = null;
   async function loadSamples() {
@@ -212,6 +230,7 @@
     return sampleManifest;
   }
   async function openSamplePicker(pid, row) {
+    await ensureLocalTerms();
     let man;
     try { man = await loadSamples(); } catch (e) { desk().notify(e.message); return; }
     let dlg = $('#uniform-sample-dialog');
@@ -220,9 +239,9 @@
     const draw = () => {
       const term = (dlg.querySelector('#uniform-sample-search') || {}).value || '';
       const t = term.trim().toLowerCase();
-      const items = man.items.filter((x) => (!cat || x.category === cat) && (!t || (x.category + ' ' + x.name + ' ' + x.color).toLowerCase().includes(t)));
-      dlg.querySelector('#uniform-sample-tabs').innerHTML = ['', ...man.categories].map((c) => `<button type="button" data-sample-cat="${esc(c)}" class="${c === cat ? 'primary' : ''}">${esc(c || 'すべて')}</button>`).join('');
-      dlg.querySelector('#uniform-sample-grid').innerHTML = items.map((x) => `<button type="button" class="uniform-sample-item" data-sample-file="${esc(x.file)}" title="${esc(x.category + ' ' + x.name + '（' + x.color + '）')}"><img src="/uniform-samples/${esc(x.file)}" alt="" loading="lazy"><span>${esc(x.name)}</span><small>${esc(x.category)}・${esc(x.color)}</small></button>`).join('') || '<p class="small">該当する見本画像がありません。</p>';
+      const items = man.items.filter((x) => (!cat || x.category === cat) && (!t || (uniformCategoryLabel(x.category) + ' ' + x.name + ' ' + x.color).toLowerCase().includes(t)));
+      dlg.querySelector('#uniform-sample-tabs').innerHTML = ['', ...man.categories].map((c) => `<button type="button" data-sample-cat="${esc(c)}" class="${c === cat ? 'primary' : ''}">${esc(c ? uniformCategoryLabel(c) : 'すべて')}</button>`).join('');
+      dlg.querySelector('#uniform-sample-grid').innerHTML = items.map((x) => `<button type="button" class="uniform-sample-item" data-sample-file="${esc(x.file)}" title="${esc(uniformCategoryLabel(x.category) + ' ' + x.name + '（' + x.color + '）')}"><img src="/uniform-samples/${esc(x.file)}" alt="" loading="lazy"><span>${esc(x.name)}</span><small>${esc(uniformCategoryLabel(x.category))}・${esc(x.color)}</small></button>`).join('') || '<p class="small">該当する見本画像がありません。</p>';
     };
     dlg.innerHTML = '<h3>見本画像から選ぶ</h3><p class="small">選んだ画像がこの商品の写真になります（今の写真は置き換わります）。</p><div id="uniform-sample-tabs" class="actions"></div><input id="uniform-sample-search" type="search" placeholder="名前・色で絞り込み（例：白衣、緑）" aria-label="見本画像を絞り込み"><div id="uniform-sample-grid" class="uniform-sample-grid"></div><div class="dialog-actions"><button type="button" id="uniform-sample-close">閉じる</button></div>';
     dlg.querySelector('#uniform-sample-search').oninput = draw;

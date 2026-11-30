@@ -35,6 +35,7 @@ BUILTIN_KEYS = ('fl.b1.name', 'fl.b2.name', 'fl.b3.name', 'fl.b4.name', 'fl.b5.n
 def builtin_names():
     """Names of the built-in formats (customer names come from local_terms)."""
     names = [local_terms.get(k) for k in BUILTIN_KEYS]
+    names.append('パンツ股下・交換品')
     prefix = local_terms.get('fl.hm.prefix')
     if prefix:
         names += [prefix + str(n) for n in range(1, 5)]

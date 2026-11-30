@@ -147,12 +147,12 @@ class SixCustomersNameFormatsTest(unittest.TestCase):
                 ashuka_fmt = _add_format(
                     c, ashuka, 'id-ashuka', '大ネーム（部署・ふりがな・苗字）',
                     placement='スクラブ：左胸', family='HG丸ゴシック',
-                    note='明日佳の備考は触るな', small=0, width=80, height=50,
+                    note='〇〇の備考は触るな', small=0, width=80, height=50,
                 )
                 asuka = _add_customer(c, 'asuka-east', 'ダミー店AB')
                 asuka_fmt = _add_format(
                     c, asuka, 'id-asuka', '大ネーム',
-                    placement='スクラブ：左胸', note='あすかの備考',
+                    placement='スクラブ：左胸', note='別顧客の備考',
                     small=0, width=80, height=50,
                 )
                 other = _add_customer(c, 'other', '他社サンプル')
@@ -247,11 +247,11 @@ class SixCustomersNameFormatsTest(unittest.TestCase):
                 ashuka_row = c.execute(
                     'SELECT note FROM name_formats WHERE id=?', (ashuka_fmt,),
                 ).fetchone()
-                self.assertEqual(ashuka_row['note'], '明日佳の備考は触るな')
+                self.assertEqual(ashuka_row['note'], '〇〇の備考は触るな')
                 asuka_row = c.execute(
                     'SELECT note FROM name_formats WHERE id=?', (asuka_fmt,),
                 ).fetchone()
-                self.assertEqual(asuka_row['note'], 'あすかの備考')
+                self.assertEqual(asuka_row['note'], '別顧客の備考')
                 other_row = c.execute(
                     'SELECT note FROM name_formats WHERE id=?', (other_fmt,),
                 ).fetchone()

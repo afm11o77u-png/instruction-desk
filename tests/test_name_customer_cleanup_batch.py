@@ -271,7 +271,7 @@ class AsukaBakeryRedBlueTest(unittest.TestCase):
                 ashuka = _add_customer(c, 'ashuka', 'ダミー店BU')
                 ashuka_fmt = _add_format(
                     c, ashuka, 'ashuka-large', '大ネーム',
-                    note='明日佳の備考は触るな', small=0, width=80, height=50,
+                    note='〇〇の備考は触るな', small=0, width=80, height=50,
                 )
 
                 bakery = _add_customer(c, 'bakery-old', 'ダミー店AD')
@@ -334,7 +334,7 @@ class AsukaBakeryRedBlueTest(unittest.TestCase):
                 )
                 self.assertEqual(
                     c.execute('SELECT note FROM name_formats WHERE id=?', (ashuka_fmt,)).fetchone()['note'],
-                    '明日佳の備考は触るな',
+                    '〇〇の備考は触るな',
                 )
                 self.assertEqual(
                     c.execute('SELECT retired FROM name_formats WHERE id=?', (house_fmt,)).fetchone()['retired'],

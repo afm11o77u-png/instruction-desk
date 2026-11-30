@@ -6,7 +6,9 @@ git history at SOURCE, so this reads each value from its old position
 data/instructions.sqlite3. It prints counts only, never values.
 
 Safe to run again: existing keys are kept as they are (no overwrite), and the
-database is copied to data/backups/ before the first write.
+database is copied to data/backups/ before the first write. If the database
+file is not there yet, nothing is written; startup tries again after the
+file is created.
 
     python -X utf8 local_terms_extract.py           # fill missing keys
     python -X utf8 local_terms_extract.py --check   # counts only, no writes
@@ -112,6 +114,10 @@ MANIFEST = (
     ('names.k35', 'names.py', 3860, 23, 3860, 35, 'py'),
     ('names.k36', 'names.py', 3923, 28, 3923, 39, 'py'),
     ('names.k37', 'names.py', 3924, 23, 3924, 37, 'py'),
+    ('names.k38', 'names.py', 6261, 4, 6261, 14, 'py'),
+    ('names.k39', 'names.py', 3755, 15, 3755, 26, 'py'),
+    ('names.k40', 'names.py', 6566, 7, 6566, 12, 'py'),
+    ('names.k41', 'names.py', 6566, 24, 6566, 29, 'py'),
     ('names.paper_choice_customer', 'names.js', 4, 26, 4, 34, 'js'),
     ('site.brand.1', 'site_name_key.py', 11, 24, 11, 33, 'py'),
     ('stock.blank.1', 'stock-desk/legacy_csv_import.py', 45, 5, 45, 12, 'py'),

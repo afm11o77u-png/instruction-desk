@@ -16,9 +16,9 @@ STYLE = (ROOT / 'style.css').read_text(encoding='utf-8')
 
 class FixedLabelWiringTest(unittest.TestCase):
     def test_module_loaded_and_served(self):
-        self.assertIn('src="/fixed_label.js"', INDEX)
-        self.assertLess(INDEX.index('src="/fixed_label.js"'), INDEX.index('src="/app.js"'))
-        self.assertLess(INDEX.index('src="/fixed_label.js"'), INDEX.index('src="/sheet.js"'))
+        self.assertIn('src="/fixed_label.js', INDEX)
+        self.assertLess(INDEX.index('src="/fixed_label.js'), INDEX.index('src="/app.js'))
+        self.assertLess(INDEX.index('src="/fixed_label.js'), INDEX.index('src="/sheet.js'))
         self.assertIn("'/fixed_label.js':'fixed_label.js'", SERVER)
 
     def test_label_desk_has_fixed_mode_beside_ticket(self):

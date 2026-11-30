@@ -2,7 +2,7 @@
  "version": 1,
  "categories": [
   "店舗用",
-  "ラッキー用",
+  "別ブランド用",
   "工場用",
   "介護用"
  ],
@@ -37,42 +37,42 @@
   },
   {
    "id": "lucky_casquette_brown",
-   "category": "ラッキー用",
+   "category": "別ブランド用",
    "name": "キャスケット",
    "color": "茶",
    "file": "lucky_casquette_brown.jpg"
   },
   {
    "id": "lucky_coat_34_white",
-   "category": "ラッキー用",
+   "category": "別ブランド用",
    "name": "七分袖白衣",
    "color": "白",
    "file": "lucky_coat_34_white.jpg"
   },
   {
    "id": "lucky_coat_long_white",
-   "category": "ラッキー用",
+   "category": "別ブランド用",
    "name": "長袖白衣",
    "color": "白",
    "file": "lucky_coat_long_white.jpg"
   },
   {
    "id": "lucky_pants_black",
-   "category": "ラッキー用",
+   "category": "別ブランド用",
    "name": "黒パンツ",
    "color": "黒",
    "file": "lucky_pants_black.jpg"
   },
   {
    "id": "lucky_pants_houndstooth",
-   "category": "ラッキー用",
+   "category": "別ブランド用",
    "name": "千鳥パンツ",
    "color": "千鳥柄（黒白）",
    "file": "lucky_pants_houndstooth.jpg"
   },
   {
    "id": "lucky_apron_brown",
-   "category": "ラッキー用",
+   "category": "別ブランド用",
    "name": "胸当てエプロン",
    "color": "茶",
    "file": "lucky_apron_brown.jpg"

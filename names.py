@@ -13,7 +13,56 @@ import local_terms
 
 def customer_terms_ready():
     """Per-customer name-format fixes need the customer data from local_terms."""
-    return all(local_terms.get(f'names.k{i}') for i in range(1, 40))
+    return all(local_terms.get(f'names.k{i}') for i in range(1, 42))
+
+
+def _asuka_exclusion_tokens():
+    """Other-customer names that must not be edited. Empty when local_terms is missing."""
+    out = []
+    for key in ('names.k38', 'names.k40', 'names.k41'):
+        value = local_terms.get(key)
+        if value and value not in out:
+            out.append(value)
+    return tuple(out)
+
+
+def _customers_with_tokens(c, tokens):
+    if not tokens:
+        return []
+    clause = ' OR '.join(['source_name LIKE ?'] * len(tokens))
+    args = tuple(f'%{token}%' for token in tokens)
+    return c.execute(
+        f'SELECT id, source_name FROM name_customers WHERE retired=0 AND ({clause})',
+        args,
+    ).fetchall()
+
+
+def _skip_without_customer_terms(policy=''):
+    """Fresh databases have no customer words. Do not insert or rewrite rows."""
+    if customer_terms_ready():
+        return None
+    report = {'changed': 0, 'items': [], 'skipped': True, 'reason': '顧客データ未設定'}
+    if policy:
+        report['policy'] = policy
+    return report
+
+
+def apply_customer_term_fixes(c, data_dir):
+    """Customer-specific name fixes. No-op until local_terms is filled."""
+    if data_dir is None or not customer_terms_ready():
+        return
+    correct_rinko_yellow(c, data_dir)
+    correct_rinko_name_formats(c, data_dir)
+    correct_ashuka_name_formats(c, data_dir)
+    ensure_three_customer_name_formats(c, data_dir)
+    ensure_fk_name_formats(c, data_dir)
+    ensure_benkama_name_formats(c, data_dir)
+    ensure_six_customers_name_formats(c, data_dir)
+    correct_moritan_solo_white(c, data_dir)
+    correct_fresh_legacy_formats(c, data_dir)
+    correct_takeda_duplicate_formats(c, data_dir)
+    ensure_asuka_bakery_name_formats(c, data_dir)
+    ensure_asuka_house_higashi_naebo_depts(c, data_dir)
 
 
 DATA_DIR = None
@@ -120,18 +169,7 @@ def schema(c):
     # 女性見本の画像変換は起動・schema では行わない（DBロック／起動失敗の再発防止）。
     # 明示の保守 CLI（DESK_RUN_FEMALE_IMAGE_MAINTENANCE=1）だけが実行する。
     if DATA_DIR is not None:
-        correct_rinko_yellow(c, DATA_DIR)
-        correct_rinko_name_formats(c, DATA_DIR)
-        correct_ashuka_name_formats(c, DATA_DIR)
-        ensure_three_customer_name_formats(c, DATA_DIR)
-        ensure_fk_name_formats(c, DATA_DIR)
-        ensure_benkama_name_formats(c, DATA_DIR)
-        ensure_six_customers_name_formats(c, DATA_DIR)
-        correct_moritan_solo_white(c, DATA_DIR)
-        correct_fresh_legacy_formats(c, DATA_DIR)
-        correct_takeda_duplicate_formats(c, DATA_DIR)
-        ensure_asuka_bakery_name_formats(c, DATA_DIR)
-        ensure_asuka_house_higashi_naebo_depts(c, DATA_DIR)
+        apply_customer_term_fixes(c, DATA_DIR)
         ensure_small_surname_36_exact_samples(c, DATA_DIR)
 
 def _column(c, table, name, ddl):
@@ -1843,6 +1881,9 @@ def correct_rinko_yellow(c, data_dir=None):
     root = Path(data_dir) if data_dir is not None else DATA_DIR
     if root is None:
         return {'changed': 0, 'items': [], 'skipped': True, 'reason': 'data_dir未設定'}
+    skipped = _skip_without_customer_terms(RINKO_YELLOW_POLICY)
+    if skipped:
+        return skipped
 
     have = c.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='name_formats'"
@@ -2555,6 +2596,9 @@ def correct_rinko_name_formats(c, data_dir=None):
     root = Path(data_dir) if data_dir is not None else DATA_DIR
     if root is None:
         return {'changed': 0, 'items': [], 'skipped': True, 'reason': 'data_dir未設定'}
+    skipped = _skip_without_customer_terms(RINKO_NAMES_POLICY)
+    if skipped:
+        return skipped
 
     have = c.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='name_formats'"
@@ -2802,7 +2846,7 @@ def correct_rinko_name_formats(c, data_dir=None):
     )
     return report
 
-# 明日佳（〇〇）：Excel Sheet1 83–86 行に合わせる。
+# 〇〇（〇〇）：Excel Sheet1 83–86 行に合わせる。
 # - NM-000150（id=150）の3段ネームを更新（見本：看護部／よしだ／吉田）
 # - 外国人（実習生）用：ふりがな帯を空けたまま下段にカタカナ（見本：リン）。空の NM-000229 があれば再利用
 # - 部署・役職は独立リスト（ペアを捏造しない）。詳細の「部署・役職」に表示
@@ -2894,7 +2938,7 @@ def _ashuka_spec(kind):
     }
 
 def _ashuka_format_matches_target(fmt, *, kind):
-    """登録済み形式が明日佳の3段／実習生用として扱えるか。"""
+    """登録済み形式が〇〇の3段／実習生用として扱えるか。"""
     name = str(fmt['format_name'] or '')
     layout = str(fmt['layout'] or '')
     heading = str(fmt['heading'] or '')
@@ -3159,7 +3203,7 @@ def _write_ashuka_sample(c, root, format_id, *, kind, caption):
     return True, note, rel
 
 def _update_ashuka_format_row(c, format_id, *, kind, source_row, identity=None):
-    """明日佳の形式行を Excel 仕様へ更新（担当・了承レコードは触らない）。"""
+    """〇〇の形式行を Excel 仕様へ更新（担当・了承レコードは触らない）。"""
     _column(c, 'name_formats', 'roles_json', "roles_json TEXT NOT NULL DEFAULT 'null'")
     roles_json = json.dumps(ASHUKA_ROLES, ensure_ascii=False)
     depts_json = json.dumps(ASHUKA_DEPARTMENTS, ensure_ascii=False)
@@ -3222,7 +3266,7 @@ def _insert_ashuka_trainee_format(c, customer_id):
     return c.execute('SELECT last_insert_rowid()').fetchone()[0]
 
 def _patch_ashuka_catalog(data_dir, backup_dir, items):
-    """catalog.json があれば明日佳の形式・見本を同じ内容へ揃える。"""
+    """catalog.json があれば〇〇の形式・見本を同じ内容へ揃える。"""
     path = Path(data_dir) / 'name-import' / 'catalog.json'
     if not path.is_file():
         return False
@@ -3348,10 +3392,13 @@ def _patch_ashuka_catalog(data_dir, backup_dir, items):
     return changed
 
 def correct_ashuka_name_formats(c, data_dir=None):
-    """明日佳の3段ネーム更新と実習生用追加。他顧客・担当者は変更しない。"""
+    """〇〇の3段ネーム更新と実習生用追加。他顧客・担当者は変更しない。"""
     root = Path(data_dir) if data_dir is not None else DATA_DIR
     if root is None:
         return {'changed': 0, 'items': [], 'skipped': True, 'reason': 'data_dir未設定'}
+    skipped = _skip_without_customer_terms(ASHUKA_NAMES_POLICY)
+    if skipped:
+        return skipped
 
     have = c.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='name_formats'"
@@ -3368,7 +3415,7 @@ def correct_ashuka_name_formats(c, data_dir=None):
             'changed': 0,
             'items': [],
             'skipped': True,
-            'reason': '明日佳顧客なし',
+            'reason': '対象の顧客なし',
             'customer': ASHUKA_CUSTOMER_NAME(),
             'policy': ASHUKA_NAMES_POLICY,
         }
@@ -3728,7 +3775,7 @@ THREE_OPEN_ITEMS = [
     '1段・段サイズ未記入行の配置は横中央・縦中央と仮定',
     '「白下：左前(逆さ)」は貼付向きの注記として扱い、見本画像は正立のまま',
     '十勝「被：56」は備考どおり苗字被り時。見本は苗字「山田」（2文字→80pt）',
-    'エア・ウォーター顧客名は「〇〇」。更別工場/〇〇は備考へ',
+    '顧客名の表記は備考と登録名で揃える',
     'HG丸ゴシック太字は環境フォント次第（太字指定は備考・captionに記録）',
 ]
 
@@ -3993,6 +4040,9 @@ def _three_spec(fmt_def):
 
 def _three_match_customer_name(name, target):
     text = str(name or '').replace('\n', ' ').replace('\r', ' ').strip()
+    target = str(target or '').strip()
+    if not text or not target:
+        return False
     return text == target or text.startswith(target)
 
 
@@ -4321,6 +4371,9 @@ def ensure_three_customer_name_formats(c, data_dir=None):
     root = Path(data_dir) if data_dir is not None else DATA_DIR
     if root is None:
         return {'changed': 0, 'items': [], 'skipped': True, 'reason': 'data_dir未設定'}
+    skipped = _skip_without_customer_terms(THREE_NAMES_POLICY)
+    if skipped:
+        return skipped
 
     have = c.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='name_formats'"
@@ -4927,6 +4980,9 @@ def ensure_fk_name_formats(c, data_dir=None):
     root = Path(data_dir) if data_dir is not None else DATA_DIR
     if root is None:
         return {'changed': 0, 'items': [], 'skipped': True, 'reason': 'data_dir未設定'}
+    skipped = _skip_without_customer_terms(FK_NAMES_POLICY)
+    if skipped:
+        return skipped
 
     have = c.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='name_formats'"
@@ -5391,7 +5447,7 @@ def ensure_small_surname_36_exact_samples(c, data_dir=None):
     return report
 
 
-# --- 弁釜（Excel 行159–160）ネーム形式 ---
+# --- 〇〇（Excel 行159–160）ネーム形式 ---
 BENKAMA_NAMES_POLICY = 'reference-upright-number-down5-20261022-v6'
 BENKAMA_NAMES_SETTINGS_KEY = 'benkama_name_formats'
 BENKAMA_NAMES_REPORT = 'benkama-name-formats-report.json'
@@ -5456,7 +5512,7 @@ BENKAMA_OPEN_ITEMS = [
     '番号帯20mm・氏名帯30mm。中揃え・横向き正位置・社員番号を下へ5mmで横80×縦50mm表示',
     'MSPゴシックは環境フォント次第（msgothic 等へフォールバック）',
     '期生色の見本はユニーク色（赤・緑・青・白）のみ。無しは見本なし',
-    '顧客名は Excel「〇〇」。既存の弁釜系別名は同一顧客へ寄せる',
+    '顧客名は Excel「〇〇」。既存の〇〇系別名は同一顧客へ寄せる',
 ]
 
 
@@ -5619,8 +5675,11 @@ def _benkama_is_alias(name):
         return True
     if text in BENKAMA_CUSTOMER_ALIASES():
         return True
-    # 「弁釜」「〇〇」など、弁釜で始まり他社名を含まないもの
-    if text.startswith('弁釜') and '明日' not in text:
+    # Short alias: starts with the stored short name and does not contain the other-customer prefix.
+    needle = local_terms.get('names.k16')
+    avoid = local_terms.get('names.k40')
+    avoid_prefix = avoid[:2] if len(avoid) >= 2 else ''
+    if needle and text.startswith(needle) and (not avoid_prefix or avoid_prefix not in text):
         return True
     return False
 
@@ -6014,10 +6073,13 @@ def _patch_benkama_catalog(data_dir, backup_dir, fmt_defs, items):
 
 
 def ensure_benkama_name_formats(c, data_dir=None):
-    """Excel 行159–160 弁釜のネーム形式を追加／更新する。他顧客は変更しない。"""
+    """Excel 行159–160 〇〇のネーム形式を追加／更新する。他顧客は変更しない。"""
     root = Path(data_dir) if data_dir is not None else DATA_DIR
     if root is None:
         return {'changed': 0, 'items': [], 'skipped': True, 'reason': 'data_dir未設定'}
+    skipped = _skip_without_customer_terms(BENKAMA_NAMES_POLICY)
+    if skipped:
+        return skipped
 
     have = c.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='name_formats'"
@@ -6229,7 +6291,7 @@ def ensure_benkama_name_formats(c, data_dir=None):
 
 
 # --- 6社ネーム更新（健診/タケダ/フレッシュ/モリタン + FK検証 + 鱗幸は correct_rinko） ---
-# Excel: ネーム仕分け_五十音順2（行82/109-110/159/211-212）。明日佳・〇〇系は触らない。
+# Excel: ネーム仕分け_五十音順2（行82/109-110/159/211-212）。〇〇・〇〇系は触らない。
 
 SIX_NAMES_POLICY = 'excel-gojuon2-six-v2'
 SIX_NAMES_SETTINGS_KEY = 'six_customers_name_formats'
@@ -6303,7 +6365,7 @@ MORITAN_SOLO_WHITE_REPORT = 'moritan-solo-white-report.json'
 MORITAN_SOLO_WHITE_SETTINGS_KEY = 'moritan_solo_white'
 MORITAN_SOLO_WHITE_POLICY = 'retire-solo-white-v1'
 
-# 明日佳・〇〇系は HARD EXCLUSION（誤検知防止の照合用）
+# 〇〇・〇〇系は HARD EXCLUSION（誤検知防止の照合用）
 def SIX_HARD_EXCLUSIONS():
     return tuple(v for v in (ASHUKA_CUSTOMER_NAME(), local_terms.get('names.k38'), ASUKA_HOUSE_HIGASHI_NAEBO_CUSTOMER_NAME()) if v)
 
@@ -6608,10 +6670,9 @@ def _six_is_excluded_name(name):
     for ex in SIX_HARD_EXCLUSIONS():
         if text == ex or text.startswith(ex):
             return True
-    if '明日佳' in text or '明日香' in text:
-        return True
-    if 'あすかHOUSE' in text:
-        return True
+    for token in _asuka_exclusion_tokens():
+        if token in text:
+            return True
     return False
 
 
@@ -7040,10 +7101,7 @@ def _six_verify_fk(c, data_dir):
 
 def _six_snapshot_exclusions(c):
     snap = {}
-    for row in c.execute(
-        "SELECT id, source_name FROM name_customers WHERE retired=0 AND ("
-        "source_name LIKE '%明日佳%' OR source_name LIKE '%明日香%' OR source_name LIKE '%あすかHOUSE%')"
-    ):
+    for row in _customers_with_tokens(c, _asuka_exclusion_tokens()):
         formats = c.execute(
             'SELECT id, identity, note, color_caption, reading, format_name '
             'FROM name_formats WHERE customer_id=? AND retired=0 ORDER BY id',
@@ -7082,11 +7140,14 @@ def ensure_six_customers_name_formats(c, data_dir=None):
     モリタン白専用の残骸削除は correct_moritan_solo_white が担当。
     フレッシュ旧形式の退職は correct_fresh_legacy_formats が担当。
     タケダ小ネーム重複の整理は correct_takeda_duplicate_formats が担当。
-    明日佳・〇〇系は変更しない。
+    〇〇・〇〇系は変更しない。
     """
     root = Path(data_dir) if data_dir is not None else DATA_DIR
     if root is None:
         return {'changed': 0, 'items': [], 'skipped': True, 'reason': 'data_dir未設定'}
+    skipped = _skip_without_customer_terms(SIX_NAMES_POLICY)
+    if skipped:
+        return skipped
 
     have = c.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='name_formats'"
@@ -7356,12 +7417,15 @@ def correct_moritan_solo_white(c, data_dir=None):
     """〇〇：色グループ更新後に残る単色「白」専用形式をバックアップ後に退職する。
 
     - 社員白／派遣赤／工員青／研修生緑の正規形式・見本は残す
-    - 他顧客・明日佳・あすか・担当者は触らない
+    - 他顧客・〇〇・担当者は触らない
     - 曖昧な形式は削除せず ambiguous として報告する
     """
     root = Path(data_dir) if data_dir is not None else DATA_DIR
     if root is None:
         return {'changed': 0, 'items': [], 'skipped': True, 'reason': 'data_dir未設定'}
+    skipped = _skip_without_customer_terms(MORITAN_SOLO_WHITE_POLICY)
+    if skipped:
+        return skipped
 
     have = c.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='name_formats'"
@@ -7604,6 +7668,9 @@ def correct_fresh_legacy_formats(c, data_dir=None):
     root = Path(data_dir) if data_dir is not None else DATA_DIR
     if root is None:
         return {'changed': 0, 'items': [], 'skipped': True, 'reason': 'data_dir未設定'}
+    skipped = _skip_without_customer_terms(FRESH_LEGACY_POLICY)
+    if skipped:
+        return skipped
 
     have = c.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='name_formats'"
@@ -7855,6 +7922,9 @@ def correct_takeda_duplicate_formats(c, data_dir=None):
     root = Path(data_dir) if data_dir is not None else DATA_DIR
     if root is None:
         return {'changed': 0, 'items': [], 'skipped': True, 'reason': 'data_dir未設定'}
+    skipped = _skip_without_customer_terms(TAKEDA_DUP_POLICY)
+    if skipped:
+        return skipped
 
     have = c.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='name_formats'"
@@ -8058,7 +8128,7 @@ def correct_takeda_duplicate_formats(c, data_dir=None):
     return report
 
 
-# --- 〇〇（Excel 行14）。〇〇 / 東苗穂 / 明日佳は絶対に触らない。 ---
+# --- 〇〇（Excel 行14）。〇〇 / 東苗穂 / 〇〇は絶対に触らない。 ---
 def ASUKA_BAKERY_CUSTOMER_NAME():
     return local_terms.get('names.k29')
 
@@ -8094,16 +8164,15 @@ ASUKA_BAKERY_REPORT = 'asuka-bakery-name-formats-report.json'
 ASUKA_BAKERY_SETTINGS_KEY = 'asuka_bakery_name_formats'
 # v1: 赤・青見本を ensure。v2: 子形式を必ず1件に統合（重複赤青も退職・画像は残す）
 ASUKA_BAKERY_POLICY = 'customer-specified-blue-red-v3'
-ASUKA_BAKERY_FORBIDDEN_SUBSTRINGS = (
-    'あすかHOUSE', '明日佳', '明日香',
-)
+def ASUKA_BAKERY_FORBIDDEN_SUBSTRINGS():
+    return _asuka_exclusion_tokens()
 
 
 def _asuka_bakery_forbidden(name):
     text = str(name or '')
     if text.strip() == ASUKA_BAKERY_CUSTOMER_NAME():
         return False
-    return any(token in text for token in ASUKA_BAKERY_FORBIDDEN_SUBSTRINGS)
+    return any(token in text for token in ASUKA_BAKERY_FORBIDDEN_SUBSTRINGS())
 
 
 def _asuka_bakery_format_def():
@@ -8244,10 +8313,13 @@ def _asuka_bakery_retire_extra(c, root, backup_dir, fmt, samples, keep_id, items
 
 
 def ensure_asuka_bakery_name_formats(c, data_dir=None):
-    """〇〇のみ：子形式1件（赤・青見本）に統合。HOUSE/明日佳は触らない。"""
+    """〇〇のみ：子形式1件（赤・青見本）に統合。HOUSE/〇〇は触らない。"""
     root = Path(data_dir) if data_dir is not None else DATA_DIR
     if root is None:
         return {'changed': 0, 'items': [], 'skipped': True, 'reason': 'data_dir未設定'}
+    skipped = _skip_without_customer_terms(ASUKA_BAKERY_POLICY)
+    if skipped:
+        return skipped
 
     have = c.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='name_formats'"
@@ -8262,10 +8334,7 @@ def ensure_asuka_bakery_name_formats(c, data_dir=None):
     retired = 0
 
     # 除外顧客を誤って拾っていないか先に確認
-    forbidden_hits = c.execute(
-        "SELECT id, source_name FROM name_customers WHERE retired=0 AND ("
-        "source_name LIKE '%あすかHOUSE%' OR source_name LIKE '%明日佳%' OR source_name LIKE '%明日香%')"
-    ).fetchall()
+    forbidden_hits = _customers_with_tokens(c, _asuka_exclusion_tokens())
     forbidden_snapshot = {
         row['id']: str(row['source_name'] or '') for row in forbidden_hits
     }
@@ -8419,10 +8488,7 @@ def ensure_asuka_bakery_name_formats(c, data_dir=None):
     ).fetchone()['n']
 
     # 除外顧客が変わっていないこと
-    after_forbidden = c.execute(
-        "SELECT id, source_name FROM name_customers WHERE retired=0 AND ("
-        "source_name LIKE '%あすかHOUSE%' OR source_name LIKE '%明日佳%' OR source_name LIKE '%明日香%')"
-    ).fetchall()
+    after_forbidden = _customers_with_tokens(c, _asuka_exclusion_tokens())
     after_map = {row['id']: str(row['source_name'] or '') for row in after_forbidden}
     exclusions_untouched = after_map == forbidden_snapshot
 
@@ -8447,7 +8513,7 @@ def ensure_asuka_bakery_name_formats(c, data_dir=None):
         'colors': list(ASUKA_BAKERY_COLORS),
         'backupDir': str(backup_dir.relative_to(root)).replace('\\', '/') if backup_dir.exists() else '',
         'exclusionsUntouched': exclusions_untouched,
-        'hardExclusions': list(ASUKA_BAKERY_FORBIDDEN_SUBSTRINGS),
+        'hardExclusions': list(ASUKA_BAKERY_FORBIDDEN_SUBSTRINGS()),
         'rules': {
             'onlyCustomer': ASUKA_BAKERY_CUSTOMER_NAME(),
             'neverTouchHouseOrAshuka': True,
@@ -8499,7 +8565,9 @@ ASUKA_HOUSE_HIGASHI_NAEBO_ROLES = [
 ASUKA_HOUSE_HIGASHI_NAEBO_SETTINGS_KEY = 'asuka_house_higashi_naebo_depts'
 ASUKA_HOUSE_HIGASHI_NAEBO_POLICY = 'excel-gojuon2-r11-13-depts-roles-v1'
 ASUKA_HOUSE_HIGASHI_NAEBO_REPORT = 'asuka-house-higashi-naebo-depts-report.json'
-ASUKA_HOUSE_HIGASHI_NAEBO_EXACT_EXCLUSIONS = ('あすかHOUSE',)
+def ASUKA_HOUSE_HIGASHI_NAEBO_EXACT_EXCLUSIONS():
+    value = local_terms.get('names.k38')
+    return (value,) if value else ()
 
 
 def _json_null_list(raw):
@@ -8551,7 +8619,7 @@ def _asuka_hn_exclusion_snapshot(c):
     cust_deleted = 'deleted_at' in cust_cols
     fmt_deleted = 'deleted_at' in fmt_cols
     roles_col = 'roles_json' in fmt_cols
-    for name in ASUKA_HOUSE_HIGASHI_NAEBO_EXACT_EXCLUSIONS:
+    for name in ASUKA_HOUSE_HIGASHI_NAEBO_EXACT_EXCLUSIONS():
         cust_select = 'id, source_name, retired' + (', deleted_at' if cust_deleted else '')
         rows = c.execute(
             f'SELECT {cust_select} FROM name_customers WHERE source_name=?',
@@ -8609,6 +8677,9 @@ def ensure_asuka_house_higashi_naebo_depts(c, data_dir=None):
     root = Path(data_dir) if data_dir is not None else DATA_DIR
     if root is None:
         return {'changed': 0, 'items': [], 'skipped': True, 'reason': 'data_dir未設定'}
+    skipped = _skip_without_customer_terms(ASUKA_HOUSE_HIGASHI_NAEBO_POLICY)
+    if skipped:
+        return skipped
 
     have = c.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='name_formats'"
@@ -8747,7 +8818,7 @@ def ensure_asuka_house_higashi_naebo_depts(c, data_dir=None):
             'displayMode': 'separate-lists',
             'backupDir': '',
             'exclusionsUntouched': exclusions_untouched,
-            'exactExclusions': list(ASUKA_HOUSE_HIGASHI_NAEBO_EXACT_EXCLUSIONS),
+            'exactExclusions': list(ASUKA_HOUSE_HIGASHI_NAEBO_EXACT_EXCLUSIONS()),
         }
         if policy_needs:
             c.execute(
@@ -8779,7 +8850,7 @@ def ensure_asuka_house_higashi_naebo_depts(c, data_dir=None):
             str(backup_dir.relative_to(root)).replace('\\', '/') if backup_dir.exists() else ''
         ),
         'exclusionsUntouched': exclusions_untouched,
-        'exactExclusions': list(ASUKA_HOUSE_HIGASHI_NAEBO_EXACT_EXCLUSIONS),
+        'exactExclusions': list(ASUKA_HOUSE_HIGASHI_NAEBO_EXACT_EXCLUSIONS()),
         'rules': {
             'onlyCustomer': ASUKA_HOUSE_HIGASHI_NAEBO_CUSTOMER_NAME(),
             'neverTouchDeletedHouse': True,

@@ -330,7 +330,7 @@
     return FIXED_LABEL_FORMATS.map((f) => f.name).filter(Boolean);
   }
 
-  /* NO.＿＿＿・様・新規　交換　その他。組み込みの〇〇銭函工場と同じ並び。
+  /* NO.＿＿＿・様・新規　交換　その他。組み込みの部署チェック書式と同じ並び。
    * printNo が false のときだけ NO. 行を出さない。様とフッターの位置は idblock のまま。 */
   function fixedLabelNameBlockHtml(options) {
     const printNo = !options || options.printNo !== false;

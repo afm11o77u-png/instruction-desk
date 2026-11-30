@@ -153,20 +153,6 @@ def initialize():
     names.import_catalog(connect, DATA)
     # 女性見本の花子画像変換は起動時に走らせない（DBロック／起動失敗の再発防止）。
     # E:\ では DESK_RUN_FEMALE_IMAGE_MAINTENANCE=1 で maintain_female_sample_hanako.py を実行。
-    with connect() as c:
-        if names.customer_terms_ready():  # customer data lives in local_terms (not in git)
-            names.correct_rinko_yellow(c, DATA)
-            names.correct_ashuka_name_formats(c, DATA)
-            names.ensure_three_customer_name_formats(c, DATA)
-            names.ensure_fk_name_formats(c, DATA)
-            names.ensure_benkama_name_formats(c, DATA)
-            names.ensure_six_customers_name_formats(c, DATA)
-            names.correct_moritan_solo_white(c, DATA)
-            names.correct_fresh_legacy_formats(c, DATA)
-            names.correct_takeda_duplicate_formats(c, DATA)
-            names.ensure_asuka_bakery_name_formats(c, DATA)
-            names.ensure_small_surname_36_exact_samples(c, DATA)
-
     with closing(connect()) as shared_connection:
         common_contracts.migrate(shared_connection, RENTAL_DB)
 
@@ -2137,14 +2123,27 @@ def exe_drop_settings():
     return Path(path), enabled
 EXE_DROP_DIR, EXE_DROP_ENABLED = exe_drop_settings()
 
+def _migrate_local_terms():
+    """Fill customer words when the database already exists. Counts only."""
+    try:
+        import local_terms_extract
+        result = local_terms_extract.migrate()
+        print('local-terms', result, flush=True)
+        return result or {}
+    except Exception as e:
+        print('local-terms migrate failed:', type(e).__name__, flush=True)
+        return {}
+
 if __name__=='__main__':
     try: print('local-assets', local_assets.migrate(), flush=True)
     except Exception as e: print('local-assets migrate failed:', type(e).__name__, flush=True)
-    try:
-        import local_terms_extract
-        print('local-terms', local_terms_extract.migrate(), flush=True)
-    except Exception as e: print('local-terms migrate failed:', type(e).__name__, flush=True)
+    _migrate_local_terms()
     initialize()
+    # A new database is created inside initialize(); fill it on this same start.
+    again = _migrate_local_terms()
+    if again.get('added'):
+        with connect() as c:
+            names.apply_customer_term_fixes(c, DATA)
     if EXE_DROP_ENABLED:
         name_exe.DropWatcher(DATA, EXE_DROP_DIR, log=lambda m: print(m, flush=True)).start()
         print(f'統合ネームラベルexeの置き場: {EXE_DROP_DIR}', flush=True)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import dummy_local_terms  # noqa: F401  (dummy customer words)
+import local_terms
 import base64
 import sys
 import tempfile
@@ -735,7 +736,7 @@ class LegacyCsvBlankSkuTest(unittest.TestCase):
             'ダミー顧客DV㈱', '衣装係ベスト',
         ))
         self.assertTrue(legacy_csv_import.is_uniform_blank_sku_exception(
-            'ダミー顧客SG　パーク共通', '黒ロングコート',
+            local_terms.get('stock.blank.3'), '黒ロングコート',
         ))
 
 

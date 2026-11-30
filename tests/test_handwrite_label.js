@@ -14,7 +14,7 @@ const {
 assert.strictEqual(handwriteLabelIsPrintOnly(), true)
 assert.strictEqual(handwriteLabelMutatesOrders(), false)
 
-assert.strictEqual(normalizeHandwriteCustomerName('  日総　らくら砂川  '), '日総 らくら砂川')
+assert.strictEqual(normalizeHandwriteCustomerName('  ダミー　顧客A  '), 'ダミー 顧客A')
 assert.strictEqual(normalizeHandwriteCustomerName(''), '')
 assert.strictEqual(normalizeHandwriteCustomerName(null), '')
 
@@ -40,23 +40,23 @@ assert.ok(
   validateHandwriteLabelPrintInput({ customerName: 'テスト', sheetCount: 0 }).error.includes('枚数')
 )
 
-const ok = validateHandwriteLabelPrintInput({ customerName: ' 日総 らくら砂川 ', sheetCount: 3 })
+const ok = validateHandwriteLabelPrintInput({ customerName: ' ダミー 顧客A ', sheetCount: 3 })
 assert.strictEqual(ok.ok, true)
-assert.strictEqual(ok.customerName, '日総 らくら砂川')
+assert.strictEqual(ok.customerName, 'ダミー 顧客A')
 assert.strictEqual(ok.sheetCount, 3)
 
 assert.ok(handwriteCustomerFontSizePt('短い') >= handwriteCustomerFontSizePt('とても長い顧客名のサンプル文字列です'))
-assert.ok(handwriteCustomerFontSizePt('日総 らくら砂川') >= 20)
+assert.ok(handwriteCustomerFontSizePt('ダミー 顧客A') >= 20)
 
 function count(html, re) {
   return (html.match(re) || []).length
 }
 
 for (const sheets of [1, 3, 10]) {
-  const html = handwriteLabelPreviewHtml('日総 らくら砂川', sheets)
+  const html = handwriteLabelPreviewHtml('ダミー 顧客A', sheets)
   assert.strictEqual(count(html, /class="page"/g), sheets, `pages for ${sheets}`)
   assert.strictEqual(count(html, /class="cell"/g), sheets * 4, `cells for ${sheets}`)
-  assert.strictEqual(count(html, /日総 らくら砂川/g), sheets * 4)
+  assert.strictEqual(count(html, /ダミー 顧客A/g), sheets * 4)
   assert.strictEqual(count(html, /class="sama"/g), sheets * 4)
   assert.strictEqual(count(html, />様</g), sheets * 4)
   assert.ok(html.includes('class="guide"'))

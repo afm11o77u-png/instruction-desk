@@ -1,4 +1,4 @@
-"""ネーム情報の顧客名表記ゆれ（ダミー店BR→ダミー略A、明日香→明日佳 など）。"""
+"""ネーム情報の顧客名表記ゆれ（ダミー店BR→ダミー略A、〇〇→〇〇 など）。"""
 import dummy_local_terms  # noqa: F401  (dummy customer words)
 import json
 import sqlite3
@@ -16,7 +16,7 @@ import names
 ASHUKA_WRONG = 'ダミー店BW'
 ASHUKA_SLASH_WRONG = 'ダミー店BV'
 ASHUKA_RIGHT = 'ダミー店BU'
-ASHUKA_READING_WRONG = 'さっぽろしろいいわみざわみやのもりあすか'
+ASHUKA_READING_WRONG = 'まちがったよみ'
 ASHUKA_READING_RIGHT = 'ダミー店AH'
 
 
@@ -45,7 +45,7 @@ class NameCustomerCorrectionsTest(unittest.TestCase):
             ASHUKA_READING_RIGHT,
         )
         self.assertEqual(
-            names._correct_customer_reading(ASHUKA_WRONG, 'あすか'),
+            names._correct_customer_reading(ASHUKA_WRONG, 'よみ'),
             ASHUKA_READING_RIGHT,
         )
         self.assertEqual(names._correct_customer_reading('他社', 'たしゃ'), 'たしゃ')
@@ -75,7 +75,7 @@ class NameCustomerCorrectionsTest(unittest.TestCase):
                 c.execute(
                     '''INSERT INTO name_customers(source_key, source_index, source_name, reading, linked_name, link_status, retired)
                        VALUES(?,?,?,?,?,?,0)''',
-                    ('key-ashuka', 2, ASHUKA_WRONG, 'あすか', ASHUKA_WRONG, '対応'),
+                    ('key-ashuka', 2, ASHUKA_WRONG, 'よみ', ASHUKA_WRONG, '対応'),
                 )
                 names.schema(c)
                 row = c.execute(
@@ -153,7 +153,7 @@ class NameCustomerCorrectionsTest(unittest.TestCase):
                     'sourceKey': 'cust-ashuka',
                     'sourceIndex': 2,
                     'name': ASHUKA_WRONG,
-                    'reading': 'あすか',
+                    'reading': 'よみ',
                 }],
                 'formats': [],
             }

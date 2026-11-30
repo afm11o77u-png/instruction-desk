@@ -19,6 +19,7 @@ assert.deepStrictEqual(f.fixedLabelBuiltinNames(), [
   'ダミー顧客IG２課',
   'ダミー顧客IG１課',
   'ダミー顧客SG',
+  'パンツ股下・交換品',
   'ダミー顧客BU1',
   'ダミー顧客BU2',
   'ダミー顧客BU3',
