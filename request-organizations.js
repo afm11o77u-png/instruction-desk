@@ -75,7 +75,31 @@ function configurePanel(mode){const web=mode==='web-settings',picker=$('#org-cus
 let siteImported=false;
 // site_name_key.py と同じ照合：NFKC・空白/大小無視、先頭の会社名と末尾の「店」を外す。補助キーはブランド名（〇〇）を外したもの。
 // Store-brand prefixes are customer data: they come from /local-terms.js (site.brand.*), not from the code.
-if(typeof document!=='undefined'&&!window.LOCAL_TERMS){const lt=document.createElement('script');lt.src='/local-terms.js';document.head.appendChild(lt)}
+// 画面の例示（ページ名の例、拠点の例）は local_terms。値が無いときは顧客名を出さない。
+function requestWebExamples(terms){
+ const t=terms||{},pick=k=>String(t[k]||'').trim();
+ const name=pick('wr.page.example.name'),pageStore=pick('wr.page.example.store'),kindStore=pick('wr.kind.example.store');
+ const bits=[name?name+' 全店舗用':'全店舗用'];
+ if(pageStore)bits.push(pageStore+'用');
+ return {pagePlaceholder:'例：'+bits.join('、'),kindMark:kindStore?'例：'+kindStore+'、':'例：'};
+}
+function fillKindExample(text,terms){const ex=requestWebExamples(terms),s=String(text);return s.includes('例：、')?s.replace('例：、',ex.kindMark):s}
+function applyRequestWebExamples(){
+ if(typeof document==='undefined')return;
+ const terms=(typeof globalThis!=='undefined'&&globalThis.LOCAL_TERMS)||{};
+ const ex=requestWebExamples(terms);
+ const input=document.getElementById('org-page-name');
+ if(input)input.placeholder=ex.pagePlaceholder;
+ const root=document.getElementById('org-kind-help');
+ if(!root||typeof document.createTreeWalker!=='function')return;
+ const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+ let node;while((node=walker.nextNode())){if(!node.nodeValue.includes('例：、'))continue;node.nodeValue=fillKindExample(node.nodeValue,terms);break}
+}
+if(typeof document!=='undefined'){
+ const run=()=>applyRequestWebExamples();
+ if(window.LOCAL_TERMS)run();
+ else{const lt=document.createElement('script');lt.src='/local-terms.js';lt.onload=lt.onerror=run;(document.head||document.documentElement).appendChild(lt)}
+}
 function siteBrands(){const t=(typeof window!=='undefined'&&window.LOCAL_TERMS)||{};return Object.keys(t).filter(k=>/^site\.brand\.\d+$/.test(k)).sort().map(k=>t[k]).filter(Boolean)}
 function plainKey(s){return String(s??'').normalize('NFKC').replace(/\s+/g,'').toLowerCase()}
 function companyKey(name){let s=String(name??'').normalize('NFKC').trim();const corp=/^(?:株式会社|有限会社|\(株\)|\(有\))\s*|\s*(?:株式会社|有限会社|\(株\)|\(有\))$/g;s=s.replace(corp,'');while(s&&!/[\p{L}\p{Nd}]$/u.test(s))s=s.slice(0,-1);return plainKey(s.replace(corp,''))}

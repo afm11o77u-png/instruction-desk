@@ -140,6 +140,9 @@ MANIFEST = (
     ('stock.split.8', 'stock-desk/ledger_custom_rules.py', 253, 4, 253, 18, 'py'),
     ('wr.default.name', 'request-web.js', 312, 199, 312, 207, 'js'),
     ('wr.default.part', 'request-web.js', 312, 155, 312, 161, 'js'),
+    ('wr.kind.example.store', 'request-web.html', 8, 2842, 8, 2845, 'raw'),
+    ('wr.page.example.name', 'request-web.html', 11, 1482, 11, 1488, 'raw'),
+    ('wr.page.example.store', 'request-web.html', 11, 1494, 11, 1497, 'raw'),
 )
 
 
