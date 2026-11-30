@@ -1,6 +1,7 @@
 """まとめる→再照合後の代表名・色分離（fixtures only。実DB/在庫なし）。"""
 from __future__ import annotations
 
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import base64
 import sys
 import tempfile
@@ -73,10 +74,10 @@ class MergeRematchColorSplitTest(unittest.TestCase):
 
     def _ledger(self):
         return tiny_ledger_rows([
-            '㈱道新総合印刷,トムス㈱,00085-CVT-031,5.6ozＴシャツ ネイビー,S',
-            '㈱道新総合印刷,トムス㈱,00085-CVT-031,5.6ozＴシャツ ネイビー,M',
-            'グローヴ㈱,トムス㈱,00085-CVT-031,ヘビーウェイトＴ(ネイビー),S',
-            'グローヴ㈱,トムス㈱,00085-CVT-031,ヘビーウェイトＴ(ネイビー),M',
+            '㈱ダミー顧客UH,トムス㈱,00085-CVT-031,5.6ozＴシャツ ネイビー,S',
+            '㈱ダミー顧客UH,トムス㈱,00085-CVT-031,5.6ozＴシャツ ネイビー,M',
+            'ダミー顧客DV㈱,トムス㈱,00085-CVT-031,ヘビーウェイトＴ(ネイビー),S',
+            'ダミー顧客DV㈱,トムス㈱,00085-CVT-031,ヘビーウェイトＴ(ネイビー),M',
         ])
 
     def _assert_split_plan(self, g, *, name='5.6ozＴシャツ', color='ネイビー'):

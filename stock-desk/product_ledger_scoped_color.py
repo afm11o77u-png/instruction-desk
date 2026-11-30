@@ -1,7 +1,7 @@
 """旧CSV一括取り込み: 顧客・仕入先・別注に限定した色名補正。
 
 対象（3条件すべて＋商品名パターン）:
-  顧客: ㈱ＬＥＯＣ
+  顧客: 〇〇
   仕入先: (有)ユニスタイル
   品番: 別注
   商品名: 「エプロン」を含み、かつ「ブルー」と「サックス」の両方を含む
@@ -16,10 +16,14 @@
 from __future__ import annotations
 
 import product_ledger_paren as paren_classify
+import local_terms
 import stock
 import legacy_csv_import as legacy
 
-SCOPED_CUSTOMER = '㈱ＬＥＯＣ'
+def scoped_customer():
+    return local_terms.get('stock.scoped.customer')
+
+
 SCOPED_SUPPLIER = '(有)ユニスタイル'
 SCOPED_COLOR = 'ブルー・サックス'
 SCOPED_NAME = 'エプロン'
@@ -35,7 +39,7 @@ def party_match_key(value: str) -> str:
 def matches_scoped_parties(*, customer: str, supplier: str, code: str) -> bool:
     if not legacy.is_custom_order_code(stock.text(code) or ''):
         return False
-    if party_match_key(customer) != party_match_key(SCOPED_CUSTOMER):
+    if not scoped_customer() or party_match_key(customer) != party_match_key(scoped_customer()):
         return False
     if party_match_key(supplier) != party_match_key(SCOPED_SUPPLIER):
         return False
@@ -79,7 +83,7 @@ def extract_munedo_supplement(product_name: str, unclassified=None) -> str:
 
 
 def apply_scoped_color_correction(plan: dict, *, original_name: str) -> dict:
-    """括弧分類結果へ LEOC 別注エプロンの色名補正を上書きする。
+    """括弧分類結果へ 〇〇 別注エプロンの色名補正を上書きする。
 
     呼び出し側で matches_scoped_color_correction を確認済みであること。
     ユーザー手編集の上書きは呼び出し側でスキップする。

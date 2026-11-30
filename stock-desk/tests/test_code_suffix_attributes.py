@@ -1,6 +1,7 @@
 """品番の追加文字を属性で分ける。合成データのみ。実ファイルは使わない。"""
 from __future__ import annotations
 
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import base64
 import sys
 import tempfile
@@ -94,11 +95,11 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(a3000_1['baseCode'], 'α-3000')
         self.assertEqual(a3000_1['color'], 'ブラック')
         self.assertEqual(a3000_1['note'], '恵み野')
-        a3000_2 = suffix.classify_suffix('α‐3000 白 月寒・ダイイチ')
+        a3000_2 = suffix.classify_suffix('α‐3000 白 月寒・ダイダミーFM')
         self.assertFalse(a3000_2['needsConfirm'])
         self.assertEqual(a3000_2['baseCode'], 'α-3000')
         self.assertEqual(a3000_2['color'], 'ホワイト')
-        self.assertEqual(a3000_2['note'], '月寒・ダイイチ')
+        self.assertEqual(a3000_2['note'], '月寒・ダイダミーFM')
         pouch_res = suffix.classify_suffix('別注 ポーチの代替(900-5)', product_name='ウエストバッグ')
         self.assertFalse(pouch_res['needsConfirm'])
         self.assertEqual(pouch_res['baseCode'], '900-5')
@@ -112,7 +113,7 @@ class ClassifyTest(unittest.TestCase):
         self.assertTrue(buckle_2['registerAsParts'])
         self.assertEqual(suffix.classify_suffix('AZ-8618-003')['baseCode'], 'AZ-8618-003')
         self.assertFalse(suffix.classify_suffix('AZ-8618-003')['apply'])
-        midori = suffix.classify_suffix('NT7003上', supplier='ミドリ安全北海道', product_name='ジャンパー')
+        midori = suffix.classify_suffix('NT7003上', supplier='ミドリ安全ダミーGW', product_name='ジャンパー')
         self.assertEqual(midori['kind'], 'midori_position')
         self.assertFalse(midori['apply'])
         lower = suffix.classify_suffix('7-522下', supplier='仕入A', product_name='ズボン')
@@ -153,7 +154,7 @@ class ClassifyTest(unittest.TestCase):
         self.assertNotEqual(star['kind'], 'parts')
         fabric = suffix.classify_suffix(
             'NT7003難燃作業衣 生地', product_name='NT7003難燃作業衣 生地',
-            supplier='ミドリ安全北海道 釧路営業所',
+            supplier='ミドリ安全ダミーGW 釧路営業所',
         )
         self.assertTrue(fabric['registerAsParts'])
         self.assertFalse(fabric['needsConfirm'])
@@ -226,7 +227,7 @@ class ClassifyTest(unittest.TestCase):
         self.assertIn('廃番', discon2['note'])
 
         # 030 15mm (button with dimension)
-        btn = suffix.classify_suffix('030 15mm', product_name='日鉄作業衣用 ボタン', supplier='ミドリ安全北海道㈱ 室蘭営業所', size='-')
+        btn = suffix.classify_suffix('030 15mm', product_name='日鉄作業衣用 ボタン', supplier='ミドリ安全ダミーGW㈱ 室蘭営業所', size='-')
         self.assertFalse(btn['needsConfirm'])
         self.assertTrue(btn['registerAsParts'])
         self.assertEqual(btn['baseCode'], '030 15mm')
@@ -318,7 +319,7 @@ class ClassifyTest(unittest.TestCase):
         self.assertFalse(cocos['needsConfirm'])
 
         # 9910(3M)
-        m3 = suffix.classify_suffix('9910(3M)', product_name='反射材', supplier='ミドリ安全北海道㈱ 室蘭営業所')
+        m3 = suffix.classify_suffix('9910(3M)', product_name='反射材', supplier='ミドリ安全ダミーGW㈱ 室蘭営業所')
         self.assertTrue(m3['apply'])
         self.assertEqual(m3['baseCode'], '9910')
         self.assertEqual(m3['note'], '3M')

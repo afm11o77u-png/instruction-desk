@@ -1,4 +1,5 @@
-"""鱗幸食品：Excel 239–240 行に合わせた大・小ネーム更新（大は1段大汎用）。"""
+"""ダミー顧客UR：Excel 239–240 行に合わせた大・小ネーム更新（大は1段大汎用）。"""
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import json
 import sqlite3
 import sys
@@ -125,7 +126,7 @@ class RinkoNameFormatsTest(unittest.TestCase):
             with _connect(data_dir / 'desk.sqlite3') as c:
                 names.bind(data_dir)
                 names.schema(c)
-                rinko = _add_customer(c, 'rinko', '鱗幸食品')
+                rinko = _add_customer(c, 'rinko', 'ダミー顧客UR')
                 other = _add_customer(c, 'other', '他社サンプル')
                 large = _add_format(
                     c, rinko, 'id-large', '大ネーム',
@@ -283,7 +284,7 @@ class RinkoNameFormatsTest(unittest.TestCase):
             with _connect(data_dir / 'desk.sqlite3') as c:
                 names.bind(data_dir)
                 names.schema(c)
-                rinko = _add_customer(c, 'rinko', '鱗幸食品')
+                rinko = _add_customer(c, 'rinko', 'ダミー顧客UR')
                 # 小だけある
                 small = _add_format(
                     c, rinko, 'id-small', '小ネーム（フルネーム）',
@@ -307,7 +308,7 @@ class RinkoNameFormatsTest(unittest.TestCase):
             catalog_dir = data_dir / 'name-import'
             catalog_dir.mkdir(parents=True)
             catalog = {
-                'customers': [{'sourceKey': 'rinko', 'name': '鱗幸食品'}],
+                'customers': [{'sourceKey': 'rinko', 'name': 'ダミー顧客UR'}],
                 'formats': [{
                     'dbId': 1,
                     'customerKey': 'rinko',
@@ -327,7 +328,7 @@ class RinkoNameFormatsTest(unittest.TestCase):
             with _connect(data_dir / 'desk.sqlite3') as c:
                 names.bind(data_dir)
                 names.schema(c)
-                rinko = _add_customer(c, 'rinko', '鱗幸食品')
+                rinko = _add_customer(c, 'rinko', 'ダミー顧客UR')
                 # dbId と揃えるため id を明示せず、patch は identity/name でも探す
                 large = _add_format(
                     c, rinko, 'id-large', '大ネーム（上段自由入力・氏名）',

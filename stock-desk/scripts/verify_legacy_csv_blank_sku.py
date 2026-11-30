@@ -124,7 +124,7 @@ def main():
     # 実運用禁止のため一時DBのみ。件数が多いので allow せず、対象外以外の create を確定。
     # 全件 commit は重いので、制服・部品サンプル行だけ includeRowNos で試験する。
     sample_nos = []
-    for pair in legacy_csv_import.UNIFORM_BLANK_SKU_PAIRS:
+    for pair in legacy_csv_import.uniform_blank_sku_pairs():
         for r in blank_rows:
             if (
                 legacy_csv_import.identity_match_key(r['csv'].get('customer'))
@@ -163,7 +163,7 @@ def main():
             and any(
                 legacy_csv_import.identity_match_key(r['csv'].get('productName'))
                 == legacy_csv_import.identity_match_key(p[1])
-                for p in legacy_csv_import.UNIFORM_BLANK_SKU_PAIRS
+                for p in legacy_csv_import.uniform_blank_sku_pairs()
             )
         )
     else:
@@ -202,7 +202,7 @@ def main():
                 and legacy_csv_import.identity_match_key(r['csv'].get('customer'))
                 == legacy_csv_import.identity_match_key(a)
             )
-            for a, b in legacy_csv_import.UNIFORM_BLANK_SKU_PAIRS
+            for a, b in legacy_csv_import.uniform_blank_sku_pairs()
         },
         'trialImport': {
             'includeRowNos': sample_nos,

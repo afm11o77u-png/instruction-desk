@@ -414,3 +414,6 @@ async function openBoxWaitingList(){
 }
 const boxWaitingOpen=document.createElement('button');boxWaitingOpen.type='button';boxWaitingOpen.id='boxwaitingopen';boxWaitingOpen.textContent='修理・在庫待ち一覧';boxWaitingOpen.hidden=true;boxWaitingOpen.onclick=openBoxWaitingList;
 document.getElementById('openshipped')?.insertAdjacentElement('beforebegin',boxWaitingOpen);
+
+// Customer suggestions come from local_terms (/local-terms.js), not from the page.
+(()=>{if(typeof document==='undefined')return;const dl=document.getElementById('customers'),t=window.LOCAL_TERMS||{};if(!dl||dl.options.length)return;Object.keys(t).filter(k=>/^desk\.customers\.\d+$/.test(k)).sort().forEach(k=>{const o=document.createElement('option');o.value=t[k];dl.appendChild(o)})})();

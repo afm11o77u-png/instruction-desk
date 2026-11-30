@@ -14,6 +14,7 @@ import re
 import sqlite3
 
 from auth import log
+import local_terms
 
 # 宛名書き画面を開ける役割。account.js の data-view="labels" と揃える。
 VIEW_ROLES = frozenset({'owner', 'floor', 'floor2', 'floor3', 'warehouse'})
@@ -28,17 +29,17 @@ DEPT_MAX = 24
 KINDS = frozenset({'tiers', 'departments'})
 
 # fixed_label.js の組み込み書式名。同じ名前では登録できない。
-BUILTIN_NAMES = (
-    'だるま食品銭函工場',
-    '日鉄FT',
-    'ローズデリカ２課',
-    'ローズデリカ１課',
-    '石屋商事',
-    'ひまわり1',
-    'ひまわり2',
-    'ひまわり3',
-    'ひまわり4',
-)
+BUILTIN_KEYS = ('fl.b1.name', 'fl.b2.name', 'fl.b3.name', 'fl.b4.name', 'fl.b5.name')
+
+
+def builtin_names():
+    """Names of the built-in formats (customer names come from local_terms)."""
+    names = [local_terms.get(k) for k in BUILTIN_KEYS]
+    names.append('パンツ股下・交換品')
+    prefix = local_terms.get('fl.hm.prefix')
+    if prefix:
+        names += [prefix + str(n) for n in range(1, 5)]
+    return tuple(n for n in names if n)
 
 _CONTROL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\ufeff]')
 _BLANK = re.compile(r'[\s\u3000]+')
@@ -171,7 +172,7 @@ def _draft(data):
     name = _line(data.get('name'), NAME_LIMIT, '保存名')
     if _is_blank(name) or not 1 <= len(name) <= NAME_LIMIT:
         raise ValueError('保存名を1～80文字で入力してください。')
-    if name in BUILTIN_NAMES:
+    if name in builtin_names():
         raise ValueError('この名前は組み込みの書式で使われています。別の名前にしてください。')
     kind = data.get('kind')
     payload = _payload(kind, data.get('payload'))

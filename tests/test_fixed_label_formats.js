@@ -1,3 +1,4 @@
+globalThis.LOCAL_TERMS = require('./dummy_local_terms.json');
 'use strict'
 /* 登録した定型書式のプレビュー。組み込みのだるま・石屋はここでも回帰する。 */
 const assert = require('assert')
@@ -11,17 +12,18 @@ assert.strictEqual(f.fixedLabelIsPrintOnly(), true)
 assert.strictEqual(f.fixedLabelMutatesOrders(), false)
 assert.strictEqual(f.listFixedLabelFormats()[0].id, 'daruma-zenibako')
 assert.strictEqual(f.getFixedLabelFormat('ishiya-2242').kind, 'page-image')
-assert.strictEqual(f.getFixedLabelFormat('ishiya-2242').name, '石屋商事')
+assert.strictEqual(f.getFixedLabelFormat('ishiya-2242').name, 'ダミー顧客SG')
 assert.deepStrictEqual(f.fixedLabelBuiltinNames(), [
-  'だるま食品銭函工場',
-  '日鉄FT',
-  'ローズデリカ２課',
-  'ローズデリカ１課',
-  '石屋商事',
-  'ひまわり1',
-  'ひまわり2',
-  'ひまわり3',
-  'ひまわり4',
+  'ダミー顧客BM銭函工場',
+  'ダミー店BS',
+  'ダミー顧客IG２課',
+  'ダミー顧客IG１課',
+  'ダミー顧客SG',
+  'パンツ股下・交換品',
+  'ダミー顧客BU1',
+  'ダミー顧客BU2',
+  'ダミー顧客BU3',
+  'ダミー顧客BU4',
 ])
 
 const builtin = f.fixedLabelPreviewHtml('daruma-zenibako', 3)
@@ -40,13 +42,13 @@ assert.strictEqual(count(ishiya, /class="cell/g), 0)
 const tiers = {
   name: '長尾様行',
   kind: 'tiers',
-  payload: { lines: ['石屋商事', '長尾様行', '納品日　月　日'] },
+  payload: { lines: ['ダミー顧客SG', '長尾様行', '納品日　月　日'] },
 }
 for (const sheets of [1, 3]) {
   const html = f.savedFixedLabelPreviewHtml(tiers, sheets)
   assert.strictEqual(count(html, /class="page"/g), sheets, `tier pages ${sheets}`)
   assert.strictEqual(count(html, /class="cell tiers"/g), sheets * 4, `tier cells ${sheets}`)
-  assert.strictEqual(count(html, /石屋商事/g), sheets * 4)
+  assert.strictEqual(count(html, /ダミー顧客SG/g), sheets * 4)
   assert.strictEqual(count(html, /長尾様行/g), sheets * 4)
   assert.strictEqual(count(html, /納品日　月　日/g), sheets * 4)
   assert.ok(html.includes('white-space:pre-wrap'))
@@ -70,13 +72,13 @@ const departments = ['製造１課', '製造２課', '衛生']
 const deptRecord = {
   name: '銭函チェック',
   kind: 'departments',
-  payload: { customer: 'だるま食品銭函工場', departments },
+  payload: { customer: 'ダミー顧客BM銭函工場', departments },
 }
 for (const sheets of [1, 3]) {
   const html = f.savedFixedLabelPreviewHtml(deptRecord, sheets)
   assert.strictEqual(count(html, /class="page"/g), sheets)
   assert.strictEqual(count(html, /class="cell depts"/g), sheets * 4)
-  assert.strictEqual(count(html, /だるま食品銭函工場/g), sheets * 4)
+  assert.strictEqual(count(html, /ダミー顧客BM銭函工場/g), sheets * 4)
   assert.strictEqual(count(html, /□/g), departments.length * 4 * sheets)
   assert.ok(html.includes('>NO.</span>'))
   assert.ok(html.includes('class="name-row"'))
@@ -124,14 +126,14 @@ assert.strictEqual(f.validateSavedFixedLabelPrintInput(deptRecord, 2).sheetCount
 const draft = f.validateFixedLabelDraft({
   name: '  長尾様行  ',
   kind: 'tiers',
-  payload: { lines: [' 石屋商事 ', '長尾様行', '納品日　月　日'] },
+  payload: { lines: [' ダミー顧客SG ', '長尾様行', '納品日　月　日'] },
 })
 assert.strictEqual(draft.ok, true)
 assert.strictEqual(draft.name, '長尾様行')
-assert.strictEqual(draft.payload.lines[0], '石屋商事')
+assert.strictEqual(draft.payload.lines[0], 'ダミー顧客SG')
 assert.strictEqual(draft.payload.lines[2], '納品日　月　日')
 assert.strictEqual(f.validateFixedLabelDraft({
-  name: '石屋商事',
+  name: 'ダミー顧客SG',
   kind: 'tiers',
   payload: { lines: ['あ', 'い', 'う'] },
 }).ok, false)
@@ -172,19 +174,19 @@ assert.strictEqual(f.parseSavedFixedLabelSelectValue('saved:0'), null)
 assert.strictEqual(f.parseSavedFixedLabelSelectValue('saved:01'), 1)
 assert.strictEqual(f.parseSavedFixedLabelSelectValue('saved:1abc'), null)
 
-const cell = f.tierCellHtml(['石屋商事', '長尾様行', '納品日　月　日'])
+const cell = f.tierCellHtml(['ダミー顧客SG', '長尾様行', '納品日　月　日'])
 assert.strictEqual(count(cell, /class="tierline"/g), 3)
 assert.throws(() => f.departmentCellHtml('', []), /部署名|顧客名/)
 
 const plain = {
   name: '固定だけ',
   kind: 'departments',
-  payload: { customer: 'サザエ食品', departments: ['事務所', '工場'] },
+  payload: { customer: 'ダミー顧客EX', departments: ['事務所', '工場'] },
 }
 const plainBefore = JSON.stringify(plain)
 const plainHtml = f.savedFixedLabelPreviewHtml(plain, 1, null, '宮の沢店')
 assert.strictEqual(JSON.stringify(plain), plainBefore)
-assert.ok(plainHtml.includes('>サザエ食品</div>') || plainHtml.includes('サザエ食品'))
+assert.ok(plainHtml.includes('>ダミー顧客EX</div>') || plainHtml.includes('ダミー顧客EX'))
 assert.ok(!plainHtml.includes('宮の沢店'))
 assert.ok(!plainHtml.includes('class="title-store"'))
 assert.ok(plainHtml.includes('class="title"'))
@@ -192,7 +194,7 @@ assert.ok(plainHtml.includes('class="title"'))
 const slotted = {
   name: '店舗ひな形',
   kind: 'departments',
-  payload: { customer: 'サザエ食品', departments: ['事務所', '工場'], storeSlot: true },
+  payload: { customer: 'ダミー顧客EX', departments: ['事務所', '工場'], storeSlot: true },
 }
 const slottedBefore = JSON.stringify(slotted)
 assert.strictEqual(f.validateSavedFixedLabelPrintInput(slotted, 1, '').ok, false)
@@ -202,7 +204,7 @@ assert.strictEqual(JSON.stringify(slotted), slottedBefore)
 const storeCell = printed.slice(printed.indexOf('<section class="cell depts">'))
 assert.ok(storeCell.includes('class="title title-row"'))
 assert.ok(storeCell.includes('class="title-customer"'))
-assert.ok(storeCell.includes('>サザエ食品</div>'))
+assert.ok(storeCell.includes('>ダミー顧客EX</div>'))
 assert.ok(storeCell.includes('class="title-store"'))
 assert.ok(storeCell.includes('>宮の沢店</div>'))
 assert.ok(storeCell.indexOf('title-customer') < storeCell.indexOf('title-store'))
@@ -235,12 +237,12 @@ assert.strictEqual(f.validateFixedLabelPreviewInput({
   kind: 'departments',
   sheetCount: 1,
   storeName: '銭函店',
-  payload: { customer: 'だるま食品', departments: ['製造'], storeSlot: true, storeName: '保存してはいけない' },
+  payload: { customer: 'ダミー顧客BM', departments: ['製造'], storeSlot: true, storeName: '保存してはいけない' },
 }).storeName, '銭函店')
 assert.strictEqual(f.validateFixedLabelPreviewInput({
   kind: 'departments',
   sheetCount: 1,
-  payload: { customer: 'だるま食品', departments: ['製造'], storeSlot: true },
+  payload: { customer: 'ダミー顧客BM', departments: ['製造'], storeSlot: true },
 }).ok, false)
 assert.strictEqual(f.validateFixedLabelPreviewInput({
   kind: 'tiers',
@@ -250,24 +252,24 @@ assert.strictEqual(f.validateFixedLabelPreviewInput({
 assert.strictEqual(f.validateFixedLabelDraft({
   name: '店舗ひな形',
   kind: 'departments',
-  payload: { customer: 'サザエ食品', departments: ['事務所'], storeSlot: true, storeName: '宮の沢店' },
+  payload: { customer: 'ダミー顧客EX', departments: ['事務所'], storeSlot: true, storeName: '宮の沢店' },
 }).payload.storeName, undefined)
 assert.strictEqual(f.validateFixedLabelDraft({
   name: '店舗ひな形',
   kind: 'departments',
-  payload: { customer: 'サザエ食品', departments: ['事務所'], storeSlot: true },
+  payload: { customer: 'ダミー顧客EX', departments: ['事務所'], storeSlot: true },
 }).payload.storeSlot, true)
 assert.strictEqual(f.validateFixedLabelDraft({
   name: '普通',
   kind: 'departments',
-  payload: { customer: 'サザエ食品', departments: ['事務所'] },
+  payload: { customer: 'ダミー顧客EX', departments: ['事務所'] },
 }).payload.storeSlot, undefined)
 
 function deptCell(payload, storeName) {
   return f.savedFixedLabelPreviewHtml({ name: '確認', kind: 'departments', payload }, 1, null, storeName)
     .slice(f.savedFixedLabelPreviewHtml({ name: '確認', kind: 'departments', payload }, 1, null, storeName).indexOf('<section'))
 }
-const withNo = deptCell({ customer: 'サザエ食品', departments: ['事務所'] })
+const withNo = deptCell({ customer: 'ダミー顧客EX', departments: ['事務所'] })
 assert.ok(withNo.includes('class="no"'))
 assert.ok(withNo.includes('>NO.</span>'))
 assert.ok(withNo.includes('>様</div>'))
@@ -275,7 +277,7 @@ assert.ok(withNo.includes('新規　交換　その他'))
 assert.ok(withNo.indexOf('class="checks') < withNo.indexOf('class="no"'))
 assert.ok(withNo.indexOf('class="no"') < withNo.indexOf('class="name-row"'))
 
-const withoutNo = deptCell({ customer: 'サザエ食品', departments: ['事務所'], printNo: false })
+const withoutNo = deptCell({ customer: 'ダミー顧客EX', departments: ['事務所'], printNo: false })
 assert.ok(!withoutNo.includes('class="no"'))
 assert.ok(!withoutNo.includes('>NO.</span>'))
 assert.ok(withoutNo.includes('class="idblock"'))
@@ -287,11 +289,11 @@ assert.ok(withoutNo.indexOf('class="checks') < withoutNo.indexOf('class="name-ro
 assert.ok(withoutNo.indexOf('class="name-row"') < withoutNo.indexOf('class="footer"'))
 
 const withoutNoStore = deptCell({
-  customer: 'サザエ食品', departments: ['事務所'], printNo: false, storeSlot: true,
+  customer: 'ダミー顧客EX', departments: ['事務所'], printNo: false, storeSlot: true,
 }, '札幌店')
 assert.ok(withoutNoStore.includes('class="title title-row"'))
 assert.ok(withoutNoStore.includes('>札幌店</div>'))
-assert.ok(withoutNoStore.includes('>サザエ食品</div>'))
+assert.ok(withoutNoStore.includes('>ダミー顧客EX</div>'))
 assert.ok(withoutNoStore.indexOf('title-customer') < withoutNoStore.indexOf('title-store'))
 assert.ok(!withoutNoStore.includes('class="no"'))
 assert.ok(withoutNoStore.includes('>様</div>'))
@@ -303,30 +305,30 @@ assert.ok(longHtml.includes(longName))
 assert.ok(longHtml.includes('class="title title-row"'))
 assert.ok(longHtml.includes('class="no"'))
 assert.ok(f.FIXED_LABEL_CSS.includes('.cell{') && f.FIXED_LABEL_CSS.includes('overflow:hidden'))
-const noStoreNoLine = deptCell({ customer: 'サザエ食品', departments: ['事務所'], printNo: false })
+const noStoreNoLine = deptCell({ customer: 'ダミー顧客EX', departments: ['事務所'], printNo: false })
 assert.ok(!noStoreNoLine.includes('class="title title-row"'))
 assert.ok(!noStoreNoLine.includes('class="no"'))
 assert.ok(noStoreNoLine.includes('class="title"'))
 
-const explicitOn = deptCell({ customer: 'サザエ食品', departments: ['事務所'], printNo: true })
+const explicitOn = deptCell({ customer: 'ダミー顧客EX', departments: ['事務所'], printNo: true })
 assert.ok(explicitOn.includes('class="no"'))
 
 const savedOff = f.validateFixedLabelDraft({
   name: 'Noなし',
   kind: 'departments',
-  payload: { customer: 'サザエ食品', departments: ['事務所'], printNo: false },
+  payload: { customer: 'ダミー顧客EX', departments: ['事務所'], printNo: false },
 })
 assert.strictEqual(savedOff.payload.printNo, false)
 const savedOn = f.validateFixedLabelDraft({
   name: 'Noあり',
   kind: 'departments',
-  payload: { customer: 'サザエ食品', departments: ['事務所'], printNo: true },
+  payload: { customer: 'ダミー顧客EX', departments: ['事務所'], printNo: true },
 })
 assert.strictEqual(savedOn.payload.printNo, undefined)
 const legacy = f.validateFixedLabelDraft({
   name: '旧',
   kind: 'departments',
-  payload: { customer: 'サザエ食品', departments: ['事務所'] },
+  payload: { customer: 'ダミー顧客EX', departments: ['事務所'] },
 })
 assert.strictEqual(legacy.payload.printNo, undefined)
 assert.ok(deptCell(legacy.payload).includes('class="no"'))
@@ -354,7 +356,7 @@ assert.ok(!ishiyaPage.includes('class="cell tiers"'))
 assert.strictEqual(f.validateFixedLabelDraft({
   name: '不正',
   kind: 'departments',
-  payload: { customer: 'サザエ食品', departments: ['事務所'], printNo: 'no' },
+  payload: { customer: 'ダミー顧客EX', departments: ['事務所'], printNo: 'no' },
 }).ok, false)
 
 console.log('ok')

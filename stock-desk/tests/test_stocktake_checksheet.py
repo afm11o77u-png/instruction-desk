@@ -1,3 +1,4 @@
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import base64
 import io
 import unittest
@@ -77,15 +78,15 @@ class CheckSheetTest(unittest.TestCase):
 
     def test_sheet_titles_unique(self):
         used = set()
-        self.assertEqual(cs.sheet_title('株式会社ころころ', used), '株式会社ころころ')
-        self.assertEqual(cs.sheet_title('株式会社ころころ', used), '株式会社ころころ(2)')
+        self.assertEqual(cs.sheet_title('株式会社ダミー顧客BE', used), '株式会社ダミー顧客BE')
+        self.assertEqual(cs.sheet_title('株式会社ダミー顧客BE', used), '株式会社ダミー顧客BE(2)')
         self.assertEqual(cs.sheet_title('A/B:C*[x]?', used), 'ABCx')
         self.assertEqual(len(cs.sheet_title('あ' * 40, used)), 31)
 
     def test_input_columns_fit_a4(self):
-        # 雛形: 通常の仕入先なら入力欄5、「石屋商事　インフォメーション・チケット」があると3
+        # 雛形: 通常の仕入先なら入力欄5、「ダミー顧客SG　インフォメーション・チケット」があると3
         self.assertEqual(st.check_layout(['住商モンブラン㈱', '㈱マジェステックストレード'])['checkCols'], 5)
-        lay = st.check_layout(['石屋商事　インフォメーション・チケット'])
+        lay = st.check_layout(['ダミー顧客SG　インフォメーション・チケット'])
         self.assertEqual(lay['checkCols'], 3)
         px = st.col_px(lay['supplierWidth']) + sum(map(st.col_px, st.FIXED_WIDTHS.values())) + st.col_px(st.INPUT_WIDTH) * 4
         self.assertLessEqual(px, st.PRINT_PX)
@@ -95,7 +96,7 @@ class CheckSheetTest(unittest.TestCase):
     def test_variable_columns_export_import(self):
         folder, c, cu, other = self._sheet()
         with folder, c:
-            c.execute("UPDATE suppliers SET name='石屋商事　インフォメーション・チケット'")
+            c.execute("UPDATE suppliers SET name='ダミー顧客SG　インフォメーション・チケット'")
             s = st.get(c, '2026-10')
             self.assertEqual(s['blocks'][0]['checkCols'], 3)
             self.assertEqual(len(s['rows'][0]['checks']), 3)

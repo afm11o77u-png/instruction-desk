@@ -1,3 +1,4 @@
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import unittest
 import tempfile
 from pathlib import Path
@@ -18,9 +19,9 @@ class CustomerUnifyAndAutoMatchTest(unittest.TestCase):
     def test_customer_duplicate_preview_and_apply(self):
         c = self.c
         # 1. 重複顧客を作成
-        # 石屋商事: 半角 ID 1, 全角 ID 2
-        c.execute("INSERT INTO customers (name, created_at, updated_at) VALUES ('石屋商事 オーバーザムーン他2ヶ所', '2026-01-01', '2026-01-01')")
-        c.execute("INSERT INTO customers (name, created_at, updated_at) VALUES ('石屋商事　オーバーザムーン他2ヶ所', '2026-01-01', '2026-01-01')")
+        # ダミー顧客SG: 半角 ID 1, 全角 ID 2
+        c.execute("INSERT INTO customers (name, created_at, updated_at) VALUES ('ダミー顧客SN', '2026-01-01', '2026-01-01')")
+        c.execute("INSERT INTO customers (name, created_at, updated_at) VALUES ('ダミー顧客SG　オーバーザムーン他2ヶ所', '2026-01-01', '2026-01-01')")
         # 柳月: ㈱あり ID 3, ㈱なし ID 4
         c.execute("INSERT INTO customers (name, created_at, updated_at) VALUES ('㈱柳月', '2026-01-01', '2026-01-01')")
         c.execute("INSERT INTO customers (name, created_at, updated_at) VALUES ('柳月', '2026-01-01', '2026-01-01')")
@@ -30,9 +31,9 @@ class CustomerUnifyAndAutoMatchTest(unittest.TestCase):
         prev = stock.preview_customer_duplicates(c)
         self.assertEqual(prev['count'], 2)
 
-        ishiya = next(g for g in prev['duplicates'] if '石屋商事' in g['target']['name'])
+        ishiya = next(g for g in prev['duplicates'] if 'ダミー顧客SG' in g['target']['name'])
         # 半角スペース側が target になっていること
-        self.assertEqual(ishiya['target']['name'], '石屋商事 オーバーザムーン他2ヶ所')
+        self.assertEqual(ishiya['target']['name'], 'ダミー顧客SN')
 
         ryugetsu = next(g for g in prev['duplicates'] if '柳月' in g['target']['name'])
         # ㈱あり側が target になっていること
@@ -48,8 +49,8 @@ class CustomerUnifyAndAutoMatchTest(unittest.TestCase):
         prev_after = stock.preview_customer_duplicates(c)
         self.assertEqual(prev_after['count'], 0)
         remaining = [r['name'] for r in c.execute('SELECT name FROM customers ORDER BY id')]
-        self.assertIn('石屋商事 オーバーザムーン他2ヶ所', remaining)
-        self.assertNotIn('石屋商事　オーバーザムーン他2ヶ所', remaining)
+        self.assertIn('ダミー顧客SN', remaining)
+        self.assertNotIn('ダミー顧客SG　オーバーザムーン他2ヶ所', remaining)
         self.assertIn('㈱柳月', remaining)
         self.assertNotIn('柳月', remaining)
 

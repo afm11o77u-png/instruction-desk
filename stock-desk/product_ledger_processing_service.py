@@ -183,7 +183,7 @@ _SERVICE_SUFFIX_RE = re.compile(
     r'サイズ変更|サイズ直し|サイズダウン|サイズアップ|付け|補修|外し|取り外し|取外し|'
     r'交換|修理|直し|作製|貼替|張替|詰め|潰し)$'
 )
-# 顧客固有の「〜用」接頭（わらく堂用上衣加工 など）
+# 顧客固有の「〜用」接頭（〇〇用上衣加工 など）
 _CUSTOMER_USE_RE = re.compile(r'^(.+?用)(.+)$')
 _PAREN_INNER_RE = re.compile(r'[（(]([^（）()]*)[）)]')
 
@@ -399,7 +399,7 @@ def is_elms_embroidery_alias(service_name: str) -> bool:
 def is_embroidery_class_name(service_name: str) -> bool:
     """既存の刺繍類か。刺繍なしは対象外。
 
-    LEOC刺繍の LEOC は刺繍する文字であり、顧客名・仕入先名ではない。
+    〇〇刺繍の 〇〇 は刺繍する文字であり、顧客名・仕入先名ではない。
     """
     raw = stock.text(service_name)
     if not raw:
@@ -633,7 +633,7 @@ def _strip_parens_keep_inner(value: str):
 
 
 def _strip_customer_use_prefix(value: str):
-    """『わらく堂用上衣加工』→ (『わらく堂用』, 『上衣加工』)。無ければ ('', value)。"""
+    """『〇〇用上衣加工』→ (『〇〇用』, 『上衣加工』)。無ければ ('', value)。"""
     t = stock.text(value) or ''
     m = _CUSTOMER_USE_RE.match(t)
     if not m:
@@ -876,8 +876,8 @@ def _extract_composition_label(raw: str) -> str:
 def extract_row_specific_specs(product_name: str, paren_processing: str = '') -> dict:
     """共通加工名とは別に、位置・寸法・顧客固有仕様を保持する。
 
-    例: わらく堂用上衣加工（衿・裾・袖）
-      → customerUse=わらく堂用 / parenSpecs=衿・裾・袖 / 共通名は上衣加工
+    例: 〇〇用上衣加工（衿・裾・袖）
+      → customerUse=〇〇用 / parenSpecs=衿・裾・袖 / 共通名は上衣加工
     """
     raw = stock.text(product_name)
     specs = {

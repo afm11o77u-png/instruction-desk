@@ -1,4 +1,5 @@
-"""鱗幸食品の先方から指定：黄色は色一覧のみ。黄色専用見本は削除し再追加しない。"""
+"""ダミー顧客URの先方から指定：黄色は色一覧のみ。黄色専用見本は削除し再追加しない。"""
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import json
 import sqlite3
 import struct
@@ -131,7 +132,7 @@ class RinkoYellowTest(unittest.TestCase):
             with _connect(db) as c:
                 names.bind(data_dir)
                 names.schema(c)
-                rinko = _add_customer(c, 'rinko', '鱗幸食品')
+                rinko = _add_customer(c, 'rinko', 'ダミー顧客UR')
                 other = _add_customer(c, 'other', '他社サンプル')
                 rinko_mix = _add_format(
                     c, rinko, 'id-rinko-mix', '大ネーム',
@@ -228,7 +229,7 @@ class RinkoYellowTest(unittest.TestCase):
             with _connect(db) as c:
                 names.bind(data_dir)
                 names.schema(c)
-                rinko = _add_customer(c, 'rinko', '鱗幸食品')
+                rinko = _add_customer(c, 'rinko', 'ダミー顧客UR')
                 large = _add_format(
                     c, rinko, 'id-large', '大ネーム（上段自由入力・氏名）',
                     fixed_color='先方から指定',
@@ -341,7 +342,7 @@ class RinkoYellowTest(unittest.TestCase):
                 'formatCount': 2,
                 'imageCount': 1,
                 'customers': [
-                    {'sourceKey': 'rinko', 'sourceIndex': 1, 'name': '鱗幸食品', 'reading': ''},
+                    {'sourceKey': 'rinko', 'sourceIndex': 1, 'name': 'ダミー顧客UR', 'reading': ''},
                     {'sourceKey': 'other', 'sourceIndex': 2, 'name': '別会社', 'reading': ''},
                 ],
                 'formats': [
@@ -403,7 +404,7 @@ class RinkoYellowTest(unittest.TestCase):
                     '''SELECT f.* FROM name_formats f
                        JOIN name_customers cu ON cu.id=f.customer_id
                        WHERE cu.source_name=?''',
-                    ('鱗幸食品',),
+                    ('ダミー顧客UR',),
                 ).fetchone()
                 self.assertEqual(names.mix_colors_for(rinko_fmt), names.RINKO_MIX_COLORS)
                 self.assertEqual(_sample_papers(c, rinko_fmt['id']), ['先方から指定'])

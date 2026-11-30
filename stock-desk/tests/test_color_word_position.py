@@ -1,4 +1,5 @@
 """色語の位置（先頭／末尾）だけが違う商品名を同一商品にそろえる。"""
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import sys
 import unittest
 from pathlib import Path
@@ -7,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import legacy_code_assign as a  # noqa: E402
 
 
-def rows(*names, customer='よつ葉乳業㈱', code='別注'):
+def rows(*names, customer='ダミー顧客CE㈱', code='別注'):
     return [(i, {'顧客': customer, '商品コード': code, '商品名': n}) for i, n in enumerate(names)]
 
 

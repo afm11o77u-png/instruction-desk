@@ -15,6 +15,7 @@ import re
 import unicodedata
 from collections import defaultdict
 
+import local_terms
 import stock
 
 # 旧 CSV 列（実ファイル先頭行に合わせる）
@@ -41,13 +42,15 @@ COMPANY_FORMS = (
 )
 
 # 品番空欄でも制服として取り込む例外（顧客名×商品名。空白種類だけ正規化して完全一致）
-UNIFORM_BLANK_SKU_PAIRS = frozenset((
-    ('グローヴ㈱', 'チェック柄ベスト(ムーリベッキ)'),
-    ('グローヴ㈱', '衣装係ストレートパンツ'),
-    ('石屋商事 パーク共通', '黒ロングコート'),
-    ('日鉄ファーストテック㈱', '耐切創夏ＪＰ'),
-    ('明日佳病院（事務', '事務マタニティドレス'),
-))
+def uniform_blank_sku_pairs():
+    """(customer, product) pairs; customer names come from local_terms."""
+    return frozenset(p for p in (
+        (local_terms.get('stock.blank.1'), 'チェック柄ベスト(ムーリベッキ)'),
+        (local_terms.get('stock.blank.2'), '衣装係ストレートパンツ'),
+        (local_terms.get('stock.blank.3'), '黒ロングコート'),
+        (local_terms.get('stock.blank.4'), '耐切創夏ＪＰ'),
+        (local_terms.get('stock.blank.5'), '事務マタニティドレス'),
+    ) if p[0])
 
 STATUS_CREATE = 'create'          # 新規追加（在庫なし→登録）
 STATUS_REUSE = 'reuse'            # 既存マスター使用（在庫新規）
@@ -77,16 +80,17 @@ def identity_match_key(value):
     return _collapse_space(value)
 
 
-UNIFORM_BLANK_SKU_KEYS = frozenset(
-    (identity_match_key(c), identity_match_key(n)) for c, n in UNIFORM_BLANK_SKU_PAIRS
-)
+def uniform_blank_sku_keys():
+    return frozenset(
+        (identity_match_key(c), identity_match_key(n)) for c, n in uniform_blank_sku_pairs()
+    )
 
 
 def is_uniform_blank_sku_exception(customer_name, product_name):
     return (
         identity_match_key(customer_name),
         identity_match_key(product_name),
-    ) in UNIFORM_BLANK_SKU_KEYS
+    ) in uniform_blank_sku_keys()
 
 
 def proposed_blank_sku_category(customer_name, product_name):

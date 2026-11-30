@@ -1,3 +1,4 @@
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import sys, tempfile, unittest, os
 from pathlib import Path
 
@@ -25,7 +26,7 @@ class OfficeCodeColumnTest(unittest.TestCase):
             c = stock.connect(os.path.join(d, 't.db'))
             stock.initialize(c)
             t = stock.now()
-            cid = stock.save_customer(c, {'name': '㈱ＬＥＯＣ', 'officeCode': '4015'})['id']
+            cid = stock.save_customer(c, {'name': 'ダミー店AU', 'officeCode': '4015'})['id']
             pid = c.execute('INSERT INTO products(code,name,created_at,updated_at) VALUES(?,?,?,?)', ('X1', '品', t, t)).lastrowid
             cp = c.execute('INSERT INTO customer_products(customer_id,product_id,created_at,updated_at) VALUES(?,?,?,?)', (cid, pid, t, t)).lastrowid
             loc = c.execute('SELECT id FROM locations LIMIT 1').fetchone()[0]

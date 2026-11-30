@@ -1,3 +1,4 @@
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import base64, io, json, os, sqlite3, sys, tempfile, unittest
 from pathlib import Path
 
@@ -93,12 +94,12 @@ class RulesTest(Base):
 
     def test_customer_spread_across_split_products(self):
         # 同じ品番が顧客ごとに別商品として登録されていても顧客間2倍ルールで比較する
-        p1 = self.lot('北の食品', 'DBP6713', 'L', 24, name='帽子（緑）')
+        p1 = self.lot('ダミー顧客JH', 'DBP6713', 'L', 24, name='帽子（緑）')
         self.ids.pop(('p', 'DBP6713', 'S1'))
-        p2 = self.lot('釧路丸水', 'DBP6713', 'L', 1150, name='頭巾')
+        p2 = self.lot('ダミー顧客UK', 'DBP6713', 'L', 1150, name='頭巾')
         self.assertNotEqual(p1, p2)
         stock_prices.run_initial(self.c, {}, srows=[
-            self.st('北の食品', 'DBP6713', 'L', 24, name='帽子（緑）'), self.st('釧路丸水', 'DBP6713', 'L', 1150, name='頭巾')])
+            self.st('ダミー顧客JH', 'DBP6713', 'L', 24, name='帽子（緑）'), self.st('ダミー顧客UK', 'DBP6713', 'L', 1150, name='頭巾')])
         self.assertEqual(self.base(p1, 'L'), (24, 'review', stock_prices.REASON_CUSTOMER_SPREAD))
         self.assertEqual(self.base(p2, 'L'), (1150, 'review', stock_prices.REASON_CUSTOMER_SPREAD))
 
@@ -145,11 +146,11 @@ class MatchTest(Base):
         b = self.lot('C', '6991-099', 'L', 100)
         z = self.lot('C', '00051', 'F', 100)
         d = self.lot('C', '2023-01', 'F', 100)
-        m = self.lot('㈱道新総合印刷', '9008-1', 'F', 100)
+        m = self.lot('㈱ダミー顧客UH', '9008-1', 'F', 100)
         res = stock_prices.run_initial(self.c, {}, srows=[
             self.st('㈱AB ', 105.0, 'Ｍ', 111), self.st('C', '6991-099(2601へ変更)', 'L', 112),
             self.st('C', 51, 'F', 113), self.st('C', 44927, 'F', 114),
-            self.st('㈱道新総合印刷', 2596145, 'F', 115), self.st('C', 'NONE', 'F', 1), self.st('C', '', 'F', 1)])
+            self.st('㈱ダミー顧客UH', 2596145, 'F', 115), self.st('C', 'NONE', 'F', 1), self.st('C', '', 'F', 1)])
         self.assertEqual([self.base(p, s)[0] for p, s in ((a, 'M'), (b, 'L'), (z, 'F'), (d, 'F'), (m, 'F'))],
                          [111, 112, 113, 114, 115])
         self.assertEqual(res['summary']['matched'], 5)
@@ -167,7 +168,7 @@ class MatchTest(Base):
         stock_prices.run_initial(self.c, {}, srows=[self.st('Z', 'OLD', 'F', 150)])
         self.assertEqual(self.base(p, 'F')[0], 150)
         maps = stock_prices.code_maps(self.c)
-        self.assertIn(('㈱道新総合印刷', '2596145', '9008-1'), {(m['customerName'], m['stockCode'], m['realCode']) for m in maps})
+        self.assertIn(('㈱ダミー顧客UH', '2596145', '9008-1'), {(m['customerName'], m['stockCode'], m['realCode']) for m in maps})
         mid = [m['id'] for m in maps if m['stockCode'] == 'OLD'][0]
         stock_prices.save_code_map(self.c, {'id': mid, 'delete': True})
         self.assertNotIn('OLD', [m['stockCode'] for m in stock_prices.code_maps(self.c)])

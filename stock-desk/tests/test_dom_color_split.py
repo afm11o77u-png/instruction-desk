@@ -1,3 +1,4 @@
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import base64
 import sys
 import tempfile
@@ -37,13 +38,13 @@ class TestDomColorSplit(unittest.TestCase):
 
             csv_text = (
                 "顧客,仕入先,商品コード,商品名,サイズ\n"
-                "関歯科医院,チトセ㈱,DOM0022 C-50,スクラブ ダークネイビー,S\n"
-                "関歯科医院,チトセ㈱,DOM0022 C-50,スクラブ ダークネイビー,M\n"
-                "関歯科医院,チトセ㈱,DOM0022 C-24,スクラブ ヌードピンク,S\n"
-                "関歯科医院,チトセ㈱,DOM0022 C-24,スクラブ ヌードピンク,M\n"
-                "関歯科医院,チトセ㈱,DOM0023 C-92,ズボン ダークグレー,S\n"
-                "関歯科医院,チトセ㈱,DOM0023 C-50,ズボン ダークネイビー,S\n"
-                "関歯科医院,チトセ㈱,DOM0023 C-24,ズボン ヌードピンク,S\n"
+                "ダミー顧客UM,チトセ㈱,DOM0022 C-50,スクラブ ダークネイビー,S\n"
+                "ダミー顧客UM,チトセ㈱,DOM0022 C-50,スクラブ ダークネイビー,M\n"
+                "ダミー顧客UM,チトセ㈱,DOM0022 C-24,スクラブ ヌードピンク,S\n"
+                "ダミー顧客UM,チトセ㈱,DOM0022 C-24,スクラブ ヌードピンク,M\n"
+                "ダミー顧客UM,チトセ㈱,DOM0023 C-92,ズボン ダークグレー,S\n"
+                "ダミー顧客UM,チトセ㈱,DOM0023 C-50,ズボン ダークネイビー,S\n"
+                "ダミー顧客UM,チトセ㈱,DOM0023 C-24,ズボン ヌードピンク,S\n"
             )
             body = {
                 'importMode': 'products',

@@ -1,3 +1,4 @@
+globalThis.LOCAL_TERMS = require('./dummy_local_terms.json');
 'use strict'
 /**
  * Headless Chrome で定型書式 HTML を PDF 化し、ページ数・MediaBox・画像書式を検証する。
@@ -248,7 +249,7 @@ for (const c of darumaDom.cellsMm) {
   assert.ok(Math.abs(c.h - 105) < 2, `cell h ${c.h}`)
 }
 assert.ok(darumaDom.checksOnFirst.length === 13)
-assert.ok(darumaDom.titles.every((t) => t === 'だるま食品銭函工場'))
+assert.ok(darumaDom.titles.every((t) => t === 'ダミー顧客BM銭函工場'))
 assert.ok(darumaDom.darumaStack, 'daruma NO/様 stack metrics missing')
 assert.ok(darumaDom.darumaStack.stacked, 'NO. and 様 must be vertically stacked')
 assert.ok(darumaDom.darumaStack.gapMm >= 8, `name space gap too small: ${darumaDom.darumaStack.gapMm}mm`)

@@ -71,7 +71,7 @@
     return { ok: true, customerName, sheetCount: sheets };
   }
 
-  /** 長い顧客名は枠内に収まるようサイズを下げる（見本の「日総 らくら砂川」相当を基準）。 */
+  /** 長い顧客名は枠内に収まるようサイズを下げる（見本の「ダミー 顧客A」相当を基準）。 */
   function handwriteCustomerFontSizePt(name) {
     const len = Array.from(String(name || '')).length;
     if (len <= 10) return 28;

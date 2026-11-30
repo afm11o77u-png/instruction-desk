@@ -386,7 +386,7 @@ async function saveLabelSet(update){try{$('#labelmemoryerror').textContent='';co
 $('#labelsave').onclick=()=>saveLabelSet(false);
 $('#labelupdate').onclick=()=>saveLabelSet(true);
 $('#labeldelete').onclick=async()=>{try{const set=chosenLabelSet();if(!confirm(`「${set.name}」を削除しますか？今の入力欄はそのまま残ります。`))return;await api('/api/label-sets/delete',{id:set.id,version:set.version});$('#labelname').value='';await loadLabelSets();toast('記憶した宛名を削除しました。')}catch(e){$('#labelmemoryerror').textContent=e.message}};
-const NOTICE_DEFAULT_TO='サザエ食品',NOTICE_DEFAULT_PLACE='宮の森事務所';
+const NOTICE_DEFAULT_TO=((globalThis.LOCAL_TERMS||{})['label.notice_to']||''),NOTICE_DEFAULT_PLACE='宮の森事務所';
 function ensureNoticeDefaults(){const to=$('#noticeto'),place=$('#noticeplace');if(to&&!String(to.value||'').trim())to.value=NOTICE_DEFAULT_TO;if(place&&!String(place.value||'').trim())place.value=NOTICE_DEFAULT_PLACE}
 document.querySelectorAll('input[name="labelpattern"]').forEach(el=>{el.addEventListener('change',()=>setLabelPattern(el.value))});
 applyLabelPatternUi(currentLabelPattern());

@@ -1,4 +1,5 @@
 """集配曜日フラグの一括取り込み（RW-29）と、集配曜日に日曜を含めること。"""
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import base64
 import json
 import sqlite3
@@ -13,24 +14,24 @@ import web_request_delivery as delivery  # noqa: E402
 import web_request_organizations as organizations  # noqa: E402
 
 NODES = [
-    dict(id='co', parent_id=None, kind='company', name='北雄ラッキー', customer_id=262, site_type=''),
+    dict(id='co', parent_id=None, kind='company', name='ダミー顧客JV', customer_id=262, site_type=''),
     dict(id='rg', parent_id='co', kind='region', name='札幌', customer_id=262, site_type=''),
-    dict(id='s1', parent_id='rg', kind='site', name='北雄ラッキー篠路', customer_id=262, site_type='店舗'),
-    dict(id='s2', parent_id='rg', kind='site', name='山の手店', customer_id=262, site_type='店舗', office_code='AI-103-01'),
-    dict(id='s3', parent_id='rg', kind='site', name='北雄ラッキー白老', customer_id=262, site_type='店舗', delivery_method='佐川便', collection_days=[]),
-    dict(id='s4', parent_id='rg', kind='site', name='北雄ラッキー岩内', customer_id=262, site_type='店舗'),
-    dict(id='s5', parent_id='rg', kind='site', name='北雄ラッキー長沼', customer_id=262, site_type='店舗', delivery_method='自社集配', collection_days=['月', '木']),
+    dict(id='s1', parent_id='rg', kind='site', name='ダミー顧客JVダミー一番', customer_id=262, site_type='店舗'),
+    dict(id='s2', parent_id='rg', kind='site', name='ダミー二番店', customer_id=262, site_type='店舗', office_code='AI-103-01'),
+    dict(id='s3', parent_id='rg', kind='site', name='ダミー顧客JVダミー三番', customer_id=262, site_type='店舗', delivery_method='佐川便', collection_days=[]),
+    dict(id='s4', parent_id='rg', kind='site', name='ダミー顧客JVダミー四番', customer_id=262, site_type='店舗'),
+    dict(id='s5', parent_id='rg', kind='site', name='ダミー顧客JVダミー五番', customer_id=262, site_type='店舗', delivery_method='自社集配', collection_days=['月', '木']),
 ]
 CSV = '\n'.join([
     '顧客コード,顧客名,集配曜日フラグ,集配サイクル',
-    'AI-108-01,北雄ﾗｯｷｰ篠路 管理,90100100,3号車',
-    'AI-108-02,北雄ﾗｯｷｰ篠路 OS,90100100,3号車',
-    'AI-103-01,北雄ﾗｯｷｰ山の手 管理,90000001,5号車',
-    'AI-303-01,北雄ﾗｯｷｰ白老,90000000,',
-    'AI-302-01,北雄ﾗｯｷｰ岩内,0,オリコン',
-    'AI-114-01,北雄ﾗｯｷｰ長沼,91001000,10号車',
-    'AI-999-01,どこにもない店,90010010,',
-    'AI-998-01,北雄ﾗｯｷｰ篠路 青果,9123,',
+    'AI-108-01,ダミー顧客JVダミー一番 管理,90100100,3号車',
+    'AI-108-02,ダミー顧客JVダミー一番 OS,90100100,3号車',
+    'AI-103-01,ダミー顧客JVダミー二番 管理,90000001,5号車',
+    'AI-303-01,ダミー顧客JVダミー三番,90000000,',
+    'AI-302-01,ダミー顧客JVダミー四番,0,オリコン',
+    'AI-114-01,ダミー顧客JVダミー五番,91001000,10号車',
+    'AI-999-01,ダミー不明会社,90010010,',
+    'AI-998-01,ダミー顧客JVダミー一番 青果,9123,',
 ])
 
 
@@ -106,19 +107,19 @@ class ImportTest(unittest.TestCase):
 
 class SiteKeyTest(unittest.TestCase):
     def test_store_suffix_and_brand_match_but_no_guessing(self):
-        sites = [dict(id='a', parent_id='co', kind='site', name='篠路店'), dict(id='b', parent_id='co', kind='site', name='西野店'),
-                 dict(id='c', parent_id='co', kind='site', name='星置駅前店')]
-        co = lambda n: '北雄ラッキー㉈'
+        sites = [dict(id='a', parent_id='co', kind='site', name='ダミー一番店'), dict(id='b', parent_id='co', kind='site', name='ダミー二番店'),
+                 dict(id='c', parent_id='co', kind='site', name='ダミー三条店')]
+        co = lambda n: 'ダミー顧客JV㉈'
         row = lambda name: dict(code='X', customer=name)
-        self.assertEqual(imp.match_node(row('北雄ﾗｯｷｰ篠路 管理'), sites, co)[0]['id'], 'a')
-        self.assertEqual(imp.match_node(row('ﾗｯｷｰﾏｰﾄ西野 管理'), sites, co)[0]['id'], 'b')
-        node, reason = imp.match_node(row('北雄ﾗｯｷｰ星置女性 管理'), sites, co)
+        self.assertEqual(imp.match_node(row('ダミー顧客JVダミー一番 管理'), sites, co)[0]['id'], 'a')
+        self.assertEqual(imp.match_node(row('ダミー店ATダミー二番 管理'), sites, co)[0]['id'], 'b')
+        node, reason = imp.match_node(row('ダミー顧客JVダミー三丁 管理'), sites, co)
         self.assertIsNone(node)
-        self.assertIn('星置駅前店', reason)
+        self.assertIn('ダミー三条店', reason)
 
     def test_save_rejects_same_site_with_and_without_store_suffix(self):
-        nodes = NODES[:2] + [dict(id='x1', parent_id='rg', kind='site', name='篠路店', customer_id=262, site_type='店舗'),
-                             dict(id='x2', parent_id='rg', kind='site', name='北雄ラッキー篠路', customer_id=262, site_type='店舗')]
+        nodes = NODES[:2] + [dict(id='x1', parent_id='rg', kind='site', name='ダミー一番店', customer_id=262, site_type='店舗'),
+                             dict(id='x2', parent_id='rg', kind='site', name='ダミー顧客JVダミー一番', customer_id=262, site_type='店舗')]
         with self.assertRaises(ValueError):
             organizations.validate(dict(nodes=nodes), {262}, set(), set())
 

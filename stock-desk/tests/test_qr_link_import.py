@@ -1,6 +1,7 @@
 """旧QR対応Excel。合成データと一時DBのみ。在庫数量は変えない。"""
 from __future__ import annotations
 
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import base64
 import json
 import sys
@@ -661,7 +662,7 @@ class QrLinkMatchTest(unittest.TestCase):
             c.close()
             folder.cleanup()
 
-    def _seed_handles(self, c, *, code, name, handles, sizes=None, customer='ミルクの郷'):
+    def _seed_handles(self, c, *, code, name, handles, sizes=None, customer='ダミー顧客GY'):
         cu = stock.save_customer(c, {'name': customer, 'active': True})
         su = stock.save_supplier(c, {'name': 'メーカーA', 'active': True})
         stock.save_location(c, {'siteName': '本社', 'shelfName': 'A-1', 'active': True})
@@ -690,7 +691,7 @@ class QrLinkMatchTest(unittest.TestCase):
             for legacy_name in ('＊白衣(スナッパー加工)', '＊白衣（スナッパー加工）', '白衣(スナッパー加工)'):
                 row = ql.build_preview(c, body_of(xlsx([filled(
                     legacyStockId=OLD + 'S',
-                    customerName='ミルクの郷', itemNum='DCP514', itemName=legacy_name,
+                    customerName='ダミー顧客GY', itemNum='DCP514', itemName=legacy_name,
                     itemSize='5L', isUsed='中古',
                 )])))['rows'][0]
                 self.assertEqual(row['status'], 'exact', legacy_name)
@@ -701,10 +702,10 @@ class QrLinkMatchTest(unittest.TestCase):
                 self.assertIn('スナッパー加工', cand['label'])
                 self.assertEqual(cand['code'], 'DCP514')
                 self.assertEqual(cand['size'], '5L')
-                self.assertEqual(cand['customerName'], 'ミルクの郷')
+                self.assertEqual(cand['customerName'], 'ダミー顧客GY')
             plain = ql.build_preview(c, body_of(xlsx([filled(
                 legacyStockId=OLD + 'N',
-                customerName='ミルクの郷', itemNum='DCP514', itemName='白衣',
+                customerName='ダミー顧客GY', itemNum='DCP514', itemName='白衣',
                 itemSize='5L', isUsed='中古',
             )])))['rows'][0]
             self.assertEqual(plain['status'], 'exact')
@@ -714,14 +715,14 @@ class QrLinkMatchTest(unittest.TestCase):
             self.assertIn('加工なし', plain['candidates'][0]['label'])
             starred = ql.build_preview(c, body_of(xlsx([filled(
                 legacyStockId=OLD + 'NS',
-                customerName='ミルクの郷', itemNum='DCP514', itemName='＊白衣',
+                customerName='ダミー顧客GY', itemNum='DCP514', itemName='＊白衣',
                 itemSize='5L', isUsed='中古',
             )])))['rows'][0]
             self.assertEqual(starred['status'], 'exact')
             self.assertEqual(starred['candidates'][0]['embroidery'], '加工なし')
             blob = xlsx([filled(
                 legacyStockId=OLD + 'C',
-                customerName='ミルクの郷', itemNum='DCP514', itemName='＊白衣(スナッパー加工)',
+                customerName='ダミー顧客GY', itemNum='DCP514', itemName='＊白衣(スナッパー加工)',
                 itemSize='5L', isUsed='中古',
             )])
             preview = ql.build_preview(c, body_of(blob))
@@ -750,7 +751,7 @@ class QrLinkMatchTest(unittest.TestCase):
         try:
             self._seed_handles(c, code='DCP843', name='女白下', handles=['', '裾上げ'])
             row = ql.build_preview(c, body_of(xlsx([filled(
-                customerName='ミルクの郷', itemNum='DCP843', itemName='女白下(スナッパー加工)',
+                customerName='ダミー顧客GY', itemNum='DCP843', itemName='女白下(スナッパー加工)',
                 itemSize='5L', isUsed='中古',
             )])))['rows'][0]
             self.assertEqual(row['status'], 'exact')
@@ -759,7 +760,7 @@ class QrLinkMatchTest(unittest.TestCase):
             self.assertEqual(row['candidates'][0]['embroidery'], '加工なし')
             self.assertIn('加工なし', row['candidates'][0]['label'])
             bare = ql.build_preview(c, body_of(xlsx([filled(
-                customerName='ミルクの郷', itemNum='DCP843', itemName='女白下',
+                customerName='ダミー顧客GY', itemNum='DCP843', itemName='女白下',
                 itemSize='5L', isUsed='新品',
             )])))['rows'][0]
             self.assertEqual(bare['status'], 'exact')
@@ -773,7 +774,7 @@ class QrLinkMatchTest(unittest.TestCase):
         try:
             self._seed_handles(c, code='DCP514', name='白衣', handles=['スナッパー加工', '裾上げ'])
             row = ql.build_preview(c, body_of(xlsx([filled(
-                customerName='ミルクの郷', itemNum='DCP514', itemName='白衣',
+                customerName='ダミー顧客GY', itemNum='DCP514', itemName='白衣',
                 itemSize='5L', isUsed='中古',
             )])))['rows'][0]
             self.assertEqual(row['status'], 'ambiguous')
@@ -812,7 +813,7 @@ class QrLinkMatchTest(unittest.TestCase):
 
         folder, path, c = newdb()
         try:
-            customer = '㈱ＬＥＯＣ'
+            customer = 'ダミー店AU'
             self._seed_handles(
                 c, code='OV5003-2', name='サロンエプロン',
                 handles=['', '刺繍入り'], customer=customer,
@@ -836,13 +837,13 @@ class QrLinkMatchTest(unittest.TestCase):
         try:
             self._seed_handles(c, code='DCP514', name='白衣', handles=['', 'LEOC刺繍'])
             row = ql.build_preview(c, body_of(xlsx([filled(
-                customerName='ミルクの郷', itemNum='DCP514',
+                customerName='ダミー顧客GY', itemNum='DCP514',
                 itemName='白衣(刺繍入り)', itemSize='5L',
             )])))['rows'][0]
             self.assertEqual(row['status'], 'exact')
             self.assertEqual(row['candidates'][0]['embroidery'], '加工なし')
             short = ql.build_preview(c, body_of(xlsx([filled(
-                customerName='ミルクの郷', itemNum='DCP514',
+                customerName='ダミー顧客GY', itemNum='DCP514',
                 itemName='白衣(白・刺繍入り)', itemSize='5L',
             )])))['rows'][0]
             self.assertEqual(short['candidates'][0]['embroidery'], '加工なし')
@@ -855,7 +856,7 @@ class QrLinkMatchTest(unittest.TestCase):
         try:
             self._seed_handles(c, code='DCP514', name='白衣', handles=['', '刺繍'])
             row = ql.build_preview(c, body_of(xlsx([filled(
-                customerName='ミルクの郷', itemNum='DCP514',
+                customerName='ダミー顧客GY', itemNum='DCP514',
                 itemName='白衣(白・刺繍入り)', itemSize='5L',
             )])))['rows'][0]
             self.assertEqual(row['candidates'][0]['embroidery'], '加工なし')
@@ -871,7 +872,7 @@ class QrLinkMatchTest(unittest.TestCase):
                 handles=['', '刺繍入り', 'LEOC刺繍'],
             )
             row = ql.build_preview(c, body_of(xlsx([filled(
-                customerName='ミルクの郷', itemNum='DCP514',
+                customerName='ダミー顧客GY', itemNum='DCP514',
                 itemName='白衣(白・LEOC刺繍・刺繍入り)', itemSize='5L',
             )])))['rows'][0]
             self.assertEqual(row['status'], 'ambiguous')

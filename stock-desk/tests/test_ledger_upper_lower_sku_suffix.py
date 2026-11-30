@@ -1,6 +1,7 @@
 """上下区分を品番末尾として登録する（テストDBのみ。本番登録・在庫変更なし）。"""
 from __future__ import annotations
 
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import base64
 import sys
 import tempfile
@@ -68,8 +69,8 @@ class ImportSkuSuffixTest(unittest.TestCase):
         folder, path, c = newdb()
         try:
             text = ledger_csv([
-                '顧客A,ミドリ安全北海道㈱,VEH30B 下,男女共用 スラックス,M',
-                '顧客A,ミドリ安全北海道㈱,VEHS3229N 上,ジャケット,L',
+                '顧客A,ミドリ安全ダミーGW㈱,VEH30B 下,男女共用 スラックス,M',
+                '顧客A,ミドリ安全ダミーGW㈱,VEHS3229N 上,ジャケット,L',
             ])
             preview = pli.build_preview(c, {
                 'importMode': 'products',
@@ -92,8 +93,8 @@ class ImportSkuSuffixTest(unittest.TestCase):
         folder, path, c = newdb()
         try:
             text = ledger_csv([
-                '顧客A,ミドリ安全北海道㈱,VEH30B,白下 ブルー,M',
-                '顧客A,ミドリ安全北海道㈱,VEH30B,白上 ブルー,M',
+                '顧客A,ミドリ安全ダミーGW㈱,VEH30B,白下 ブルー,M',
+                '顧客A,ミドリ安全ダミーGW㈱,VEH30B,白上 ブルー,M',
             ])
             preview = pli.build_preview(c, {
                 'importMode': 'products',
@@ -184,7 +185,7 @@ class MakerAdoptSkuSuffixTest(unittest.TestCase):
         folder, path, c = newdb()
         try:
             text = ledger_csv([
-                '顧客A,ミドリ安全北海道㈱,VEH30B,白下 ブルー,M',
+                '顧客A,ミドリ安全ダミーGW㈱,VEH30B,白下 ブルー,M',
             ])
             preview0 = pli.build_preview(c, {
                 'importMode': 'products',
@@ -255,7 +256,7 @@ class MakerAdoptSkuSuffixTest(unittest.TestCase):
                     source_name='白下 ブルー',
                     current_name='白下 ブルー',
                     current_sku='VEH30B',
-                    supplier='ミドリ安全北海道㈱',
+                    supplier='ミドリ安全ダミーGW㈱',
                 )
             self.assertEqual(live['status'], 'ok')
             cand = live['candidates'][0]
@@ -273,7 +274,7 @@ class OpeningMatchSkuSuffixTest(unittest.TestCase):
         folder, path, c = newdb()
         try:
             # 商品を直接登録
-            su = stock.save_supplier(c, {'name': 'ミドリ安全北海道㈱', 'active': True})
+            su = stock.save_supplier(c, {'name': 'ミドリ安全ダミーGW㈱', 'active': True})
             cu = stock.save_customer(c, {'name': '顧客A', 'active': True})
             lower = stock.save_product(c, {
                 'code': 'VEH30B下', 'name': '男女共用 スラックス', 'color': 'ブルー',
@@ -299,7 +300,7 @@ class OpeningMatchSkuSuffixTest(unittest.TestCase):
                     'rowNo': 1,
                     'csv': {
                         'customer': '顧客A',
-                        'supplier': 'ミドリ安全北海道㈱',
+                        'supplier': 'ミドリ安全ダミーGW㈱',
                         'code': registered,
                         'sourceCode': 'VEH30B',
                         'baseCode': 'VEH30B',
@@ -333,7 +334,7 @@ class OpeningMatchSkuSuffixTest(unittest.TestCase):
                     code=aux_code,
                     product_name=aux_name,
                     size='M',
-                    supplier='ミドリ安全北海道㈱',
+                    supplier='ミドリ安全ダミーGW㈱',
                 )
                 self.assertEqual(res['status'], 'ok', (aux_code, aux_name, res))
                 self.assertEqual(res['matches'][0]['productId'], expect_pid, (aux_code, aux_name))
@@ -344,7 +345,7 @@ class OpeningMatchSkuSuffixTest(unittest.TestCase):
                 code='VEH30B',
                 product_name='スラックス',  # 上下が取れない
                 size='M',
-                supplier='ミドリ安全北海道㈱',
+                supplier='ミドリ安全ダミーGW㈱',
             )
             # 名コア不一致で missing、または ambiguous。どちらでも自動決定しない
             self.assertIn(ambiguous['status'], ('missing', 'ambiguous'))

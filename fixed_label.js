@@ -5,6 +5,11 @@
   if (typeof module === 'object' && module.exports) module.exports = api;
   else Object.assign(root, api);
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  /* Customer-specific words come from the server (local_terms, /local-terms.js), not from the code. */
+  const LT = (key) => {
+    const terms = (typeof globalThis !== 'undefined' && globalThis.LOCAL_TERMS) || {};
+    return Object.prototype.hasOwnProperty.call(terms, key) ? String(terms[key] || '') : '';
+  };
   /* A4横 297×210mm・余白0。
    * cells: 2×2の4分割（1枠 148.5×105mm）。枚数はA4用紙枚数（全ページ4枠印字）。
    * page-image: 元PDFの1ページ（既に4面）をそのまま1枚の書式として全面配置。分割・複製しない。 */
@@ -54,7 +59,7 @@
     '.page.page-image::before,.page.page-image::after{content:none;display:none}' +
     '.page.page-image .sheetimg{display:block;width:297mm;height:210mm;margin:0;padding:0;' +
     'border:0;object-fit:contain;object-position:center;background:white}' +
-    /* ひまわり：枠付きカード。店舗チェック2列→横線→氏名欄（様）→横線→【備考】枠→エンパイアー */
+    /* 〇〇：枠付きカード。店舗チェック2列→横線→氏名欄（様）→横線→【備考】枠→エンパイアー */
     '.cell.hm{padding:5mm 5.5mm}' +
     '.hm .frame{flex:1 1 auto;display:flex;flex-direction:column;border:1.2px solid #000;padding:5mm 6mm 2mm;min-height:0}' +
     '.hm .stores{display:grid;grid-template-columns:1fr 1fr;column-gap:4mm;flex:0 0 auto}' +
@@ -131,7 +136,7 @@
     );
   }
 
-  /* ひまわり書式：stores を左列 leftCount 件・残りを右列。チェック欄は空の□（手書きでチェック）。 */
+  /* 〇〇書式：stores を左列 leftCount 件・残りを右列。チェック欄は空の□（手書きでチェック）。 */
   function himawariCellHtml(format) {
     const item = (name) => `<div class="store"><span class="box"></span>${escText(name)}</div>`;
     const left = format.stores.slice(0, format.leftCount);
@@ -148,10 +153,12 @@
     );
   }
 
-  function himawari(id, name, leftCount, stores) {
+  function himawari(id, no, leftCount, stores) {
+    const prefix = LT('fl.hm.prefix');
+    const filled = stores.filter(Boolean);
     return {
-      id, name, kind: 'cells', leftCount,
-      stores: stores.map((s) => 'ひまわり' + s),
+      id, name: prefix && filled.length ? prefix + no : '', kind: 'cells', leftCount,
+      stores: filled.map((s) => prefix + s),
       buildCellHtml() { return himawariCellHtml(this); },
     };
   }
@@ -159,7 +166,7 @@
   const FIXED_LABEL_FORMATS = [
     {
       id: 'daruma-zenibako',
-      name: 'だるま食品銭函工場',
+      name: LT('fl.b1.name'),
       kind: 'cells',
       buildCellHtml: function buildDarumaZenibakoCell() {
         const row = (cls, items) =>
@@ -168,7 +175,7 @@
             .join('')}</div>`;
         return (
           '<section class="cell">' +
-          '<div class="title">だるま食品銭函工場</div>' +
+          '<div class="title">' + escText(LT('fl.b1.name')) + '</div>' +
           '<div class="checks">' +
           row('four', ['製造１課', '製造２課', '製造３課', '製造４課']) +
           row('four', ['製造部', '設備保全課', '商品部', '新規事業部']) +
@@ -181,21 +188,21 @@
     },
     {
       id: 'nittetuft-2239',
-      name: '日鉄FT',
+      name: LT('fl.b2.name'),
       kind: 'page-image',
       imageUrl: '/fixed-label/2239-nittetuft.jpg',
       imageFile: 'fixed-label/2239-nittetuft.jpg',
     },
     {
       id: 'rose-delica-2-2240',
-      name: 'ローズデリカ２課',
+      name: LT('fl.b3.name'),
       kind: 'page-image',
       imageUrl: '/fixed-label/2240-rose-delica-2.jpg',
       imageFile: 'fixed-label/2240-rose-delica-2.jpg',
     },
     {
       id: 'rose-delica-1-2241',
-      name: 'ローズデリカ１課',
+      name: LT('fl.b4.name'),
       kind: 'page-image',
       imageUrl: '/fixed-label/2241-rose-delica-1.jpg',
       imageFile: 'fixed-label/2241-rose-delica-1.jpg',
@@ -203,7 +210,7 @@
     {
       /* 元PDFは /Rotate 180。同梱 JPEG は抽出時に回転を反映済み（CSS では再回転しない）。 */
       id: 'ishiya-2242',
-      name: '石屋商事',
+      name: LT('fl.b5.name'),
       kind: 'page-image',
       imageUrl: '/fixed-label/2242-ishiya.jpg',
       imageFile: 'fixed-label/2242-ishiya.jpg',
@@ -217,20 +224,20 @@
         return pantsRepairCellHtml();
       },
     },
-    himawari('himawari-1', 'ひまわり1', 5, ['タワー店', 'ファイターズ通り店', '豊平店', '月寒店', '清田店', '新琴似店', '篠路店', '真駒内店', 'タウン店']),
-    himawari('himawari-2', 'ひまわり2', 4, ['五所川原店', '八戸店', '能代店', '大曲店', '岩沼店', '北上店', '多賀城店']),
-    himawari('himawari-3', 'ひまわり3', 5, ['弟子屈店', '知床店', '美幌店', '北見店', '紋別店', '中標津店', '根室店', '釧路店', '帯広店', '音更店']),
-    himawari('himawari-4', 'ひまわり4', 4, ['苫小牧店', '函館店', '日乃出店', '伊達店', '滝川店', '留萌店', '士別店', '室蘭店']),
+    himawari('himawari-1', '1', 5, [LT('fl.hm1.s1'), LT('fl.hm1.s2'), LT('fl.hm1.s3'), LT('fl.hm1.s4'), LT('fl.hm1.s5'), LT('fl.hm1.s6'), LT('fl.hm1.s7'), LT('fl.hm1.s8'), LT('fl.hm1.s9')]),
+    himawari('himawari-2', '2', 4, [LT('fl.hm2.s1'), LT('fl.hm2.s2'), LT('fl.hm2.s3'), LT('fl.hm2.s4'), LT('fl.hm2.s5'), LT('fl.hm2.s6'), LT('fl.hm2.s7')]),
+    himawari('himawari-3', '3', 5, [LT('fl.hm3.s1'), LT('fl.hm3.s2'), LT('fl.hm3.s3'), LT('fl.hm3.s4'), LT('fl.hm3.s5'), LT('fl.hm3.s6'), LT('fl.hm3.s7'), LT('fl.hm3.s8'), LT('fl.hm3.s9'), LT('fl.hm3.s10')]),
+    himawari('himawari-4', '4', 4, [LT('fl.hm4.s1'), LT('fl.hm4.s2'), LT('fl.hm4.s3'), LT('fl.hm4.s4'), LT('fl.hm4.s5'), LT('fl.hm4.s6'), LT('fl.hm4.s7'), LT('fl.hm4.s8')]),
   ];
 
   function listFixedLabelFormats() {
-    return FIXED_LABEL_FORMATS.map((f) => {
+    return FIXED_LABEL_FORMATS.filter((f) => f.name).map((f) => {
       return { id: f.id, name: f.name, kind: f.kind || 'cells' };
     });
   }
 
   function getFixedLabelFormat(id) {
-    return FIXED_LABEL_FORMATS.find((f) => f.id === id) || null;
+    return FIXED_LABEL_FORMATS.find((f) => f.id === id && f.name) || null;
   }
 
   function normalizeFixedLabelSheetCount(value) {
@@ -320,10 +327,10 @@
   const FIXED_LABEL_STORE_LIMIT = 40;
 
   function fixedLabelBuiltinNames() {
-    return FIXED_LABEL_FORMATS.map((f) => f.name);
+    return FIXED_LABEL_FORMATS.map((f) => f.name).filter(Boolean);
   }
 
-  /* NO.＿＿＿・様・新規　交換　その他。組み込みのだるま食品銭函工場と同じ並び。
+  /* NO.＿＿＿・様・新規　交換　その他。組み込みの部署チェック書式と同じ並び。
    * printNo が false のときだけ NO. 行を出さない。様とフッターの位置は idblock のまま。 */
   function fixedLabelNameBlockHtml(options) {
     const printNo = !options || options.printNo !== false;

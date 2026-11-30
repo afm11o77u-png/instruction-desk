@@ -1,4 +1,5 @@
 """Headless Chromium checks for injected 裾上げ fields, 拠点の詳細, and org multi-select."""
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import re
 import sys
 import unittest
@@ -24,7 +25,7 @@ HTML = '''<!doctype html><meta charset="utf-8">
       <div id="org-tree" style="position:relative;width:600px;height:300px;border:1px solid #ccc">
         <button type="button" class="org-diagram-card" data-org-select="a" data-org-kind="site" style="position:absolute;left:20px;top:40px;width:120px;height:80px">札幌店</button>
         <button type="button" class="org-diagram-card" data-org-select="b" data-org-kind="site" style="position:absolute;left:200px;top:40px;width:120px;height:80px">仙台店</button>
-        <button type="button" class="org-diagram-card" data-org-select="c" data-org-kind="site" style="position:absolute;left:380px;top:40px;width:120px;height:80px">函館店</button>
+        <button type="button" class="org-diagram-card" data-org-select="c" data-org-kind="site" style="position:absolute;left:380px;top:40px;width:120px;height:80px">ダミー店AZ</button>
       </div>
     </section>
     <section id="org-editor"><h3>組織を追加</h3></section>

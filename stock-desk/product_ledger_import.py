@@ -27,6 +27,7 @@ import product_ledger_paren as paren_classify
 import product_ledger_position as position_sku
 import product_ledger_processing_service as proc_svc
 import product_ledger_scoped_color as scoped_color
+import local_terms
 import stock
 import legacy_code_assign
 import stock_product_merge
@@ -345,7 +346,7 @@ def analyze_sku_review_diffs(variants, *, existing_count=0, name_mismatch=False)
     color_diff = _explicit_color_diff(color_keys)
     processing_diff = _set_diff(proc_sets)
     if processing_diff:
-        # 加工・刺繍を除去した本体名が同一（例: エプロン と エプロン(LEOC刺繍)）であれば、
+        # 加工・刺繍を除去した本体名が同一（例: エプロン と エプロン(〇〇刺繍)）であれば、
         # 衣服本体を別商品に分割せず、取扱側の刺繍・加工仕様として自動でまとめる。
         planned_cores = {
             legacy.product_name_base_key(paren_classify.classify_product_name(n).get('plannedName') or n)
@@ -6482,7 +6483,7 @@ def attach_paren_classification(row, override=None):
     plan = build_paren_classification(original, override)
     raw_override = override if isinstance(override, dict) else {}
     user_touched = bool(raw_override.get('userEdited') or raw_override.get('manual'))
-    # LEOC×ユニスタイル×別注×ブルー/サックスエプロン: スコープ付き色名補正
+    # 〇〇×ユニスタイル×別注×ブルー/サックスエプロン: ス〇〇付き色名補正
     # 手編集がある行は自動補正しない（メーカー補正の採用は userEdited で再投入される）
     if (
         not user_touched
@@ -6502,7 +6503,7 @@ def attach_paren_classification(row, override=None):
     # 予定名（括弧分類後）。原文は別名／マッピング用に残す。
     # 別注・品番なしは顧客×原文名で区別するため、自動では予定名へ置き換えない
     # （色・加工・生地フィールドへの抽出は行う）。
-    # ただしスコープ付き色名補正が付いた別注は、登録予定名へ反映する（原文は別名維持）。
+    # ただしス〇〇付き色名補正が付いた別注は、登録予定名へ反映する（原文は別名維持）。
     code = stock.text(csv.get('code') or '')
     scoped = bool(plan.get('scopedColorCorrection'))
     keep_original_name = (
@@ -6640,7 +6641,7 @@ def _apply_paren_names_after_sku_plans(classified, sku_groups):
 
     ただしユーザー指定の公式名・既存維持は上書きしない。
     別注・品番なしは原文名を維持（顧客×原文名の区別を壊さない）。
-    スコープ付き色名補正が付いた別注は登録予定名へ反映する。
+    ス〇〇付き色名補正が付いた別注は登録予定名へ反映する。
     色別に分けて登録の行は色別予定の商品名を優先し、括弧除去名で上書きしない。
     加工サービス行は加工名同期を apply_processing_service_split に任せ、ここでは触らない
     （古い表示名やメーカー採用名が加工名・本体名へ混入しないようにする）。
@@ -6751,7 +6752,7 @@ def code_name_columns_look_swapped(code, product_name):
 
 
 def is_legacy_coop_bettyu(customer_name: str, code: str) -> bool:
-    if 'コープ' not in (customer_name or ''):
+    if (local_terms.get('stock.coop.part') or '\x00') not in (customer_name or ''):
         return False
     norm = unicodedata.normalize('NFKC', code or '').strip()
     norm = re.sub(r'[‐-―−ｰ－]', '-', norm)
@@ -9356,7 +9357,7 @@ def _apply_product_phase(classified, sku_groups, processing_split_meta, phase):
             paren = stock.text((row.get('parenClassification') or {}).get('processing') or '')
             raw_text = f"{code} {pname} {ps_name} {companion} {paren}"
 
-            # 確定仕様 1: DCP515用生地（部品・資材 / 仕入先: ㈱サーヴォ / 取扱顧客: よつ葉乳業㈱）
+            # 確定仕様 1: DCP515用生地（部品・資材 / 仕入先: ㈱サーヴォ / 取扱顧客: 〇〇㈱）
             if 'DCP515用生地' in raw_text:
                 ok = True
                 prod = dict(row.get('product') or {})
@@ -9365,7 +9366,7 @@ def _apply_product_phase(classified, sku_groups, processing_split_meta, phase):
                 prod['officialName'] = 'DCP515用生地'
                 row['product'] = prod
                 row['supplier'] = {'action': 'reuse', 'name': '㈱サーヴォ', 'id': None, 'reasons': []}
-                row['customer'] = {'action': 'reuse', 'name': 'よつ葉乳業㈱', 'id': None, 'reasons': []}
+                row['customer'] = {'action': 'reuse', 'name': local_terms.get('stock.fix.customer1'), 'id': None, 'reasons': []}
                 row['status'] = STATUS_CREATE if prod.get('action') == 'create' else STATUS_REUSE
                 row['statusLabel'] = STATUS_LABELS[row['status']]
                 row['canCommit'] = True
@@ -9375,7 +9376,7 @@ def _apply_product_phase(classified, sku_groups, processing_split_meta, phase):
                     row['suffixAttribute']['needsConfirm'] = False
                     row['suffixAttribute']['reason'] = ''
 
-            # 確定仕様 2: 十勝の加工+インナー外し（加工名: インナー外し / 仕入先: ㈱サーヴォ / 取扱顧客: よつ葉乳業㈱ / メモ: 十勝の加工）
+            # 確定仕様 2: 十勝の加工+インナー外し（加工名: インナー外し / 仕入先: ㈱サーヴォ / 取扱顧客: 〇〇㈱ / メモ: 十勝の加工）
             elif '十勝の加工' in raw_text or 'インナー外し' in raw_text:
                 ok = True
                 prod = dict(row.get('product') or {})
@@ -9386,7 +9387,7 @@ def _apply_product_phase(classified, sku_groups, processing_split_meta, phase):
                 prod['blankSku'] = True
                 row['product'] = prod
                 row['supplier'] = {'action': 'reuse', 'name': '㈱サーヴォ', 'id': None, 'reasons': []}
-                row['customer'] = {'action': 'reuse', 'name': 'よつ葉乳業㈱', 'id': None, 'reasons': []}
+                row['customer'] = {'action': 'reuse', 'name': local_terms.get('stock.fix.customer1'), 'id': None, 'reasons': []}
                 row['status'] = STATUS_CREATE if prod.get('action') == 'create' else STATUS_REUSE
                 row['statusLabel'] = STATUS_LABELS[row['status']]
                 row['canCommit'] = True
@@ -9401,7 +9402,7 @@ def _apply_product_phase(classified, sku_groups, processing_split_meta, phase):
                     row['parenClassification']['processing'] = 'インナー外し'
                 row['customerUse'] = '十勝の加工'
 
-            # 確定仕様 3: 裾リブ→平加工 / 袖リブ→平加工（加工名: 袖リブ→平加工 / 仕入先: ㈱サーヴォ / 取扱顧客: よつ葉乳業㈱）
+            # 確定仕様 3: 裾リブ→平加工 / 袖リブ→平加工（加工名: 袖リブ→平加工 / 仕入先: ㈱サーヴォ / 取扱顧客: 〇〇㈱）
             elif 'リブ→平加工' in raw_text or '袖リブ' in raw_text or '裾リブ' in raw_text:
                 ok = True
                 prod = dict(row.get('product') or {})
@@ -9412,7 +9413,7 @@ def _apply_product_phase(classified, sku_groups, processing_split_meta, phase):
                 prod['blankSku'] = True
                 row['product'] = prod
                 row['supplier'] = {'action': 'reuse', 'name': '㈱サーヴォ', 'id': None, 'reasons': []}
-                row['customer'] = {'action': 'reuse', 'name': 'よつ葉乳業㈱', 'id': None, 'reasons': []}
+                row['customer'] = {'action': 'reuse', 'name': local_terms.get('stock.fix.customer1'), 'id': None, 'reasons': []}
                 row['status'] = STATUS_CREATE if prod.get('action') == 'create' else STATUS_REUSE
                 row['statusLabel'] = STATUS_LABELS[row['status']]
                 row['canCommit'] = True
@@ -9426,7 +9427,7 @@ def _apply_product_phase(classified, sku_groups, processing_split_meta, phase):
                 if isinstance(row.get('parenClassification'), dict):
                     row['parenClassification']['processing'] = '袖リブ→平加工'
 
-            # 確定仕様 4: LEOC刺繍（加工名: LEOC刺繍 / 仕入先: ㈲エルムスコーポレーション / 顧客は作成しない）
+            # 確定仕様 4: 〇〇刺繍（加工名: 〇〇刺繍 / 仕入先: ㈲エルムスコーポレーション / 顧客は作成しない）
             elif 'LEOC刺繍' in raw_text or 'LEOC' in raw_text:
                 ok = True
                 prod = dict(row.get('product') or {})
@@ -9453,7 +9454,7 @@ def _apply_product_phase(classified, sku_groups, processing_split_meta, phase):
                     row['suffixAttribute']['needsConfirm'] = False
                     row['suffixAttribute']['reason'] = ''
 
-            # 確定仕様 5: プリント（加工名: プリント / 仕入先: (有)マークショップ / 取扱顧客: ㈱合田観光商事　ひまわり / 場所はメモ）
+            # 確定仕様 5: プリント（加工名: プリント / 仕入先: (有)マークショップ / 取扱顧客: ㈱合田観光商事　〇〇 / 場所はメモ）
             elif code == 'プリント' or (
                 'プリント' in raw_text
                 and ('合田' in raw_text or 'マークショップ' in raw_text)
@@ -9469,7 +9470,7 @@ def _apply_product_phase(classified, sku_groups, processing_split_meta, phase):
                 prod['blankSku'] = True
                 row['product'] = prod
                 row['supplier'] = {'action': 'reuse', 'name': '(有)マークショップ', 'id': None, 'reasons': []}
-                row['customer'] = {'action': 'reuse', 'name': '㈱合田観光商事　ひまわり', 'id': 109, 'reasons': []}
+                row['customer'] = {'action': 'reuse', 'name': local_terms.get('stock.fix.customer2'), 'id': 109, 'reasons': []}
                 row['companionProcessingService'] = 'プリント'
                 row['processingService'] = {'serviceName': 'プリント', 'vendorName': '(有)マークショップ'}
                 if pname and pname != 'プリント':
@@ -12685,7 +12686,7 @@ def _ensure_product(c, product_info, supplier_id, csv_name, *, customer_id=None,
     code_for_name = stock.text(product_info.get('codeOverride') if product_info.get('codeOverride') is not None else product_info.get('code') or '')
     scoped = bool(product_info.get('scopedColorCorrection'))
     # 別注・品番なしは原文名を優先（括弧除去名へ自動置換しない）
-    # スコープ付き色名補正が付いた別注は登録予定名を使う（原文は別名へ）。
+    # ス〇〇付き色名補正が付いた別注は登録予定名を使う（原文は別名へ）。
     keep_csv_name = (
         (
             legacy.is_custom_order_code(code_for_name)

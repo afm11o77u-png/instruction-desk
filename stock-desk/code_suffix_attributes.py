@@ -526,7 +526,7 @@ def classify_suffix(code, *, product_name='', supplier='', size=''):
                 return _empty(apply=False, kind='color', baseCode=raw, color=inner_color, note=note)
             return _empty(apply=True, kind='color', baseCode=norm_body, color=inner_color, note=note)
 
-        # 品番の（LEOC刺繍）や（+ペン差し加工）などの加工指定
+        # 品番の（〇〇刺繍）や（+ペン差し加工）などの加工指定
         clean_inner = inner.lstrip('+＋ ')
         emb = _embroidery_suffix_name(clean_inner)
         proc_word = emb or _processing_word(clean_inner)
@@ -785,7 +785,7 @@ def collect_processing_candidates(classified):
         service_name = name
         customer_name = ''
         if proc.is_embroidery_class_name(name):
-            # LEOC刺繍などは刺繍する文字を取扱に残し、共通サービスは「刺繍」だけ増やす。
+            # 〇〇刺繍などは刺繍する文字を取扱に残し、共通サービスは「刺繍」だけ増やす。
             service_name = proc.ELMS_EMBROIDERY_SERVICE_NAME
             if name != service_name:
                 customer_name = name

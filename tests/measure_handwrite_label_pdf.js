@@ -14,7 +14,7 @@ const PT_PER_MM = 72 / 25.4
 const A4_LANDSCAPE_W_PT = 297 * PT_PER_MM
 const A4_LANDSCAPE_H_PT = 210 * PT_PER_MM
 const TOL_PT = 1.5
-const CUSTOMER = '日総 らくら砂川'
+const CUSTOMER = 'ダミー 顧客A'
 
 function findChrome() {
   const candidates = [

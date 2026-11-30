@@ -1,4 +1,5 @@
 """6社ネーム更新：健診/タケダ/フレッシュ/モリタン + FK検証 + 鱗幸段サイズ。"""
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import json
 import sqlite3
 import sys
@@ -95,7 +96,7 @@ def _sample_ok(path, *, expect_w, expect_h, paper_rgb=(255, 255, 255)):
 class SixCustomersNameFormatsTest(unittest.TestCase):
     def test_format_specs_match_excel(self):
         by_name = {c['customerName']: c for c in names._six_format_specs()}
-        k = by_name[names.KENSHIN_CUSTOMER_NAME]['formats'][0]
+        k = by_name[names.KENSHIN_CUSTOMER_NAME()]['formats'][0]
         self.assertEqual(k['identity'], 'kenshin:small-size')
         self.assertEqual(k['sourceRow'], 82)
         self.assertEqual(k['placement'], '健診衣上下')
@@ -104,14 +105,14 @@ class SixCustomersNameFormatsTest(unittest.TestCase):
         self.assertEqual(k['maximumFont'], 36)
         self.assertEqual(k['sampleText'], 'L')
 
-        t_large, t_small = by_name[names.TAKEDA_CUSTOMER_NAME]['formats']
+        t_large, t_small = by_name[names.TAKEDA_CUSTOMER_NAME()]['formats']
         self.assertEqual(t_large['heading'], 'フルネーム（大汎用）')
         self.assertNotIn('役職', t_large['heading'])
         self.assertNotIn('上段：役職', t_large['note'])
         self.assertEqual(t_large['layout'], 'Name')
         self.assertEqual(t_small['placement'], '白下：ベルト後左　白帽子：右耳上')
 
-        f = by_name[names.FRESH_CUSTOMER_NAME]['formats'][0]
+        f = by_name[names.FRESH_CUSTOMER_NAME()]['formats'][0]
         self.assertEqual(f['colorCaption'], '社員：緑　パート：青')
         self.assertEqual(f['reading'], '苗字のみ')
         self.assertEqual(f['sampleText'], '山田')
@@ -122,7 +123,7 @@ class SixCustomersNameFormatsTest(unittest.TestCase):
         self.assertEqual(f['heading'], '苗字のみ（36pt）')
         self.assertNotIn('小汎用', f['heading'])
 
-        m_large, m_small = by_name[names.MORITAN_CUSTOMER_NAME]['formats']
+        m_large, m_small = by_name[names.MORITAN_CUSTOMER_NAME()]['formats']
         self.assertEqual(m_large['colorCaption'], '社員：白　派遣：赤　工員：青　研修生：緑')
         self.assertEqual(m_large['papers'], ('白', '赤', '青', '緑'))
         self.assertEqual(m_small['papers'], ('白', '赤', '青', '緑'))
@@ -142,16 +143,16 @@ class SixCustomersNameFormatsTest(unittest.TestCase):
                 names.bind(data_dir)
 
                 # 除外顧客（変更禁止）
-                ashuka = _add_customer(c, 'ashuka', '札幌/桜台/白石/岩見沢/宮の沢明日佳')
+                ashuka = _add_customer(c, 'ashuka', 'ダミー店BU')
                 ashuka_fmt = _add_format(
                     c, ashuka, 'id-ashuka', '大ネーム（部署・ふりがな・苗字）',
                     placement='スクラブ：左胸', family='HG丸ゴシック',
-                    note='明日佳の備考は触るな', small=0, width=80, height=50,
+                    note='〇〇の備考は触るな', small=0, width=80, height=50,
                 )
-                asuka = _add_customer(c, 'asuka-east', 'あすかHOUSE東苗穂')
+                asuka = _add_customer(c, 'asuka-east', 'ダミー店AB')
                 asuka_fmt = _add_format(
                     c, asuka, 'id-asuka', '大ネーム',
-                    placement='スクラブ：左胸', note='あすかの備考',
+                    placement='スクラブ：左胸', note='別顧客の備考',
                     small=0, width=80, height=50,
                 )
                 other = _add_customer(c, 'other', '他社サンプル')
@@ -162,7 +163,7 @@ class SixCustomersNameFormatsTest(unittest.TestCase):
                 )
 
                 # 旧健診（リネーム対象）
-                old_kenshin = _add_customer(c, 'old-kenshin', '札幌健診センター')
+                old_kenshin = _add_customer(c, 'old-kenshin', 'ダミー顧客RF')
                 _add_format(
                     c, old_kenshin, 'id-kenshin-old', '小ネーム',
                     placement='健診衣上下', family='MSPゴシック',
@@ -171,7 +172,7 @@ class SixCustomersNameFormatsTest(unittest.TestCase):
                 )
 
                 # 旧タケダ（役職2段）
-                takeda = _add_customer(c, 'takeda', 'タケダ海産')
+                takeda = _add_customer(c, 'takeda', 'ダミー顧客FK')
                 takeda_large = _add_format(
                     c, takeda, 'id-takeda-large', '大ネーム（役職＋氏名）',
                     placement='白衣：左袖25cm', family='HG丸ゴシック',
@@ -194,12 +195,12 @@ class SixCustomersNameFormatsTest(unittest.TestCase):
                 # 健診リネーム
                 k_row = c.execute(
                     'SELECT * FROM name_customers WHERE source_name=?',
-                    (names.KENSHIN_CUSTOMER_NAME,),
+                    (names.KENSHIN_CUSTOMER_NAME(),),
                 ).fetchone()
                 self.assertIsNotNone(k_row)
                 self.assertIsNone(c.execute(
                     'SELECT 1 FROM name_customers WHERE source_name=? AND retired=0',
-                    ('札幌健診センター',),
+                    ('ダミー顧客RF',),
                 ).fetchone())
 
                 # タケダ大：役職なし
@@ -246,11 +247,11 @@ class SixCustomersNameFormatsTest(unittest.TestCase):
                 ashuka_row = c.execute(
                     'SELECT note FROM name_formats WHERE id=?', (ashuka_fmt,),
                 ).fetchone()
-                self.assertEqual(ashuka_row['note'], '明日佳の備考は触るな')
+                self.assertEqual(ashuka_row['note'], '〇〇の備考は触るな')
                 asuka_row = c.execute(
                     'SELECT note FROM name_formats WHERE id=?', (asuka_fmt,),
                 ).fetchone()
-                self.assertEqual(asuka_row['note'], 'あすかの備考')
+                self.assertEqual(asuka_row['note'], '別顧客の備考')
                 other_row = c.execute(
                     'SELECT note FROM name_formats WHERE id=?', (other_fmt,),
                 ).fetchone()
@@ -262,10 +263,10 @@ class SixCustomersNameFormatsTest(unittest.TestCase):
                     'JOIN name_customers cu ON cu.id=f.customer_id '
                     'WHERE f.retired=0 AND cu.source_name IN (?,?,?,?)',
                     (
-                        names.KENSHIN_CUSTOMER_NAME,
-                        names.TAKEDA_CUSTOMER_NAME,
-                        names.FRESH_CUSTOMER_NAME,
-                        names.MORITAN_CUSTOMER_NAME,
+                        names.KENSHIN_CUSTOMER_NAME(),
+                        names.TAKEDA_CUSTOMER_NAME(),
+                        names.FRESH_CUSTOMER_NAME(),
+                        names.MORITAN_CUSTOMER_NAME(),
                     ),
                 ):
                     for sample in c.execute(

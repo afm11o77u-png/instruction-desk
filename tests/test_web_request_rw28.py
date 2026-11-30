@@ -1,4 +1,5 @@
 """WEB依頼の設定の整理（ページ廃止・直接範囲へ移行）、商品のWEB表示名・写真、＋制服を追加。"""
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import base64
 import io
 import json
@@ -25,11 +26,11 @@ def org_db(payload):
 class PageScopeMigrationTest(unittest.TestCase):
     def test_page_assignment_becomes_same_direct_scope_and_is_idempotent(self):
         nodes = [
-            dict(id='co', parent_id=None, kind='company', name='北雄ラッキー', customer_id=262, site_type=''),
+            dict(id='co', parent_id=None, kind='company', name='ダミー顧客JV', customer_id=262, site_type=''),
             dict(id='rg', parent_id='co', kind='region', name='札幌市内', customer_id=262, site_type=''),
-            dict(id='s1', parent_id='rg', kind='site', name='篠路店', customer_id=262, site_type='店舗'),
+            dict(id='s1', parent_id='rg', kind='site', name='ダミー店CD', customer_id=262, site_type='店舗'),
         ]
-        pages = [dict(id='p1', name='篠路店用', customer_id=262, node_ids=['s1'], can_request=False)]
+        pages = [dict(id='p1', name='ダミー店CD用', customer_id=262, node_ids=['s1'], can_request=False)]
         scopes = [dict(account_id=7, page_id='p1'), dict(account_id=8, node_ids=['rg'], can_request=True), dict(account_id=9, page_id='gone')]
         c = org_db(dict(nodes=nodes, customer_scopes=scopes, staff_scopes=[], request_pages=pages))
         before = organizations.read(c)

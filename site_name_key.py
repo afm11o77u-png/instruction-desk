@@ -1,14 +1,19 @@
-"""拠点名の照合キー（拠点の一括取り込み・集配曜日の取り込み・組織の保存で共通）。
+"""店舗名の照合キー（会社名・法人格・店舗ブランドを除いた比較用の文字列）。
 
-- NFKC・大文字小文字・空白を無視
-- 先頭の会社名（例「北雄ラッキー」）と末尾の「店」を外す（北雄ラッキー篠路 ＝ 篠路店）
-- 補助キー：先頭の店舗ブランド名（ラッキーマート）を外したもの（ラッキーマート西野 ＝ 西野店）
-あいまいな推測はしない。完全一致だけを同じ拠点とみなす（「似た拠点」は案内のみで、自動では一致させない）。
+- NFKC で正規化し、空白を除いて比べる。
+- 店舗名の先頭に会社名が付いていれば外す。
+- 店舗ブランドの接頭語（local_terms の site.brand.*）が付いた名前は、外した形でも照合する。
 """
 import re
 import unicodedata
 
-STORE_BRAND_PREFIXES = ('ラッキーマート',)
+import local_terms
+
+
+def store_brand_prefixes():
+    """Store-brand prefixes (customer data, from local_terms)."""
+    return tuple(local_terms.values('site.brand.'))
+
 _CORPORATE = r'(?:株式会社|有限会社|\(株\)|\(有\))'
 
 
@@ -37,7 +42,7 @@ def site_keys(name, company=''):
     if not key:
         return []
     keys = [key]
-    for brand in STORE_BRAND_PREFIXES:
+    for brand in store_brand_prefixes():
         b = _plain(brand)
         if key.startswith(b) and len(key) > len(b):
             keys.append(key[len(b):])

@@ -1,6 +1,7 @@
 """メーカー情報で補正: 旧商品名ヒント検索（テストDBのみ。本番登録なし）。"""
 from __future__ import annotations
 
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import base64
 import sys
 import tempfile
@@ -56,16 +57,16 @@ class NameHintHelpersTest(unittest.TestCase):
 
     def test_supplier_brand_hint_not_unconditional(self):
         self.assertEqual(
-            msl.manufacturer_hint_from_supplier('ミドリ安全北海道㈱'),
+            msl.manufacturer_hint_from_supplier('ミドリ安全ダミーGW㈱'),
             'ミドリ安全',
         )
         self.assertEqual(msl.manufacturer_hint_from_supplier('別会社㈱'), '')
         self.assertEqual(
-            msl.resolve_manufacturer(manufacturer='', supplier='ミドリ安全北海道㈱'),
+            msl.resolve_manufacturer(manufacturer='', supplier='ミドリ安全ダミーGW㈱'),
             'ミドリ安全',
         )
         self.assertEqual(
-            msl.resolve_manufacturer(manufacturer='明示メーカー', supplier='ミドリ安全北海道㈱'),
+            msl.resolve_manufacturer(manufacturer='明示メーカー', supplier='ミドリ安全ダミーGW㈱'),
             '明示メーカー',
         )
 
@@ -106,7 +107,7 @@ class MakerLookupVeh30bTest(unittest.TestCase):
                     maker_sku='VEH30B',
                     source_name='白下 ブルー',
                     current_name='白下 ブルー',
-                    supplier='ミドリ安全北海道㈱',
+                    supplier='ミドリ安全ダミーGW㈱',
                 )
                 use_live = live.get('status') == 'ok' and live.get('candidates')
             except Exception:
@@ -136,7 +137,7 @@ class MakerLookupVeh30bTest(unittest.TestCase):
                         maker_sku='VEH30B',
                         source_name='白下 ブルー',
                         current_name='白下 ブルー',
-                        supplier='ミドリ安全北海道㈱',
+                        supplier='ミドリ安全ダミーGW㈱',
                     )
                 self.assertEqual(live['status'], 'ok')
                 cand = live['candidates'][0]
@@ -185,7 +186,7 @@ class MakerLookupVeh30bTest(unittest.TestCase):
                     manufacturer='ミドリ安全',
                     maker_sku='VEH30B',
                     source_name='白下 ブルー',
-                    supplier='ミドリ安全北海道㈱',
+                    supplier='ミドリ安全ダミーGW㈱',
                 )
             # 上・別品番ページは品番不一致（またはヒント不一致）で除外
             self.assertIn(res['status'], ('no_match', 'sku_mismatch', 'hint_reject'))
@@ -198,7 +199,7 @@ class MakerLookupVeh30bTest(unittest.TestCase):
         folder, path, c = newdb()
         try:
             text = ledger_csv([
-                '顧客A,ミドリ安全北海道㈱,VEH30B,白下 ブルー,M',
+                '顧客A,ミドリ安全ダミーGW㈱,VEH30B,白下 ブルー,M',
             ])
             preview = pli.build_preview(c, {
                 'importMode': 'products',

@@ -1,5 +1,6 @@
 import ssl
 import local_assets
+import local_terms
 import base64, importlib.util, json, shutil, sqlite3, os, re, sys, tempfile, threading, webbrowser
 from pathlib import Path
 from contextlib import closing
@@ -85,6 +86,7 @@ def initialize():
         web_requests.schema(c)
         customer_accounts.schema(c)
         personal_notes.initialize(c)
+        local_terms.initialize(c)
         personal_formats.initialize(c)
         templates.initialize(c)
         personal_formats.migrate_legacy(c)
@@ -111,7 +113,7 @@ def initialize():
         except Exception:
             pass
         if not c.execute("SELECT 1 FROM settings WHERE key='seeded'").fetchone():
-            customers = ['宮の沢明日佳病院', 'だるま食品銭函工場', '弁釜札幌', 'サザエ食品 店舗']
+            customers = ['ダミー顧客A', 'ダミー顧客B', 'ダミー顧客C', 'ダミー顧客D']
             for i in range(6):
                 d = {'customer':customers[i%4], 'employee':f'サンプル従業員 {i+1}', 'owner':['営業担当 A','営業担当 B','営業担当 C'][i%3], 'received':date.today().isoformat(), 'ship':(date.today()+timedelta(days=i-1)).isoformat(), 'delivery':(date.today()+timedelta(days=i+1)).isoformat(), 'due':(date.today()+timedelta(days=i-1)).isoformat(), 'request':['新規','サイズ交換','追加・補充'][i%3], 'department':'サンプル部署', 'code':'', 'management':'', 'contract':'個人レンタル', 'method':'車両便', 'car':'', 'packing':'ハンガー', 'nameColor':'白', 'barcodeColor':'白', 'notes':'操作確認用の架空データです。', 'status':STATES[[1,2,2,0,3,4][i]], 'sample':True, 'items':[{'name':['スクラブ','白衣','パンツ'][i%3], 'maker':'サンプルメーカー', 'sku':f'DEMO-{i+1:03}', 'size':['M','L','LL'][i%3], 'condition':'新品', 'quantity':2+i%3, 'note':''}]}
                 c.execute('INSERT INTO orders(version,payload) VALUES(1,?)', (json.dumps(d,ensure_ascii=False),))
@@ -151,19 +153,6 @@ def initialize():
     names.import_catalog(connect, DATA)
     # 女性見本の花子画像変換は起動時に走らせない（DBロック／起動失敗の再発防止）。
     # E:\ では DESK_RUN_FEMALE_IMAGE_MAINTENANCE=1 で maintain_female_sample_hanako.py を実行。
-    with connect() as c:
-        names.correct_rinko_yellow(c, DATA)
-        names.correct_ashuka_name_formats(c, DATA)
-        names.ensure_three_customer_name_formats(c, DATA)
-        names.ensure_fk_name_formats(c, DATA)
-        names.ensure_benkama_name_formats(c, DATA)
-        names.ensure_six_customers_name_formats(c, DATA)
-        names.correct_moritan_solo_white(c, DATA)
-        names.correct_fresh_legacy_formats(c, DATA)
-        names.correct_takeda_duplicate_formats(c, DATA)
-        names.ensure_asuka_bakery_name_formats(c, DATA)
-        names.ensure_small_surname_36_exact_samples(c, DATA)
-
     with closing(connect()) as shared_connection:
         common_contracts.migrate(shared_connection, RENTAL_DB)
 
@@ -1293,6 +1282,11 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         path=self.path.split('?')[0]
         if path == '/workspace-config.js':
             return self.reply(200, workspace_config.browser_script().encode('ascii'), 'text/javascript; charset=utf-8')
+        if path == '/local-terms.js':
+            with connect() as c:
+                u = self.session_user(c)
+            script = local_terms.browser_script() if u and not u['must_change'] else 'window.LOCAL_TERMS={};'
+            return self.reply(200, script.encode('ascii'), 'text/javascript; charset=utf-8', {'Cache-Control': 'no-store'})
         if path == '/mobile-root-certificate.cer':
             # Only the public CA certificate is downloadable, never TLS keys.
             certificate = ROOT / 'tls' / 'trial-root.cer'
@@ -1344,7 +1338,10 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     from urllib.parse import urlparse as _org_urlparse, parse_qs as _org_parse_qs
                     account_id=_org_parse_qs(_org_urlparse(self.path).query).get('account_id',[None])[0]
                     page_id=_org_parse_qs(_org_urlparse(self.path).query).get('page_id',[None])[0]
-                    return self.reply(200, web_requests.state(c, STOCK_DB, u, int(account_id) if account_id is not None else None, page_id))
+                    state=web_requests.state(c, STOCK_DB, u, int(account_id) if account_id is not None else None, page_id)
+                    if isinstance(state, dict):
+                        state['localTerms']={k:local_terms.get(k) for k in ('wr.default.part','wr.default.name') if local_terms.get(k)}
+                    return self.reply(200, state)
                 except PermissionError as e: return self.reply(403, {'error':str(e)})
                 except ValueError as e: return self.reply(400, {'error':str(e)})
                 except sqlite3.Error: return self.reply(503, {'error':'在庫の顧客・商品を読み取れません。先に在庫管理を確認してください。'})
@@ -2126,10 +2123,27 @@ def exe_drop_settings():
     return Path(path), enabled
 EXE_DROP_DIR, EXE_DROP_ENABLED = exe_drop_settings()
 
+def _migrate_local_terms():
+    """Fill customer words when the database already exists. Counts only."""
+    try:
+        import local_terms_extract
+        result = local_terms_extract.migrate()
+        print('local-terms', result, flush=True)
+        return result or {}
+    except Exception as e:
+        print('local-terms migrate failed:', type(e).__name__, flush=True)
+        return {}
+
 if __name__=='__main__':
     try: print('local-assets', local_assets.migrate(), flush=True)
     except Exception as e: print('local-assets migrate failed:', type(e).__name__, flush=True)
+    _migrate_local_terms()
     initialize()
+    # A new database is created inside initialize(); fill it on this same start.
+    again = _migrate_local_terms()
+    if again.get('added'):
+        with connect() as c:
+            names.apply_customer_term_fixes(c, DATA)
     if EXE_DROP_ENABLED:
         name_exe.DropWatcher(DATA, EXE_DROP_DIR, log=lambda m: print(m, flush=True)).start()
         print(f'統合ネームラベルexeの置き場: {EXE_DROP_DIR}', flush=True)

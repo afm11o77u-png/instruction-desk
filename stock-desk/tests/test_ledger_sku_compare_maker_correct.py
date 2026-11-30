@@ -1,6 +1,7 @@
 """品番単位比較一覧の「メーカー情報で補正」（テストDBのみ。本番登録・在庫変更なし）。"""
 from __future__ import annotations
 
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import base64
 import sys
 import tempfile
@@ -143,7 +144,7 @@ class SkuGroupMakerMetaTest(unittest.TestCase):
                 'code': '72-1226-社内',
                 'makerCode': '72-1226',
                 'productName': 'スクラブ ブルー',
-                'supplier': 'ミドリ安全北海道㈱',
+                'supplier': 'ダミー顧客GW㈱',
             },
             'product': {
                 'code': '72-1226-社内',
@@ -176,8 +177,8 @@ class SkuCompareMakerPreviewTest(unittest.TestCase):
         folder, path, c = newdb()
         try:
             text = ledger_csv([
-                '顧客A,ミドリ安全北海道㈱,72-1226,スクラブ ブルー,M',
-                '顧客A,ミドリ安全北海道㈱,72-1226,スクラブ ワイン,L',
+                '顧客A,ダミー顧客GW㈱,72-1226,スクラブ ブルー,M',
+                '顧客A,ダミー顧客GW㈱,72-1226,スクラブ ワイン,L',
             ])
             preview = pli.build_preview(c, {
                 'importMode': 'products',
@@ -298,8 +299,8 @@ class SkuCompareMakerPreviewTest(unittest.TestCase):
         folder, path, c = newdb()
         try:
             text = ledger_csv([
-                '顧客A,ミドリ安全北海道㈱,72-1226,スクラブ ブルー,M',
-                '顧客B,ミドリ安全北海道㈱,72-1226,スクラブ ワイン,L',
+                '顧客A,ダミー顧客GW㈱,72-1226,スクラブ ブルー,M',
+                '顧客B,ダミー顧客GW㈱,72-1226,スクラブ ワイン,L',
             ])
             preview = pli.build_preview(c, {
                 'importMode': 'products',
@@ -428,7 +429,7 @@ class SkuCompareMakerPreviewTest(unittest.TestCase):
                     current_name='スクラブ',
                     current_color='',
                     source_name='スクラブ',
-                    supplier='ミドリ安全北海道㈱',
+                    supplier='ダミー顧客GW㈱',
                 )
             self.assertEqual(res['status'], 'multiple')
             colors = {(c.get('color') or '') for c in res['candidates']}

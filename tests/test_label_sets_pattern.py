@@ -1,6 +1,7 @@
 """宛名記憶の段数パターン保存と、旧形式ペイロード互換。"""
 from __future__ import annotations
 
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import json
 import sqlite3
 import sys
@@ -47,7 +48,7 @@ class LabelSetsPatternTest(unittest.TestCase):
 
     def _slot(self, **overrides):
         base = {
-            'customer': 'サザエ食品',
+            'customer': 'ダミー顧客EX',
             'management': 'M-1',
             'department': '事務所',
             'employee': '波平',
@@ -118,7 +119,7 @@ class LabelSetsPatternTest(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         self.assertEqual(saved['payload']['slots'][0]['request'], '表示なし')
-        self.assertEqual(saved['payload']['slots'][0]['customer'], 'サザエ食品')
+        self.assertEqual(saved['payload']['slots'][0]['customer'], 'ダミー顧客EX')
         self.assertEqual(saved['payload']['slots'][1]['request'], '新規')
 
 
@@ -149,7 +150,7 @@ class LabelDeskAssetsTest(unittest.TestCase):
             'id="noticeplace"',
             'id="noticeprint"',
             'class="labelcol-mid"',
-            'value="サザエ食品"',
+            'id="noticeto"',
             'value="宮の森事務所"',
             '表示なし',
         ):
@@ -176,7 +177,7 @@ class LabelDeskAssetsTest(unittest.TestCase):
         self.assertIn('applyLabelPatternUi', js)
         self.assertIn("classList.toggle('labelpattern3'", js)
         self.assertIn('data-key="management"', js)
-        self.assertIn("NOTICE_DEFAULT_TO='サザエ食品'", js)
+        self.assertIn("NOTICE_DEFAULT_TO=((globalThis.LOCAL_TERMS||{})['label.notice_to']||'')", js)
         self.assertIn("NOTICE_DEFAULT_PLACE='宮の森事務所'", js)
         self.assertIn('#labeldesk #labeladdresspanel.labelpattern3 .labelcol-mid{display:none}', css)
 

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import re
+import local_terms
 import stock
 
 # ---------------------------------------------------------------------------
@@ -239,19 +240,16 @@ CUSTOM_MERGE_SPECS = {
 # ---------------------------------------------------------------------------
 # 3. 内容別に分けて登録（自動分割）
 # ---------------------------------------------------------------------------
-CUSTOM_CONTENT_SPLIT_SPECS = {
+_CONTENT_SPLIT_FIXED = {
     '9910',
     'ZZZ2',
     '6991-099',
-    '別注(よつ葉乳業㈱)',
-    '別注(㈱LEOC)',
-    '別注(㈱ＬＥＯＣ)',
-    '別注((株)LEOC)',
-    '別注(Umiosu 札幌工場)',
-    '別注(みよしの)',
-    '別注(釧路丸水㈱)',
-    '別注(石屋商事 百貨店)',
 }
+
+
+def custom_content_split_specs():
+    """Fixed codes plus customer-specific specs (from local_terms, not in git)."""
+    return _CONTENT_SPLIT_FIXED | set(local_terms.values('stock.split.'))
 
 
 def is_custom_color_split_code(code: str) -> bool:
@@ -275,11 +273,11 @@ def is_custom_content_split_code(code: str) -> bool:
     # 別注(顧客名) はすべて内容別に分けて登録の対象
     if t.startswith(('別注(', '別注（', '別注 ')):
         return True
-    if t in CUSTOM_CONTENT_SPLIT_SPECS:
+    if t in custom_content_split_specs():
         return True
     import unicodedata
     norm_t = unicodedata.normalize('NFKC', t)
-    for s in CUSTOM_CONTENT_SPLIT_SPECS:
+    for s in custom_content_split_specs():
         if unicodedata.normalize('NFKC', s) == norm_t:
             return True
     return False

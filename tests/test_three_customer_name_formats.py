@@ -1,4 +1,5 @@
 """対象3社：Excel 行25–27 / 122–123 / 158 のネーム追加。"""
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import json
 import sqlite3
 import sys
@@ -90,9 +91,9 @@ class ThreeCustomerNameFormatsTest(unittest.TestCase):
                     self.assertTrue((data_dir / report['backupDir']).is_dir())
 
                 for name in (
-                    'エア・ウォーター・アグリ',
-                    '十勝ミートセンター',
-                    'ベル・クール研究所',
+                    'ダミー店AO',
+                    'ダミー顧客PA',
+                    'ダミー顧客GG',
                 ):
                     row = c.execute(
                         'SELECT id FROM name_customers WHERE retired=0 AND source_name=?',
@@ -174,13 +175,13 @@ class ThreeCustomerNameFormatsTest(unittest.TestCase):
                 names.DATA_DIR = None
                 names.schema(c)
                 names.bind(data_dir)
-                _add_customer(c, 'legacy-air', 'エア・ウォーター・アグリ\n更別工場/札幌工場')
+                _add_customer(c, 'legacy-air', 'ダミー店AO\n更別工場/ダミー顧客RJ')
                 report = names.ensure_three_customer_name_formats(c, data_dir)
                 self.assertGreaterEqual(report['changed'], 1)
                 n = c.execute(
                     '''SELECT COUNT(*) n FROM name_customers
                        WHERE retired=0 AND (
-                         source_name LIKE 'エア・ウォーター・アグリ%'
+                         source_name LIKE 'ダミー店AO%'
                          OR source_key='excel:airwater-agri'
                        )'''
                 ).fetchone()['n']

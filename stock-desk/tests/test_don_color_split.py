@@ -1,3 +1,4 @@
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import base64
 import sys
 import tempfile
@@ -54,12 +55,12 @@ class TestDonColorSplit(unittest.TestCase):
 
             csv_text = (
                 "顧客,仕入先,商品コード,商品名,サイズ\n"
-                "Umiosu 札幌工場,フジ総合安全㈱,DON NO.111,つなぎ服 オレンジ(購入),L\n"
-                "Umiosu 札幌工場,フジ総合安全㈱,DON NO.111,つなぎ服 グリーン(購入),L\n"
-                "Umiosu 札幌工場,フジ総合安全㈱,DON NO.111,つなぎ服 ネイビー(購入),L\n"
-                "Umiosu 札幌工場,フジ総合安全㈱,DON NO.111,つなぎ服 ブラック(購入),L\n"
-                "Umiosu 札幌工場,フジ総合安全㈱,DON NO.111,つなぎ服 レッド(購入),L\n"
-                "Umiosu 札幌工場,フジ総合安全㈱,DON NO.111,つなぎ服 ブルー,L\n"
+                "ダミー顧客AR,フジ総合安全㈱,DON NO.111,つなぎ服 オレンジ(購入),L\n"
+                "ダミー顧客AR,フジ総合安全㈱,DON NO.111,つなぎ服 グリーン(購入),L\n"
+                "ダミー顧客AR,フジ総合安全㈱,DON NO.111,つなぎ服 ネイビー(購入),L\n"
+                "ダミー顧客AR,フジ総合安全㈱,DON NO.111,つなぎ服 ブラック(購入),L\n"
+                "ダミー顧客AR,フジ総合安全㈱,DON NO.111,つなぎ服 レッド(購入),L\n"
+                "ダミー顧客AR,フジ総合安全㈱,DON NO.111,つなぎ服 ブルー,L\n"
             )
             body = {
                 'importMode': 'products',
@@ -159,8 +160,8 @@ class TestDonColorSplit(unittest.TestCase):
 
             csv_text = (
                 "顧客,仕入先,商品コード,商品名,サイズ\n"
-                "㈱深川未来ファーム(販売),ミドリ安全北海道㈱,HG2000Nスーパー　ブルー,超耐滑長靴杯グリップ（販売）,23.5㎝\n"
-                "㈱深川未来ファーム(販売),ミドリ安全北海道㈱,HG2000Nスーパー　ホワイト,超耐滑長靴杯グリップ（販売）,23.5㎝\n"
+                "㈱ダミー顧客RW,ダミー顧客GW㈱,HG2000Nスーパー　ブルー,超耐滑長靴杯グリップ（販売）,23.5㎝\n"
+                "㈱ダミー顧客RW,ダミー顧客GW㈱,HG2000Nスーパー　ホワイト,超耐滑長靴杯グリップ（販売）,23.5㎝\n"
             )
             body = {
                 'importMode': 'products',
@@ -209,7 +210,7 @@ class TestDonColorSplit(unittest.TestCase):
         import code_suffix_attributes as csa
 
         # 1. KK7122-16 (LL) with size 'XL' -> apply=True, baseCode='KK7122-16', note='LL', needsConfirm=False
-        res_kk = csa.classify_suffix('KK7122-16 (LL)', product_name='女性用カーディガン', supplier='石屋商事㈱', size='XL')
+        res_kk = csa.classify_suffix('KK7122-16 (LL)', product_name='女性用カーディガン', supplier='ダミー顧客SG㈱', size='XL')
         self.assertTrue(res_kk.get('apply'))
         self.assertEqual(res_kk.get('baseCode'), 'KK7122-16')
         self.assertEqual(res_kk.get('note'), 'LL')
@@ -239,10 +240,10 @@ class TestDonColorSplit(unittest.TestCase):
 
             csv_text = (
                 "顧客,仕入先,商品コード,商品名,サイズ\n"
-                "Umiosu 札幌工場,チトセ㈱,KM-8397,ジャケット ネイビー,M\n"
-                "Umiosu 札幌工場,チトセ㈱,KM-8397,ジャケット ブラック,L\n"
-                "Umiosu 札幌工場,チトセ㈱,KM-8399,テーパードパンツ 紺,M\n"
-                "Umiosu 札幌工場,チトセ㈱,KM-8399,テーパードパンツ 黒,L\n"
+                "ダミー顧客AR,チトセ㈱,KM-8397,ジャケット ネイビー,M\n"
+                "ダミー顧客AR,チトセ㈱,KM-8397,ジャケット ブラック,L\n"
+                "ダミー顧客AR,チトセ㈱,KM-8399,テーパードパンツ 紺,M\n"
+                "ダミー顧客AR,チトセ㈱,KM-8399,テーパードパンツ 黒,L\n"
             )
             body = {
                 'importMode': 'products',
@@ -339,10 +340,10 @@ class TestDonColorSplit(unittest.TestCase):
 
             csv_text = (
                 "顧客,仕入先,商品コード,商品名,サイズ\n"
-                "Umiosu 札幌工場,㈱札幌白衣,PK397-53,ポロシャツ(マスカットグリーン),M\n"
-                "Umiosu 札幌工場,㈱シーズン大阪,MUP1990刺繍,白衣,L\n"
-                "Umiosu 札幌工場,㈱サーヴォ,NVP141(トムス),ポロシャツ,LL\n"
-                "Umiosu 札幌工場,住商モンブラン㈱,OV9002-6(ｵﾘｰﾌﾞ),キャスケット,F\n"
+                "ダミー顧客AR,㈱札幌白衣,PK397-53,ポロシャツ(マスカットグリーン),M\n"
+                "ダミー顧客AR,㈱シーズン大阪,MUP1990刺繍,白衣,L\n"
+                "ダミー顧客AR,㈱サーヴォ,NVP141(トムス),ポロシャツ,LL\n"
+                "ダミー顧客AR,住商モンブラン㈱,OV9002-6(ｵﾘｰﾌﾞ),キャスケット,F\n"
             )
             body = {
                 'importMode': 'products',
@@ -407,9 +408,9 @@ class TestDonColorSplit(unittest.TestCase):
 
             csv_text = (
                 "顧客,仕入先,商品コード,商品名,サイズ\n"
-                "Umiosu 札幌工場,㈱脇本商事,SIC-9415 M #19,帽子用ライン 30m巻,-\n"
-                "Umiosu 札幌工場,㈱脇本商事,SIC-9415 M #23,帽子用ライン 30m巻,-\n"
-                "Umiosu 札幌工場,㈱脇本商事,SIC-9415 M #26,帽子用ライン 30m巻,-\n"
+                "ダミー顧客AR,㈱脇本商事,SIC-9415 M #19,帽子用ライン 30m巻,-\n"
+                "ダミー顧客AR,㈱脇本商事,SIC-9415 M #23,帽子用ライン 30m巻,-\n"
+                "ダミー顧客AR,㈱脇本商事,SIC-9415 M #26,帽子用ライン 30m巻,-\n"
             )
             # 1. 制服取り込み時（importMode='products', phaseなし / garments）で部品として取り込めること
             body_uniform = {
@@ -489,9 +490,9 @@ class TestDonColorSplit(unittest.TestCase):
 
             csv_text = (
                 "顧客,仕入先,商品コード,商品名,サイズ\n"
-                "Umiosu 札幌工場,チトセ㈱,T-7501 C-62 ﾓｽｸﾞﾘｰﾝ,エプロン,F\n"
-                "Umiosu 札幌工場,チトセ㈱,T-8091,胸当てエプロン 紺,F\n"
-                "Umiosu 札幌工場,チトセ㈱,T-8091,胸当てエプロン 黒,F\n"
+                "ダミー顧客AR,チトセ㈱,T-7501 C-62 ﾓｽｸﾞﾘｰﾝ,エプロン,F\n"
+                "ダミー顧客AR,チトセ㈱,T-8091,胸当てエプロン 紺,F\n"
+                "ダミー顧客AR,チトセ㈱,T-8091,胸当てエプロン 黒,F\n"
             )
             body = {
                 'importMode': 'products',
@@ -593,7 +594,7 @@ class TestDonColorSplit(unittest.TestCase):
 
             csv_text = """顧客,仕入先,商品コード,商品名,サイズ,初期在庫
 テスト顧客,㈱サーヴォ,アイスパック,IP5000,-,1
-テスト顧客,石屋商事㈱,グリーン,ネクタイ,-,0
+テスト顧客,ダミー顧客SG㈱,グリーン,ネクタイ,-,0
 テスト顧客,住商モンブラン㈱,コート,6-521,-,0
 テスト顧客,住商モンブラン㈱,コックコート,6-441,-,0
 テスト顧客,ナガイレーベン㈱,チュニック,LH6222,-,1

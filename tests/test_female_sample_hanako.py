@@ -1,4 +1,5 @@
 """女性用ネーム見本の架空氏名（山田太郎→山田花子）。起動時変換なし・保守CLI。"""
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import json
 import os
 import sqlite3
@@ -661,7 +662,7 @@ class FemaleSampleHanakoTest(unittest.TestCase):
 
     @unittest.skipUnless(HAS_PIL and FONT.is_file(), 'PillowとCJKフォントが必要')
     def test_nm000115_kobayashi_female_red_regenerates(self):
-        """小林製麺相当: NM-000115 大ネーム(フルネーム) 女性/赤を山田花子へ再生成。"""
+        """ダミー顧客PY相当: NM-000115 大ネーム(フルネーム) 女性/赤を山田花子へ再生成。"""
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = Path(tmp)
             db = data_dir / 'desk.sqlite3'
@@ -681,7 +682,7 @@ class FemaleSampleHanakoTest(unittest.TestCase):
             with _connect(db) as c:
                 names.bind(data_dir)
                 names.schema(c)
-                cust = _add_customer(c, 'kobayashi', '小林製麺')
+                cust = _add_customer(c, 'kobayashi', 'ダミー顧客PY')
                 fid = _add_format(
                     c, cust, 'nm-000115', '大ネーム(フルネーム)',
                     groups=['男性', '女性'],
@@ -803,7 +804,7 @@ class FemaleSampleHanakoTest(unittest.TestCase):
             with _connect(db) as c:
                 names.bind(data_dir)
                 names.schema(c)
-                cust = _add_customer(c, 'kobayashi', '小林製麺')
+                cust = _add_customer(c, 'kobayashi', 'ダミー顧客PY')
                 fid = _add_format(
                     c, cust, 'NM-000115', '大ネーム(フルネーム)',
                     groups=['男性', '女性'],
