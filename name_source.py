@@ -36,6 +36,10 @@ def bind(data_dir):
     DATA_DIR = Path(data_dir)
 
 
+def _table_cols(c, table):
+    return {r[1] for r in c.execute(f'PRAGMA table_info({table})')}
+
+
 def schema(c):
     cols = ', '.join(f"{k} TEXT NOT NULL DEFAULT ''" for k in TEXT_KEYS)
     c.execute(f'''CREATE TABLE IF NOT EXISTS name_source_rows (
@@ -45,15 +49,18 @@ def schema(c):
         format_id INTEGER,
         {cols},
         updated_at TEXT NOT NULL DEFAULT '',
-        updated_by TEXT NOT NULL DEFAULT ''
+        updated_by TEXT NOT NULL DEFAULT '',
+        spec TEXT
     )''')
     c.execute('''CREATE TABLE IF NOT EXISTS name_source_history (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         at TEXT NOT NULL, actor TEXT NOT NULL DEFAULT '', action TEXT NOT NULL,
-        row_id INTEGER, format_id INTEGER, detail TEXT NOT NULL DEFAULT '{}'
+        row_id INTEGER, format_id INTEGER, detail TEXT NOT NULL DEFAULT '{}',
+        spec TEXT
     )''')
-
-
+    for table in ('name_source_rows', 'name_source_history'):
+        if 'spec' not in _table_cols(c, table):
+            c.execute(f'ALTER TABLE {table} ADD COLUMN spec TEXT')
 def _now():
     return datetime.now().isoformat(timespec='seconds')
 
@@ -99,9 +106,9 @@ def _owner(user):
     return _require(user)
 
 
-def _history(c, user, action, row_id=None, format_id=None, detail=None):
-    c.execute('INSERT INTO name_source_history(at, actor, action, row_id, format_id, detail) VALUES(?,?,?,?,?,?)',
-              (_now(), (user['name'] if user else '') or '', action, row_id, format_id, json.dumps(detail or {}, ensure_ascii=False)))
+def _history(c, user, action, row_id=None, format_id=None, detail=None, spec=None):
+    c.execute('INSERT INTO name_source_history(at, actor, action, row_id, format_id, detail, spec) VALUES(?,?,?,?,?,?,?)',
+              (_now(), (user['name'] if user else '') or '', action, row_id, format_id, json.dumps(detail or {}, ensure_ascii=False), spec))
 
 
 def backup_db(c, label):
@@ -131,6 +138,7 @@ def _row_dict(row):
     for key in TEXT_KEYS:
         item[key] = row[key]
     item['name_id'] = _id_text(row['format_id'])
+    item['spec'] = _load_spec(row['spec'] if 'spec' in row.keys() else None)
     return item
 
 
@@ -184,6 +192,14 @@ def save_cell(handler, c, d):
         c.execute('UPDATE name_source_rows SET format_id=?, updated_at=?, updated_by=? WHERE id=?',
                   (format_id, _now(), handler.user['name'], row_id))
         before, after = _id_text(row['format_id']), _id_text(format_id)
+    elif key == 'spec':
+        try:
+            after = _dump_spec(d.get('value'))
+        except ValueError:
+            return 400, {'error': 'specはJSONオブジェクトにしてください。'}
+        before = _dump_spec(_load_spec(row['spec'] if 'spec' in row.keys() else None))
+        c.execute('UPDATE name_source_rows SET spec=?, updated_at=?, updated_by=? WHERE id=?',
+                  (after, _now(), handler.user['name'], row_id))
     elif key in TEXT_KEYS:
         after = _clean(key, d.get('value'))
         before = row[key]
@@ -192,7 +208,8 @@ def save_cell(handler, c, d):
     else:
         return 400, {'error': '列が見つかりません。'}
     if before != after:
-        _history(c, handler.user, '編集', row_id, None, {'field': key, 'before': before, 'after': after})
+        _history(c, handler.user, '編集', row_id, None, {'field': key, 'before': before, 'after': after},
+                 after if key == 'spec' else (row['spec'] if 'spec' in row.keys() else None))
     return 200, _row_dict(c.execute('SELECT * FROM name_source_rows WHERE id=?', (row_id,)).fetchone())
 
 
@@ -234,6 +251,456 @@ def delete_row(handler, c, d):
     c.execute('DELETE FROM name_source_rows WHERE id=?', (row_id,))
     _history(c, handler.user, '行削除', row_id, row['format_id'], {'row': dict(row)})
     return 200, {'ok': True}
+
+
+
+SPEC_LIMIT = 200000
+# アプリ書き出しでは常に空。照合にも上書きにも使わない（既存のメモ・担当・WEB紐づけを残す）。
+PRESERVE_KEYS = ('memo', 'assignee')
+CONTENT_KEYS = ('kind', 'customer', 'placement', 'size', 'color', 'font', 'font_size', 'bold',
+                'lines', 'name_rule', 'fixed_text', 'band', 'note', 'form_name', 'dims')
+
+
+def _dump_spec(value):
+    """spec を保存用TEXTにする。空は None。オブジェクト以外は ValueError。キー順は入れたまま（解釈・並べ替えしない）。"""
+    if value is None or value == '':
+        return None
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            raise ValueError('specはJSONオブジェクトにしてください。')
+    if not isinstance(value, dict):
+        raise ValueError('specはJSONオブジェクトにしてください。')
+    text = json.dumps(value, ensure_ascii=False, separators=(',', ':'))
+    if len(text) > SPEC_LIMIT:
+        raise ValueError(f'specは{SPEC_LIMIT}文字以内にしてください。')
+    return text
+
+
+def _load_spec(value):
+    if value is None or value == '':
+        return None
+    if isinstance(value, dict):
+        return value
+    try:
+        parsed = json.loads(value)
+    except (TypeError, json.JSONDecodeError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _canonical_spec(value):
+    loaded = _load_spec(value)
+    if loaded is None:
+        return None
+    return json.dumps(loaded, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+
+
+def _spec_equal(a, b):
+    ca, cb = _canonical_spec(a), _canonical_spec(b)
+    empty = (None, '', '{}')
+    if (ca in empty) and (cb in empty):
+        return True
+    return ca == cb
+
+
+# ---------- JSON取り込み ----------
+
+def _json_error(row, column, message):
+    return {'row': row, 'column': column, 'message': message}
+
+
+def _spec_app(spec_text_or_obj):
+    spec = _load_spec(spec_text_or_obj)
+    if not isinstance(spec, dict):
+        return {}
+    app = spec.get('app')
+    return app if isinstance(app, dict) else {}
+
+
+def _as_int(value):
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return None
+
+
+def _match_key(kind, customer, spec_value):
+    """row の照合キー。name_id は使わない。
+
+    1) spec.app.kind（アプリ内の形式番号。0 も有効）
+    2) それが無いとき、空でない spec.app.settingsIdentity（+ 顧客名があれば顧客名も）
+    3) どちらも無いとき、memo/assignee/name_id を除く内容の完全一致
+    """
+    if kind != 'row':
+        return None
+    app = _spec_app(spec_value)
+    kind_no = _as_int(app.get('kind')) if app else None
+    if kind_no is not None:
+        return ('app.kind', kind_no)
+    ident = _str(app.get('settingsIdentity')) if app else ''
+    if ident:
+        return ('settingsIdentity', ident, _str(customer))
+    return None
+
+
+def _content_key(item=None, row=None):
+    if item is not None:
+        return ('content',) + tuple(_str(item.get(k, '')) for k in CONTENT_KEYS)
+    return ('content',) + tuple(_str(row[k] if k != 'kind' else row['kind']) for k in CONTENT_KEYS)
+
+
+def _row_key(item=None, row=None):
+    if item is not None:
+        keyed = _match_key(item['kind'], item.get('customer'), item.get('spec'))
+        return keyed or _content_key(item=item)
+    keyed = _match_key(row['kind'], row['customer'] if 'customer' in row.keys() else '',
+                       row['spec'] if 'spec' in row.keys() else None)
+    return keyed or _content_key(row=row)
+
+
+def _parse_json_payload(d):
+    errors = []
+    raw = d.get('data')
+    if isinstance(raw, str):
+        if not raw.strip():
+            return [_json_error(None, 'data', 'ファイルが空です。')], []
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError:
+            return [_json_error(None, 'data', 'JSONとして読めません。')], []
+    if not isinstance(raw, dict):
+        return [_json_error(None, 'data', 'JSONオブジェクトにしてください。')], []
+    if raw.get('schemaVersion') != 1:
+        errors.append(_json_error(None, 'schemaVersion', 'schemaVersionは1にしてください。'))
+    if 'rows' not in raw:
+        errors.append(_json_error(None, 'rows', 'rowsがありません。'))
+        return errors, []
+    rows = raw.get('rows')
+    if not isinstance(rows, list):
+        errors.append(_json_error(None, 'rows', 'rowsは配列にしてください。'))
+        return errors, []
+    incoming = []
+    seen_ids = {}
+    for index, item in enumerate(rows, start=1):
+        if not isinstance(item, dict):
+            errors.append(_json_error(index, 'rows', '行はオブジェクトにしてください。'))
+            continue
+        kind = item.get('kind', 'row')
+        if kind not in ('row', 'note'):
+            errors.append(_json_error(index, 'kind', 'kindはrowまたはnoteにしてください。'))
+            kind = 'row'
+        parsed = {'index': index, 'kind': kind}
+        for key in TEXT_KEYS:
+            try:
+                parsed[key] = _clean(key, item[key] if key in item else '')
+            except ValueError:
+                errors.append(_json_error(index, key, '文字数を確認してください。'))
+                parsed[key] = ''
+        raw_id = item.get('name_id', '')
+        try:
+            if raw_id is None or raw_id == '':
+                format_id = None
+            elif isinstance(raw_id, (str, int)):
+                format_id = _parse_id(raw_id)
+            else:
+                raise ValueError('bad name_id')
+        except ValueError:
+            errors.append(_json_error(index, 'name_id', 'NM-000123の形か空にしてください。'))
+            format_id = None
+        parsed['format_id'] = format_id
+        parsed['name_id'] = _id_text(format_id) if format_id else ''
+        if format_id:
+            prev = seen_ids.get(format_id)
+            if prev:
+                errors.append(_json_error(index, 'name_id', '同じname_idが重複しています。'))
+                errors.append(_json_error(prev, 'name_id', '同じname_idが重複しています。'))
+            else:
+                seen_ids[format_id] = index
+        if 'spec' in item and item['spec'] is not None and item['spec'] != '':
+            try:
+                parsed['spec'] = _dump_spec(item['spec'])
+            except ValueError:
+                errors.append(_json_error(index, 'spec', 'JSONオブジェクトにしてください。'))
+                parsed['spec'] = None
+        else:
+            parsed['spec'] = None
+        incoming.append(parsed)
+    return errors, incoming
+
+
+def _blocks_from_items(items, *, incoming=True, errors=None):
+    """形式（row）とその直後の note をひとまとまりにする。"""
+    blocks, orphans = [], []
+    for item in items:
+        kind = item['kind'] if incoming or not hasattr(item, 'keys') else item['kind']
+        if incoming:
+            kind = item['kind']
+            if kind == 'note':
+                if not blocks:
+                    if errors is not None:
+                        errors.append(_json_error(item['index'], 'kind', 'noteは直前のrowに属します。'))
+                    orphans.append(item)
+                else:
+                    blocks[-1]['notes'].append(item)
+            else:
+                blocks.append({'row': item, 'notes': []})
+        else:
+            kind = item['kind']
+            if kind == 'note':
+                if not blocks:
+                    orphans.append(item)
+                else:
+                    blocks[-1]['notes'].append(item)
+            else:
+                blocks.append({'row': item, 'notes': []})
+    return blocks, orphans
+
+
+def _kept_text(item, row, key):
+    incoming = item.get(key, '') if item else ''
+    if incoming:
+        return incoming
+    if row is not None:
+        return row[key] or ''
+    return ''
+
+
+def _kept_format_id(item, row):
+    if item.get('format_id') is not None:
+        return item['format_id']
+    if row is not None:
+        return row['format_id']
+    return None
+
+
+def _row_diffs(item, row):
+    diffs = []
+    if item['kind'] != row['kind']:
+        diffs.append({'field': 'kind', 'label': 'kind', 'before': row['kind'], 'after': item['kind']})
+    incoming_id = item.get('format_id')
+    if incoming_id is not None and incoming_id != row['format_id']:
+        diffs.append({'field': 'name_id', 'label': LABELS['name_id'], 'before': _id_text(row['format_id']), 'after': item['name_id']})
+    for key in TEXT_KEYS:
+        if key in PRESERVE_KEYS and not item.get(key):
+            continue
+        before, after = row[key] or '', item[key]
+        if before != after:
+            diffs.append({'field': key, 'label': LABELS[key], 'before': before, 'after': after})
+    if not _spec_equal(row['spec'] if 'spec' in row.keys() else None, item['spec']):
+        diffs.append({'field': 'spec', 'label': 'spec',
+                      'before': _canonical_spec(row['spec'] if 'spec' in row.keys() else None) or '',
+                      'after': _canonical_spec(item['spec']) or ''})
+    return diffs
+
+
+def _ident(item=None, row=None):
+    if item is not None:
+        return {
+            'kind': item['kind'],
+            'name_id': item.get('name_id') or '',
+            'customer': item.get('customer') or '',
+            'placement': item.get('placement') or '',
+            'form_name': item.get('form_name') or '',
+            'note': item.get('note') or '',
+        }
+    return {
+        'kind': row['kind'],
+        'name_id': _id_text(row['format_id']),
+        'customer': row['customer'] or '',
+        'placement': row['placement'] or '',
+        'form_name': row['form_name'] or '',
+        'note': row['note'] or '',
+    }
+
+
+def _key_column(key):
+    if not key:
+        return 'rows'
+    if key[0] == 'app.kind':
+        return 'spec'
+    if key[0] == 'settingsIdentity':
+        return 'spec'
+    return 'rows'
+
+
+def _match_notes(incoming_notes, existing_notes):
+    """同じ形式の中で、まず note 文の完全一致、残りは出現順。"""
+    used = set()
+    pairs = []
+    by_text = {}
+    for row in existing_notes:
+        by_text.setdefault(row['note'] or '', []).append(row)
+    pending = []
+    for item in incoming_notes:
+        bucket = by_text.get(item.get('note') or '') or []
+        avail = [r for r in bucket if r['id'] not in used]
+        if avail:
+            row = avail[0]
+            used.add(row['id'])
+            pairs.append((item, row))
+        else:
+            pending.append(item)
+    leftovers = [r for r in existing_notes if r['id'] not in used]
+    filled = []
+    i = 0
+    for item, row in pairs:
+        filled.append((item, row))
+    for item in pending:
+        row = leftovers[i] if i < len(leftovers) else None
+        if row is not None:
+            i += 1
+        filled.append((item, row))
+    deleted = leftovers[i:]
+    return filled, deleted
+
+
+def _match_json_rows(c, incoming, errors):
+    in_blocks, _orphans = _blocks_from_items(incoming, incoming=True, errors=errors)
+    existing = list(_rows(c))
+    db_blocks, db_orphans = _blocks_from_items(existing, incoming=False)
+
+    in_keys = []
+    seen_in = {}
+    for block in in_blocks:
+        key = _row_key(item=block['row'])
+        in_keys.append(key)
+        seen_in.setdefault(key, []).append(block['row']['index'])
+    for key, indexes in seen_in.items():
+        if len(indexes) > 1:
+            col = _key_column(key)
+            for index in indexes:
+                errors.append(_json_error(index, col, '同じ照合キーが重複しています。'))
+
+    db_map = {}
+    db_dups = set()
+    block_by_id = {}
+    for block in db_blocks:
+        key = _row_key(row=block['row'])
+        block_by_id[block['row']['id']] = block
+        if key in db_map:
+            db_dups.add(key)
+        else:
+            db_map[key] = block
+    for key in db_dups:
+        errors.append(_json_error(None, _key_column(key), '同じ照合キーの既存行が複数あります。'))
+        db_map.pop(key, None)
+
+    used_block_ids = set()
+    pairs = []  # (item, row_or_None) in file order, including notes
+    deleted = []
+
+    for block, key in zip(in_blocks, in_keys):
+        db = db_map.get(key) if key not in db_dups else None
+        if db and db['row']['id'] not in used_block_ids:
+            used_block_ids.add(db['row']['id'])
+            pairs.append((block['row'], db['row']))
+            note_pairs, note_deleted = _match_notes(block['notes'], db['notes'])
+            pairs.extend(note_pairs)
+            deleted.extend(note_deleted)
+        else:
+            pairs.append((block['row'], None))
+            for note in block['notes']:
+                pairs.append((note, None))
+
+    for block in db_blocks:
+        if block['row']['id'] not in used_block_ids:
+            deleted.append(block['row'])
+            deleted.extend(block['notes'])
+    deleted.extend(db_orphans)
+    return pairs, deleted, existing
+
+
+def _json_preview(c, incoming, errors):
+    pairs, deleted, existing = _match_json_rows(c, incoming, errors)
+    items = []
+    added = changed = same = 0
+    for item, row in pairs:
+        ident = _ident(item=item)
+        if row is None:
+            added += 1
+            items.append({'op': 'added', 'index': item['index'], **ident})
+            continue
+        diffs = _row_diffs(item, row)
+        if diffs:
+            changed += 1
+            items.append({'op': 'changed', 'index': item['index'], 'rowId': row['id'], 'diffs': diffs, **ident})
+        else:
+            same += 1
+    for row in deleted:
+        items.append({'op': 'deleted', 'rowId': row['id'], **_ident(row=row)})
+    used_ids = {row['id'] for _, row in pairs if row is not None}
+    surviving = [row['id'] for row in existing if row['id'] in used_ids]
+    planned = [row['id'] for _, row in pairs if row is not None]
+    return {
+        'counts': {'added': added, 'changed': changed, 'deleted': len(deleted), 'same': same},
+        'orderChanged': surviving != planned,
+        'items': items,
+        'errors': [],
+        '_pairs': pairs,
+        '_deleted': deleted,
+    }
+
+
+def import_json(handler, c, d):
+    blocked = _owner(handler.user)
+    if blocked:
+        return blocked
+    errors, incoming = _parse_json_payload(d)
+    if errors:
+        return 400, {'error': 'JSONを確認してください。', 'errors': errors}
+    preview = _json_preview(c, incoming, errors)
+    if errors:
+        return 400, {'error': 'JSONを確認してください。', 'errors': errors}
+    public = {k: preview[k] for k in ('counts', 'orderChanged', 'items')}
+    if not d.get('confirm'):
+        return 200, {'preview': public}
+    backup = backup_db(c, 'pre-name-source-json')
+    _apply_json(c, handler.user, preview, backup, _str(d.get('filename'))[:200])
+    return 200, {'done': preview['counts'], 'orderChanged': preview['orderChanged'], 'backup': backup}
+
+
+def _apply_json(c, user, preview, backup, filename):
+    now, actor = _now(), user['name']
+    pairs, deleted = preview['_pairs'], preview['_deleted']
+    for row in deleted:
+        c.execute('DELETE FROM name_source_rows WHERE id=?', (row['id'],))
+        _history(c, user, '行削除', row['id'], row['format_id'], {'row': dict(row), 'via': 'json'},
+                 row['spec'] if 'spec' in row.keys() else None)
+    cols = ', '.join(TEXT_KEYS)
+    marks = ','.join('?' * len(TEXT_KEYS))
+    sets = ', '.join(f'{key}=?' for key in TEXT_KEYS)
+    for position, (item, row) in enumerate(pairs, start=1):
+        merged = {key: _kept_text(item, row, key) for key in TEXT_KEYS}
+        format_id = _kept_format_id(item, row)
+        values = [merged[key] for key in TEXT_KEYS]
+        if row is None:
+            c.execute(
+                f'INSERT INTO name_source_rows(position, kind, format_id, {cols}, spec, updated_at, updated_by) '
+                f'VALUES(?,?,?,{marks},?,?,?)',
+                [position, item['kind'], format_id] + values + [item['spec'], now, actor])
+            row_id = c.execute('SELECT last_insert_rowid()').fetchone()[0]
+            _history(c, user, '行追加', row_id, format_id, {'via': 'json', 'index': item['index']}, item['spec'])
+            continue
+        diffs = _row_diffs(item, row)
+        if diffs:
+            c.execute(
+                f'UPDATE name_source_rows SET position=?, kind=?, format_id=?, {sets}, spec=?, updated_at=?, updated_by=? WHERE id=?',
+                [position, item['kind'], format_id] + values + [item['spec'], now, actor, row['id']])
+            _history(c, user, '編集', row['id'], format_id,
+                     {'via': 'json', 'fields': [d['field'] for d in diffs]}, item['spec'])
+        elif row['position'] != position:
+            c.execute('UPDATE name_source_rows SET position=? WHERE id=?', (position, row['id']))
+    counts = preview['counts']
+    meta = {'importedAt': now, 'fileName': filename, 'backup': backup, 'via': 'json'}
+    c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('name_source_meta', ?)",
+              (json.dumps(meta, ensure_ascii=False),))
+    _history(c, user, 'JSON取り込み', detail={'counts': counts, 'orderChanged': preview['orderChanged'],
+                                           'backup': backup, 'file': filename})
 
 
 # ---------- Excel ----------
