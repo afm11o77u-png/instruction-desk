@@ -49,7 +49,7 @@ CATEGORIES = {
             'placements', 'placement_history', 'shipments', 'shipment_history',
             'shipment_list', 'shipment_list_history', 'shipment_contract', 'shipment_contract_history',
             'name_customers', 'name_formats', 'name_samples', 'name_reviews',
-            'name_review_history', 'name_exe_downloads',
+            'name_review_history', 'name_exe_downloads', 'local_terms',
         ),
         'files': ('images/placement', 'images/names', 'name-import'),
     },

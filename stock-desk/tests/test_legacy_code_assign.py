@@ -1,4 +1,5 @@
 """旧CSV: 別注→別注(顧客名)、品番空欄の衣服→要確認（テスト用DBのみ）。"""
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import sys
 import unittest
 from pathlib import Path
@@ -17,9 +18,9 @@ LEDGER = [
     '顧客A,仕入S,別注,特注ベスト,L',
     '顧客A,仕入S,別注,特注エプロン,F',
     '顧客B,仕入S,別注,特注ベスト,M',
-    'コカコーラ,仕入P,,男パンツ（ロールイン仕様）,96-76',
-    'コカコーラ,仕入P,,男性パンツ（ロールイン仕様）,100-92',
-    'コカコーラ,仕入P,,男性用パンツ（ロールイン仕様）,72-92',
+    'ダミー顧客DZ,仕入P,,男パンツ（ロールイン仕様）,96-76',
+    'ダミー顧客DZ,仕入P,,男性パンツ（ロールイン仕様）,100-92',
+    'ダミー顧客DZ,仕入P,,男性用パンツ（ロールイン仕様）,72-92',
     '顧客C,仕入P,,男パンツ（ロールイン仕様）,96-76',
     '顧客A,Ｋ２スタッフ工房,,パンツ裾上げ,F',
     '顧客A,仕入R,,白リブ,F',
@@ -28,8 +29,8 @@ OPEN = [
     '新品,仕入S,顧客A,特注ベスト,別注,M,1000,0,0,3,本社,棚1,0',
     '新品,仕入S,顧客A,特注エプロン,別注,F,500,0,0,2,本社,棚1,0',
     '新品,仕入S,顧客B,特注ベスト,別注,M,1000,0,0,4,本社,棚1,0',
-    '新品,仕入P,コカコーラ,男性用パンツ（ロールイン仕様）,,72-92,2850,0,0,5,本社,棚1,0',
-    '新品,仕入P,コカコーラ,男パンツ（ロールイン仕様）,,96-76,2850,0,0,6,本社,棚1,0',
+    '新品,仕入P,ダミー顧客DZ,男性用パンツ（ロールイン仕様）,,72-92,2850,0,0,5,本社,棚1,0',
+    '新品,仕入P,ダミー顧客DZ,男パンツ（ロールイン仕様）,,96-76,2850,0,0,6,本社,棚1,0',
 ]
 
 
@@ -90,12 +91,12 @@ class LedgerAndOpeningTest(unittest.TestCase):
         sizes = {r[0] for r in c.execute(
             """SELECT ps.label FROM product_sizes ps JOIN products p ON p.id=ps.product_id
                JOIN customer_products cp ON cp.product_id=p.id JOIN customers cu ON cu.id=cp.customer_id
-               WHERE p.code='要確認' AND cu.name='コカコーラ'""")}
+               WHERE p.code='要確認' AND cu.name='ダミー顧客DZ'""")}
         self.assertEqual(sizes, {'96-76', '100-92', '72-92'})
         # 加工・部品は従来どおり（要確認にしない）
         self.assertIsNone(c.execute("SELECT 1 FROM products WHERE code='要確認' AND name IN ('パンツ裾上げ','白リブ')").fetchone())
         pid = c.execute("""SELECT p.id FROM products p JOIN customer_products cp ON cp.product_id=p.id
-                           JOIN customers cu ON cu.id=cp.customer_id WHERE p.code='要確認' AND cu.name='コカコーラ'""").fetchone()[0]
+                           JOIN customers cu ON cu.id=cp.customer_id WHERE p.code='要確認' AND cu.name='ダミー顧客DZ'""").fetchone()[0]
         self.assertTrue(stock.product_row(c, pid)['codeNeedsReview'])
         # 再取込で増えない
         self._import(c, path, 'b')
@@ -111,7 +112,7 @@ class LedgerAndOpeningTest(unittest.TestCase):
         self.assertEqual(lots, {
             ('顧客A', '別注(顧客A)', '特注ベスト'): 3, ('顧客A', '別注(顧客A)', '特注エプロン'): 2,
             ('顧客B', '別注(顧客B)', '特注ベスト'): 4,
-            ('コカコーラ', '要確認', '男パンツ（ロールイン仕様）'): 11,
+            ('ダミー顧客DZ', '要確認', '男パンツ（ロールイン仕様）'): 11,
         })
         # 品番を後で直しても在庫はそのまま、再取込でも同じ商品のまま
         c.execute("UPDATE products SET code='CC-PANTS' WHERE id=?", (pid,))

@@ -1,4 +1,5 @@
-"""鱗幸1段化・モリタン白専用削除・フレッシュ36・タケダ重複・あすかベーカリー赤青。"""
+"""鱗幸1段化・モリタン白専用削除・フレッシュ36・タケダ重複・ダミー店AD赤青。"""
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import json
 import sqlite3
 import sys
@@ -97,7 +98,7 @@ class MoritanSoloWhiteTest(unittest.TestCase):
                 # ensure_six で正規形式が既にある前提。白専用残骸だけ足す
                 moritan = c.execute(
                     'SELECT id FROM name_customers WHERE source_name=? AND retired=0',
-                    ('モリタン紋別',),
+                    ('ダミー顧客HD',),
                 ).fetchone()
                 self.assertIsNotNone(moritan)
                 keep = c.execute(
@@ -152,7 +153,7 @@ class FreshLegacyAnd36Test(unittest.TestCase):
                 names.schema(c)
                 names.bind(data_dir)
 
-                fresh = _add_customer(c, 'fresh', 'フレッシュフーズ')
+                fresh = _add_customer(c, 'fresh', 'ダミー顧客GA')
                 # ensure_six で新形式を作ったあと、別の旧形式残骸を足す
                 names.ensure_six_customers_name_formats(c, data_dir)
                 legacy = _add_format(
@@ -206,7 +207,7 @@ class TakedaDuplicateSmallTest(unittest.TestCase):
                 names.ensure_six_customers_name_formats(c, data_dir)
                 takeda = c.execute(
                     'SELECT id FROM name_customers WHERE source_name=? AND retired=0',
-                    ('タケダ海産',),
+                    ('ダミー顧客FK',),
                 ).fetchone()
                 self.assertIsNotNone(takeda)
                 keep = c.execute(
@@ -261,19 +262,19 @@ class AsukaBakeryRedBlueTest(unittest.TestCase):
                 names.schema(c)
                 names.bind(data_dir)
 
-                house = _add_customer(c, 'house', 'あすかHOUSE東苗穂')
+                house = _add_customer(c, 'house', 'ダミー店AB')
                 house_fmt = _add_format(
                     c, house, 'house-large', '大ネーム',
                     placement='スクラブ：左胸', note='ハウスの備考は触るな',
                     small=0, width=80, height=50, fixed='白',
                 )
-                ashuka = _add_customer(c, 'ashuka', '札幌/桜台/白石/岩見沢/宮の沢明日佳')
+                ashuka = _add_customer(c, 'ashuka', 'ダミー店BU')
                 ashuka_fmt = _add_format(
                     c, ashuka, 'ashuka-large', '大ネーム',
                     note='明日佳の備考は触るな', small=0, width=80, height=50,
                 )
 
-                bakery = _add_customer(c, 'bakery-old', 'あすかベーカリー')
+                bakery = _add_customer(c, 'bakery-old', 'ダミー店AD')
                 report = names.ensure_asuka_bakery_name_formats(c, data_dir)
                 self.assertGreaterEqual(report['changed'], 1)
                 self.assertTrue(report['exclusionsUntouched'])
@@ -365,12 +366,12 @@ class AsukaBakeryRedBlueTest(unittest.TestCase):
                 names.schema(c)
                 names.bind(data_dir)
 
-                house = _add_customer(c, 'house', 'あすかHOUSE')
+                house = _add_customer(c, 'house', 'ダミー店AA')
                 house_fmt = _add_format(
                     c, house, 'house-keep', '大ネーム',
                     note='HOUSE本体も触るな', small=0, width=80, height=50, fixed='白',
                 )
-                bakery = _add_customer(c, 'bakery', 'あすかベーカリー')
+                bakery = _add_customer(c, 'bakery', 'ダミー店AD')
                 first = _add_format(
                     c, bakery, names.ASUKA_BAKERY_IDENTITY, '小ネーム（苗字のみ）',
                     placement=names.ASUKA_BAKERY_PLACEMENT,

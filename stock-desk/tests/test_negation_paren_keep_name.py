@@ -1,6 +1,7 @@
 """括弧内の否定仕様（反射材無し 等）は商品名に残し、加工にしない。fixtures / temp DB のみ。"""
 from __future__ import annotations
 
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import sys
 import unittest
 from pathlib import Path
@@ -16,11 +17,11 @@ import stock  # noqa: E402
 from test_ledger_color_split_register import b64, ledger_csv, newdb  # noqa: E402
 
 ROWS = [
-    '顧客A,ミドリ安全北海道,G403,綿ブルゾン(反射材無し),L',
-    '顧客A,ミドリ安全北海道,GS2373,綿シャツ(反射材なし),M',
-    '顧客A,ミドリ安全北海道,GS2403,綿夏ジャンパー(反射材無),L',
-    '顧客A,ミドリ安全北海道,G404,綿ブルゾン反射材付き,L',
-    '顧客A,ミドリ安全北海道,G405,綿ブルゾン(未加工品),L',
+    '顧客A,ダミー顧客GW,G403,綿ブルゾン(反射材無し),L',
+    '顧客A,ダミー顧客GW,GS2373,綿シャツ(反射材なし),M',
+    '顧客A,ダミー顧客GW,GS2403,綿夏ジャンパー(反射材無),L',
+    '顧客A,ダミー顧客GW,G404,綿ブルゾン反射材付き,L',
+    '顧客A,ダミー顧客GW,G405,綿ブルゾン(未加工品),L',
 ]
 
 

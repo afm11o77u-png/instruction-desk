@@ -1,4 +1,5 @@
 """拠点の一括取り込み（RW-30）：権限、直下の拠点の保存と控え、画面の配置。"""
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import copy
 import unittest
 from pathlib import Path
@@ -28,7 +29,7 @@ class SiteImportTest(unittest.TestCase):
         self.save_org()
         before = org.read(self.c)
         p = copy.deepcopy(self.organization)
-        p['nodes'].append(dict(id='new', parent_id='company', kind='site', name='北雄ラッキー篠路', customer_id=1, site_type='その他'))
+        p['nodes'].append(dict(id='new', parent_id='company', kind='site', name='ダミー顧客NS', customer_id=1, site_type='その他'))
         w.save(self.c, self.path, dict(action='organization', organization=p, version=before['version'], backup=True), self.owner)
         saved = org.read(self.c)
         self.assertEqual(next(n for n in saved['nodes'] if n['id'] == 'new')['parent_id'], 'company')
@@ -51,10 +52,10 @@ class SiteImportTest(unittest.TestCase):
         raw = book([['A1', 'ABCD社 札幌東店', 0], ['A2', 'ｼﾃｨ あばしり店', 0], ['A3', '他社 本店', 0]])
         call = lambda **kw: w.save(self.c, self.path, dict(action='organization_site_import_preview', customer_id=1, file=raw, **kw), self.owner)
         self.assertEqual([x['name'] for x in call()['candidates']], ['札幌東店'])  # 会社名で始まる行だけ
-        plan = call(extra_terms='シティ、 シティ ラッキーマート')
+        plan = call(extra_terms='シティ、 シティ ダミー店AT')
         self.assertEqual(sorted(x['name'] for x in plan['candidates']), ['シティ あばしり店', '札幌東店'])
-        self.assertEqual(plan['extra_terms'], ['シティ', 'ラッキーマート'])
-        self.assertEqual(w.save(self.c, self.path, dict(action='organization_site_import_terms', customer_id=1), self.owner)['extra_terms'], ['シティ', 'ラッキーマート'])
+        self.assertEqual(plan['extra_terms'], ['シティ', 'ダミー店AT'])
+        self.assertEqual(w.save(self.c, self.path, dict(action='organization_site_import_terms', customer_id=1), self.owner)['extra_terms'], ['シティ', 'ダミー店AT'])
         self.assertEqual(len(call()['candidates']), 2)  # 次回は覚えた名前で探す
         with self.assertRaises(PermissionError):
             w.save(self.c, self.path, dict(action='organization_site_import_terms', customer_id=1), self.sales)

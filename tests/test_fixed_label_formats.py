@@ -1,6 +1,7 @@
 """登録した定型書式の保存・権限・既存データの保持。実DBは使わない。"""
 from __future__ import annotations
 
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import json
 import sqlite3
 import subprocess
@@ -42,7 +43,7 @@ def _tiers(name='長尾様行'):
     return {
         'name': name,
         'kind': 'tiers',
-        'payload': {'lines': ['石屋商事', '長尾様行', '納品日　月　日']},
+        'payload': {'lines': ['ダミー顧客SG', '長尾様行', '納品日　月　日']},
     }
 
 
@@ -51,7 +52,7 @@ def _depts(name='銭函チェック', departments=None):
         'name': name,
         'kind': 'departments',
         'payload': {
-            'customer': 'だるま食品銭函工場',
+            'customer': 'ダミー顧客BM銭函工場',
             'departments': departments or ['製造１課', '衛生'],
         },
     }
@@ -111,7 +112,7 @@ class FixedLabelFormatStoreTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(saved['kind'], 'departments')
         self.assertEqual(saved['version'], 1)
-        self.assertEqual(saved['payload']['customer'], 'だるま食品銭函工場')
+        self.assertEqual(saved['payload']['customer'], 'ダミー顧客BM銭函工場')
         self.assertEqual(saved['updatedBy'], 'floor太郎')
         self._reopen()
         status, rows = forms.handle(_handler(_user('warehouse', 9)), self.c, '/api/fixed-label-formats', None)
@@ -125,7 +126,7 @@ class FixedLabelFormatStoreTest(unittest.TestCase):
             'version': saved['version'],
             'name': '銭函チェック改',
             'kind': 'departments',
-            'payload': {'customer': 'だるま食品銭函工場', 'departments': ['製造１課', '営業部', '工場']},
+            'payload': {'customer': 'ダミー顧客BM銭函工場', 'departments': ['製造１課', '営業部', '工場']},
         }, role='floor2', uid=2)
         self.assertEqual(status, 200)
         self.assertEqual(updated['version'], 2)
@@ -159,9 +160,9 @@ class FixedLabelFormatStoreTest(unittest.TestCase):
         self.assertEqual(status, 409)
         self.assertIn('同じ名前', body['error'])
         with self.assertRaises(ValueError):
-            self._save(_tiers('石屋商事'))
+            self._save(_tiers('ダミー顧客SG'))
         with self.assertRaises(ValueError):
-            self._save(_tiers('  ひまわり1  '))
+            self._save(_tiers('  ダミー顧客BU1  '))
         self.assertEqual(self.c.execute('SELECT COUNT(*) FROM fixed_label_formats').fetchone()[0], 1)
 
     def test_safe_text_and_department_limits(self):
@@ -280,14 +281,14 @@ class FixedLabelFormatStoreTest(unittest.TestCase):
             'name': '店舗ひな形',
             'kind': 'departments',
             'payload': {
-                'customer': 'サザエ食品',
+                'customer': 'ダミー顧客EX',
                 'departments': ['事務所', '工場'],
                 'storeSlot': True,
                 'storeName': '宮の沢店',
             },
         })
         self.assertEqual(status, 200)
-        self.assertEqual(saved['payload']['customer'], 'サザエ食品')
+        self.assertEqual(saved['payload']['customer'], 'ダミー顧客EX')
         self.assertEqual(saved['payload']['departments'], ['事務所', '工場'])
         self.assertIs(saved['payload']['storeSlot'], True)
         self.assertNotIn('storeName', saved['payload'])
@@ -326,7 +327,7 @@ class FixedLabelFormatStoreTest(unittest.TestCase):
         status, off = self._save({
             'name': 'Noなし',
             'kind': 'departments',
-            'payload': {'customer': 'サザエ食品', 'departments': ['事務所'], 'printNo': False, 'storeSlot': True},
+            'payload': {'customer': 'ダミー顧客EX', 'departments': ['事務所'], 'printNo': False, 'storeSlot': True},
         })
         self.assertEqual(status, 200)
         self.assertIs(off['payload']['printNo'], False)
@@ -340,7 +341,7 @@ class FixedLabelFormatStoreTest(unittest.TestCase):
             'version': again['version'],
             'name': 'Noなし',
             'kind': 'departments',
-            'payload': {'customer': 'サザエ食品', 'departments': ['事務所'], 'printNo': True, 'storeSlot': True},
+            'payload': {'customer': 'ダミー顧客EX', 'departments': ['事務所'], 'printNo': True, 'storeSlot': True},
         })
         self.assertEqual(status, 200)
         self.assertNotIn('printNo', edited['payload'])
@@ -379,14 +380,14 @@ class FixedLabelFormatStoreTest(unittest.TestCase):
 class FixedLabelFormatWiringTest(unittest.TestCase):
     def test_builtin_names_match_renderer(self):
         completed = subprocess.run(
-            ['node', '-e', "process.stdout.write(JSON.stringify(require('./fixed_label.js').fixedLabelBuiltinNames()))"],
+            ['node', '-e', "globalThis.LOCAL_TERMS=require('./tests/dummy_local_terms.json');process.stdout.write(JSON.stringify(require('./fixed_label.js').fixedLabelBuiltinNames()))"],
             cwd=ROOT,
             capture_output=True,
             text=True,
             check=False,
         )
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
-        self.assertEqual(json.loads(completed.stdout), list(forms.BUILTIN_NAMES))
+        self.assertEqual(json.loads(completed.stdout), list(forms.builtin_names()))
 
     def test_node_preview_unit(self):
         completed = subprocess.run(
@@ -427,7 +428,7 @@ class FixedLabelFormatWiringTest(unittest.TestCase):
         self.assertNotIn('placeholder', save_name)
         self.assertNotIn('例：', save_name)
         self.assertIn('placeholder="例：交換用・9月"', index)
-        self.assertIn('placeholder="例：だるま食品銭函工場"', index)
+        self.assertIn('id="fixedregcustomer"', index)
         self.assertIn('id="fixedregload"', index)
         self.assertIn('id="fixedregpreview">プレビュー</button>', index)
         self.assertNotIn('登録せずプレビュー', index)
@@ -438,7 +439,7 @@ class FixedLabelFormatWiringTest(unittest.TestCase):
         self.assertIn('id="fixedregprintno" checked>No.欄を印刷する', dept_panel)
         tier_panel = index[index.index('id="fixedregtiers"'):index.index('id="fixedregdepts"')]
         self.assertNotIn('fixedregprintno', tier_panel)
-        self.assertIn('placeholder="例：だるま食品銭函工場"', index)
+        self.assertIn('id="fixedregcustomer"', index)
         preview_fn = sheet[sheet.index('function previewFixedLabelDraft'):sheet.index('function previewFixedLabelDraft') + 900]
         self.assertNotIn('api(', preview_fn)
         self.assertNotIn('/api/fixed-label-formats/save', preview_fn)

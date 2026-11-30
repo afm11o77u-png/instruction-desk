@@ -8,6 +8,14 @@ import hashlib, json, os, re, uuid, base64, shutil, sqlite3
 from datetime import datetime
 from pathlib import Path
 
+import local_terms
+
+
+def customer_terms_ready():
+    """Per-customer name-format fixes need the customer data from local_terms."""
+    return all(local_terms.get(f'names.k{i}') for i in range(1, 40))
+
+
 DATA_DIR = None
 LAYOUTS = {
     'Legacy': '氏名・番号・コード',
@@ -202,33 +210,39 @@ def _row_deleted(row):
     return bool(value)
 
 # ネーム情報の顧客名の既知の表記ゆれ（取込元・既存行の表示名を直す）
-CUSTOMER_NAME_CORRECTIONS = {
-    '日綜中垣': '日総',
-    '札幌、白石、岩見沢、宮の森明日香': '札幌/桜台/白石/岩見沢/宮の沢明日佳',
-    '札幌/白石/岩見沢/宮の森明日佳': '札幌/桜台/白石/岩見沢/宮の沢明日佳',
-}
+def CUSTOMER_NAME_CORRECTIONS():
+    return {k: v for k, v in {
+        local_terms.get('names.k1'): local_terms.get('names.k4'),
+        local_terms.get('names.k2'): local_terms.get('names.k5'),
+        local_terms.get('names.k3'): local_terms.get('names.k6'),
+    }.items() if k and v}
+
 
 # 表示名補正に合わせる読み（wrong source_name → reading）。未定義なら reading は触らない。
-ASHUKA_READING_RIGHT = 'さっぽろさくらだいしろいいわみざわみやのさわあすか'
-CUSTOMER_READING_CORRECTIONS = {
-    '札幌、白石、岩見沢、宮の森明日香': ASHUKA_READING_RIGHT,
-    '札幌/白石/岩見沢/宮の森明日佳': ASHUKA_READING_RIGHT,
-}
+def ASHUKA_READING_RIGHT():
+    return local_terms.get('names.k7')
+
+def CUSTOMER_READING_CORRECTIONS():
+    return {k: v for k, v in {
+        local_terms.get('names.k8'): ASHUKA_READING_RIGHT(),
+        local_terms.get('names.k9'): ASHUKA_READING_RIGHT(),
+    }.items() if k and v}
+
 
 def _correct_customer_name(name):
     text = str(name or '').strip()
-    return CUSTOMER_NAME_CORRECTIONS.get(text, text)
+    return CUSTOMER_NAME_CORRECTIONS().get(text, text)
 
 def _correct_customer_reading(name, reading):
     text = str(name or '').strip()
-    if text in CUSTOMER_READING_CORRECTIONS:
-        return CUSTOMER_READING_CORRECTIONS[text]
+    if text in CUSTOMER_READING_CORRECTIONS():
+        return CUSTOMER_READING_CORRECTIONS()[text]
     return str(reading or '')
 
 def correct_customer_names(c):
     """ネーム情報の顧客表示名・読みを直す（指示書・在庫の履歴は触らない）。"""
-    for wrong, right in CUSTOMER_NAME_CORRECTIONS.items():
-        reading = CUSTOMER_READING_CORRECTIONS.get(wrong)
+    for wrong, right in CUSTOMER_NAME_CORRECTIONS().items():
+        reading = CUSTOMER_READING_CORRECTIONS().get(wrong)
         if reading is not None:
             c.execute(
                 'UPDATE name_customers SET source_name=?, reading=? WHERE source_name=?',
@@ -1619,10 +1633,12 @@ def correct_female_sample_names(c, data_dir=None, *, force=False):
     _save_female_hanako_settings(c, stamp, report, completed_ids)
     return report
 
-# 鱗幸食品：先方から指定の色一覧へ「黄色」を追加（他顧客・他形式は触らない）。
+# 〇〇：先方から指定の色一覧へ「黄色」を追加（他顧客・他形式は触らない）。
 # #99 で追加した「黄色専用の見本行」は表示用に不要なため削除し、再追加しない。
 # 黄色は mixColors／説明文に残し、左側の「先方から指定」5色見本だけで示す。
-RINKO_CUSTOMER_NAME = '鱗幸食品'
+def RINKO_CUSTOMER_NAME():
+    return local_terms.get('names.k10')
+
 MIX_FIXED_COLOR = '先方から指定'
 DEFAULT_MIX_COLORS = ['赤', '青', '緑', '白']
 RINKO_MIX_COLORS = ['赤', '青', '緑', '白', '黄色']
@@ -1765,7 +1781,7 @@ def _make_yellow_paper_image(src_path, dst_path):
     return True, ''
 
 def _patch_rinko_catalog(data_dir, backup_dir, _report_items=None):
-    """catalog.json の鱗幸食品・先方指定形式：mixColors／説明へ黄色を残し、黄色専用見本は除く。"""
+    """catalog.json の〇〇・先方指定形式：mixColors／説明へ黄色を残し、黄色専用見本は除く。"""
     path = Path(data_dir) / 'name-import' / 'catalog.json'
     if not path.is_file():
         return None
@@ -1775,7 +1791,7 @@ def _patch_rinko_catalog(data_dir, backup_dir, _report_items=None):
     customers = {
         item.get('sourceKey'): item
         for item in (data.get('customers') or [])
-        if str(item.get('name') or '').strip() == RINKO_CUSTOMER_NAME
+        if str(item.get('name') or '').strip() == RINKO_CUSTOMER_NAME()
     }
     if not customers:
         return 0
@@ -1816,7 +1832,7 @@ def _rinko_mix_format_needs_work(fmt, samples):
     return mix_needs or has_yellow_sample or note_needs or caption_needs
 
 def correct_rinko_yellow(c, data_dir=None):
-    """鱗幸食品の「先方から指定」へ黄色を色一覧として残し、黄色専用見本は削除する。
+    """〇〇の「先方から指定」へ黄色を色一覧として残し、黄色専用見本は削除する。
 
     - 他顧客・担当者・利用者・他業務データは変更しない
     - 既存色・書体・寸法・氏名・配置は維持
@@ -1836,15 +1852,15 @@ def correct_rinko_yellow(c, data_dir=None):
 
     customers = c.execute(
         'SELECT id, source_name FROM name_customers WHERE retired=0 AND source_name=?',
-        (RINKO_CUSTOMER_NAME,),
+        (RINKO_CUSTOMER_NAME(),),
     ).fetchall()
     if not customers:
         report = {
             'changed': 0,
             'items': [],
             'skipped': True,
-            'reason': '鱗幸食品なし',
-            'customer': RINKO_CUSTOMER_NAME,
+            'reason': '' + RINKO_CUSTOMER_NAME() + 'なし',
+            'customer': RINKO_CUSTOMER_NAME(),
             'mixColors': list(RINKO_MIX_COLORS),
             'policy': RINKO_YELLOW_POLICY,
         }
@@ -1884,7 +1900,7 @@ def correct_rinko_yellow(c, data_dir=None):
             cat_customers = {
                 item.get('sourceKey')
                 for item in (catalog_data.get('customers') or [])
-                if str(item.get('name') or '').strip() == RINKO_CUSTOMER_NAME
+                if str(item.get('name') or '').strip() == RINKO_CUSTOMER_NAME()
             }
             for fmt in catalog_data.get('formats') or []:
                 if fmt.get('customerKey') not in cat_customers:
@@ -1924,7 +1940,7 @@ def correct_rinko_yellow(c, data_dir=None):
             'items': [],
             'skipped': True,
             'reason': '適用済み' if prior else '対象形式なし',
-            'customer': RINKO_CUSTOMER_NAME,
+            'customer': RINKO_CUSTOMER_NAME(),
             'policy': RINKO_YELLOW_POLICY,
         }
 
@@ -1948,7 +1964,7 @@ def correct_rinko_yellow(c, data_dir=None):
             'items': [],
             'skipped': True,
             'reason': 'policy更新のみ',
-            'customer': RINKO_CUSTOMER_NAME,
+            'customer': RINKO_CUSTOMER_NAME(),
             'policy': RINKO_YELLOW_POLICY,
         }
 
@@ -2053,13 +2069,13 @@ def correct_rinko_yellow(c, data_dir=None):
     report = {
         'at': stamp,
         'changed': len(items),
-        'customer': RINKO_CUSTOMER_NAME,
+        'customer': RINKO_CUSTOMER_NAME(),
         'mixColors': list(RINKO_MIX_COLORS),
         'policy': RINKO_YELLOW_POLICY,
         'backupDir': str(backup_dir.relative_to(root)).replace('\\', '/') if backup_dir.exists() else '',
         'catalogChanged': catalog_changed,
         'rules': {
-            'onlyCustomer': RINKO_CUSTOMER_NAME,
+            'onlyCustomer': RINKO_CUSTOMER_NAME(),
             'onlyMixFormats': True,
             'addColor': '黄色',
             'keepExistingColors': True,
@@ -2088,7 +2104,7 @@ def correct_rinko_yellow(c, data_dir=None):
     )
     return report
 
-# 鱗幸食品：訂正版 Excel Sheet1 239–240 行（大・小ネーム）に合わせる。
+# 〇〇：訂正版 Excel Sheet1 239–240 行（大・小ネーム）に合わせる。
 # - 大ネーム：列1・1段フルネーム・大汎用、80×50、白衣左袖25cm（上段○○プレースホルダは出さない）
 # - 小ネーム：1段フルネーム・小汎用、50×24、白下ベルト後左／白帽子右耳上
 # - 色：先方から指定（赤・青・緑・白・黄色）＋役職対応。黄色専用見本は作らない（#105）
@@ -2454,7 +2470,7 @@ def _patch_rinko_name_catalog(data_dir, backup_dir, items):
     customers = {
         item.get('sourceKey'): item
         for item in (data.get('customers') or [])
-        if str(item.get('name') or '').strip() == RINKO_CUSTOMER_NAME
+        if str(item.get('name') or '').strip() == RINKO_CUSTOMER_NAME()
     }
     if not customers:
         return False
@@ -2529,7 +2545,7 @@ def _patch_rinko_name_catalog(data_dir, backup_dir, items):
     return changed
 
 def correct_rinko_name_formats(c, data_dir=None):
-    """鱗幸食品の大・小ネームを Excel 239–240 行仕様へ更新する。
+    """〇〇の大・小ネームを Excel 239–240 行仕様へ更新する。
 
     - 既存形式を更新し、同じ形式を重複追加しない
     - 大ネームは列1の大汎用1段。見出し／見本の○○プレースホルダは削除
@@ -2548,15 +2564,15 @@ def correct_rinko_name_formats(c, data_dir=None):
 
     customers = c.execute(
         'SELECT id, source_name FROM name_customers WHERE retired=0 AND source_name=?',
-        (RINKO_CUSTOMER_NAME,),
+        (RINKO_CUSTOMER_NAME(),),
     ).fetchall()
     if not customers:
         return {
             'changed': 0,
             'items': [],
             'skipped': True,
-            'reason': '鱗幸食品なし',
-            'customer': RINKO_CUSTOMER_NAME,
+            'reason': '' + RINKO_CUSTOMER_NAME() + 'なし',
+            'customer': RINKO_CUSTOMER_NAME(),
             'policy': RINKO_NAMES_POLICY,
         }
 
@@ -2615,7 +2631,7 @@ def correct_rinko_name_formats(c, data_dir=None):
             cat_customers = {
                 item.get('sourceKey')
                 for item in (catalog_data.get('customers') or [])
-                if str(item.get('name') or '').strip() == RINKO_CUSTOMER_NAME
+                if str(item.get('name') or '').strip() == RINKO_CUSTOMER_NAME()
             }
             for fmt in catalog_data.get('formats') or []:
                 if fmt.get('customerKey') not in cat_customers:
@@ -2640,7 +2656,7 @@ def correct_rinko_name_formats(c, data_dir=None):
             'items': [],
             'skipped': True,
             'reason': '適用済み' if prior else '対象形式なし',
-            'customer': RINKO_CUSTOMER_NAME,
+            'customer': RINKO_CUSTOMER_NAME(),
             'policy': RINKO_NAMES_POLICY,
         }
 
@@ -2663,7 +2679,7 @@ def correct_rinko_name_formats(c, data_dir=None):
             'items': [],
             'skipped': True,
             'reason': 'policy更新のみ',
-            'customer': RINKO_CUSTOMER_NAME,
+            'customer': RINKO_CUSTOMER_NAME(),
             'policy': RINKO_NAMES_POLICY,
         }
 
@@ -2672,7 +2688,7 @@ def correct_rinko_name_formats(c, data_dir=None):
             items.append({
                 'kind': kind,
                 'action': 'missing',
-                'reason': f'鱗幸食品に{"大" if kind == "large" else "小"}ネーム（先方指定）が無いためスキップ（新規追加しない）',
+                'reason': f'{RINKO_CUSTOMER_NAME()}に{"大" if kind == "large" else "小"}ネーム（先方指定）が無いためスキップ（新規追加しない）',
             })
             continue
         samples = samples_by_fid.get(fmt['id'], [])
@@ -2743,7 +2759,7 @@ def correct_rinko_name_formats(c, data_dir=None):
     report = {
         'at': stamp,
         'changed': changed,
-        'customer': RINKO_CUSTOMER_NAME,
+        'customer': RINKO_CUSTOMER_NAME(),
         'policy': RINKO_NAMES_POLICY,
         'mixColors': list(RINKO_MIX_COLORS),
         'colorRoles': dict(zip(RINKO_COLOR_GROUPS, RINKO_COLOR_VALUES)),
@@ -2755,7 +2771,7 @@ def correct_rinko_name_formats(c, data_dir=None):
         'backupDir': str(backup_dir.relative_to(root)).replace('\\', '/') if backup_dir.exists() else '',
         'catalogChanged': catalog_changed,
         'rules': {
-            'onlyCustomer': RINKO_CUSTOMER_NAME,
+            'onlyCustomer': RINKO_CUSTOMER_NAME(),
             'onlyLargeSmallMix': True,
             'largeOneBandGeneric': True,
             'noUpperPlaceholderOo': True,
@@ -2786,13 +2802,15 @@ def correct_rinko_name_formats(c, data_dir=None):
     )
     return report
 
-# 明日佳（札幌/桜台/白石/岩見沢/宮の沢明日佳）：Excel Sheet1 83–86 行に合わせる。
+# 明日佳（〇〇）：Excel Sheet1 83–86 行に合わせる。
 # - NM-000150（id=150）の3段ネームを更新（見本：看護部／よしだ／吉田）
 # - 外国人（実習生）用：ふりがな帯を空けたまま下段にカタカナ（見本：リン）。空の NM-000229 があれば再利用
 # - 部署・役職は独立リスト（ペアを捏造しない）。詳細の「部署・役職」に表示
 # - 担当者・了承は勝手に変更しない（形式更新トリガで了承消化のみ）
-# - あすかHOUSE／東苗穂／ベーカリーなど他顧客は変更しない
-ASHUKA_CUSTOMER_NAME = '札幌/桜台/白石/岩見沢/宮の沢明日佳'
+# - 〇〇／東苗穂／ベーカリーなど他顧客は変更しない
+def ASHUKA_CUSTOMER_NAME():
+    return local_terms.get('names.k11')
+
 ASHUKA_THREE_FORMAT_ID = 150
 ASHUKA_EMPTY_FORMAT_ID = 229
 ASHUKA_THREE_FORMAT_NAME = '大ネーム（部署・ふりがな・苗字）'
@@ -3217,8 +3235,8 @@ def _patch_ashuka_catalog(data_dir, backup_dir, items):
     customers = {
         item.get('sourceKey'): item
         for item in (data.get('customers') or [])
-        if str(item.get('name') or '').strip() == ASHUKA_CUSTOMER_NAME
-        or _correct_customer_name(item.get('name') or '') == ASHUKA_CUSTOMER_NAME
+        if str(item.get('name') or '').strip() == ASHUKA_CUSTOMER_NAME()
+        or _correct_customer_name(item.get('name') or '') == ASHUKA_CUSTOMER_NAME()
     }
     if not customers:
         return False
@@ -3343,7 +3361,7 @@ def correct_ashuka_name_formats(c, data_dir=None):
 
     customers = c.execute(
         'SELECT id, source_name FROM name_customers WHERE retired=0 AND source_name=?',
-        (ASHUKA_CUSTOMER_NAME,),
+        (ASHUKA_CUSTOMER_NAME(),),
     ).fetchall()
     if not customers:
         return {
@@ -3351,7 +3369,7 @@ def correct_ashuka_name_formats(c, data_dir=None):
             'items': [],
             'skipped': True,
             'reason': '明日佳顧客なし',
-            'customer': ASHUKA_CUSTOMER_NAME,
+            'customer': ASHUKA_CUSTOMER_NAME(),
             'policy': ASHUKA_NAMES_POLICY,
         }
 
@@ -3443,8 +3461,8 @@ def correct_ashuka_name_formats(c, data_dir=None):
             cat_keys = {
                 item.get('sourceKey')
                 for item in (catalog_data.get('customers') or [])
-                if str(item.get('name') or '').strip() == ASHUKA_CUSTOMER_NAME
-                or _correct_customer_name(item.get('name') or '') == ASHUKA_CUSTOMER_NAME
+                if str(item.get('name') or '').strip() == ASHUKA_CUSTOMER_NAME()
+                or _correct_customer_name(item.get('name') or '') == ASHUKA_CUSTOMER_NAME()
             }
             has_three = False
             has_trainee = False
@@ -3470,7 +3488,7 @@ def correct_ashuka_name_formats(c, data_dir=None):
             'items': [],
             'skipped': True,
             'reason': '適用済み' if prior else '対象形式なし',
-            'customer': ASHUKA_CUSTOMER_NAME,
+            'customer': ASHUKA_CUSTOMER_NAME(),
             'policy': ASHUKA_NAMES_POLICY,
             'nm150': ASHUKA_THREE_FORMAT_ID,
             'nm229': ASHUKA_EMPTY_FORMAT_ID,
@@ -3494,7 +3512,7 @@ def correct_ashuka_name_formats(c, data_dir=None):
             'items': [],
             'skipped': True,
             'reason': 'policy更新のみ',
-            'customer': ASHUKA_CUSTOMER_NAME,
+            'customer': ASHUKA_CUSTOMER_NAME(),
             'policy': ASHUKA_NAMES_POLICY,
         }
 
@@ -3637,7 +3655,7 @@ def correct_ashuka_name_formats(c, data_dir=None):
     report = {
         'at': stamp,
         'changed': len(changed_items),
-        'customer': ASHUKA_CUSTOMER_NAME,
+        'customer': ASHUKA_CUSTOMER_NAME(),
         'policy': ASHUKA_NAMES_POLICY,
         'backupDir': str(backup_dir.relative_to(root)).replace('\\', '/') if backup_dir.exists() else '',
         'catalogChanged': catalog_changed,
@@ -3645,7 +3663,7 @@ def correct_ashuka_name_formats(c, data_dir=None):
         'roles': list(ASHUKA_ROLES),
         'excelRows': {'three': ASHUKA_THREE_SOURCE_ROW, 'trainee': ASHUKA_TRAINEE_SOURCE_ROW, 'departments': 85, 'roles': 86},
         'rules': {
-            'onlyCustomer': ASHUKA_CUSTOMER_NAME,
+            'onlyCustomer': ASHUKA_CUSTOMER_NAME(),
             'updateThree': True,
             'preferFormatId': ASHUKA_THREE_FORMAT_ID,
             'reuseEmpty229': True,
@@ -3681,7 +3699,7 @@ def correct_ashuka_name_formats(c, data_dir=None):
     return report
 
 # 3社ネーム追加：最新 Excel「ネーム仕分け_五十音順2」Sheet1
-# 行25–27 エア・ウォーター・アグリ／行122–123 十勝ミートセンター／行158 ベル・クール研究所
+# 行25–27 〇〇／行122–123 〇〇／行158 〇〇
 # - 対象顧客のみ作成・更新。他顧客は変更しない。
 # - identity 固定で重複追加しない。担当者・了承は触らない。
 THREE_NAMES_POLICY = 'excel-gojuon2-r25-27-122-123-158-v1'
@@ -3710,7 +3728,7 @@ THREE_OPEN_ITEMS = [
     '1段・段サイズ未記入行の配置は横中央・縦中央と仮定',
     '「白下：左前(逆さ)」は貼付向きの注記として扱い、見本画像は正立のまま',
     '十勝「被：56」は備考どおり苗字被り時。見本は苗字「山田」（2文字→80pt）',
-    'エア・ウォーター顧客名は「エア・ウォーター・アグリ」。更別工場/札幌工場は備考へ',
+    'エア・ウォーター顧客名は「〇〇」。更別工場/〇〇は備考へ',
     'HG丸ゴシック太字は環境フォント次第（太字指定は備考・captionに記録）',
 ]
 
@@ -3752,7 +3770,7 @@ def _three_band(text, *, height_mm, font_pt):
 
 def _three_format_specs():
     """Excel 行ごとの形式定義。identity は再追加防止用に固定。"""
-    air_site = '更別工場/札幌工場'
+    air_site = local_terms.get('names.k39')
     air_note_base = (
         f'拠点：{air_site}。書体は{THREE_FAMILY}（太字）。'
         'Excel 行25–27（ネーム仕分け_五十音順2）。'
@@ -3774,8 +3792,8 @@ def _three_format_specs():
     return (
         {
             'customerKey': 'excel:airwater-agri',
-            'customerName': 'エア・ウォーター・アグリ',
-            'reading': 'えあうぉーたーあぐり',
+            'customerName': local_terms.get('names.k32'),
+            'reading': local_terms.get('names.k33'),
             'formats': (
                 {
                     'identity': 'airwater-agri:large-fullname',
@@ -3856,8 +3874,8 @@ def _three_format_specs():
         },
         {
             'customerKey': 'excel:tokachi-meat',
-            'customerName': '十勝ミートセンター',
-            'reading': 'とかちみーとせんたー',
+            'customerName': local_terms.get('names.k34'),
+            'reading': local_terms.get('names.k35'),
             'formats': (
                 {
                     'identity': 'tokachi-meat:large-surname',
@@ -3920,8 +3938,8 @@ def _three_format_specs():
         },
         {
             'customerKey': 'excel:bellcool',
-            'customerName': 'ベル・クール研究所',
-            'reading': 'べるくーるけんきゅうじょ',
+            'customerName': local_terms.get('names.k36'),
+            'reading': local_terms.get('names.k37'),
             'formats': (
                 {
                     'identity': 'bellcool:small-fullname',
@@ -4452,9 +4470,9 @@ def ensure_three_customer_name_formats(c, data_dir=None):
         'excel': {
             'path': 'media/ネーム仕分け_五十音順2.xlsx',
             'rows': {
-                'エア・ウォーター・アグリ': [25, 26, 27],
-                '十勝ミートセンター': [122, 123],
-                'ベル・クール研究所': [158],
+                local_terms.get('names.k32'): [25, 26, 27],
+                local_terms.get('names.k34'): [122, 123],
+                local_terms.get('names.k36'): [158],
             },
         },
         'sampleNames': {
@@ -4493,13 +4511,17 @@ def ensure_three_customer_name_formats(c, data_dir=None):
     return report
 
 
-# --- エフケー（Excel 行29）ネーム形式 ---
+# --- 〇〇（Excel 行29）ネーム形式 ---
 FK_NAMES_POLICY = 'excel-gojuon2-r29-v1'
 FK_NAMES_SETTINGS_KEY = 'fk_name_formats'
 FK_NAMES_REPORT = 'fk-name-formats-report.json'
 FK_CUSTOMER_KEY = 'excel:fk'
-FK_CUSTOMER_NAME = 'エフケー'
-FK_CUSTOMER_READING = 'えふけー'
+def FK_CUSTOMER_NAME():
+    return local_terms.get('names.k12')
+
+def FK_CUSTOMER_READING():
+    return local_terms.get('names.k13')
+
 FK_IDENTITY = 'fk:small-surname'
 FK_KIND = 'fk-small-surname'
 FK_SOURCE_ROW = 29
@@ -4580,8 +4602,8 @@ def _fk_spec(fmt_def):
 def _fk_customer_def():
     return {
         'customerKey': FK_CUSTOMER_KEY,
-        'customerName': FK_CUSTOMER_NAME,
-        'reading': FK_CUSTOMER_READING,
+        'customerName': FK_CUSTOMER_NAME(),
+        'reading': FK_CUSTOMER_READING(),
         'formats': (_fk_format_def(),),
     }
 
@@ -4594,7 +4616,7 @@ def _fk_find_customer(c):
         if str(row['source_key'] or '') == FK_CUSTOMER_KEY:
             return row
     for row in rows:
-        if str(row['source_name'] or '').strip() == FK_CUSTOMER_NAME:
+        if str(row['source_name'] or '').strip() == FK_CUSTOMER_NAME():
             return row
     return None
 
@@ -4604,12 +4626,12 @@ def _fk_ensure_customer(c, backup_dir, items):
     if existing:
         return existing, False
     known = _app_customers(c)
-    linked, status = _link(FK_CUSTOMER_NAME, known)
+    linked, status = _link(FK_CUSTOMER_NAME(), known)
     c.execute(
         '''INSERT INTO name_customers(
             source_key, source_index, source_name, reading, linked_name, link_status, manual, retired
            ) VALUES(?,?,?,?,?,?,1,0)''',
-        (FK_CUSTOMER_KEY, -1, FK_CUSTOMER_NAME, FK_CUSTOMER_READING, linked, status),
+        (FK_CUSTOMER_KEY, -1, FK_CUSTOMER_NAME(), FK_CUSTOMER_READING(), linked, status),
     )
     cid = c.execute('SELECT last_insert_rowid()').fetchone()[0]
     row = c.execute('SELECT * FROM name_customers WHERE id=?', (cid,)).fetchone()
@@ -4620,7 +4642,7 @@ def _fk_ensure_customer(c, backup_dir, items):
     items.append({
         'action': 'create-customer',
         'customerId': cid,
-        'customerName': FK_CUSTOMER_NAME,
+        'customerName': FK_CUSTOMER_NAME(),
         'sourceKey': FK_CUSTOMER_KEY,
     })
     return row, True
@@ -4826,15 +4848,15 @@ def _patch_fk_catalog(data_dir, backup_dir, fmt_def, items):
         customers.append({
             'sourceKey': FK_CUSTOMER_KEY,
             'sourceIndex': -1,
-            'name': FK_CUSTOMER_NAME,
-            'reading': FK_CUSTOMER_READING,
+            'name': FK_CUSTOMER_NAME(),
+            'reading': FK_CUSTOMER_READING(),
         })
         by_key[FK_CUSTOMER_KEY] = customers[-1]
         changed = True
     else:
         entry = by_key[FK_CUSTOMER_KEY]
-        if entry.get('name') != FK_CUSTOMER_NAME:
-            entry['name'] = FK_CUSTOMER_NAME
+        if entry.get('name') != FK_CUSTOMER_NAME():
+            entry['name'] = FK_CUSTOMER_NAME()
             changed = True
     item_by_identity = {i.get('identity'): i for i in items if i.get('identity')}
     item = item_by_identity.get(fmt_def['identity'])
@@ -4901,7 +4923,7 @@ def _patch_fk_catalog(data_dir, backup_dir, fmt_def, items):
 
 
 def ensure_fk_name_formats(c, data_dir=None):
-    """Excel 行29 エフケーのネーム形式を追加／更新する。他顧客は変更しない。"""
+    """Excel 行29 〇〇のネーム形式を追加／更新する。他顧客は変更しない。"""
     root = Path(data_dir) if data_dir is not None else DATA_DIR
     if root is None:
         return {'changed': 0, 'items': [], 'skipped': True, 'reason': 'data_dir未設定'}
@@ -4944,7 +4966,7 @@ def ensure_fk_name_formats(c, data_dir=None):
             'backupDir': '',
             'catalogChanged': False,
             'openItems': open_items,
-            'customers': [FK_CUSTOMER_NAME],
+            'customers': [FK_CUSTOMER_NAME()],
             'items': [],
             'reason': 'already-applied',
         }
@@ -5011,7 +5033,7 @@ def ensure_fk_name_formats(c, data_dir=None):
                 'formatId': existing['id'],
                 'number': _number(existing['id']),
                 'identity': fmt_def['identity'],
-                'customerName': FK_CUSTOMER_NAME,
+                'customerName': FK_CUSTOMER_NAME(),
                 'reason': 'already-current',
             })
         else:
@@ -5024,7 +5046,7 @@ def ensure_fk_name_formats(c, data_dir=None):
                 'formatId': fid,
                 'number': _number(fid),
                 'identity': fmt_def['identity'],
-                'customerName': FK_CUSTOMER_NAME,
+                'customerName': FK_CUSTOMER_NAME(),
                 'sourceRow': fmt_def['sourceRow'],
                 'samplePaths': paths,
                 'samplePath': paths[0] if paths else '',
@@ -5041,7 +5063,7 @@ def ensure_fk_name_formats(c, data_dir=None):
             'formatId': fid,
             'number': _number(fid),
             'identity': fmt_def['identity'],
-            'customerName': FK_CUSTOMER_NAME,
+            'customerName': FK_CUSTOMER_NAME(),
             'sourceRow': fmt_def['sourceRow'],
             'samplePaths': paths,
             'samplePath': paths[0] if paths else '',
@@ -5059,10 +5081,10 @@ def ensure_fk_name_formats(c, data_dir=None):
         'backupDir': str(backup_dir.relative_to(root)).replace('\\', '/') if backup_dir.exists() else '',
         'catalogChanged': catalog_changed,
         'openItems': open_items,
-        'customers': [FK_CUSTOMER_NAME],
+        'customers': [FK_CUSTOMER_NAME()],
         'excel': {
             'path': 'media/ネーム仕分け_五十音順2.xlsx',
-            'rows': {FK_CUSTOMER_NAME: [FK_SOURCE_ROW]},
+            'rows': {FK_CUSTOMER_NAME(): [FK_SOURCE_ROW]},
             'diff': {
                 '色': {'old': '先方から指定', 'new': FK_COLOR_CAPTION},
                 'フォントサイズ': {'old': '小汎用', 'new': '36'},
@@ -5374,14 +5396,20 @@ BENKAMA_NAMES_POLICY = 'reference-upright-number-down5-20261022-v6'
 BENKAMA_NAMES_SETTINGS_KEY = 'benkama_name_formats'
 BENKAMA_NAMES_REPORT = 'benkama-name-formats-report.json'
 BENKAMA_CUSTOMER_KEY = 'excel:benkama'
-BENKAMA_CUSTOMER_NAME = '弁釜本社/札幌/八軒/旭川/函館/ローズD/'
-BENKAMA_CUSTOMER_READING = 'べんかま'
-BENKAMA_CUSTOMER_ALIASES = (
-    '弁釜',
-    '弁釜札幌',
-    '弁釜本社',
-    '弁釜本社/札幌/八軒/旭川/函館/ローズD',
-)
+def BENKAMA_CUSTOMER_NAME():
+    return local_terms.get('names.k14')
+
+def BENKAMA_CUSTOMER_READING():
+    return local_terms.get('names.k15')
+
+def BENKAMA_CUSTOMER_ALIASES():
+    return tuple(v for v in (
+        local_terms.get('names.k16'),
+        local_terms.get('names.k17'),
+        local_terms.get('names.k18'),
+        local_terms.get('names.k19'),
+    ) if v)
+
 BENKAMA_FAMILY = 'MSPゴシック'
 BENKAMA_PLACEMENT = '白衣：左袖25cm'
 BENKAMA_WIDTH_MM, BENKAMA_HEIGHT_MM = 80, 50
@@ -5428,7 +5456,7 @@ BENKAMA_OPEN_ITEMS = [
     '番号帯20mm・氏名帯30mm。中揃え・横向き正位置・社員番号を下へ5mmで横80×縦50mm表示',
     'MSPゴシックは環境フォント次第（msgothic 等へフォールバック）',
     '期生色の見本はユニーク色（赤・緑・青・白）のみ。無しは見本なし',
-    '顧客名は Excel「弁釜本社/札幌/八軒/旭川/函館/ローズD/」。既存の弁釜系別名は同一顧客へ寄せる',
+    '顧客名は Excel「〇〇」。既存の弁釜系別名は同一顧客へ寄せる',
 ]
 
 
@@ -5571,8 +5599,8 @@ def _benkama_spec(fmt_def):
 def _benkama_customer_def():
     return {
         'customerKey': BENKAMA_CUSTOMER_KEY,
-        'customerName': BENKAMA_CUSTOMER_NAME,
-        'reading': BENKAMA_CUSTOMER_READING,
+        'customerName': BENKAMA_CUSTOMER_NAME(),
+        'reading': BENKAMA_CUSTOMER_READING(),
         'formats': _benkama_format_defs(),
     }
 
@@ -5585,13 +5613,13 @@ def _benkama_is_alias(name):
     text = str(name or '').replace('\n', ' ').replace('\r', ' ').strip()
     if not text:
         return False
-    if text == BENKAMA_CUSTOMER_NAME:
+    if text == BENKAMA_CUSTOMER_NAME():
         return True
-    if _benkama_normalize_name(text) == _benkama_normalize_name(BENKAMA_CUSTOMER_NAME):
+    if _benkama_normalize_name(text) == _benkama_normalize_name(BENKAMA_CUSTOMER_NAME()):
         return True
-    if text in BENKAMA_CUSTOMER_ALIASES:
+    if text in BENKAMA_CUSTOMER_ALIASES():
         return True
-    # 「弁釜」「弁釜札幌」など、弁釜で始まり他社名を含まないもの
+    # 「弁釜」「〇〇」など、弁釜で始まり他社名を含まないもの
     if text.startswith('弁釜') and '明日' not in text:
         return True
     return False
@@ -5605,7 +5633,7 @@ def _benkama_find_customer(c):
         if str(row['source_key'] or '') == BENKAMA_CUSTOMER_KEY:
             return row
     for row in rows:
-        if str(row['source_name'] or '').strip() == BENKAMA_CUSTOMER_NAME:
+        if str(row['source_name'] or '').strip() == BENKAMA_CUSTOMER_NAME():
             return row
     for row in rows:
         if _benkama_is_alias(row['source_name']):
@@ -5617,20 +5645,20 @@ def _benkama_ensure_customer(c, backup_dir, items):
     existing = _benkama_find_customer(c)
     if existing:
         changed = False
-        if str(existing['source_name'] or '') != BENKAMA_CUSTOMER_NAME:
+        if str(existing['source_name'] or '') != BENKAMA_CUSTOMER_NAME():
             backup_dir.mkdir(parents=True, exist_ok=True)
             (backup_dir / f'customer-rename-{existing["id"]}.json').write_text(
                 json.dumps({
                     'before': _row_as_dict(existing),
-                    'afterName': BENKAMA_CUSTOMER_NAME,
+                    'afterName': BENKAMA_CUSTOMER_NAME(),
                 }, ensure_ascii=False, indent=2),
                 encoding='utf-8',
             )
             c.execute(
                 'UPDATE name_customers SET source_name=?, source_key=?, reading=? WHERE id=?',
                 (
-                    BENKAMA_CUSTOMER_NAME, BENKAMA_CUSTOMER_KEY,
-                    BENKAMA_CUSTOMER_READING, existing['id'],
+                    BENKAMA_CUSTOMER_NAME(), BENKAMA_CUSTOMER_KEY,
+                    BENKAMA_CUSTOMER_READING(), existing['id'],
                 ),
             )
             changed = True
@@ -5638,12 +5666,12 @@ def _benkama_ensure_customer(c, backup_dir, items):
                 'action': 'rename-customer',
                 'customerId': existing['id'],
                 'from': existing['source_name'],
-                'to': BENKAMA_CUSTOMER_NAME,
+                'to': BENKAMA_CUSTOMER_NAME(),
             })
         elif str(existing['source_key'] or '') != BENKAMA_CUSTOMER_KEY:
             c.execute(
                 'UPDATE name_customers SET source_key=?, reading=? WHERE id=?',
-                (BENKAMA_CUSTOMER_KEY, BENKAMA_CUSTOMER_READING, existing['id']),
+                (BENKAMA_CUSTOMER_KEY, BENKAMA_CUSTOMER_READING(), existing['id']),
             )
             changed = True
         if changed:
@@ -5652,10 +5680,10 @@ def _benkama_ensure_customer(c, backup_dir, items):
             ).fetchone()
         return existing, False
     known = _app_customers(c)
-    linked, status = _link(BENKAMA_CUSTOMER_NAME, known)
-    # 指示書側に「弁釜札幌」等があればリンクを寄せる
+    linked, status = _link(BENKAMA_CUSTOMER_NAME(), known)
+    # 指示書側に「〇〇」等があればリンクを寄せる
     if not linked:
-        for alias in BENKAMA_CUSTOMER_ALIASES:
+        for alias in BENKAMA_CUSTOMER_ALIASES():
             if alias in known:
                 linked, status = alias, '対応'
                 break
@@ -5664,8 +5692,8 @@ def _benkama_ensure_customer(c, backup_dir, items):
             source_key, source_index, source_name, reading, linked_name, link_status, manual, retired
            ) VALUES(?,?,?,?,?,?,1,0)''',
         (
-            BENKAMA_CUSTOMER_KEY, -1, BENKAMA_CUSTOMER_NAME,
-            BENKAMA_CUSTOMER_READING, linked, status,
+            BENKAMA_CUSTOMER_KEY, -1, BENKAMA_CUSTOMER_NAME(),
+            BENKAMA_CUSTOMER_READING(), linked, status,
         ),
     )
     cid = c.execute('SELECT last_insert_rowid()').fetchone()[0]
@@ -5677,7 +5705,7 @@ def _benkama_ensure_customer(c, backup_dir, items):
     items.append({
         'action': 'create-customer',
         'customerId': cid,
-        'customerName': BENKAMA_CUSTOMER_NAME,
+        'customerName': BENKAMA_CUSTOMER_NAME(),
         'sourceKey': BENKAMA_CUSTOMER_KEY,
     })
     return row, True
@@ -5910,15 +5938,15 @@ def _patch_benkama_catalog(data_dir, backup_dir, fmt_defs, items):
         customers.append({
             'sourceKey': BENKAMA_CUSTOMER_KEY,
             'sourceIndex': -1,
-            'name': BENKAMA_CUSTOMER_NAME,
-            'reading': BENKAMA_CUSTOMER_READING,
+            'name': BENKAMA_CUSTOMER_NAME(),
+            'reading': BENKAMA_CUSTOMER_READING(),
         })
         by_key[BENKAMA_CUSTOMER_KEY] = customers[-1]
         changed = True
     else:
         entry = by_key[BENKAMA_CUSTOMER_KEY]
-        if entry.get('name') != BENKAMA_CUSTOMER_NAME:
-            entry['name'] = BENKAMA_CUSTOMER_NAME
+        if entry.get('name') != BENKAMA_CUSTOMER_NAME():
+            entry['name'] = BENKAMA_CUSTOMER_NAME()
             changed = True
     item_by_identity = {i.get('identity'): i for i in items if i.get('identity')}
     for fmt_def in fmt_defs:
@@ -6008,7 +6036,7 @@ def ensure_benkama_name_formats(c, data_dir=None):
     needs_work = customer is None
     if not needs_work:
         # 別名のままなら Excel 名へ寄せる
-        if str(customer['source_name'] or '') != BENKAMA_CUSTOMER_NAME:
+        if str(customer['source_name'] or '') != BENKAMA_CUSTOMER_NAME():
             needs_work = True
         else:
             for fmt_def in fmt_defs:
@@ -6035,7 +6063,7 @@ def ensure_benkama_name_formats(c, data_dir=None):
             'backupDir': '',
             'catalogChanged': False,
             'openItems': open_items,
-            'customers': [BENKAMA_CUSTOMER_NAME],
+            'customers': [BENKAMA_CUSTOMER_NAME()],
             'items': [],
             'reason': 'already-applied',
         }
@@ -6096,7 +6124,7 @@ def ensure_benkama_name_formats(c, data_dir=None):
                     'formatId': existing['id'],
                     'number': _number(existing['id']),
                     'identity': fmt_def['identity'],
-                    'customerName': BENKAMA_CUSTOMER_NAME,
+                    'customerName': BENKAMA_CUSTOMER_NAME(),
                     'reason': 'already-current',
                 })
                 continue
@@ -6109,7 +6137,7 @@ def ensure_benkama_name_formats(c, data_dir=None):
                 'formatId': fid,
                 'number': _number(fid),
                 'identity': fmt_def['identity'],
-                'customerName': BENKAMA_CUSTOMER_NAME,
+                'customerName': BENKAMA_CUSTOMER_NAME(),
                 'sourceRow': fmt_def['sourceRow'],
                 'samplePaths': paths,
                 'samplePath': paths[0] if paths else '',
@@ -6127,7 +6155,7 @@ def ensure_benkama_name_formats(c, data_dir=None):
                 'formatId': fid,
                 'number': _number(fid),
                 'identity': fmt_def['identity'],
-                'customerName': BENKAMA_CUSTOMER_NAME,
+                'customerName': BENKAMA_CUSTOMER_NAME(),
                 'sourceRow': fmt_def['sourceRow'],
                 'samplePaths': paths,
                 'samplePath': paths[0] if paths else '',
@@ -6148,10 +6176,10 @@ def ensure_benkama_name_formats(c, data_dir=None):
         'backupDir': str(backup_dir.relative_to(root)).replace('\\', '/') if backup_dir.exists() else '',
         'catalogChanged': catalog_changed,
         'openItems': open_items,
-        'customers': [BENKAMA_CUSTOMER_NAME],
+        'customers': [BENKAMA_CUSTOMER_NAME()],
         'excel': {
             'path': 'media/ネーム仕分け_五十音順2.xlsx',
-            'rows': {BENKAMA_CUSTOMER_NAME: [159, 160]},
+            'rows': {BENKAMA_CUSTOMER_NAME(): [159, 160]},
             'diff': {
                 '色(行159)': {'old': '白', 'new': BENKAMA_STAFF_COLOR_CAPTION},
                 '色(行160)': {
@@ -6201,7 +6229,7 @@ def ensure_benkama_name_formats(c, data_dir=None):
 
 
 # --- 6社ネーム更新（健診/タケダ/フレッシュ/モリタン + FK検証 + 鱗幸は correct_rinko） ---
-# Excel: ネーム仕分け_五十音順2（行82/109-110/159/211-212）。明日佳・あすかHOUSE系は触らない。
+# Excel: ネーム仕分け_五十音順2（行82/109-110/159/211-212）。明日佳・〇〇系は触らない。
 
 SIX_NAMES_POLICY = 'excel-gojuon2-six-v2'
 SIX_NAMES_SETTINGS_KEY = 'six_customers_name_formats'
@@ -6219,15 +6247,27 @@ SIX_SAMPLE_FULL_FEMALE = THREE_SAMPLE_FULL_FEMALE
 SIX_SAMPLE_SURNAME = THREE_SAMPLE_SURNAME
 SIX_SAMPLE_SIZE = 'L'  # サイズ表記の見本文字（Excel例なし→確認事項）
 
-KENSHIN_OLD_NAME = '札幌健診センター'
-KENSHIN_CUSTOMER_NAME = '札幌健診センター/札幌きたはち健診センター（健診衣）'
-KENSHIN_CUSTOMER_KEY = 'excel:kenshin-kitahachi'
-KENSHIN_CUSTOMER_READING = 'さっぽろけんしん'
-KENSHIN_ALIASES = (KENSHIN_OLD_NAME, KENSHIN_CUSTOMER_NAME)
+def KENSHIN_OLD_NAME():
+    return local_terms.get('names.k20')
 
-TAKEDA_CUSTOMER_NAME = 'タケダ海産'
+def KENSHIN_CUSTOMER_NAME():
+    return local_terms.get('names.k21')
+
+KENSHIN_CUSTOMER_KEY = 'excel:kenshin-kitahachi'
+def KENSHIN_CUSTOMER_READING():
+    return local_terms.get('names.k22')
+
+def KENSHIN_ALIASES():
+    return tuple(v for v in (KENSHIN_OLD_NAME(), KENSHIN_CUSTOMER_NAME()) if v)
+
+
+def TAKEDA_CUSTOMER_NAME():
+    return local_terms.get('names.k23')
+
 TAKEDA_CUSTOMER_KEY = 'excel:takeda-kaisan'
-TAKEDA_CUSTOMER_READING = 'たけだかいさん'
+def TAKEDA_CUSTOMER_READING():
+    return local_terms.get('names.k24')
+
 TAKEDA_KEEP_IDENTITIES = frozenset({'takeda:large-fullname', 'takeda:small-fullname'})
 TAKEDA_SMALL_PLACEMENT = '白下：ベルト後左　白帽子：右耳上'
 TAKEDA_LARGE_PLACEMENT = '白衣：左袖25cm'
@@ -6235,9 +6275,13 @@ TAKEDA_DUP_REPORT = 'takeda-duplicate-formats-report.json'
 TAKEDA_DUP_SETTINGS_KEY = 'takeda_duplicate_formats'
 TAKEDA_DUP_POLICY = 'retire-duplicate-small-v1'
 
-FRESH_CUSTOMER_NAME = 'フレッシュフーズ'
+def FRESH_CUSTOMER_NAME():
+    return local_terms.get('names.k25')
+
 FRESH_CUSTOMER_KEY = 'excel:fresh-foods'
-FRESH_CUSTOMER_READING = 'ふれっしゅふーず'
+def FRESH_CUSTOMER_READING():
+    return local_terms.get('names.k26')
+
 FRESH_KEEP_IDENTITIES = frozenset({'fresh:small-surname'})
 FRESH_ROLE_GROUPS = ['社員', 'パート']
 FRESH_ROLE_COLORS = ['緑', '青']
@@ -6245,9 +6289,13 @@ FRESH_LEGACY_REPORT = 'fresh-legacy-formats-report.json'
 FRESH_LEGACY_SETTINGS_KEY = 'fresh_legacy_formats'
 FRESH_LEGACY_POLICY = 'retire-legacy-keep-36-v1'
 
-MORITAN_CUSTOMER_NAME = 'モリタン紋別'
+def MORITAN_CUSTOMER_NAME():
+    return local_terms.get('names.k27')
+
 MORITAN_CUSTOMER_KEY = 'excel:moritan-mombetsu'
-MORITAN_CUSTOMER_READING = 'もりたんもんべつ'
+def MORITAN_CUSTOMER_READING():
+    return local_terms.get('names.k28')
+
 MORITAN_KEEP_IDENTITIES = frozenset({'moritan:large-fullname', 'moritan:small-fullname'})
 MORITAN_ROLE_GROUPS = ['社員', '派遣', '工員', '研修生']
 MORITAN_ROLE_COLORS = ['白', '赤', '青', '緑']
@@ -6255,12 +6303,9 @@ MORITAN_SOLO_WHITE_REPORT = 'moritan-solo-white-report.json'
 MORITAN_SOLO_WHITE_SETTINGS_KEY = 'moritan_solo_white'
 MORITAN_SOLO_WHITE_POLICY = 'retire-solo-white-v1'
 
-# 明日佳・あすかHOUSE系は HARD EXCLUSION（誤検知防止の照合用）
-SIX_HARD_EXCLUSIONS = (
-    '札幌/桜台/白石/岩見沢/宮の沢明日佳',
-    'あすかHOUSE',
-    'あすかHOUSE東苗穂',
-)
+# 明日佳・〇〇系は HARD EXCLUSION（誤検知防止の照合用）
+def SIX_HARD_EXCLUSIONS():
+    return tuple(v for v in (ASHUKA_CUSTOMER_NAME(), local_terms.get('names.k38'), ASUKA_HOUSE_HIGASHI_NAEBO_CUSTOMER_NAME()) if v)
 
 SIX_OPEN_ITEMS = [
     '健診・タケダ・フレッシュ・モリタンの実寸は Excel に mm 無し。既存どおり小50×24／大80×50を採用（当該顧客で既に使用時）',
@@ -6271,7 +6316,7 @@ SIX_OPEN_ITEMS = [
     'モリタン：色グループ更新後に残る単色白専用形式は correct_moritan_solo_white で退職',
     'フレッシュ：旧「先方から指定／フルネーム／小汎用」は退職。新形式は利用者指定で36pt exact（Excel行159は小汎用表記）',
     'タケダ：小ネーム重複は correct_takeda_duplicate_formats で1件残し退職。旧役職大が残れば同様に整理',
-    'エフケーは #167 仕様と一致すれば no-op（36pt exact-fit 維持）。Excel行番号31への追随はしない',
+    '〇〇は #167 仕様と一致すれば no-op（36pt exact-fit 維持）。Excel行番号31への追随はしない',
 ]
 
 
@@ -6289,7 +6334,7 @@ def _six_format_specs():
 
     kenshin_note = (
         f'書体は{SIX_FAMILY_MSP}。小ネーム・1段・サイズ表記／36pt。'
-        f'Excel 行82（{KENSHIN_CUSTOMER_NAME}）。'
+        f'Excel 行82（{KENSHIN_CUSTOMER_NAME()}）。'
     )
     kenshin_caption = (
         f'見本：サイズ表記「{SIX_SAMPLE_SIZE}」（36pt・1段）。'
@@ -6351,9 +6396,9 @@ def _six_format_specs():
     return (
         {
             'customerKey': KENSHIN_CUSTOMER_KEY,
-            'customerName': KENSHIN_CUSTOMER_NAME,
-            'reading': KENSHIN_CUSTOMER_READING,
-            'aliases': KENSHIN_ALIASES,
+            'customerName': KENSHIN_CUSTOMER_NAME(),
+            'reading': KENSHIN_CUSTOMER_READING(),
+            'aliases': KENSHIN_ALIASES(),
             'formats': (
                 {
                     'identity': 'kenshin:small-size',
@@ -6385,9 +6430,9 @@ def _six_format_specs():
         },
         {
             'customerKey': TAKEDA_CUSTOMER_KEY,
-            'customerName': TAKEDA_CUSTOMER_NAME,
-            'reading': TAKEDA_CUSTOMER_READING,
-            'aliases': (TAKEDA_CUSTOMER_NAME,),
+            'customerName': TAKEDA_CUSTOMER_NAME(),
+            'reading': TAKEDA_CUSTOMER_READING(),
+            'aliases': (TAKEDA_CUSTOMER_NAME(),),
             'formats': (
                 {
                     'identity': 'takeda:large-fullname',
@@ -6443,9 +6488,9 @@ def _six_format_specs():
         },
         {
             'customerKey': FRESH_CUSTOMER_KEY,
-            'customerName': FRESH_CUSTOMER_NAME,
-            'reading': FRESH_CUSTOMER_READING,
-            'aliases': (FRESH_CUSTOMER_NAME,),
+            'customerName': FRESH_CUSTOMER_NAME(),
+            'reading': FRESH_CUSTOMER_READING(),
+            'aliases': (FRESH_CUSTOMER_NAME(),),
             'formats': (
                 {
                     'identity': 'fresh:small-surname',
@@ -6478,9 +6523,9 @@ def _six_format_specs():
         },
         {
             'customerKey': MORITAN_CUSTOMER_KEY,
-            'customerName': MORITAN_CUSTOMER_NAME,
-            'reading': MORITAN_CUSTOMER_READING,
-            'aliases': (MORITAN_CUSTOMER_NAME,),
+            'customerName': MORITAN_CUSTOMER_NAME(),
+            'reading': MORITAN_CUSTOMER_READING(),
+            'aliases': (MORITAN_CUSTOMER_NAME(),),
             'formats': (
                 {
                     'identity': 'moritan:large-fullname',
@@ -6560,7 +6605,7 @@ def _six_is_excluded_name(name):
     text = str(name or '').strip()
     if not text:
         return False
-    for ex in SIX_HARD_EXCLUSIONS:
+    for ex in SIX_HARD_EXCLUSIONS():
         if text == ex or text.startswith(ex):
             return True
     if '明日佳' in text or '明日香' in text:
@@ -6587,7 +6632,7 @@ def _six_find_customer(c, cust):
     if cust['customerKey'] == KENSHIN_CUSTOMER_KEY:
         for row in rows:
             name = str(row['source_name'] or '').strip()
-            if name == KENSHIN_OLD_NAME:
+            if name == KENSHIN_OLD_NAME():
                 return row
     return None
 
@@ -6981,10 +7026,10 @@ def _patch_six_catalog(data_dir, backup_dir, customer_defs, items):
 
 
 def _six_verify_fk(c, data_dir):
-    """エフケーは既存 ensure_fk に委譲。一致なら no-op。"""
+    """〇〇は既存 ensure_fk に委譲。一致なら no-op。"""
     report = ensure_fk_name_formats(c, data_dir)
     return {
-        'customer': FK_CUSTOMER_NAME,
+        'customer': FK_CUSTOMER_NAME(),
         'action': 'verify-fk',
         'changed': int(report.get('changed') or 0),
         'reason': report.get('reason') or ('updated' if report.get('changed') else 'matched'),
@@ -7037,7 +7082,7 @@ def ensure_six_customers_name_formats(c, data_dir=None):
     モリタン白専用の残骸削除は correct_moritan_solo_white が担当。
     フレッシュ旧形式の退職は correct_fresh_legacy_formats が担当。
     タケダ小ネーム重複の整理は correct_takeda_duplicate_formats が担当。
-    明日佳・あすかHOUSE系は変更しない。
+    明日佳・〇〇系は変更しない。
     """
     root = Path(data_dir) if data_dir is not None else DATA_DIR
     if root is None:
@@ -7092,10 +7137,10 @@ def ensure_six_customers_name_formats(c, data_dir=None):
             'backupDir': '',
             'catalogChanged': False,
             'openItems': open_items,
-            'customers': [cdef['customerName'] for cdef in customer_defs] + [FK_CUSTOMER_NAME, RINKO_CUSTOMER_NAME],
+            'customers': [cdef['customerName'] for cdef in customer_defs] + [FK_CUSTOMER_NAME(), RINKO_CUSTOMER_NAME()],
             'fkVerify': fk_verify,
             'exclusionsUntouched': True,
-            'hardExclusions': list(SIX_HARD_EXCLUSIONS),
+            'hardExclusions': list(SIX_HARD_EXCLUSIONS()),
             'items': [],
             'reason': 'already-applied',
         }
@@ -7205,20 +7250,20 @@ def ensure_six_customers_name_formats(c, data_dir=None):
         'backupDir': str(backup_dir.relative_to(root)).replace('\\', '/') if backup_dir.exists() else '',
         'catalogChanged': catalog_changed,
         'openItems': open_items,
-        'customers': [cdef['customerName'] for cdef in customer_defs] + [FK_CUSTOMER_NAME, RINKO_CUSTOMER_NAME],
+        'customers': [cdef['customerName'] for cdef in customer_defs] + [FK_CUSTOMER_NAME(), RINKO_CUSTOMER_NAME()],
         'fkVerify': fk_verify,
         'exclusionsUntouched': not exclusion_problems,
         'exclusionProblems': exclusion_problems,
-        'hardExclusions': list(SIX_HARD_EXCLUSIONS),
+        'hardExclusions': list(SIX_HARD_EXCLUSIONS()),
         'excel': {
             'path': 'media/ネーム仕分け_五十音順2.xlsx',
             'rows': {
-                KENSHIN_CUSTOMER_NAME: [82],
-                TAKEDA_CUSTOMER_NAME: [109, 110],
-                FRESH_CUSTOMER_NAME: [159],
-                MORITAN_CUSTOMER_NAME: [211, 212],
-                FK_CUSTOMER_NAME: [31],
-                RINKO_CUSTOMER_NAME: [239, 240],
+                KENSHIN_CUSTOMER_NAME(): [82],
+                TAKEDA_CUSTOMER_NAME(): [109, 110],
+                FRESH_CUSTOMER_NAME(): [159],
+                MORITAN_CUSTOMER_NAME(): [211, 212],
+                FK_CUSTOMER_NAME(): [31],
+                RINKO_CUSTOMER_NAME(): [239, 240],
             },
         },
         'sampleNames': {
@@ -7308,7 +7353,7 @@ def _moritan_is_solo_white_format(fmt, samples):
 
 
 def correct_moritan_solo_white(c, data_dir=None):
-    """モリタン紋別：色グループ更新後に残る単色「白」専用形式をバックアップ後に退職する。
+    """〇〇：色グループ更新後に残る単色「白」専用形式をバックアップ後に退職する。
 
     - 社員白／派遣赤／工員青／研修生緑の正規形式・見本は残す
     - 他顧客・明日佳・あすか・担当者は触らない
@@ -7327,15 +7372,15 @@ def correct_moritan_solo_white(c, data_dir=None):
     customers = c.execute(
         'SELECT id, source_name, source_key FROM name_customers WHERE retired=0'
         ' AND (source_name=? OR source_key=?)',
-        (MORITAN_CUSTOMER_NAME, MORITAN_CUSTOMER_KEY),
+        (MORITAN_CUSTOMER_NAME(), MORITAN_CUSTOMER_KEY),
     ).fetchall()
     if not customers:
         return {
             'changed': 0,
             'items': [],
             'skipped': True,
-            'reason': 'モリタン紋別なし',
-            'customer': MORITAN_CUSTOMER_NAME,
+            'reason': '' + MORITAN_CUSTOMER_NAME() + 'なし',
+            'customer': MORITAN_CUSTOMER_NAME(),
             'policy': MORITAN_SOLO_WHITE_POLICY,
         }
 
@@ -7425,7 +7470,7 @@ def correct_moritan_solo_white(c, data_dir=None):
             cat_customers = {
                 item.get('sourceKey')
                 for item in (data.get('customers') or [])
-                if str(item.get('name') or '').strip() == MORITAN_CUSTOMER_NAME
+                if str(item.get('name') or '').strip() == MORITAN_CUSTOMER_NAME()
                 or item.get('sourceKey') == MORITAN_CUSTOMER_KEY
             }
             kept_formats = []
@@ -7460,13 +7505,13 @@ def correct_moritan_solo_white(c, data_dir=None):
         'changed': removed_formats,
         'removedFormats': removed_formats,
         'removedSamples': removed_samples,
-        'customer': MORITAN_CUSTOMER_NAME,
+        'customer': MORITAN_CUSTOMER_NAME(),
         'policy': MORITAN_SOLO_WHITE_POLICY,
         'backupDir': str(backup_dir.relative_to(root)).replace('\\', '/') if backup_dir.exists() else '',
         'catalogChanged': catalog_changed,
         'ambiguous': ambiguous,
         'rules': {
-            'onlyCustomer': MORITAN_CUSTOMER_NAME,
+            'onlyCustomer': MORITAN_CUSTOMER_NAME(),
             'keepRoleColorFormats': True,
             'keepIdentities': list(MORITAN_KEEP_IDENTITIES),
             'retireSoloWhiteOnly': True,
@@ -7555,7 +7600,7 @@ def _fresh_is_legacy_format(fmt, samples):
 
 
 def correct_fresh_legacy_formats(c, data_dir=None):
-    """フレッシュフーズ：旧形式をバックアップ後に退職し、新形式（緑／青・苗字・36pt）を残す。"""
+    """〇〇：旧形式をバックアップ後に退職し、新形式（緑／青・苗字・36pt）を残す。"""
     root = Path(data_dir) if data_dir is not None else DATA_DIR
     if root is None:
         return {'changed': 0, 'items': [], 'skipped': True, 'reason': 'data_dir未設定'}
@@ -7569,15 +7614,15 @@ def correct_fresh_legacy_formats(c, data_dir=None):
     customers = c.execute(
         'SELECT id, source_name, source_key FROM name_customers WHERE retired=0'
         ' AND (source_name=? OR source_key=?)',
-        (FRESH_CUSTOMER_NAME, FRESH_CUSTOMER_KEY),
+        (FRESH_CUSTOMER_NAME(), FRESH_CUSTOMER_KEY),
     ).fetchall()
     if not customers:
         return {
             'changed': 0,
             'items': [],
             'skipped': True,
-            'reason': 'フレッシュフーズなし',
-            'customer': FRESH_CUSTOMER_NAME,
+            'reason': '' + FRESH_CUSTOMER_NAME() + 'なし',
+            'customer': FRESH_CUSTOMER_NAME(),
             'policy': FRESH_LEGACY_POLICY,
         }
 
@@ -7664,7 +7709,7 @@ def correct_fresh_legacy_formats(c, data_dir=None):
             cat_customers = {
                 item.get('sourceKey')
                 for item in (data.get('customers') or [])
-                if str(item.get('name') or '').strip() == FRESH_CUSTOMER_NAME
+                if str(item.get('name') or '').strip() == FRESH_CUSTOMER_NAME()
                 or item.get('sourceKey') == FRESH_CUSTOMER_KEY
             }
             kept = []
@@ -7702,13 +7747,13 @@ def correct_fresh_legacy_formats(c, data_dir=None):
         'changed': removed_formats,
         'removedFormats': removed_formats,
         'removedSamples': removed_samples,
-        'customer': FRESH_CUSTOMER_NAME,
+        'customer': FRESH_CUSTOMER_NAME(),
         'policy': FRESH_LEGACY_POLICY,
         'backupDir': str(backup_dir.relative_to(root)).replace('\\', '/') if backup_dir.exists() else '',
         'catalogChanged': catalog_changed,
         'ambiguous': ambiguous,
         'rules': {
-            'onlyCustomer': FRESH_CUSTOMER_NAME,
+            'onlyCustomer': FRESH_CUSTOMER_NAME(),
             'keepIdentities': list(FRESH_KEEP_IDENTITIES),
             'keepRoleColors': FRESH_ROLE_COLORS,
             'retireLegacyMixFullname': True,
@@ -7806,7 +7851,7 @@ def _takeda_retire_format(c, root, backup_dir, fmt, samples, action, items, coun
 
 
 def correct_takeda_duplicate_formats(c, data_dir=None):
-    """タケダ海産：小ネーム重複を1件残して退職。旧役職大が残ればそれも整理。"""
+    """〇〇：小ネーム重複を1件残して退職。旧役職大が残ればそれも整理。"""
     root = Path(data_dir) if data_dir is not None else DATA_DIR
     if root is None:
         return {'changed': 0, 'items': [], 'skipped': True, 'reason': 'data_dir未設定'}
@@ -7820,15 +7865,15 @@ def correct_takeda_duplicate_formats(c, data_dir=None):
     customers = c.execute(
         'SELECT id, source_name, source_key FROM name_customers WHERE retired=0'
         ' AND (source_name=? OR source_key=?)',
-        (TAKEDA_CUSTOMER_NAME, TAKEDA_CUSTOMER_KEY),
+        (TAKEDA_CUSTOMER_NAME(), TAKEDA_CUSTOMER_KEY),
     ).fetchall()
     if not customers:
         return {
             'changed': 0,
             'items': [],
             'skipped': True,
-            'reason': 'タケダ海産なし',
-            'customer': TAKEDA_CUSTOMER_NAME,
+            'reason': '' + TAKEDA_CUSTOMER_NAME() + 'なし',
+            'customer': TAKEDA_CUSTOMER_NAME(),
             'policy': TAKEDA_DUP_POLICY,
         }
 
@@ -7973,12 +8018,12 @@ def correct_takeda_duplicate_formats(c, data_dir=None):
         'removedSamples': counters['samples'],
         'smallRetired': counters['smallRetired'],
         'largeRetired': counters['largeRetired'],
-        'customer': TAKEDA_CUSTOMER_NAME,
+        'customer': TAKEDA_CUSTOMER_NAME(),
         'policy': TAKEDA_DUP_POLICY,
         'backupDir': str(backup_dir.relative_to(root)).replace('\\', '/') if backup_dir.exists() else '',
         'ambiguous': ambiguous,
         'rules': {
-            'onlyCustomer': TAKEDA_CUSTOMER_NAME,
+            'onlyCustomer': TAKEDA_CUSTOMER_NAME(),
             'keepIdentities': list(TAKEDA_KEEP_IDENTITIES),
             'keepSmallPlacement': TAKEDA_SMALL_PLACEMENT,
             'retireDuplicateSmall': True,
@@ -8013,10 +8058,14 @@ def correct_takeda_duplicate_formats(c, data_dir=None):
     return report
 
 
-# --- あすかベーカリー（Excel 行14）。あすかHOUSE / 東苗穂 / 明日佳は絶対に触らない。 ---
-ASUKA_BAKERY_CUSTOMER_NAME = 'あすかベーカリー'
+# --- 〇〇（Excel 行14）。〇〇 / 東苗穂 / 明日佳は絶対に触らない。 ---
+def ASUKA_BAKERY_CUSTOMER_NAME():
+    return local_terms.get('names.k29')
+
 ASUKA_BAKERY_CUSTOMER_KEY = 'excel:asuka-bakery'
-ASUKA_BAKERY_CUSTOMER_READING = 'あすかべーかりー'
+def ASUKA_BAKERY_CUSTOMER_READING():
+    return local_terms.get('names.k30')
+
 ASUKA_BAKERY_IDENTITY = 'asuka-bakery:small-surname'
 ASUKA_BAKERY_KIND = 'asuka-bakery-small-surname'
 ASUKA_BAKERY_SOURCE_ROW = 14
@@ -8052,7 +8101,7 @@ ASUKA_BAKERY_FORBIDDEN_SUBSTRINGS = (
 
 def _asuka_bakery_forbidden(name):
     text = str(name or '')
-    if text.strip() == ASUKA_BAKERY_CUSTOMER_NAME:
+    if text.strip() == ASUKA_BAKERY_CUSTOMER_NAME():
         return False
     return any(token in text for token in ASUKA_BAKERY_FORBIDDEN_SUBSTRINGS)
 
@@ -8112,7 +8161,7 @@ def _asuka_bakery_find_customer(c):
             return row
     for row in rows:
         name = str(row['source_name'] or '').strip()
-        if name == ASUKA_BAKERY_CUSTOMER_NAME:
+        if name == ASUKA_BAKERY_CUSTOMER_NAME():
             return row
     return None
 
@@ -8195,7 +8244,7 @@ def _asuka_bakery_retire_extra(c, root, backup_dir, fmt, samples, keep_id, items
 
 
 def ensure_asuka_bakery_name_formats(c, data_dir=None):
-    """あすかベーカリーのみ：子形式1件（赤・青見本）に統合。HOUSE/明日佳は触らない。"""
+    """〇〇のみ：子形式1件（赤・青見本）に統合。HOUSE/明日佳は触らない。"""
     root = Path(data_dir) if data_dir is not None else DATA_DIR
     if root is None:
         return {'changed': 0, 'items': [], 'skipped': True, 'reason': 'data_dir未設定'}
@@ -8224,14 +8273,14 @@ def ensure_asuka_bakery_name_formats(c, data_dir=None):
     customer = _asuka_bakery_find_customer(c)
     if customer is None:
         known = _app_customers(c)
-        linked, status = _link(ASUKA_BAKERY_CUSTOMER_NAME, known)
+        linked, status = _link(ASUKA_BAKERY_CUSTOMER_NAME(), known)
         c.execute(
             'INSERT INTO name_customers('
             'source_key, source_index, source_name, reading, linked_name, link_status, manual, retired'
             ') VALUES(?,?,?,?,?,?,1,0)',
             (
-                ASUKA_BAKERY_CUSTOMER_KEY, -1, ASUKA_BAKERY_CUSTOMER_NAME,
-                ASUKA_BAKERY_CUSTOMER_READING, linked, status,
+                ASUKA_BAKERY_CUSTOMER_KEY, -1, ASUKA_BAKERY_CUSTOMER_NAME(),
+                ASUKA_BAKERY_CUSTOMER_READING(), linked, status,
             ),
         )
         cid = c.execute('SELECT last_insert_rowid()').fetchone()[0]
@@ -8243,7 +8292,7 @@ def ensure_asuka_bakery_name_formats(c, data_dir=None):
         items.append({
             'action': 'create-customer',
             'customerId': cid,
-            'customerName': ASUKA_BAKERY_CUSTOMER_NAME,
+            'customerName': ASUKA_BAKERY_CUSTOMER_NAME(),
         })
     elif _asuka_bakery_forbidden(customer['source_name']):
         return {
@@ -8393,14 +8442,14 @@ def ensure_asuka_bakery_name_formats(c, data_dir=None):
         'keptFormatId': fid,
         'removedSamples': 0,
         'imagesUnlinked': False,
-        'customer': ASUKA_BAKERY_CUSTOMER_NAME,
+        'customer': ASUKA_BAKERY_CUSTOMER_NAME(),
         'policy': ASUKA_BAKERY_POLICY,
         'colors': list(ASUKA_BAKERY_COLORS),
         'backupDir': str(backup_dir.relative_to(root)).replace('\\', '/') if backup_dir.exists() else '',
         'exclusionsUntouched': exclusions_untouched,
         'hardExclusions': list(ASUKA_BAKERY_FORBIDDEN_SUBSTRINGS),
         'rules': {
-            'onlyCustomer': ASUKA_BAKERY_CUSTOMER_NAME,
+            'onlyCustomer': ASUKA_BAKERY_CUSTOMER_NAME(),
             'neverTouchHouseOrAshuka': True,
             'oneChildFormat': True,
             'redBluePapers': True,
@@ -8435,10 +8484,12 @@ def ensure_asuka_bakery_name_formats(c, data_dir=None):
     return report
 
 
-# --- あすかHOUSE東苗穂：部署・役職一覧（Excel 行11–13）。見本画像・配置・フォントは触らない。 ---
+# --- 〇〇：部署・役職一覧（Excel 行11–13）。見本画像・配置・フォントは触らない。 ---
 # 行12「部署名：介護、デイケア、看護、リハビリ、栄養課、医師…」／行13「役職：リーダー、主任、課長、施設長…」
-# 部署と役職は独立リスト（ペアではない）。削除済「あすかHOUSE」や他顧客は絶対に触らない。
-ASUKA_HOUSE_HIGASHI_NAEBO_CUSTOMER_NAME = 'あすかHOUSE東苗穂'
+# 部署と役職は独立リスト（ペアではない）。削除済「〇〇」や他顧客は絶対に触らない。
+def ASUKA_HOUSE_HIGASHI_NAEBO_CUSTOMER_NAME():
+    return local_terms.get('names.k31')
+
 ASUKA_HOUSE_HIGASHI_NAEBO_DEPARTMENTS = [
     '介護', 'デイケア', '看護', 'リハビリ', '栄養課', '医師',
 ]
@@ -8493,7 +8544,7 @@ def _backup_asuka_hn_format(c, root, backup_dir, fmt, samples):
 
 
 def _asuka_hn_exclusion_snapshot(c):
-    """除外顧客（あすかHOUSE 完全一致）の形式・見本メタを照合用に控える。"""
+    """除外顧客（〇〇 完全一致）の形式・見本メタを照合用に控える。"""
     out = {}
     cust_cols = {row['name'] for row in c.execute('PRAGMA table_info(name_customers)')}
     fmt_cols = {row['name'] for row in c.execute('PRAGMA table_info(name_formats)')}
@@ -8554,7 +8605,7 @@ def _asuka_hn_exclusion_snapshot(c):
 
 
 def ensure_asuka_house_higashi_naebo_depts(c, data_dir=None):
-    """あすかHOUSE東苗穂のみ：部署・役職の独立リストを登録。見本画像は再生成しない。"""
+    """〇〇のみ：部署・役職の独立リストを登録。見本画像は再生成しない。"""
     root = Path(data_dir) if data_dir is not None else DATA_DIR
     if root is None:
         return {'changed': 0, 'items': [], 'skipped': True, 'reason': 'data_dir未設定'}
@@ -8584,15 +8635,15 @@ def ensure_asuka_house_higashi_naebo_depts(c, data_dir=None):
 
     customers = c.execute(
         'SELECT * FROM name_customers WHERE retired=0 AND source_name=? ORDER BY id',
-        (ASUKA_HOUSE_HIGASHI_NAEBO_CUSTOMER_NAME,),
+        (ASUKA_HOUSE_HIGASHI_NAEBO_CUSTOMER_NAME(),),
     ).fetchall()
     if not customers:
         return {
             'changed': 0,
             'items': [],
             'skipped': True,
-            'reason': 'あすかHOUSE東苗穂顧客なし',
-            'customer': ASUKA_HOUSE_HIGASHI_NAEBO_CUSTOMER_NAME,
+            'reason': ASUKA_HOUSE_HIGASHI_NAEBO_CUSTOMER_NAME() + '顧客なし',
+            'customer': ASUKA_HOUSE_HIGASHI_NAEBO_CUSTOMER_NAME(),
             'policy': ASUKA_HOUSE_HIGASHI_NAEBO_POLICY,
             'departments': list(ASUKA_HOUSE_HIGASHI_NAEBO_DEPARTMENTS),
             'roles': list(ASUKA_HOUSE_HIGASHI_NAEBO_ROLES),
@@ -8605,8 +8656,8 @@ def ensure_asuka_house_higashi_naebo_depts(c, data_dir=None):
     roles_json = json.dumps(ASUKA_HOUSE_HIGASHI_NAEBO_ROLES, ensure_ascii=False)
 
     for customer in customers:
-        # 完全一致のみ。あすかHOUSE（削除済含む）やあすかベーカリー等は対象外。
-        if str(customer['source_name'] or '').strip() != ASUKA_HOUSE_HIGASHI_NAEBO_CUSTOMER_NAME:
+        # 完全一致のみ。〇〇（削除済含む）や〇〇等は対象外。
+        if str(customer['source_name'] or '').strip() != ASUKA_HOUSE_HIGASHI_NAEBO_CUSTOMER_NAME():
             continue
         formats = list(c.execute(
             f'SELECT * FROM name_formats WHERE customer_id=? AND retired=0 AND {NOT_SOFT_DELETED} ORDER BY id',
@@ -8689,7 +8740,7 @@ def ensure_asuka_house_higashi_naebo_depts(c, data_dir=None):
             'items': items,
             'skipped': True,
             'reason': 'policy更新のみ' if policy_needs else 'already-current',
-            'customer': ASUKA_HOUSE_HIGASHI_NAEBO_CUSTOMER_NAME,
+            'customer': ASUKA_HOUSE_HIGASHI_NAEBO_CUSTOMER_NAME(),
             'policy': ASUKA_HOUSE_HIGASHI_NAEBO_POLICY,
             'departments': list(ASUKA_HOUSE_HIGASHI_NAEBO_DEPARTMENTS),
             'roles': list(ASUKA_HOUSE_HIGASHI_NAEBO_ROLES),
@@ -8717,7 +8768,7 @@ def ensure_asuka_house_higashi_naebo_depts(c, data_dir=None):
         'at': stamp,
         'changed': changed,
         'items': items,
-        'customer': ASUKA_HOUSE_HIGASHI_NAEBO_CUSTOMER_NAME,
+        'customer': ASUKA_HOUSE_HIGASHI_NAEBO_CUSTOMER_NAME(),
         'policy': ASUKA_HOUSE_HIGASHI_NAEBO_POLICY,
         'departments': list(ASUKA_HOUSE_HIGASHI_NAEBO_DEPARTMENTS),
         'roles': list(ASUKA_HOUSE_HIGASHI_NAEBO_ROLES),
@@ -8730,7 +8781,7 @@ def ensure_asuka_house_higashi_naebo_depts(c, data_dir=None):
         'exclusionsUntouched': exclusions_untouched,
         'exactExclusions': list(ASUKA_HOUSE_HIGASHI_NAEBO_EXACT_EXCLUSIONS),
         'rules': {
-            'onlyCustomer': ASUKA_HOUSE_HIGASHI_NAEBO_CUSTOMER_NAME,
+            'onlyCustomer': ASUKA_HOUSE_HIGASHI_NAEBO_CUSTOMER_NAME(),
             'neverTouchDeletedHouse': True,
             'neverTouchOtherCustomers': True,
             'separateDeptAndRoleLists': True,

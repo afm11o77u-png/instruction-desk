@@ -1,3 +1,4 @@
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import sys
 import unittest
 from pathlib import Path
@@ -15,7 +16,7 @@ class ProcessBackfillTest(unittest.TestCase):
         self.t = stock.now()
         self.cid = self.c.execute(
             'INSERT INTO customers(name,created_at,updated_at) VALUES(?,?,?)',
-            ('㈱ＬＥＯＣ', self.t, self.t),
+            ('ダミー店AU', self.t, self.t),
         ).lastrowid
         self.proc_id = self.c.execute(
             'INSERT INTO products(code,name,category,created_at,updated_at) VALUES(?,?,?,?,?)',
@@ -46,7 +47,7 @@ class ProcessBackfillTest(unittest.TestCase):
             '''INSERT INTO legacy_csv_row_maps(product_map_key,stock_map_key,csv_customer,csv_product_code,
                csv_product_name,customer_id,product_id,customer_product_id,created_at,updated_at)
                VALUES(?,?,?,?,?,?,?,?,?,?)''',
-            ('k1', 's1', '㈱ＬＥＯＣ', '73-1422', 'ナースコート(刺繍)', self.cid, self.p2, self.cp2, self.t, self.t),
+            ('k1', 's1', 'ダミー店AU', '73-1422', 'ナースコート(刺繍)', self.cid, self.p2, self.cp2, self.t, self.t),
         )
 
     def tearDown(self):

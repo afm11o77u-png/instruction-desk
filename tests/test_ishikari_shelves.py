@@ -1,3 +1,4 @@
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import io
 import sqlite3
 import unittest
@@ -16,20 +17,20 @@ class IshikariShelvesTest(unittest.TestCase):
         state = m.read(self.c)
         self.assertEqual((state['version'], len(state['data']['blocks']), len(state['data']['items'])), (0, 726, 122))
         data = state['data']
-        nichirei = next(b for b in data['blocks'] if b['text'] == 'ニチレイ')
-        nichirei['text'] = 'ニチレイ新'
-        row = next(i for i in data['items'] if i['name'] == 'ニチレイ')
-        row.update(name='ニチレイ新', shelf='99')
+        nichirei = next(b for b in data['blocks'] if b['text'] == 'ダミー顧客FT')
+        nichirei['text'] = 'ダミー顧客FT新'
+        row = next(i for i in data['items'] if i['name'] == 'ダミー顧客FT')
+        row.update(name='ダミー顧客FT新', shelf='99')
         saved = m.save(self.c, data, 0, '加藤')
         self.assertEqual(saved['version'], 1)
         with self.assertRaises(m.ConflictError):
             m.save(self.c, data, 0, '別の人')
         self.assertEqual([r[0] for r in self.c.execute('SELECT version FROM ishikari_shelf_history ORDER BY version')], [0, 1])
         book = openpyxl.load_workbook(io.BytesIO(m.build_xlsx(m.read(self.c)['data'])))
-        self.assertEqual(book.worksheets[0].cell(nichirei['r'], nichirei['c']).value, 'ニチレイ新')
+        self.assertEqual(book.worksheets[0].cell(nichirei['r'], nichirei['c']).value, 'ダミー顧客FT新')
         rows = [[c.value for c in r] for r in book.worksheets[1].iter_rows(min_row=6)]
         self.assertEqual(len(rows), 122)
-        self.assertIn(['ニチレイ新', 99], [r[:2] for r in rows])
+        self.assertIn(['ダミー顧客FT新', 99], [r[:2] for r in rows])
 
     @unittest.skipUnless(m.SEED_PATH.is_file(), 'real layout is kept outside git')
     def test_rejects_overlap_and_bad_values(self):

@@ -1,14 +1,15 @@
+globalThis.LOCAL_TERMS = require('./dummy_local_terms.json');
 'use strict'
-/* ひまわり1〜4 定型書式（A4横4分割・同じカード4枠・空の□） */
+/* ダミー顧客BU1〜4 定型書式（A4横4分割・同じカード4枠・空の□） */
 const assert = require('assert')
 const path = require('path')
 const f = require(path.join(__dirname, '../fixed_label.js'))
 
 const expected = {
-  'himawari-1': ['ひまわり1', 5, ['タワー店', 'ファイターズ通り店', '豊平店', '月寒店', '清田店', '新琴似店', '篠路店', '真駒内店', 'タウン店']],
-  'himawari-2': ['ひまわり2', 4, ['五所川原店', '八戸店', '能代店', '大曲店', '岩沼店', '北上店', '多賀城店']],
-  'himawari-3': ['ひまわり3', 5, ['弟子屈店', '知床店', '美幌店', '北見店', '紋別店', '中標津店', '根室店', '釧路店', '帯広店', '音更店']],
-  'himawari-4': ['ひまわり4', 4, ['苫小牧店', '函館店', '日乃出店', '伊達店', '滝川店', '留萌店', '士別店', '室蘭店']],
+  'himawari-1': ['ダミー顧客BU1', 5, ['ダミー店AQ', 'ダミー店AR', 'ダミー店CI', 'ダミー店BT', 'ダミー店BY', 'ダミー店BP', 'ダミー店CD', 'ダミー店CB', 'ダミー店AP']],
+  'himawari-2': ['ダミー顧客BU2', 4, ['ダミー店AW', 'ダミー店AY', 'ダミー店CG', 'ダミー店BH', 'ダミー店BJ', 'ダミー店BD', 'ダミー店BG']],
+  'himawari-3': ['ダミー顧客BU3', 5, ['ダミー店BO', 'ダミー店CC', 'ダミー店CF', 'ダミー店BE', 'ダミー店CE', 'ダミー店AV', 'ダミー店BX', 'ダミー店CJ', 'ダミー店BK', 'ダミー店CK']],
+  'himawari-4': ['ダミー顧客BU4', 4, ['ダミー店CH', 'ダミー店AZ', 'ダミー店BQ', 'ダミー店AX', 'ダミー店BZ', 'ダミー店CA', 'ダミー店BF', 'ダミー店BI']],
 }
 const listed = f.listFixedLabelFormats().map((x) => x.name)
 for (const [id, [name, left, stores]] of Object.entries(expected)) {
@@ -17,7 +18,7 @@ for (const [id, [name, left, stores]] of Object.entries(expected)) {
   assert.strictEqual(fmt.name, name)
   assert.strictEqual(fmt.kind, 'cells')
   assert.ok(listed.includes(name))
-  const full = stores.map((s) => 'ひまわり' + s)
+  const full = stores.map((s) => 'ダミー顧客BU' + s)
   assert.deepStrictEqual(fmt.stores, full)
   const html = f.fixedLabelPagesHtml(id, 2)
   assert.strictEqual((html.match(/class="page"/g) || []).length, 2)

@@ -1,6 +1,7 @@
 """定型書式印刷の配線と印刷専用の保証。"""
 from __future__ import annotations
 
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import subprocess
 import unittest
 from pathlib import Path
@@ -62,7 +63,7 @@ class FixedLabelWiringTest(unittest.TestCase):
         self.assertIn('105mm', FIXED)
         self.assertIn('dashed', FIXED)
         self.assertIn('daruma-zenibako', FIXED)
-        self.assertIn('だるま食品銭函工場', FIXED)
+        self.assertIn("LT('fl.b1.name')", FIXED)
         self.assertIn('製造１課', FIXED)
         self.assertIn('設備保全課', FIXED)
         self.assertIn('工場長', FIXED)
@@ -75,10 +76,10 @@ class FixedLabelWiringTest(unittest.TestCase):
         self.assertIn('fixedLabelMutatesOrders', FIXED)
         self.assertIn('.labelfixedform', STYLE)
         self.assertIn('page-image', FIXED)
-        self.assertIn('日鉄FT', FIXED)
-        self.assertIn('ローズデリカ２課', FIXED)
-        self.assertIn('ローズデリカ１課', FIXED)
-        self.assertIn('石屋商事', FIXED)
+        self.assertIn("LT('fl.hm.prefix')", FIXED)
+        self.assertIn("LT('fl.b3.name')", FIXED)
+        self.assertIn("LT('fl.b4.name')", FIXED)
+        self.assertIn("LT('fl.b5.name')", FIXED)
         self.assertIn('sourcePageRotate: 180', FIXED)
         self.assertIn("path.startswith('/fixed-label/')", SERVER)
 

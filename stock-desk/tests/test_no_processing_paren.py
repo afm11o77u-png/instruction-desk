@@ -1,6 +1,7 @@
 """括弧の「未加工品」等は加工なし（テストDBのみ）。"""
 from __future__ import annotations
 
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import sys
 import unittest
 from pathlib import Path
@@ -14,8 +15,8 @@ import product_ledger_import as pli  # noqa: E402
 import stock  # noqa: E402
 from test_ledger_color_split_register import b64, ledger_csv, newdb  # noqa: E402
 
-ROWS = ['よつ葉乳業,株サーヴォ,DCP515,通行服上(未加工品),L',
-        'よつ葉乳業,株サーヴォ,DCP516,通行服下（加工なし）,L']
+ROWS = ['ダミー顧客CE,株サーヴォ,DCP515,通行服上(未加工品),L',
+        'ダミー顧客CE,株サーヴォ,DCP516,通行服下（加工なし）,L']
 
 
 class NoProcessingParenTest(unittest.TestCase):

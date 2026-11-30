@@ -245,7 +245,7 @@ def strip_sales_usage_markers(text: str):
 
 
 def compose_handling_embroidery(processing: str, usage_kind: str) -> str:
-    """取扱キー用の加工仕様。販売用途は｜販売 を付与（販売のみなら『販売』）。"""
+    """取扱キー用の加工仕様。販売用途は｜販売 を付与（〇〇なら『販売』）。"""
     proc = (processing or '').strip()
     usage = (usage_kind or '').strip()
     if usage == USAGE_KIND_SALES:
@@ -826,7 +826,7 @@ def _purchase_note_keys():
 def is_embroidery_price_condition(text: str) -> bool:
     """刺繍代込みのように、刺繍と価格条件が一体の表記か。
 
-    通常の刺繍・LEOC刺繍とは別。価格の計算方法はここでは決めない。
+    通常の刺繍・〇〇刺繍とは別。価格の計算方法はここでは決めない。
     """
     folded = unicodedata.normalize('NFKC', (text or '').strip())
     if not folded:

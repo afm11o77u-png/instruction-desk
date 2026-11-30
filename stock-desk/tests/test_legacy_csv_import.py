@@ -1,6 +1,7 @@
 """旧システムCSV一括取込のプレビュー／確定（テスト用DBのみ。本番登録はしない）。"""
 from __future__ import annotations
 
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import base64
 import sys
 import tempfile
@@ -609,11 +610,11 @@ class LegacyCsvBlankSkuTest(unittest.TestCase):
             stock.ensure_unconfirmed_site(c)
             c.commit()
             text = tiny_csv_rows([
-                '新品,仕入U,グローヴ㈱,チェック柄ベスト(ムーリベッキ),,S,8500,0,0,0,0,13,0,1,,,0',
-                '新品,仕入U,グローヴ㈱,チェック柄ベスト(ムーリベッキ),,M,8500,0,0,0,0,5,0,1,,,0',
+                '新品,仕入U,ダミー顧客DV㈱,チェック柄ベスト(ムーリベッキ),,S,8500,0,0,0,0,13,0,1,,,0',
+                '新品,仕入U,ダミー顧客DV㈱,チェック柄ベスト(ムーリベッキ),,M,8500,0,0,0,0,5,0,1,,,0',
                 '新品,仕入P,顧客P,丈直し,,-,1000,0,0,0,0,1,0,1,,,0',
-                '新品,住商モンブラン㈱,コープフーズ【釧路】,,,M,1750,0,0,0,0,0,0,1,,,0',
-                '新品,仕入F,㈱ホクショク,NPC白生地,,5M,2900,0,0,0,0,1,0,1,,,0',
+                '新品,住商モンブラン㈱,ダミー顧客ER,,,M,1750,0,0,0,0,0,0,1,,,0',
+                '新品,仕入F,㈱ダミー顧客GH,NPC白生地,,5M,2900,0,0,0,0,1,0,1,,,0',
             ])
             body = {
                 'file': csv_b64_from_text(text), 'name': 'blank.csv',
@@ -660,7 +661,7 @@ class LegacyCsvBlankSkuTest(unittest.TestCase):
             self.assertEqual(sizes, {'S', 'M'})
             # 対象外行だけで顧客を作らない
             coop = c.execute(
-                "SELECT id FROM customers WHERE name=?", ('コープフーズ【釧路】',)
+                "SELECT id FROM customers WHERE name=?", ('ダミー顧客ER',)
             ).fetchone()
             self.assertIsNone(coop)
             # 生地数量・単価そのまま
@@ -731,10 +732,10 @@ class LegacyCsvBlankSkuTest(unittest.TestCase):
 
     def test_similar_uniform_name_not_auto_extended(self):
         self.assertFalse(legacy_csv_import.is_uniform_blank_sku_exception(
-            'グローヴ㈱', '衣装係ベスト',
+            'ダミー顧客DV㈱', '衣装係ベスト',
         ))
         self.assertTrue(legacy_csv_import.is_uniform_blank_sku_exception(
-            '石屋商事　パーク共通', '黒ロングコート',
+            'ダミー顧客SG　パーク共通', '黒ロングコート',
         ))
 
 
@@ -972,7 +973,7 @@ class LegacyCsvCustomOrderTest(unittest.TestCase):
             text = tiny_csv_rows([
                 '新品,仕入N,顧客N,通常スクラブ,N-100,M,800,0,0,0,0,1,0,1,,,0',
                 '新品,仕入N,顧客N,部品A,,-,100,0,0,0,0,1,0,1,,,0',
-                '新品,仕入N,グローヴ㈱,衣装係ストレートパンツ,,L,2000,0,0,0,0,1,0,1,,,0',
+                '新品,仕入N,ダミー顧客DV㈱,衣装係ストレートパンツ,,L,2000,0,0,0,0,1,0,1,,,0',
                 '新品,仕入N,顧客N,別注っぽい名前,別注(48-880),M,500,0,0,0,0,1,0,1,,,0',
             ])
             body = {

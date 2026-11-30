@@ -1,6 +1,7 @@
 """LEOC×ユニスタイル×別注の色名補正と、メーカー情報で補正（テストDBのみ）。"""
 from __future__ import annotations
 
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import base64
 import sys
 import tempfile
@@ -37,14 +38,14 @@ def ledger_csv(rows):
 class ScopedColorHelpersTest(unittest.TestCase):
     def test_pattern_requires_all_three_plus_name(self):
         self.assertTrue(scoped.matches_scoped_color_correction(
-            customer='㈱ＬＥＯＣ',
+            customer='ダミー店AU',
             supplier='(有)ユニスタイル',
             code='別注',
             product_name='ブルーエプロン (胸当・ｻｯｸｽ)',
         ))
         # 商品名の半角カナ・空白ゆれは unify で吸収
         self.assertTrue(scoped.matches_scoped_color_correction(
-            customer='㈱ＬＥＯＣ',
+            customer='ダミー店AU',
             supplier='(有)ユニスタイル',
             code='別注',
             product_name='ブルーエプロン（胸当・サックス）',
@@ -58,21 +59,21 @@ class ScopedColorHelpersTest(unittest.TestCase):
         ))
         # 仕入先だけ違う
         self.assertFalse(scoped.matches_scoped_color_correction(
-            customer='㈱ＬＥＯＣ',
+            customer='ダミー店AU',
             supplier='他仕入',
             code='別注',
             product_name='ブルーエプロン（胸当・サックス）',
         ))
         # 品番が別注でない
         self.assertFalse(scoped.matches_scoped_color_correction(
-            customer='㈱ＬＥＯＣ',
+            customer='ダミー店AU',
             supplier='(有)ユニスタイル',
             code='TC1595',
             product_name='ブルーエプロン（胸当・サックス）',
         ))
         # 3条件一致でも名パターンなし（ピンク）
         self.assertFalse(scoped.matches_scoped_color_correction(
-            customer='㈱ＬＥＯＣ',
+            customer='ダミー店AU',
             supplier='(有)ユニスタイル',
             code='別注',
             product_name='ピンクエプロン (胸当・ﾋﾟﾝｸ)',
@@ -87,10 +88,10 @@ class ScopedColorPreviewCommitTest(unittest.TestCase):
         folder, path, c = newdb()
         try:
             text = ledger_csv([
-                '㈱ＬＥＯＣ,(有)ユニスタイル,別注,ブルーエプロン (胸当・ｻｯｸｽ),S',
-                '㈱ＬＥＯＣ,(有)ユニスタイル,別注,ピンクエプロン (胸当・ﾋﾟﾝｸ),S',
+                'ダミー店AU,(有)ユニスタイル,別注,ブルーエプロン (胸当・ｻｯｸｽ),S',
+                'ダミー店AU,(有)ユニスタイル,別注,ピンクエプロン (胸当・ﾋﾟﾝｸ),S',
                 '他顧客,(有)ユニスタイル,別注,ブルーエプロン (胸当・ｻｯｸｽ),S',
-                '㈱ＬＥＯＣ,他仕入,別注,ブルーエプロン (胸当・ｻｯｸｽ),S',
+                'ダミー店AU,他仕入,別注,ブルーエプロン (胸当・ｻｯｸｽ),S',
             ])
             preview = pli.build_preview(c, {
                 'importMode': 'products',
@@ -110,7 +111,7 @@ class ScopedColorPreviewCommitTest(unittest.TestCase):
             self.assertFalse(
                 (by_no[5].get('parenClassification') or {}).get('scopedColorCorrection')
             )
-            # スコープ外のブルー／サックスは従来どおり要確認のまま（勝手にマージしない）
+            # スダミー顧客ED外のブルー／サックスは従来どおり要確認のまま（勝手にマージしない）
             self.assertEqual(by_no[4]['status'], 'needs_review')
             self.assertEqual(by_no[5]['status'], 'needs_review')
         finally:
@@ -121,9 +122,9 @@ class ScopedColorPreviewCommitTest(unittest.TestCase):
         folder, path, c = newdb()
         try:
             text = ledger_csv([
-                '㈱ＬＥＯＣ,(有)ユニスタイル,別注,ブルーエプロン (胸当・ｻｯｸｽ),S',
-                '㈱ＬＥＯＣ,(有)ユニスタイル,別注,ブルーエプロン (胸当・ｻｯｸｽ),M',
-                '㈱ＬＥＯＣ,(有)ユニスタイル,別注,ピンクエプロン (胸当・ﾋﾟﾝｸ),S',
+                'ダミー店AU,(有)ユニスタイル,別注,ブルーエプロン (胸当・ｻｯｸｽ),S',
+                'ダミー店AU,(有)ユニスタイル,別注,ブルーエプロン (胸当・ｻｯｸｽ),M',
+                'ダミー店AU,(有)ユニスタイル,別注,ピンクエプロン (胸当・ﾋﾟﾝｸ),S',
             ])
             before = pli.stock_snapshot(c)
             preview = pli.build_preview(c, {

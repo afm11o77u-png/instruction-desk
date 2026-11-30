@@ -1,6 +1,7 @@
 """加工行だけの品番（本体行なし）は加工サービスとして登録する（テストDBのみ）。"""
 from __future__ import annotations
 
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import sys
 import unittest
 from pathlib import Path
@@ -14,7 +15,7 @@ import product_ledger_import as pli  # noqa: E402
 import stock  # noqa: E402
 from test_ledger_color_split_register import b64, ledger_csv, newdb  # noqa: E402
 
-ROWS = [f'ヨシツネ食品,オリゾン(有),CJ2401-2,クリーンウェア インナー加工,{s}'
+ROWS = [f'ダミー顧客HG,オリゾン(有),CJ2401-2,クリーンウェア インナー加工,{s}'
         for s in ('S', 'M', 'L', 'LL', '3L', '4L')]
 
 

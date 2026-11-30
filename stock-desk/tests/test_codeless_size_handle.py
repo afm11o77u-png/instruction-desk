@@ -1,6 +1,7 @@
 """部品・加工サービス: サイズ・色・取扱を台帳取込で作らない（テストDBのみ）。"""
 from __future__ import annotations
 
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import sys
 import unittest
 from pathlib import Path
@@ -16,14 +17,14 @@ import product_ledger_processing_service as proc_svc  # noqa: E402
 import stock  # noqa: E402
 from test_ledger_color_split_register import b64, ledger_csv, newdb  # noqa: E402
 
-ROWS = ['よつ葉乳業,株サーヴォ,,刺繍加工,',
-        'よつ葉乳業,丸和,,刺繍加工,L',
-        'よつ葉乳業,株サーヴォ,DCP600,作業服上(刺繍),L',
-        'よつ葉乳業,株サーヴォ,DCP600,作業服上(刺繍),M',
-        'よつ葉乳業,YKK,SN10,スナッパー(赤),10mm',
-        'よつ葉乳業,YKK,SN10,スナッパー(白),12mm',
-        'よつ葉乳業,YKK,,ボタン,',
-        'よつ葉乳業,YKK,,ボタン,L']
+ROWS = ['ダミー顧客CE,株サーヴォ,,刺繍加工,',
+        'ダミー顧客CE,丸和,,刺繍加工,L',
+        'ダミー顧客CE,株サーヴォ,DCP600,作業服上(刺繍),L',
+        'ダミー顧客CE,株サーヴォ,DCP600,作業服上(刺繍),M',
+        'ダミー顧客CE,YKK,SN10,スナッパー(赤),10mm',
+        'ダミー顧客CE,YKK,SN10,スナッパー(白),12mm',
+        'ダミー顧客CE,YKK,,ボタン,',
+        'ダミー顧客CE,YKK,,ボタン,L']
 
 
 class Base(unittest.TestCase):

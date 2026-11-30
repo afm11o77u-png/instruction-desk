@@ -20,7 +20,7 @@ def key(value):
 
 
 def parse(value):
-    """「シティ、ラッキーマート」→ ['シティ','ラッキーマート']。区切りは , 、 ， 空白・改行。"""
+    """「シティ、〇〇」→ ['シティ','〇〇']。区切りは , 、 ， 空白・改行。"""
     if isinstance(value, list):
         value = '、'.join(str(x) for x in value)
     if not isinstance(value, str):

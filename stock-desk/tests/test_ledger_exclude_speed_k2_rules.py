@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import base64
 import json
 import subprocess
@@ -124,7 +125,7 @@ class K2PreviewIntegrationTest(unittest.TestCase):
         folder, path, c = newdb()
         self.addCleanup(folder.cleanup)
         text = ledger(
-            'だるま食品,Ｋ２スタッフ工房,,ほつれ補修,-',
+            'ダミー顧客BM,Ｋ２スタッフ工房,,ほつれ補修,-',
             'よつ葉,K2スタッフ工房,,インナー外し,-',
             '顧客A,某メーカー,G-1,シャツ,M',
             '顧客A,K2スタッフ工房,G-1,サイズダウン,M',

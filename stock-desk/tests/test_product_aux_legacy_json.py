@@ -1,6 +1,7 @@
 """商品登録の判定補助を、初期在庫CSVと旧在庫JSONで同じ規則にする。合成データのみ。"""
 from __future__ import annotations
 
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import base64
 import json
 import sys
@@ -47,7 +48,7 @@ def opening_line(supplier, customer, name, code, size, qty):
     return f'新品,{supplier},{customer},{name},{code},{size},100,9,900,8,800,{qty},0,1,本社,A1,0'
 
 
-CUST = '㈱合田観光商事　ひまわり'
+CUST = '㈱合田観光商事　ダミー顧客BU'
 NAME = 'ベーシックカラーベスト　046.蛍光グリーン'
 LEDGER = ledger([
     f'{CUST},㈱ユニーク,00008,{NAME},F',

@@ -1,4 +1,5 @@
 """初期在庫: 仕様（○○ライン）で取扱を絞る／加工サービスは在庫対象外／品番なし部品は名前で照合（テストDBのみ）"""
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import sys, unittest
 from pathlib import Path
 from unittest import mock
@@ -12,7 +13,7 @@ ROWS = [('顧客A', '仕入X', 'H1', '帽子(青) 赤ライン', 'F'), ('顧客A
         ('顧客A', '仕入X', 'H1', '帽子(青)', 'F'),
         ('顧客A', '生地屋', 'FB1', 'ツイル生地(紺)', 'F'), ('顧客A', '生地屋', 'FB1', 'ツイル生地(黒)', 'F'),
         ('顧客A', '加工屋', '', 'スナッパ加工', 'F'), ('顧客B', '加工屋', '', 'スナッパー加工', 'F'),
-        ('ヨシツネ食品', 'オリゾン(有)', 'CJ2401-2', 'クリーンウェア インナー加工', 'M')]
+        ('ダミー顧客HG', 'オリゾン(有)', 'CJ2401-2', 'クリーンウェア インナー加工', 'M')]
 
 
 class OpeningMatchSpecTest(unittest.TestCase):

@@ -1,6 +1,7 @@
 """加工サービスの自動整理と商品本体・加工の分離（temp DB のみ）。"""
 from __future__ import annotations
 
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import base64
 import json
 import sys
@@ -228,12 +229,12 @@ class ProcessingServiceUnitTest(unittest.TestCase):
         self.assertNotEqual(r['serviceName'], '丈直し')
 
     def test_customer_specific_uwagi_kept(self):
-        name = 'わらく堂用上衣加工（衿・裾・袖）'
+        name = 'ダミー顧客CM用上衣加工（衿・裾・袖）'
         self.assertEqual(ps.unify_processing_service_name(name), '上衣加工')
         specs = ps.extract_row_specific_specs(name)
-        self.assertEqual(specs['customerUse'], 'わらく堂用')
+        self.assertEqual(specs['customerUse'], 'ダミー顧客CM用')
         self.assertIn('衿', specs['parenSpecs'])
-        self.assertIn('わらく堂用', specs['customerSpecific'])
+        self.assertIn('ダミー顧客CM用', specs['customerSpecific'])
         r = ps.classify_processing_service_row(
             supplier='K2スタッフ工房', product_name=name, code='W-1',
         )
@@ -292,9 +293,9 @@ class ProcessingServiceImportTest(unittest.TestCase):
         folder, path, c = newdb()
         try:
             text = ledger(
-                '㈱どんぐり,(有)エルムスコーポレーション,H-1,ハンチング帽刺繍,F',
-                '㈱どんぐり,エルムス,P-1,ポロシャツ刺繍入れ,M',
-                '㈱どんぐり,(有)エルムスコーポレーション,C-1,コックコート刺繍,L',
+                '㈱ダミー顧客BQ,(有)エルムスコーポレーション,H-1,ハンチング帽刺繍,F',
+                '㈱ダミー顧客BQ,エルムス,P-1,ポロシャツ刺繍入れ,M',
+                '㈱ダミー顧客BQ,(有)エルムスコーポレーション,C-1,コックコート刺繍,L',
             )
             preview = pli.build_preview(c, {
                 'file': csv_b64(text), 'name': 'emb.csv',
@@ -373,8 +374,8 @@ class ProcessingServiceImportTest(unittest.TestCase):
         try:
             # 本体行 + 加工業者行
             text = ledger(
-                '㈱どんぐり,某メーカー,6-721,コックコート,M',
-                '㈱どんぐり,K2スタッフ工房,6-721,コックコート七分袖加工／七分袖加工,M',
+                '㈱ダミー顧客BQ,某メーカー,6-721,コックコート,M',
+                '㈱ダミー顧客BQ,K2スタッフ工房,6-721,コックコート七分袖加工／七分袖加工,M',
             )
             preview = pli.build_preview(c, {
                 'file': csv_b64(text), 'name': '6721.csv',
@@ -655,10 +656,10 @@ class ProcessingServiceImportTest(unittest.TestCase):
         folder, path, c = newdb()
         try:
             text = ledger(
-                '㈱ダイイチ,某メーカー,D-1,パンツ,M',
-                '㈱ダイイチ,K2スタッフ工房,D-1,丈直し,M',
-                '㈱ニチレイ,某メーカー,N-1,パンツ,L',
-                '㈱ニチレイ,K2スタッフ工房,N-1,丈直し,L',
+                '㈱ダミー顧客FM,某メーカー,D-1,パンツ,M',
+                '㈱ダミー顧客FM,K2スタッフ工房,D-1,丈直し,M',
+                '㈱ダミー顧客FT,某メーカー,N-1,パンツ,L',
+                '㈱ダミー顧客FT,K2スタッフ工房,N-1,丈直し,L',
             )
             preview = pli.build_preview(c, {
                 'file': csv_b64(text), 'name': 'take-naoshi.csv',
@@ -714,7 +715,7 @@ class ProcessingServiceImportTest(unittest.TestCase):
             ))
             self.assertEqual(len(maps), 2)
             customers = {m['csv_customer'] for m in maps}
-            self.assertEqual(customers, {'㈱ダイイチ', '㈱ニチレイ'})
+            self.assertEqual(customers, {'㈱ダミー顧客FM', '㈱ダミー顧客FT'})
             codes = {m['csv_product_code'] for m in maps}
             self.assertEqual(codes, {'D-1', 'N-1'})
             # 行マップは対象衣服側。加工サービス情報は spec に保持
@@ -728,7 +729,7 @@ class ProcessingServiceImportTest(unittest.TestCase):
             cust_code = {(m['csv_customer'], m['csv_product_code']) for m in maps}
             self.assertEqual(
                 cust_code,
-                {('㈱ダイイチ', 'D-1'), ('㈱ニチレイ', 'N-1')},
+                {('㈱ダミー顧客FM', 'D-1'), ('㈱ダミー顧客FT', 'N-1')},
             )
             self.assertEqual(len({m['product_id'] for m in maps}), 2)
 
@@ -762,13 +763,13 @@ class ProcessingServiceImportTest(unittest.TestCase):
         folder, path, c = newdb()
         try:
             text = ledger(
-                '㈱ダイイチ,某メーカー,B-1,パンツ,M',
-                '㈱ダイイチ,K2スタッフ工房,B-1,帽子加工,M',
-                '㈱ダイイチ,K2スタッフ工房,B-1,ポケット付替,L',
-                '㈱ニチレイ,K2スタッフ工房,N-1,ポケット付け替え,S',
-                '㈱ニチレイ,K2スタッフ工房,,パンツウエスト直し,',
-                '㈱ニチレイ,K2スタッフ工房,N-2,パンツ丈上げ,M',
-                '㈱ニチレイ,K2スタッフ工房,,エプロン　カン止,',
+                '㈱ダミー顧客FM,某メーカー,B-1,パンツ,M',
+                '㈱ダミー顧客FM,K2スタッフ工房,B-1,帽子加工,M',
+                '㈱ダミー顧客FM,K2スタッフ工房,B-1,ポケット付替,L',
+                '㈱ダミー顧客FT,K2スタッフ工房,N-1,ポケット付け替え,S',
+                '㈱ダミー顧客FT,K2スタッフ工房,,パンツウエスト直し,',
+                '㈱ダミー顧客FT,K2スタッフ工房,N-2,パンツ丈上げ,M',
+                '㈱ダミー顧客FT,K2スタッフ工房,,エプロン　カン止,',
                 '顧客Z,某資材,,生地,—',
                 '顧客Z,K2スタッフ工房,,ボタン,—',
             )
@@ -986,7 +987,7 @@ class ProcessingServiceImportTest(unittest.TestCase):
         folder, path, c = newdb()
         try:
             text = ledger(
-                'わらく堂,K2スタッフ工房,W-9,わらく堂用上衣加工（衿・裾・袖）,L',
+                'ダミー顧客CM,K2スタッフ工房,W-9,ダミー顧客CM用上衣加工（衿・裾・袖）,L',
             )
             preview = pli.build_preview(c, {
                 'file': csv_b64(text), 'name': 'waraku.csv',
@@ -1187,8 +1188,8 @@ class ProcessingServiceImportTest(unittest.TestCase):
         folder, path, c = newdb()
         try:
             text = ledger(
-                '㈱どんぐり,某メーカー,6-721,コックコート,M',
-                '㈱どんぐり,K2スタッフ工房,6-721,コックコート七分袖加工／七分袖加工,M',
+                '㈱ダミー顧客BQ,某メーカー,6-721,コックコート,M',
+                '㈱ダミー顧客BQ,K2スタッフ工房,6-721,コックコート七分袖加工／七分袖加工,M',
             )
             preview = pli.build_preview(c, {
                 'file': csv_b64(text), 'name': 'open.csv',
@@ -1215,7 +1216,7 @@ class ProcessingServiceImportTest(unittest.TestCase):
 
             dest = bulk.lookup_ledger_destinations_for_aux(
                 c,
-                customer='㈱どんぐり',
+                customer='㈱ダミー顧客BQ',
                 code='6-721',
                 product_name='コックコート七分袖加工／七分袖加工',
                 size='M',

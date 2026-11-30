@@ -1,6 +1,7 @@
 """旧CSV判断一覧 — 色別に分けて登録（テストDBのみ。本番登録・在庫変更なし）。"""
 from __future__ import annotations
 
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import base64
 import sys
 import tempfile
@@ -456,24 +457,24 @@ class ColorSplitPreviewCommitTest(unittest.TestCase):
 
 
 class ColorSplitNameMapAndOutsideColorTest(unittest.TestCase):
-    """109-PCT / Tシャツ白・黒 → Tシャツ/ホワイト・Tシャツ/ブラック（石屋商事）。"""
+    """109-PCT / Tシャツ白・黒 → Tシャツ/ホワイト・Tシャツ/ブラック（ダミー顧客SG）。"""
 
     def test_outside_color_splits_to_name_slash_color(self):
         folder, path, c = newdb()
         try:
             ledger = ledger_csv([
-                '顧客A,石屋商事,109-PCT,Tシャツ白,S',
-                '顧客A,石屋商事,109-PCT,Tシャツ白,M',
-                '顧客A,石屋商事,109-PCT,Tシャツ白,L',
-                '顧客A,石屋商事,109-PCT,Tシャツ白,LL',
-                '顧客A,石屋商事,109-PCT,Tシャツ黒,S',
-                '顧客A,石屋商事,109-PCT,Tシャツ黒,M',
-                '顧客A,石屋商事,109-PCT,Tシャツ黒,L',
-                '顧客A,石屋商事,109-PCT,Tシャツ黒,LL',
+                '顧客A,ダミー顧客SG,109-PCT,Tシャツ白,S',
+                '顧客A,ダミー顧客SG,109-PCT,Tシャツ白,M',
+                '顧客A,ダミー顧客SG,109-PCT,Tシャツ白,L',
+                '顧客A,ダミー顧客SG,109-PCT,Tシャツ白,LL',
+                '顧客A,ダミー顧客SG,109-PCT,Tシャツ黒,S',
+                '顧客A,ダミー顧客SG,109-PCT,Tシャツ黒,M',
+                '顧客A,ダミー顧客SG,109-PCT,Tシャツ黒,L',
+                '顧客A,ダミー顧客SG,109-PCT,Tシャツ黒,LL',
             ])
             opening = opening_csv([
-                '新品,石屋商事,顧客A,Tシャツ白,109-PCT,S,1000,0,0,10,本社,棚1,0',
-                '新品,石屋商事,顧客A,Tシャツ黒,109-PCT,S,1000,0,0,1,本社,棚1,0',
+                '新品,ダミー顧客SG,顧客A,Tシャツ白,109-PCT,S,1000,0,0,10,本社,棚1,0',
+                '新品,ダミー顧客SG,顧客A,Tシャツ黒,109-PCT,S,1000,0,0,1,本社,棚1,0',
             ])
             body = {
                 'importMode': 'products',
@@ -511,8 +512,8 @@ class ColorSplitNameMapAndOutsideColorTest(unittest.TestCase):
             self.assertEqual(by_color['ブラック']['productName'], 'Tシャツ')
             self.assertEqual(by_color['ホワイト']['displayLabel'], 'Tシャツ/ホワイト')
             self.assertEqual(by_color['ブラック']['displayLabel'], 'Tシャツ/ブラック')
-            self.assertEqual(by_color['ホワイト']['supplier'], '石屋商事')
-            self.assertEqual(by_color['ブラック']['supplier'], '石屋商事')
+            self.assertEqual(by_color['ホワイト']['supplier'], 'ダミー顧客SG')
+            self.assertEqual(by_color['ブラック']['supplier'], 'ダミー顧客SG')
             self.assertEqual(sorted(by_color['ホワイト']['sizes']), ['L', 'LL', 'M', 'S'])
             self.assertEqual(sorted(by_color['ブラック']['sizes']), ['L', 'LL', 'M', 'S'])
             self.assertEqual(sorted(by_color['ホワイト']['rowNos']), [2, 3, 4, 5])
@@ -619,8 +620,8 @@ class ColorSplitNameMapAndOutsideColorTest(unittest.TestCase):
         folder, path, c = newdb()
         try:
             ledger = ledger_csv([
-                '顧客A,石屋商事,109-PCT,Tシャツ白,L',
-                '顧客A,石屋商事,109-PCT,Tシャツ黒,L',
+                '顧客A,ダミー顧客SG,109-PCT,Tシャツ白,L',
+                '顧客A,ダミー顧客SG,109-PCT,Tシャツ黒,L',
             ])
             body = {
                 'importMode': 'products',

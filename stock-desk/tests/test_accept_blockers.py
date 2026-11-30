@@ -1,6 +1,7 @@
 """了承は確定を止める事項がある間は押せない。表記差は選んだ既存を使い、一致する区分は古い提案文で止めない。"""
 from __future__ import annotations
 
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import base64
 import json
 import subprocess
@@ -152,11 +153,11 @@ class NotationChoiceTest(unittest.TestCase):
         try:
             supplier = stock.save_supplier(conn, {'name': 'KAZEN WLD株式会社', 'active': True})
             stopped = stock.save_supplier(conn, {'name': '長白衣ボタン㈱', 'active': False})
-            customer = stock.save_customer(conn, {'name': '石屋商事 事務所株式会社', 'active': True})
+            customer = stock.save_customer(conn, {'name': 'ダミー顧客TD株式会社', 'active': True})
             conn.commit()
             lines = [
                 '顧客A,KAZEN WLD㈱,,エプロン用ボタン,-',
-                '石屋商事 事務所㈱,サーヴォ,,青リボン,-',
+                'ダミー顧客TD㈱,サーヴォ,,青リボン,-',
             ]
             # 青リボンの仕入先は新規でよい。顧客だけ表記差。
             stock.save_supplier(conn, {'name': 'サーヴォ', 'active': True})
@@ -220,8 +221,8 @@ class NotationChoiceTest(unittest.TestCase):
             self.assertIn('KAZEN WLD株式会社', names)
             self.assertNotIn('KAZEN WLD㈱', names)
             customers = [r['name'] for r in conn.execute('SELECT name FROM customers ORDER BY id')]
-            self.assertIn('石屋商事 事務所株式会社', customers)
-            self.assertNotIn('石屋商事 事務所㈱', customers)
+            self.assertIn('ダミー顧客TD株式会社', customers)
+            self.assertNotIn('ダミー顧客TD㈱', customers)
             blocked, _ = preview(conn, ['顧客A,長白衣ボタン株式会社,,長白衣ボタン,-'], selections={
                 '2': {'supplierId': stopped['id']},
             })
@@ -255,16 +256,16 @@ class NotationUiTest(unittest.TestCase):
         }
         ribbon = {
             'rowNo': 13, 'status': 'needs_review', 'canCommit': False,
-            'reasons': ['13行目：顧客「石屋商事 事務所㈱」は㈱／株式会社などの表記差の候補があります。'],
+            'reasons': ['13行目：顧客「ダミー顧客TD㈱」は㈱／株式会社などの表記差の候補があります。'],
             'csv': {
-                'customer': '石屋商事 事務所㈱', 'supplier': 'サーヴォ', 'code': '',
+                'customer': 'ダミー顧客TD㈱', 'supplier': 'サーヴォ', 'code': '',
                 'productName': '青リボン', 'size': '—',
             },
             'product': {'action': 'create', 'blankSku': True, 'category': '部品・資材', 'candidates': []},
             'supplier': {'action': 'reuse', 'candidates': []},
             'customer': {
                 'action': 'review',
-                'candidates': [{'id': 3, 'name': '石屋商事 事務所株式会社', 'active': True}],
+                'candidates': [{'id': 3, 'name': 'ダミー顧客TD株式会社', 'active': True}],
             },
             'handle': {'candidates': []},
             'parenClassification': {'registerKind': '部品・資材', 'plannedName': 'リボン', 'color': 'ブルー'},
@@ -279,7 +280,7 @@ class NotationUiTest(unittest.TestCase):
         self.assertIn('仕入先の候補', html)
         self.assertIn('顧客の候補', html)
         self.assertIn('KAZEN WLD株式会社', html)
-        self.assertIn('石屋商事 事務所株式会社', html)
+        self.assertIn('ダミー顧客TD株式会社', html)
         self.assertEqual(html.count('disabled'), html.count('data-pl-review-accept'))
         self.assertIn('選択が必要', html)
         self.assertIn('表記の候補から選んでください', html)
@@ -291,12 +292,12 @@ class CustomerBlockRecoveryTest(unittest.TestCase):
     def test_leftover_accept_shows_customer_choice_not_success(self):
         folder, path, conn = newdb()
         try:
-            stock.save_customer(conn, {'name': '石屋商事事務所', 'active': True})
-            stock.save_supplier(conn, {'name': '石屋商事㈱', 'active': True})
+            stock.save_customer(conn, {'name': 'ダミー顧客SG事務所', 'active': True})
+            stock.save_supplier(conn, {'name': 'ダミー顧客SG㈱', 'active': True})
             conn.commit()
             lines = [
-                '石屋商事 事務所,石屋商事㈱,,青リボン,-',
-                '石屋商事 事務所,石屋商事㈱,,青リボン,M',
+                'ダミー顧客TD,ダミー顧客SG㈱,,青リボン,-',
+                'ダミー顧客TD,ダミー顧客SG㈱,,青リボン,M',
                 ' ,KAZEN WLD㈱,,長白衣ボタン,-',
             ]
             first, body = preview(conn, lines)
@@ -321,7 +322,7 @@ class CustomerBlockRecoveryTest(unittest.TestCase):
             html = out['html']
             self.assertNotIn('了承済み', html)
             self.assertIn('顧客の候補', html)
-            self.assertIn('石屋商事事務所', html)
+            self.assertIn('ダミー顧客SG事務所', html)
             self.assertIn('顧客名', html)
             self.assertIn('disabled', html)
             self.assertFalse(any(
@@ -367,8 +368,8 @@ class CustomerBlockRecoveryTest(unittest.TestCase):
             conn.commit()
             self.assertFalse(result.get('error'), result)
             names = [r['name'] for r in conn.execute('SELECT name FROM customers ORDER BY id')]
-            self.assertIn('石屋商事事務所', names)
-            self.assertNotIn('石屋商事 事務所', names)
+            self.assertIn('ダミー顧客SG事務所', names)
+            self.assertNotIn('ダミー顧客TD', names)
             self.assertIn('新しい顧客', names)
             again, _ = preview(conn, lines, selections={
                 str(ribbon[0]['rowNo']): {'customerId': chosen_id},

@@ -1,3 +1,4 @@
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import base64
 import io
 import sys
@@ -16,7 +17,7 @@ def book(rows,headers=None):
 
 class DepartmentExcelTest(unittest.TestCase):
     def test_normalized_names_deduplicate_and_uncertain_rows_require_review(self):
-        plan=department_excel.preview(book([['AI-100-02','北雄ﾗｯｷｰ本部 ＯＳ',0],['AI-101-02','店舗 OS',0],['AI-100-03','店舗 ｸﾞﾛｻﾘｰ',0],['AI-112-01','北雄ﾗｯｷｰ花川南',0],['AI-113-01','店舗 削除済',1]]),[dict(name='OS')])
+        plan=department_excel.preview(book([['AI-100-02','ダミー顧客JV甲町 ＯＳ',0],['AI-101-02','店舗 OS',0],['AI-100-03','店舗 ｸﾞﾛｻﾘｰ',0],['AI-112-01','ダミー顧客JV乙町',0],['AI-113-01','店舗 ダミー課',1]]),[dict(name='OS')])
         self.assertEqual(plan['source_rows'],5);self.assertEqual(plan['deleted'],1)
         self.assertEqual([x['name'] for x in plan['candidates']],['OS','グロサリー'])
         self.assertTrue(plan['candidates'][0]['existing']);self.assertFalse(plan['candidates'][0]['selected'])
@@ -42,38 +43,38 @@ class DepartmentExcelTest(unittest.TestCase):
 
     def test_site_preview_groups_only_known_departments_for_selected_company(self):
         raw = book([
-            ['1', '北雄ﾗｯｷｰ本部 青果', 0],
-            ['2', '北雄ラッキー本部 ＯＳ', 0],
-            ['3', '北雄ラッキー 岩内店', 0],
-            ['4', '北雄ラッキー星置女性 管理', 0],
-            ['5', '北雄ラッキー星置男性 管理', 0],
-            ['6', '他社本部 青果', 0],
-            ['7', '北雄ラッキー旧店舗', 1],
+            ['1', 'ダミー顧客JV甲町 青果', 0],
+            ['2', 'ダミー顧客JV甲町 ＯＳ', 0],
+            ['3', 'ダミー顧客JV 丙町', 0],
+            ['4', 'ダミー顧客JV丁目北 管理', 0],
+            ['5', 'ダミー顧客JV戊町 管理', 0],
+            ['6', 'ダミー他社 青果', 0],
+            ['7', 'ダミー顧客JV己町', 1],
         ])
-        plan = department_excel.preview_sites(raw, '北雄ラッキー㈱')
+        plan = department_excel.preview_sites(raw, 'ダミー顧客JV㈱')
         self.assertEqual(plan['deleted'], 1)
         self.assertEqual(plan['matched'], 5)
         self.assertEqual([(x['name'], x['count']) for x in plan['candidates']], [
-            ('本部', 2),
-            ('岩内店', 1),
-            ('星置女性', 1),
-            ('星置男性', 1),
+            ('甲町', 2),
+            ('丙町', 1),
+            ('丁目北', 1),
+            ('戊町', 1),
         ])
 
     def test_site_preview_uses_shared_site_key(self):
         raw = book([
-            ['1', '北雄ﾗｯｷｰ篠路 管理', 0],
-            ['2', 'ﾗｯｷｰﾏｰﾄ西野 管理', 0],
-            ['3', 'ラッキーマート幌向', 0],
-            ['4', '北雄ラッキー星置女性 管理', 0],
-            ['5', '他社 管理', 0],
+            ['1', 'ダミー顧客JV甲町 管理', 0],
+            ['2', 'ダミー店AT庚町 管理', 0],
+            ['3', 'ダミー店AT辛町', 0],
+            ['4', 'ダミー顧客JV丁目北 管理', 0],
+            ['5', '壬町 管理', 0],
         ])
-        sites = [dict(id='a', name='篠路店'), dict(id='b', name='西野店'), dict(id='c', name='ラッキーマート幌向店'), dict(id='d', name='星置駅前店')]
-        plan = department_excel.preview_sites(raw, '北雄ラッキー㉈', sites)
+        sites = [dict(id='a', name='甲町店'), dict(id='b', name='庚町店'), dict(id='c', name='ダミー店AT辛町店'), dict(id='d', name='丁目南店')]
+        plan = department_excel.preview_sites(raw, 'ダミー顧客JV㉈', sites)
         got = {x['name']: (x['existing'], x['similar'], x['checked']) for x in plan['candidates']}
         self.assertEqual(got, {
-            '篠路': ('篠路店', [], False),
-            'ラッキーマート西野': ('西野店', [], False),
-            'ラッキーマート幌向': ('ラッキーマート幌向店', [], False),
-            '星置女性': ('', ['星置駅前店'], False),
+            '甲町': ('甲町店', [], False),
+            'ダミー店AT庚町': ('庚町店', [], False),
+            'ダミー店AT辛町': ('ダミー店AT辛町店', [], False),
+            '丁目北': ('', ['丁目南店'], False),
         })

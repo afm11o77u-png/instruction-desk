@@ -1,4 +1,5 @@
-"""エフケー：Excel 行29 のネーム形式（色・36pt・苗字のみ）。"""
+"""ダミー顧客DB：Excel 行29 のネーム形式（色・36pt・苗字のみ）。"""
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import json
 import sqlite3
 import sys
@@ -108,7 +109,7 @@ class FkNameFormatsTest(unittest.TestCase):
 
                 cust = c.execute(
                     "SELECT * FROM name_customers WHERE retired=0 AND source_name=?",
-                    (names.FK_CUSTOMER_NAME,),
+                    (names.FK_CUSTOMER_NAME(),),
                 ).fetchone()
                 self.assertIsNotNone(cust)
 
@@ -178,7 +179,7 @@ class FkNameFormatsTest(unittest.TestCase):
                 names.schema(c)
                 names.bind(data_dir)
 
-                cid = _add_customer(c, 'legacy-fk', 'エフケー')
+                cid = _add_customer(c, 'legacy-fk', 'ダミー顧客DB')
                 legacy = _add_format(
                     c, cid, 'legacy-fk-old', '小ネーム',
                     placement=names.FK_PLACEMENT,
@@ -225,7 +226,7 @@ class FkNameFormatsTest(unittest.TestCase):
                     self.assertEqual(after[key], other_snap[key], key)
 
                 n = c.execute(
-                    "SELECT COUNT(*) n FROM name_customers WHERE retired=0 AND source_name='エフケー'"
+                    "SELECT COUNT(*) n FROM name_customers WHERE retired=0 AND source_name='ダミー顧客DB'"
                 ).fetchone()['n']
                 self.assertEqual(n, 1)
 

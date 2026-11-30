@@ -1,3 +1,4 @@
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import io
 import json
 import shutil
@@ -11,8 +12,8 @@ import ishikari_route as r
 import ishikari_shelves as shelves
 
 ROOT = Path(__file__).resolve().parents[1]
-CASES = ['コープフーズ 北海道サンプラス短期大学（要確認）', '㈱北のアトリエ（工場）', '株式会社 ニチレイ 札幌工場', 'ﾆﾁﾚｲ',
-         '（株）DHC', '【14】', 'ＡＢＣ・食品', 'よつ葉乳業 札幌工場', '有限会社ユーハイムニチレイ店', '知らない会社']
+CASES = ['ダミー顧客EDフーズ ダミー顧客JK短期大学（要確認）', '㈱北のアトリエ（工場）', '株式会社 ダミー顧客FT ダミー顧客RJ', 'ダミー顧客FT',
+         '（株）DHC', '【14】', 'ＡＢＣ・食品', 'ダミー顧客CE ダミー顧客RJ', '有限会社ダミー顧客HFダミー顧客FT店', '知らない会社']
 
 
 class IshikariRouteTest(unittest.TestCase):
@@ -22,22 +23,22 @@ class IshikariRouteTest(unittest.TestCase):
         ids = {}
         for b in data['blocks']:
             ids.setdefault(b['text'].replace('\n', ''), b['id'])
-        data['route'] = [ids['ユーハイムニチレイ'], ids['ニチレイ'], ids['よつ葉']]
+        data['route'] = [ids['ダミー顧客HFダミー顧客FT'], ids['ダミー顧客FT'], ids['よつ葉']]
         shelves.save(self.c, data, 0, '加藤')
         self.ids = ids
 
     def test_match_rank_alias_and_route_validation(self):
         info = r.info(self.c)
         m = lambda s: r.match(s, info)
-        self.assertEqual((m('株式会社 ニチレイ 札幌工場')['name'], m('株式会社 ニチレイ 札幌工場')['rank']), ('ニチレイ', 2))
-        self.assertEqual(m('ﾆﾁﾚｲ')['rank'], 2)
-        self.assertEqual(m('よつ葉乳業 札幌工場')['rank'], 3)
-        self.assertEqual(m('有限会社ユーハイムニチレイ店')['name'], 'ユーハイムニチレイ')  # 長い名称を優先
+        self.assertEqual((m('株式会社 ダミー顧客FT ダミー顧客RJ')['name'], m('株式会社 ダミー顧客FT ダミー顧客RJ')['rank']), ('ダミー顧客FT', 2))
+        self.assertEqual(m('ダミー顧客FT')['rank'], 2)
+        self.assertEqual(m('ダミー顧客CE ダミー顧客RJ')['rank'], 3)
+        self.assertEqual(m('有限会社ダミー顧客HFダミー顧客FT店')['name'], 'ダミー顧客HFダミー顧客FT')  # 長い名称を優先
         self.assertEqual(m('知らない会社')['status'], 'unmatched')
         rank = r.ranker(self.c)
-        rows = [dict(customer=x) for x in ['知らない会社', 'よつ葉乳業', 'A社', 'ユーハイムニチレイ店', 'ニチレイ']]
-        self.assertEqual([x['customer'] for x in r.route_sorted(rows, rank)], ['ユーハイムニチレイ店', 'ニチレイ', 'よつ葉乳業', '知らない会社', 'A社'])
-        r.save_alias(self.c, '知らない会社 本店', self.ids['ニチレイ'], '加藤')
+        rows = [dict(customer=x) for x in ['知らない会社', 'ダミー顧客CE', 'A社', 'ダミー顧客HFダミー顧客FT店', 'ダミー顧客FT']]
+        self.assertEqual([x['customer'] for x in r.route_sorted(rows, rank)], ['ダミー顧客HFダミー顧客FT店', 'ダミー顧客FT', 'ダミー顧客CE', '知らない会社', 'A社'])
+        r.save_alias(self.c, '知らない会社 本店', self.ids['ダミー顧客FT'], '加藤')
         self.assertEqual(r.ranker(self.c)('知らない会社　本店'), 2)
         with self.assertRaises(ValueError):
             r.save_alias(self.c, 'X社', 'nope')
@@ -49,10 +50,10 @@ class IshikariRouteTest(unittest.TestCase):
     def test_excel_uses_route_order(self):
         from picking_xlsx import workbook
         rows = [dict(stock='warehouse', customer=x, requester='', name='品', maker='', sku='', size='', condition='', quantity=1, note2='')
-                for x in ['A社', 'よつ葉', 'ニチレイ札幌']]
+                for x in ['A社', 'よつ葉', 'ダミー顧客FT札幌']]
         book = workbook(dict(number='PK-000001', date='2026-11-26', title='t', rows=rows), r.ranker(self.c))
         xml = zipfile.ZipFile(io.BytesIO(book)).read('xl/worksheets/sheet1.xml').decode()
-        self.assertLess(xml.index('ニチレイ札幌'), xml.index('よつ葉'))
+        self.assertLess(xml.index('ダミー顧客FT札幌'), xml.index('よつ葉'))
         self.assertLess(xml.index('よつ葉'), xml.index('A社'))
 
     def test_route_undo_wired(self):

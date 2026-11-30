@@ -1,7 +1,7 @@
-// Andersen uses one format with two customer-selected paper alternatives.
+// One customer's format (name in local_terms) offers two paper alternatives.
 function namePaperChoices(item){
  const fixed=String(item.fixedColor||'').normalize('NFKC').replace(/\s/g,'');
- return item.sourceName==='アンデルセン'&&/^先方から指定\(緑[・、/]赤\)$/.test(fixed)?['緑','赤']:[];
+ return item.sourceName===((globalThis.LOCAL_TERMS||{})['names.paper_choice_customer']||'\u0000')&&/^先方から指定\(緑[・、/]赤\)$/.test(fixed)?['緑','赤']:[];
 }
 function nameChoicePictures(item){
  const choices=namePaperChoices(item);

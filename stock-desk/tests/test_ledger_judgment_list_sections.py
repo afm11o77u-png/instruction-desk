@@ -1,6 +1,7 @@
 """旧CSV判断一覧の3区分UX（UIのみ。登録・在庫ミューテーションなし）。"""
 from __future__ import annotations
 
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import json
 import subprocess
 import sys
@@ -108,7 +109,7 @@ class JudgmentListSectionsUiSourceTest(unittest.TestCase):
         self.assertIn('未解決', js)
         self.assertIn('確認事項', js)
         self.assertIn('未承認', js)
-        self.assertIn('【承認対象スコープ】', js)
+        self.assertIn('【承認対象ス該当顧客】', js)
         self.assertIn('元行一覧（詳細確認用）', js)
         self.assertIn('reviewTier', js)
         self.assertIn('needsDecision', js)

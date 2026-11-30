@@ -243,7 +243,7 @@
   }
   /**
    * 1行の除外／復帰を state へ反映（描画なし）。rowExclusions を唯一の追跡にする。
-   * 保留（defer）とは別: 今回の商品登録スコープ外にするだけで削除・恒久除外にはしない。
+   * 保留（defer）とは別: 今回の商品登録ス〇〇外にするだけで削除・恒久除外にはしない。
    */
   function markRowExcludedLocal(st,row,excluded,opts){
     opts=opts||{}
@@ -341,7 +341,7 @@
     paintDialog({preserveScroll:true})
     return true
   }
-  /** 確認リスト1対象の除外スコープ行。他対象は巻き込まない。 */
+  /** 確認リスト1対象の除外ス〇〇行。他対象は巻き込まない。 */
   function rowsForSkipRegisterTarget(st,item){
     if(!item||!st||!st.preview)return []
     const previewRows=(st.preview.rows)||[]
@@ -7705,7 +7705,7 @@
       })
       const more=bulk.length>15?`\n…他 ${bulk.length-15} 品番`:''
       const jc=judgmentStatusCounts(st)
-      const msg=`【承認対象スコープ】一括承認候補の未承認 ${bulk.length} 件すべて（${pages}ページ分）\n確認リストの未解決 ${jc.unresolved} 件は含めません。\n品番ごとに予定の代表名・通常仕入先を使います（他品番の仕入先は割り当てません）。\n承認後は「確認済み一覧」（反映待ち→再照合後に確認済み）へ移ります。折りたたみだけでは承認されません。確認済み ≠ 登録完了です。\n\n${lines.join('\n')}${more}\n\nよろしいですか？`
+      const msg=`【承認対象ス該当顧客】一括承認候補の未承認 ${bulk.length} 件すべて（${pages}ページ分）\n確認リストの未解決 ${jc.unresolved} 件は含めません。\n品番ごとに予定の代表名・通常仕入先を使います（他品番の仕入先は割り当てません）。\n承認後は「確認済み一覧」（反映待ち→再照合後に確認済み）へ移ります。折りたたみだけでは承認されません。確認済み ≠ 登録完了です。\n\n${lines.join('\n')}${more}\n\nよろしいですか？`
       if(!confirm(msg))return
       harvestFormEdits(st)
       bulk.forEach(g=>applyMergeDefaults(st,g.code,g))
@@ -8403,7 +8403,7 @@
       el.onclick=()=>{
         if(st.busy)return
         const id=el.getAttribute('data-pl-target-skip')
-        // 詳細を開かず対象スコープだけ除外（他対象は巻き込まない）
+        // 詳細を開かず対象ス〇〇だけ除外（他対象は巻き込まない）
         const item=buildUnifiedReviewItems(st).find(it=>String(it.id)===String(id))
         if(!item){st.toast('対象が見つかりません。');return}
         const result=applyLocalTargetSkipRegister(st,item)

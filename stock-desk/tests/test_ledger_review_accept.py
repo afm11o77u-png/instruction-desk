@@ -1,6 +1,7 @@
 """確認リスト: 判断不要な自動決定を混ぜず、了承は明示操作だけをサーバへ反映する。"""
 from __future__ import annotations
 
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import base64
 import json
 import subprocess
@@ -74,8 +75,8 @@ class PartsAutoNotListedTest(unittest.TestCase):
         folder, path, conn = newdb()
         try:
             preview, body = preview_lines(conn, [
-                '顧客A,ミドリ安全北海道 釧路営業所,NT7003難燃作業衣 生地,NT7003難燃作業衣 生地,-',
-                '顧客A,ミドリ安全北海道 釧路営業所,NT7003,難燃作業衣,L',
+                '顧客A,ダミー顧客GW 釧路営業所,NT7003難燃作業衣 生地,NT7003難燃作業衣 生地,-',
+                '顧客A,ダミー顧客GW 釧路営業所,NT7003,難燃作業衣,L',
             ], phase='')
             fabric = next(r for r in preview['rows'] if '生地' in (r['csv'].get('productName') or ''))
             self.assertEqual(fabric['csv']['code'], 'NT7003難燃作業衣 生地')

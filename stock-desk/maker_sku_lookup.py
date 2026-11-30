@@ -1063,7 +1063,7 @@ def planned_registered_sku(*, maker_sku: str, position: str = '', source_code: s
 def manufacturer_hint_from_supplier(supplier: str) -> str:
     """仕入先名に既知ブランドが含まれるときだけメーカー名ヒントを返す。
 
-    仕入先全体をメーカーと同一視はしない（例: ミドリ安全北海道㈱ → ミドリ安全）。
+    仕入先全体をメーカーと同一視はしない（例: 〇〇㈱ → ミドリ安全）。
     """
     unified = paren_classify.unify_import_notation(stock.text(supplier) or '')
     if not unified:

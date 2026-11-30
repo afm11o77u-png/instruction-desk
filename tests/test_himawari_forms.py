@@ -1,4 +1,5 @@
-"""ひまわり1〜4 定型書式（Node 単体テストを実行）。"""
+"""ダミー顧客BU1〜4 定型書式（Node 単体テストを実行）。"""
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import shutil
 import subprocess
 import unittest

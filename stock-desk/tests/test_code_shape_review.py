@@ -1,6 +1,7 @@
 """品番の形の確認。合成CSVと一時DBだけ。実ファイルは使わない。"""
 from __future__ import annotations
 
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import sys
 import unittest
 from pathlib import Path
@@ -62,7 +63,7 @@ class CodeShapeDetectTest(unittest.TestCase):
                 '顧客A,仕入A,AZ-8618,白衣,S',
                 '顧客A,仕入A,AZ-8618-003,白衣,M',
                 '顧客A,仕入A,漢字品番,作業着,F',
-                '顧客A,ミドリ安全北海道㈱,CD1,白衣,S',
+                '顧客A,ミドリ安全ダミーGW㈱,CD1,白衣,S',
                 '顧客A,ミドリ安全㈱ 室蘭,CD1上,白衣上,M',
                 '顧客A,㈱ミドリ安全,CD1下,白衣下,L',
             ])
@@ -142,9 +143,9 @@ class CodeShapeDetectTest(unittest.TestCase):
         folder, path, c = newdb()
         try:
             text = tiny_ledger_rows([
-                '顧客A,ミドリ安全北海道㈱,CD1,白衣,S',
-                '顧客A,ミドリ安全北海道㈱,CD1上,白衣上,M',
-                '顧客A,ミドリ安全北海道㈱,CD1下,白衣下,L',
+                '顧客A,ミドリ安全ダミーGW㈱,CD1,白衣,S',
+                '顧客A,ミドリ安全ダミーGW㈱,CD1上,白衣上,M',
+                '顧客A,ミドリ安全ダミーGW㈱,CD1下,白衣下,L',
             ])
             body = _body(text)
             preview = pli.build_preview(c, body)
@@ -176,8 +177,8 @@ class CodeShapeDetectTest(unittest.TestCase):
                 _row(3, '7-522青', '一般衣料㈱', '制服', '作業ズボン', 'LL'),
                 _row(4, 'AZ-8618', '一般衣料㈱', '制服', '白衣', 'S'),
                 _row(5, 'AZ-8618-003', '一般衣料㈱', '制服', '白衣', 'M'),
-                _row(6, 'AB上12', 'ミドリ安全北海道㈱', '制服', '反射ベスト', 'F'),
-                _row(7, 'CD1', 'ミドリ安全北海道㈱', '制服', '白衣', 'S'),
+                _row(6, 'AB上12', 'ミドリ安全ダミーGW㈱', '制服', '反射ベスト', 'F'),
+                _row(7, 'CD1', 'ミドリ安全ダミーGW㈱', '制服', '白衣', 'S'),
                 _row(8, 'CD1上', '㈱ミドリ安全', '制服', '白衣', 'M'),
                 _row(9, '7-522下', 'ミドリ安全㈱', '部品・資材', '部材', 'F'),
             ]
@@ -192,7 +193,7 @@ class CodeShapeDetectTest(unittest.TestCase):
             midori = groups['midori:CD1']
             self.assertEqual({m['code'] for m in midori['members']}, {'CD1', 'CD1上'})
             text = tiny_ledger_rows([
-                '顧客A,ミドリ安全北海道㈱,AB上12,反射ベスト,F',
+                '顧客A,ミドリ安全ダミーGW㈱,AB上12,反射ベスト,F',
                 '顧客A,一般衣料㈱,AZ-8618,白衣,S',
                 '顧客A,一般衣料㈱,AZ-8618-003,白衣,M',
             ])

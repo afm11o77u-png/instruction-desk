@@ -13,6 +13,7 @@ import json
 import re
 import unicodedata
 
+import local_terms
 import stock
 
 STATUS_OK = 'ok'
@@ -26,7 +27,9 @@ REASON_MAX_VS_MODE = '最高単価が最多単価の3倍以上'
 MAX_MODE_RATIO = 3
 CUSTOMER_SPREAD_RATIO = 2
 
-SEED_CODE_MAPS = (('㈱道新総合印刷', '2596145', '9008-1'),)
+def seed_code_maps():
+    cust = local_terms.get('stock.price_seed.customer')
+    return ((cust, '2596145', '9008-1'),) if cust else ()
 LAST_RUN_KEY = 'price_init_last'
 
 SCHEMA = '''
@@ -74,7 +77,7 @@ def migrate(c):
     c.executescript(SCHEMA)
     if not c.execute("SELECT 1 FROM settings WHERE key='price_code_map_seeded'").fetchone():
         t = stock.now()
-        for cust, code, real in SEED_CODE_MAPS:
+        for cust, code, real in seed_code_maps():
             c.execute(
                 'INSERT OR IGNORE INTO price_code_map(customer_name,stock_code,real_code,created_at,updated_at) VALUES(?,?,?,?,?)',
                 (cust, code, real, t, t),

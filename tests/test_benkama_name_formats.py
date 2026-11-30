@@ -1,4 +1,5 @@
-"""弁釜：Excel 行159–160 のネーム形式（社員／パート色・期生色表）。"""
+"""ダミー略B：Excel 行159–160 のネーム形式（社員／パート色・期生色表）。"""
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import json
 import sqlite3
 import sys
@@ -146,7 +147,7 @@ class BenkamaNameFormatsTest(unittest.TestCase):
 
                 cust = c.execute(
                     "SELECT * FROM name_customers WHERE retired=0 AND source_name=?",
-                    (names.BENKAMA_CUSTOMER_NAME,),
+                    (names.BENKAMA_CUSTOMER_NAME(),),
                 ).fetchone()
                 self.assertIsNotNone(cust)
 
@@ -223,7 +224,7 @@ class BenkamaNameFormatsTest(unittest.TestCase):
                 names.schema(c)
                 names.bind(data_dir)
 
-                cid = _add_customer(c, 'legacy-benkama', '弁釜札幌')
+                cid = _add_customer(c, 'legacy-benkama', 'ダミー顧客QG')
                 legacy = _add_format(
                     c, cid, 'legacy-benkama-old', '大ネーム',
                     placement=names.BENKAMA_PLACEMENT,
@@ -254,7 +255,7 @@ class BenkamaNameFormatsTest(unittest.TestCase):
                 cust = c.execute(
                     'SELECT * FROM name_customers WHERE id=?', (cid,),
                 ).fetchone()
-                self.assertEqual(cust['source_name'], names.BENKAMA_CUSTOMER_NAME)
+                self.assertEqual(cust['source_name'], names.BENKAMA_CUSTOMER_NAME())
                 self.assertEqual(cust['source_key'], names.BENKAMA_CUSTOMER_KEY)
 
                 staff = c.execute(
@@ -272,9 +273,9 @@ class BenkamaNameFormatsTest(unittest.TestCase):
 
                 n_cust = c.execute(
                     "SELECT COUNT(*) n FROM name_customers WHERE retired=0 AND ("
-                    "source_name=? OR source_name LIKE '弁釜%')"
+                    "source_name=? OR source_name LIKE 'ダミー略B%')"
                     ,
-                    (names.BENKAMA_CUSTOMER_NAME,),
+                    (names.BENKAMA_CUSTOMER_NAME(),),
                 ).fetchone()['n']
                 self.assertEqual(n_cust, 1)
 

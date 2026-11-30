@@ -1,6 +1,8 @@
 """Barcode delivery lookup service using db3.mdb and instructions.sqlite3"""
 import os
 import re
+
+import local_terms
 import json
 import sqlite3
 import subprocess
@@ -18,18 +20,26 @@ _ADDRESS_STORE_DEPARTMENTS = frozenset(('青果', '水産', '惣菜', '畜産', 
 _LEADING_ADDRESS_NUMBER = re.compile(r'([0-9０-９]+(?:[-－‐‑−][0-9０-９]+)*)(?=\s|$)')
 
 
+def _special_prefixes():
+    """Customer whose store names put the department after a space (name from local_terms)."""
+    name = local_terms.get('bd.special.name')
+    if not name:
+        return ()
+    return (name, '\u682a\u5f0f\u4f1a\u793e' + name, '\u682a\u5f0f\u4f1a\u793e ' + name, '(\u682a)' + name)
+
+
 def split_address_department(customer: str, department: str) -> tuple[str, str]:
     """Move a recognized department suffix out of a store name for address labels."""
-    daiichi = unicodedata.normalize('NFKC', customer).startswith(('ダイイチ', '株式会社ダイイチ', '株式会社 ダイイチ', '(株)ダイイチ'))
+    special = unicodedata.normalize('NFKC', customer).startswith(_special_prefixes())
     match = re.fullmatch(r'(.+店)\s*([^店]+)', customer)
-    if not match and daiichi:
+    if not match and special:
         match = re.fullmatch(r'(.+)\s+(\S+)', customer) or re.fullmatch(r'(.+?)(夜間担当)', customer)
     if match is None:
         return customer, department
     store, suffix = match.groups()
     suffix = unicodedata.normalize('NFKC', suffix).strip()
     registered = unicodedata.normalize('NFKC', department).strip()
-    if suffix not in _ADDRESS_STORE_DEPARTMENTS or (not daiichi and suffix != registered):
+    if suffix not in _ADDRESS_STORE_DEPARTMENTS or (not special and suffix != registered):
         return customer, department
     return store.rstrip(), suffix
 

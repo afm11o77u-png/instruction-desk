@@ -1,6 +1,7 @@
 """顧客名が空の加工サービスは加工だけ登録し、顧客と取扱は作らない。"""
 from __future__ import annotations
 
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import base64
 import json
 import subprocess
@@ -166,11 +167,11 @@ class CustomerPresentAndGuardsTest(unittest.TestCase):
         folder, path, conn = newdb()
         try:
             stock.save_supplier(conn, {'name': 'K2スタッフ工房', 'active': True})
-            stock.save_customer(conn, {'name': '石屋商事事務所', 'active': True})
+            stock.save_customer(conn, {'name': 'ダミー顧客SG事務所', 'active': True})
             conn.commit()
             lines = [
                 '顧客A,K2スタッフ工房,,サイズダウン,-',
-                '石屋商事 事務所,K2スタッフ工房,,丈詰め,-',
+                'ダミー顧客TD,K2スタッフ工房,,丈詰め,-',
                 ',K2スタッフ工房,,長白衣ボタン,-',
             ]
             first, body = preview(conn, lines)

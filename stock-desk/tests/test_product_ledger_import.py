@@ -1,6 +1,7 @@
 """旧商品台帳CSV取込のプレビュー／確定（テスト用DBのみ。実データ取込なし）。"""
 from __future__ import annotations
 
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import base64
 import sys
 import tempfile
@@ -782,7 +783,7 @@ class ProductLedgerPreviewCommitTest(unittest.TestCase):
         try:
             sizes = ['SSS', 'SS', 'S', 'M', 'L', 'LL', '3L', '4L', '5L', '6L', 'M']
             rows = [
-                f'㈱ＤＨＣ夕張長沼工場,アイトス㈱,AZ-6850-008,ワークパンツ,{s}'
+                f'㈱ダミー顧客AJ,アイトス㈱,AZ-6850-008,ワークパンツ,{s}'
                 for s in sizes
             ]
             # 別顧客・同内容 → 取扱だけ増やす（要確認にしない）
@@ -913,15 +914,15 @@ class AuxOpeningPrimarySupplierTest(unittest.TestCase):
 
     def _ledger_00008(self):
         return tiny_ledger_rows([
-            '㈱合田観光商事　ひまわり,㈱ユニーク,00008,ベーシックカラーベスト　046.蛍光グリーン,F',
-            '㈱合田観光商事　ひまわり,㈱ユニーク,00008,ベーシックカラーベスト　046.蛍光グリーン,XL',
-            '㈱合田観光商事　ひまわり,㈱ユニーク,00008,ベーシックカラーベスト　046.蛍光グリーン,2XL',
-            '㈱合田観光商事　ひまわり,アイトス㈱,00008,駐車場ベスト（緑),F',
-            '㈱合田観光商事　ひまわり,アイトス㈱,00008,駐車場ベスト（緑),2L',
+            '㈱合田観光商事　ダミー顧客BU,㈱ユニーク,00008,ベーシックカラーベスト　046.蛍光グリーン,F',
+            '㈱合田観光商事　ダミー顧客BU,㈱ユニーク,00008,ベーシックカラーベスト　046.蛍光グリーン,XL',
+            '㈱合田観光商事　ダミー顧客BU,㈱ユニーク,00008,ベーシックカラーベスト　046.蛍光グリーン,2XL',
+            '㈱合田観光商事　ダミー顧客BU,アイトス㈱,00008,駐車場ベスト（緑),F',
+            '㈱合田観光商事　ダミー顧客BU,アイトス㈱,00008,駐車場ベスト（緑),2L',
         ])
 
     def _aux_unique_positive(self):
-        cust = '㈱合田観光商事　ひまわり'
+        cust = '㈱合田観光商事　ダミー顧客BU'
         name = 'ベーシックカラーベスト　046.蛍光グリーン'
         return tiny_opening_rows([
             opening_line('㈱ユニーク', cust, name, '00008', 'F', '0', adjust='-5'),
@@ -1031,7 +1032,7 @@ class AuxOpeningPrimarySupplierTest(unittest.TestCase):
         """正の在庫が両社にあるとき、最多一意ならその候補フルパッケージ（通常仕入先含む）を採用。"""
         folder, path, c = newdb()
         try:
-            cust = '㈱合田観光商事　ひまわり'
+            cust = '㈱合田観光商事　ダミー顧客BU'
             aux = tiny_opening_rows([
                 opening_line('㈱ユニーク', cust, 'ベーシックカラーベスト　046.蛍光グリーン', '00008', '2XL', '2'),
                 opening_line('アイトス㈱', cust, '駐車場ベスト（緑)', '00008', 'F', '1'),
@@ -1071,7 +1072,7 @@ class AuxOpeningPrimarySupplierTest(unittest.TestCase):
     def test_all_zero_unique_has_rows(self):
         folder, path, c = newdb()
         try:
-            cust = '㈱合田観光商事　ひまわり'
+            cust = '㈱合田観光商事　ダミー顧客BU'
             aux = tiny_opening_rows([
                 opening_line('㈱ユニーク', cust, 'ベーシックカラーベスト　046.蛍光グリーン', '00008', 'F', '0'),
                 opening_line('㈱ユニーク', cust, 'ベーシックカラーベスト　046.蛍光グリーン', '00008', 'XL', '0'),
@@ -1096,7 +1097,7 @@ class AuxOpeningPrimarySupplierTest(unittest.TestCase):
     def test_negative_not_positive(self):
         folder, path, c = newdb()
         try:
-            cust = '㈱合田観光商事　ひまわり'
+            cust = '㈱合田観光商事　ダミー顧客BU'
             aux = tiny_opening_rows([
                 opening_line('㈱ユニーク', cust, 'ベーシックカラーベスト　046.蛍光グリーン', '00008', 'F', '-3'),
             ])
@@ -1139,7 +1140,7 @@ class AuxOpeningPrimarySupplierTest(unittest.TestCase):
     def test_empty_qty_undecidable(self):
         folder, path, c = newdb()
         try:
-            cust = '㈱合田観光商事　ひまわり'
+            cust = '㈱合田観光商事　ダミー顧客BU'
             aux = tiny_opening_rows([
                 opening_line('㈱ユニーク', cust, 'ベーシックカラーベスト　046.蛍光グリーン', '00008', 'F', ''),
             ])
@@ -1160,7 +1161,7 @@ class AuxOpeningPrimarySupplierTest(unittest.TestCase):
     def test_code_leading_zeros_not_equated(self):
         folder, path, c = newdb()
         try:
-            cust = '㈱合田観光商事　ひまわり'
+            cust = '㈱合田観光商事　ダミー顧客BU'
             # 補助が「8」でも台帳「00008」とは結びつけない
             aux = tiny_opening_rows([
                 opening_line('㈱ユニーク', cust, 'ベーシックカラーベスト　046.蛍光グリーン', '8', '2XL', '9'),
@@ -1181,7 +1182,7 @@ class AuxOpeningPrimarySupplierTest(unittest.TestCase):
     def test_existing_primary_change_requires_confirm(self):
         folder, path, c = newdb()
         try:
-            cu = stock.save_customer(c, {'name': '㈱合田観光商事　ひまわり', 'active': True})
+            cu = stock.save_customer(c, {'name': '㈱合田観光商事　ダミー顧客BU', 'active': True})
             su_a = stock.save_supplier(c, {'name': 'アイトス㈱', 'active': True})
             stock.save_supplier(c, {'name': '㈱ユニーク', 'active': True})
             pr = stock.save_product(c, {
@@ -1867,7 +1868,7 @@ class ReviewTierAndProvisionalNameTest(unittest.TestCase):
         try:
             # 旧制服例外ペアでも台帳取込では部品・資材
             text = tiny_ledger_rows([
-                'グローヴ㈱,仕入A,,チェック柄ベスト(ムーリベッキ),F',
+                'ダミー顧客DV㈱,仕入A,,チェック柄ベスト(ムーリベッキ),F',
                 '顧客X,仕入B,,ネジセット,個',
             ])
             preview = pli.build_preview(c, {
@@ -3898,27 +3899,27 @@ class ZeroStockMaxLedgerNameTest(unittest.TestCase):
         try:
             ledger = tiny_ledger_rows([
                 # 配色（全角×）: 3行
-                'ユニシス,㈱ユニコロン,6801-008,長袖ブルゾン　ネイビー×シルバーグレー,S',
-                'ユニシス,㈱ユニコロン,6801-008,長袖ブルゾン　ネイビー×シルバーグレー,M',
-                'ユニシス,㈱ユニコロン,6801-008,長袖ブルゾン　ネイビー×シルバーグレー,L',
+                'ダミー顧客HE,㈱ユニコロン,6801-008,長袖ブルゾン　ネイビー×シルバーグレー,S',
+                'ダミー顧客HE,㈱ユニコロン,6801-008,長袖ブルゾン　ネイビー×シルバーグレー,M',
+                'ダミー顧客HE,㈱ユニコロン,6801-008,長袖ブルゾン　ネイビー×シルバーグレー,L',
                 # 配色（半角カナ*）: 2行 → 上記と合算5票
-                '㈱合田観光商事　ひまわり,㈱ユニコロン,6801-008,長袖ブルゾン　ﾈｲﾋﾞｰ*ｼﾙﾊﾞｰｸﾞﾚｰ,S',
-                '㈱合田観光商事　ひまわり,㈱ユニコロン,6801-008,＊長袖ブルゾン　ﾈｲﾋﾞｰ*ｼﾙﾊﾞｰｸﾞﾚｰ,M',
+                '㈱合田観光商事　ダミー顧客BU,㈱ユニコロン,6801-008,長袖ブルゾン　ﾈｲﾋﾞｰ*ｼﾙﾊﾞｰｸﾞﾚｰ,S',
+                '㈱合田観光商事　ダミー顧客BU,㈱ユニコロン,6801-008,＊長袖ブルゾン　ﾈｲﾋﾞｰ*ｼﾙﾊﾞｰｸﾞﾚｰ,M',
                 # 別名称: 2行
-                '㈱ダイイチ,アイトス㈱,6801-008,長袖ブルゾン,L',
-                '㈱ダイイチ,アイトス㈱,6801-008,長袖ブルゾン,LL',
+                '㈱ダミー顧客FM,アイトス㈱,6801-008,長袖ブルゾン,L',
+                '㈱ダミー顧客FM,アイトス㈱,6801-008,長袖ブルゾン,LL',
                 # ネイビーのみ（配色とは別）: 1行
-                '㈱道新総合印刷,アイトス㈱,6801-008,長袖ブルゾン　ネイビー,LL',
+                '㈱ダミー顧客UH,アイトス㈱,6801-008,長袖ブルゾン　ネイビー,LL',
             ])
             aux = tiny_opening_rows([
-                opening_line('㈱ユニコロン', 'ユニシス', '長袖ブルゾン　ネイビー×シルバーグレー', '6801-008', 'S', '0'),
-                opening_line('㈱ユニコロン', 'ユニシス', '長袖ブルゾン　ネイビー×シルバーグレー', '6801-008', 'M', '0'),
-                opening_line('㈱ユニコロン', 'ユニシス', '長袖ブルゾン　ネイビー×シルバーグレー', '6801-008', 'L', '0'),
-                opening_line('㈱ユニコロン', '㈱合田観光商事　ひまわり', '長袖ブルゾン　ﾈｲﾋﾞｰ*ｼﾙﾊﾞｰｸﾞﾚｰ', '6801-008', 'S', '0'),
-                opening_line('㈱ユニコロン', '㈱合田観光商事　ひまわり', '＊長袖ブルゾン　ﾈｲﾋﾞｰ*ｼﾙﾊﾞｰｸﾞﾚｰ', '6801-008', 'M', '0'),
-                opening_line('アイトス㈱', '㈱ダイイチ', '長袖ブルゾン', '6801-008', 'L', '0'),
-                opening_line('アイトス㈱', '㈱ダイイチ', '長袖ブルゾン', '6801-008', 'LL', '0'),
-                opening_line('アイトス㈱', '㈱道新総合印刷', '長袖ブルゾン　ネイビー', '6801-008', 'LL', '0'),
+                opening_line('㈱ユニコロン', 'ダミー顧客HE', '長袖ブルゾン　ネイビー×シルバーグレー', '6801-008', 'S', '0'),
+                opening_line('㈱ユニコロン', 'ダミー顧客HE', '長袖ブルゾン　ネイビー×シルバーグレー', '6801-008', 'M', '0'),
+                opening_line('㈱ユニコロン', 'ダミー顧客HE', '長袖ブルゾン　ネイビー×シルバーグレー', '6801-008', 'L', '0'),
+                opening_line('㈱ユニコロン', '㈱合田観光商事　ダミー顧客BU', '長袖ブルゾン　ﾈｲﾋﾞｰ*ｼﾙﾊﾞｰｸﾞﾚｰ', '6801-008', 'S', '0'),
+                opening_line('㈱ユニコロン', '㈱合田観光商事　ダミー顧客BU', '＊長袖ブルゾン　ﾈｲﾋﾞｰ*ｼﾙﾊﾞｰｸﾞﾚｰ', '6801-008', 'M', '0'),
+                opening_line('アイトス㈱', '㈱ダミー顧客FM', '長袖ブルゾン', '6801-008', 'L', '0'),
+                opening_line('アイトス㈱', '㈱ダミー顧客FM', '長袖ブルゾン', '6801-008', 'LL', '0'),
+                opening_line('アイトス㈱', '㈱ダミー顧客UH', '長袖ブルゾン　ネイビー', '6801-008', 'LL', '0'),
             ])
             preview = pli.build_preview(c, {
                 'file': csv_b64_from_text(ledger), 'name': '6801-008.csv',
@@ -4884,7 +4885,7 @@ class ColorSynonymUnifyTest(unittest.TestCase):
             folder.cleanup()
 
     def test_slash_and_leoc_unaffected(self):
-        """#185 スラッシュ配色・#187 LEOC スコープ補正は維持。"""
+        """#185 スラッシュ配色・#187 LEOC スダミー顧客ED補正は維持。"""
         import product_ledger_paren as pp
         slash = pp.split_name_and_color('エプロン（黒／ワイン）')
         self.assertEqual(slash['color'], 'ブラック×ワイン')
@@ -4893,11 +4894,11 @@ class ColorSynonymUnifyTest(unittest.TestCase):
         try:
             import product_ledger_scoped_color as scoped
             plan = pli.build_paren_classification('ピンクエプロン (胸当・ﾋﾟﾝｸ)')
-            # ピンク別注は LEOC スコープ外（顧客・仕入先条件なし）
+            # ピンク別注は LEOC スダミー顧客ED外（顧客・仕入先条件なし）
             self.assertFalse(plan.get('scopedColorCorrection'))
             self.assertTrue(
                 scoped.matches_scoped_color_correction(
-                    customer='㈱ＬＥＯＣ',
+                    customer='ダミー店AU',
                     supplier='(有)ユニスタイル',
                     code='別注',
                     product_name='エプロン(ブルー・サックス)',

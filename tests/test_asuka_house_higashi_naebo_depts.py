@@ -1,4 +1,5 @@
-"""あすかHOUSE東苗穂：Excel 行11–13 の部署・役職リストを詳細画面用に登録。"""
+"""ダミー店AB：Excel 行11–13 の部署・役職リストを詳細画面用に登録。"""
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import json
 import sqlite3
 import sys
@@ -153,10 +154,10 @@ class AsukaHouseHigashiNaeboDeptsTest(unittest.TestCase):
                 names._ensure_soft_delete_columns(c)
                 names._column(c, 'name_formats', 'roles_json', "roles_json TEXT NOT NULL DEFAULT 'null'")
 
-                target = _add_customer(c, 'excel:asuka-hn', names.ASUKA_HOUSE_HIGASHI_NAEBO_CUSTOMER_NAME)
-                house = _add_customer(c, 'excel:asuka-house', 'あすかHOUSE', deleted_at='2026-01-01T00:00:00')
-                bakery = _add_customer(c, 'excel:asuka-bakery', 'あすかベーカリー')
-                ashuka = _add_customer(c, 'excel:ashuka', '札幌/桜台/白石/岩見沢/宮の沢明日佳')
+                target = _add_customer(c, 'excel:asuka-hn', names.ASUKA_HOUSE_HIGASHI_NAEBO_CUSTOMER_NAME())
+                house = _add_customer(c, 'excel:asuka-house', 'ダミー店AA', deleted_at='2026-01-01T00:00:00')
+                bakery = _add_customer(c, 'excel:asuka-bakery', 'ダミー店AD')
+                ashuka = _add_customer(c, 'excel:ashuka', 'ダミー店BU')
 
                 fid = _add_format(c, target, 'asuka-hn:large', '大ネーム（部署・ふりがな・苗字）')
                 _add_sample(c, fid, path='images/names/keep-me.png', caption='既存見本を残す')
@@ -302,7 +303,7 @@ class AsukaHouseHigashiNaeboDeptsTest(unittest.TestCase):
                 )''')
                 report = names.ensure_asuka_house_higashi_naebo_depts(c, data_dir)
                 self.assertTrue(report.get('skipped'))
-                self.assertEqual(report.get('reason'), 'あすかHOUSE東苗穂顧客なし')
+                self.assertEqual(report.get('reason'), 'ダミー店AB顧客なし')
             finally:
                 c.close()
 

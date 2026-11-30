@@ -1,4 +1,5 @@
 """明日佳：Excel 83–86 行に合わせた3段更新と実習生用（ふりがな空き）追加。"""
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import json
 import sqlite3
 import sys
@@ -137,7 +138,7 @@ class AshukaNameFormatsTest(unittest.TestCase):
             with _connect(db) as c:
                 names.bind(data_dir)
                 names.schema(c)
-                ashuka = _add_customer(c, 'ashuka', names.ASHUKA_CUSTOMER_NAME, names.ASHUKA_READING_RIGHT)
+                ashuka = _add_customer(c, 'ashuka', names.ASHUKA_CUSTOMER_NAME(), names.ASHUKA_READING_RIGHT())
                 other = _add_customer(c, 'other', '他社サンプル')
                 three = _add_format(
                     c, ashuka, 'id-150', '大ネーム',
@@ -255,7 +256,7 @@ class AshukaNameFormatsTest(unittest.TestCase):
             with _connect(data_dir / 'desk.sqlite3') as c:
                 names.bind(data_dir)
                 names.schema(c)
-                ashuka = _add_customer(c, 'ashuka', names.ASHUKA_CUSTOMER_NAME)
+                ashuka = _add_customer(c, 'ashuka', names.ASHUKA_CUSTOMER_NAME())
                 _add_format(
                     c, ashuka, 'id-150', '大ネーム（旧）',
                     fid=150, placement='旧', heading='旧見出し', note='旧',
@@ -302,7 +303,7 @@ class AshukaNameFormatsTest(unittest.TestCase):
             with _connect(data_dir / 'desk.sqlite3') as c:
                 names.bind(data_dir)
                 names.schema(c)
-                other = _add_customer(c, 'other', '札幌健診センター')
+                other = _add_customer(c, 'other', 'ダミー顧客RF')
                 _add_format(c, other, 'x', '大ネーム', fid=150, heading='他社')
                 report = names.correct_ashuka_name_formats(c, data_dir)
                 self.assertTrue(report.get('skipped'))

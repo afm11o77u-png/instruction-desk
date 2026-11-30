@@ -100,7 +100,7 @@ def _strip_company(name, company):
 
 def preview_sites(raw, company, sites=(), extra_terms=()):
     """会社の拠点候補。sites はその会社に登録済みの拠点（name）。登録済みと同じ拠点は existing、似た拠点は similar に入れる。
-    extra_terms：会社名で始まらなくても、顧客名にこの文字を含む行も候補にする（例：北雄ラッキーの「シティ」）。"""
+    extra_terms：会社名で始まらなくても、顧客名にこの文字を含む行も候補にする（例：〇〇の「シティ」）。"""
     import site_name_key
     master = preview(raw, [])
     company_key = company_name_key(company)

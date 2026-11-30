@@ -1,4 +1,5 @@
-"""ネーム情報の顧客名表記ゆれ（日綜中垣→日総、明日香→明日佳 など）。"""
+"""ネーム情報の顧客名表記ゆれ（ダミー店BR→ダミー略A、明日香→明日佳 など）。"""
+import dummy_local_terms  # noqa: F401  (dummy customer words)
 import json
 import sqlite3
 import sys
@@ -12,11 +13,11 @@ if str(ROOT) not in sys.path:
 
 import names
 
-ASHUKA_WRONG = '札幌、白石、岩見沢、宮の森明日香'
-ASHUKA_SLASH_WRONG = '札幌/白石/岩見沢/宮の森明日佳'
-ASHUKA_RIGHT = '札幌/桜台/白石/岩見沢/宮の沢明日佳'
+ASHUKA_WRONG = 'ダミー店BW'
+ASHUKA_SLASH_WRONG = 'ダミー店BV'
+ASHUKA_RIGHT = 'ダミー店BU'
 ASHUKA_READING_WRONG = 'さっぽろしろいいわみざわみやのもりあすか'
-ASHUKA_READING_RIGHT = 'さっぽろさくらだいしろいいわみざわみやのさわあすか'
+ASHUKA_READING_RIGHT = 'ダミー店AH'
 
 
 def _connect(path):
@@ -29,8 +30,8 @@ def _connect(path):
 
 class NameCustomerCorrectionsTest(unittest.TestCase):
     def test_correct_maps_nissou_typo(self):
-        self.assertEqual(names._correct_customer_name('日綜中垣'), '日総')
-        self.assertEqual(names._correct_customer_name('日総'), '日総')
+        self.assertEqual(names._correct_customer_name('ダミー店BR'), 'ダミー略A')
+        self.assertEqual(names._correct_customer_name('ダミー略A'), 'ダミー略A')
         self.assertEqual(names._correct_customer_name('他社'), '他社')
 
     def test_correct_maps_ashuka_name(self):
@@ -58,12 +59,12 @@ class NameCustomerCorrectionsTest(unittest.TestCase):
                 c.execute(
                     '''INSERT INTO name_customers(source_key, source_index, source_name, reading, linked_name, link_status, retired)
                        VALUES(?,?,?,?,?,?,0)''',
-                    ('key-1', 1, '日綜中垣', 'にっそう', '日綜中垣', '対応'),
+                    ('key-1', 1, 'ダミー店BR', 'にっそう', 'ダミー店BR', '対応'),
                 )
                 names.schema(c)
                 row = c.execute('SELECT source_name, linked_name FROM name_customers WHERE source_key=?', ('key-1',)).fetchone()
-                self.assertEqual(row['source_name'], '日総')
-                self.assertEqual(row['linked_name'], '日総')
+                self.assertEqual(row['source_name'], 'ダミー略A')
+                self.assertEqual(row['linked_name'], 'ダミー略A')
 
     def test_schema_rewrites_existing_ashuka_customer(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -120,7 +121,7 @@ class NameCustomerCorrectionsTest(unittest.TestCase):
                 'customers': [{
                     'sourceKey': 'cust-a',
                     'sourceIndex': 1,
-                    'name': '日綜中垣',
+                    'name': 'ダミー店BR',
                     'reading': 'にっそう',
                 }],
                 'formats': [],
@@ -134,7 +135,7 @@ class NameCustomerCorrectionsTest(unittest.TestCase):
             names.import_catalog(connect, data_dir)
             with connect() as c:
                 row = c.execute('SELECT source_name FROM name_customers WHERE source_key=?', ('cust-a',)).fetchone()
-                self.assertEqual(row['source_name'], '日総')
+                self.assertEqual(row['source_name'], 'ダミー略A')
 
     def test_import_catalog_applies_ashuka_correction(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,3 +1,4 @@
+globalThis.LOCAL_TERMS = require('./dummy_local_terms.json');
 const assert = require('assert')
 const fs = require('fs')
 const path = require('path')
@@ -22,15 +23,15 @@ assert.strictEqual(fixedLabelMutatesOrders(), false)
 const formats = listFixedLabelFormats()
 assert.ok(formats.length >= 5)
 assert.strictEqual(formats[0].id, 'daruma-zenibako')
-assert.strictEqual(formats[0].name, 'だるま食品銭函工場')
+assert.strictEqual(formats[0].name, 'ダミー顧客BM銭函工場')
 assert.ok(getFixedLabelFormat('daruma-zenibako'))
 assert.strictEqual(getFixedLabelFormat('missing'), null)
 
 const expectedImageFormats = [
-  { id: 'nittetuft-2239', name: '日鉄FT', file: 'fixed-label/2239-nittetuft.jpg' },
-  { id: 'rose-delica-2-2240', name: 'ローズデリカ２課', file: 'fixed-label/2240-rose-delica-2.jpg' },
-  { id: 'rose-delica-1-2241', name: 'ローズデリカ１課', file: 'fixed-label/2241-rose-delica-1.jpg' },
-  { id: 'ishiya-2242', name: '石屋商事', file: 'fixed-label/2242-ishiya.jpg' },
+  { id: 'nittetuft-2239', name: 'ダミー店BS', file: 'fixed-label/2239-nittetuft.jpg' },
+  { id: 'rose-delica-2-2240', name: 'ダミー顧客IG２課', file: 'fixed-label/2240-rose-delica-2.jpg' },
+  { id: 'rose-delica-1-2241', name: 'ダミー顧客IG１課', file: 'fixed-label/2241-rose-delica-1.jpg' },
+  { id: 'ishiya-2242', name: 'ダミー顧客SG', file: 'fixed-label/2242-ishiya.jpg' },
 ]
 for (const exp of expectedImageFormats) {
   const f = getFixedLabelFormat(exp.id)
@@ -69,7 +70,7 @@ for (const sheets of [1, 3, 10]) {
   const html = fixedLabelPreviewHtml('daruma-zenibako', sheets)
   assert.strictEqual(count(html, /class="page"/g), sheets, `pages for ${sheets}`)
   assert.strictEqual(count(html, /class="cell"/g), sheets * 4, `cells for ${sheets}`)
-  assert.strictEqual(count(html, /だるま食品銭函工場/g), sheets * 4)
+  assert.strictEqual(count(html, /ダミー顧客BM銭函工場/g), sheets * 4)
   assert.ok(html.includes('製造１課'))
   assert.ok(html.includes('設備保全課'))
   assert.ok(html.includes('工場長'))
