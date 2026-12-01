@@ -1643,8 +1643,10 @@
   async function lookupLeaveBalanceByCode() {
     if (!canViewLeaveBalances()) return;
     const input = $('#kintaileavecodeinput');
+    const groupEl = $('#kintaileavegroup');
     const status = $('#kintaileavecodestatus');
     const raw = (input ? input.value : '').normalize('NFKC').trim();
+    const group = groupEl ? groupEl.value : 'staff';
     if (!raw) {
       clearLeaveCodeResult('社員番号（3桁）を入力してください。');
       if (input) input.focus();
@@ -1652,15 +1654,20 @@
     }
     if (status) status.textContent = '確認中…';
     try {
-      const data = await api('/api/kintai/leave-balance?code=' + encodeURIComponent(raw));
+      const qs = new URLSearchParams({ code: raw, group });
+      const data = await api('/api/kintai/leave-balance?' + qs.toString());
       if (input) input.value = '';
-      // 二重防御: 万一複数件返った場合でも入力番号に一致する人のみ表示
+      // 二重防御: 入力番号・区分に一致する人のみ表示
       const normDigits = /^\d+$/.test(raw) ? raw.replace(/^0+/, '') : '';
       const filtered = (data.people || []).filter(p => {
         const ec = String(p.employeeCode || '').normalize('NFKC').trim();
         if (!ec) return false;
         const ecDigits = /^\d+$/.test(ec) ? ec.replace(/^0+/, '') : '';
-        return ec.toLowerCase() === raw.toLowerCase() || (normDigits && ecDigits === normDigits);
+        const codeMatch = ec.toLowerCase() === raw.toLowerCase() || (normDigits && ecDigits === normDigits);
+        if (!codeMatch) return false;
+        if (group === 'staff' && p.employment && !['regular', 'contract'].includes(p.employment)) return false;
+        if (group === 'part' && p.employment && p.employment !== 'part') return false;
+        return true;
       });
       paintLeaveLookupResult({ ...data, queriedCode: raw, notFound: filtered.length === 0, people: filtered });
     } catch (e) {

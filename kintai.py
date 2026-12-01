@@ -4575,6 +4575,7 @@ def handle_get(h, c, path: str):
         if is_floor3_only and not raw_code:
             return 200, {'readOnly': True, 'codeRequired': True, 'people': []}
         if raw_code:
+            raw_group = str(_query_map(h).get('group') or '').strip().lower()
             norm_digits = raw_code.lstrip('0') if raw_code.isdigit() else ''
             fiscal_year = preferred_fiscal_start_year() or DEFAULT_FISCAL_START[0]
             people_rows = {
@@ -4592,6 +4593,10 @@ def handle_get(h, c, path: str):
                 if ec.casefold() == raw_code.casefold() or (norm_digits and ec_digits == norm_digits):
                     prow = people_rows.get(p['personId'])
                     emp = prow.get('employment', '') if prow else ''
+                    if raw_group == 'staff' and emp not in ('regular', 'contract'):
+                        continue
+                    if raw_group == 'part' and emp != 'part':
+                        continue
                     entry = {
                         'personId': p['personId'],
                         'employeeCode': ec,
