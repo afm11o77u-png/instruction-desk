@@ -305,8 +305,8 @@ body.catalog-kintai main>header .headactions{display:none}
 .shift-grid td.shift-unknown .shift-unknown-mark{display:inline;font-size:12px;font-weight:800}
 .shift-grid td.shift-task{font-weight:800;color:#1f5c45;background:#eef7f1;font-size:12px}
 .shift-grid td.shift-task .shift-task-mark{display:inline;font-size:12px;font-weight:800}
-.shift-grid td.shift-time{font-weight:700;color:#1a4a7a;background:#f3f8ff;font-size:10px}
-.shift-grid td.shift-time .shift-time-main{display:inline;font-size:10px}
+.shift-grid td.shift-time{font-weight:700;color:#1a4a7a;background:#f3f8ff;font-size:9px;padding:1px 0;letter-spacing:-.06em;overflow:hidden;font-variant-numeric:tabular-nums}
+.shift-grid td.shift-time .shift-time-main{display:inline-block;font-size:9px;letter-spacing:-.06em;transform:scaleX(.9);transform-origin:center}
 .shift-grid td.shift-time .shift-time-until{display:none}
 .shift-grid tr.shift-history .shift-name:not(.shift-emp-regular):not(.shift-emp-contract):not(.shift-emp-part){background:#faf7f3}
 .shift-empty{text-align:left!important;padding:12px!important;color:#3d5344}
@@ -476,8 +476,8 @@ body.catalog-kintai main>header .headactions{display:none}
   body.printing-shift .shift-grid td.shift-unknown .shift-unknown-mark{display:inline;font-size:11pt;font-weight:800;text-align:center}
   body.printing-shift .shift-grid td.shift-task{font-size:11pt;font-weight:800;color:#333!important;background-color:#fff!important;background-image:none!important;text-align:center;line-height:1.15;white-space:nowrap!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   body.printing-shift .shift-grid td.shift-task .shift-task-mark{display:inline;font-size:11pt;font-weight:800;text-align:center}
-  body.printing-shift .shift-grid td.shift-time{font-weight:700;color:#333!important;background-color:#fff!important;background-image:none!important;font-size:8.5pt;line-height:1.15;white-space:nowrap!important;text-align:center;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-  body.printing-shift .shift-grid td.shift-time .shift-time-main{display:inline;text-align:center;font-size:8.5pt;font-weight:700}
+  body.printing-shift .shift-grid td.shift-time{font-weight:700;color:#333!important;background-color:#fff!important;background-image:none!important;font-size:6.8pt;line-height:1.15;padding:1px 0!important;letter-spacing:-.05em;white-space:nowrap!important;text-align:center;font-variant-numeric:tabular-nums;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  body.printing-shift .shift-grid td.shift-time .shift-time-main{display:inline-block;text-align:center;font-size:6.8pt;font-weight:700;letter-spacing:-.05em}
   body.printing-shift .shift-grid td.shift-time .shift-time-until{display:none!important}
   /* カラー用: 画面と同じ薄青／薄赤。ジオメトリは白黒用と共通。×は見本どおり赤系、作業は緑系、不明は茶系 */
   body.printing-shift.print-shift-color .shift-grid td.shift-off{color:#333!important}
