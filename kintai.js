@@ -1558,8 +1558,28 @@
 
 
   let leaveLoading = false;
+  function canViewLeaveBalances() {
+    return canKintai() || (!!currentUser && currentUser.role === 'floor3');
+  }
   function paintLeaveBalances(data) {
+    const readOnly = !!data.readOnly || !canKintai();
+    document.querySelectorAll('.kintai-leave-admin-only').forEach(el => { el.hidden = readOnly; });
+    const roLead = $('#kintaileavereadonlylead');
+    if (roLead) roLead.hidden = !readOnly;
+    const summary = $('#kintaileavesummary');
+    if (summary) summary.textContent = readOnly ? '有給の現保有数一覧' : '有給の現保有数（管理簿の集計セルから読取）';
+    const head = $('#kintaileavehead');
     const body = $('#kintaileaverows');
+    if (readOnly) {
+      if (head) head.innerHTML = '<tr><th>従業員</th><th>現保有数</th><th>更新日</th></tr>';
+      body.innerHTML = (data.people || []).map(p => `<tr>
+        <td>${esc(p.name)}</td>
+        <td style="font-weight:bold;">${p.balance == null ? '—' : esc(p.balance) + '日'}</td>
+        <td>${esc(p.updatedAt ? new Date(p.updatedAt).toLocaleDateString('ja-JP') : '')}</td>
+      </tr>`).join('');
+      return;
+    }
+    if (head) head.innerHTML = '<tr><th>従業員</th><th>集計セル</th><th>現保有数</th><th>確認事項</th><th>最終読取</th></tr>';
     body.innerHTML = (data.people || []).map(p => `<tr>
       <td>${esc(p.name)}<br><small>${esc(p.employeeCode)}${p.retired ? '／退職' : ''}</small></td>
       <td><input class="kintai-leave-cell" data-person="${p.personId}" value="${esc(p.cell)}" placeholder="K3" maxlength="12" aria-label="${esc(p.name)}の集計セル"></td>
@@ -1569,7 +1589,7 @@
     </tr>`).join('');
   }
   async function loadLeaveBalances() {
-    if (!canKintai()) return;
+    if (!canViewLeaveBalances()) return;
     paintLeaveBalances(await api('/api/kintai/leave-balance'));
   }
   window.loadKintaiLeaveBalances = loadLeaveBalances;

@@ -250,12 +250,13 @@ function kintaiShiftOnly(){return currentUser?.role==='floor3'&&!(currentUser.ma
 function normalizeKintaiSection(section){
   if(section==='crimp')return 'crimp';
   if(section==='processed-stats')return 'processed-stats';
+  if(section==='leave')return 'leave';
   if(section==='shift'||kintaiShiftOnly())return 'shift';
   if(section==='bihin')return 'bihin';
   if(section==='register')return 'register';
   if(section==='summary')return 'summary';
   if(section==='daily')return 'daily';
-  if(['tot','leave','report','label-billing'].includes(section))return section;
+  if(['tot','report','label-billing'].includes(section))return section;
   return 'attendance';
 }
 function kintaiSectionFromLocation(){
@@ -310,7 +311,12 @@ async function openKintaiFromLocation(){
 }
 function syncKintaiNav(section){
   kintaiSection=normalizeKintaiSection(section);
-  document.querySelectorAll('#kintainav [data-kintai-section]').forEach(b=>{b.classList.toggle('active',b.dataset.kintaiSection===kintaiSection);b.hidden=kintaiShiftOnly()&&!['shift','crimp','processed-stats'].includes(b.dataset.kintaiSection)});
+  const shiftOnly=kintaiShiftOnly();
+  document.querySelectorAll('#kintainav [data-kintai-section]').forEach(b=>{
+    b.classList.toggle('active',b.dataset.kintaiSection===kintaiSection);
+    b.hidden=shiftOnly&&!['shift','crimp','processed-stats','leave'].includes(b.dataset.kintaiSection);
+    if(b.dataset.kintaiSection==='leave')b.textContent=shiftOnly?'有休残数の確認':'有休残数の取込';
+  });
   document.querySelectorAll('#kintainav .kintai-nav-group').forEach(group=>{group.hidden=!group.querySelector('.nav:not([hidden])')});
   const att=$('#kintaiattendance');
   const daily=$('#kintaidaily');
@@ -346,7 +352,7 @@ async function showKintaiSection(section, reportMonth){
   if(typeof listChrome==='function')listChrome();
   const heading=$('#title');
   if(heading&&document.body.classList.contains('catalog-kintai')){
-    const labels={attendance:'出勤簿・休日数',register:'共有出勤簿の取込',summary:'月別集計',daily:'日別・出勤日数',shift:'シフト表',bihin:'備品棚卸',crimp:'圧着カウンター',tot:'Touch On Time実績・コピー',leave:'有休残数の取込',report:'幹部会議報告','processed-stats':'処理済み指示書枚数'};
+    const labels={attendance:'出勤簿・休日数',register:'共有出勤簿の取込',summary:'月別集計',daily:'日別・出勤日数',shift:'シフト表',bihin:'備品棚卸',crimp:'圧着カウンター',tot:'Touch On Time実績・コピー',leave:kintaiShiftOnly()?'有休残数の確認':'有休残数の取込',report:'幹部会議報告','processed-stats':'処理済み指示書枚数'};
     if(labels[kintaiSection])heading.textContent=labels[kintaiSection];
   }
   writeKintaiLocation(kintaiSection);

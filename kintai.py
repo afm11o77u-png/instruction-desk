@@ -4551,7 +4551,7 @@ def handle_get(h, c, path: str):
             return 200, kintai_crimp.workers(c)
         return 200, kintai_crimp.list_month(c, _query_map(h).get('month'), h.user)
     denied = require_kintai(h.user)
-    if denied and shift_access_only(h.user) and is_shift_path(path):
+    if denied and shift_access_only(h.user) and (is_shift_path(path) or path == '/api/kintai/leave-balance'):
         denied = None
     if denied:
         return denied
@@ -4568,7 +4568,22 @@ def handle_get(h, c, path: str):
         year = int(q.get('year') or preferred_fiscal_start_year() or DEFAULT_FISCAL_START[0])
         return kintai_report_xlsx.export(c, year, int(q.get('personId') or 0))
     if path == '/api/kintai/leave-balance':
-        return 200, kintai_leave_balance.bundle(c)
+        data = kintai_leave_balance.bundle(c)
+        if shift_access_only(h.user) and not can_use_kintai(h.user):
+            return 200, {
+                'readOnly': True,
+                'people': [
+                    {
+                        'personId': p['personId'],
+                        'name': p['name'],
+                        'balance': p['balance'],
+                        'updatedAt': p['updatedAt'],
+                    }
+                    for p in data.get('people', [])
+                    if not p.get('retired')
+                ],
+            }
+        return 200, data
     if path == '/api/kintai/roster':
         q = _query_map(h)
         year = int(q.get('year') or preferred_fiscal_start_year() or DEFAULT_FISCAL_START[0])

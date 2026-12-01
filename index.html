@@ -453,19 +453,20 @@
 </details>
 </div>
 <div id="kintaileave" hidden>
+<p id="kintaileavereadonlylead" class="kintailead" hidden>最新の有休残数（現保有数）一覧です。更新は管理者が行います。</p>
 <details class="kintaisettings no-print" id="kintaileavepanel" open>
-<summary>有給の現保有数（管理簿の集計セルから読取）</summary>
-<p>従業員ごとに「集計」シートのセル位置（K3など）を入力してください。「セル位置を保存」で対応を記憶します。管理簿Excelを選び「設定を保存して現保有数を更新」を押すと、各セルの保存済みの値を読み取ります。従業員名とセルの対応を確認してください。</p>
-<div class="kintai-setting-actions">
+<summary id="kintaileavesummary">有給の現保有数（管理簿の集計セルから読取）</summary>
+<p class="kintai-leave-admin-only">従業員ごとに「集計」シートのセル位置（K3など）を入力してください。「セル位置を保存」で対応を記憶します。管理簿Excelを選び「設定を保存して現保有数を更新」を押すと、各セルの保存済みの値を読み取ります。従業員名とセルの対応を確認してください。</p>
+<div class="kintai-setting-actions kintai-leave-admin-only">
 <label>有給休暇管理簿Excel<input type="file" id="kintaileavefile" accept=".xlsx"></label>
 <label>Excelを開くパスワード（必要な場合）<input type="password" id="kintaileavepassword" autocomplete="off" maxlength="1024"></label>
 <button type="button" id="kintaileavesave">セル位置を保存</button>
 <button type="button" id="kintaileaveupdate">設定を保存して現保有数を更新</button>
 <button type="button" class="primary" id="kintaileaveapply">読み込んだデータを出勤簿に反映</button>
 </div>
-<p class="kintaimeta">元のExcelは変更しません。ファイル本体とパスワードは保存せず、セル位置・読取値・ファイル名・更新日時だけを保存します。表示は最新の読取時点の残数で、年度別・月別の残数ではありません。Excelの行が移動したらセル位置を直してください。</p>
-<p id="kintaileavestatus" role="status"></p>
-<div class="kintai-tablewrap"><table class="kintai-sheet"><thead><tr><th>従業員</th><th>集計セル</th><th>現保有数</th><th>確認事項</th><th>最終読取</th></tr></thead><tbody id="kintaileaverows"></tbody></table></div>
+<p class="kintaimeta kintai-leave-admin-only">元のExcelは変更しません。ファイル本体とパスワードは保存せず、セル位置・読取値・ファイル名・更新日時だけを保存します。表示は最新の読取時点の残数で、年度別・月別の残数ではありません。Excelの行が移動したらセル位置を直してください。</p>
+<p id="kintaileavestatus" class="kintai-leave-admin-only" role="status"></p>
+<div class="kintai-tablewrap"><table class="kintai-sheet"><thead id="kintaileavehead"><tr><th>従業員</th><th>集計セル</th><th>現保有数</th><th>確認事項</th><th>最終読取</th></tr></thead><tbody id="kintaileaverows"></tbody></table></div>
 </details>
 </div>
 <div id="kintaicrimp" hidden>
