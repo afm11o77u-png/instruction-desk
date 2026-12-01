@@ -1571,6 +1571,47 @@
     if (status) status.textContent = msg;
     if (resBox) resBox.innerHTML = '';
   }
+  function readOnlyAttendanceTableHtml(p) {
+    if (!p || !Array.isArray(p.months) || !p.months.length) return '';
+    const cols = [
+      '月', '出勤日数', '休日数', '累計休日数', '年間休日残数',
+      '有給取得日数', '有給累計取得日数', '有給残数', '有給休暇起算日',
+      '普通勤務時間', '残業時間', '勤務時間計',
+    ];
+    const head = cols.map(name => `<th>${esc(name)}</th>`).join('');
+    const rows = p.months.map(m => {
+      const label = `${m.year}/${String(m.month).padStart(2, '0')}`;
+      return `<tr>
+        <td class="kintai-month">${esc(label)}</td>
+        ${sheetCell(dayText(m.workDays))}
+        ${sheetCell(m.holidayDays == null ? (m.workDays != null ? '未確定' : '') : dayText(m.holidayDays))}
+        ${sheetCell(dayText(m.holidayCumulative))}
+        ${m.holidayRemaining == null
+          ? `<td class="kintai-blank" title="${esc(m.holidayAllowanceNote || '')}">${esc(m.holidayAllowanceNote || '')}</td>`
+          : sheetCell(dayText(m.holidayRemaining))}
+        ${sheetCell(dayText(m.paidLeaveDays))}
+        ${sheetCell(dayText(m.paidLeaveCumulative))}
+        ${m.paidLeaveShowsRead
+          ? `<td title="${esc(m.paidLeaveRemainingNote || 'この取得日に読み取った現保有数です。')}">${esc(dayText(m.paidLeaveRemaining))}</td>`
+          : '<td class="kintai-blank"></td>'}
+        ${sheetCell(m.paidLeaveBaseDate || '')}
+        ${sheetCell(m.ordinaryHm)}
+        ${sheetCell(m.overtimeHm)}
+        ${sheetCell(m.totalHm)}
+      </tr>`;
+    }).join('');
+    const fy = p.fiscalStartYear ? `${p.fiscalStartYear}年2月〜${p.fiscalStartYear + 1}年1月` : '';
+    return `
+      <div style="margin-top:14px;">
+        <div style="font-weight:bold;color:#1b5e20;margin-bottom:6px;font-size:0.95rem;">
+          出勤簿・休日数${fy ? `（${esc(fy)}）` : ''}
+        </div>
+        <div class="kintai-tablewrap">
+          <table class="kintai-sheet kintai-person-sheet"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>
+        </div>
+      </div>
+    `;
+  }
   function paintLeaveLookupResult(data) {
     const status = $('#kintaileavecodestatus');
     const resBox = $('#kintaileavecoderesult');
@@ -1584,14 +1625,17 @@
     }
     if (status) status.textContent = '確認が終わったら「表示を消す」を押してください（60秒後に自動で消えます）。';
     resBox.innerHTML = list.map(p => `
-      <div style="margin-top:12px;padding:18px 20px;background:#f1f8f2;border:2px solid #2e7d32;border-radius:10px;">
-        <div style="font-size:0.9rem;color:#555;margin-bottom:4px;">社員番号：${esc(p.employeeCode || '')}</div>
-        <div style="font-size:1.35rem;font-weight:bold;color:#1b5e20;margin-bottom:10px;">${esc(p.name)}</div>
-        <div style="display:flex;align-items:baseline;gap:10px;margin-bottom:6px;">
-          <span style="font-size:0.95rem;color:#444;">現在の有休残数：</span>
-          <strong style="font-size:2rem;color:#1b5e20;">${p.balance == null ? '未登録' : esc(p.balance) + '日'}</strong>
+      <div style="margin-top:12px;">
+        <div style="max-width:560px;padding:18px 20px;background:#f1f8f2;border:2px solid #2e7d32;border-radius:10px;">
+          <div style="font-size:0.9rem;color:#555;margin-bottom:4px;">社員番号：${esc(p.employeeCode || '')}${p.employment ? `（${esc(EMP[p.employment] || p.employment)}）` : ''}</div>
+          <div style="font-size:1.35rem;font-weight:bold;color:#1b5e20;margin-bottom:10px;">${esc(p.name)}</div>
+          <div style="display:flex;align-items:baseline;gap:10px;margin-bottom:6px;">
+            <span style="font-size:0.95rem;color:#444;">現在の有休残数：</span>
+            <strong style="font-size:2rem;color:#1b5e20;">${p.balance == null ? '未登録' : esc(p.balance) + '日'}</strong>
+          </div>
+          <div style="font-size:0.85rem;color:#666;">更新日：${esc(p.updatedAt ? new Date(p.updatedAt).toLocaleDateString('ja-JP') : '未更新')}</div>
         </div>
-        <div style="font-size:0.85rem;color:#666;">更新日：${esc(p.updatedAt ? new Date(p.updatedAt).toLocaleDateString('ja-JP') : '未更新')}</div>
+        ${readOnlyAttendanceTableHtml(p)}
       </div>
     `).join('');
     leaveAutoClearTimer = setTimeout(() => clearLeaveCodeResult('一定時間が経過したため表示を消去しました。'), 60000);
@@ -1625,9 +1669,12 @@
   }
   function paintLeaveBalances(data) {
     const readOnly = !!data.readOnly || !canKintai();
+    const isOwner = !!currentUser && currentUser.role === 'owner';
     document.querySelectorAll('.kintai-leave-admin-only').forEach(el => { el.hidden = readOnly; });
     const lookupBox = $('#kintaileavelookup');
-    if (lookupBox) lookupBox.hidden = !readOnly;
+    const ownerHead = $('#kintaileavelookupownerhead');
+    if (lookupBox) lookupBox.hidden = !(readOnly || isOwner);
+    if (ownerHead) ownerHead.hidden = !(!readOnly && isOwner);
     if (readOnly) {
       clearLeaveCodeResult('');
       const input = $('#kintaileavecodeinput');

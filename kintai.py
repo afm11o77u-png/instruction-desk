@@ -4576,6 +4576,11 @@ def handle_get(h, c, path: str):
             return 200, {'readOnly': True, 'codeRequired': True, 'people': []}
         if raw_code:
             norm_digits = raw_code.lstrip('0') if raw_code.isdigit() else ''
+            fiscal_year = preferred_fiscal_start_year() or DEFAULT_FISCAL_START[0]
+            people_rows = {
+                r['id']: dict(r)
+                for r in c.execute('SELECT * FROM kintai_people WHERE active=1 AND COALESCE(retired,0)=0').fetchall()
+            }
             matched = []
             for p in data.get('people', []):
                 if p.get('retired'):
@@ -4585,13 +4590,20 @@ def handle_get(h, c, path: str):
                     continue
                 ec_digits = ec.lstrip('0') if ec.isdigit() else ''
                 if ec.casefold() == raw_code.casefold() or (norm_digits and ec_digits == norm_digits):
-                    matched.append({
+                    prow = people_rows.get(p['personId'])
+                    emp = prow.get('employment', '') if prow else ''
+                    entry = {
                         'personId': p['personId'],
                         'employeeCode': ec,
                         'name': p['name'],
+                        'employment': emp,
                         'balance': p['balance'],
                         'updatedAt': p['updatedAt'],
-                    })
+                    }
+                    if prow and emp in ('regular', 'contract'):
+                        entry['fiscalStartYear'] = fiscal_year
+                        entry['months'] = _person_fiscal_months(c, prow, fiscal_year)
+                    matched.append(entry)
             return 200, {
                 'readOnly': True,
                 'codeRequired': True,
