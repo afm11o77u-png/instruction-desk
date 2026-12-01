@@ -50,17 +50,22 @@ def schema(c):
         {cols},
         updated_at TEXT NOT NULL DEFAULT '',
         updated_by TEXT NOT NULL DEFAULT '',
-        spec TEXT
+        spec TEXT,
+        name_id TEXT
     )''')
     c.execute('''CREATE TABLE IF NOT EXISTS name_source_history (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         at TEXT NOT NULL, actor TEXT NOT NULL DEFAULT '', action TEXT NOT NULL,
         row_id INTEGER, format_id INTEGER, detail TEXT NOT NULL DEFAULT '{}',
-        spec TEXT
+        spec TEXT,
+        name_id TEXT
     )''')
     for table in ('name_source_rows', 'name_source_history'):
-        if 'spec' not in _table_cols(c, table):
+        existing_cols = _table_cols(c, table)
+        if 'spec' not in existing_cols:
             c.execute(f'ALTER TABLE {table} ADD COLUMN spec TEXT')
+        if 'name_id' not in existing_cols:
+            c.execute(f'ALTER TABLE {table} ADD COLUMN name_id TEXT')
     c.execute('''CREATE TABLE IF NOT EXISTS name_source_api_keys (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         pc_name TEXT NOT NULL,
@@ -114,9 +119,9 @@ def _owner(user):
     return _require(user)
 
 
-def _history(c, user, action, row_id=None, format_id=None, detail=None, spec=None):
-    c.execute('INSERT INTO name_source_history(at, actor, action, row_id, format_id, detail, spec) VALUES(?,?,?,?,?,?,?)',
-              (_now(), (user['name'] if user else '') or '', action, row_id, format_id, json.dumps(detail or {}, ensure_ascii=False), spec))
+def _history(c, user, action, row_id=None, format_id=None, detail=None, spec=None, name_id=None):
+    c.execute('INSERT INTO name_source_history(at, actor, action, row_id, format_id, detail, spec, name_id) VALUES(?,?,?,?,?,?,?,?)',
+              (_now(), (user['name'] if user else '') or '', action, row_id, format_id, json.dumps(detail or {}, ensure_ascii=False), spec, name_id))
 
 
 def backup_db(c, label):
@@ -146,6 +151,7 @@ def _row_dict(row):
     for key in TEXT_KEYS:
         item[key] = row[key]
     item['name_id'] = _id_text(row['format_id'])
+    item['nameId'] = (row['name_id'] or '') if 'name_id' in row.keys() else ''
     item['spec'] = _load_spec(row['spec'] if 'spec' in row.keys() else None)
     return item
 
@@ -160,8 +166,10 @@ def list_rows(handler, c):
         return blocked
     meta = c.execute("SELECT value FROM settings WHERE key='name_source_meta'").fetchone()
     meta = json.loads(meta['value']) if meta else {}
+    cols = [{'key': k, 'label': v} for k, v in COLUMNS]
+    cols.insert(1, {'key': 'nameId', 'label': 'ネームID'})
     return 200, {
-        'columns': [{'key': k, 'label': v} for k, v in COLUMNS],
+        'columns': cols,
         'syncFields': list(SYNC_FIELDS),
         'rows': [_row_dict(r) for r in _rows(c)],
         'meta': {'importedAt': meta.get('importedAt') or '', 'fileName': meta.get('fileName') or ''},
@@ -335,6 +343,36 @@ def _as_int(value):
     if isinstance(value, float) and value.is_integer():
         return int(value)
     return None
+
+
+def _extract_name_id(spec_value, kind='row'):
+    """統合ネームラベル側の行識別子（spec.app.kind、0 も有効）を取り出す。無ければ None。"""
+    if kind != 'row':
+        return None
+    app = _spec_app(spec_value)
+    app_kind = _as_int(app.get('kind'))
+    if app_kind is None or app_kind < 0:
+        return None
+    return str(app_kind)
+
+
+def backfill_name_ids(c):
+    """既に spec がある行の name_id を spec.app.kind から埋める（spec は変更しない）。件数のみ返す。"""
+    schema(c)
+    candidates = c.execute(
+        "SELECT id, kind, spec FROM name_source_rows "
+        "WHERE (name_id IS NULL OR name_id = '') AND spec IS NOT NULL AND spec != ''"
+    ).fetchall()
+    updates = []
+    for row in candidates:
+        nid = _extract_name_id(row['spec'], row['kind'])
+        if nid is not None:
+            updates.append((nid, row['id']))
+    if not updates:
+        return {'checked': len(candidates), 'updated': 0, 'backup': ''}
+    backup = backup_db(c, 'pre-name-source-name-id')
+    c.executemany('UPDATE name_source_rows SET name_id=? WHERE id=?', updates)
+    return {'checked': len(candidates), 'updated': len(updates), 'backup': backup}
 
 
 def _match_key(kind, customer, spec_value):
@@ -678,31 +716,34 @@ def _apply_json(c, user, preview, backup, filename):
     for row in deleted:
         c.execute('DELETE FROM name_source_rows WHERE id=?', (row['id'],))
         _history(c, user, '行削除', row['id'], row['format_id'], {'row': dict(row), 'via': 'json'},
-                 row['spec'] if 'spec' in row.keys() else None)
+                 row['spec'] if 'spec' in row.keys() else None,
+                 row['name_id'] if 'name_id' in row.keys() else None)
     cols = ', '.join(TEXT_KEYS)
     marks = ','.join('?' * len(TEXT_KEYS))
     sets = ', '.join(f'{key}=?' for key in TEXT_KEYS)
     for position, (item, row) in enumerate(pairs, start=1):
         merged = {key: _kept_text(item, row, key) for key in TEXT_KEYS}
         format_id = _kept_format_id(item, row)
+        name_id_val = _extract_name_id(item['spec'], item['kind'])
         values = [merged[key] for key in TEXT_KEYS]
         if row is None:
             c.execute(
-                f'INSERT INTO name_source_rows(position, kind, format_id, {cols}, spec, updated_at, updated_by) '
-                f'VALUES(?,?,?,{marks},?,?,?)',
-                [position, item['kind'], format_id] + values + [item['spec'], now, actor])
+                f'INSERT INTO name_source_rows(position, kind, format_id, {cols}, spec, name_id, updated_at, updated_by) '
+                f'VALUES(?,?,?,{marks},?,?,?,?)',
+                [position, item['kind'], format_id] + values + [item['spec'], name_id_val, now, actor])
             row_id = c.execute('SELECT last_insert_rowid()').fetchone()[0]
-            _history(c, user, '行追加', row_id, format_id, {'via': 'json', 'index': item['index']}, item['spec'])
+            _history(c, user, '行追加', row_id, format_id, {'via': 'json', 'index': item['index']}, item['spec'], name_id_val)
             continue
         diffs = _row_diffs(item, row)
+        existing_nid = row['name_id'] if 'name_id' in row.keys() else None
         if diffs:
             c.execute(
-                f'UPDATE name_source_rows SET position=?, kind=?, format_id=?, {sets}, spec=?, updated_at=?, updated_by=? WHERE id=?',
-                [position, item['kind'], format_id] + values + [item['spec'], now, actor, row['id']])
+                f'UPDATE name_source_rows SET position=?, kind=?, format_id=?, {sets}, spec=?, name_id=?, updated_at=?, updated_by=? WHERE id=?',
+                [position, item['kind'], format_id] + values + [item['spec'], name_id_val, now, actor, row['id']])
             _history(c, user, '編集', row['id'], format_id,
-                     {'via': 'json', 'fields': [d['field'] for d in diffs]}, item['spec'])
-        elif row['position'] != position:
-            c.execute('UPDATE name_source_rows SET position=? WHERE id=?', (position, row['id']))
+                     {'via': 'json', 'fields': [d['field'] for d in diffs]}, item['spec'], name_id_val)
+        elif row['position'] != position or existing_nid != name_id_val:
+            c.execute('UPDATE name_source_rows SET position=?, name_id=? WHERE id=?', (position, name_id_val, row['id']))
     counts = preview['counts']
     meta = {'importedAt': now, 'fileName': filename, 'backup': backup, 'via': 'json'}
     c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('name_source_meta', ?)",
@@ -1356,6 +1397,7 @@ def _export_api_row(row):
         'form_name': row['form_name'] or '',
         'dims': row['dims'] or '',
         'name_id': _id_text(row['format_id']),
+        'nameId': (row['name_id'] or '') if 'name_id' in row.keys() else '',
         'spec': spec if spec is not None else {},
     }
 

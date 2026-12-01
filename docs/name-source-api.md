@@ -65,6 +65,7 @@ Authorization: Bearer <端末ごとのAPIキー>
       "form_name": "サンプル形式A",
       "dims": "50x18",
       "name_id": "NM-000001",
+      "nameId": "1",
       "spec": {
         "specVersion": 1,
         "app": {
@@ -95,11 +96,12 @@ Authorization: Bearer <端末ごとのAPIキー>
       "form_name": "",
       "dims": "",
       "name_id": "",
+      "nameId": "",
       "spec": {}
     }
   ]
 }
 ```
 
-- `rows` の各要素のキー構成は JSON 取り込み形式（`docs/name-source-json.md`）と同じです。
+- `rows` の各要素のキー構成は JSON 取り込み形式（`docs/name-source-json.md`）と同じ項目に加え、統合ネームラベル側の識別子 `nameId`（`spec.app.kind` を文字列化した値、未設定・補足行は `""`）を含みます。
 - `spec` は保存されている JSON オブジェクトを解釈せずそのまま返します（未設定時・補足行は `{}`）。

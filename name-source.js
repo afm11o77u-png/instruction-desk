@@ -68,7 +68,7 @@ function nsClick(e){
  if(e.target.closest('[data-ns-add]'))return nsAdd(id);
  if(e.target.closest('[data-ns-del]'))return nsDelete(id);
  const td=e.target.closest('td[data-field]');
- if(!td||!ns.canEdit||td.querySelector('textarea'))return;
+ if(!td||!ns.canEdit||td.dataset.field==='nameId'||td.querySelector('textarea'))return;
  const row=ns.rows.find(r=>r.id===id);const field=td.dataset.field;const old=row[field]||'';
  const ta=document.createElement('textarea');ta.value=old;ta.rows=Math.max(2,old.split('\n').length);
  td.textContent='';td.append(ta);ta.focus();
