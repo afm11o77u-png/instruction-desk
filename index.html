@@ -453,8 +453,17 @@
 </details>
 </div>
 <div id="kintaileave" hidden>
-<p id="kintaileavereadonlylead" class="kintailead" hidden>最新の有休残数（現保有数）一覧です。更新は管理者が行います。</p>
-<details class="kintaisettings no-print" id="kintaileavepanel" open>
+<div id="kintaileavelookup" hidden style="max-width:560px;">
+  <p class="kintailead">自分の社員番号（3桁）を入力すると、最新の有休残数を確認できます。</p>
+  <form id="kintaileavecodeform" class="kintaifilters" onsubmit="return false" style="align-items:flex-end;">
+    <label>社員番号（3桁）<input type="text" id="kintaileavecodeinput" inputmode="numeric" autocomplete="off" maxlength="10" placeholder="例: 009" style="width:140px;font-size:1.1rem;font-family:monospace;"></label>
+    <button type="submit" class="primary" id="kintaileavecodesubmit">確認する</button>
+    <button type="button" id="kintaileavecodeclear">表示を消す</button>
+  </form>
+  <p id="kintaileavecodestatus" role="status" class="kintaimeta"></p>
+  <div id="kintaileavecoderesult"></div>
+</div>
+<details class="kintaisettings no-print kintai-leave-admin-only" id="kintaileavepanel" open>
 <summary id="kintaileavesummary">有給の現保有数（管理簿の集計セルから読取）</summary>
 <p class="kintai-leave-admin-only">従業員ごとに「集計」シートのセル位置（K3など）を入力してください。「セル位置を保存」で対応を記憶します。管理簿Excelを選び「設定を保存して現保有数を更新」を押すと、各セルの保存済みの値を読み取ります。従業員名とセルの対応を確認してください。</p>
 <div class="kintai-setting-actions kintai-leave-admin-only">

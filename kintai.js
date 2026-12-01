@@ -1558,27 +1558,78 @@
 
 
   let leaveLoading = false;
+  let leaveAutoClearTimer = null;
   function canViewLeaveBalances() {
     return canKintai() || (!!currentUser && currentUser.role === 'floor3');
+  }
+  function clearLeaveCodeResult(msg = '') {
+    if (leaveAutoClearTimer) { clearTimeout(leaveAutoClearTimer); leaveAutoClearTimer = null; }
+    const input = $('#kintaileavecodeinput');
+    const status = $('#kintaileavecodestatus');
+    const resBox = $('#kintaileavecoderesult');
+    if (input) input.value = '';
+    if (status) status.textContent = msg;
+    if (resBox) resBox.innerHTML = '';
+  }
+  function paintLeaveLookupResult(data) {
+    const status = $('#kintaileavecodestatus');
+    const resBox = $('#kintaileavecoderesult');
+    if (!resBox) return;
+    if (leaveAutoClearTimer) { clearTimeout(leaveAutoClearTimer); leaveAutoClearTimer = null; }
+    const list = data.people || [];
+    if (!list.length) {
+      if (status) status.textContent = data.notFound ? `番号「${data.queriedCode || ''}」に該当する従業員が見つかりませんでした。` : '';
+      resBox.innerHTML = '';
+      return;
+    }
+    if (status) status.textContent = '確認が終わったら「表示を消す」を押してください（60秒後に自動で消えます）。';
+    resBox.innerHTML = list.map(p => `
+      <div style="margin-top:12px;padding:18px 20px;background:#f1f8f2;border:2px solid #2e7d32;border-radius:10px;">
+        <div style="font-size:0.9rem;color:#555;margin-bottom:4px;">社員番号：${esc(p.employeeCode || '')}</div>
+        <div style="font-size:1.35rem;font-weight:bold;color:#1b5e20;margin-bottom:10px;">${esc(p.name)}</div>
+        <div style="display:flex;align-items:baseline;gap:10px;margin-bottom:6px;">
+          <span style="font-size:0.95rem;color:#444;">現在の有休残数：</span>
+          <strong style="font-size:2rem;color:#1b5e20;">${p.balance == null ? '未登録' : esc(p.balance) + '日'}</strong>
+        </div>
+        <div style="font-size:0.85rem;color:#666;">更新日：${esc(p.updatedAt ? new Date(p.updatedAt).toLocaleDateString('ja-JP') : '未更新')}</div>
+      </div>
+    `).join('');
+    leaveAutoClearTimer = setTimeout(() => clearLeaveCodeResult('一定時間が経過したため表示を消去しました。'), 60000);
+  }
+  async function lookupLeaveBalanceByCode() {
+    if (!canViewLeaveBalances()) return;
+    const input = $('#kintaileavecodeinput');
+    const status = $('#kintaileavecodestatus');
+    const raw = (input ? input.value : '').normalize('NFKC').trim();
+    if (!raw) {
+      clearLeaveCodeResult('社員番号（3桁）を入力してください。');
+      if (input) input.focus();
+      return;
+    }
+    if (status) status.textContent = '確認中…';
+    try {
+      const data = await api('/api/kintai/leave-balance?code=' + encodeURIComponent(raw));
+      if (input) input.value = '';
+      paintLeaveLookupResult(data);
+    } catch (e) {
+      if (status) status.textContent = e.message || '照会に失敗しました。';
+    }
   }
   function paintLeaveBalances(data) {
     const readOnly = !!data.readOnly || !canKintai();
     document.querySelectorAll('.kintai-leave-admin-only').forEach(el => { el.hidden = readOnly; });
-    const roLead = $('#kintaileavereadonlylead');
-    if (roLead) roLead.hidden = !readOnly;
-    const summary = $('#kintaileavesummary');
-    if (summary) summary.textContent = readOnly ? '有給の現保有数一覧' : '有給の現保有数（管理簿の集計セルから読取）';
-    const head = $('#kintaileavehead');
-    const body = $('#kintaileaverows');
+    const lookupBox = $('#kintaileavelookup');
+    if (lookupBox) lookupBox.hidden = !readOnly;
     if (readOnly) {
-      if (head) head.innerHTML = '<tr><th>従業員</th><th>現保有数</th><th>更新日</th></tr>';
-      body.innerHTML = (data.people || []).map(p => `<tr>
-        <td>${esc(p.name)}</td>
-        <td style="font-weight:bold;">${p.balance == null ? '—' : esc(p.balance) + '日'}</td>
-        <td>${esc(p.updatedAt ? new Date(p.updatedAt).toLocaleDateString('ja-JP') : '')}</td>
-      </tr>`).join('');
+      clearLeaveCodeResult('');
+      const input = $('#kintaileavecodeinput');
+      if (input) setTimeout(() => input.focus(), 50);
       return;
     }
+    const summary = $('#kintaileavesummary');
+    if (summary) summary.textContent = '有給の現保有数（管理簿の集計セルから読取）';
+    const head = $('#kintaileavehead');
+    const body = $('#kintaileaverows');
     if (head) head.innerHTML = '<tr><th>従業員</th><th>集計セル</th><th>現保有数</th><th>確認事項</th><th>最終読取</th></tr>';
     body.innerHTML = (data.people || []).map(p => `<tr>
       <td>${esc(p.name)}<br><small>${esc(p.employeeCode)}${p.retired ? '／退職' : ''}</small></td>
@@ -1719,6 +1770,17 @@
       $('#kintaileavesave').onclick = () => saveLeaveBalances('save');
       $('#kintaileaveupdate').onclick = () => saveLeaveBalances('update');
       if ($('#kintaileaveapply')) $('#kintaileaveapply').onclick = () => saveLeaveBalances('apply');
+    }
+    const leaveCodeForm = $('#kintaileavecodeform');
+    if (leaveCodeForm && !leaveCodeForm.dataset.bound) {
+      leaveCodeForm.dataset.bound = '1';
+      leaveCodeForm.onsubmit = e => { e.preventDefault(); lookupLeaveBalanceByCode(); };
+      const leaveCodeClear = $('#kintaileavecodeclear');
+      if (leaveCodeClear) leaveCodeClear.onclick = () => {
+        clearLeaveCodeResult('');
+        const inp = $('#kintaileavecodeinput');
+        if (inp) inp.focus();
+      };
     }
     const rosterBtn = $('#kintairosteropen');
     if (rosterBtn) rosterBtn.onclick = () => {

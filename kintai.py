@@ -4570,18 +4570,33 @@ def handle_get(h, c, path: str):
     if path == '/api/kintai/leave-balance':
         data = kintai_leave_balance.bundle(c)
         if shift_access_only(h.user) and not can_use_kintai(h.user):
-            return 200, {
-                'readOnly': True,
-                'people': [
-                    {
+            import unicodedata
+            raw_code = unicodedata.normalize('NFKC', str(_query_map(h).get('code') or '')).strip()
+            if not raw_code:
+                return 200, {'readOnly': True, 'codeRequired': True, 'people': []}
+            norm_digits = raw_code.lstrip('0') if raw_code.isdigit() else ''
+            matched = []
+            for p in data.get('people', []):
+                if p.get('retired'):
+                    continue
+                ec = unicodedata.normalize('NFKC', str(p.get('employeeCode') or '')).strip()
+                if not ec:
+                    continue
+                ec_digits = ec.lstrip('0') if ec.isdigit() else ''
+                if ec.casefold() == raw_code.casefold() or (norm_digits and ec_digits == norm_digits):
+                    matched.append({
                         'personId': p['personId'],
+                        'employeeCode': ec,
                         'name': p['name'],
                         'balance': p['balance'],
                         'updatedAt': p['updatedAt'],
-                    }
-                    for p in data.get('people', [])
-                    if not p.get('retired')
-                ],
+                    })
+            return 200, {
+                'readOnly': True,
+                'codeRequired': True,
+                'queriedCode': raw_code,
+                'notFound': len(matched) == 0,
+                'people': matched,
             }
         return 200, data
     if path == '/api/kintai/roster':
