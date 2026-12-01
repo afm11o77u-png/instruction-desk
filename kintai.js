@@ -1124,6 +1124,34 @@
       <td></td><td class="exec-num">${esc(fmtYen(bt.usageAmount))}</td>
     </tr>`;
 
+    const bm = data.bihinMonthlyUsage || {};
+    const bmMonths = bm.months || [];
+    const bmRowsData = bm.rows || [];
+    let bihinMonthlyHtml = '';
+    if (bmMonths.length && bmRowsData.length) {
+      const bmHeadCols = bmMonths.map(mon => `<th class="${mon.isTarget ? 'is-target-month' : ''}">${esc(mon.label || '')}</th>`).join('');
+      const bmBody = bmRowsData.map(r => {
+        const unit = r.unit ? `（${r.unit}）` : '';
+        const vals = r.values || [];
+        const incs = r.incomplete || [];
+        const cells = bmMonths.map((mon, idx) => {
+          const cls = `exec-num${mon.isTarget ? ' is-target-month' : ''}`;
+          if (incs[idx]) return `<td class="exec-center${mon.isTarget ? ' is-target-month' : ''}">—</td>`;
+          const v = vals[idx];
+          return `<td class="${cls}">${v == null || v === '' ? '' : esc(fmtNum(v))}</td>`;
+        }).join('');
+        const totText = r.total == null || r.total === '' ? '' : esc(fmtNum(r.total));
+        return `<tr><td>${esc((r.name || '') + unit)}</td>${cells}<td class="exec-num exec-bihin-monthly-total">${totText}</td></tr>`;
+      }).join('');
+      bihinMonthlyHtml = `<div class="exec-bihin-monthly">
+        <h4>備品 使用数 月別推移（${esc(bm.fiscalLabel || '')}）</h4>
+        <table class="exec-bihin-monthly-table">
+          <thead><tr><th class="exec-bihin-monthly-name">品名（単位）</th>${bmHeadCols}<th>累計</th></tr></thead>
+          <tbody>${bmBody}</tbody>
+        </table>
+      </div>`;
+    }
+
     const crimp = data.crimp;
     let crimpTable = '';
     if (crimp) {
@@ -1194,6 +1222,7 @@
               </thead>
               <tbody>${bRows}${bTotal}</tbody>
             </table>
+            ${bihinMonthlyHtml}
           </div>
           <div class="exec-col-right">
             ${crimpTable}
@@ -1232,6 +1261,7 @@
         </thead>
         <tbody>${bRows}${bTotal}</tbody>
       </table>
+      ${bihinMonthlyHtml}
       ${crimpTable}
       ${ordersPrintSection}
     </div>`;

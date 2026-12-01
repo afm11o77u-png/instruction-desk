@@ -149,6 +149,100 @@ def _resolve_fy(year: int, month: int, fiscal_start_year) -> int:
     return int(year) if int(month) >= 2 else int(year) - 1
 
 
+def _bihin_monthly_usage(c, fy: int, target_year: int, target_month: int, current_sheet: dict) -> dict:
+    """年度（2月〜翌1月）の備品ごとの月別使用数を集計する（対象月まで表示、未来月は空）。"""
+    fy = int(fy)
+    cutoff = (int(target_year), int(target_month))
+    ym_list = [(fy, mm) for mm in range(2, 13)] + [(fy + 1, 1)]
+    months = [
+        {
+            'year': my,
+            'month': mm,
+            'key': f'{my:04d}-{mm:02d}',
+            'label': f'{mm}月',
+            'active': (my, mm) <= cutoff,
+            'isTarget': (my, mm) == cutoff,
+        }
+        for my, mm in ym_list
+    ]
+
+    def row_key(r: dict):
+        iid = r.get('itemId')
+        if iid not in (None, ''):
+            return ('id', str(iid))
+        return ('name', str(r.get('category') or '').strip(), str(r.get('name') or '').strip(), str(r.get('unit') or '').strip())
+
+    # 並び順は当月シートの行順を基準にする
+    ordered_keys = []
+    meta = {}
+    for r in current_sheet.get('rows') or []:
+        if not isinstance(r, dict):
+            continue
+        k = row_key(r)
+        if k not in meta:
+            ordered_keys.append(k)
+            meta[k] = {
+                'category': str(r.get('category') or ''),
+                'name': str(r.get('name') or ''),
+                'unit': str(r.get('unit') or ''),
+            }
+
+    values_by_key: dict = {k: [None] * 12 for k in ordered_keys}
+    incomplete_by_key: dict = {k: [False] * 12 for k in ordered_keys}
+
+    for idx, (my, mm) in enumerate(ym_list):
+        if (my, mm) > cutoff:
+            continue
+        sheet = current_sheet if (my, mm) == cutoff else kintai_bihin.get_sheet(c, my, mm)
+        if not sheet.get('exists'):
+            continue
+        for r in sheet.get('rows') or []:
+            if not isinstance(r, dict):
+                continue
+            k = row_key(r)
+            if k not in meta:
+                ordered_keys.append(k)
+                meta[k] = {
+                    'category': str(r.get('category') or ''),
+                    'name': str(r.get('name') or ''),
+                    'unit': str(r.get('unit') or ''),
+                }
+                values_by_key[k] = [None] * 12
+                incomplete_by_key[k] = [False] * 12
+            if r.get('usageIncomplete'):
+                incomplete_by_key[k][idx] = True
+            else:
+                q = _num(r.get('usageQty'))
+                if q is not None:
+                    values_by_key[k][idx] = q
+
+    out_rows = []
+    for k in ordered_keys:
+        vals = values_by_key[k]
+        inc = incomplete_by_key[k]
+        numeric = [v for v in vals if v is not None]
+        if numeric:
+            s = sum(numeric)
+            total = int(s) if float(s).is_integer() else round(float(s), 3)
+        else:
+            total = None
+        out_rows.append({
+            'category': meta[k]['category'],
+            'name': meta[k]['name'],
+            'unit': meta[k]['unit'],
+            'values': vals,
+            'incomplete': inc,
+            'total': total,
+        })
+
+    return {
+        'fiscalStartYear': fy,
+        'fiscalLabel': f'{fy}年度（{fy}年2月〜{fy + 1}年1月）',
+        'months': months,
+        'rows': out_rows,
+    }
+
+
 def bundle(c, year, month, fiscal_start_year, summary_fn) -> dict:
     y, m = kintai_bihin._parse_year_month(year, month)
     fy = _resolve_fy(y, m, fiscal_start_year)
@@ -157,6 +251,7 @@ def bundle(c, year, month, fiscal_start_year, summary_fn) -> dict:
     ym = f'{y:04d}-{m:02d}'
     crimp = kintai_crimp.list_month(c, ym)
     bihin_sheet = kintai_bihin.get_sheet(c, y, m)
+    bihin_monthly_usage = _bihin_monthly_usage(c, fy, y, m, bihin_sheet)
 
     # 処理済み指示書枚数（報告対象月以前の月のみ。未来月は隠す）
     processed_orders = None
@@ -199,6 +294,7 @@ def bundle(c, year, month, fiscal_start_year, summary_fn) -> dict:
         'fiscalStartYear': fy,
         'summary': summary,
         'bihin': bihin_sheet,
+        'bihinMonthlyUsage': bihin_monthly_usage,
         'processedOrders': processed_orders,
         'crimp': {
             'rows': [{'day': row['day'], 'reading': row['reading'], 'diff': row['diff']} for row in crimp['rows']],
@@ -480,6 +576,47 @@ def workbook(report: dict) -> bytes:
     rows_xml.append(f'<row r="{rn}" ht="19" customHeight="1">{"".join(tcells)}</row>')
     merges.append(f'A{rn}:D{rn}')
 
+    # ==================== 3-2. 備品 使用数 月別推移 ====================
+    bihin_monthly = report.get('bihinMonthlyUsage') or {}
+    bm_months = bihin_monthly.get('months') or []
+    bm_rows = bihin_monthly.get('rows') or []
+    if bm_months and bm_rows:
+        rn += 2
+        bm_label = bihin_monthly.get('fiscalLabel') or f'{report.get("fiscalStartYear", y)}年度'
+        bm_end_col = 2 + len(bm_months)  # A:B=品名(単位), C..N=12か月, O=累計
+        rows_xml.append(
+            f'<row r="{rn}" ht="22" customHeight="1">{_cell(0, rn, f"3-2. 備品 使用数 月別推移（{bm_label}）", S_SECTION)}</row>'
+        )
+        merges.append(f'A{rn}:{_col(bm_end_col)}{rn}')
+        rn += 1
+
+        bm_head = _range_cells(rn, 0, 1, '品名（単位）', S_HEAD)
+        merges.append(f'A{rn}:B{rn}')
+        for mi, mon in enumerate(bm_months):
+            bm_head.append(_cell(2 + mi, rn, mon.get('label') or '', S_HEAD))
+        bm_head.append(_cell(bm_end_col, rn, '累計', S_HEAD))
+        rows_xml.append(f'<row r="{rn}" ht="18" customHeight="1">{"".join(bm_head)}</row>')
+        rn += 1
+
+        for br in bm_rows:
+            unit = br.get('unit') or ''
+            name_label = f"{br.get('name') or ''}（{unit}）" if unit else (br.get('name') or '')
+            bcells = _range_cells(rn, 0, 1, name_label, S_TEXT)
+            merges.append(f'A{rn}:B{rn}')
+            vals = br.get('values') or []
+            incs = br.get('incomplete') or []
+            for mi in range(len(bm_months)):
+                v = vals[mi] if mi < len(vals) else None
+                inc = incs[mi] if mi < len(incs) else False
+                if inc:
+                    bcells.append(_cell(2 + mi, rn, '—', S_CENTER))
+                else:
+                    bcells.append(_cell(2 + mi, rn, _num(v)))
+            tot_v = _num(br.get('total'))
+            bcells.append(_cell(bm_end_col, rn, tot_v, S_TOTAL_INT if tot_v is not None and float(tot_v).is_integer() else S_DEC))
+            rows_xml.append(f'<row r="{rn}" ht="18" customHeight="1">{"".join(bcells)}</row>')
+            rn += 1
+
     crimp = report.get('crimp')
     if crimp:
         rn += 2
@@ -567,7 +704,7 @@ def workbook(report: dict) -> bytes:
         merges.extend([f'A{rn}:C{rn}', f'D{rn}:F{rn}', f'G{rn}:{_col(NCOLS - 1)}{rn}'])
 
     paper_size = '8'  # 幹部会議報告書は基本的にA3で大判印刷。
-    widths = [12, 24, 10, 10, 10, 14, 10, 14, 10, 14, 10, 14]
+    widths = [12, 24, 10, 10, 10, 14, 10, 14, 10, 14, 10, 14, 10, 10, 12]
     cols = ''.join(f'<col min="{i}" max="{i}" width="{w}" customWidth="1"/>' for i, w in enumerate(widths, 1))
     sheet_xml = (
         f'<worksheet xmlns="{NS}">'

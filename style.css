@@ -828,6 +828,11 @@ body.catalog-kintai main>header .headactions{display:none}
 .exec-report-print {width:190mm;margin:0 auto;color:#111;font:8pt/1.35 "BIZ UDPGothic","Yu Gothic UI","Yu Gothic",Meiryo,sans-serif;box-sizing:border-box}
 .exec-report-print h2 {margin:0 0 2mm;font-size:12pt;border-bottom:1.5pt solid #1f4f37;padding-bottom:1mm}
 .exec-report-print h3 {margin:2mm 0 1mm;font-size:9pt;background:#e2efda;padding:.7mm 1.5mm;border-left:3pt solid #1f4f37;print-color-adjust:exact}
+.exec-report-print h4 {margin:1.5mm 0 .8mm;font-size:8pt;color:#1f4f37;padding:.4mm 1.2mm;background:#f2f7f3;border-left:2.5pt solid #1f4f37;print-color-adjust:exact}
+.exec-report-print .exec-bihin-monthly-table {font-size:6.8pt;line-height:1.25;table-layout:fixed}
+.exec-report-print .exec-bihin-monthly-table th.exec-bihin-monthly-name {width:24%;text-align:left}
+.exec-report-print .exec-bihin-monthly-table th.is-target-month,.exec-report-print .exec-bihin-monthly-table td.is-target-month {background:#eef6ee!important;font-weight:700;print-color-adjust:exact}
+.exec-report-print .exec-bihin-monthly-table td.exec-bihin-monthly-total {background:#f2f2f2!important;font-weight:700;print-color-adjust:exact}
 .exec-report-print table {width:100%;border-collapse:collapse;margin:0 0 1mm;font-size:7.5pt;line-height:1.35}
 .exec-report-print th,.exec-report-print td {border:.4pt solid #666;padding:.65mm .9mm;font-size:inherit;line-height:inherit;white-space:normal;position:static!important;box-shadow:none!important;overflow-wrap:anywhere}
 .exec-report-print th {background:#edf4ee!important;font-weight:700;text-align:center;print-color-adjust:exact}
