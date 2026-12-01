@@ -1,35 +1,65 @@
 """Touch On Time CSV export from the displayed shift sheet. No database writes."""
 import csv
 import re
+import sqlite3
 from datetime import date
 from io import StringIO
+from pathlib import Path
 
 import kintai_shift_xlsx
 
-# Explicitly approved department members; external employee codes are text.
-STAFF = {
-    '今城卓也': ('31002179', '17:40', 70),
-    '菊池敏子': ('31002036', '16:00', 70),
-    '伊藤良子': ('31002183', '17:40', 70),
-    '須永結香': ('31002184', '17:40', 70),
-    '小川春佳': ('31002161', '17:00', 70),
-    '田中明美': ('31002124', '15:00', 0),
-    '八島里恵': ('31002058', '17:00', 70),
-    '廣瀬愛': ('31002099', '15:00', 10),
-    '小山さとみ': ('31002131', '15:00', 10),
-    '南田久美子': ('31002174', '17:00', 70),
-    '加藤篤郎': ('00001804', '17:40', 70),
-}
+# 対象者は DB の kintai_tot_staff で管理。
+DB = Path(__file__).resolve().parent / 'data' / 'instructions.sqlite3'
 HEADER = ['#従業員コード※', '勤務日※', '出勤所属コード', '出勤予定',
           '休憩予定時間', '退勤予定', '勤務日種別コード']
 
 
-def build(payload):
+def schema(c):
+    c.execute('''CREATE TABLE IF NOT EXISTS kintai_tot_staff (
+        name TEXT PRIMARY KEY,
+        employee_code TEXT NOT NULL,
+        end_time TEXT NOT NULL,
+        break_minutes INTEGER NOT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0
+    )''')
+
+
+def _read_staff_from_conn(c):
+    try:
+        rows = c.execute(
+            'SELECT name, employee_code, end_time, break_minutes '
+            'FROM kintai_tot_staff ORDER BY sort_order, name'
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    staff = {}
+    for row in rows:
+        key = re.sub(r'\s+', '', str(row[0] or ''))
+        if not key:
+            continue
+        staff[key] = (str(row[1]), str(row[2]), int(row[3]))
+    return staff
+
+
+def load_staff(c=None):
+    if c is not None:
+        return _read_staff_from_conn(c)
+    if not DB.is_file():
+        return {}
+    conn = sqlite3.connect(f'file:{DB}?mode=ro', uri=True)
+    try:
+        return _read_staff_from_conn(conn)
+    finally:
+        conn.close()
+
+
+def build(payload, c=None):
     view = kintai_shift_xlsx.build_view(payload)
+    staff = load_staff(c)
     rows, members, excluded, seen = [], [], [], set()
     for person in view['people']:
         name = person['displayName']
-        config = STAFF.get(re.sub(r'\s+', '', name))
+        config = staff.get(re.sub(r'\s+', '', name))
         if config is None:
             excluded.append(name)
             continue
@@ -67,19 +97,17 @@ def build(payload):
             counts['work'] += 1
         members.append({'name': name, 'code': code, 'start': '09:00', 'end': end,
                         'breakMinutes': rest, **counts})
-    if not rows:
-        raise ValueError('CSVに出力できる対象者・予定がありません。')
     return view, rows, {'members': members, 'excluded': excluded, 'records': len(rows),
                         'year': view['year'], 'month': view['month'],
                         'pending': bool(payload.get('pending'))}
 
 
-def preview(payload):
-    return 200, build(payload)[2]
+def preview(payload, c=None):
+    return 200, build(payload, c)[2]
 
 
-def export_view(payload):
-    view, rows, _ = build(payload)
+def export_view(payload, c=None):
+    view, rows, _ = build(payload, c)
     stream = StringIO(newline='')
     writer = csv.writer(stream, lineterminator='\r\n')
     writer.writerow(HEADER)
