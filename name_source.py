@@ -4,7 +4,7 @@
 WEBのネーム情報（name_formats）へは「差分を確認」→行ごとに選んだものだけ反映する（自動同期しない）。
 name_formats の列は増やさない（了承の照合値が変わるため）。紐づけはこの表の format_id で持つ。
 """
-import base64, io, json, re, sqlite3, unicodedata
+import base64, hashlib, hmac, io, json, re, secrets, sqlite3, unicodedata
 from datetime import datetime
 from pathlib import Path
 
@@ -61,6 +61,14 @@ def schema(c):
     for table in ('name_source_rows', 'name_source_history'):
         if 'spec' not in _table_cols(c, table):
             c.execute(f'ALTER TABLE {table} ADD COLUMN spec TEXT')
+    c.execute('''CREATE TABLE IF NOT EXISTS name_source_api_keys (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        pc_name TEXT NOT NULL,
+        key_hash TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL,
+        last_used_at TEXT NOT NULL DEFAULT '',
+        revoked_at TEXT NOT NULL DEFAULT ''
+    )''')
 def _now():
     return datetime.now().isoformat(timespec='seconds')
 
@@ -1296,3 +1304,166 @@ def apply(handler, c, d):
         _history(c, handler.user, 'ソース→WEB' if action == 'to_web' else 'WEB→ソース', item['rowId'], fid,
                  {'type': item['type'], 'fields': fields, 'webBefore': before_web, 'sourceBefore': before_src})
     return 200, {'done': done, 'backup': backup}
+
+
+# ---------- 読み取り専用API・端末別APIキー ----------
+
+def _api_key_hash(raw_key):
+    return hashlib.sha256(raw_key.encode('utf-8')).hexdigest()
+
+
+def _extract_bearer(handler):
+    auth = (handler.headers.get('Authorization') or '').strip()
+    if not auth:
+        return None
+    parts = auth.split(None, 1)
+    if len(parts) != 2 or parts[0].lower() != 'bearer':
+        return None
+    token = parts[1].strip()
+    return token or None
+
+
+def _authenticate_api_key(handler, c):
+    token = _extract_bearer(handler)
+    if not token:
+        return None
+    digest = _api_key_hash(token)
+    matched_id = None
+    for row in c.execute("SELECT id, key_hash FROM name_source_api_keys WHERE revoked_at = ''"):
+        if hmac.compare_digest(row['key_hash'], digest):
+            matched_id = row['id']
+    return matched_id
+
+
+def _export_api_row(row):
+    spec = _load_spec(row['spec']) if 'spec' in row.keys() else None
+    return {
+        'kind': row['kind'] or 'row',
+        'customer': row['customer'] or '',
+        'placement': row['placement'] or '',
+        'size': row['size'] or '',
+        'color': row['color'] or '',
+        'font': row['font'] or '',
+        'font_size': row['font_size'] or '',
+        'bold': row['bold'] or '',
+        'lines': row['lines'] or '',
+        'name_rule': row['name_rule'] or '',
+        'fixed_text': row['fixed_text'] or '',
+        'band': row['band'] or '',
+        'note': row['note'] or '',
+        'memo': row['memo'] or '',
+        'assignee': row['assignee'] or '',
+        'form_name': row['form_name'] or '',
+        'dims': row['dims'] or '',
+        'name_id': _id_text(row['format_id']),
+        'spec': spec if spec is not None else {},
+    }
+
+
+def _compute_revision(rows):
+    payload = json.dumps(rows, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _etag_matches(if_none_match, revision):
+    if not if_none_match:
+        return False
+    for part in if_none_match.split(','):
+        tag = part.strip()
+        if not tag:
+            continue
+        if tag == '*':
+            return True
+        if tag[:2].lower() == 'w/':
+            tag = tag[2:].strip()
+        if len(tag) >= 2 and tag[0] == '"' and tag[-1] == '"':
+            tag = tag[1:-1]
+        if hmac.compare_digest(tag, revision):
+            return True
+    return False
+
+
+def api_v1_rows(handler, c):
+    key_id = _authenticate_api_key(handler, c)
+    if key_id is None:
+        return 401, {'error': '認証に失敗しました。'}, {'WWW-Authenticate': 'Bearer'}
+    c.execute('UPDATE name_source_api_keys SET last_used_at=? WHERE id=?', (_now(), key_id))
+    rows = [_export_api_row(r) for r in _rows(c)]
+    revision = _compute_revision(rows)
+    etag = f'"{revision}"'
+    headers = {'ETag': etag, 'Cache-Control': 'no-cache'}
+    if _etag_matches(handler.headers.get('If-None-Match', ''), revision):
+        return 304, b'', headers
+    return 200, {
+        'schemaVersion': 1,
+        'revision': revision,
+        'generatedAt': datetime.now().astimezone().isoformat(timespec='seconds'),
+        'rows': rows,
+    }, headers
+
+
+def list_api_keys(handler, c):
+    blocked = _owner(handler.user)
+    if blocked:
+        return blocked
+    rows = c.execute(
+        'SELECT id, pc_name, created_at, last_used_at, revoked_at '
+        'FROM name_source_api_keys ORDER BY id DESC'
+    ).fetchall()
+    return 200, {
+        'keys': [
+            {
+                'id': r['id'],
+                'pcName': r['pc_name'],
+                'createdAt': r['created_at'],
+                'lastUsedAt': r['last_used_at'],
+                'revokedAt': r['revoked_at'],
+            }
+            for r in rows
+        ]
+    }
+
+
+def create_api_key(handler, c, d):
+    blocked = _owner(handler.user)
+    if blocked:
+        return blocked
+    pc_name = _str((d or {}).get('pcName'))
+    if not pc_name:
+        return 400, {'error': 'PC名を入力してください。'}
+    if len(pc_name) > 80:
+        return 400, {'error': 'PC名は80文字以内で入力してください。'}
+    raw_key = secrets.token_urlsafe(32)
+    key_hash = _api_key_hash(raw_key)
+    created_at = _now()
+    c.execute(
+        'INSERT INTO name_source_api_keys(pc_name, key_hash, created_at) VALUES(?,?,?)',
+        (pc_name, key_hash, created_at),
+    )
+    key_id = c.execute('SELECT last_insert_rowid()').fetchone()[0]
+    return 200, {
+        'id': key_id,
+        'pcName': pc_name,
+        'key': raw_key,
+        'createdAt': created_at,
+    }
+
+
+def revoke_api_key(handler, c, d):
+    blocked = _owner(handler.user)
+    if blocked:
+        return blocked
+    try:
+        key_id = int((d or {}).get('id'))
+    except (TypeError, ValueError):
+        return 400, {'error': '鍵が見つかりません。'}
+    row = c.execute(
+        'SELECT id, revoked_at FROM name_source_api_keys WHERE id=?',
+        (key_id,),
+    ).fetchone()
+    if not row:
+        return 404, {'error': '鍵が見つかりません。'}
+    revoked_at = row['revoked_at'] or _now()
+    if not row['revoked_at']:
+        c.execute('UPDATE name_source_api_keys SET revoked_at=? WHERE id=?', (revoked_at, key_id))
+    return 200, {'ok': True, 'id': key_id, 'revokedAt': revoked_at}

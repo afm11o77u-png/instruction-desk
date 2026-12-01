@@ -941,13 +941,22 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         self.send_header('X-Frame-Options','SAMEORIGIN')
         super().end_headers()
     def reply(self,status,data,ctype='application/json; charset=utf-8',headers=None):
+        if status == 304:
+            self.send_response(304)
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            for key, value in (headers or {}).items(): self.send_header(key, value)
+            self.end_headers()
+            return
         b = data if isinstance(data,bytes) else json.dumps(data,ensure_ascii=False).encode()
         if (status == 200 and self.path.split('?')[0] == '/inventory/api/qr-work/catalog'
                 and 'gzip' in self.headers.get('Accept-Encoding', '') and len(b) > 1024):
             import gzip
             b = gzip.compress(b, compresslevel=3)
             headers = {**(headers or {}), 'Content-Encoding': 'gzip', 'Vary': 'Accept-Encoding'}
-        self.send_response(status); self.send_header('Content-Type',ctype); self.send_header('Content-Length',str(len(b))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff')
+        self.send_response(status); self.send_header('Content-Type',ctype); self.send_header('Content-Length',str(len(b)))
+        if not any(k.lower() == 'cache-control' for k in (headers or {})):
+            self.send_header('Cache-Control','no-store')
+        self.send_header('X-Content-Type-Options','nosniff')
         for key, value in (headers or {}).items(): self.send_header(key, value)
         self.end_headers(); self.wfile.write(b)
     def reply_file(self, status, path, ctype='application/octet-stream', headers=None):
@@ -1351,6 +1360,10 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             return self.reply(200, name_setup.release_notes_html(DATA).encode('utf-8'), 'text/html; charset=utf-8')
         if path.startswith('/api/') and migration.is_busy() and path != '/api/me':
             return self.reply(503, {'error':'移行処理の実行中です。完了するまで操作を待ってください。'})
+        if path == '/api/name-source/v1/rows':
+            with connect() as c:
+                code, data, hdrs = name_source.api_v1_rows(self, c)
+            return self.reply(code, data, headers=hdrs)
         if path == '/api/migration/split-export':
             try:
                 from urllib.parse import urlparse as _up, parse_qs as _pq
@@ -1571,9 +1584,14 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             except name_exe.ExeError as e:
                 return self.reply(e.status, {'error': e.message})
             return self.reply_file(200, file, 'application/vnd.microsoft.portable-executable', {'Content-Disposition': disposition})
-        if path in ('/api/name-source', '/api/name-source/export'):
+        if path in ('/api/name-source', '/api/name-source/export', '/api/name-source/api-keys'):
             with connect() as c:
-                result=name_source.list_rows(self, c) if path=='/api/name-source' else name_source.export_excel(self, c)
+                if path == '/api/name-source':
+                    result = name_source.list_rows(self, c)
+                elif path == '/api/name-source/export':
+                    result = name_source.export_excel(self, c)
+                else:
+                    result = name_source.list_api_keys(self, c)
             return self.reply(*result)
         if path=='/api/name-labels' or path.startswith('/api/name-labels/'):
             with connect() as c:
@@ -1980,7 +1998,9 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 handlers={'/api/name-source/save':name_source.save_cell,'/api/name-source/add':name_source.add_row,
                     '/api/name-source/delete':name_source.delete_row,'/api/name-source/import':name_source.import_excel,
                     '/api/name-source/import-json':name_source.import_json,
-                    '/api/name-source/diff':name_source.diff,'/api/name-source/apply':name_source.apply}
+                    '/api/name-source/diff':name_source.diff,'/api/name-source/apply':name_source.apply,
+                    '/api/name-source/api-keys/create':name_source.create_api_key,
+                    '/api/name-source/api-keys/revoke':name_source.revoke_api_key}
                 fn=handlers.get(self.path)
                 if not fn: return self.reply(404, {'error':'見つかりません。'})
                 with connect() as c:
