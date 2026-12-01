@@ -2154,10 +2154,22 @@ def _migrate_local_terms():
         print('local-terms migrate failed:', type(e).__name__, flush=True)
         return {}
 
+def _migrate_kintai_tot_staff():
+    """Fill kintai_tot_staff when the database already exists. Counts only."""
+    try:
+        import kintai_tot_staff_extract
+        result = kintai_tot_staff_extract.migrate()
+        print('kintai-tot-staff', result, flush=True)
+        return result or {}
+    except Exception as e:
+        print('kintai-tot-staff migrate failed:', type(e).__name__, flush=True)
+        return {}
+
 if __name__=='__main__':
     try: print('local-assets', local_assets.migrate(), flush=True)
     except Exception as e: print('local-assets migrate failed:', type(e).__name__, flush=True)
     _migrate_local_terms()
+    _migrate_kintai_tot_staff()
     initialize()
     try:
         with connect() as c:
@@ -2166,6 +2178,7 @@ if __name__=='__main__':
         print('name-source-name-id backfill failed:', type(e).__name__, flush=True)
     # A new database is created inside initialize(); fill it on this same start.
     again = _migrate_local_terms()
+    _migrate_kintai_tot_staff()
     if again.get('added'):
         with connect() as c:
             names.apply_customer_term_fixes(c, DATA)

@@ -307,6 +307,7 @@ DATA_DIR = Path('.')
 
 
 def schema(c):
+    kintai_touch_on_time.schema(c)
     c.execute('''CREATE TABLE IF NOT EXISTS kintai_label_billing (
         ym TEXT PRIMARY KEY, revision INTEGER NOT NULL, entries TEXT NOT NULL
     )''')
@@ -4829,9 +4830,9 @@ def handle_post(h, c, path: str, d: dict):
         import kintai_tot_attendance
         return kintai_tot_attendance.prepare(d or {}, read_xlsx_grid)
     if path == '/api/kintai/shift/touch-on-time/preview':
-        return kintai_touch_on_time.preview(d or {})
+        return kintai_touch_on_time.preview(d or {}, c)
     if path == '/api/kintai/shift/touch-on-time/csv':
-        return kintai_touch_on_time.export_view(d or {})
+        return kintai_touch_on_time.export_view(d or {}, c)
     if path == '/api/kintai/shift/xlsx':
         # 表示中の表をファイルにするだけ。接続 c は使わない（月シート・メモ・出勤簿は読まない・更新しない）。
         return kintai_shift_xlsx.export_view(d or {})
