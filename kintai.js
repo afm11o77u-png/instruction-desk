@@ -1782,13 +1782,15 @@
     const leaveCodeForm = $('#kintaileavecodeform');
     if (leaveCodeForm && !leaveCodeForm.dataset.bound) {
       leaveCodeForm.dataset.bound = '1';
-      leaveCodeForm.onsubmit = e => { e.preventDefault(); lookupLeaveBalanceByCode(); };
+      leaveCodeForm.addEventListener('submit', e => { e.preventDefault(); lookupLeaveBalanceByCode(); });
+      const leaveCodeSubmit = $('#kintaileavecodesubmit');
+      if (leaveCodeSubmit) leaveCodeSubmit.addEventListener('click', e => { e.preventDefault(); lookupLeaveBalanceByCode(); });
       const leaveCodeClear = $('#kintaileavecodeclear');
-      if (leaveCodeClear) leaveCodeClear.onclick = () => {
+      if (leaveCodeClear) leaveCodeClear.addEventListener('click', () => {
         clearLeaveCodeResult('');
         const inp = $('#kintaileavecodeinput');
         if (inp) inp.focus();
-      };
+      });
     }
     const rosterBtn = $('#kintairosteropen');
     if (rosterBtn) rosterBtn.onclick = () => {

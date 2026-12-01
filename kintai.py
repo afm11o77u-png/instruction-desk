@@ -4569,11 +4569,12 @@ def handle_get(h, c, path: str):
         return kintai_report_xlsx.export(c, year, int(q.get('personId') or 0))
     if path == '/api/kintai/leave-balance':
         data = kintai_leave_balance.bundle(c)
-        if shift_access_only(h.user) and not can_use_kintai(h.user):
-            import unicodedata
-            raw_code = unicodedata.normalize('NFKC', str(_query_map(h).get('code') or '')).strip()
-            if not raw_code:
-                return 200, {'readOnly': True, 'codeRequired': True, 'people': []}
+        import unicodedata
+        raw_code = unicodedata.normalize('NFKC', str(_query_map(h).get('code') or '')).strip()
+        is_floor3_only = shift_access_only(h.user) and not can_use_kintai(h.user)
+        if is_floor3_only and not raw_code:
+            return 200, {'readOnly': True, 'codeRequired': True, 'people': []}
+        if raw_code:
             norm_digits = raw_code.lstrip('0') if raw_code.isdigit() else ''
             matched = []
             for p in data.get('people', []):
