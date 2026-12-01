@@ -31,3 +31,16 @@ body:has(#namesourcedesk:not([hidden])){overflow:hidden}body:has(#namesourcedesk
 #nsjsoncounts{margin:0 0 6px;font-size:.85rem;color:#3d5344}
 #nsjsonerrors{margin:0 0 6px;padding-left:1.2em;color:#8a1f11;font-size:.85rem}
 .nsjsonact{display:flex;gap:8px;justify-content:flex-end;margin-top:8px}
+
+#nsapikeybox{margin-top:8px;flex:0 0 auto;border:1px solid #d5ead4;border-radius:8px;padding:6px 10px;background:#fff}
+#nsapikeybox summary{cursor:pointer;font-size:.9rem;font-weight:700;color:#186438}
+.nsakbody{margin-top:8px;max-height:28vh;overflow:auto}
+#nsapikeyform{display:flex;gap:8px;align-items:center;margin:0 0 8px}
+#nsapikeypc{width:220px}
+#nsapikeynew{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 8px;padding:6px 8px;background:#fff7d6;border:1px solid #e6d18a;border-radius:6px}
+#nsapikeynew code{font-family:monospace;user-select:all;word-break:break-all}
+#nsapikeynew small{color:#6b5200}
+#nsapikeytable{width:100%;border-collapse:collapse;font-size:12.5px}
+#nsapikeytable th,#nsapikeytable td{border-bottom:1px solid #e1ebe1;padding:4px 6px;text-align:left;white-space:nowrap}
+#nsapikeytable th{background:#eef5ee}
+#nsapikeytable tr.nsakrev td{color:#777}
