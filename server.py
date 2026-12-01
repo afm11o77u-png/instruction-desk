@@ -2159,6 +2159,11 @@ if __name__=='__main__':
     except Exception as e: print('local-assets migrate failed:', type(e).__name__, flush=True)
     _migrate_local_terms()
     initialize()
+    try:
+        with connect() as c:
+            print('name-source-name-id', name_source.backfill_name_ids(c), flush=True)
+    except Exception as e:
+        print('name-source-name-id backfill failed:', type(e).__name__, flush=True)
     # A new database is created inside initialize(); fill it on this same start.
     again = _migrate_local_terms()
     if again.get('added'):
