@@ -1610,7 +1610,15 @@
     try {
       const data = await api('/api/kintai/leave-balance?code=' + encodeURIComponent(raw));
       if (input) input.value = '';
-      paintLeaveLookupResult(data);
+      // 二重防御: 万一複数件返った場合でも入力番号に一致する人のみ表示
+      const normDigits = /^\d+$/.test(raw) ? raw.replace(/^0+/, '') : '';
+      const filtered = (data.people || []).filter(p => {
+        const ec = String(p.employeeCode || '').normalize('NFKC').trim();
+        if (!ec) return false;
+        const ecDigits = /^\d+$/.test(ec) ? ec.replace(/^0+/, '') : '';
+        return ec.toLowerCase() === raw.toLowerCase() || (normDigits && ecDigits === normDigits);
+      });
+      paintLeaveLookupResult({ ...data, queriedCode: raw, notFound: filtered.length === 0, people: filtered });
     } catch (e) {
       if (status) status.textContent = e.message || '照会に失敗しました。';
     }
