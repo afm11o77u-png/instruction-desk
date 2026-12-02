@@ -196,6 +196,7 @@ function ssMount(){
       <button type="button" id="ssredo" disabled title="やり直す (Ctrl+Y / Ctrl+Shift+Z)">↷ 進む</button>
       <span class="sssep"></span>
       <button type="button" id="ssaddprod">＋商品列を追加</button>
+      <button type="button" id="ssdelprod" title="一番右の商品列を削除します">－商品列を減らす</button>
       <button type="button" id="ssaddrows">＋50行追加</button>
       <button type="button" id="sscopy">表をコピー</button>
       <span class="sssep"></span>
@@ -237,6 +238,7 @@ function ssMount(){
   $('#ssundo').onclick=ssUndo;
   $('#ssredo').onclick=ssRedo;
   $('#ssaddprod').onclick=ssAddProduct;
+  $('#ssdelprod').onclick=ssRemoveLastProduct;
   $('#ssaddrows').onclick=()=>{ssActiveEditKey=null;ssPushUndo();ssEnsureRows(ssState.rows.length+50);ssRenderTable();ssUpdateStatus()};
   $('#sscopy').onclick=ssCopyAll;
   $('#ssxlsx').onclick=ssExportXlsx;
@@ -325,6 +327,8 @@ function ssSyncControls(){
 function ssUpdateStatus(){
   const filled=ssState.rows.filter(ssIsFilled).length;
   $('#ssstatus').textContent=`入力済み ${filled}名 ／ 表示 ${ssState.rows.length}行 ／ 商品列 ${ssState.products.length}列　（Ctrl+V 一括貼り付け ／ Ctrl+Z 戻す ／ Ctrl+Y 進む）`;
+  const delProd=document.getElementById('ssdelprod');
+  if(delProd)delProd.disabled=ssState.products.length<=1;
 }
 
 function ssCols(){
@@ -417,13 +421,15 @@ function ssOnInput(e){
   ssUpdateStatus();
 }
 
-function ssOnClick(e){
-  const btn=e.target.closest('button[data-del-prod]');
-  if(!btn)return;
-  if(ssState.products.length<=1)return;
-  const idx=Number(btn.dataset.delProd);
+function ssRemoveProductAt(idx,requireConfirmWhenEmpty){
+  if(ssState.products.length<=1){
+    toast('商品列は最低1列必要です。');
+    return;
+  }
+  if(idx<0||idx>=ssState.products.length)return;
   const label=ssState.products[idx]||`商品${idx+1}`;
-  if(!confirm(`商品列「${label}」を削除しますか？`))return;
+  const hasData=ssState.rows.some(r=>(r.items&&r.items[idx])||(r.qtys&&r.qtys[idx]));
+  if((hasData||requireConfirmWhenEmpty)&&!confirm(`商品列「${label}」を削除しますか？`))return;
   ssActiveEditKey=null;
   ssPushUndo();
   ssState.products.splice(idx,1);
@@ -434,6 +440,16 @@ function ssOnClick(e){
   ssState.dirty=true;
   ssRenderTable();
   ssUpdateStatus();
+}
+
+function ssRemoveLastProduct(){
+  ssRemoveProductAt(ssState.products.length-1,false);
+}
+
+function ssOnClick(e){
+  const btn=e.target.closest('button[data-del-prod]');
+  if(!btn)return;
+  ssRemoveProductAt(Number(btn.dataset.delProd),true);
 }
 
 function ssAddProduct(){
