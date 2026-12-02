@@ -73,12 +73,20 @@ def _normalize_rows(raw, product_count: int) -> list[dict]:
                 items.append(_clean(items_raw[i] if i < len(items_raw) else '', 60))
         else:
             items = [''] * product_count
+        qtys_raw = entry.get('qtys')
+        qtys = []
+        if isinstance(qtys_raw, list):
+            for i in range(product_count):
+                qtys.append(_clean(qtys_raw[i] if i < len(qtys_raw) else '', 20))
+        else:
+            qtys = [''] * product_count
         row = {
             'customer': _clean(entry.get('customer'), 100),
             'department': _clean(entry.get('department'), 100),
             'managementNo': _clean(entry.get('managementNo'), 60),
             'name': _clean(entry.get('name'), 100),
             'items': items,
+            'qtys': qtys,
             'employeeCode': _clean(entry.get('employeeCode'), 60),
             'note': _clean(entry.get('note'), 200),
         }
@@ -89,7 +97,9 @@ def _normalize_rows(raw, product_count: int) -> list[dict]:
 def _is_filled_row(row: dict) -> bool:
     if any(row.get(k) for k in ('customer', 'department', 'managementNo', 'name', 'employeeCode', 'note')):
         return True
-    return any(bool(x) for x in (row.get('items') or []))
+    if any(bool(x) for x in (row.get('items') or [])):
+        return True
+    return any(bool(x) for x in (row.get('qtys') or []))
 
 
 def _trim_trailing_empty(rows: list[dict]) -> list[dict]:
@@ -234,7 +244,10 @@ def export_xlsx(handler, c, d):
     ws = wb.active
     ws.title = 'サイズ表'
 
-    headers = ['No.', '顧客名', '部署名', '管理番号のみ', '管理番号＋氏名', '氏名のみ'] + products + ['社員番号', '備考']
+    prod_headers = []
+    for p in products:
+        prod_headers.extend([p, '枚数'])
+    headers = ['No.', '顧客名', '部署名', '管理番号のみ', '管理番号＋氏名', '氏名のみ'] + prod_headers + ['社員番号', '備考']
     ncols = len(headers)
 
     # タイトル行
@@ -267,7 +280,11 @@ def export_xlsx(handler, c, d):
         rnum = ri + 2
         ws.row_dimensions[rnum].height = 20
         combined = _combine_mgmt_name(row['managementNo'], row['name'])
-        vals = [ri, row['customer'], row['department'], row['managementNo'], combined, row['name']] + row['items'] + [row['employeeCode'], row['note']]
+        prod_vals = []
+        for i in range(len(products)):
+            prod_vals.append(row['items'][i] if i < len(row['items']) else '')
+            prod_vals.append(row['qtys'][i] if i < len(row['qtys']) else '')
+        vals = [ri, row['customer'], row['department'], row['managementNo'], combined, row['name']] + prod_vals + [row['employeeCode'], row['note']]
         is_zebra = (ri % 2 == 0)
         for ci, val in enumerate(vals, start=1):
             cell = ws.cell(rnum, ci, val)
@@ -279,7 +296,7 @@ def export_xlsx(handler, c, d):
                 cell.alignment = Alignment(horizontal='left', vertical='center')
                 cell.font = bold_font
                 cell.fill = comb_fill
-            elif 7 <= ci <= 6 + len(products):
+            elif 7 <= ci <= 6 + len(products) * 2:
                 cell.alignment = Alignment(horizontal='center', vertical='center')
                 cell.font = bold_font if val else body_font
             else:
@@ -289,7 +306,10 @@ def export_xlsx(handler, c, d):
                 cell.fill = zebra_fill
 
     # 列幅
-    widths = [6, 20, 16, 14, 22, 16] + [11] * len(products) + [14, 24]
+    prod_widths = []
+    for _ in products:
+        prod_widths.extend([11, 7])
+    widths = [6, 20, 16, 14, 22, 16] + prod_widths + [14, 24]
     for ci, w in enumerate(widths, start=1):
         ws.column_dimensions[get_column_letter(ci)].width = w
 

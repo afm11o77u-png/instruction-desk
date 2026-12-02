@@ -30,6 +30,7 @@ function ssCloneSnap(){
       managementNo:r.managementNo||'',
       name:r.name||'',
       items:Array.isArray(r.items)?r.items.slice():[],
+      qtys:Array.isArray(r.qtys)?r.qtys.slice():[],
       employeeCode:r.employeeCode||'',
       note:r.note||''
     }))
@@ -90,6 +91,7 @@ function ssApplySnap(snap){
     managementNo:r.managementNo||'',
     name:r.name||'',
     items:Array.isArray(r.items)?r.items.slice():[],
+    qtys:Array.isArray(r.qtys)?r.qtys.slice():[],
     employeeCode:r.employeeCode||'',
     note:r.note||''
   }));
@@ -130,8 +132,8 @@ function ssNormalizeEl(el){
   el.value=norm;
   if(s!=null&&e!=null){try{el.setSelectionRange(s,e)}catch(_){}}
 }
-const ssEmptyRow=pCount=>({customer:'',department:'',managementNo:'',name:'',items:Array(pCount).fill(''),employeeCode:'',note:''});
-const ssIsFilled=r=>!!(r.customer||r.department||r.managementNo||r.name||r.employeeCode||r.note||(r.items||[]).some(Boolean));
+const ssEmptyRow=pCount=>({customer:'',department:'',managementNo:'',name:'',items:Array(pCount).fill(''),qtys:Array(pCount).fill(''),employeeCode:'',note:''});
+const ssIsFilled=r=>!!(r.customer||r.department||r.managementNo||r.name||r.employeeCode||r.note||(r.items||[]).some(Boolean)||(r.qtys||[]).some(Boolean));
 
 function ssEnsureRows(minCount){
   const target=Math.min(MAX_ROWS,Math.max(minCount,ssState.rows.length));
@@ -140,6 +142,9 @@ function ssEnsureRows(minCount){
     if(!Array.isArray(r.items))r.items=[];
     while(r.items.length<pCount)r.items.push('');
     if(r.items.length>pCount)r.items.length=pCount;
+    if(!Array.isArray(r.qtys))r.qtys=[];
+    while(r.qtys.length<pCount)r.qtys.push('');
+    if(r.qtys.length>pCount)r.qtys.length=pCount;
   }
   while(ssState.rows.length<target)ssState.rows.push(ssEmptyRow(pCount));
 }
@@ -297,6 +302,7 @@ function ssCols(){
   ];
   ssState.products.forEach((p,i)=>{
     cols.push({key:'item:'+i,label:p,prodIdx:i,cls:'ss-p'});
+    cols.push({key:'qty:'+i,label:'枚数',qtyIdx:i,cls:'ss-q'});
   });
   cols.push({key:'employeeCode',label:'社員番号',cls:'ss-e'});
   cols.push({key:'note',label:'備考',cls:'ss-note'});
@@ -305,7 +311,8 @@ function ssCols(){
 
 function ssGetVal(row,key){
   if(key==='__combined')return ssCombine(row.managementNo,row.name);
-  if(key.startsWith('item:'))return row.items[Number(key.slice(5))]||'';
+  if(key.startsWith('item:'))return (row.items||[])[Number(key.slice(5))]||'';
+  if(key.startsWith('qty:'))return (row.qtys||[])[Number(key.slice(4))]||'';
   return row[key]||'';
 }
 
@@ -313,7 +320,11 @@ function ssSetVal(row,key,val){
   const v=ssNormSpace(val);
   if(key==='__combined')return;
   if(key.startsWith('item:')){
+    if(!Array.isArray(row.items))row.items=[];
     row.items[Number(key.slice(5))]=v;
+  }else if(key.startsWith('qty:')){
+    if(!Array.isArray(row.qtys))row.qtys=[];
+    row.qtys[Number(key.slice(4))]=v;
   }else{
     row[key]=v;
   }
@@ -382,6 +393,7 @@ function ssOnClick(e){
   ssState.products.splice(idx,1);
   for(const row of ssState.rows){
     if(Array.isArray(row.items))row.items.splice(idx,1);
+    if(Array.isArray(row.qtys))row.qtys.splice(idx,1);
   }
   ssState.dirty=true;
   ssRenderTable();
@@ -399,6 +411,8 @@ function ssAddProduct(){
   for(const row of ssState.rows){
     if(!Array.isArray(row.items))row.items=[];
     row.items.push('');
+    if(!Array.isArray(row.qtys))row.qtys=[];
+    row.qtys.push('');
   }
   ssState.dirty=true;
   ssRenderTable();
@@ -602,11 +616,14 @@ function ssPrint(){
   const now=new Date();
   const stamp=`${now.getFullYear()}/${String(now.getMonth()+1).padStart(2,'0')}/${String(now.getDate()).padStart(2,'0')}`;
   const prods=ssState.products;
-  const headCols=['No.','顧客名','部署名','管理番号＋氏名',...prods,'社員番号','備考'].map(h=>`<th>${ssEsc(h)}</th>`).join('')
+  const prodHeadHtml=prods.map(p=>`<th>${ssEsc(p)}</th><th class="ssp-qty-h">枚数</th>`).join('');
+  const headCols=['No.','顧客名','部署名','管理番号＋氏名'].map(h=>`<th>${ssEsc(h)}</th>`).join('')
+    +prodHeadHtml
+    +['社員番号','備考'].map(h=>`<th>${ssEsc(h)}</th>`).join('')
     +'<th class="ssp-chk-h">セット<br>完了</th><th class="ssp-chk-h">貼り付け<br>完了</th>';
   const bodyRows=filled.map((r,i)=>{
     const comb=ssCombine(r.managementNo,r.name);
-    const pCells=prods.map((_,pi)=>`<td class="ssp-size">${ssEsc(r.items[pi]||'')}</td>`).join('');
+    const pCells=prods.map((_,pi)=>`<td class="ssp-size">${ssEsc((r.items||[])[pi]||'')}</td><td class="ssp-qty">${ssEsc((r.qtys||[])[pi]||'')}</td>`).join('');
     return `<tr>
       <td class="ssp-no">${i+1}</td>
       <td>${ssEsc(r.customer)}</td>
