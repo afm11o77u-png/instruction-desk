@@ -97,7 +97,6 @@ async function loadSizeSheets(){
   }
   ssMount();
   $('#sizesheetdesk').hidden=false;
-  await ssRefreshList();
   if(!ssState.rows.length){
     ssState.rows=[];
     ssEnsureRows(DEFAULT_ROWS);
@@ -105,6 +104,8 @@ async function loadSizeSheets(){
   ssSyncControls();
   ssRenderTable();
   ssUpdateStatus();
+  await ssRefreshList();
+  ssSyncControls();
 }
 window.loadSizeSheets=loadSizeSheets;
 
