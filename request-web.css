@@ -373,3 +373,7 @@ label:has(> #uniform-photo),#photo-preview,#clear-photo{display:none!important}
 .history-table .return-reason{max-width:16em}
 .return-form{display:flex;gap:.4em;margin-top:.4em;flex-wrap:wrap}
 .return-form input{flex:1;min-width:12em}
+.barcode-pick-bar{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:0 0 18px;padding:14px 18px}
+.barcode-pick-bar label{font-size:12px;font-weight:bold;min-width:220px;flex:1;max-width:360px}
+.barcode-pick-bar input{display:block;width:100%;margin-top:5px}
+.barcode-pick-bar button{margin:0}

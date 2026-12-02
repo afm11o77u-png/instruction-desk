@@ -53,7 +53,10 @@ def listing(c, path, user):
     data, allowed = _visible(c, path, user)
     rows = [r for r in c.execute('SELECT * FROM web_request_entries ORDER BY created_at, id') if r['customer_id'] in allowed]
     names = _names(data)
-    return dict(requests=[_row(c, r, names) for r in rows])
+    return dict(
+        requests=[_row(c, r, names) for r in rows],
+        assignedCustomerIds=data.get('assignedCustomerIds', []),
+    )
 
 
 def get(c, path, user, rid):
