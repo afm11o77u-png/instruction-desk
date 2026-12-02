@@ -1,0 +1,57 @@
+body:has(#sizesheetdesk:not([hidden])){overflow:hidden}
+body:has(#sizesheetdesk:not([hidden])) main{height:100vh;max-width:none;overflow:hidden;display:flex;flex-direction:column;padding-bottom:12px}
+body:has(#sizesheetdesk:not([hidden])) footer{display:none}
+
+#sizesheetdesk{min-width:0;flex:1;min-height:0;display:flex;flex-direction:column}
+#ssbar{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin:0 0 6px}
+#ssbar .ssfield{display:inline-flex;align-items:center;gap:4px;font-size:.85rem;color:#23402e;font-weight:600}
+#sslist{max-width:260px}
+#sstitle{width:220px}
+#ssbar .sssep{width:1px;height:22px;background:#c9dcc9;margin:0 2px}
+#ssstatus{margin:0 0 6px;color:#3d5344;font-size:.82rem}
+
+.sswrap{flex:1;min-height:0;overflow:auto;border:1px solid #c9dcc9;border-radius:8px;background:#fff}
+#sstable{border-collapse:collapse;font-size:12.5px;width:max-content;min-width:100%}
+#sstable th{position:sticky;top:0;z-index:2;background:#eef5ee;border:1px solid #c3d6c3;padding:4px 5px;white-space:nowrap;text-align:center;color:#173d27}
+#sstable td{border:1px solid #dce6dc;padding:0;vertical-align:middle;background:#fff}
+#sstable tr:nth-child(even) td{background:#fafcfa}
+#sstable th.ss-no,#sstable td.ss-no{position:sticky;left:0;z-index:3;width:36px;min-width:36px;text-align:center;color:#5b6e61;background:#f3f7f3;font-size:11.5px;padding:0 4px}
+#sstable th.ss-no{z-index:4;background:#e4efe4}
+#sstable td.ss-comb-cell{background:#edf5ee!important;padding:3px 6px;min-width:155px;font-weight:700;color:#143824;white-space:nowrap}
+#sstable input.ss-in{width:100%;min-width:96px;border:0;background:transparent;padding:4px 6px;font:inherit;color:#111;outline:none;box-sizing:border-box}
+#sstable td.ss-c input.ss-in{min-width:140px}
+#sstable td.ss-d input.ss-in{min-width:115px}
+#sstable td.ss-m input.ss-in{min-width:95px}
+#sstable td.ss-n input.ss-in{min-width:120px}
+#sstable td.ss-p input.ss-in{min-width:74px;text-align:center;font-weight:600}
+#sstable td.ss-e input.ss-in{min-width:95px}
+#sstable td.ss-note input.ss-in{min-width:170px}
+#sstable input.ss-in:focus{background:#fffbe6;box-shadow:inset 0 0 0 2px #186438}
+
+.ss-phead{display:flex;align-items:center;gap:2px}
+input.ss-pname{width:78px;border:1px solid #b5ccb8;border-radius:4px;padding:2px 4px;font:inherit;font-weight:700;text-align:center;background:#fff;color:#173d27}
+button.ss-pdel{border:0;background:transparent;color:#8a2c2c;cursor:pointer;padding:0 4px;font-weight:700;min-height:0;line-height:1}
+button.ss-pdel:hover{background:#fdeaea;border-radius:3px}
+
+/* 現場セット用印刷（画面上は非表示） */
+#ssprintarea{display:none}
+@media print{
+  body.printing-size-sheet > *:not(#ssprintarea){display:none!important}
+  body.printing-size-sheet{overflow:visible!important;background:#fff!important}
+  body.printing-size-sheet #ssprintarea{display:block!important;color:#111;font-family:"BIZ UDPGothic","Yu Gothic UI","Meiryo",sans-serif}
+  .ss-print-head{display:flex;justify-content:space-between;align-items:baseline;border-bottom:2px solid #1f4f37;padding-bottom:3px;margin-bottom:6px}
+  .ss-print-head h2{margin:0;font-size:13pt;color:#143824}
+  .ss-print-head span{font-size:9pt;color:#333}
+  .ss-print-table{width:100%;border-collapse:collapse;font-size:9.5pt}
+  .ss-print-table thead{display:table-header-group}
+  .ss-print-table tr{break-inside:avoid;page-break-inside:avoid}
+  .ss-print-table th,.ss-print-table td{border:1px solid #555;padding:4px 6px;vertical-align:middle}
+  .ss-print-table th{background:#e2efda!important;color:#143824;font-weight:700;text-align:center;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .ss-print-table tbody tr:nth-child(even) td{background:#f5f9f6!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .ss-print-table td.ssp-chk{text-align:center;width:26px;font-size:12pt}
+  .ss-print-table td.ssp-no{text-align:center;width:30px}
+  .ss-print-table td.ssp-name{font-weight:700;font-size:10.5pt;white-space:nowrap}
+  .ss-print-table td.ssp-size{text-align:center;font-weight:700;font-size:10.5pt}
+  .ss-print-table td.ssp-code{white-space:nowrap}
+  .ss-print-table td.ssp-note{font-size:8.5pt}
+}

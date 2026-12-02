@@ -18,6 +18,7 @@ import split_backup
 import shipping
 import names
 import name_source
+import size_sheets
 import display_modes
 import migration
 import kintai
@@ -97,6 +98,7 @@ def initialize():
         names.schema(c)
         name_source.bind(DATA)
         name_source.schema(c)
+        size_sheets.schema(c)
         label_sets.initialize(c)
         fixed_label_formats.initialize(c)
         display_modes.initialize(c)
@@ -1593,6 +1595,13 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 else:
                     result = name_source.list_api_keys(self, c)
             return self.reply(*result)
+        if path == '/api/size-sheets' or re.fullmatch(r'/api/size-sheets/\d+', path):
+            with connect() as c:
+                if path == '/api/size-sheets':
+                    result = size_sheets.list_sheets(self, c)
+                else:
+                    result = size_sheets.get_sheet(self, c, int(path.rsplit('/', 1)[1]))
+            return self.reply(*result)
         if path=='/api/name-labels' or path.startswith('/api/name-labels/'):
             with connect() as c:
                 if path=='/api/name-labels': result=names.search(self, c)
@@ -1620,7 +1629,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             return self.reply(200,rows)
         if path in ('/kintai', '/kintai/attendance', '/kintai/register', '/kintai/summary', '/kintai/daily'):
             path = '/'
-        files={'/contract-products.js':'contract-products.js','/customer-data.js':'customer-data.js','/workspace-switcher.js':'workspace-switcher.js','/workspace-switcher.css':'workspace-switcher.css','/customer-directory.js':'customer-directory.js','/customer-contracts':'request-web.html','/request-organizations.js':'request-organizations.js','/request-web':'request-web.html','/request-web.css':'request-web.css','/request-web.js':'request-web.js','/web-request-extras.js':'web-request-extras.js','/collection-days-import.js':'collection-days-import.js','/request-building.png':'request-building.png','/memos.js':'memos.js','/repair.js':'repair.js','/repair.css':'repair.css','/shipping.js':'shipping.js','/placement.js':'placement.js','/names.js':'names.js','/name-source.js':'name-source.js','/name-source.css':'name-source.css','/kintai.js':'kintai.js','/kintai-tot-attendance.js':'kintai-tot-attendance.js','/kintai-shift.js':'kintai-shift.js','/kintai-bihin.js':'kintai-bihin.js','/kintai-crimp.js':'kintai-crimp.js','/picking':'picking.html','/picking-history':'picking-history.html','/users':'users.html','/users.js':'users.js','/users.css':'users.css','/picking-history.js':'picking-history.js','/picking-board':'picking-board.html','/picking-board.js':'picking-board.js','/picking.js':'picking.js','/picking-route.js':'picking-route.js','/picking.css':'picking.css','/':'index.html','/personal-formats.js':'personal-formats.js','/app.js':'app.js','/work-batches.js':'work-batches.js','/picking-sort.js':'picking-sort.js','/processed-stats.js':'processed-stats.js','/barcode-delivery.js':'barcode-delivery.js','/style.css':'style.css','/account.js':'account.js','/account.css':'account.css','/box_ticket.js':'box_ticket.js','/fixed_label.js':'fixed_label.js','/handwrite_label.js':'handwrite_label.js','/label_paste.js':'label_paste.js','/sheet.js':'sheet.js','/sheet.css':'sheet.css','/display-mode.js':'display-mode.js','/display-mode.css':'display-mode.css','/desk-views.js':'desk-views.js','/desk-views.css':'desk-views.css','/logo.jpg':'logo.jpg','/favicon.png':'favicon.png','/mascots.png':'mascots.png'}
+        files={'/contract-products.js':'contract-products.js','/customer-data.js':'customer-data.js','/workspace-switcher.js':'workspace-switcher.js','/workspace-switcher.css':'workspace-switcher.css','/customer-directory.js':'customer-directory.js','/customer-contracts':'request-web.html','/request-organizations.js':'request-organizations.js','/request-web':'request-web.html','/request-web.css':'request-web.css','/request-web.js':'request-web.js','/web-request-extras.js':'web-request-extras.js','/collection-days-import.js':'collection-days-import.js','/request-building.png':'request-building.png','/memos.js':'memos.js','/repair.js':'repair.js','/repair.css':'repair.css','/shipping.js':'shipping.js','/placement.js':'placement.js','/names.js':'names.js','/name-source.js':'name-source.js','/name-source.css':'name-source.css','/size-sheets.js':'size-sheets.js','/size-sheets.css':'size-sheets.css','/kintai.js':'kintai.js','/kintai-tot-attendance.js':'kintai-tot-attendance.js','/kintai-shift.js':'kintai-shift.js','/kintai-bihin.js':'kintai-bihin.js','/kintai-crimp.js':'kintai-crimp.js','/picking':'picking.html','/picking-history':'picking-history.html','/users':'users.html','/users.js':'users.js','/users.css':'users.css','/picking-history.js':'picking-history.js','/picking-board':'picking-board.html','/picking-board.js':'picking-board.js','/picking.js':'picking.js','/picking-route.js':'picking-route.js','/picking.css':'picking.css','/':'index.html','/personal-formats.js':'personal-formats.js','/app.js':'app.js','/work-batches.js':'work-batches.js','/picking-sort.js':'picking-sort.js','/processed-stats.js':'processed-stats.js','/barcode-delivery.js':'barcode-delivery.js','/style.css':'style.css','/account.js':'account.js','/account.css':'account.css','/box_ticket.js':'box_ticket.js','/fixed_label.js':'fixed_label.js','/handwrite_label.js':'handwrite_label.js','/label_paste.js':'label_paste.js','/sheet.js':'sheet.js','/sheet.css':'sheet.css','/display-mode.js':'display-mode.js','/display-mode.css':'display-mode.css','/desk-views.js':'desk-views.js','/desk-views.css':'desk-views.css','/logo.jpg':'logo.jpg','/favicon.png':'favicon.png','/mascots.png':'mascots.png'}
         if path in ('/customer-data.js', '/customer-directory.js', '/customer-contracts', '/request-organizations.js', '/collection-days-import.js', '/request-web', '/request-web.css', '/request-web.js', '/request-building.png'):
             with closing(connect()) as c:
                 request_user = self.session_user(c)
@@ -1799,7 +1808,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             return self.reply(200, {'ok': True, 'notes': notes, 'history': target.history(DATA)})
         try:
             n=int(self.headers.get('Content-Length','0'))
-            limit=400000000 if route in ('/api/migration/split-restore','/api/migration/split-inspect') else 80000000 if route in ('/api/migration/inspect','/api/migration/restore') else 14000000 if route in ('/api/placements','/api/placements/save','/api/name-labels','/api/name-labels/save','/api/name-source/import','/api/name-source/import-json') else 12000000 if route in ('/api/shipments/import','/api/shipment-list/import','/api/shipment-contract/import') else 9000000 if route in ('/api/templates/import',) else 1000000
+            limit=400000000 if route in ('/api/migration/split-restore','/api/migration/split-inspect') else 80000000 if route in ('/api/migration/inspect','/api/migration/restore') else 14000000 if route in ('/api/placements','/api/placements/save','/api/name-labels','/api/name-labels/save','/api/name-source/import','/api/name-source/import-json','/api/size-sheets/save','/api/size-sheets/xlsx') else 12000000 if route in ('/api/shipments/import','/api/shipment-list/import','/api/shipment-contract/import') else 9000000 if route in ('/api/templates/import',) else 1000000
             if route == '/api/kintai/leave-balance': limit=15000000
             if n>limit: raise ValueError('データが大きすぎます。')
             d=json.loads(self.rfile.read(n))
@@ -2011,6 +2020,20 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                         c.rollback()
                         raise
                     if result[0]!=200: c.rollback()
+                return self.reply(*result)
+            if self.path in ('/api/size-sheets/save', '/api/size-sheets/delete', '/api/size-sheets/xlsx'):
+                if self.path == '/api/size-sheets/xlsx':
+                    result = size_sheets.export_xlsx(self, None, d)
+                    return self.reply(*result)
+                with connect() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    try:
+                        result = size_sheets.save_sheet(self, c, d) if self.path == '/api/size-sheets/save' else size_sheets.delete_sheet(self, c, d)
+                    except Exception:
+                        c.rollback()
+                        raise
+                    if result[0] != 200:
+                        c.rollback()
                 return self.reply(*result)
             if self.path=='/api/name-labels/delete':
                 with connect() as c:

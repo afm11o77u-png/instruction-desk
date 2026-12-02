@@ -1,0 +1,486 @@
+// サイズ表作成（主管理者・現場３専用）：Excel風のセル入力・一括コピペ・DB保存・Excel出力・現場セット用印刷
+(function(){
+const DEFAULT_ROWS=100;
+const MAX_ROWS=500;
+const MAX_PRODUCTS=30;
+
+let ssState={
+  id:null,
+  title:'',
+  customer:'',
+  products:['商品1','商品2','商品3'],
+  rows:[],
+  savedList:[],
+  dirty:false
+};
+
+const ssEsc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ssCombine=(m,n)=>{m=String(m||'').trim();n=String(n||'').trim();return m&&n?`${m} ${n}`:(m||n)};
+const ssEmptyRow=pCount=>({customer:'',department:'',managementNo:'',name:'',items:Array(pCount).fill(''),employeeCode:'',note:''});
+const ssIsFilled=r=>!!(r.customer||r.department||r.managementNo||r.name||r.employeeCode||r.note||(r.items||[]).some(Boolean));
+
+function ssEnsureRows(minCount){
+  const target=Math.min(MAX_ROWS,Math.max(minCount,ssState.rows.length));
+  const pCount=ssState.products.length;
+  for(const r of ssState.rows){
+    if(!Array.isArray(r.items))r.items=[];
+    while(r.items.length<pCount)r.items.push('');
+    if(r.items.length>pCount)r.items.length=pCount;
+  }
+  while(ssState.rows.length<target)ssState.rows.push(ssEmptyRow(pCount));
+}
+
+function ssMount(){
+  if(document.getElementById('sizesheetdesk'))return;
+  const base=document.getElementById('nameinfodesk');
+  if(!base)return;
+  const sec=document.createElement('section');
+  sec.id='sizesheetdesk';
+  sec.hidden=true;
+  sec.innerHTML=`
+    <div id="ssbar">
+      <label class="ssfield">保存済み
+        <select id="sslist" aria-label="保存済みサイズ表"></select>
+      </label>
+      <label class="ssfield">シート名
+        <input id="sstitle" type="text" maxlength="120" placeholder="例：〇〇様 初回サイズ表">
+      </label>
+      <button type="button" class="primary" id="sssave">保存</button>
+      <button type="button" id="ssnew">新規</button>
+      <button type="button" id="ssdel" hidden>削除</button>
+      <span class="sssep"></span>
+      <button type="button" id="ssaddprod">＋商品列を追加</button>
+      <button type="button" id="ssaddrows">＋50行追加</button>
+      <button type="button" id="sscopy">表をコピー</button>
+      <span class="sssep"></span>
+      <button type="button" id="ssxlsx">Excel出力</button>
+      <button type="button" class="primary" id="ssprint">現場セット用印刷</button>
+    </div>
+    <p id="ssstatus">セルに直接入力、または Excel から複数セルをコピーして貼り付け（Ctrl+V）できます。</p>
+    <div class="sswrap"><table id="sstable"></table></div>
+  `;
+  base.after(sec);
+
+  if(!document.getElementById('ssprintarea')){
+    const pr=document.createElement('div');
+    pr.id='ssprintarea';
+    document.body.append(pr);
+  }
+
+  $('#sslist').onchange=ssSelectSaved;
+  $('#sstitle').oninput=()=>{ssState.title=$('#sstitle').value;ssState.dirty=true};
+  $('#sssave').onclick=ssSave;
+  $('#ssnew').onclick=ssNewSheet;
+  $('#ssdel').onclick=ssDelete;
+  $('#ssaddprod').onclick=ssAddProduct;
+  $('#ssaddrows').onclick=()=>{ssEnsureRows(ssState.rows.length+50);ssRenderTable();ssUpdateStatus()};
+  $('#sscopy').onclick=ssCopyAll;
+  $('#ssxlsx').onclick=ssExportXlsx;
+  $('#ssprint').onclick=ssPrint;
+
+  const tbl=$('#sstable');
+  tbl.addEventListener('input',ssOnInput);
+  tbl.addEventListener('click',ssOnClick);
+  tbl.addEventListener('keydown',ssOnKeyDown);
+  tbl.addEventListener('paste',ssOnPaste);
+}
+
+function ssAllowed(){
+  return currentUser && (currentUser.role==='owner' || currentUser.role==='floor3');
+}
+
+async function loadSizeSheets(){
+  if(!ssAllowed()){
+    const desk=document.getElementById('sizesheetdesk');
+    if(desk)desk.hidden=true;
+    return;
+  }
+  ssMount();
+  $('#sizesheetdesk').hidden=false;
+  await ssRefreshList();
+  if(!ssState.rows.length){
+    ssState.rows=[];
+    ssEnsureRows(DEFAULT_ROWS);
+  }
+  ssSyncControls();
+  ssRenderTable();
+  ssUpdateStatus();
+}
+window.loadSizeSheets=loadSizeSheets;
+
+async function ssRefreshList(){
+  try{
+    const r=await api('/api/size-sheets');
+    ssState.savedList=r.sheets||[];
+  }catch(e){
+    toast(e.message);
+    ssState.savedList=[];
+  }
+  const sel=$('#sslist');
+  if(!sel)return;
+  sel.innerHTML='<option value="">（新規シート）</option>'+ssState.savedList.map(s=>{
+    const dt=(s.updatedAt||'').replace('T',' ').slice(0,16);
+    return `<option value="${s.id}">${ssEsc(s.title)}（${s.rowCount}名 / ${ssEsc(dt)}）</option>`;
+  }).join('');
+  sel.value=ssState.id?String(ssState.id):'';
+}
+
+function ssSyncControls(){
+  $('#sstitle').value=ssState.title||'';
+  $('#sslist').value=ssState.id?String(ssState.id):'';
+  $('#ssdel').hidden=!ssState.id;
+}
+
+function ssUpdateStatus(){
+  const filled=ssState.rows.filter(ssIsFilled).length;
+  $('#ssstatus').textContent=`入力済み ${filled}名 ／ 表示 ${ssState.rows.length}行 ／ 商品列 ${ssState.products.length}列　（Excel から範囲コピーしてセルへ Ctrl+V で一括貼り付け可能）`;
+}
+
+function ssCols(){
+  // key: 編集列キーまたは '__combined'（自動計算）
+  const cols=[
+    {key:'customer',label:'顧客名',cls:'ss-c'},
+    {key:'department',label:'部署名',cls:'ss-d'},
+    {key:'managementNo',label:'管理番号のみ',cls:'ss-m'},
+    {key:'__combined',label:'管理番号＋氏名',cls:'ss-comb',readonly:true},
+    {key:'name',label:'氏名のみ',cls:'ss-n'}
+  ];
+  ssState.products.forEach((p,i)=>{
+    cols.push({key:'item:'+i,label:p,prodIdx:i,cls:'ss-p'});
+  });
+  cols.push({key:'employeeCode',label:'社員番号',cls:'ss-e'});
+  cols.push({key:'note',label:'備考',cls:'ss-note'});
+  return cols;
+}
+
+function ssGetVal(row,key){
+  if(key==='__combined')return ssCombine(row.managementNo,row.name);
+  if(key.startsWith('item:'))return row.items[Number(key.slice(5))]||'';
+  return row[key]||'';
+}
+
+function ssSetVal(row,key,val){
+  const v=String(val??'');
+  if(key==='__combined')return;
+  if(key.startsWith('item:')){
+    row.items[Number(key.slice(5))]=v;
+  }else{
+    row[key]=v;
+  }
+}
+
+function ssRenderTable(){
+  const cols=ssCols();
+  const thead='<thead><tr><th class="ss-no">#</th>'+cols.map(c=>{
+    if(c.prodIdx!=null){
+      const delBtn=ssState.products.length>1?`<button type="button" class="ss-pdel" data-del-prod="${c.prodIdx}" title="この商品列を削除">×</button>`:'';
+      return `<th class="${c.cls}"><div class="ss-phead"><input type="text" class="ss-pname" data-prod-idx="${c.prodIdx}" value="${ssEsc(c.label)}" maxlength="60" aria-label="商品名">${delBtn}</div></th>`;
+    }
+    return `<th class="${c.cls}">${ssEsc(c.label)}</th>`;
+  }).join('')+'</tr></thead>';
+
+  const tbody='<tbody>'+ssState.rows.map((row,ri)=>{
+    const cells=cols.map((c,ci)=>{
+      if(c.readonly){
+        return `<td class="ss-comb-cell" data-r="${ri}" data-c="${ci}">${ssEsc(ssCombine(row.managementNo,row.name))}</td>`;
+      }
+      return `<td class="${c.cls}"><input type="text" class="ss-in" data-r="${ri}" data-c="${ci}" data-k="${c.key}" value="${ssEsc(ssGetVal(row,c.key))}"></td>`;
+    }).join('');
+    return `<tr data-r="${ri}"><td class="ss-no">${ri+1}</td>${cells}</tr>`;
+  }).join('')+'</tbody>';
+
+  $('#sstable').innerHTML=thead+tbody;
+}
+
+function ssOnInput(e){
+  const t=e.target;
+  if(t.classList.contains('ss-pname')){
+    const idx=Number(t.dataset.prodIdx);
+    ssState.products[idx]=t.value;
+    ssState.dirty=true;
+    return;
+  }
+  if(!t.classList.contains('ss-in'))return;
+  const r=Number(t.dataset.r);
+  const k=t.dataset.k;
+  const row=ssState.rows[r];
+  if(!row)return;
+  ssSetVal(row,k,t.value);
+  ssState.dirty=true;
+  if(k==='managementNo'||k==='name'){
+    const comb=t.closest('tr')?.querySelector('.ss-comb-cell');
+    if(comb)comb.textContent=ssCombine(row.managementNo,row.name);
+  }
+  ssUpdateStatus();
+}
+
+function ssOnClick(e){
+  const btn=e.target.closest('button[data-del-prod]');
+  if(!btn)return;
+  if(ssState.products.length<=1)return;
+  const idx=Number(btn.dataset.delProd);
+  const label=ssState.products[idx]||`商品${idx+1}`;
+  if(!confirm(`商品列「${label}」を削除しますか？`))return;
+  ssState.products.splice(idx,1);
+  for(const row of ssState.rows){
+    if(Array.isArray(row.items))row.items.splice(idx,1);
+  }
+  ssState.dirty=true;
+  ssRenderTable();
+  ssUpdateStatus();
+}
+
+function ssAddProduct(){
+  if(ssState.products.length>=MAX_PRODUCTS){
+    toast(`商品列は最大${MAX_PRODUCTS}列までです。`);
+    return;
+  }
+  ssState.products.push(`商品${ssState.products.length+1}`);
+  for(const row of ssState.rows){
+    if(!Array.isArray(row.items))row.items=[];
+    row.items.push('');
+  }
+  ssState.dirty=true;
+  ssRenderTable();
+  ssUpdateStatus();
+}
+
+function ssFocusCell(r,c){
+  const el=document.querySelector(`#sstable input.ss-in[data-r="${r}"][data-c="${c}"]`);
+  if(el){el.focus();el.select();return true}
+  return false;
+}
+
+function ssOnKeyDown(e){
+  const t=e.target;
+  if(!t.classList.contains('ss-in'))return;
+  const r=Number(t.dataset.r);
+  const c=Number(t.dataset.c);
+  if(e.key==='Enter'){
+    e.preventDefault();
+    const nr=e.shiftKey?r-1:r+1;
+    if(nr>=0){
+      if(nr>=ssState.rows.length&&ssState.rows.length<MAX_ROWS){
+        ssEnsureRows(nr+10);ssRenderTable();ssUpdateStatus();
+      }
+      ssFocusCell(nr,c);
+    }
+  }else if(e.key==='ArrowDown'){
+    if(r+1<ssState.rows.length){e.preventDefault();ssFocusCell(r+1,c)}
+  }else if(e.key==='ArrowUp'){
+    if(r-1>=0){e.preventDefault();ssFocusCell(r-1,c)}
+  }
+}
+
+function ssParseTsv(text){
+  const cleaned=String(text||'').replace(/\r\n/g,'\n').replace(/\r/g,'\n');
+  const lines=cleaned.split('\n');
+  if(lines.length>1&&lines[lines.length-1]==='')lines.pop();
+  return lines.map(line=>line.split('\t'));
+}
+
+function ssOnPaste(e){
+  const t=e.target;
+  if(!t.classList.contains('ss-in'))return;
+  const clip=(e.clipboardData||window.clipboardData)?.getData('text');
+  if(!clip||(!clip.includes('\t')&&!clip.includes('\n')))return;
+  e.preventDefault();
+  const grid=ssParseTsv(clip);
+  if(!grid.length)return;
+  const startR=Number(t.dataset.r);
+  const startC=Number(t.dataset.c);
+  const cols=ssCols();
+  const needRows=Math.min(MAX_ROWS,startR+grid.length);
+  if(needRows>ssState.rows.length)ssEnsureRows(needRows);
+
+  for(let dr=0;dr<grid.length;dr++){
+    const rr=startR+dr;
+    if(rr>=MAX_ROWS)break;
+    const row=ssState.rows[rr];
+    const line=grid[dr];
+    for(let dc=0;dc<line.length;dc++){
+      const cc=startC+dc;
+      if(cc>=cols.length)break;
+      const col=cols[cc];
+      if(col.readonly)continue;
+      ssSetVal(row,col.key,line[dc].trim());
+    }
+  }
+  ssState.dirty=true;
+  ssRenderTable();
+  ssUpdateStatus();
+  ssFocusCell(startR,startC);
+  toast(`${Math.min(grid.length,MAX_ROWS-startR)}行を貼り付けました。`);
+}
+
+async function ssCopyAll(){
+  const cols=ssCols();
+  const filled=ssState.rows.filter(ssIsFilled);
+  if(!filled.length){toast('コピーするデータがありません。');return}
+  const lines=[cols.map(c=>c.label).join('\t')];
+  for(const row of filled){
+    lines.push(cols.map(c=>ssGetVal(row,c.key).replace(/[\t\r\n]+/g,' ')).join('\t'));
+  }
+  try{
+    await navigator.clipboard.writeText(lines.join('\r\n'));
+    toast(`${filled.length}名分をコピーしました（Excel へ貼り付けできます）。`);
+  }catch(_){
+    toast('クリップボードにコピーできませんでした。');
+  }
+}
+
+async function ssSelectSaved(){
+  const val=$('#sslist').value;
+  if(ssState.dirty&&!confirm('保存していない変更があります。切り替えますか？')){
+    $('#sslist').value=ssState.id?String(ssState.id):'';
+    return;
+  }
+  if(!val){
+    ssState={id:null,title:'',customer:'',products:['商品1','商品2','商品3'],rows:[],savedList:ssState.savedList,dirty:false};
+    ssEnsureRows(DEFAULT_ROWS);
+    ssSyncControls();ssRenderTable();ssUpdateStatus();
+    return;
+  }
+  try{
+    const r=await api(`/api/size-sheets/${Number(val)}`);
+    ssState.id=r.id;
+    ssState.title=r.title||'';
+    ssState.customer=r.customer||'';
+    ssState.products=r.products&&r.products.length?r.products:['商品1','商品2','商品3'];
+    ssState.rows=Array.isArray(r.rows)?r.rows:[];
+    ssEnsureRows(Math.max(DEFAULT_ROWS,ssState.rows.length+20));
+    ssState.dirty=false;
+    ssSyncControls();ssRenderTable();ssUpdateStatus();
+  }catch(e){toast(e.message)}
+}
+
+function ssNewSheet(){
+  if(ssState.dirty&&!confirm('保存していない変更を破棄して新規シートを開きますか？'))return;
+  ssState.id=null;ssState.title='';ssState.customer='';
+  ssState.products=['商品1','商品2','商品3'];
+  ssState.rows=[];
+  ssEnsureRows(DEFAULT_ROWS);
+  ssState.dirty=false;
+  ssSyncControls();ssRenderTable();ssUpdateStatus();
+  $('#sstitle').focus();
+}
+
+async function ssSave(){
+  const title=($('#sstitle').value||'').trim();
+  if(!title){toast('シート名を入力してください。');$('#sstitle').focus();return}
+  try{
+    const saved=await api('/api/size-sheets/save',{
+      id:ssState.id,
+      title,
+      customer:ssState.customer,
+      products:ssState.products,
+      rows:ssState.rows
+    });
+    ssState.id=saved.id;
+    ssState.title=saved.title;
+    ssState.customer=saved.customer;
+    ssState.dirty=false;
+    await ssRefreshList();
+    ssSyncControls();
+    toast('サイズ表を保存しました。');
+  }catch(e){toast(e.message)}
+}
+
+async function ssDelete(){
+  if(!ssState.id)return;
+  if(!confirm(`「${ssState.title}」を削除しますか？`))return;
+  try{
+    await api('/api/size-sheets/delete',{id:ssState.id});
+    ssState.id=null;ssState.title='';ssState.customer='';
+    ssState.products=['商品1','商品2','商品3'];
+    ssState.rows=[];ssEnsureRows(DEFAULT_ROWS);ssState.dirty=false;
+    await ssRefreshList();
+    ssSyncControls();ssRenderTable();ssUpdateStatus();
+    toast('削除しました。');
+  }catch(e){toast(e.message)}
+}
+
+async function ssExportXlsx(){
+  const filled=ssState.rows.filter(ssIsFilled);
+  if(!filled.length){toast('出力するデータがありません。');return}
+  try{
+    const res=await fetch('/api/size-sheets/xlsx',{
+      method:'POST',
+      credentials:'same-origin',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({
+        title:($('#sstitle').value||'').trim()||'サイズ表',
+        products:ssState.products,
+        rows:filled
+      })
+    });
+    if(!res.ok){
+      const err=await res.json().catch(()=>({}));
+      throw new Error(err.error||'Excel出力に失敗しました。');
+    }
+    const blob=await res.blob();
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    a.href=url;
+    const safe=(($('#sstitle').value||'').trim()||'サイズ表').replace(/[\\/:*?"<>|]/g,'');
+    a.download=`${safe}.xlsx`;
+    document.body.append(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),5000);
+  }catch(e){toast(e.message)}
+}
+
+function ssPrint(){
+  const filled=ssState.rows.filter(ssIsFilled);
+  if(!filled.length){toast('印刷するデータがありません。');return}
+  const title=($('#sstitle').value||'').trim()||'サイズ表';
+  const now=new Date();
+  const stamp=`${now.getFullYear()}/${String(now.getMonth()+1).padStart(2,'0')}/${String(now.getDate()).padStart(2,'0')}`;
+  const prods=ssState.products;
+  const headCols=['済','No.','顧客名','部署名','管理番号＋氏名',...prods,'社員番号','備考'].map(h=>`<th>${ssEsc(h)}</th>`).join('');
+  const bodyRows=filled.map((r,i)=>{
+    const comb=ssCombine(r.managementNo,r.name);
+    const pCells=prods.map((_,pi)=>`<td class="ssp-size">${ssEsc(r.items[pi]||'')}</td>`).join('');
+    return `<tr>
+      <td class="ssp-chk">☐</td>
+      <td class="ssp-no">${i+1}</td>
+      <td>${ssEsc(r.customer)}</td>
+      <td>${ssEsc(r.department)}</td>
+      <td class="ssp-name">${ssEsc(comb)}</td>
+      ${pCells}
+      <td class="ssp-code">${ssEsc(r.employeeCode)}</td>
+      <td class="ssp-note">${ssEsc(r.note)}</td>
+    </tr>`;
+  }).join('');
+
+  const area=$('#ssprintarea');
+  area.innerHTML=`
+    <div class="ss-print-doc">
+      <div class="ss-print-head">
+        <h2>${ssEsc(title)}（現場セット用）</h2>
+        <span>対象：${filled.length}名 ／ 出力日：${stamp}</span>
+      </div>
+      <table class="ss-print-table">
+        <thead><tr>${headCols}</tr></thead>
+        <tbody>${bodyRows}</tbody>
+      </table>
+    </div>
+  `;
+
+  let styleEl=document.getElementById('ss-print-page-css');
+  if(!styleEl){
+    styleEl=document.createElement('style');
+    styleEl.id='ss-print-page-css';
+    document.head.append(styleEl);
+  }
+  styleEl.textContent='@page{size:A4 landscape;margin:10mm}';
+  document.body.classList.add('printing-size-sheet');
+  const cleanup=()=>{
+    document.body.classList.remove('printing-size-sheet');
+    window.removeEventListener('afterprint',cleanup);
+  };
+  window.addEventListener('afterprint',cleanup);
+  window.print();
+}
+
+ssMount();
+})();
