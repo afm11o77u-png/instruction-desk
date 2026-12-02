@@ -12,6 +12,8 @@ class HistoryTableTest(unittest.TestCase):
         desk_html = (ROOT / 'index.html').read_text(encoding='utf-8')
         desk_js = (ROOT / 'web-request-desk.js').read_text(encoding='utf-8')
         self.assertIn("function renderRecords(){renderHistory()}", js)
+        for fn in ('function renderProducts(', 'function renderCart(', 'function notify(', 'function returnReasonHtml('):
+            self.assertIn(fn, js)
         self.assertIn("const HISTORY_STATUSES=['受付待ち','受付済み','差し戻し'];", js)
         self.assertIn("(single?'':'<option value=\"\">すべての店舗</option>')", js)  # 1店舗だけの利用者は切替なし
         self.assertNotIn('data-tab="staff"', html)
