@@ -151,12 +151,18 @@ _PDF_ORDER_LABELS = {
 }
 
 
+def _clean_pdf_line(text: str) -> str:
+    s = re.sub(r"\(cid:\d+\)", "", text or "")
+    s = re.sub(r"[\uf000-\uf8ff▲▼]", " ", s)
+    return s.strip()
+
+
 def _norm_pdf_label(text: str) -> str:
-    return re.sub(r"[\s\u3000:：]+", "", text or "").strip()
+    return re.sub(r"[\s\u3000:：▲▼]+", "", _clean_pdf_line(text)).strip()
 
 
 def _extract_pdf_text_lines(file_path: Path) -> tuple[list[str], bool]:
-    """PDFからテキスト行を抽出する。受注詳細書式なら左サイドバー(20%)を除外して抽出。"""
+    """PDFからテキスト行を抽出する。受注詳細書式なら左サイドバーと右端スクロール記号を除外して抽出。"""
     lines: list[str] = []
     is_order_detail = False
     try:
@@ -171,14 +177,23 @@ def _extract_pdf_text_lines(file_path: Path) -> tuple[list[str], bool]:
                     w, h = float(page.width or 0), float(page.height or 0)
                     if w > 0 and h > 0:
                         try:
-                            cropped = page.crop((w * 0.20, 0, w, h))
+                            left_x = w * 0.20
+                            words = page.extract_words() or []
+                            anchors = [
+                                float(wd["x0"]) for wd in words
+                                if any(k in str(wd.get("text") or "") for k in ("受注詳細", "店舗・部署名等", "名前（カナ）", "名前(カナ)"))
+                                and float(wd.get("x0", 0)) >= w * 0.15
+                            ]
+                            if anchors:
+                                left_x = max(w * 0.15, min(anchors) - 8.0)
+                            cropped = page.crop((left_x, 0, w * 0.93, h))
                             c_text = cropped.extract_text() or ""
                             if c_text.strip():
                                 text = c_text
                         except Exception:
                             pass
                 for raw in text.splitlines():
-                    s = raw.strip()
+                    s = _clean_pdf_line(raw)
                     if s:
                         lines.append(s)
         if lines:
@@ -193,7 +208,7 @@ def _extract_pdf_text_lines(file_path: Path) -> tuple[list[str], bool]:
             if not is_order_detail and ("受注詳細" in text or "店舗・部署名等" in text):
                 is_order_detail = True
             for raw in text.splitlines():
-                s = raw.strip()
+                s = _clean_pdf_line(raw)
                 if s:
                     lines.append(s)
     except Exception:
@@ -211,33 +226,46 @@ def _extract_address_from_bullet_pdf(file_path: Path, lines: list[str]) -> dict 
         "employee": "",
         "request": "",
     }
-    bullet_re = re.compile(r"^[・•●\-▪▫*\u2022\u25cf\u30fb\s]+")
-    for line in lines:
-        s = line.strip()
+    bullet_re = re.compile(r"^[\s\u3000\u00a0・•●○■□▪▫◆◇‣⁃\-\*·\u2022\u25a0-\u25ff\u30fb]+")
+    for idx, line in enumerate(lines):
+        s = _clean_pdf_line(line)
         if not s:
             continue
         stripped = bullet_re.sub("", s).strip()
-        if not addr["customer"] and not bullet_re.match(s) and s.endswith("様") and ":" not in s and "：" not in s:
+        if not addr["customer"] and not bullet_re.match(s) and s.endswith("様") and ":" not in s and "：" not in s and "個人名" not in s:
             cand = s[:-1].strip()
             if cand:
                 addr["customer"] = cand
             continue
-        m_dept = re.match(r"^部署名[\s\u3000]*[:：][\s\u3000]*(.+)$", stripped)
+        m_dept = re.search(r"部\s*署\s*名[\s\u3000]*[:：][\s\u3000]*(.*)$", stripped)
         if m_dept and not addr["department"]:
-            addr["department"] = m_dept.group(1).strip()
+            val = m_dept.group(1).strip()
+            if not val and idx + 1 < len(lines):
+                nxt = bullet_re.sub("", _clean_pdf_line(lines[idx + 1])).strip()
+                if nxt and ":" not in nxt and "：" not in nxt:
+                    val = nxt
+            if val:
+                addr["department"] = val
             continue
-        m_person = re.match(r"^個人名[\s\u3000]*[:：][\s\u3000]*(.+)$", stripped)
+        m_person = re.search(r"個\s*人\s*名[\s\u3000]*[:：][\s\u3000]*(.*)$", stripped)
         if m_person and not addr["employee"]:
-            val = re.sub(r"[\s\u3000]*様$", "", m_person.group(1).strip()).strip()
+            val = m_person.group(1).strip()
+            if not val and idx + 1 < len(lines):
+                nxt = bullet_re.sub("", _clean_pdf_line(lines[idx + 1])).strip()
+                if nxt and ":" not in nxt and "：" not in nxt:
+                    val = nxt
+            val = re.sub(r"[\s\u3000]*様$", "", val).strip()
             m_split = re.match(r"^([0-9A-Za-z\-]+)[\s\u3000]+(.+)$", val)
+            if not m_split:
+                m_split = re.match(r"^([0-9A-Za-z\-]+)([^\x00-\x7F].+)$", val)
             if m_split:
                 if not addr["management"]:
                     addr["management"] = m_split.group(1).strip()
                 addr["employee"] = m_split.group(2).strip()
-            else:
+            elif val:
                 addr["employee"] = val
             continue
-        m_code = re.match(r"^個人コード[\s\u3000]*[:：][\s\u3000]*(.+)$", stripped)
+        m_code = re.search(r"個\s*人\s*コ\s*ー\s*ド[\s\u3000]*[:：][\s\u3000]*(.+)$", stripped)
         if m_code and not addr["request"]:
             code_val = m_code.group(1).strip()
             if "入社" in code_val or "新規" in code_val:
