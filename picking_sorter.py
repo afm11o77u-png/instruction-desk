@@ -86,13 +86,13 @@ def clean_cell_text(val, default="") -> str:
     return s
 
 def get_pending_files() -> list[Path]:
-    """【処理中・・・】内の対象Excelファイル一覧を取得（一時ファイル ~$* は除外）"""
+    """【処理中・・・】内の対象ファイル一覧を取得（Excel＋宛名用PDF。一時ファイル ~$* は除外）"""
     p_dir = get_processing_dir()
     if not p_dir.exists():
         return []
     files = []
     for f in p_dir.iterdir():
-        if f.is_file() and not f.name.startswith("~$") and f.suffix.lower() in (".xlsx", ".xlsm", ".xlsb", ".xls"):
+        if f.is_file() and not f.name.startswith("~$") and f.suffix.lower() in (".xlsx", ".xlsm", ".xlsb", ".xls", ".pdf"):
             files.append(f)
     return sorted(files, key=lambda x: x.name)
 
@@ -143,7 +143,175 @@ def _instruction_customer_names(wb) -> tuple[str, str]:
     return name, f"{name}{separator}{extra}"
 
 
+_PDF_ORDER_LABELS = {
+    "受注詳細", "名前", "名前(カナ)", "名前（カナ）", "性別", "店舗・部署名等",
+    "セット", "受注種別", "品名", "着用開始日", "納品希望日", "備考",
+    "着用終了日", "返却時備考", "コメントテンプレート", "コメント",
+    "キャンセル", "受付", "管理番号", "管理No", "管理NO",
+}
+
+
+def _norm_pdf_label(text: str) -> str:
+    return re.sub(r"[\s\u3000:：]+", "", text or "").strip()
+
+
+def _extract_pdf_text_lines(file_path: Path) -> tuple[list[str], bool]:
+    """PDFからテキスト行を抽出する。受注詳細書式なら左サイドバー(20%)を除外して抽出。"""
+    lines: list[str] = []
+    is_order_detail = False
+    try:
+        import pdfplumber
+        with pdfplumber.open(str(file_path)) as pdf:
+            for page in pdf.pages:
+                full_text = page.extract_text() or ""
+                if not is_order_detail and ("受注詳細" in full_text or "店舗・部署名等" in full_text):
+                    is_order_detail = True
+                text = full_text
+                if is_order_detail:
+                    w, h = float(page.width or 0), float(page.height or 0)
+                    if w > 0 and h > 0:
+                        try:
+                            cropped = page.crop((w * 0.20, 0, w, h))
+                            c_text = cropped.extract_text() or ""
+                            if c_text.strip():
+                                text = c_text
+                        except Exception:
+                            pass
+                for raw in text.splitlines():
+                    s = raw.strip()
+                    if s:
+                        lines.append(s)
+        if lines:
+            return lines, is_order_detail
+    except Exception:
+        pass
+    try:
+        from pypdf import PdfReader
+        reader = PdfReader(str(file_path))
+        for page in reader.pages:
+            text = page.extract_text() or ""
+            if not is_order_detail and ("受注詳細" in text or "店舗・部署名等" in text):
+                is_order_detail = True
+            for raw in text.splitlines():
+                s = raw.strip()
+                if s:
+                    lines.append(s)
+    except Exception:
+        pass
+    return lines, is_order_detail
+
+
+def _extract_address_from_bullet_pdf(file_path: Path, lines: list[str]) -> dict | None:
+    """箇条書き書式PDF（先頭「〇〇 様」、部署名、個人名：番号 氏名 様 等）から宛名データを抽出。"""
+    addr = {
+        "source_file": file_path.name,
+        "customer": "",
+        "management": "",
+        "department": "",
+        "employee": "",
+        "request": "",
+    }
+    bullet_re = re.compile(r"^[・•●\-▪▫*\u2022\u25cf\u30fb\s]+")
+    for line in lines:
+        s = line.strip()
+        if not s:
+            continue
+        stripped = bullet_re.sub("", s).strip()
+        if not addr["customer"] and not bullet_re.match(s) and s.endswith("様") and ":" not in s and "：" not in s:
+            cand = s[:-1].strip()
+            if cand:
+                addr["customer"] = cand
+            continue
+        m_dept = re.match(r"^部署名[\s\u3000]*[:：][\s\u3000]*(.+)$", stripped)
+        if m_dept and not addr["department"]:
+            addr["department"] = m_dept.group(1).strip()
+            continue
+        m_person = re.match(r"^個人名[\s\u3000]*[:：][\s\u3000]*(.+)$", stripped)
+        if m_person and not addr["employee"]:
+            val = re.sub(r"[\s\u3000]*様$", "", m_person.group(1).strip()).strip()
+            m_split = re.match(r"^([0-9A-Za-z\-]+)[\s\u3000]+(.+)$", val)
+            if m_split:
+                if not addr["management"]:
+                    addr["management"] = m_split.group(1).strip()
+                addr["employee"] = m_split.group(2).strip()
+            else:
+                addr["employee"] = val
+            continue
+        m_code = re.match(r"^個人コード[\s\u3000]*[:：][\s\u3000]*(.+)$", stripped)
+        if m_code and not addr["request"]:
+            code_val = m_code.group(1).strip()
+            if "入社" in code_val or "新規" in code_val:
+                addr["request"] = "新規"
+            continue
+
+    if addr["customer"] or addr["employee"]:
+        return addr
+    return None
+
+
+def _extract_address_from_pdf(file_path: Path) -> dict | None:
+    """PDFから宛名データを抽出（受注詳細書式・箇条書き書式の両方に対応）。"""
+    lines, is_order_detail = _extract_pdf_text_lines(file_path)
+    if not lines:
+        return None
+
+    if not is_order_detail:
+        bullet_addr = _extract_address_from_bullet_pdf(file_path, lines)
+        if bullet_addr:
+            return bullet_addr
+
+    addr = {
+        "source_file": file_path.name,
+        "customer": "",
+        "management": "",
+        "department": "",
+        "employee": "",
+        "request": "",
+    }
+    label_map = {
+        "店舗・部署名等": "customer",
+        "名前": "employee",
+        "性別": "department",
+        "受注種別": "request",
+        "管理番号": "management",
+        "管理No": "management",
+        "管理NO": "management",
+    }
+    norm_boundaries = {_norm_pdf_label(lb) for lb in _PDF_ORDER_LABELS}
+
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        norm = _norm_pdf_label(line)
+        field = label_map.get(norm)
+        if field:
+            if not addr[field] and i + 1 < len(lines):
+                nxt = lines[i + 1].strip()
+                if nxt and _norm_pdf_label(nxt) not in norm_boundaries:
+                    addr[field] = nxt
+                    i += 2
+                    continue
+        else:
+            # 「ラベル: 値」や「ラベル 値」の同一行形式にも対応
+            for lb, target_field in label_map.items():
+                if addr[target_field]:
+                    continue
+                m = re.match(rf"^{re.escape(lb)}[\s\u3000:：]+(.+)$", line)
+                if m:
+                    val = m.group(1).strip()
+                    if val and _norm_pdf_label(val) not in norm_boundaries:
+                        addr[target_field] = val
+                    break
+        i += 1
+
+    if addr["customer"] or addr["employee"]:
+        return addr
+    return _extract_address_from_bullet_pdf(file_path, lines)
+
+
 def _extract_address_from_workbook(file_path: Path) -> dict | None:
+    if file_path.suffix.lower() == ".pdf":
+        return _extract_address_from_pdf(file_path)
     address = _extract_address_fields(file_path)
     if not address or not address["customer"]:
         return address
@@ -368,6 +536,8 @@ def _instruction_requester_name(wb) -> str:
 def _extract_rows_from_workbook(file_path: Path, *, strict: bool = False, repairs: list | None = None) -> list[dict]:
     """ピッキングリストから行を抽出し、対応する指示書の備考を優先する。#REF!等は指示書シートから自動補完する。"""
     rows = []
+    if file_path.suffix.lower() == ".pdf":
+        return []
     if strict and file_path.suffix.lower() not in (".xlsx", ".xlsm"):
         raise ValueError(f"非対応のファイル形式です（{file_path.name}）。.xlsx 形式に変換してから実行してください。")
     try:
