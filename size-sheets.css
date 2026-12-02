@@ -48,7 +48,8 @@ button.ss-pdel:hover{background:#fdeaea;border-radius:3px}
   .ss-print-table th,.ss-print-table td{border:1px solid #555;padding:4px 6px;vertical-align:middle}
   .ss-print-table th{background:#e2efda!important;color:#143824;font-weight:700;text-align:center;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .ss-print-table tbody tr:nth-child(even) td{background:#f5f9f6!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-  .ss-print-table td.ssp-chk{text-align:center;width:26px;font-size:12pt}
+  .ss-print-table th.ssp-chk-h{width:46px;font-size:8pt;line-height:1.15;padding:3px 4px;white-space:nowrap}
+  .ss-print-table td.ssp-chk{text-align:center;width:46px;font-size:12pt}
   .ss-print-table td.ssp-no{text-align:center;width:30px}
   .ss-print-table td.ssp-name{font-weight:700;font-size:10.5pt;white-space:nowrap}
   .ss-print-table td.ssp-size{text-align:center;font-weight:700;font-size:10.5pt}

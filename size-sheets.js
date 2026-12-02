@@ -602,12 +602,12 @@ function ssPrint(){
   const now=new Date();
   const stamp=`${now.getFullYear()}/${String(now.getMonth()+1).padStart(2,'0')}/${String(now.getDate()).padStart(2,'0')}`;
   const prods=ssState.products;
-  const headCols=['済','No.','顧客名','部署名','管理番号＋氏名',...prods,'社員番号','備考'].map(h=>`<th>${ssEsc(h)}</th>`).join('');
+  const headCols=['No.','顧客名','部署名','管理番号＋氏名',...prods,'社員番号','備考'].map(h=>`<th>${ssEsc(h)}</th>`).join('')
+    +'<th class="ssp-chk-h">セット<br>完了</th><th class="ssp-chk-h">貼り付け<br>完了</th>';
   const bodyRows=filled.map((r,i)=>{
     const comb=ssCombine(r.managementNo,r.name);
     const pCells=prods.map((_,pi)=>`<td class="ssp-size">${ssEsc(r.items[pi]||'')}</td>`).join('');
     return `<tr>
-      <td class="ssp-chk">☐</td>
       <td class="ssp-no">${i+1}</td>
       <td>${ssEsc(r.customer)}</td>
       <td>${ssEsc(r.department)}</td>
@@ -615,6 +615,8 @@ function ssPrint(){
       ${pCells}
       <td class="ssp-code">${ssEsc(r.employeeCode)}</td>
       <td class="ssp-note">${ssEsc(r.note)}</td>
+      <td class="ssp-chk">☐</td>
+      <td class="ssp-chk">☐</td>
     </tr>`;
   }).join('');
 
