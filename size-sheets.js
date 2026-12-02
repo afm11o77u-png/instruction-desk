@@ -4,6 +4,30 @@ const DEFAULT_ROWS=100;
 const MAX_ROWS=500;
 const MAX_PRODUCTS=30;
 const MAX_HISTORY=50;
+const PRINT_PAD_KEY='ss_print_row_pad';
+const PRINT_PAD_DEFAULT=4;
+const PRINT_PAD_MIN=0;
+const PRINT_PAD_MAX=16;
+
+function ssLoadPrintPad(){
+  try{
+    const v=Number(localStorage.getItem(PRINT_PAD_KEY));
+    if(Number.isInteger(v)&&v>=PRINT_PAD_MIN&&v<=PRINT_PAD_MAX)return v;
+  }catch(_){}
+  return PRINT_PAD_DEFAULT;
+}
+let ssPrintPad=ssLoadPrintPad();
+function ssSetPrintPad(val){
+  const next=Math.max(PRINT_PAD_MIN,Math.min(PRINT_PAD_MAX,Math.round(Number(val))));
+  ssPrintPad=Number.isFinite(next)?next:PRINT_PAD_DEFAULT;
+  try{localStorage.setItem(PRINT_PAD_KEY,String(ssPrintPad))}catch(_){}
+  const lbl=document.getElementById('sspadval');
+  if(lbl)lbl.textContent=`${ssPrintPad}px`;
+  const down=document.getElementById('sspaddown');
+  const up=document.getElementById('sspadup');
+  if(down)down.disabled=ssPrintPad<=PRINT_PAD_MIN;
+  if(up)up.disabled=ssPrintPad>=PRINT_PAD_MAX;
+}
 
 let ssState={
   id:null,
@@ -176,6 +200,12 @@ function ssMount(){
       <button type="button" id="sscopy">表をコピー</button>
       <span class="sssep"></span>
       <button type="button" id="ssxlsx">Excel出力</button>
+      <span class="ss-pad-ctrl" title="現場セット用印刷の行の上下余白を1px単位で調整します（数値クリックで標準4pxに戻る）">
+        印刷行高
+        <button type="button" id="sspaddown" aria-label="印刷行高を狭くする">－</button>
+        <span id="sspadval">${ssPrintPad}px</span>
+        <button type="button" id="sspadup" aria-label="印刷行高を広くする">＋</button>
+      </span>
       <button type="button" class="primary" id="ssprint">現場セット用印刷</button>
       <button type="button" class="primary" id="ssaddress">宛名書き印刷（入替分）</button>
     </div>
@@ -210,6 +240,10 @@ function ssMount(){
   $('#ssaddrows').onclick=()=>{ssActiveEditKey=null;ssPushUndo();ssEnsureRows(ssState.rows.length+50);ssRenderTable();ssUpdateStatus()};
   $('#sscopy').onclick=ssCopyAll;
   $('#ssxlsx').onclick=ssExportXlsx;
+  $('#sspaddown').onclick=()=>ssSetPrintPad(ssPrintPad-1);
+  $('#sspadup').onclick=()=>ssSetPrintPad(ssPrintPad+1);
+  $('#sspadval').onclick=()=>ssSetPrintPad(PRINT_PAD_DEFAULT);
+  ssSetPrintPad(ssPrintPad);
   $('#ssprint').onclick=ssPrint;
   $('#ssaddress').onclick=ssPrintAddressLabels;
 
@@ -640,6 +674,8 @@ function ssPrint(){
   }).join('');
 
   const area=$('#ssprintarea');
+  area.style.setProperty('--ss-print-py',`${ssPrintPad}px`);
+  area.style.setProperty('--ss-print-lh',ssPrintPad<=1?'1.1':ssPrintPad<=2?'1.16':'1.25');
   area.innerHTML=`
     <div class="ss-print-doc">
       <div class="ss-print-head">

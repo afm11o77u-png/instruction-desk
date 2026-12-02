@@ -8,6 +8,10 @@ body:has(#sizesheetdesk:not([hidden])) footer{display:none}
 #sslist{max-width:260px}
 #sstitle{width:220px}
 #ssbar .sssep{width:1px;height:22px;background:#c9dcc9;margin:0 2px}
+.ss-pad-ctrl{display:inline-flex;align-items:center;gap:3px;font-size:.82rem;color:#23402e;font-weight:600}
+.ss-pad-ctrl button{min-width:26px;padding:2px 6px;line-height:1.2}
+#sspadval{display:inline-block;min-width:34px;text-align:center;font-variant-numeric:tabular-nums;cursor:pointer;padding:2px 4px;border-radius:4px;background:#eef5ee;color:#143824}
+#sspadval:hover{background:#dcebdd}
 #ssstatus{margin:0 0 6px;color:#3d5344;font-size:.82rem}
 
 .sswrap{flex:1;min-height:0;overflow:auto;border:1px solid #c9dcc9;border-radius:8px;background:#fff}
@@ -44,10 +48,10 @@ button.ss-pdel:hover{background:#fdeaea;border-radius:3px}
   .ss-print-head{display:flex;justify-content:space-between;align-items:baseline;border-bottom:2px solid #1f4f37;padding-bottom:3px;margin-bottom:6px}
   .ss-print-head h2{margin:0;font-size:13pt;color:#143824}
   .ss-print-head span{font-size:9pt;color:#333}
-  .ss-print-table{width:100%;border-collapse:collapse;font-size:9.5pt}
+  .ss-print-table{width:100%;border-collapse:collapse;font-size:9.5pt;line-height:var(--ss-print-lh,1.25)}
   .ss-print-table thead{display:table-header-group}
   .ss-print-table tr{break-inside:avoid;page-break-inside:avoid}
-  .ss-print-table th,.ss-print-table td{border:1px solid #555;padding:4px 6px;vertical-align:middle}
+  .ss-print-table th,.ss-print-table td{border:1px solid #555;padding:var(--ss-print-py,4px) 6px;vertical-align:middle}
   .ss-print-table th{background:#e2efda!important;color:#143824;font-weight:700;text-align:center;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .ss-print-table tbody tr:nth-child(even) td{background:#f5f9f6!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .ss-print-table th.ssp-chk-h{width:46px;font-size:8pt;line-height:1.15;padding:3px 4px;white-space:nowrap}
