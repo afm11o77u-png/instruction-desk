@@ -177,6 +177,7 @@ function ssMount(){
       <span class="sssep"></span>
       <button type="button" id="ssxlsx">Excel出力</button>
       <button type="button" class="primary" id="ssprint">現場セット用印刷</button>
+      <button type="button" class="primary" id="ssaddress">宛名書き印刷（入替分）</button>
     </div>
     <p id="ssstatus">セルに直接入力、または Excel から複数セルをコピーして貼り付け（Ctrl+V）できます。</p>
     <div class="sswrap"><table id="sstable"></table></div>
@@ -210,6 +211,7 @@ function ssMount(){
   $('#sscopy').onclick=ssCopyAll;
   $('#ssxlsx').onclick=ssExportXlsx;
   $('#ssprint').onclick=ssPrint;
+  $('#ssaddress').onclick=ssPrintAddressLabels;
 
   const tbl=$('#sstable');
   tbl.addEventListener('input',ssOnInput);
@@ -665,6 +667,49 @@ function ssPrint(){
   };
   window.addEventListener('afterprint',cleanup);
   window.print();
+}
+
+// 4面重ね裁断（カット＆スタック）順で宛名リストを組み立てる
+// 1枚目〜最終枚目の左上→右上→左下→右下の各束が上から順になる配置
+function ssBuildCutStackAddresses(rows,fallbackCustomer,requestLabel='入替分'){
+  const fallback=ssNormSpace(fallbackCustomer||'').trim();
+  const items=[];
+  for(const r of (rows||[])){
+    const customer=ssNormSpace(r.customer||'').trim();
+    const department=ssNormSpace(r.department||'').trim();
+    const management=ssNormSpace(r.managementNo||'').trim();
+    const employee=ssNormSpace(r.name||'').trim();
+    if(!customer&&!department&&!management&&!employee)continue;
+    items.push({
+      customer:customer||fallback,
+      department,
+      management,
+      employee,
+      request:requestLabel
+    });
+  }
+  if(!items.length)return {count:0,pageCount:0,stacked:[]};
+  const pageCount=Math.ceil(items.length/4);
+  const stacked=[];
+  for(let p=0;p<pageCount;p++){
+    for(let slot=0;slot<4;slot++){
+      const idx=slot*pageCount+p;
+      stacked.push(idx<items.length?items[idx]:null);
+    }
+  }
+  return {count:items.length,pageCount,stacked};
+}
+
+function ssPrintAddressLabels(){
+  const filled=ssState.rows.filter(ssIsFilled);
+  const {count,pageCount,stacked}=ssBuildCutStackAddresses(filled,ssState.customer,'入替分');
+  if(!count){toast('宛名書きを作成するデータがありません。');return}
+  if(typeof queuePrint!=='function'){
+    toast('宛名書きの印刷機能を読み込めませんでした。画面を再読み込みしてください。');
+    return;
+  }
+  queuePrint(stacked,true,true,true,false,'4',false);
+  toast(`宛名書き（入替分）を${count}名分・${pageCount}枚（重ね裁断順）で開きました。`);
 }
 
 ssMount();
