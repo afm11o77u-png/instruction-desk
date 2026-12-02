@@ -37,7 +37,7 @@ def schema(c):
 def _clean(val, limit=MAX_TEXT) -> str:
     if val is None:
         return ''
-    return str(val).strip()[:limit]
+    return str(val).replace('\u3000', ' ').replace('\u00a0', ' ').strip()[:limit]
 
 
 def _combine_mgmt_name(management_no: str, name: str) -> str:

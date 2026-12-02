@@ -120,7 +120,16 @@ function ssRedo(){
 }
 
 const ssEsc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const ssCombine=(m,n)=>{m=String(m||'').trim();n=String(n||'').trim();return m&&n?`${m} ${n}`:(m||n)};
+const ssNormSpace=s=>String(s??'').replace(/[\u3000\u00a0]/g,' ');
+const ssCombine=(m,n)=>{m=ssNormSpace(m||'').trim();n=ssNormSpace(n||'').trim();return m&&n?`${m} ${n}`:(m||n)};
+function ssNormalizeEl(el){
+  if(!el||typeof el.value!=='string')return;
+  const norm=ssNormSpace(el.value);
+  if(norm===el.value)return;
+  const s=el.selectionStart,e=el.selectionEnd;
+  el.value=norm;
+  if(s!=null&&e!=null){try{el.setSelectionRange(s,e)}catch(_){}}
+}
 const ssEmptyRow=pCount=>({customer:'',department:'',managementNo:'',name:'',items:Array(pCount).fill(''),employeeCode:'',note:''});
 const ssIsFilled=r=>!!(r.customer||r.department||r.managementNo||r.name||r.employeeCode||r.note||(r.items||[]).some(Boolean));
 
@@ -176,10 +185,15 @@ function ssMount(){
   }
 
   $('#sslist').onchange=ssSelectSaved;
-  $('#sstitle').oninput=()=>{
+  $('#sstitle').oninput=e=>{
+    if(!e.isComposing)ssNormalizeEl(e.target);
     if(ssActiveEditKey!=='title'){ssPushUndo();ssActiveEditKey='title';}
-    ssState.title=$('#sstitle').value;ssState.dirty=true;
+    ssState.title=ssNormSpace($('#sstitle').value);ssState.dirty=true;
   };
+  $('#sstitle').addEventListener('compositionend',e=>{
+    ssNormalizeEl(e.target);
+    ssState.title=ssNormSpace(e.target.value);ssState.dirty=true;
+  });
   $('#sstitle').addEventListener('focusout',()=>{if(ssActiveEditKey==='title')ssActiveEditKey=null;});
   $('#sssave').onclick=ssSave;
   $('#ssnew').onclick=ssNewSheet;
@@ -194,6 +208,7 @@ function ssMount(){
 
   const tbl=$('#sstable');
   tbl.addEventListener('input',ssOnInput);
+  tbl.addEventListener('compositionend',ssOnInput);
   tbl.addEventListener('focusout',()=>{ssActiveEditKey=null;});
   tbl.addEventListener('click',ssOnClick);
   tbl.addEventListener('keydown',ssOnKeyDown);
@@ -295,7 +310,7 @@ function ssGetVal(row,key){
 }
 
 function ssSetVal(row,key,val){
-  const v=String(val??'');
+  const v=ssNormSpace(val);
   if(key==='__combined')return;
   if(key.startsWith('item:')){
     row.items[Number(key.slice(5))]=v;
@@ -330,14 +345,16 @@ function ssRenderTable(){
 function ssOnInput(e){
   const t=e.target;
   if(t.classList.contains('ss-pname')){
+    if(!e.isComposing)ssNormalizeEl(t);
     const idx=Number(t.dataset.prodIdx);
     const ek='prod:'+idx;
     if(ssActiveEditKey!==ek){ssPushUndo();ssActiveEditKey=ek;}
-    ssState.products[idx]=t.value;
+    ssState.products[idx]=ssNormSpace(t.value);
     ssState.dirty=true;
     return;
   }
   if(!t.classList.contains('ss-in'))return;
+  if(!e.isComposing)ssNormalizeEl(t);
   const r=Number(t.dataset.r);
   const k=t.dataset.k;
   const row=ssState.rows[r];
@@ -448,7 +465,7 @@ function ssOnPaste(e){
       if(cc>=cols.length)break;
       const col=cols[cc];
       if(col.readonly)continue;
-      ssSetVal(row,col.key,line[dc].trim());
+      ssSetVal(row,col.key,ssNormSpace(line[dc]).trim());
     }
   }
   ssState.dirty=true;
