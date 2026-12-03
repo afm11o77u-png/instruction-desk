@@ -29,24 +29,22 @@ body:has(#sizesheetdesk:not([hidden])) footer{display:none}
 .ss-lbl-prods{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;padding:2px 6px;background:#fff;border:1px solid #c9dcc9;border-radius:6px}
 .ss-lbl-prods label{font-weight:500;cursor:pointer}
 .ss-lbl-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-left:auto}
-#sslabeltable{border-collapse:collapse;font-size:12.5px;width:max-content;min-width:100%}
-#sslabeltable th{position:sticky;top:0;z-index:2;background:#e4efe4;border:1px solid #b8ceb8;padding:5px 6px;white-space:nowrap;text-align:center;color:#143824}
+#sslabeltable{border-collapse:collapse;font-size:12.5px;width:max-content;table-layout:fixed}
+#sslabeltable th{position:sticky;top:0;z-index:2;background:#e4efe4;border:1px solid #b8ceb8;padding:4px 5px;white-space:nowrap;text-align:center;color:#143824}
 #sslabeltable td{border:1px solid #dce6dc;padding:0;background:#fff;vertical-align:middle}
 #sslabeltable tr:nth-child(even) td{background:#fafcfa}
 #sslabeltable td.ssl-no{text-align:center;width:36px;color:#5b6e61;background:#f3f7f3;font-size:11.5px;padding:0 4px;white-space:nowrap}
-#sslabeltable th.ssl-chk-h,#sslabeltable td.ssl-chk{text-align:center;width:34px;padding:0 4px}
+#sslabeltable th.ssl-chk-h,#sslabeltable td.ssl-chk{text-align:center;width:32px;padding:0 3px}
 #sslabeltable tr.ssl-selected td{background:#e1f1fc!important}
 #sslabeltable tr.ssl-copied td.ssl-no{background:#d4f0dc!important;color:#14532d;font-weight:700}
 .ss-lbl-range{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px;padding:2px 6px;background:#fff;border:1px solid #c9dcc9;border-radius:6px}
 .ss-lbl-range input[type="number"]{width:48px;text-align:right}
-#sslabeltable input,#sslabeltable select{width:100%;min-width:74px;border:0;background:transparent;padding:4px 6px;font:inherit;color:#111;outline:none;box-sizing:border-box}
+#sslabeltable input,#sslabeltable select{width:100%;min-width:0;border:0;background:transparent;padding:4px 5px;font:inherit;color:#111;outline:none;box-sizing:border-box}
 #sslabeltable td.ssl-chk input{width:auto;min-width:0;padding:0;cursor:pointer}
 #sslabeltable input:focus,#sslabeltable select:focus{background:#fffbe6;box-shadow:inset 0 0 0 2px #186438}
-#sslabeltable td.ssl-sm select{min-width:56px;text-align:center}
-#sslabeltable td.ssl-cp input{min-width:56px;width:62px;text-align:right;font-weight:700}
-#sslabeltable td.ssl-fmt input{min-width:165px}
-#sslabeltable td.ssl-cust input{min-width:140px}
-#sslabeltable td.ssl-name input{min-width:120px;font-weight:700}
+#sslabeltable td.ssl-sm select{text-align:center;padding:4px 2px}
+#sslabeltable td.ssl-cp input{text-align:right;font-weight:700;padding:4px 4px}
+#sslabeltable td.ssl-name input{font-weight:700}
 
 .sswrap{flex:1;min-height:0;overflow:auto;border:1px solid #c9dcc9;border-radius:8px;background:#fff}
 #sstable{border-collapse:collapse;font-size:12.5px;width:max-content;min-width:100%}

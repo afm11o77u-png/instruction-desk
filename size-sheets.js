@@ -249,12 +249,11 @@ function ssMount(){
     <div class="sswrap" id="sssizewrap"><table id="sstable"></table></div>
     <div id="sslabelview" hidden>
       <div class="ss-lbl-bar">
-        <label>顧客一括 <input type="text" id="ssl-bulk-cust" placeholder="空欄はサイズ表の顧客名" style="width:140px"></label>
-        <label>形式 <input type="text" id="ssl-bulk-fmt" placeholder="例：小ネーム（フルネーム）" style="width:165px"></label>
+        <label title="統合ネームラベル側の『顧客』欄として出力されます">形式名（ラベル顧客） <input type="text" id="ssl-bulk-fmt" placeholder="統合ネームラベルの顧客名" style="width:165px"></label>
         <label>大/小
           <select id="ssl-bulk-size"><option value="小">小</option><option value="大">大</option></select>
         </label>
-        <label>区分 <input type="text" id="ssl-bulk-group" placeholder="例：日中 / 白" style="width:90px"></label>
+        <label>区分 <input type="text" id="ssl-bulk-group" placeholder="例：日中 / 白" style="width:86px"></label>
         <label>氏名欄
           <select id="ssl-name-src"><option value="name">氏名のみ</option><option value="combined">管理番号＋氏名</option></select>
         </label>
@@ -350,7 +349,6 @@ function ssMount(){
   };
   $('#ssl-name-src').onchange=e=>{ssLblState.nameSource=e.target.value;ssBuildLabelRows();ssRenderLabelTable()};
   $('#ssl-num-src').onchange=e=>{ssLblState.numberSource=e.target.value;ssBuildLabelRows();ssRenderLabelTable()};
-  $('#ssl-bulk-cust').oninput=e=>{ssLblState.customer=ssNormSpace(e.target.value).trim();ssApplyBulkToLabelRows('customer',ssLblState.customer,true)};
   $('#ssl-bulk-fmt').oninput=e=>{ssLblState.format=ssNormSpace(e.target.value).trim();ssApplyBulkToLabelRows('format',ssLblState.format,false)};
   $('#ssl-bulk-size').onchange=e=>{ssLblState.sizeMode=e.target.value;ssApplyBulkToLabelRows('sizeMode',ssLblState.sizeMode,false)};
   $('#ssl-bulk-group').oninput=e=>{ssLblState.group=ssNormSpace(e.target.value).trim();ssApplyBulkToLabelRows('group',ssLblState.group,false)};
@@ -1408,12 +1406,60 @@ function ssApplyBulkToLabelRows(field,val,fallbackBase){
   ssRenderLabelTable();
 }
 
+// 表示列定義（顧客列を除外し、氏名を見やすく左寄り・区分/役職/ふりがなを右端へ配置）
+const SS_LABEL_VIEW_COLS=[
+  {key:'format',label:'形式名',cls:'ssl-fmt',minPx:76,maxPx:240},
+  {key:'sizeMode',label:'大/小',cls:'ssl-sm',minPx:50,maxPx:62},
+  {key:'department',label:'部署',cls:'',minPx:54,maxPx:200},
+  {key:'person',label:'氏名',cls:'ssl-name',minPx:72,maxPx:210},
+  {key:'number',label:'番号',cls:'',minPx:54,maxPx:150},
+  {key:'copies',label:'部数',cls:'ssl-cp',minPx:48,maxPx:62},
+  {key:'group',label:'区分',cls:'',minPx:52,maxPx:150},
+  {key:'role',label:'役職',cls:'',minPx:52,maxPx:150},
+  {key:'furigana',label:'ふりがな',cls:'',minPx:68,maxPx:180}
+];
+
+function ssTextWidthPx(str){
+  let units=0;
+  for(const ch of String(str||'')){
+    units+=ch.charCodeAt(0)>0x7f?2:1;
+  }
+  return Math.ceil(units*6.6)+18;
+}
+
+function ssCalcLabelColWidths(){
+  return SS_LABEL_VIEW_COLS.map(col=>{
+    let w=ssTextWidthPx(col.label);
+    for(const r of ssLblState.rows){
+      const val=r[col.key];
+      if(val!=null&&val!==''){
+        const vw=ssTextWidthPx(val);
+        if(vw>w)w=vw;
+      }
+    }
+    return Math.max(col.minPx,Math.min(col.maxPx,w));
+  });
+}
+
+function ssFitLabelColWidths(){
+  const cols=document.querySelectorAll('#sslabeltable col[data-lcol]');
+  if(!cols.length)return;
+  const widths=ssCalcLabelColWidths();
+  cols.forEach((el,i)=>{
+    if(widths[i]!=null)el.style.width=`${widths[i]}px`;
+  });
+}
+
 function ssRenderLabelTable(){
   const tbl=document.getElementById('sslabeltable');
   if(!tbl)return;
-  const thead='<thead><tr><th class="ssl-chk-h"><input type="checkbox" id="ssl-chk-master" title="すべて選択 / 解除" aria-label="すべて選択"></th><th class="ssl-no">#</th>'+SS_LABEL_HEADERS.map(h=>`<th>${ssEsc(h)}</th>`).join('')+'</tr></thead>';
+  const widths=ssCalcLabelColWidths();
+  const colgroup='<colgroup><col style="width:32px"><col style="width:38px">'
+    +widths.map((w,i)=>`<col data-lcol="${i}" style="width:${w}px">`).join('')+'</colgroup>';
+  const thead='<thead><tr><th class="ssl-chk-h"><input type="checkbox" id="ssl-chk-master" title="すべて選択 / 解除" aria-label="すべて選択"></th><th class="ssl-no">#</th>'
+    +SS_LABEL_VIEW_COLS.map(c=>`<th>${ssEsc(c.label)}</th>`).join('')+'</tr></thead>';
   if(!ssLblState.rows.length){
-    tbl.innerHTML=thead+'<tbody><tr><td colspan="12" style="padding:14px;text-align:center;color:#5b6e61">サイズ表に入力データがありません。サイズ表タブで入力してから切り替えてください。</td></tr></tbody>';
+    tbl.innerHTML=colgroup+thead+'<tbody><tr><td colspan="11" style="padding:14px;text-align:center;color:#5b6e61">サイズ表に入力データがありません。サイズ表タブで入力してから切り替えてください。</td></tr></tbody>';
     ssSyncLabelSelectionUi();
     return;
   }
@@ -1425,19 +1471,18 @@ function ssRenderLabelTable(){
     <tr data-lr="${i}" class="${cls.trim()}">
       <td class="ssl-chk"><input type="checkbox" class="ssl-row-chk" data-lchk="${i}" ${sel?'checked':''} aria-label="${i+1}行目を選択"></td>
       <td class="ssl-no" title="${copied?'コピー済み':''}">${i+1}${copied?'✓':''}</td>
-      <td class="ssl-cust"><input type="text" data-lf="customer" value="${ssEsc(r.customer)}"></td>
       <td class="ssl-fmt"><input type="text" data-lf="format" value="${ssEsc(r.format)}" placeholder="形式名"></td>
       <td class="ssl-sm"><select data-lf="sizeMode"><option value="小"${r.sizeMode==='小'?' selected':''}>小</option><option value="大"${r.sizeMode==='大'?' selected':''}>大</option></select></td>
       <td><input type="text" data-lf="department" value="${ssEsc(r.department)}"></td>
-      <td><input type="text" data-lf="group" value="${ssEsc(r.group)}"></td>
-      <td><input type="text" data-lf="role" value="${ssEsc(r.role)}"></td>
-      <td><input type="text" data-lf="furigana" value="${ssEsc(r.furigana)}"></td>
       <td class="ssl-name"><input type="text" data-lf="person" value="${ssEsc(r.person)}"></td>
       <td><input type="text" data-lf="number" value="${ssEsc(r.number)}"></td>
       <td class="ssl-cp"><input type="number" min="1" max="30" step="1" data-lf="copies" value="${ssEsc(r.copies)}"></td>
+      <td><input type="text" data-lf="group" value="${ssEsc(r.group)}"></td>
+      <td><input type="text" data-lf="role" value="${ssEsc(r.role)}"></td>
+      <td><input type="text" data-lf="furigana" value="${ssEsc(r.furigana)}"></td>
     </tr>
   `}).join('')+'</tbody>';
-  tbl.innerHTML=thead+tbody;
+  tbl.innerHTML=colgroup+thead+tbody;
   ssSyncLabelSelectionUi();
 }
 
@@ -1539,12 +1584,14 @@ function ssOnLabelInput(e){
   if(!row)return;
   const f=t.dataset.lf;
   row[f]=f==='copies'?Math.max(1,Math.min(30,Math.round(Number(t.value)||1))):ssNormSpace(t.value);
+  ssFitLabelColWidths();
 }
 
 function ssLabelRowValues(r){
+  // 統合ネームラベル仕様：形式名を統合ネームラベルの「顧客」列へ出力し、「形式」列は空欄（大/小で自動判定）
   return [
-    r.customer||'',
     r.format||'',
+    '',
     r.sizeMode||'小',
     r.department||'',
     r.group||'',
