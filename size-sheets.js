@@ -1408,32 +1408,42 @@ function ssApplyBulkToLabelRows(field,val,fallbackBase){
 
 // 表示列定義（顧客列を除外し、氏名を見やすく左寄り・区分/役職/ふりがなを右端へ配置）
 const SS_LABEL_VIEW_COLS=[
-  {key:'format',label:'形式名',cls:'ssl-fmt',minPx:76,maxPx:240},
-  {key:'sizeMode',label:'大/小',cls:'ssl-sm',minPx:50,maxPx:62},
-  {key:'department',label:'部署',cls:'',minPx:54,maxPx:200},
-  {key:'person',label:'氏名',cls:'ssl-name',minPx:72,maxPx:210},
-  {key:'number',label:'番号',cls:'',minPx:54,maxPx:150},
-  {key:'copies',label:'部数',cls:'ssl-cp',minPx:48,maxPx:62},
-  {key:'group',label:'区分',cls:'',minPx:52,maxPx:150},
-  {key:'role',label:'役職',cls:'',minPx:52,maxPx:150},
-  {key:'furigana',label:'ふりがな',cls:'',minPx:68,maxPx:180}
+  {key:'format',label:'形式名',cls:'ssl-fmt',minPx:76,maxPx:480,pad:22},
+  {key:'sizeMode',label:'大/小',cls:'ssl-sm',minPx:54,maxPx:72,pad:28},
+  {key:'department',label:'部署',cls:'',minPx:54,maxPx:420,pad:22},
+  {key:'person',label:'氏名',cls:'ssl-name',minPx:72,maxPx:420,pad:24,bold:true},
+  {key:'number',label:'番号',cls:'',minPx:54,maxPx:320,pad:22},
+  {key:'copies',label:'部数',cls:'ssl-cp',minPx:56,maxPx:76,pad:28,bold:true},
+  {key:'group',label:'区分',cls:'',minPx:52,maxPx:320,pad:22},
+  {key:'role',label:'役職',cls:'',minPx:52,maxPx:320,pad:22},
+  {key:'furigana',label:'ふりがな',cls:'',minPx:68,maxPx:360,pad:22}
 ];
 
-function ssTextWidthPx(str){
+let ssMeasureCtx=null;
+function ssTextWidthPx(str,bold,pad){
+  const text=String(str||'');
+  const extra=pad||22;
+  if(!ssMeasureCtx){
+    try{ssMeasureCtx=document.createElement('canvas').getContext('2d');}catch(_){}
+  }
+  if(ssMeasureCtx){
+    ssMeasureCtx.font=`${bold?'700 ':'400 '}12.5px "BIZ UDPGothic","Yu Gothic UI","Meiryo",sans-serif`;
+    return Math.ceil(ssMeasureCtx.measureText(text).width)+extra;
+  }
   let units=0;
-  for(const ch of String(str||'')){
+  for(const ch of text){
     units+=ch.charCodeAt(0)>0x7f?2:1;
   }
-  return Math.ceil(units*6.6)+18;
+  return Math.ceil(units*(bold?7.4:7.0))+extra;
 }
 
 function ssCalcLabelColWidths(){
   return SS_LABEL_VIEW_COLS.map(col=>{
-    let w=ssTextWidthPx(col.label);
+    let w=ssTextWidthPx(col.label,true,20);
     for(const r of ssLblState.rows){
       const val=r[col.key];
       if(val!=null&&val!==''){
-        const vw=ssTextWidthPx(val);
+        const vw=ssTextWidthPx(val,!!col.bold,col.pad);
         if(vw>w)w=vw;
       }
     }
