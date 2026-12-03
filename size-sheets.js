@@ -203,6 +203,7 @@ function ssMount(){
       <button type="button" id="ssaddprod">＋商品列を追加</button>
       <button type="button" id="ssdelprod" title="一番右の商品列を削除します">－商品列を減らす</button>
       <button type="button" id="ssaddrows">＋50行追加</button>
+      <button type="button" id="ssprefix" title="範囲選択したセルの先頭に同じ文字を一括追加します">先頭に文字追加</button>
       <button type="button" id="sscopy">表をコピー</button>
       <span class="sssep"></span>
       <button type="button" id="ssxlsx">Excel出力</button>
@@ -245,6 +246,7 @@ function ssMount(){
   $('#ssaddprod').onclick=ssAddProduct;
   $('#ssdelprod').onclick=ssRemoveLastProduct;
   $('#ssaddrows').onclick=()=>{ssActiveEditKey=null;ssPushUndo();ssEnsureRows(ssState.rows.length+50);ssRenderTable();ssUpdateStatus()};
+  $('#ssprefix').onclick=ssPrependTextToSelection;
   $('#sscopy').onclick=ssCopyAll;
   $('#ssxlsx').onclick=ssExportXlsx;
   $('#sspaddown').onclick=()=>ssSetPrintPad(ssPrintPad-1);
@@ -559,6 +561,52 @@ function ssDeleteSelection(){
   ssRenderTable();
   ssUpdateStatus();
   toast(`${count}セルを消去しました（Ctrl+Zで戻せます）。`);
+}
+
+function ssPrependTextToSelection(){
+  if(!ssSel){
+    toast('先に範囲選択（ドラッグまたは列見出しクリック）をしてください。');
+    return;
+  }
+  const cols=ssCols();
+  const editableCols=[];
+  for(let c=ssSel.c1;c<=ssSel.c2;c++){
+    if(cols[c]&&!cols[c].readonly)editableCols.push(cols[c]);
+  }
+  if(!editableCols.length){
+    toast('選択した列は自動計算のため変更できません。');
+    return;
+  }
+  const prefix=prompt('選択範囲の各セルの先頭に追加する文字を入力してください\n（空欄セルはスキップします／1文字でも複数文字でも可）','');
+  if(prefix===null)return;
+  const cleanPrefix=ssNormSpace(prefix);
+  if(!cleanPrefix){
+    toast('追加する文字を入力してください。');
+    return;
+  }
+  ssActiveEditKey=null;
+  ssPushUndo();
+  let count=0;
+  for(let r=ssSel.r1;r<=ssSel.r2;r++){
+    const row=ssState.rows[r];
+    if(!row)continue;
+    for(const col of editableCols){
+      const cur=ssGetVal(row,col.key);
+      if(!cur)continue;
+      ssSetVal(row,col.key,cleanPrefix+cur);
+      count++;
+    }
+  }
+  if(!count){
+    ssUndoStack.pop();
+    ssSyncHistoryButtons();
+    toast('選択範囲内に文字が入っているセルがありませんでした。');
+    return;
+  }
+  ssState.dirty=true;
+  ssRenderTable();
+  ssUpdateStatus();
+  toast(`${count}セルの先頭に「${cleanPrefix}」を追加しました（Ctrl+Zで戻せます）。`);
 }
 
 function ssPasteToSelection(e){
