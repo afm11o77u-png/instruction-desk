@@ -668,7 +668,7 @@ function ssPrint(){
   const now=new Date();
   const stamp=`${now.getFullYear()}/${String(now.getMonth()+1).padStart(2,'0')}/${String(now.getDate()).padStart(2,'0')}`;
   const prods=ssState.products;
-  const prodHeadHtml=prods.map(p=>`<th>${ssEsc(p)}</th><th class="ssp-qty-h">枚数</th>`).join('');
+  const prodHeadHtml=prods.map(p=>`<th class="ssp-size-h">${ssEsc(p)}</th><th class="ssp-qty-h">枚数</th>`).join('');
   const headCols=['No.','顧客名','部署名','管理番号＋氏名'].map(h=>`<th>${ssEsc(h)}</th>`).join('')
     +prodHeadHtml
     +['社員番号','備考'].map(h=>`<th>${ssEsc(h)}</th>`).join('')

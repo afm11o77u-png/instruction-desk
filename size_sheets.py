@@ -258,7 +258,22 @@ def export_xlsx(handler, c, d):
     ws.row_dimensions[1].height = 24
 
     thin = Side(style='thin', color='888888')
+    thick = Side(style='medium', color='1F4F37')
     border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    prod_start = 7
+    prod_end = 6 + len(products) * 2
+
+    def _cell_border(ci: int) -> Border:
+        if prod_start <= ci <= prod_end:
+            is_size = ((ci - prod_start) % 2 == 0)
+            return Border(
+                left=thick if is_size else thin,
+                right=thin if is_size else thick,
+                top=thin,
+                bottom=thin,
+            )
+        return border
+
     head_fill = PatternFill('solid', fgColor='1F4F37')
     head_font = Font(name='Yu Gothic', size=10, bold=True, color='FFFFFF')
     zebra_fill = PatternFill('solid', fgColor='F4F8F5')
@@ -272,7 +287,7 @@ def export_xlsx(handler, c, d):
         cell = ws.cell(2, ci, h)
         cell.font = head_font
         cell.fill = head_fill
-        cell.border = border
+        cell.border = _cell_border(ci)
         cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
 
     # データ行
@@ -288,7 +303,7 @@ def export_xlsx(handler, c, d):
         is_zebra = (ri % 2 == 0)
         for ci, val in enumerate(vals, start=1):
             cell = ws.cell(rnum, ci, val)
-            cell.border = border
+            cell.border = _cell_border(ci)
             if ci == 1:
                 cell.alignment = Alignment(horizontal='center', vertical='center')
                 cell.font = body_font

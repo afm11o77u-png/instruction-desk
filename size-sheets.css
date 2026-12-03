@@ -28,7 +28,9 @@ body:has(#sizesheetdesk:not([hidden])) footer{display:none}
 #sstable td.ss-m input.ss-in{min-width:95px}
 #sstable td.ss-n input.ss-in{min-width:120px}
 #sstable td.ss-p input.ss-in{min-width:74px;text-align:center;font-weight:600}
+#sstable th.ss-p,#sstable td.ss-p{border-left:2.5px solid #2b6b46}
 #sstable th.ss-q{width:50px;min-width:48px;font-size:11.5px;background:#e8f2e8}
+#sstable th.ss-q,#sstable td.ss-q{border-right:2.5px solid #2b6b46}
 #sstable td.ss-q input.ss-in{min-width:46px;width:50px;text-align:center;font-weight:600}
 #sstable td.ss-e input.ss-in{min-width:95px}
 #sstable td.ss-note input.ss-in{min-width:170px}
@@ -58,8 +60,10 @@ button.ss-pdel:hover{background:#fdeaea;border-radius:3px}
   .ss-print-table td.ssp-chk{text-align:center;width:46px;font-size:12pt}
   .ss-print-table td.ssp-no{text-align:center;width:30px}
   .ss-print-table td.ssp-name{font-weight:700;font-size:10.5pt;white-space:nowrap}
+  .ss-print-table th.ssp-size-h,.ss-print-table td.ssp-size{border-left:2.2px solid #111}
   .ss-print-table td.ssp-size{text-align:center;font-weight:700;font-size:10.5pt}
   .ss-print-table th.ssp-qty-h{width:34px;font-size:8.5pt;white-space:nowrap}
+  .ss-print-table th.ssp-qty-h,.ss-print-table td.ssp-qty{border-right:2.2px solid #111}
   .ss-print-table td.ssp-qty{text-align:center;width:34px;font-weight:700;font-size:10pt}
   .ss-print-table td.ssp-code{white-space:nowrap}
   .ss-print-table td.ssp-note{font-size:8.5pt}
