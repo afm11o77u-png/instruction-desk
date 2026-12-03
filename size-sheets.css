@@ -48,6 +48,7 @@ button.ss-colbtn:hover{background:#dcebdd;border-radius:3px}
 #sstable td.ss-sel-b{border-bottom:2px solid #1d6fa5!important}
 #sstable td.ss-sel-l{border-left:2px solid #1d6fa5!important}
 #sstable td.ss-sel-r{border-right:2px solid #1d6fa5!important}
+body.ss-dragging #sstable,body.ss-dragging #sstable input{user-select:none;-webkit-user-select:none;cursor:cell}
 button.ss-pdel{border:0;background:transparent;color:#8a2c2c;cursor:pointer;padding:0 4px;font-weight:700;min-height:0;line-height:1}
 button.ss-pdel:hover{background:#fdeaea;border-radius:3px}
 

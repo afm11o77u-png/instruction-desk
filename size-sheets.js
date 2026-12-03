@@ -260,13 +260,13 @@ function ssMount(){
   tbl.addEventListener('focusout',()=>{ssActiveEditKey=null;});
   tbl.addEventListener('click',ssOnClick);
   tbl.addEventListener('mousedown',ssOnMouseDown);
-  tbl.addEventListener('mouseover',ssOnMouseOver);
   tbl.addEventListener('keydown',ssOnKeyDown);
   tbl.addEventListener('paste',ssOnPaste);
 
   if(!ssKeyBound){
     ssKeyBound=true;
-    document.addEventListener('mouseup',()=>{ssDrag=null;});
+    document.addEventListener('mousemove',ssOnMouseMove);
+    document.addEventListener('mouseup',ssOnMouseUp);
     document.addEventListener('keydown',e=>{
       const desk=document.getElementById('sizesheetdesk');
       if(!desk||desk.hidden||e.isComposing)return;
@@ -624,27 +624,49 @@ function ssOnMouseDown(e){
   if(!td)return;
   const r=Number(td.dataset.r);
   const c=Number(td.dataset.c);
+  const input=td.querySelector('input.ss-in');
+  // すでに編集フォーカス中のセル内クリックはテキストカーソル・文字選択をそのまま許可
+  if(!e.shiftKey&&input&&document.activeElement===input){
+    ssAnchor={r,c};
+    if(ssSel)ssClearSelection();
+    return;
+  }
+  e.preventDefault();
   if(e.shiftKey&&ssAnchor){
-    e.preventDefault();
     if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();
     ssSetSelection(ssAnchor.r,r,ssAnchor.c,c);
     return;
   }
+  if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();
   ssAnchor={r,c};
-  if(ssSel)ssClearSelection();
-  ssDrag={startR:r,startC:c,active:false};
+  ssDrag={startR:r,startC:c,active:false,input};
+  document.body.classList.add('ss-dragging');
+  ssSetSelection(r,r,c,c);
 }
 
-function ssOnMouseOver(e){
+function ssOnMouseMove(e){
   if(!ssDrag)return;
-  const td=e.target.closest('tbody td[data-r][data-c]');
+  const el=document.elementFromPoint(e.clientX,e.clientY);
+  const td=el&&el.closest?el.closest('#sstable tbody td[data-r][data-c]'):null;
   if(!td)return;
   const r=Number(td.dataset.r);
   const c=Number(td.dataset.c);
   if(!ssDrag.active&&r===ssDrag.startR&&c===ssDrag.startC)return;
   ssDrag.active=true;
-  if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();
   ssSetSelection(ssDrag.startR,r,ssDrag.startC,c);
+}
+
+function ssOnMouseUp(){
+  if(!ssDrag)return;
+  const d=ssDrag;
+  ssDrag=null;
+  document.body.classList.remove('ss-dragging');
+  if(!d.active){
+    if(d.input){
+      ssClearSelection();
+      d.input.focus();
+    }
+  }
 }
 
 function ssOnInput(e){
