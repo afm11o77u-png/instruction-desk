@@ -227,6 +227,7 @@ function ssMount(){
       <button type="button" id="ssdelprod" title="一番右の商品列を削除します">－商品列を減らす</button>
       <button type="button" id="ssaddrows">＋50行追加</button>
       <button type="button" id="ssprefix" title="範囲選択したセルの先頭に同じ文字を一括追加します">先頭に文字追加</button>
+      <button type="button" id="ssreplace" title="範囲選択したセル内の文字を一括置換します (Ctrl+H)">文字を置換</button>
       <button type="button" id="sscopy">表をコピー</button>
       <span class="sssep"></span>
       <button type="button" id="ssxlsx">Excel出力</button>
@@ -310,6 +311,7 @@ function ssMount(){
   $('#ssdelprod').onclick=ssRemoveLastProduct;
   $('#ssaddrows').onclick=()=>{ssActiveEditKey=null;ssPushUndo();ssEnsureRows(ssState.rows.length+50);ssRenderTable();ssUpdateStatus()};
   $('#ssprefix').onclick=ssPrependTextToSelection;
+  $('#ssreplace').onclick=ssReplaceTextInSelection;
   $('#sscopy').onclick=ssCopyAll;
   $('#ssxlsx').onclick=ssExportXlsx;
   $('#sspaddown').onclick=()=>ssSetPrintPad(ssPrintPad-1);
@@ -399,7 +401,10 @@ function ssMount(){
       }
       if(!(e.ctrlKey||e.metaKey)||e.altKey)return;
       const k=String(e.key||'').toLowerCase();
-      if(k==='z'){
+      if(k==='h'&&!e.shiftKey&&ssActiveTab==='size'&&!inTitleOrProd){
+        e.preventDefault();
+        ssReplaceTextInSelection();
+      }else if(k==='z'){
         e.preventDefault();
         if(e.shiftKey)ssRedo();
         else ssUndo();
@@ -707,6 +712,55 @@ function ssPrependTextToSelection(){
   ssRenderTable();
   ssUpdateStatus();
   toast(`${count}セルの先頭に「${cleanPrefix}」を追加しました（Ctrl+Zで戻せます）。`);
+}
+
+function ssReplaceTextInSelection(){
+  if(!ssSel){
+    toast('先に置換したい列（列見出しクリック）またはセル範囲を選択してください。');
+    return;
+  }
+  const cols=ssCols();
+  const editableCols=[];
+  for(let c=ssSel.c1;c<=ssSel.c2;c++){
+    if(cols[c]&&!cols[c].readonly)editableCols.push(cols[c]);
+  }
+  if(!editableCols.length){
+    toast('選択した列は自動計算のため置換できません。');
+    return;
+  }
+  const findRaw=prompt('置換前の文字（探す文字）を入力してください','');
+  if(findRaw===null)return;
+  const findStr=ssNormSpace(findRaw);
+  if(!findStr){
+    toast('探す文字を入力してください。');
+    return;
+  }
+  const repRaw=prompt(`「${findStr}」を置き換える文字を入力してください\n（空欄のままOKすると該当文字を削除します）`,'');
+  if(repRaw===null)return;
+  const repStr=ssNormSpace(repRaw);
+  ssActiveEditKey=null;
+  ssPushUndo();
+  let count=0;
+  for(let r=ssSel.r1;r<=ssSel.r2;r++){
+    const row=ssState.rows[r];
+    if(!row)continue;
+    for(const col of editableCols){
+      const cur=ssGetVal(row,col.key);
+      if(!cur||!cur.includes(findStr))continue;
+      ssSetVal(row,col.key,cur.split(findStr).join(repStr));
+      count++;
+    }
+  }
+  if(!count){
+    ssUndoStack.pop();
+    ssSyncHistoryButtons();
+    toast(`選択範囲内に「${findStr}」は見つかりませんでした。`);
+    return;
+  }
+  ssState.dirty=true;
+  ssRenderTable();
+  ssUpdateStatus();
+  toast(`${count}セルの「${findStr}」を「${repStr}」に置換しました（Ctrl+Zで戻せます）。`);
 }
 
 function ssPasteToSelection(e){
