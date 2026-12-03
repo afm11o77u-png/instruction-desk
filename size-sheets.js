@@ -46,6 +46,23 @@ let ssKeyBound=false;
 let ssSel=null; // { r1, r2, c1, c2 }
 let ssAnchor=null; // { r, c }
 let ssDrag=null; // { startR, startC, active }
+let ssActiveTab='size'; // 'size' | 'label'
+let ssLblState={
+  customer:'',
+  format:'',
+  sizeMode:'小',
+  group:'',
+  numberSource:'employeeCode', // 'employeeCode' | 'managementNo' | 'none'
+  nameSource:'name',           // 'name' | 'combined'
+  copiesMode:'selectedProds',  // 'selectedProds' | 'fixed'
+  fixedCopies:1,
+  selectedProds:null,          // Set of prod indices
+  selectedRows:new Set(),      // 選択中の行インデックス
+  copiedRows:new Set(),        // コピー済みの行インデックス
+  lastCheckedRow:null,
+  rows:[]
+};
+const SS_LABEL_HEADERS=['顧客','形式','大/小','部署','区分','役職','ふりがな','氏名','番号','部数'];
 
 function ssCloneSnap(){
   return {
@@ -77,6 +94,12 @@ function ssClearHistory(){
   ssActiveEditKey=null;
   ssSel=null;
   ssAnchor=null;
+  ssLblState.selectedProds=null;
+  if(ssActiveTab==='label'){
+    ssRenderLabelProdChecks();
+    ssBuildLabelRows();
+    ssRenderLabelTable();
+  }
   ssSyncHistoryButtons();
 }
 
@@ -216,8 +239,48 @@ function ssMount(){
       <button type="button" class="primary" id="ssprint">現場セット用印刷</button>
       <button type="button" class="primary" id="ssaddress">宛名書き印刷（入替分）</button>
     </div>
+    <div id="sstabs" role="tablist">
+      <button type="button" class="ss-tab active" data-sstab="size" role="tab" aria-selected="true">サイズ表</button>
+      <button type="button" class="ss-tab" data-sstab="label" role="tab" aria-selected="false">統合ネームラベル発行表</button>
+      <span class="ss-tab-hint">統合ネームラベルの「表を貼付登録」／「CSV取込」にそのまま使えます</span>
+    </div>
     <p id="ssstatus">セルに直接入力、または Excel から複数セルをコピーして貼り付け（Ctrl+V）できます。</p>
-    <div class="sswrap"><table id="sstable"></table></div>
+    <div class="sswrap" id="sssizewrap"><table id="sstable"></table></div>
+    <div id="sslabelview" hidden>
+      <div class="ss-lbl-bar">
+        <label>顧客一括 <input type="text" id="ssl-bulk-cust" placeholder="空欄はサイズ表の顧客名" style="width:140px"></label>
+        <label>形式 <input type="text" id="ssl-bulk-fmt" placeholder="例：小ネーム（フルネーム）" style="width:165px"></label>
+        <label>大/小
+          <select id="ssl-bulk-size"><option value="小">小</option><option value="大">大</option></select>
+        </label>
+        <label>区分 <input type="text" id="ssl-bulk-group" placeholder="例：日中 / 白" style="width:90px"></label>
+        <label>氏名欄
+          <select id="ssl-name-src"><option value="name">氏名のみ</option><option value="combined">管理番号＋氏名</option></select>
+        </label>
+        <label>番号欄
+          <select id="ssl-num-src"><option value="employeeCode">社員番号</option><option value="managementNo">管理番号</option><option value="none">空欄</option></select>
+        </label>
+        <label>部数
+          <select id="ssl-cp-mode"><option value="selectedProds">対象商品の枚数合計</option><option value="fixed">固定部数</option></select>
+        </label>
+        <input type="number" id="ssl-cp-fixed" min="1" max="30" value="1" style="width:52px" hidden aria-label="固定部数">
+        <span class="ss-lbl-prods" id="ssl-prod-checks"></span>
+        <span class="ss-lbl-range" title="開始行〜終了行を指定してまとめて選択できます（行チェックはShift+クリックでも範囲選択可）">
+          範囲選択
+          <input type="number" id="ssl-range-from" min="1" value="1" aria-label="開始行">〜<input type="number" id="ssl-range-to" min="1" value="20" aria-label="終了行">
+          <button type="button" id="ssl-range-apply">選択</button>
+          <button type="button" id="ssl-range-next" title="次の区間へ進めて選択します">次の区間</button>
+          <button type="button" id="ssl-sel-all">全選択</button>
+          <button type="button" id="ssl-sel-clear">解除</button>
+        </span>
+        <div class="ss-lbl-actions">
+          <button type="button" id="ssl-rebuild" title="サイズ表の最新内容から発行表を作り直します">サイズ表から反映</button>
+          <button type="button" id="ssl-csv">CSV出力</button>
+          <button type="button" class="primary" id="ssl-copy">統合ネームラベル用にコピー</button>
+        </div>
+      </div>
+      <div class="sswrap"><table id="sslabeltable"></table></div>
+    </div>
   `;
   base.after(sec);
 
@@ -255,6 +318,43 @@ function ssMount(){
   ssSetPrintPad(ssPrintPad);
   $('#ssprint').onclick=ssPrint;
   $('#ssaddress').onclick=ssPrintAddressLabels;
+
+  sec.querySelectorAll('.ss-tab').forEach(btn=>{
+    btn.onclick=()=>ssSwitchTab(btn.dataset.sstab);
+  });
+  $('#ssl-rebuild').onclick=()=>{ssBuildLabelRows();ssRenderLabelTable();toast('サイズ表から統合ネームラベル発行表を更新しました。')};
+  $('#ssl-copy').onclick=ssCopyLabelTable;
+  $('#ssl-csv').onclick=ssExportLabelCsv;
+  $('#ssl-range-apply').onclick=()=>ssSelectLabelRange(false);
+  $('#ssl-range-next').onclick=()=>ssSelectLabelRange(true);
+  $('#ssl-sel-all').onclick=()=>{
+    ssLblState.selectedRows=new Set(ssLblState.rows.map((_,i)=>i));
+    ssSyncLabelSelectionUi();
+  };
+  $('#ssl-sel-clear').onclick=()=>{
+    ssLblState.selectedRows.clear();
+    ssLblState.lastCheckedRow=null;
+    ssSyncLabelSelectionUi();
+  };
+  $('#ssl-cp-mode').onchange=e=>{
+    ssLblState.copiesMode=e.target.value;
+    $('#ssl-cp-fixed').hidden=ssLblState.copiesMode!=='fixed';
+    $('#ssl-prod-checks').hidden=ssLblState.copiesMode==='fixed';
+    ssBuildLabelRows();ssRenderLabelTable();
+  };
+  $('#ssl-cp-fixed').oninput=e=>{
+    ssLblState.fixedCopies=Math.max(1,Math.min(30,Math.round(Number(e.target.value)||1)));
+    ssBuildLabelRows();ssRenderLabelTable();
+  };
+  $('#ssl-name-src').onchange=e=>{ssLblState.nameSource=e.target.value;ssBuildLabelRows();ssRenderLabelTable()};
+  $('#ssl-num-src').onchange=e=>{ssLblState.numberSource=e.target.value;ssBuildLabelRows();ssRenderLabelTable()};
+  $('#ssl-bulk-cust').oninput=e=>{ssLblState.customer=ssNormSpace(e.target.value).trim();ssApplyBulkToLabelRows('customer',ssLblState.customer,true)};
+  $('#ssl-bulk-fmt').oninput=e=>{ssLblState.format=ssNormSpace(e.target.value).trim();ssApplyBulkToLabelRows('format',ssLblState.format,false)};
+  $('#ssl-bulk-size').onchange=e=>{ssLblState.sizeMode=e.target.value;ssApplyBulkToLabelRows('sizeMode',ssLblState.sizeMode,false)};
+  $('#ssl-bulk-group').oninput=e=>{ssLblState.group=ssNormSpace(e.target.value).trim();ssApplyBulkToLabelRows('group',ssLblState.group,false)};
+  $('#sslabeltable').addEventListener('input',ssOnLabelInput);
+  $('#sslabeltable').addEventListener('change',ssOnLabelInput);
+  $('#sslabeltable').addEventListener('click',ssOnLabelClick);
 
   const tbl=$('#sstable');
   tbl.addEventListener('input',ssOnInput);
@@ -1152,6 +1252,294 @@ function ssPrintAddressLabels(){
   }
   queuePrint(stacked,true,true,true,false,'4',false);
   toast(`宛名書き（入替分）を${count}名分・${pageCount}枚（重ね裁断順）で開きました。`);
+}
+
+// --- 統合ネームラベル発行表（10列：顧客/形式/大/小/部署/区分/役職/ふりがな/氏名/番号/部数） ---
+function ssSwitchTab(tab){
+  ssActiveTab=tab==='label'?'label':'size';
+  document.querySelectorAll('#sstabs .ss-tab').forEach(b=>{
+    const on=b.dataset.sstab===ssActiveTab;
+    b.classList.toggle('active',on);
+    b.setAttribute('aria-selected',String(on));
+  });
+  const isLabel=ssActiveTab==='label';
+  const sizeWrap=document.getElementById('sssizewrap');
+  const statusEl=document.getElementById('ssstatus');
+  const lblView=document.getElementById('sslabelview');
+  if(sizeWrap)sizeWrap.hidden=isLabel;
+  if(statusEl)statusEl.hidden=isLabel;
+  if(lblView)lblView.hidden=!isLabel;
+  if(isLabel){
+    ssClearSelection();
+    ssRenderLabelProdChecks();
+    ssBuildLabelRows();
+    ssRenderLabelTable();
+  }
+}
+
+function ssRenderLabelProdChecks(){
+  const box=document.getElementById('ssl-prod-checks');
+  if(!box)return;
+  if(!ssLblState.selectedProds){
+    ssLblState.selectedProds=new Set(ssState.products.map((_,i)=>i));
+  }
+  box.innerHTML='対象商品：'+ssState.products.map((p,i)=>{
+    const chk=ssLblState.selectedProds.has(i)?'checked':'';
+    return `<label><input type="checkbox" data-ssl-prod="${i}" ${chk}>${ssEsc(p||`商品${i+1}`)}</label>`;
+  }).join('');
+  box.querySelectorAll('input[data-ssl-prod]').forEach(el=>{
+    el.onchange=()=>{
+      const idx=Number(el.dataset.sslProd);
+      if(el.checked)ssLblState.selectedProds.add(idx);
+      else ssLblState.selectedProds.delete(idx);
+      ssBuildLabelRows();
+      ssRenderLabelTable();
+    };
+  });
+  box.hidden=ssLblState.copiesMode==='fixed';
+}
+
+function ssCalcLabelCopies(row){
+  if(ssLblState.copiesMode==='fixed'){
+    return Math.max(1,Math.min(30,Math.round(Number(ssLblState.fixedCopies)||1)));
+  }
+  const sel=ssLblState.selectedProds||new Set(ssState.products.map((_,i)=>i));
+  let sum=0;
+  sel.forEach(pi=>{
+    const v=Number(String((row.qtys||[])[pi]||'').replace(/[^\d.]/g,''));
+    if(Number.isFinite(v)&&v>0)sum+=Math.round(v);
+  });
+  if(sum<=0)return 1;
+  return Math.min(30,sum);
+}
+
+function ssBuildLabelRows(){
+  const filled=ssState.rows.filter(ssIsFilled);
+  const fallbackCust=ssNormSpace(ssState.customer||'').trim();
+  ssLblState.selectedRows.clear();
+  ssLblState.copiedRows.clear();
+  ssLblState.lastCheckedRow=null;
+  ssLblState.rows=filled.map(r=>{
+    const baseCust=ssNormSpace(r.customer||'').trim()||fallbackCust;
+    const customer=ssLblState.customer||baseCust;
+    const dept=ssNormSpace(r.department||'').trim();
+    const person=ssLblState.nameSource==='combined'
+      ? ssCombine(r.managementNo,r.name)
+      : ssNormSpace(r.name||'').trim();
+    const number=ssLblState.numberSource==='employeeCode'
+      ? ssNormSpace(r.employeeCode||'').trim()
+      : ssLblState.numberSource==='managementNo'
+        ? ssNormSpace(r.managementNo||'').trim()
+        : '';
+    return {
+      customer,
+      format:ssLblState.format,
+      sizeMode:ssLblState.sizeMode||'小',
+      department:dept,
+      group:ssLblState.group,
+      role:'',
+      furigana:'',
+      person,
+      number,
+      copies:ssCalcLabelCopies(r),
+      _baseCust:baseCust
+    };
+  });
+}
+
+function ssApplyBulkToLabelRows(field,val,fallbackBase){
+  for(const row of ssLblState.rows){
+    row[field]=fallbackBase?(val||row._baseCust||''):val;
+  }
+  ssRenderLabelTable();
+}
+
+function ssRenderLabelTable(){
+  const tbl=document.getElementById('sslabeltable');
+  if(!tbl)return;
+  const thead='<thead><tr><th class="ssl-chk-h"><input type="checkbox" id="ssl-chk-master" title="すべて選択 / 解除" aria-label="すべて選択"></th><th class="ssl-no">#</th>'+SS_LABEL_HEADERS.map(h=>`<th>${ssEsc(h)}</th>`).join('')+'</tr></thead>';
+  if(!ssLblState.rows.length){
+    tbl.innerHTML=thead+'<tbody><tr><td colspan="12" style="padding:14px;text-align:center;color:#5b6e61">サイズ表に入力データがありません。サイズ表タブで入力してから切り替えてください。</td></tr></tbody>';
+    ssSyncLabelSelectionUi();
+    return;
+  }
+  const tbody='<tbody>'+ssLblState.rows.map((r,i)=>{
+    const sel=ssLblState.selectedRows.has(i);
+    const copied=ssLblState.copiedRows.has(i);
+    const cls=(sel?' ssl-selected':'')+(copied?' ssl-copied':'');
+    return `
+    <tr data-lr="${i}" class="${cls.trim()}">
+      <td class="ssl-chk"><input type="checkbox" class="ssl-row-chk" data-lchk="${i}" ${sel?'checked':''} aria-label="${i+1}行目を選択"></td>
+      <td class="ssl-no" title="${copied?'コピー済み':''}">${i+1}${copied?'✓':''}</td>
+      <td class="ssl-cust"><input type="text" data-lf="customer" value="${ssEsc(r.customer)}"></td>
+      <td class="ssl-fmt"><input type="text" data-lf="format" value="${ssEsc(r.format)}" placeholder="形式名"></td>
+      <td class="ssl-sm"><select data-lf="sizeMode"><option value="小"${r.sizeMode==='小'?' selected':''}>小</option><option value="大"${r.sizeMode==='大'?' selected':''}>大</option></select></td>
+      <td><input type="text" data-lf="department" value="${ssEsc(r.department)}"></td>
+      <td><input type="text" data-lf="group" value="${ssEsc(r.group)}"></td>
+      <td><input type="text" data-lf="role" value="${ssEsc(r.role)}"></td>
+      <td><input type="text" data-lf="furigana" value="${ssEsc(r.furigana)}"></td>
+      <td class="ssl-name"><input type="text" data-lf="person" value="${ssEsc(r.person)}"></td>
+      <td><input type="text" data-lf="number" value="${ssEsc(r.number)}"></td>
+      <td class="ssl-cp"><input type="number" min="1" max="30" step="1" data-lf="copies" value="${ssEsc(r.copies)}"></td>
+    </tr>
+  `}).join('')+'</tbody>';
+  tbl.innerHTML=thead+tbody;
+  ssSyncLabelSelectionUi();
+}
+
+function ssSyncLabelSelectionUi(){
+  const total=ssLblState.rows.length;
+  const selCnt=ssLblState.selectedRows.size;
+  const copyBtn=document.getElementById('ssl-copy');
+  if(copyBtn){
+    copyBtn.textContent=selCnt>0?`選択行をコピー（${selCnt}件）`:`全件コピー（${total}件）`;
+  }
+  const master=document.getElementById('ssl-chk-master');
+  if(master){
+    master.checked=total>0&&selCnt===total;
+    master.indeterminate=selCnt>0&&selCnt<total;
+  }
+  document.querySelectorAll('#sslabeltable tbody tr[data-lr]').forEach(tr=>{
+    const idx=Number(tr.dataset.lr);
+    const sel=ssLblState.selectedRows.has(idx);
+    const copied=ssLblState.copiedRows.has(idx);
+    tr.classList.toggle('ssl-selected',sel);
+    tr.classList.toggle('ssl-copied',copied);
+    const chk=tr.querySelector('input.ssl-row-chk');
+    if(chk)chk.checked=sel;
+    const noTd=tr.querySelector('td.ssl-no');
+    if(noTd){
+      noTd.textContent=`${idx+1}${copied?'✓':''}`;
+      noTd.title=copied?'コピー済み':'';
+    }
+  });
+}
+
+function ssOnLabelClick(e){
+  const master=e.target.closest('#ssl-chk-master');
+  if(master){
+    if(master.checked)ssLblState.selectedRows=new Set(ssLblState.rows.map((_,i)=>i));
+    else ssLblState.selectedRows.clear();
+    ssSyncLabelSelectionUi();
+    return;
+  }
+  const chk=e.target.closest('input.ssl-row-chk');
+  if(!chk)return;
+  const idx=Number(chk.dataset.lchk);
+  if(e.shiftKey&&ssLblState.lastCheckedRow!=null){
+    const a=Math.min(ssLblState.lastCheckedRow,idx);
+    const b=Math.max(ssLblState.lastCheckedRow,idx);
+    for(let i=a;i<=b;i++){
+      if(chk.checked)ssLblState.selectedRows.add(i);
+      else ssLblState.selectedRows.delete(i);
+    }
+  }else{
+    if(chk.checked)ssLblState.selectedRows.add(idx);
+    else ssLblState.selectedRows.delete(idx);
+  }
+  ssLblState.lastCheckedRow=idx;
+  ssSyncLabelSelectionUi();
+}
+
+function ssSelectLabelRange(advance){
+  const total=ssLblState.rows.length;
+  if(!total){toast('選択できる行がありません。');return}
+  const fromEl=document.getElementById('ssl-range-from');
+  const toEl=document.getElementById('ssl-range-to');
+  let from=Math.max(1,Math.round(Number(fromEl.value)||1));
+  let to=Math.max(from,Math.round(Number(toEl.value)||from));
+  const step=to-from+1;
+  if(advance){
+    from=to+1;
+    if(from>total){toast('最終行まで到達しています。');return}
+    to=Math.min(total,from+step-1);
+    fromEl.value=String(from);
+    toEl.value=String(to);
+  }else{
+    from=Math.min(total,from);
+    to=Math.min(total,Math.max(from,to));
+    fromEl.value=String(from);
+    toEl.value=String(to);
+  }
+  ssLblState.selectedRows.clear();
+  for(let i=from-1;i<=to-1;i++)ssLblState.selectedRows.add(i);
+  ssLblState.lastCheckedRow=to-1;
+  ssSyncLabelSelectionUi();
+  const tr=document.querySelector(`#sslabeltable tbody tr[data-lr="${from-1}"]`);
+  if(tr)tr.scrollIntoView({block:'nearest'});
+}
+
+function ssTargetLabelIndices(){
+  if(ssLblState.selectedRows.size>0){
+    return [...ssLblState.selectedRows].filter(i=>i>=0&&i<ssLblState.rows.length).sort((a,b)=>a-b);
+  }
+  return ssLblState.rows.map((_,i)=>i);
+}
+
+function ssOnLabelInput(e){
+  const t=e.target;
+  const tr=t.closest('tr[data-lr]');
+  if(!tr||!t.dataset.lf)return;
+  const idx=Number(tr.dataset.lr);
+  const row=ssLblState.rows[idx];
+  if(!row)return;
+  const f=t.dataset.lf;
+  row[f]=f==='copies'?Math.max(1,Math.min(30,Math.round(Number(t.value)||1))):ssNormSpace(t.value);
+}
+
+function ssLabelRowValues(r){
+  return [
+    r.customer||'',
+    r.format||'',
+    r.sizeMode||'小',
+    r.department||'',
+    r.group||'',
+    r.role||'',
+    r.furigana||'',
+    r.person||'',
+    r.number||'',
+    String(Math.max(1,Math.min(30,Math.round(Number(r.copies)||1))))
+  ].map(v=>String(v).replace(/[\t\r\n]+/g,' ').trim());
+}
+
+async function ssCopyLabelTable(){
+  const indices=ssTargetLabelIndices();
+  if(!indices.length){toast('コピーするデータがありません。');return}
+  const lines=[SS_LABEL_HEADERS.join('\t')];
+  for(const i of indices){
+    lines.push(ssLabelRowValues(ssLblState.rows[i]).join('\t'));
+  }
+  try{
+    await navigator.clipboard.writeText(lines.join('\r\n'));
+    indices.forEach(i=>ssLblState.copiedRows.add(i));
+    ssSyncLabelSelectionUi();
+    const rangeTxt=ssLblState.selectedRows.size>0?`${indices[0]+1}〜${indices[indices.length-1]+1}行付近・`:'全';
+    toast(`統合ネームラベル用に ${rangeTxt}${indices.length}件 をコピーしました（「表を貼付登録」で貼り付けできます）。`);
+  }catch(_){
+    toast('クリップボードにコピーできませんでした。');
+  }
+}
+
+function ssExportLabelCsv(){
+  const indices=ssTargetLabelIndices();
+  if(!indices.length){toast('出力するデータがありません。');return}
+  const csvCell=v=>{
+    const s=String(v??'');
+    return /[",\r\n]/.test(s)?`"${s.replace(/"/g,'""')}"`:s;
+  };
+  const lines=[SS_LABEL_HEADERS.map(csvCell).join(',')];
+  for(const i of indices){
+    lines.push(ssLabelRowValues(ssLblState.rows[i]).map(csvCell).join(','));
+  }
+  const bom='\uFEFF';
+  const blob=new Blob([bom+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  const safe=(($('#sstitle').value||'').trim()||'統合ネームラベル発行表').replace(/[\\/:*?"<>|]/g,'');
+  a.href=url;
+  a.download=`${safe}_統合ネームラベル.csv`;
+  document.body.append(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),5000);
 }
 
 ssMount();

@@ -14,6 +14,40 @@ body:has(#sizesheetdesk:not([hidden])) footer{display:none}
 #sspadval:hover{background:#dcebdd}
 #ssstatus{margin:0 0 6px;color:#3d5344;font-size:.82rem}
 
+/* サイズ表 / 統合ネームラベル発行表 タブ切替 */
+#sstabs{display:flex;align-items:center;gap:6px;margin:0 0 6px;border-bottom:2px solid #c9dcc9;padding-bottom:4px}
+.ss-tab{padding:5px 14px;border:1px solid #bfd1c4;border-bottom:0;border-radius:6px 6px 0 0;background:#eef5ee;color:#23402e;font-weight:700;font-size:.85rem;cursor:pointer}
+.ss-tab:hover{background:#dcebdd}
+.ss-tab.active{background:#186438;border-color:#186438;color:#fff}
+.ss-tab-hint{margin-left:auto;font-size:.78rem;color:#4a6353}
+
+#sslabelview{flex:1;min-height:0;display:flex;flex-direction:column;gap:6px}
+#sslabelview[hidden]{display:none!important}
+.ss-lbl-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 10px;background:#f3f8f4;border:1px solid #c9dcc9;border-radius:8px;font-size:.82rem;color:#1b3826}
+.ss-lbl-bar label{display:inline-flex;align-items:center;gap:4px;font-weight:600}
+.ss-lbl-bar input[type="text"],.ss-lbl-bar input[type="number"],.ss-lbl-bar select{padding:3px 6px;border:1px solid #b5ccb8;border-radius:4px;font-size:.82rem;background:#fff}
+.ss-lbl-prods{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;padding:2px 6px;background:#fff;border:1px solid #c9dcc9;border-radius:6px}
+.ss-lbl-prods label{font-weight:500;cursor:pointer}
+.ss-lbl-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-left:auto}
+#sslabeltable{border-collapse:collapse;font-size:12.5px;width:max-content;min-width:100%}
+#sslabeltable th{position:sticky;top:0;z-index:2;background:#e4efe4;border:1px solid #b8ceb8;padding:5px 6px;white-space:nowrap;text-align:center;color:#143824}
+#sslabeltable td{border:1px solid #dce6dc;padding:0;background:#fff;vertical-align:middle}
+#sslabeltable tr:nth-child(even) td{background:#fafcfa}
+#sslabeltable td.ssl-no{text-align:center;width:36px;color:#5b6e61;background:#f3f7f3;font-size:11.5px;padding:0 4px;white-space:nowrap}
+#sslabeltable th.ssl-chk-h,#sslabeltable td.ssl-chk{text-align:center;width:34px;padding:0 4px}
+#sslabeltable tr.ssl-selected td{background:#e1f1fc!important}
+#sslabeltable tr.ssl-copied td.ssl-no{background:#d4f0dc!important;color:#14532d;font-weight:700}
+.ss-lbl-range{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px;padding:2px 6px;background:#fff;border:1px solid #c9dcc9;border-radius:6px}
+.ss-lbl-range input[type="number"]{width:48px;text-align:right}
+#sslabeltable input,#sslabeltable select{width:100%;min-width:74px;border:0;background:transparent;padding:4px 6px;font:inherit;color:#111;outline:none;box-sizing:border-box}
+#sslabeltable td.ssl-chk input{width:auto;min-width:0;padding:0;cursor:pointer}
+#sslabeltable input:focus,#sslabeltable select:focus{background:#fffbe6;box-shadow:inset 0 0 0 2px #186438}
+#sslabeltable td.ssl-sm select{min-width:56px;text-align:center}
+#sslabeltable td.ssl-cp input{min-width:56px;width:62px;text-align:right;font-weight:700}
+#sslabeltable td.ssl-fmt input{min-width:165px}
+#sslabeltable td.ssl-cust input{min-width:140px}
+#sslabeltable td.ssl-name input{min-width:120px;font-weight:700}
+
 .sswrap{flex:1;min-height:0;overflow:auto;border:1px solid #c9dcc9;border-radius:8px;background:#fff}
 #sstable{border-collapse:collapse;font-size:12.5px;width:max-content;min-width:100%}
 #sstable th{position:sticky;top:0;z-index:2;background:#eef5ee;border:1px solid #c3d6c3;padding:4px 5px;white-space:nowrap;text-align:center;color:#173d27}
