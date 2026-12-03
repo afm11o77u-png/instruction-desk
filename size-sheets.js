@@ -262,6 +262,12 @@ function ssMount(){
   tbl.addEventListener('mousedown',ssOnMouseDown);
   tbl.addEventListener('keydown',ssOnKeyDown);
   tbl.addEventListener('paste',ssOnPaste);
+  const wrap=sec.querySelector('.sswrap');
+  if(wrap){
+    wrap.addEventListener('scroll',()=>{
+      if(ssDrag&&ssDrag.clientX!=null)ssUpdateDragAt(ssDrag.clientX,ssDrag.clientY);
+    });
+  }
 
   if(!ssKeyBound){
     ssKeyBound=true;
@@ -618,6 +624,62 @@ function ssPasteToSelection(e){
   }
 }
 
+function ssUpdateDragAt(clientX,clientY){
+  if(!ssDrag)return;
+  const wrap=document.querySelector('#sizesheetdesk .sswrap');
+  let x=clientX,y=clientY;
+  if(wrap){
+    const rect=wrap.getBoundingClientRect();
+    const thead=document.querySelector('#sstable thead');
+    const headH=thead?thead.getBoundingClientRect().height:28;
+    x=Math.max(rect.left+42,Math.min(rect.right-6,x));
+    y=Math.max(rect.top+headH+4,Math.min(rect.bottom-6,y));
+  }
+  const el=document.elementFromPoint(x,y);
+  const td=el&&el.closest?el.closest('#sstable tbody td[data-r][data-c]'):null;
+  if(!td)return;
+  const r=Number(td.dataset.r);
+  const c=Number(td.dataset.c);
+  if(!ssDrag.active&&r===ssDrag.startR&&c===ssDrag.startC)return;
+  ssDrag.active=true;
+  ssSetSelection(ssDrag.startR,r,ssDrag.startC,c);
+}
+
+function ssAutoScrollTick(){
+  if(!ssDrag)return;
+  const wrap=document.querySelector('#sizesheetdesk .sswrap');
+  if(wrap&&ssDrag.clientX!=null){
+    const rect=wrap.getBoundingClientRect();
+    const thead=document.querySelector('#sstable thead');
+    const headH=thead?thead.getBoundingClientRect().height:28;
+    const edge=36;
+    const topEdge=rect.top+headH+edge;
+    const botEdge=rect.bottom-edge;
+    const leftEdge=rect.left+44+edge;
+    const rightEdge=rect.right-edge;
+    let dy=0,dx=0;
+    if(ssDrag.clientY>botEdge){
+      dy=Math.min(28,Math.ceil((ssDrag.clientY-botEdge)/4)+3);
+    }else if(ssDrag.clientY<topEdge){
+      dy=-Math.min(28,Math.ceil((topEdge-ssDrag.clientY)/4)+3);
+    }
+    if(ssDrag.clientX>rightEdge){
+      dx=Math.min(28,Math.ceil((ssDrag.clientX-rightEdge)/4)+3);
+    }else if(ssDrag.clientX<leftEdge){
+      dx=-Math.min(28,Math.ceil((leftEdge-ssDrag.clientX)/4)+3);
+    }
+    if(dy||dx){
+      const prevTop=wrap.scrollTop,prevLeft=wrap.scrollLeft;
+      wrap.scrollTop+=dy;
+      wrap.scrollLeft+=dx;
+      if(wrap.scrollTop!==prevTop||wrap.scrollLeft!==prevLeft){
+        ssUpdateDragAt(ssDrag.clientX,ssDrag.clientY);
+      }
+    }
+  }
+  ssDrag.rafId=requestAnimationFrame(ssAutoScrollTick);
+}
+
 function ssOnMouseDown(e){
   if(e.button!==0)return;
   const td=e.target.closest('tbody td[data-r][data-c]');
@@ -639,26 +701,23 @@ function ssOnMouseDown(e){
   }
   if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();
   ssAnchor={r,c};
-  ssDrag={startR:r,startC:c,active:false,input};
+  ssDrag={startR:r,startC:c,active:false,input,clientX:e.clientX,clientY:e.clientY,rafId:0};
   document.body.classList.add('ss-dragging');
   ssSetSelection(r,r,c,c);
+  ssDrag.rafId=requestAnimationFrame(ssAutoScrollTick);
 }
 
 function ssOnMouseMove(e){
   if(!ssDrag)return;
-  const el=document.elementFromPoint(e.clientX,e.clientY);
-  const td=el&&el.closest?el.closest('#sstable tbody td[data-r][data-c]'):null;
-  if(!td)return;
-  const r=Number(td.dataset.r);
-  const c=Number(td.dataset.c);
-  if(!ssDrag.active&&r===ssDrag.startR&&c===ssDrag.startC)return;
-  ssDrag.active=true;
-  ssSetSelection(ssDrag.startR,r,ssDrag.startC,c);
+  ssDrag.clientX=e.clientX;
+  ssDrag.clientY=e.clientY;
+  ssUpdateDragAt(e.clientX,e.clientY);
 }
 
 function ssOnMouseUp(){
   if(!ssDrag)return;
   const d=ssDrag;
+  if(d.rafId)cancelAnimationFrame(d.rafId);
   ssDrag=null;
   document.body.classList.remove('ss-dragging');
   if(!d.active){
