@@ -43,6 +43,9 @@ let ssUndoStack=[];
 let ssRedoStack=[];
 let ssActiveEditKey=null;
 let ssKeyBound=false;
+let ssSel=null; // { r1, r2, c1, c2 }
+let ssAnchor=null; // { r, c }
+let ssDrag=null; // { startR, startC, active }
 
 function ssCloneSnap(){
   return {
@@ -72,6 +75,8 @@ function ssClearHistory(){
   ssUndoStack=[];
   ssRedoStack=[];
   ssActiveEditKey=null;
+  ssSel=null;
+  ssAnchor=null;
   ssSyncHistoryButtons();
 }
 
@@ -254,14 +259,36 @@ function ssMount(){
   tbl.addEventListener('compositionend',ssOnInput);
   tbl.addEventListener('focusout',()=>{ssActiveEditKey=null;});
   tbl.addEventListener('click',ssOnClick);
+  tbl.addEventListener('mousedown',ssOnMouseDown);
+  tbl.addEventListener('mouseover',ssOnMouseOver);
   tbl.addEventListener('keydown',ssOnKeyDown);
   tbl.addEventListener('paste',ssOnPaste);
 
   if(!ssKeyBound){
     ssKeyBound=true;
+    document.addEventListener('mouseup',()=>{ssDrag=null;});
     document.addEventListener('keydown',e=>{
       const desk=document.getElementById('sizesheetdesk');
       if(!desk||desk.hidden||e.isComposing)return;
+      const ae=document.activeElement;
+      const inTitleOrProd=ae&&(ae.id==='sstitle'||(ae.classList&&ae.classList.contains('ss-pname')));
+      if(e.key==='Escape'&&ssSel){
+        e.preventDefault();
+        ssClearSelection();
+        return;
+      }
+      if(ssSel&&!inTitleOrProd){
+        if((e.ctrlKey||e.metaKey)&&!e.altKey&&String(e.key||'').toLowerCase()==='c'){
+          e.preventDefault();
+          ssCopySelection();
+          return;
+        }
+        if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&(e.key==='Delete'||e.key==='Backspace')){
+          e.preventDefault();
+          ssDeleteSelection();
+          return;
+        }
+      }
       if(!(e.ctrlKey||e.metaKey)||e.altKey)return;
       const k=String(e.key||'').toLowerCase();
       if(k==='z'){
@@ -272,6 +299,13 @@ function ssMount(){
         e.preventDefault();
         ssRedo();
       }
+    });
+    document.addEventListener('paste',e=>{
+      const desk=document.getElementById('sizesheetdesk');
+      if(!desk||desk.hidden||!ssSel)return;
+      const ae=document.activeElement;
+      if(ae&&(ae.id==='sstitle'||(ae.classList&&ae.classList.contains('ss-pname'))))return;
+      ssPasteToSelection(e);
     });
   }
 }
@@ -326,7 +360,23 @@ function ssSyncControls(){
 
 function ssUpdateStatus(){
   const filled=ssState.rows.filter(ssIsFilled).length;
-  $('#ssstatus').textContent=`入力済み ${filled}名 ／ 表示 ${ssState.rows.length}行 ／ 商品列 ${ssState.products.length}列　（Ctrl+V 一括貼り付け ／ Ctrl+Z 戻す ／ Ctrl+Y 進む）`;
+  const st=$('#ssstatus');
+  if(ssSel){
+    const cols=ssCols();
+    if(ssSel.c1>=0&&ssSel.c2<cols.length){
+      const rCnt=ssSel.r2-ssSel.r1+1;
+      const cCnt=ssSel.c2-ssSel.c1+1;
+      const colText=cCnt===1?`「${cols[ssSel.c1].label}」列`:`${cCnt}列`;
+      const allReadonly=cols.slice(ssSel.c1,ssSel.c2+1).every(c=>c.readonly);
+      const act=allReadonly?'Ctrl+C コピー ／ Esc 解除':'Ctrl+C コピー ／ Ctrl+V 貼付・一括入力 ／ Delete 消去 ／ Esc 解除';
+      st.textContent=`選択中：${colText}・${ssSel.r1+1}〜${ssSel.r2+1}行（${rCnt}行×${cCnt}列）　—　${act}`;
+    }else{
+      ssSel=null;
+    }
+  }
+  if(!ssSel){
+    st.textContent=`入力済み ${filled}名 ／ 表示 ${ssState.rows.length}行 ／ 商品列 ${ssState.products.length}列　（ドラッグ・Shift+クリック・列見出しクリックで範囲選択 ／ Ctrl+Z 戻す）`;
+  }
   const delProd=document.getElementById('ssdelprod');
   if(delProd)delProd.disabled=ssState.products.length<=1;
 }
@@ -372,12 +422,12 @@ function ssSetVal(row,key,val){
 
 function ssRenderTable(){
   const cols=ssCols();
-  const thead='<thead><tr><th class="ss-no">#</th>'+cols.map(c=>{
+  const thead='<thead><tr><th class="ss-no">#</th>'+cols.map((c,ci)=>{
     if(c.prodIdx!=null){
       const delBtn=ssState.products.length>1?`<button type="button" class="ss-pdel" data-del-prod="${c.prodIdx}" title="この商品列を削除">×</button>`:'';
-      return `<th class="${c.cls}"><div class="ss-phead"><input type="text" class="ss-pname" data-prod-idx="${c.prodIdx}" value="${ssEsc(c.label)}" maxlength="60" aria-label="商品名">${delBtn}</div></th>`;
+      return `<th class="${c.cls}" data-col-idx="${ci}"><div class="ss-phead"><button type="button" class="ss-colbtn" data-sel-col="${ci}" title="この列をまとめて選択">▼</button><input type="text" class="ss-pname" data-prod-idx="${c.prodIdx}" value="${ssEsc(c.label)}" maxlength="60" aria-label="商品名">${delBtn}</div></th>`;
     }
-    return `<th class="${c.cls}">${ssEsc(c.label)}</th>`;
+    return `<th class="${c.cls}" data-col-idx="${ci}" data-sel-col="${ci}" title="クリックでこの列をまとめて選択">${ssEsc(c.label)}</th>`;
   }).join('')+'</tr></thead>';
 
   const tbody='<tbody>'+ssState.rows.map((row,ri)=>{
@@ -385,12 +435,216 @@ function ssRenderTable(){
       if(c.readonly){
         return `<td class="ss-comb-cell" data-r="${ri}" data-c="${ci}">${ssEsc(ssCombine(row.managementNo,row.name))}</td>`;
       }
-      return `<td class="${c.cls}"><input type="text" class="ss-in" data-r="${ri}" data-c="${ci}" data-k="${c.key}" value="${ssEsc(ssGetVal(row,c.key))}"></td>`;
+      return `<td class="${c.cls}" data-r="${ri}" data-c="${ci}"><input type="text" class="ss-in" data-r="${ri}" data-c="${ci}" data-k="${c.key}" value="${ssEsc(ssGetVal(row,c.key))}"></td>`;
     }).join('');
     return `<tr data-r="${ri}"><td class="ss-no">${ri+1}</td>${cells}</tr>`;
   }).join('')+'</tbody>';
 
   $('#sstable').innerHTML=thead+tbody;
+  ssApplySelectionUi();
+}
+
+function ssClearSelection(){
+  if(!ssSel)return;
+  ssSel=null;
+  ssApplySelectionUi();
+  ssUpdateStatus();
+}
+
+function ssSetSelection(r1,r2,c1,c2){
+  const cols=ssCols();
+  if(!cols.length||!ssState.rows.length){ssClearSelection();return}
+  const ra=Math.max(0,Math.min(ssState.rows.length-1,Math.min(r1,r2)));
+  const rb=Math.max(0,Math.min(ssState.rows.length-1,Math.max(r1,r2)));
+  const ca=Math.max(0,Math.min(cols.length-1,Math.min(c1,c2)));
+  const cb=Math.max(0,Math.min(cols.length-1,Math.max(c1,c2)));
+  ssSel={r1:ra,r2:rb,c1:ca,c2:cb};
+  ssApplySelectionUi();
+  ssUpdateStatus();
+}
+
+function ssApplySelectionUi(){
+  const tbl=document.getElementById('sstable');
+  if(!tbl)return;
+  tbl.querySelectorAll('.ss-col-selected,.ss-cell-selected,.ss-sel-t,.ss-sel-b,.ss-sel-l,.ss-sel-r').forEach(el=>{
+    el.classList.remove('ss-col-selected','ss-cell-selected','ss-sel-t','ss-sel-b','ss-sel-l','ss-sel-r');
+  });
+  if(!ssSel)return;
+  for(let c=ssSel.c1;c<=ssSel.c2;c++){
+    const th=tbl.querySelector(`thead th[data-col-idx="${c}"]`);
+    if(th)th.classList.add('ss-col-selected');
+  }
+  for(let r=ssSel.r1;r<=ssSel.r2;r++){
+    for(let c=ssSel.c1;c<=ssSel.c2;c++){
+      const td=tbl.querySelector(`tbody td[data-r="${r}"][data-c="${c}"]`);
+      if(!td)continue;
+      td.classList.add('ss-cell-selected');
+      if(r===ssSel.r1)td.classList.add('ss-sel-t');
+      if(r===ssSel.r2)td.classList.add('ss-sel-b');
+      if(c===ssSel.c1)td.classList.add('ss-sel-l');
+      if(c===ssSel.c2)td.classList.add('ss-sel-r');
+    }
+  }
+}
+
+function ssSelectWholeColumn(ci,extendShift){
+  let lastFilled=-1;
+  for(let i=0;i<ssState.rows.length;i++){
+    if(ssIsFilled(ssState.rows[i]))lastFilled=i;
+  }
+  const endRow=lastFilled>=0?lastFilled:(ssState.rows.length-1);
+  if(extendShift&&ssAnchor){
+    if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();
+    ssSetSelection(0,endRow,ssAnchor.c,ci);
+    return;
+  }
+  if(ssSel&&ssSel.c1===ci&&ssSel.c2===ci&&ssSel.r1===0&&ssSel.r2===endRow){
+    ssClearSelection();
+    return;
+  }
+  if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();
+  ssAnchor={r:0,c:ci};
+  ssSetSelection(0,endRow,ci,ci);
+}
+
+async function ssCopySelection(){
+  if(!ssSel)return;
+  const cols=ssCols();
+  const lines=[];
+  for(let r=ssSel.r1;r<=ssSel.r2;r++){
+    const row=ssState.rows[r];
+    if(!row)continue;
+    const vals=[];
+    for(let c=ssSel.c1;c<=ssSel.c2;c++){
+      const col=cols[c];
+      vals.push(col?ssGetVal(row,col.key).replace(/[\t\r\n]+/g,' '):'');
+    }
+    lines.push(vals.join('\t'));
+  }
+  try{
+    await navigator.clipboard.writeText(lines.join('\r\n'));
+    const cCnt=ssSel.c2-ssSel.c1+1;
+    toast(`${lines.length}行×${cCnt}列をコピーしました。`);
+  }catch(_){
+    toast('クリップボードにコピーできませんでした。');
+  }
+}
+
+function ssDeleteSelection(){
+  if(!ssSel)return;
+  const cols=ssCols();
+  const editableCols=[];
+  for(let c=ssSel.c1;c<=ssSel.c2;c++){
+    if(cols[c]&&!cols[c].readonly)editableCols.push(cols[c]);
+  }
+  if(!editableCols.length){toast('選択した列は自動計算のため消去できません。');return}
+  ssActiveEditKey=null;
+  ssPushUndo();
+  let count=0;
+  for(let r=ssSel.r1;r<=ssSel.r2;r++){
+    const row=ssState.rows[r];
+    if(!row)continue;
+    for(const col of editableCols){
+      ssSetVal(row,col.key,'');
+      count++;
+    }
+  }
+  ssState.dirty=true;
+  ssRenderTable();
+  ssUpdateStatus();
+  toast(`${count}セルを消去しました（Ctrl+Zで戻せます）。`);
+}
+
+function ssPasteToSelection(e){
+  if(!ssSel)return;
+  const cols=ssCols();
+  const clip=(e.clipboardData||window.clipboardData)?.getData('text');
+  if(clip==null)return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  const grid=ssParseTsv(clip);
+  if(!grid.length)return;
+  ssActiveEditKey=null;
+  ssPushUndo();
+  const isSingleVal=grid.length===1&&grid[0].length===1;
+  if(isSingleVal){
+    const val=ssNormSpace(grid[0][0]).trim();
+    let count=0;
+    for(let r=ssSel.r1;r<=ssSel.r2;r++){
+      const row=ssState.rows[r];
+      if(!row)continue;
+      for(let c=ssSel.c1;c<=ssSel.c2;c++){
+        const col=cols[c];
+        if(!col||col.readonly)continue;
+        ssSetVal(row,col.key,val);
+        count++;
+      }
+    }
+    ssState.dirty=true;
+    ssRenderTable();
+    ssUpdateStatus();
+    toast(`${count}セルに一括入力しました。`);
+  }else{
+    const startR=ssSel.r1;
+    const startC=ssSel.c1;
+    const needRows=Math.min(MAX_ROWS,startR+grid.length);
+    if(needRows>ssState.rows.length)ssEnsureRows(needRows);
+    let maxDc=0;
+    let pastedRows=0;
+    for(let dr=0;dr<grid.length;dr++){
+      const rr=startR+dr;
+      if(rr>=MAX_ROWS)break;
+      const line=grid[dr];
+      for(let dc=0;dc<line.length;dc++){
+        const cc=startC+dc;
+        if(cc>=cols.length)break;
+        const col=cols[cc];
+        if(col.readonly)continue;
+        ssSetVal(ssState.rows[rr],col.key,ssNormSpace(line[dc]||'').trim());
+        if(dc>maxDc)maxDc=dc;
+      }
+      pastedRows++;
+    }
+    ssSel={
+      r1:startR,
+      r2:Math.min(ssState.rows.length-1,startR+pastedRows-1),
+      c1:startC,
+      c2:Math.min(cols.length-1,startC+maxDc)
+    };
+    ssState.dirty=true;
+    ssRenderTable();
+    ssUpdateStatus();
+    toast(`${pastedRows}行を貼り付けました。`);
+  }
+}
+
+function ssOnMouseDown(e){
+  if(e.button!==0)return;
+  const td=e.target.closest('tbody td[data-r][data-c]');
+  if(!td)return;
+  const r=Number(td.dataset.r);
+  const c=Number(td.dataset.c);
+  if(e.shiftKey&&ssAnchor){
+    e.preventDefault();
+    if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();
+    ssSetSelection(ssAnchor.r,r,ssAnchor.c,c);
+    return;
+  }
+  ssAnchor={r,c};
+  if(ssSel)ssClearSelection();
+  ssDrag={startR:r,startC:c,active:false};
+}
+
+function ssOnMouseOver(e){
+  if(!ssDrag)return;
+  const td=e.target.closest('tbody td[data-r][data-c]');
+  if(!td)return;
+  const r=Number(td.dataset.r);
+  const c=Number(td.dataset.c);
+  if(!ssDrag.active&&r===ssDrag.startR&&c===ssDrag.startC)return;
+  ssDrag.active=true;
+  if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();
+  ssSetSelection(ssDrag.startR,r,ssDrag.startC,c);
 }
 
 function ssOnInput(e){
@@ -448,8 +702,15 @@ function ssRemoveLastProduct(){
 
 function ssOnClick(e){
   const btn=e.target.closest('button[data-del-prod]');
-  if(!btn)return;
-  ssRemoveProductAt(Number(btn.dataset.delProd),true);
+  if(btn){
+    ssSel=null;
+    ssRemoveProductAt(Number(btn.dataset.delProd),true);
+    return;
+  }
+  const selBtn=e.target.closest('[data-sel-col]');
+  if(selBtn&&!e.target.closest('input.ss-pname')){
+    ssSelectWholeColumn(Number(selBtn.dataset.selCol),e.shiftKey);
+  }
 }
 
 function ssAddProduct(){

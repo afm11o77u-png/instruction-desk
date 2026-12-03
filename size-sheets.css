@@ -38,6 +38,16 @@ body:has(#sizesheetdesk:not([hidden])) footer{display:none}
 
 .ss-phead{display:flex;align-items:center;gap:2px}
 input.ss-pname{width:78px;border:1px solid #b5ccb8;border-radius:4px;padding:2px 4px;font:inherit;font-weight:700;text-align:center;background:#fff;color:#173d27}
+button.ss-colbtn{border:0;background:transparent;color:#2b6b46;cursor:pointer;padding:0 3px;font-size:10px;line-height:1;min-height:0}
+button.ss-colbtn:hover{background:#dcebdd;border-radius:3px}
+#sstable th[data-sel-col]{cursor:pointer;user-select:none}
+#sstable th[data-sel-col]:hover{background:#dcebdd}
+#sstable th.ss-col-selected{background:#cbe4f6!important;color:#0e3a5c!important}
+#sstable td.ss-cell-selected,#sstable td.ss-cell-selected.ss-comb-cell{background:#e1f1fc!important}
+#sstable td.ss-sel-t{border-top:2px solid #1d6fa5!important}
+#sstable td.ss-sel-b{border-bottom:2px solid #1d6fa5!important}
+#sstable td.ss-sel-l{border-left:2px solid #1d6fa5!important}
+#sstable td.ss-sel-r{border-right:2px solid #1d6fa5!important}
 button.ss-pdel{border:0;background:transparent;color:#8a2c2c;cursor:pointer;padding:0 4px;font-weight:700;min-height:0;line-height:1}
 button.ss-pdel:hover{background:#fdeaea;border-radius:3px}
 
