@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>見積管理</title>
+  <link rel="icon" href="/favicon.png">
+  <link rel="stylesheet" href="/workspace-switcher.css?v=20261124_flow">
+  <link rel="stylesheet" href="/estimates.css?v=20261203_01">
+</head>
+<body>
+  <div class="est-shell">
+    <aside class="est-sidebar">
+      <div class="brand">
+        <div class="brandrow">
+          <img class="brandlogo" src="/logo.jpg" alt="ロゴ">
+        </div>
+        <a class="workspace-back" href="/" data-workspace-switch>業務を切り替える</a>
+        <span id="brandtitle">見積管理</span>
+      </div>
+
+      <div class="est-side-actions">
+        <button type="button" class="est-btn primary full" id="est-new">＋ 新規見積を作成</button>
+      </div>
+
+      <div class="est-side-filter">
+        <input type="search" id="est-search" placeholder="顧客名・件名・番号で検索" aria-label="見積を検索">
+        <select id="est-filter-status" aria-label="ステータス絞り込み">
+          <option value="">すべてのステータス</option>
+          <option value="作成中">作成中</option>
+          <option value="提出済">提出済</option>
+          <option value="受注">受注</option>
+          <option value="失注">失注</option>
+        </select>
+      </div>
+
+      <div class="est-list-head">
+        <span>保存済み見積</span>
+        <span id="est-list-count">0件</span>
+      </div>
+      <div id="est-list" class="est-list" role="list"></div>
+    </aside>
+
+    <main class="est-main">
+      <header class="est-topbar">
+        <div class="est-topbar-left">
+          <h1 id="est-page-heading">新規見積書</h1>
+          <span id="est-dirty-badge" class="est-dirty" hidden>未保存の変更あり</span>
+        </div>
+        <div class="est-topbar-actions">
+          <label class="est-check-toggle" title="社内確認用の原価・粗利列を画面に表示します（印刷には一切出ません）">
+            <input type="checkbox" id="est-show-cost" checked>
+            <span>原価・粗利を表示（非印刷）</span>
+          </label>
+          <button type="button" class="est-btn" id="est-duplicate" hidden>複製して新規</button>
+          <button type="button" class="est-btn danger" id="est-delete" hidden>削除</button>
+          <button type="button" class="est-btn" id="est-print">A4 印刷 / PDF保存</button>
+          <button type="button" class="est-btn primary" id="est-save">保存</button>
+        </div>
+      </header>
+
+      <div class="est-content">
+        <!-- 基本情報 -->
+        <section class="est-card">
+          <div class="est-card-head">
+            <h2>基本情報</h2>
+            <div class="est-mode-switch" role="radiogroup" aria-label="見積種別">
+              <label><input type="radio" name="est-mode" value="sales" checked> 販売見積</label>
+              <label><input type="radio" name="est-mode" value="rental"> レンタル見積</label>
+            </div>
+          </div>
+
+          <div class="est-grid">
+            <label class="est-field">
+              <span>見積番号（空欄で自動採番）</span>
+              <input type="text" id="f-estimate-no" maxlength="40" placeholder="例：Q-20261203-001">
+            </label>
+            <label class="est-field">
+              <span>ステータス</span>
+              <select id="f-status">
+                <option value="作成中">作成中</option>
+                <option value="提出済">提出済</option>
+                <option value="受注">受注</option>
+                <option value="失注">失注</option>
+              </select>
+            </label>
+            <label class="est-field">
+              <span>見積日</span>
+              <input type="date" id="f-issue-date">
+            </label>
+            <label class="est-field">
+              <span>有効期限</span>
+              <input type="date" id="f-valid-until">
+            </label>
+
+            <label class="est-field span-2">
+              <span>顧客名（宛先）</span>
+              <input type="text" id="f-customer" maxlength="100" placeholder="例：テスト株式会社">
+            </label>
+            <label class="est-field">
+              <span>部署名</span>
+              <input type="text" id="f-department" maxlength="100" placeholder="例：総務部">
+            </label>
+            <label class="est-field">
+              <span>ご担当者様</span>
+              <input type="text" id="f-contact" maxlength="80" placeholder="例：テスト 太郎">
+            </label>
+
+            <label class="est-field span-2">
+              <span>件名</span>
+              <input type="text" id="f-title" maxlength="120" placeholder="例：ユニフォーム新規導入のお見積り">
+            </label>
+            <label class="est-field">
+              <span>納期・引渡場所</span>
+              <input type="text" id="f-delivery" maxlength="120" placeholder="例：ご発注後 約2週間">
+            </label>
+            <label class="est-field">
+              <span>お支払条件</span>
+              <input type="text" id="f-payment" maxlength="120" placeholder="例：月末締め 翌月末お振込み">
+            </label>
+
+            <label class="est-field span-3" id="f-rental-wrap" hidden>
+              <span>レンタル契約期間・集配条件</span>
+              <input type="text" id="f-rental-term" maxlength="160" placeholder="例：契約期間3年間 ／ 週2回集配（火・金） ／ 送料・ハンガーラック無料">
+            </label>
+            <label class="est-field">
+              <span>自社担当</span>
+              <input type="text" id="f-issuer-staff" maxlength="80" placeholder="担当者名">
+            </label>
+          </div>
+        </section>
+
+        <!-- 明細 -->
+        <section class="est-card">
+          <div class="est-card-head">
+            <h2>見積明細</h2>
+            <div class="est-item-btns">
+              <button type="button" class="est-btn sm" id="est-add-item">＋ 商品行</button>
+              <button type="button" class="est-btn sm" id="est-add-proc">＋ 加工行</button>
+              <button type="button" class="est-btn sm" id="est-add-rental">＋ レンタル行</button>
+            </div>
+          </div>
+
+          <div class="est-table-wrap">
+            <table class="est-table" id="est-items-table">
+              <thead>
+                <tr>
+                  <th class="col-no">#</th>
+                  <th class="col-kind">区分</th>
+                  <th class="col-maker">メーカー</th>
+                  <th class="col-sku">品番</th>
+                  <th class="col-name">品名・仕様</th>
+                  <th class="col-size">サイズ</th>
+                  <th class="col-qty">数量</th>
+                  <th class="col-unit">単位</th>
+                  <th class="col-num">定価</th>
+                  <th class="col-rate">掛率%</th>
+                  <th class="col-num">単価</th>
+                  <th class="col-amt">金額</th>
+                  <th class="col-cost cost-col">原価(社内)</th>
+                  <th class="col-margin cost-col">粗利率</th>
+                  <th class="col-note">備考</th>
+                  <th class="col-act">操作</th>
+                </tr>
+              </thead>
+              <tbody id="est-items-body"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- 集計・備考 -->
+        <div class="est-bottom-grid">
+          <section class="est-card">
+            <div class="est-card-head">
+              <h2>備考・特記事項（見積書に印字）</h2>
+            </div>
+            <textarea id="f-note" rows="5" maxlength="1000" placeholder="例：・表記金額には送料を含みます。&#10;・ネーム加工代は別途記載の通りです。"></textarea>
+          </section>
+
+          <section class="est-card est-summary-card">
+            <div class="est-card-head">
+              <h2>金額集計</h2>
+              <div class="est-tax-opts">
+                <label>税率
+                  <input type="number" id="f-tax-rate" min="0" max="30" step="1" value="10"> %
+                </label>
+                <select id="f-tax-rounding" aria-label="消費税の端数処理">
+                  <option value="floor">切捨</option>
+                  <option value="round">四捨五入</option>
+                </select>
+              </div>
+            </div>
+
+            <dl class="est-totals">
+              <div class="row"><dt>小計（税抜）</dt><dd id="sum-subtotal">¥0</dd></div>
+              <div class="row">
+                <dt>出精値引き（税抜）</dt>
+                <dd><input type="number" id="f-discount" min="0" step="1" value="0" class="est-discount-in"> 円</dd>
+              </div>
+              <div class="row"><dt>消費税</dt><dd id="sum-tax">¥0</dd></div>
+              <div class="row grand"><dt>御見積合計（税込）</dt><dd id="sum-total">¥0</dd></div>
+            </dl>
+
+            <div class="est-profit-box cost-col" id="est-profit-box">
+              <div class="est-profit-title">社内専用シミュレーション（印刷には出ません）</div>
+              <div class="est-profit-grid">
+                <div><span>原価合計</span><strong id="sum-cost">¥0</strong></div>
+                <div><span>粗利額</span><strong id="sum-profit">¥0</strong></div>
+                <div><span>粗利率</span><strong id="sum-margin">0.0%</strong></div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- A4 見積書印刷エリア（画面では非表示） -->
+  <div id="est-print-area" aria-hidden="true"></div>
+  <div id="est-toast" class="est-toast" role="status" aria-live="polite"></div>
+
+  <script src="/workspace-switcher.js?v=20261203_sales_mgr"></script>
+  <script src="/estimates.js?v=20261203_01"></script>
+</body>
+</html>

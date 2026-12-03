@@ -19,6 +19,7 @@ import shipping
 import names
 import name_source
 import size_sheets
+import estimates
 import display_modes
 import migration
 import kintai
@@ -99,6 +100,7 @@ def initialize():
         name_source.bind(DATA)
         name_source.schema(c)
         size_sheets.schema(c)
+        estimates.schema(c)
         label_sets.initialize(c)
         fixed_label_formats.initialize(c)
         display_modes.initialize(c)
@@ -1602,6 +1604,13 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 else:
                     result = size_sheets.get_sheet(self, c, int(path.rsplit('/', 1)[1]))
             return self.reply(*result)
+        if path == '/api/estimates' or re.fullmatch(r'/api/estimates/\d+', path):
+            with connect() as c:
+                if path == '/api/estimates':
+                    result = estimates.list_estimates(self, c)
+                else:
+                    result = estimates.get_estimate(self, c, int(path.rsplit('/', 1)[1]))
+            return self.reply(*result)
         if path=='/api/name-labels' or path.startswith('/api/name-labels/'):
             with connect() as c:
                 if path=='/api/name-labels': result=names.search(self, c)
@@ -1644,6 +1653,14 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if path in ('/mark-guide', '/mark-guide/video.mp4', '/mark-guide/demo.mp4',
                     '/mark-guide/shift.mp4', '/mark-guide/crimp.mp4', '/mark-guide/subtitles.vtt'):
             return self.serve_mark_guide(path)
+        if path in ('/estimates', '/estimates.js', '/estimates.css'):
+            with closing(connect()) as c:
+                est_user = self.session_user(c)
+                if not est_user:
+                    return self.reply(401, 'ログインしてから見積管理を開いてください。', 'text/plain; charset=utf-8')
+                if not estimates.can_open(est_user):
+                    return self.reply(403, '見積管理は主管理者・営業管理者だけが利用できます。', 'text/plain; charset=utf-8')
+            files[path] = 'estimates.html' if path == '/estimates' else path[1:]
         if path in ('/customer-accounts','/customer-accounts.js','/customer-accounts.css'):
             with connect() as c:
                 u=self.session_user(c)
@@ -2029,6 +2046,17 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     c.execute('BEGIN IMMEDIATE')
                     try:
                         result = size_sheets.save_sheet(self, c, d) if self.path == '/api/size-sheets/save' else size_sheets.delete_sheet(self, c, d)
+                    except Exception:
+                        c.rollback()
+                        raise
+                    if result[0] != 200:
+                        c.rollback()
+                return self.reply(*result)
+            if self.path in ('/api/estimates/save', '/api/estimates/delete'):
+                with connect() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    try:
+                        result = estimates.save_estimate(self, c, d) if self.path == '/api/estimates/save' else estimates.delete_estimate(self, c, d)
                     except Exception:
                         c.rollback()
                         raise

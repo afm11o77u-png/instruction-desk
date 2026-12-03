@@ -8,6 +8,7 @@
   const text = {
     login: u => u.login || '', name: u => u.name || '', role: u => roleNames[u.role] || u.role,
     admin: u => (u.manage || u.overview) ? '○' : '',
+    sales_manager: u => (u.role === 'owner' || u.sales_manager) ? '○' : '',
     mark: u => (u.role === 'owner' || u.mark_kintai) ? '○' : '',
     active: u => u.active ? '利用中' : '停止',
     pending: u => u.must_change ? '変更待ち' : '',

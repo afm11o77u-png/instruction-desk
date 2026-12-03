@@ -88,6 +88,10 @@ def public(u):
         data['mark_kintai']=int(bool(u['mark_kintai']))
     except (KeyError, IndexError, TypeError):
         data['mark_kintai']=0
+    try:
+        data['sales_manager']=int(bool(u['sales_manager']))
+    except (KeyError, IndexError, TypeError):
+        data['sales_manager']=0
     if is_name_only(data['login']):
         data['login']=''; data['nameOnly']=True
     return data
@@ -101,6 +105,8 @@ def schema(c):
     if 'gate' not in cols: c.execute('ALTER TABLE users ADD COLUMN gate TEXT')
     if 'mark_kintai' not in cols:
         c.execute('ALTER TABLE users ADD COLUMN mark_kintai INTEGER NOT NULL DEFAULT 0')
+    if 'sales_manager' not in cols:
+        c.execute('ALTER TABLE users ADD COLUMN sales_manager INTEGER NOT NULL DEFAULT 0')
     c.execute('CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires REAL NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS login_gates (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires REAL NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS auth_attempts (key TEXT PRIMARY KEY, count INTEGER NOT NULL, until REAL NOT NULL)')
@@ -285,10 +291,13 @@ class AuthMixin:
                 if not name_only and raw_login=='': raise ValueError('メールアドレスが必要です。現場の作業者だけ空欄にできます。')
                 login=new_name_only_login() if name_only else login_value(raw_login)
                 temp=None if name_only else secrets.token_urlsafe(15)
+                sales_manager=bool(d.get('sales_manager'))
+                if sales_manager and u['role']!='owner': return 403,{'error':'営業管理者を付与できるのは主管理者だけです。'}
+                if name_only and sales_manager: raise ValueError('ログインしない作業者は営業管理者にできません。')
                 # mark_kintai は初期OFF（推測でONにしない）
-                try: uid=c.execute('INSERT INTO users(login,name,password,role,manage,overview,must_change,mark_kintai) VALUES(?,?,?,?,?,?,?,0)',(login,name,password_hash(temp or secrets.token_urlsafe(18)),role,int(admin),int(admin),0 if name_only else 1)).lastrowid
+                try: uid=c.execute('INSERT INTO users(login,name,password,role,manage,overview,must_change,mark_kintai,sales_manager) VALUES(?,?,?,?,?,?,?,0,?)',(login,name,password_hash(temp or secrets.token_urlsafe(18)),role,int(admin),int(admin),0 if name_only else 1,int(sales_manager))).lastrowid
                 except sqlite3.IntegrityError: raise ValueError('そのメールアドレスはすでに登録されています。')
-                log(c,u,('作業者を氏名だけ追加' if name_only else '利用者を追加')+('・管理者を付与' if admin else ''),name if name_only else login)
+                log(c,u,('作業者を氏名だけ追加' if name_only else '利用者を追加')+('・管理者を付与' if admin else '')+('・営業管理者を付与' if sales_manager else ''),name if name_only else login)
                 if name_only: return 200,{'nameOnly':True,'name':name,'login':''}
                 return 200,{'temporary':temp,'login':login}
             target=c.execute('SELECT * FROM users WHERE id=?',(d.get('id'),)).fetchone()
@@ -347,14 +356,23 @@ class AuthMixin:
                     except (KeyError, IndexError, TypeError): mark_kintai=0
                 try: prev_mark=int(bool(target['mark_kintai']))
                 except (KeyError, IndexError, TypeError): prev_mark=0
-                access_changed=role!=target['role'] or manage!=target['manage'] or overview!=target['overview'] or active!=target['active'] or login!=target['login'] or mark_kintai!=prev_mark
+                try: prev_sales_mgr=int(bool(target['sales_manager']))
+                except (KeyError, IndexError, TypeError): prev_sales_mgr=0
+                if 'sales_manager' in d:
+                    sales_manager=int(bool(d.get('sales_manager')))
+                    if u['role']!='owner' and sales_manager!=prev_sales_mgr:
+                        return 403,{'error':'営業管理者の変更は主管理者だけができます。'}
+                else:
+                    sales_manager=prev_sales_mgr
+                if is_name_only(login) and sales_manager: raise ValueError('ログインしない作業者は営業管理者にできません。')
+                access_changed=role!=target['role'] or manage!=target['manage'] or overview!=target['overview'] or active!=target['active'] or login!=target['login'] or mark_kintai!=prev_mark or sales_manager!=prev_sales_mgr
                 try:
-                    if issued: c.execute('UPDATE users SET login=?,name=?,password=?,role=?,manage=?,overview=?,active=?,mark_kintai=?,must_change=1,version=version+1 WHERE id=?',(login,name,password_hash(issued),role,manage,overview,active,mark_kintai,target['id']))
-                    elif became_name_only: c.execute('UPDATE users SET login=?,name=?,password=?,role=?,manage=?,overview=?,active=?,mark_kintai=?,must_change=0,version=version+1 WHERE id=?',(login,name,password_hash(secrets.token_urlsafe(18)),role,manage,overview,active,mark_kintai,target['id']))
-                    else: c.execute('UPDATE users SET login=?,name=?,role=?,manage=?,overview=?,active=?,mark_kintai=?,version=version+1 WHERE id=?',(login,name,role,manage,overview,active,mark_kintai,target['id']))
+                    if issued: c.execute('UPDATE users SET login=?,name=?,password=?,role=?,manage=?,overview=?,active=?,mark_kintai=?,sales_manager=?,must_change=1,version=version+1 WHERE id=?',(login,name,password_hash(issued),role,manage,overview,active,mark_kintai,sales_manager,target['id']))
+                    elif became_name_only: c.execute('UPDATE users SET login=?,name=?,password=?,role=?,manage=?,overview=?,active=?,mark_kintai=?,sales_manager=?,must_change=0,version=version+1 WHERE id=?',(login,name,password_hash(secrets.token_urlsafe(18)),role,manage,overview,active,mark_kintai,sales_manager,target['id']))
+                    else: c.execute('UPDATE users SET login=?,name=?,role=?,manage=?,overview=?,active=?,mark_kintai=?,sales_manager=?,version=version+1 WHERE id=?',(login,name,role,manage,overview,active,mark_kintai,sales_manager,target['id']))
                 except sqlite3.IntegrityError: raise ValueError('そのメールアドレスはすでに登録されています。')
                 if access_changed or issued or became_name_only: c.execute('DELETE FROM sessions WHERE user_id=?',(target['id'],))
-                log(c,u,f"利用者設定を変更：ログインID {login_label(target['login'])} → {login_label(login)}、氏名 {target['name']} → {name}、業務 {target['role']} → {role}、管理者 {int(bool(target['manage'] or target['overview']))} → {admin}、マーク管理 {prev_mark} → {mark_kintai}、有効 {target['active']} → {active}",login_label(login))
+                log(c,u,f"利用者設定を変更：ログインID {login_label(target['login'])} → {login_label(login)}、氏名 {target['name']} → {name}、業務 {target['role']} → {role}、管理者 {int(bool(target['manage'] or target['overview']))} → {admin}、営業管理者 {prev_sales_mgr} → {sales_manager}、マーク管理 {prev_mark} → {mark_kintai}、有効 {target['active']} → {active}",login_label(login))
                 if issued: return 200,{'ok':True,'name':name,'temporary':issued,'login':login}
                 return 200,{'ok':True,'name':name}
             return 404,{'error':'操作が見つかりません。'}
