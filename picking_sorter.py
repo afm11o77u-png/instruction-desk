@@ -24,6 +24,8 @@ import os
 import posixpath
 import re
 import shutil
+import sqlite3
+import time
 import unicodedata
 from copy import copy
 from datetime import date, datetime, timedelta, timezone
@@ -42,6 +44,88 @@ import excel_import
 DEFAULT_BASE_DIR = r"\\Desktop-iu7d38q\e\札幌発寒支店共有\【指示書フォルダ】"
 _REPORT_SAVE_LOCK = Lock()
 _SORT_LOCK = Lock()
+# 初回に加えて2回まで。共有の瞬断と SQLite のロック向け。
+SORT_IO_ATTEMPTS = 3
+SORT_IO_PAUSE_SEC = 0.2
+ERR_FILES_MOVED = "処理開始直後にフォルダ内のファイルが移動または削除されました。画面を開き直して再実行してください。"
+ERR_READ_INTERRUPTED = "読み込み中にフォルダ内のファイルが移動または削除されました。画面を開き直して再実行してください。"
+ERR_SOURCE_UPDATED = "読み込み中に指示書が更新されました。保存を終えてから再実行してください。"
+ERR_MOVE_RESUME = "Excelは保存済みですが、指示書の移動を完了できませんでした。同じ画面から再実行すると移動を再開します。"
+PUBLIC_SORT_ERRORS = (ERR_FILES_MOVED, ERR_READ_INTERRUPTED, ERR_SOURCE_UPDATED, ERR_MOVE_RESUME)
+_LOG_LINE = re.compile(
+    r"^[A-Za-z_][A-Za-z0-9_]*"
+    r"(?: winerror=-?\d+)?"
+    r"(?: errno=-?\d+)?"
+    r"(?: [A-Za-z0-9_][A-Za-z0-9_.-]*\.py:\d+)?$"
+)
+
+
+def is_transient_sort_error(exc):
+    """共有参照の OSError（PermissionError を含む）と、SQLite の database is locked。"""
+    if isinstance(exc, sqlite3.OperationalError):
+        return "database is locked" in str(exc).lower()
+    return isinstance(exc, OSError)
+
+
+def call_with_retry(fn, attempts=SORT_IO_ATTEMPTS, pause=SORT_IO_PAUSE_SEC):
+    """一時的な共有・ロック失敗だけ、短い間隔で再試行する。書き込み済みの処理には使わない。"""
+    for attempt in range(attempts):
+        try:
+            return fn()
+        except Exception as exc:
+            if attempt + 1 >= attempts or not is_transient_sort_error(exc):
+                raise
+            time.sleep(pause)
+
+
+def sort_error_leaks_path(text):
+    if "\\" in text or "://" in text:
+        return True
+    return len(text) >= 2 and text[0].isalpha() and text[1] == ":"
+
+
+def public_sort_message(exc):
+    text = str(exc).splitlines()[0] if str(exc) else ""
+    if not text or sort_error_leaks_path(text):
+        return None
+    for known in PUBLIC_SORT_ERRORS:
+        if text.startswith(known):
+            return known
+    return None
+
+
+def log_sort_failure(exc, log_path):
+    """例外クラス名、WinError / errno、コードのファイル名と行番号だけを追記する。"""
+    frame = exc.__traceback__
+    filename = ""
+    lineno = 0
+    while frame is not None:
+        filename = frame.tb_frame.f_code.co_filename
+        lineno = frame.tb_lineno
+        frame = frame.tb_next
+    code_name = Path(filename).name
+    if not code_name.endswith(".py") or not isinstance(lineno, int) or isinstance(lineno, bool) or lineno < 1:
+        code_name = ""
+        lineno = 0
+    fields = [type(exc).__name__]
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", fields[0]):
+        fields = ["Error"]
+    winerror = getattr(exc, "winerror", None)
+    errno = getattr(exc, "errno", None)
+    if isinstance(winerror, int) and not isinstance(winerror, bool):
+        fields.append(f"winerror={winerror}")
+    if isinstance(errno, int) and not isinstance(errno, bool):
+        fields.append(f"errno={errno}")
+    if code_name:
+        fields.append(f"{code_name}:{lineno}")
+    line = " ".join(fields)
+    if not _LOG_LINE.fullmatch(line):
+        line = fields[0]
+    path = Path(log_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as log:
+        log.write(line + "\n")
+
 _REPORT_KEYS = ("requester", "customer", "name", "maker", "sku", "size", "condition", "quantity", "note", "note2")
 _SHEET_XML = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 _DOCUMENT_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -1597,7 +1681,7 @@ def _finish_saved_sort(path, journal, addresses=None):
                 raise OSError(f"元の指示書が移動先に見つかりません（{source.name}）。")
             archived.append((entry["source"], target))
     except OSError as exc:
-        raise OSError(f"Excelは保存済みですが、指示書の移動を完了できませんでした。同じ画面から再実行すると移動を再開します。{exc}") from exc
+        raise OSError(ERR_MOVE_RESUME) from exc
     resumed = addresses is None
     if resumed:
         addresses = []
@@ -1627,13 +1711,16 @@ def execute_sort(custom_ishikari_file: str | None = None, custom_report_file: st
         return result
 
 
-def _execute_sort(custom_ishikari_file, custom_report_file, processed_date, customer_readings=None, route_rank=None, barcode_loader=None):
+def _prepare_execute_sort(custom_ishikari_file, custom_report_file, processed_date, barcode_loader):
+    """保存や移動の前まで。ここが一時的に失敗しても、まだ追記も移動記録も書いていない。"""
     journal_path = get_base_dir() / ".instruction-desk-pending-sort.json"
     if journal_path.exists():
-        # 前回Excel保存済みの再開。統合したバーコード明細のidは記録(result)に残っている
-        result = _finish_saved_sort(journal_path, json.loads(journal_path.read_text(encoding="utf-8")))
-        result.setdefault("success", True)
-        return result
+        try:
+            journal = json.loads(journal_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            journal = None
+        if journal is not None:
+            return {"action": "resume", "journal_path": journal_path, "journal": journal}
 
     now = _default_sort_date(datetime.now(timezone(timedelta(hours=9))))
     move_date = now.date()
@@ -1657,13 +1744,16 @@ def _execute_sort(custom_ishikari_file, custom_report_file, processed_date, cust
             barcode_rows.extend(barcode_sort_rows(rows, f"バーコード:{title}"))
     if not pending_files and not barcode_rows:
         return {
-            "success": False,
-            "message": "【処理中・・・】に対象ファイルがありません。",
-            "ishikari_file": None,
-            "ishikari_counts": {"ishikari": 0, "factory": 0, "carry": 0},
-            "report_file": None,
-            "report_counts": {"carry": 0, "factory": 0},
-            "moved_count": 0,
+            "action": "empty",
+            "result": {
+                "success": False,
+                "message": "【処理中・・・】に対象ファイルがありません。",
+                "ishikari_file": None,
+                "ishikari_counts": {"ishikari": 0, "factory": 0, "carry": 0},
+                "report_file": None,
+                "report_counts": {"carry": 0, "factory": 0},
+                "moved_count": 0,
+            },
         }
 
     all_rows = []
@@ -1673,7 +1763,7 @@ def _execute_sort(custom_ishikari_file, custom_report_file, processed_date, cust
     try:
         moves = _planned_moves(now, pending_files, dest_dir)
     except FileNotFoundError as exc:
-        raise OSError("処理開始直後にフォルダ内のファイルが移動または削除されました。画面を開き直して再実行してください。") from exc
+        raise OSError(ERR_FILES_MOVED) from exc
 
     for f in pending_files:
         rows = _extract_rows_from_workbook(f, strict=True, repairs=ref_repairs)
@@ -1684,17 +1774,56 @@ def _execute_sort(custom_ishikari_file, custom_report_file, processed_date, cust
     try:
         changed = any(_file_stamp(f) != move["stamp"] for f, move in zip(pending_files, moves))
     except FileNotFoundError as exc:
-        raise OSError("読み込み中にフォルダ内のファイルが移動または削除されました。画面を開き直して再実行してください。") from exc
+        raise OSError(ERR_READ_INTERRUPTED) from exc
     if changed:
-        raise OSError("読み込み中に指示書が更新されました。保存を終えてから再実行してください。")
+        raise OSError(ERR_SOURCE_UPDATED)
     all_rows.extend(barcode_rows)
+    return {
+        "action": "ready",
+        "journal_path": journal_path,
+        "now": now,
+        "move_date": move_date,
+        "all_rows": all_rows,
+        "addresses": addresses,
+        "ref_repairs": ref_repairs,
+        "dest_dir": dest_dir,
+        "moves": moves,
+        "barcode_ids": barcode_ids,
+        "barcode_count": barcode_count,
+    }
+
+
+def _execute_sort(custom_ishikari_file, custom_report_file, processed_date, customer_readings=None, route_rank=None, barcode_loader=None):
+    prepared = call_with_retry(lambda: _prepare_execute_sort(
+        custom_ishikari_file, custom_report_file, processed_date, barcode_loader
+    ))
+    if prepared["action"] == "resume":
+        # 前回Excel保存済みの再開。統合したバーコード明細のidは記録(result)に残っている
+        result = _finish_saved_sort(prepared["journal_path"], prepared["journal"])
+        result.setdefault("success", True)
+        return result
+    if prepared["action"] == "empty":
+        return prepared["result"]
+
+    journal_path = prepared["journal_path"]
+    now = prepared["now"]
+    move_date = prepared["move_date"]
+    all_rows = prepared["all_rows"]
+    addresses = prepared["addresses"]
+    ref_repairs = prepared["ref_repairs"]
+    dest_dir = prepared["dest_dir"]
+    moves = prepared["moves"]
+    barcode_ids = prepared["barcode_ids"]
+    barcode_count = prepared["barcode_count"]
 
     # 1. 石狩倉庫ブック (ピッキングリスト\YYYYMMDD\YYYYMMDDNN.xlsx)
     ishikari_path, ishikari_counts = _save_ishikari_workbook(
         now, all_rows, custom_filename=custom_ishikari_file, customer_readings=customer_readings, route_rank=route_rank
     )
 
-    # 2. 報告用リスト (報告用リスト\報告用YYMMDD.xlsx) の「持ち込み」シートへ追記
+    # 2. 報告用リストへ追記してから移動用記録を書く。
+    # 追記後・記録前に失敗すると、再実行で報告用リストへ二重追記になる。
+    # 記録が書けたあとの移動失敗は、既存の journal 再開で追記し直さない。
     report_path, report_counts = _save_report_workbook(now, all_rows, custom_filename=custom_report_file)
 
     result = {
