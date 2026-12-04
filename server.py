@@ -937,6 +937,34 @@ def ensure_stock():
     st = STOCK_DB.stat()
     _stock_prepared = (st.st_dev, st.st_ino)
 
+PICKING_SORT_SHARE_UNAVAILABLE = '共有フォルダに一時的に届きません。少し待ってからもう一度開いてください。'
+
+def load_picking_sort_preview():
+    def _once():
+        data = picking_sorter.preview_sort()
+        with connect() as qc:
+            batches = picking_merge_queue.listing(qc)
+        data['barcode_pending'] = {'lists': len(batches), 'rows': sum(b['rows'] for b in batches)}
+        return data
+    return picking_sorter.call_with_retry(_once)
+
+def _picking_sort_failure(exc, generic):
+    try:
+        picking_sorter.log_sort_failure(exc, DATA / 'startup.log')
+    except OSError:
+        pass
+    if isinstance(exc, ValueError):
+        text = str(exc)
+        if picking_sorter.sort_error_leaks_path(text):
+            return 400, {'error': '入力内容を確認してください。'}
+        return 400, {'error': text}
+    public = picking_sorter.public_sort_message(exc)
+    if public:
+        return 500, {'error': public}
+    if picking_sorter.is_transient_sort_error(exc):
+        return 503, {'error': PICKING_SORT_SHARE_UNAVAILABLE}
+    return 500, {'error': generic}
+
 class Handler(AuthMixin, BaseHTTPRequestHandler):
     def end_headers(self):
         cookies=getattr(self,'cookie',None)
@@ -1465,20 +1493,19 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if path in ('/api/picking-sort/preview', '/api/picking-sort/format-xlsx'):
             if self.user['role'] not in ('owner', 'floor3') and not _flag(self.user, 'manage') and not _flag(self.user, 'overview'):
                 return self.reply(403, {'error': '権限がありません。現場３または主管理者が利用できます。'})
-            try:
-                if path == '/api/picking-sort/format-xlsx':
+            if path == '/api/picking-sort/format-xlsx':
+                try:
                     return self.reply(
                         200, picking_sorter.preview_ishikari_format(),
                         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                         {'Content-Disposition': 'attachment; filename="picking-list-format.xlsx"'},
                     )
-                data = picking_sorter.preview_sort()
-                with connect() as qc:
-                    batches = picking_merge_queue.listing(qc)
-                data['barcode_pending'] = {'lists': len(batches), 'rows': sum(b['rows'] for b in batches)}
-                return self.reply(200, data)
+                except Exception as e:
+                    return self.reply(*_picking_sort_failure(e, '書式を取得できませんでした。'))
+            try:
+                return self.reply(200, load_picking_sort_preview())
             except Exception as e:
-                return self.reply(500, {'error': f'プレビュー取得エラー: {e}'})
+                return self.reply(*_picking_sort_failure(e, 'プレビューを取得できませんでした。'))
         if path=='/api/picking' or path.startswith('/api/picking/'):
             try:
                 with connect() as c: result=picking.handle(self,c,path,None,can_access)
@@ -1927,12 +1954,15 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 try:
                     custom_ishikari = (d.get('custom_ishikari_file') or '').strip() or None
                     custom_report = (d.get('custom_report_file') or '').strip() or None
-                    with closing(stockdesk().stock.connect(STOCK_DB)) as stock_conn:
-                        customer_readings = dict(stock_conn.execute(
-                            "SELECT name, kana FROM customers WHERE kana <> ''"
-                        ).fetchall())
-                    with connect() as rc:
-                        route_rank = picking.route_rank(rc)
+                    def _sort_context():
+                        with closing(stockdesk().stock.connect(STOCK_DB)) as stock_conn:
+                            customer_readings = dict(stock_conn.execute(
+                                "SELECT name, kana FROM customers WHERE kana <> ''"
+                            ).fetchall())
+                        with connect() as rc:
+                            route_rank = picking.route_rank(rc)
+                        return customer_readings, route_rank
+                    customer_readings, route_rank = picking_sorter.call_with_retry(_sort_context)
                     data = picking_sorter.execute_sort(
                         custom_ishikari_file=custom_ishikari,
                         custom_report_file=custom_report,
@@ -1943,10 +1973,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                         barcode_marker=_merge_queue_mark,
                     )
                     return self.reply(200, data)
-                except ValueError as e:
-                    return self.reply(400, {'error': str(e)})
                 except Exception as e:
-                    return self.reply(500, {'error': f'仕分け実行エラー: {e}'})
+                    return self.reply(*_picking_sort_failure(e, '仕分けを実行できませんでした。'))
             if route.startswith('/api/picking/') or route.startswith('/api/carry-input/'):
                 with connect() as c:
                     c.execute('BEGIN IMMEDIATE')
