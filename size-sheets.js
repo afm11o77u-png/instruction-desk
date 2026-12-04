@@ -46,7 +46,7 @@ let ssKeyBound=false;
 let ssSel=null; // { r1, r2, c1, c2 }
 let ssAnchor=null; // { r, c }
 let ssDrag=null; // { startR, startC, active }
-let ssActiveTab='size'; // 'size' | 'label'
+let ssActiveTab='size'; // 'size' | 'sorted' | 'label'
 let ssLblState={
   customer:'',
   format:'',
@@ -99,6 +99,8 @@ function ssClearHistory(){
     ssRenderLabelProdChecks();
     ssBuildLabelRows();
     ssRenderLabelTable();
+  }else if(ssActiveTab==='sorted'){
+    ssRenderSortedTable();
   }
   ssSyncHistoryButtons();
 }
@@ -242,11 +244,23 @@ function ssMount(){
     </div>
     <div id="sstabs" role="tablist">
       <button type="button" class="ss-tab active" data-sstab="size" role="tab" aria-selected="true">サイズ表</button>
+      <button type="button" class="ss-tab" data-sstab="sorted" role="tab" aria-selected="false">現場セット用（サイズ順）</button>
       <button type="button" class="ss-tab" data-sstab="label" role="tab" aria-selected="false">統合ネームラベル発行表</button>
-      <span class="ss-tab-hint">統合ネームラベルの「表を貼付登録」／「CSV取込」にそのまま使えます</span>
+      <span class="ss-tab-hint">サイズ順タブは現場セット用に左の商品列から若い順で並べ替え・印刷できます</span>
     </div>
     <p id="ssstatus">セルに直接入力、または Excel から複数セルをコピーして貼り付け（Ctrl+V）できます。</p>
     <div class="sswrap" id="sssizewrap"><table id="sstable"></table></div>
+    <div id="sssortedview" hidden>
+      <div class="ss-sort-bar">
+        <span id="ss-sort-info" class="ss-sort-info"></span>
+        <div class="ss-sort-actions">
+          <button type="button" id="ss-sort-copy">サイズ順で表をコピー</button>
+          <button type="button" id="ss-sort-xlsx">サイズ順でExcel出力</button>
+          <button type="button" class="primary" id="ss-sort-print">サイズ順で現場セット用印刷</button>
+        </div>
+      </div>
+      <div class="sswrap"><table id="sssortedtable"></table></div>
+    </div>
     <div id="sslabelview" hidden>
       <div class="ss-lbl-bar">
         <label title="統合ネームラベル側の『顧客』欄として出力されます">形式名（ラベル顧客） <input type="text" id="ssl-bulk-fmt" placeholder="統合ネームラベルの顧客名" style="width:165px"></label>
@@ -317,8 +331,11 @@ function ssMount(){
   $('#sspadup').onclick=()=>ssSetPrintPad(ssPrintPad+1);
   $('#sspadval').onclick=()=>ssSetPrintPad(PRINT_PAD_DEFAULT);
   ssSetPrintPad(ssPrintPad);
-  $('#ssprint').onclick=ssPrint;
+  $('#ssprint').onclick=()=>ssPrint({sorted:ssActiveTab==='sorted'});
   $('#ssaddress').onclick=ssPrintAddressLabels;
+  $('#ss-sort-print').onclick=()=>ssPrint({sorted:true});
+  $('#ss-sort-xlsx').onclick=()=>ssExportXlsx({sorted:true});
+  $('#ss-sort-copy').onclick=()=>ssCopyAll({sorted:true});
 
   sec.querySelectorAll('.ss-tab').forEach(btn=>{
     btn.onclick=()=>ssSwitchTab(btn.dataset.sstab);
@@ -1083,9 +1100,115 @@ function ssOnPaste(e){
   toast(`${Math.min(grid.length,MAX_ROWS-startR)}行を貼り付けました。`);
 }
 
-async function ssCopyAll(){
+const SS_SIZE_ORDER={
+  '4S':10,'SSSS':10,'3XS':10,'XXXS':10,
+  '3S':20,'SSS':20,'2XS':20,'XXS':20,
+  'XS':29,'SS':30,'2S':30,
+  'S':40,
+  'M':50,
+  'L':60,
+  'LL':70,'2L':70,'XL':70,
+  'BL':75,
+  '3L':80,'LLL':80,'2XL':80,'XXL':80,'EL':80,
+  'BLL':85,'B2L':85,
+  '4L':90,'LLLL':90,'3XL':90,'XXXL':90,'EEL':90,
+  'B3L':95,
+  '5L':100,'4XL':100,
+  'B4L':105,
+  '6L':110,'5XL':110,
+  'B5L':115,
+  '7L':120,'6XL':120,
+  'B6L':125,
+  '8L':130,'7XL':130,
+  '9L':140,'8XL':140,
+  '10L':150,'9XL':150,
+  'F':200,'FREE':200,'フリー':200
+};
+
+function ssParseSizeKey(raw){
+  const s=String(raw??'').normalize('NFKC').trim().toUpperCase();
+  if(!s||s==='-'||s==='ー'||s==='―'||s==='なし'||s==='無'){
+    return {group:9,rank:0,text:''};
+  }
+  if(Object.prototype.hasOwnProperty.call(SS_SIZE_ORDER,s)){
+    return {group:1,rank:SS_SIZE_ORDER[s],text:s};
+  }
+  let m=s.match(/^(\d+)L$/);
+  if(m)return {group:1,rank:50+Number(m[1])*10,text:s};
+  m=s.match(/^(\d+)XL$/);
+  if(m)return {group:1,rank:60+Number(m[1])*10,text:s};
+  m=s.match(/^(\d+)S$/);
+  if(m)return {group:1,rank:50-Number(m[1])*10,text:s};
+  m=s.match(/^(\d+(?:\.\d+)?)\s*(号|CM|センチ)?$/);
+  if(m)return {group:2,rank:Number(m[1]),text:s};
+  return {group:3,rank:0,text:s};
+}
+
+function ssCompareSizeValues(a,b){
+  const ka=ssParseSizeKey(a);
+  const kb=ssParseSizeKey(b);
+  if(ka.group!==kb.group)return ka.group-kb.group;
+  if(ka.rank!==kb.rank)return ka.rank-kb.rank;
+  return ka.text.localeCompare(kb.text,'ja',{numeric:true});
+}
+
+function ssGetSortedRows(){
+  const pCount=ssState.products.length;
+  return ssState.rows
+    .filter(ssIsFilled)
+    .map((row,idx)=>({row,idx}))
+    .sort((a,b)=>{
+      for(let pi=0;pi<pCount;pi++){
+        const diff=ssCompareSizeValues((a.row.items||[])[pi],(b.row.items||[])[pi]);
+        if(diff!==0)return diff;
+      }
+      return a.idx-b.idx;
+    })
+    .map(x=>x.row);
+}
+
+function ssRenderSortedTable(){
+  const tbl=document.getElementById('sssortedtable');
+  const info=document.getElementById('ss-sort-info');
+  if(!tbl)return;
+  const prods=ssState.products;
+  const sorted=ssGetSortedRows();
+  if(info){
+    const orderTxt=prods.map((p,i)=>p||`商品${i+1}`).join(' → ');
+    info.textContent=`対象：${sorted.length}名 ／ 並び順（左から若い順）：${orderTxt}`;
+  }
+  const prodHeadHtml=prods.map(p=>`<th class="ss-p">${ssEsc(p)}</th><th class="ss-q">枚数</th>`).join('');
+  const thead='<thead><tr><th class="ss-no">#</th><th>顧客名</th><th>部署名</th><th>管理番号＋氏名</th>'
+    +prodHeadHtml+'<th>社員番号</th><th>備考</th></tr></thead>';
+  if(!sorted.length){
+    const colSpan=6+prods.length*2;
+    tbl.innerHTML=thead+`<tbody><tr><td colspan="${colSpan}" style="padding:14px;text-align:center;color:#5b6e61">サイズ表に入力データがありません。サイズ表タブで入力してから切り替えてください。</td></tr></tbody>`;
+    return;
+  }
+  let prevFirst='';
+  const tbody='<tbody>'+sorted.map((r,i)=>{
+    const firstKey=ssParseSizeKey((r.items||[])[0]).text;
+    const isBreak=i>0&&firstKey!==prevFirst;
+    prevFirst=firstKey;
+    const comb=ssCombine(r.managementNo,r.name);
+    const pCells=prods.map((_,pi)=>`<td class="ss-p ss-sort-size">${ssEsc((r.items||[])[pi]||'')}</td><td class="ss-q ss-sort-qty">${ssEsc((r.qtys||[])[pi]||'')}</td>`).join('');
+    return `<tr${isBreak?' class="ss-sort-break"':''}>
+      <td class="ss-no">${i+1}</td>
+      <td>${ssEsc(r.customer)}</td>
+      <td>${ssEsc(r.department)}</td>
+      <td class="ss-comb-cell">${ssEsc(comb)}</td>
+      ${pCells}
+      <td>${ssEsc(r.employeeCode)}</td>
+      <td>${ssEsc(r.note)}</td>
+    </tr>`;
+  }).join('')+'</tbody>';
+  tbl.innerHTML=thead+tbody;
+}
+
+async function ssCopyAll(opts){
+  const isSorted=!!(opts&&opts.sorted);
   const cols=ssCols();
-  const filled=ssState.rows.filter(ssIsFilled);
+  const filled=isSorted?ssGetSortedRows():ssState.rows.filter(ssIsFilled);
   if(!filled.length){toast('コピーするデータがありません。');return}
   const lines=[cols.map(c=>c.label).join('\t')];
   for(const row of filled){
@@ -1093,7 +1216,7 @@ async function ssCopyAll(){
   }
   try{
     await navigator.clipboard.writeText(lines.join('\r\n'));
-    toast(`${filled.length}名分をコピーしました（Excel へ貼り付けできます）。`);
+    toast(`${filled.length}名分${isSorted?'（サイズ順）':''}をコピーしました（Excel へ貼り付けできます）。`);
   }catch(_){
     toast('クリップボードにコピーできませんでした。');
   }
@@ -1174,16 +1297,18 @@ async function ssDelete(){
   }catch(e){toast(e.message)}
 }
 
-async function ssExportXlsx(){
-  const filled=ssState.rows.filter(ssIsFilled);
+async function ssExportXlsx(opts){
+  const isSorted=!!(opts&&opts.sorted);
+  const filled=isSorted?ssGetSortedRows():ssState.rows.filter(ssIsFilled);
   if(!filled.length){toast('出力するデータがありません。');return}
   try{
+    const baseTitle=($('#sstitle').value||'').trim()||'サイズ表';
     const res=await fetch('/api/size-sheets/xlsx',{
       method:'POST',
       credentials:'same-origin',
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({
-        title:($('#sstitle').value||'').trim()||'サイズ表',
+        title:isSorted?`${baseTitle}（サイズ順）`:baseTitle,
         products:ssState.products,
         rows:filled
       })
@@ -1196,15 +1321,16 @@ async function ssExportXlsx(){
     const url=URL.createObjectURL(blob);
     const a=document.createElement('a');
     a.href=url;
-    const safe=(($('#sstitle').value||'').trim()||'サイズ表').replace(/[\\/:*?"<>|]/g,'');
-    a.download=`${safe}.xlsx`;
+    const safe=baseTitle.replace(/[\\/:*?"<>|]/g,'');
+    a.download=isSorted?`${safe}_サイズ順.xlsx`:`${safe}.xlsx`;
     document.body.append(a);a.click();a.remove();
     setTimeout(()=>URL.revokeObjectURL(url),5000);
   }catch(e){toast(e.message)}
 }
 
-function ssPrint(){
-  const filled=ssState.rows.filter(ssIsFilled);
+function ssPrint(opts){
+  const isSorted=!!(opts&&opts.sorted);
+  const filled=isSorted?ssGetSortedRows():ssState.rows.filter(ssIsFilled);
   if(!filled.length){toast('印刷するデータがありません。');return}
   const title=($('#sstitle').value||'').trim()||'サイズ表';
   const now=new Date();
@@ -1215,10 +1341,14 @@ function ssPrint(){
     +prodHeadHtml
     +['社員番号','備考'].map(h=>`<th>${ssEsc(h)}</th>`).join('')
     +'<th class="ssp-chk-h">セット<br>完了</th><th class="ssp-chk-h">貼り付け<br>完了</th>';
+  let prevFirst='';
   const bodyRows=filled.map((r,i)=>{
+    const firstKey=isSorted?ssParseSizeKey((r.items||[])[0]).text:'';
+    const isBreak=isSorted&&i>0&&firstKey!==prevFirst;
+    prevFirst=firstKey;
     const comb=ssCombine(r.managementNo,r.name);
     const pCells=prods.map((_,pi)=>`<td class="ssp-size">${ssEsc((r.items||[])[pi]||'')}</td><td class="ssp-qty">${ssEsc((r.qtys||[])[pi]||'')}</td>`).join('');
-    return `<tr>
+    return `<tr${isBreak?' class="ssp-size-break"':''}>
       <td class="ssp-no">${i+1}</td>
       <td>${ssEsc(r.customer)}</td>
       <td>${ssEsc(r.department)}</td>
@@ -1237,7 +1367,7 @@ function ssPrint(){
   area.innerHTML=`
     <div class="ss-print-doc">
       <div class="ss-print-head">
-        <h2>${ssEsc(title)}（現場セット用）</h2>
+        <h2>${ssEsc(title)}（${isSorted?'現場セット用・サイズ順':'現場セット用'}）</h2>
         <span>対象：${filled.length}名 ／ 出力日：${stamp}</span>
       </div>
       <table class="ss-print-table">
@@ -1308,20 +1438,27 @@ function ssPrintAddressLabels(){
 
 // --- 統合ネームラベル発行表（10列：顧客/形式/大/小/部署/区分/役職/ふりがな/氏名/番号/部数） ---
 function ssSwitchTab(tab){
-  ssActiveTab=tab==='label'?'label':'size';
+  ssActiveTab=(tab==='label'||tab==='sorted')?tab:'size';
   document.querySelectorAll('#sstabs .ss-tab').forEach(b=>{
     const on=b.dataset.sstab===ssActiveTab;
     b.classList.toggle('active',on);
     b.setAttribute('aria-selected',String(on));
   });
+  const isSize=ssActiveTab==='size';
+  const isSorted=ssActiveTab==='sorted';
   const isLabel=ssActiveTab==='label';
   const sizeWrap=document.getElementById('sssizewrap');
   const statusEl=document.getElementById('ssstatus');
+  const sortedView=document.getElementById('sssortedview');
   const lblView=document.getElementById('sslabelview');
-  if(sizeWrap)sizeWrap.hidden=isLabel;
-  if(statusEl)statusEl.hidden=isLabel;
+  if(sizeWrap)sizeWrap.hidden=!isSize;
+  if(statusEl)statusEl.hidden=!isSize;
+  if(sortedView)sortedView.hidden=!isSorted;
   if(lblView)lblView.hidden=!isLabel;
-  if(isLabel){
+  if(isSorted){
+    ssClearSelection();
+    ssRenderSortedTable();
+  }else if(isLabel){
     ssClearSelection();
     ssRenderLabelProdChecks();
     ssBuildLabelRows();
