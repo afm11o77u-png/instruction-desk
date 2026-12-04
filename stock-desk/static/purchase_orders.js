@@ -46,7 +46,7 @@ const PurchaseOrders={
         <span class="count">${orders.length}件</span>
       </div>
       ${writable?'':`<p class="notice">閲覧専用のため、発注の作成・入荷はできません。</p>`}
-      ${listNote('発注の見方','画面では仕入先・対象顧客と明細だけを選びます。発注日・担当・FAX・発注者は印刷用紙に手書きします。保存・プレビュー・印刷だけでは発注済みになりません。FAX/メール後に「発注済みにする」を押します。入荷は発注明細から登録し、通常の入庫と同じ在庫経路です。')}
+      ${listNote('発注の見方','画面では仕入先・対象顧客と明細だけを選びます。日付と発注者は自動で印刷され、担当者様・FAX・送信欄は印刷用紙に手書きできます。保存・プレビュー・印刷だけでは発注済みになりません。FAX/メール後に「発注済みにする」を押します。入荷は発注明細から登録し、通常の入庫と同じ在庫経路です。')}
       <div class="list-stage" id="stockliststage"><div class="tablewrap"><table class="po-table-list"><thead><tr>
         <th>発注番号</th><th>作成日時</th><th>仕入先</th><th>対象顧客</th><th>作成者</th><th>状態</th><th></th>
       </tr></thead><tbody>
@@ -104,7 +104,7 @@ const PurchaseOrders={
       <div class="dialogbody">
         <p><strong>${esc(po.statusLabel)}</strong>　作成日時 ${esc(fmtAt(po.createdAt))}　作成者 ${esc(po.createdBy||po.ordererName||'')}　仕入先 ${esc(po.supplierName)}　対象顧客 ${esc(po.customerName)}
           ${po.needsResend?'　<span class="po-resend">紙の再送が必要</span>':''}</p>
-        <p class="notice">印刷用紙の発注日・担当・FAX・発注者は手書き欄です（画面では入力しません）。</p>
+        <p class="notice">印刷用紙の日付・発注者は自動で入ります。担当者様・FAX・送信欄は手書き欄です。</p>
         <div class="tablewrap"><table><thead><tr><th>#</th><th>商品</th><th>加工</th><th>サイズ</th><th>発注</th><th>入荷済</th><th>残</th><th>備考</th></tr></thead><tbody>
           ${(po.lines||[]).map(l=>`<tr>
             <td>${l.lineNo}</td>
@@ -241,7 +241,7 @@ const PurchaseOrders={
             ${searchPickerMarkup({label:'仕入先',inputId:'poSupplier',listId:'poSupplierList',clearId:'poSupplierClear',hintId:'poSupplierHint',placeholder:'仕入先名で検索',value:supplier?supplier.name:(draft.supplierQuery||'')})}
             ${searchPickerMarkup({label:'対象顧客',inputId:'poCustomer',listId:'poCustomerList',clearId:'poCustomerClear',hintId:'poCustomerHint',placeholder:'顧客名またはカナで検索',value:customer?customer.name:(draft.customerQuery||'')})}
           </div>
-          <p class="notice">発注日・仕入先担当・FAX・発注者は印刷用紙に手書きします（ここでは入力しません）。作成日時・作成者・発注番号は保存時に自動記録します。</p>
+          <p class="notice">印刷用紙の日付・発注者は自動で入ります。担当者様・FAX・送信欄は印刷用紙に手書きできます。作成日時・作成者・発注番号は保存時に自動記録します。</p>
           <h3>明細（1発注＝1仕入先＋1顧客）</h3>
           <p class="notice">候補は「対象顧客の取扱」かつ「選択した仕入先が通常仕入先の商品」です。発注仕入先を変えても商品マスタの通常仕入先は変わりません。加工は社内用で、メーカー依頼は明細備考へ。</p>
           <div class="bar">

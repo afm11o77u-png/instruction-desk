@@ -972,33 +972,62 @@ def _esc(value):
     return html.escape('' if value is None else str(value), quote=True)
 
 
+def _format_jp_date(iso_str: str | None) -> str:
+    s = str(iso_str or '').strip()[:10]
+    if len(s) == 10 and s[4] == '-' and s[7] == '-':
+        try:
+            y, m, d = int(s[:4]), int(s[5:7]), int(s[8:10])
+            return f'{y}年{m}月{d}日'
+        except ValueError:
+            pass
+    today = date.today()
+    return f'{today.year}年{today.month}月{today.day}日'
+
+
+def _format_address_lines(addr: str) -> str:
+    raw = str(addr or '').strip()
+    if not raw:
+        return ''
+    if '\n' in raw:
+        lines = [line.strip() for line in raw.splitlines() if line.strip()]
+    elif raw.startswith('〒') and (' ' in raw or '　' in raw):
+        parts = raw.replace('　', ' ').split(' ', 1)
+        lines = [p.strip() for p in parts if p.strip()]
+    else:
+        lines = [raw]
+    return '<br>'.join(_esc(line) for line in lines)
+
+
 def build_po_document(c, source):
     """Build a print/PDF document dict from saved PO id or draft body (pre-save).
 
-    Handwritten header fields (発注日 / 担当 / FAX / 発注者) are intentionally blank.
+    Date defaults to createdAt (or today for draft) and orderer defaults to createdBy/actor.
     Company block always comes from settings (seeded defaults if unset).
     """
     company = company_profile(c)
     if isinstance(source, int) or (isinstance(source, dict) and isinstance(source.get('id'), int) and not source.get('draft')):
         po_id = source if isinstance(source, int) else source['id']
         po = _po_dict(c, po_id)
+        creator = (po.get('createdBy') or po.get('ordererName') or '').strip()
+        if creator == '（未設定）':
+            creator = ''
         return {
             'number': po['number'],
-            'orderDate': '',  # handwritten blank
+            'orderDate': _format_jp_date(po.get('createdAt')),
             'statusLabel': po['statusLabel'],
             'supplierName': po['supplierName'],
-            'supplierContact': '',
-            'supplierFax': '',
+            'supplierContact': po.get('supplierContact') or '',
+            'supplierFax': po.get('supplierFax') or '',
             'supplierAddress': po['supplierAddress'],
             'supplierPhone': po['supplierPhone'],
             'customerName': po['customerName'],
-            'ordererName': '',  # handwritten blank (createdBy kept in DB only)
+            'ordererName': creator,
             'remarks': po['remarks'],
             'lines': po['lines'],
             'company': company,
             'saved': True,
             'createdAt': po['createdAt'],
-            'createdBy': po.get('createdBy') or '',
+            'createdBy': creator,
         }
 
     body = source if isinstance(source, dict) else {}
@@ -1010,17 +1039,24 @@ def build_po_document(c, source):
     remarks = stock.optional(body.get('remarks') or body.get('note'), '備考', 500)
     lines = _normalize_lines(c, body, customer_id, supplier_id)
     snap = _snapshot_parties(c, supplier_id, customer_id, body)
+    actor = ''
+    if hasattr(stock, '_actor_name'):
+        actor = (stock._actor_name(body) or '').strip()
+    elif isinstance(body.get('_actor'), dict):
+        actor = str(body['_actor'].get('name') or body['_actor'].get('login') or '').strip()
+    if actor == '（未設定）':
+        actor = ''
     return {
         'number': stock.text(body.get('number')) or '（保存前）',
-        'orderDate': '',
+        'orderDate': _format_jp_date(None),
         'statusLabel': '未保存',
         'supplierName': snap['supplier_name'],
-        'supplierContact': '',
-        'supplierFax': '',
+        'supplierContact': snap.get('supplier_contact') or '',
+        'supplierFax': snap.get('supplier_fax') or '',
         'supplierAddress': snap['supplier_address'],
         'supplierPhone': snap['supplier_phone'],
         'customerName': snap['customer_name'],
-        'ordererName': '',
+        'ordererName': actor,
         'remarks': remarks,
         'lines': [
             {
@@ -1037,62 +1073,162 @@ def build_po_document(c, source):
         'company': company,
         'saved': False,
         'createdAt': '',
-        'createdBy': '',
+        'createdBy': actor,
     }
 
 
 PO_PRINT_CSS = """
-@page { size: A4 portrait; margin: 12mm 12mm 14mm 12mm; }
+@page { size: A4 portrait; margin: 12mm 14mm 14mm 14mm; }
 *{ box-sizing: border-box; }
 body {
-  margin: 0; color: #000; background: #fff;
+  margin: 0; color: #111; background: #fff;
   font-family: "BIZ UDPGothic","Yu Gothic UI","Yu Gothic",Meiryo,sans-serif;
-  font-size: 10.5pt; line-height: 1.35;
+  font-size: 10.5pt; line-height: 1.45;
 }
-.po-sheet { width: 100%; }
-.po-head {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px;
-  border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 10px;
+.po-sheet {
+  width: 100%;
+  min-height: 268mm;
+  display: flex;
+  flex-direction: column;
 }
-.po-title { font-size: 22pt; font-weight: 700; letter-spacing: 0.35em; margin: 0 0 6px; }
-.po-meta { font-size: 10pt; margin-top: 4px; }
-.po-blank {
-  display: inline-block; min-width: 8em; border-bottom: 1px solid #000;
-  height: 1.15em; vertical-align: bottom; margin: 0 0.2em;
+.po-title-bar {
+  border-top: 1.5px solid #888;
+  border-bottom: 1.5px solid #888;
+  text-align: center;
+  padding: 8px 0;
+  margin-bottom: 10px;
 }
-.po-blank.wide { min-width: 12em; }
-.po-company { text-align: right; font-size: 9.5pt; }
-.po-company .name { font-size: 12pt; font-weight: 700; }
-.po-company .co-label { color: #000; }
-.po-to { margin: 0 0 10px; font-size: 12pt; }
-.po-to .attn { margin-top: 6px; font-size: 10pt; display: flex; flex-wrap: wrap; gap: 10px 18px; }
-.po-context { margin: 0 0 8px; display: flex; justify-content: space-between; gap: 12px; font-size: 10.5pt; align-items: end; }
-.po-table { width: 100%; border-collapse: collapse; }
-.po-table th, .po-table td {
-  border: 1px solid #000; padding: 5px 6px; vertical-align: top;
-  font-size: 9.5pt; background: #fff;
+.po-title {
+  font-size: 18pt;
+  font-weight: 500;
+  letter-spacing: 0.2em;
+  margin: 0;
 }
-.po-table th { font-weight: 700; text-align: center; }
-.po-table .qty { text-align: right; white-space: nowrap; width: 4.5em; }
-.po-table .size { text-align: center; width: 4em; white-space: nowrap; }
-.po-table .note { width: 22%; }
+.po-date-row {
+  text-align: right;
+  font-size: 10pt;
+  margin: 0 0 8px;
+  padding-right: 12%;
+}
+.po-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 24px;
+  margin-bottom: 24px;
+}
+.po-to {
+  width: 44%;
+}
+.po-to-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  border-bottom: 1.5px solid #888;
+  padding: 2px 2px 3px 6px;
+  min-height: 2.1em;
+  font-size: 14pt;
+  gap: 8px;
+}
+.po-to-line .val { flex: 1; min-width: 0; }
+.po-to-line .suf { white-space: nowrap; }
+.po-to-line.fax {
+  justify-content: flex-start;
+  gap: 10px;
+}
+.po-lead {
+  margin: 14px 0 0 6px;
+  font-size: 10pt;
+}
+.po-company {
+  width: 50%;
+  font-size: 10.5pt;
+  line-height: 1.7;
+  padding-top: 16px;
+}
+.po-company .co-name {
+  font-size: 11pt;
+  margin-bottom: 2px;
+}
+.po-company .co-row {
+  display: flex;
+  align-items: flex-start;
+}
+.po-company .co-k {
+  display: inline-block;
+  min-width: 3.4em;
+  white-space: nowrap;
+}
+.po-company .co-v {
+  flex: 1;
+  min-width: 0;
+}
+.po-context {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+  margin: 8px 0 10px;
+  padding: 0 28px 0 36px;
+  font-size: 13pt;
+}
+.po-context-left { flex: 1; }
+.po-context-right { white-space: nowrap; padding-right: 8%; }
+.po-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 16px;
+}
+.po-table thead th {
+  border-top: 1px solid #999;
+  border-bottom: 1px solid #999;
+  padding: 8px 8px;
+  font-weight: 500;
+  font-size: 10pt;
+  text-align: left;
+  background: #fff;
+}
+.po-table tbody td {
+  border-bottom: 1px solid #999;
+  padding: 9px 8px;
+  vertical-align: middle;
+  font-size: 10.5pt;
+  background: #fff;
+}
+.po-table .col-item { padding-left: 24px; width: 48%; }
+.po-table .col-size { width: 15%; white-space: nowrap; }
+.po-table .col-qty { width: 11%; white-space: nowrap; }
+.po-table .col-note { width: 26%; }
+.po-item-code { margin-top: 2px; font-size: 10pt; }
 .po-table thead { display: table-header-group; }
-.po-table tfoot { display: table-footer-group; }
 .po-table tr { break-inside: avoid; page-break-inside: avoid; }
 .po-remarks {
-  margin-top: 10px; border: 1px solid #000; padding: 8px; min-height: 3.2em;
-  font-size: 9.5pt; white-space: pre-wrap;
+  margin-top: auto;
+  padding-top: 24px;
+  min-height: 55mm;
+  font-size: 10pt;
+}
+.po-remarks-title {
+  margin-bottom: 6px;
+  font-size: 10pt;
+}
+.po-remarks-body {
+  white-space: pre-wrap;
+  line-height: 1.5;
 }
 .po-foot {
-  margin-top: 8px; display: flex; justify-content: space-between; align-items: end;
-  font-size: 8.5pt;
+  margin-top: 8px;
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  font-size: 8pt;
+  color: #555;
 }
-.po-number { font-size: 8.5pt; letter-spacing: 0.02em; }
 .page-num::after { content: counter(page) " / " counter(pages); }
 @media screen {
   body { background: #e8ebe8; padding: 16px; }
   .po-sheet {
-    max-width: 210mm; min-height: 297mm; margin: 0 auto; padding: 12mm;
+    max-width: 210mm; min-height: 297mm; margin: 0 auto; padding: 12mm 14mm;
     background: #fff; box-shadow: 0 2px 12px #0002;
   }
 }
@@ -1101,72 +1237,79 @@ body {
 
 def render_po_html(doc):
     company = doc.get('company') or {}
-    # Always print the same five company fields from settings (may be blank until edited).
-    company_bits = [
-        f'<div class="name">{_esc(company.get("companyName") or "")}</div>',
-        f'<div><span class="co-label">支店</span>　{_esc(company.get("companyBranch") or "")}</div>',
-        f'<div><span class="co-label">住所</span>　{_esc(company.get("companyAddress") or "")}</div>',
-        f'<div>TEL {_esc(company.get("companyTel") or "")}</div>',
-        f'<div>FAX {_esc(company.get("companyFax") or "")}</div>',
-    ]
+    co_name = f"{company.get('companyName') or ''}{company.get('companyBranch') or ''}".strip()
+    co_addr_html = _format_address_lines(company.get('companyAddress') or '')
+    co_tel = company.get('companyTel') or ''
+    co_fax = company.get('companyFax') or ''
 
     rows = []
     for ln in doc.get('lines') or []:
-        # 発注書: メーカー品番＋色。社内品番（色分割の ABC-100-赤 等）はメーカー品番欄に出さない
-        color = ln.get('color') or ''
-        name = f"{ln.get('productName') or ''} {color}".strip()
-        code = ln.get('code') or ''
-        internal = ln.get('internalCode') or ln.get('productInternalCode') or ''
-        code_line = f'品番 {_esc(code)}'
-        if color:
-            code_line = f'品番 {_esc(code)}　色 {_esc(color)}'
-        if internal and internal != code:
-            code_line += f'<div style="font-size:8pt;margin-top:1px;color:#444">社内 {_esc(internal)}</div>'
+        color = (ln.get('color') or '').strip()
+        prod_name = (ln.get('productName') or '').strip()
+        name_line = f'{prod_name} {color}'.strip() if color else prod_name
+        code = (ln.get('code') or '').strip()
         rows.append(
             '<tr>'
-            f'<td>{_esc(name)}<div style="font-size:8.5pt;margin-top:2px">{code_line}</div></td>'
-            f'<td class="size">{_esc(ln.get("size"))}</td>'
-            f'<td class="qty">{_esc(ln.get("qtyOrdered"))}</td>'
-            f'<td class="note">{_esc(ln.get("lineNote") or "")}</td>'
+            f'<td class="col-item"><div>{_esc(name_line)}</div>'
+            f'{f"<div class=\"po-item-code\">{_esc(code)}</div>" if code else ""}</td>'
+            f'<td class="col-size">{_esc(ln.get("size"))}</td>'
+            f'<td class="col-qty">{_esc(ln.get("qtyOrdered"))}</td>'
+            f'<td class="col-note">{_esc(ln.get("lineNote") or "")}</td>'
             '</tr>'
         )
     if not rows:
-        rows.append('<tr><td colspan="4">明細がありません</td></tr>')
+        rows.append('<tr><td colspan="4" class="col-item">明細がありません</td></tr>')
 
     remarks = doc.get('remarks') or ''
+    cust = (doc.get('customerName') or '').strip()
+    cust_html = f'{_esc(cust)}　様分' if cust else '　　　　様分'
+    orderer = (doc.get('ordererName') or '').strip()
     return f"""<!doctype html>
 <html lang="ja"><head><meta charset="utf-8">
 <title>発注書 {_esc(doc.get('number'))}</title>
 <style>{PO_PRINT_CSS}</style>
 </head><body>
 <article class="po-sheet">
-  <header class="po-head">
-    <div>
-      <h1 class="po-title">発注書</h1>
-      <div class="po-meta">発注日　<span class="po-blank wide" aria-label="発注日（手書き）"></span></div>
-    </div>
-    <div class="po-company">{''.join(company_bits)}</div>
+  <header class="po-title-bar">
+    <h1 class="po-title">発注書</h1>
   </header>
-  <section class="po-to">
-    <div><strong>{_esc(doc.get('supplierName'))}</strong>　御中</div>
-    <div class="attn">
-      <span>担当　<span class="po-blank" aria-label="仕入先担当者（手書き）"></span></span>
-      <span>FAX　<span class="po-blank" aria-label="仕入先FAX（手書き）"></span></span>
+  <div class="po-date-row">{_esc(doc.get('orderDate') or '')}</div>
+  <section class="po-top">
+    <div class="po-to">
+      <div class="po-to-line"><span class="val">{_esc(doc.get('supplierName'))}</span><span class="suf">御中</span></div>
+      <div class="po-to-line"><span class="val">{_esc(doc.get('supplierContact') or '')}</span><span class="suf">様</span></div>
+      <div class="po-to-line fax"><span class="suf">FAX</span><span class="val">{_esc(doc.get('supplierFax') or '')}</span></div>
+      <p class="po-lead">下記の通り発注いたします。</p>
+    </div>
+    <div class="po-company">
+      <div class="co-name">{_esc(co_name)}</div>
+      <div class="co-row"><span class="co-k">住所：</span><span class="co-v">{co_addr_html}</span></div>
+      <div class="co-row"><span class="co-k">TEL ：</span><span class="co-v">{_esc(co_tel)}</span></div>
+      <div class="co-row"><span class="co-k">FAX ：</span><span class="co-v">{_esc(co_fax)}</span></div>
+      <div class="co-row"><span class="co-k">送信：</span><span class="co-v"></span></div>
     </div>
   </section>
   <section class="po-context">
-    <div>対象顧客　{_esc(doc.get('customerName'))}様分</div>
-    <div>発注者　<span class="po-blank" aria-label="発注者（手書き）"></span></div>
+    <div class="po-context-left">{cust_html}</div>
+    <div class="po-context-right">発注者：{_esc(orderer)}</div>
   </section>
   <table class="po-table">
     <thead>
-      <tr><th>品名・品番・色</th><th>サイズ</th><th>数量</th><th>備考</th></tr>
+      <tr>
+        <th class="col-item">品名・品番</th>
+        <th class="col-size">サイズ</th>
+        <th class="col-qty">数量</th>
+        <th class="col-note">備考</th>
+      </tr>
     </thead>
     <tbody>
       {''.join(rows)}
     </tbody>
   </table>
-  <section class="po-remarks"><div>備考</div>{_esc(remarks)}</section>
+  <section class="po-remarks">
+    <div class="po-remarks-title">備考欄</div>
+    <div class="po-remarks-body">{_esc(remarks)}</div>
+  </section>
   <footer class="po-foot">
     <div class="po-number">発注番号 {_esc(doc.get('number'))}</div>
     <div class="page-num"></div>
