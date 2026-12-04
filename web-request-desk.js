@@ -67,7 +67,7 @@
           <strong>${esc(r.id)}</strong>
           <span class="web-req-badge ${statusClass(r.status)}">${esc(r.status || '')}</span>
         </div>
-        <p class="web-req-meta">${esc(r.organizationPath || '')} ${esc(r.requesterName || '')}<br>
+        <p class="web-req-meta">${esc(r.organizationPath || [r.customerName, r.nodeName].filter(Boolean).join(' / '))} ${esc(r.requesterName || '')}<br>
           ${esc(r.contract || '')} / ${esc(r.requestType || '')}<br>
           ${esc(r.department || '')} · ${esc(r.wearer || '')} 様（性別：${esc(r.wearerGender || '—')}） / 希望日 ${esc(r.delivery || '')}
         </p>
@@ -89,6 +89,10 @@
     const res = await api('/api/web-request/requests');
     requests = res.requests || [];
     assignedIds = new Set(res.assignedCustomerIds || []);
+    const scopeEl = el('#web-req-scope');
+    if (scopeEl && !loaded && (currentUser?.role === 'owner' || currentUser?.manage || assignedIds.size === 0)) {
+      scopeEl.value = 'all';
+    }
     loaded = true;
     updateBadge();
     if (view === 'web-requests') render();
