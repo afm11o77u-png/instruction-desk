@@ -18,7 +18,8 @@
       return `<span class="web-req-manual">手入力</span> ${esc(x.name || '')} · ${esc(parts.join(' / '))}`;
     }
     const baseName = x.stock_name && x.stock_name !== x.name ? `${x.stock_name}（WEB表示名：${x.name}）` : x.name;
-    return `${esc(baseName || '')} · ${esc(x.color || '')} / ${esc(x.size || '')} / ${x.qty}点${x.default_qty ? `（契約 ${x.default_qty}枚）` : ''} ${esc(x.embroidery || '')}`;
+    const sizePart = x.old_size ? `旧 ${esc(x.old_size)} → ${esc(x.size || '')}` : esc(x.size || '');
+    return `${esc(baseName || '')} · ${esc(x.color || '')} / ${sizePart} / ${x.qty}点${x.default_qty ? `（契約 ${x.default_qty}枚）` : ''} ${esc(x.embroidery || '')}`;
   }
 
   function sheetLinks(r) {
@@ -30,6 +31,7 @@
   function statusClass(status) {
     if (status === '受付済み') return 'ok';
     if (status === '差し戻し') return 'ng';
+    if (status === '取消済み') return 'cancel';
     return 'wait';
   }
 
@@ -46,10 +48,22 @@
     if (!list) return;
     const scope = el('#web-req-scope')?.value || 'assigned';
     const statusFilter = el('#web-req-status')?.value || '';
-    const rows = requests.filter((r) =>
-      (scope === 'all' || assignedIds.has(r.customerId)) &&
-      (!statusFilter || r.status === statusFilter)
-    );
+    const q = (el('#web-req-q')?.value || '').trim().toLowerCase();
+    const unsheetedOnly = !!el('#web-req-unsheeted')?.checked;
+    const rows = requests.filter((r) => {
+      if (scope !== 'all' && !assignedIds.has(r.customerId)) return false;
+      if (statusFilter && r.status !== statusFilter) return false;
+      if (unsheetedOnly && (r.sheets || []).length > 0) return false;
+      if (q) {
+        const hay = [
+          r.id, r.customerName, r.nodeName, r.organizationPath, r.requesterName,
+          r.department, r.contract, r.requestType, r.wearer, r.notes,
+          ...(r.items || []).map((x) => `${x.name || ''} ${x.stock_name || ''} ${x.code || ''}`),
+        ].join(' ').toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
     const countEl = el('#web-req-count');
     if (countEl) countEl.textContent = `${rows.length}件` + (rows.length !== requests.length ? `（全${requests.length}件中）` : '');
 
@@ -62,7 +76,15 @@
       const returnReason = r.status === '差し戻し' && r.returnReason
         ? `<p class="web-req-return-reason">差し戻し理由：${esc(r.returnReason)}</p>`
         : '';
-      return `<article class="web-req-card" data-request-id="${esc(r.id)}">
+      const isCancelled = r.status === '取消済み';
+      const actionsHtml = isCancelled
+        ? '<p class="small">この依頼は取り消されています。</p>'
+        : `<div class="web-req-actions">
+          <button type="button" data-web-accept="${esc(r.id)}" ${busy ? 'disabled' : ''}>受付する</button>
+          <button type="button" data-web-return="${esc(r.id)}" ${busy ? 'disabled' : ''}>差し戻す</button>
+          <button type="button" class="primary" data-web-sheet="${esc(r.id)}">指示書を作成</button>
+        </div>`;
+      return `<article class="web-req-card${isCancelled ? ' is-cancelled' : ''}" data-request-id="${esc(r.id)}">
         <div class="web-req-head">
           <strong>${esc(r.id)}</strong>
           <span class="web-req-badge ${statusClass(r.status)}">${esc(r.status || '')}</span>
@@ -72,23 +94,27 @@
           ${esc(r.department || '')} · ${esc(r.wearer || '')} 様（性別：${esc(r.wearerGender || '—')}） / 希望日 ${esc(r.delivery || '')}
         </p>
         <ul class="web-req-items">${(r.items || []).map((x) => `<li>${itemLine(x)}</li>`).join('')}</ul>
+        ${r.returnOld ? `<p class="web-req-notes">旧品回収：${esc(r.returnOld)}</p>` : ''}
         ${r.notes ? `<p class="web-req-notes">ご連絡：${esc(r.notes)}</p>` : ''}
         ${returnReason}
         ${sheetLinks(r)}
-        <div class="web-req-actions">
-          <button type="button" data-web-accept="${esc(r.id)}" ${busy ? 'disabled' : ''}>受付する</button>
-          <button type="button" data-web-return="${esc(r.id)}" ${busy ? 'disabled' : ''}>差し戻す</button>
-          <button type="button" class="primary" data-web-sheet="${esc(r.id)}">指示書を作成</button>
-        </div>
+        ${actionsHtml}
       </article>`;
     }).join('');
   }
 
-  async function fetchRequests() {
+  let lastPendingCount = null;
+  async function fetchRequests(opts = {}) {
     if (!canOpen()) return;
     const res = await api('/api/web-request/requests');
     requests = res.requests || [];
     assignedIds = new Set(res.assignedCustomerIds || []);
+    const pendingNow = requests.filter((r) => r.status === '受付待ち').length;
+    if (opts.poll && lastPendingCount !== null && pendingNow > lastPendingCount) {
+      const diff = pendingNow - lastPendingCount;
+      if (typeof toast === 'function') toast(`新しいWEB依頼が${diff}件届きました。`);
+    }
+    lastPendingCount = pendingNow;
     const scopeEl = el('#web-req-scope');
     if (scopeEl && !loaded && (currentUser?.role === 'owner' || currentUser?.manage || assignedIds.size === 0)) {
       scopeEl.value = 'all';
@@ -136,8 +162,17 @@
   }
 
   document.addEventListener('change', (e) => {
-    if (e.target.id === 'web-req-scope' || e.target.id === 'web-req-status') render();
+    if (e.target.id === 'web-req-scope' || e.target.id === 'web-req-status' || e.target.id === 'web-req-unsheeted') render();
   });
+  document.addEventListener('input', (e) => {
+    if (e.target.id === 'web-req-q') render();
+  });
+
+  // 画面を開きっぱなしでも60秒ごとに新着WEB依頼を自動確認（非表示タブ時はスキップ）
+  setInterval(() => {
+    if (document.hidden || busy || !canOpen()) return;
+    fetchRequests({ poll: true }).catch(() => {});
+  }, 60000);
 
   document.addEventListener('click', (e) => {
     const b = e.target.closest('button');

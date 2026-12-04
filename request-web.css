@@ -362,6 +362,15 @@ label:has(> #uniform-photo),#photo-preview,#clear-photo{display:none!important}
 .history-badge.wait{color:#8a5a00;background:#fff4dc;border-color:#e8c46c}
 .history-badge.ok{color:#1d6a3f;background:#e3f3e8;border-color:#7fb894}
 .history-badge.ng{color:#9a2f1f;background:#fbe9e5;border-color:#d99a8c}
+.history-badge.cancel{color:#555e66;background:#f1f3f5;border-color:#ced4da}
+.history-badge.prog-work{color:#1b4f72;background:#e8f4fc;border-color:#9dc6e4}
+.history-badge.prog-shipped,.history-badge.prog-done{color:#155724;background:#d4edda;border-color:#7fb894}
+.history-prog-note{color:#1d4e35}
+.history-detail-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.history-detail-actions button.danger-quiet{color:#9a2f1f;border-color:#e0b4ac;background:#fff}
+.history-detail-actions button.danger-quiet:hover{background:#fbe9e5}
+.continue-next-check{display:flex;align-items:center;gap:6px;margin:8px 0;font-size:13px;font-weight:600;color:#1d4e35;cursor:pointer}
+.continue-next-check input{width:auto;margin:0}
 /* ② 表示順の↑↓ */
 .web-product-row{grid-template-columns:30px 96px 1fr}
 .web-product-order{display:flex;flex-direction:column;gap:4px}

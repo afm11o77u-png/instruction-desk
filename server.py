@@ -1756,6 +1756,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     if not isinstance(d, dict): raise ValueError('送信内容を確認してください。')
                     if d.get('action') == 'create': return self.reply(200, web_request_entries.create(c, STOCK_DB, u, d.get('request') if isinstance(d.get('request'), dict) else {}))
                     if d.get('action') == 'status': return self.reply(200, web_request_entries.set_status(c, STOCK_DB, u, d))
+                    if d.get('action') == 'cancel': return self.reply(200, web_request_entries.cancel(c, STOCK_DB, u, d))
                     raise ValueError('操作を確認してください。')
                 except PermissionError as e: return self.reply(403, {'error':str(e)})
                 except ValueError as e: return self.reply(400, {'error':str(e)})

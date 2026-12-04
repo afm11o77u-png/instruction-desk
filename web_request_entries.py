@@ -8,8 +8,8 @@ import json
 from datetime import datetime
 
 GENDERS = ('', '男性', '女性')  # 着用者の性別：新規は必須、それ以外は任意（以前の依頼は空欄）
-STATUSES = ('受付待ち', '受付済み', '差し戻し')
-ITEM_KEYS = ('id', 'name', 'stock_name', 'code', 'color', 'size', 'qty', 'customer_product_id', 'product_id', 'embroidery',
+STATUSES = ('受付待ち', '受付済み', '差し戻し', '取消済み')
+ITEM_KEYS = ('id', 'name', 'stock_name', 'code', 'color', 'size', 'old_size', 'qty', 'customer_product_id', 'product_id', 'embroidery',
              'default_qty', 'hem_processing', 'processing_days', 'hem_length', 'manual', 'note', 'maker', 'processing')
 
 
@@ -42,7 +42,14 @@ def _row(c, r, names=None):
     links = []
     for l in c.execute('SELECT l.order_id,l.created_at,o.payload FROM web_request_sheet_links l LEFT JOIN orders o ON o.id=l.order_id WHERE l.request_id=? ORDER BY l.created_at', (r['id'],)):
         op = json.loads(l['payload']) if l['payload'] else {}
-        links.append(dict(orderId=l['order_id'], number=op.get('number') or '', orderStatus=op.get('status') or ('削除済み' if not l['payload'] else ''), linkedAt=l['created_at']))
+        links.append(dict(
+            orderId=l['order_id'],
+            number=op.get('number') or '',
+            orderStatus=op.get('status') or ('削除済み' if not l['payload'] else ''),
+            markShipDate=op.get('markShipDate') or '',
+            shippedAt=op.get('shippedAt') or '',
+            linkedAt=l['created_at'],
+        ))
     cust, nodes = names or ({}, {})
     k = cust.get(r['customer_id']) or {}
     return dict(p, customerName=k.get('name') or '', customerCode=k.get('customer_code') or '', nodeName=nodes.get(r['node_id']) or '', id=r['id'], customerId=r['customer_id'], nodeId=r['node_id'], status=r['status'], createdAt=r['created_at'], version=r['version'], sheets=links)
@@ -99,6 +106,7 @@ def create(c, path, user, d):
         seq += 1; rid = 'WR-%s-%03d' % (now.strftime('%Y%m%d'), seq)
     payload = dict(department=_text(d.get('department')), departmentId=_text(d.get('departmentId'), 80), contract=_text(d.get('contract')),
                    requestType=_text(d.get('requestType'), 40), wearer=_text(d.get('wearer'), 100), wearerGender=gender, delivery=_text(d.get('delivery'), 10),
+                   returnOld=_text(d.get('returnOld'), 40),
                    notes=_text(d.get('notes'), 1000), organizationPath=_text(d.get('organizationPath'), 300), requesterName=_text(d.get('requesterName'), 100),
                    requesterAccountId=account, requestPageId=page, items=clean)
     c.execute('INSERT INTO web_request_entries(id,customer_id,node_id,payload,status,created_at,created_by) VALUES(?,?,?,?,?,?,?)',
@@ -110,6 +118,8 @@ def create(c, path, user, d):
 def set_status(c, path, user, d):
     ensure(c)
     r = get(c, path, user, d.get('id') if isinstance(d.get('id'), str) else '')
+    if r.get('status') == '取消済み':
+        raise ValueError('取消済みの依頼は変更できません。')
     st = d.get('status')
     if st not in ('受付済み', '差し戻し'): raise ValueError('状態を確認してください。')
     now = datetime.now().isoformat(timespec='seconds')
@@ -124,6 +134,25 @@ def set_status(c, path, user, d):
         payload.update(returnReason=reason, returnedAt=now, returnedBy=by)
     c.execute('UPDATE web_request_entries SET status=?,payload=?,updated_at=?,updated_by=?,version=version+1 WHERE id=?',
               (st, json.dumps(payload, ensure_ascii=False), now, user['id'] if user else None, r['id']))
+    c.commit()
+    return get(c, path, user, r['id'])
+
+
+def cancel(c, path, user, d):
+    ensure(c)
+    r = get(c, path, user, d.get('id') if isinstance(d.get('id'), str) else '')
+    if r.get('status') != '受付待ち':
+        raise ValueError('受付待ちの依頼だけ取り消せます。')
+    if r.get('sheets'):
+        raise ValueError('すでに指示書が作成されているため取り消せません。')
+    now = datetime.now().isoformat(timespec='seconds')
+    row = c.execute('SELECT payload FROM web_request_entries WHERE id=?', (r['id'],)).fetchone()
+    payload = json.loads(row['payload'])
+    try: by = _text(user['name'], 80) if user else ''
+    except (KeyError, IndexError, TypeError): by = ''
+    payload.update(cancelledAt=now, cancelledBy=by)
+    c.execute('UPDATE web_request_entries SET status=?,payload=?,updated_at=?,updated_by=?,version=version+1 WHERE id=?',
+              ('取消済み', json.dumps(payload, ensure_ascii=False), now, user['id'] if user else None, r['id']))
     c.commit()
     return get(c, path, user, r['id'])
 

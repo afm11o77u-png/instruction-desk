@@ -47,6 +47,7 @@
 
   function extraBits(x) {
     const bits = [];
+    if (x.old_size) bits.push('旧サイズ：' + esc(x.old_size));
     if (x.manual && x.code) bits.push('品番 ' + esc(x.code));
     if (x.processing) bits.push('加工の希望：' + esc(x.processing));
     if (x.note) bits.push('備考：' + esc(x.note));
