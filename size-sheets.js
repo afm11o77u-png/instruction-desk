@@ -1154,10 +1154,18 @@ function ssCompareSizeValues(a,b){
 
 function ssGetSortedRows(){
   const pCount=ssState.products.length;
-  return ssState.rows
-    .filter(ssIsFilled)
-    .map((row,idx)=>({row,idx}))
+  const filled=ssState.rows.filter(ssIsFilled);
+  let blockId=0;
+  let prevDept=null;
+  const wrapped=filled.map((row,idx)=>{
+    const dept=ssNormSpace(row.department||'').trim();
+    if(prevDept!==null&&dept!==prevDept)blockId++;
+    prevDept=dept;
+    return {row,idx,blockId};
+  });
+  return wrapped
     .sort((a,b)=>{
+      if(a.blockId!==b.blockId)return a.blockId-b.blockId;
       for(let pi=0;pi<pCount;pi++){
         const diff=ssCompareSizeValues((a.row.items||[])[pi],(b.row.items||[])[pi]);
         if(diff!==0)return diff;
@@ -1175,7 +1183,7 @@ function ssRenderSortedTable(){
   const sorted=ssGetSortedRows();
   if(info){
     const orderTxt=prods.map((p,i)=>p||`商品${i+1}`).join(' → ');
-    info.textContent=`対象：${sorted.length}名 ／ 並び順（左から若い順）：${orderTxt}`;
+    info.textContent=`対象：${sorted.length}名 ／ 並び順：部署（元の順）→ ${orderTxt}（若い順）`;
   }
   const prodHeadHtml=prods.map(p=>`<th class="ss-p">${ssEsc(p)}</th><th class="ss-q">枚数</th>`).join('');
   const thead='<thead><tr><th class="ss-no">#</th><th>顧客名</th><th>部署名</th><th>管理番号＋氏名</th>'
@@ -1185,10 +1193,13 @@ function ssRenderSortedTable(){
     tbl.innerHTML=thead+`<tbody><tr><td colspan="${colSpan}" style="padding:14px;text-align:center;color:#5b6e61">サイズ表に入力データがありません。サイズ表タブで入力してから切り替えてください。</td></tr></tbody>`;
     return;
   }
+  let prevDept='';
   let prevFirst='';
   const tbody='<tbody>'+sorted.map((r,i)=>{
+    const dept=ssNormSpace(r.department||'').trim();
     const firstKey=ssParseSizeKey((r.items||[])[0]).text;
-    const isBreak=i>0&&firstKey!==prevFirst;
+    const isBreak=i>0&&(dept!==prevDept||firstKey!==prevFirst);
+    prevDept=dept;
     prevFirst=firstKey;
     const comb=ssCombine(r.managementNo,r.name);
     const pCells=prods.map((_,pi)=>`<td class="ss-p ss-sort-size">${ssEsc((r.items||[])[pi]||'')}</td><td class="ss-q ss-sort-qty">${ssEsc((r.qtys||[])[pi]||'')}</td>`).join('');
@@ -1341,10 +1352,13 @@ function ssPrint(opts){
     +prodHeadHtml
     +['社員番号','備考'].map(h=>`<th>${ssEsc(h)}</th>`).join('')
     +'<th class="ssp-chk-h">セット<br>完了</th><th class="ssp-chk-h">貼り付け<br>完了</th>';
+  let prevDept='';
   let prevFirst='';
   const bodyRows=filled.map((r,i)=>{
+    const dept=isSorted?ssNormSpace(r.department||'').trim():'';
     const firstKey=isSorted?ssParseSizeKey((r.items||[])[0]).text:'';
-    const isBreak=isSorted&&i>0&&firstKey!==prevFirst;
+    const isBreak=isSorted&&i>0&&(dept!==prevDept||firstKey!==prevFirst);
+    prevDept=dept;
     prevFirst=firstKey;
     const comb=ssCombine(r.managementNo,r.name);
     const pCells=prods.map((_,pi)=>`<td class="ssp-size">${ssEsc((r.items||[])[pi]||'')}</td><td class="ssp-qty">${ssEsc((r.qtys||[])[pi]||'')}</td>`).join('');
