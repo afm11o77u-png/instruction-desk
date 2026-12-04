@@ -160,7 +160,13 @@ def cancel(c, path, user, d):
 def link(c, request_id, order_id, user):
     """指示書の保存（同じトランザクション内）から呼ぶ。依頼がなければ保存自体を止める（誤ったひも付けを防ぐ）。"""
     ensure(c)
-    if not isinstance(request_id, str) or not c.execute('SELECT 1 FROM web_request_entries WHERE id=?', (request_id,)).fetchone():
+    row = c.execute('SELECT status FROM web_request_entries WHERE id=?', (request_id,)).fetchone() if isinstance(request_id, str) else None
+    if not row:
         raise ValueError('ひも付けるWEB依頼が見つかりません。依頼番号を確認してください。')
+    now = datetime.now().isoformat(timespec='seconds')
+    uid = user['id'] if user else None
     c.execute('INSERT OR IGNORE INTO web_request_sheet_links(request_id,order_id,created_at,created_by) VALUES(?,?,?,?)',
-              (request_id, order_id, datetime.now().isoformat(timespec='seconds'), user['id'] if user else None))
+              (request_id, order_id, now, uid))
+    if row['status'] == '受付待ち':
+        c.execute("UPDATE web_request_entries SET status='受付済み',updated_at=?,updated_by=?,version=version+1 WHERE id=? AND status='受付待ち'",
+                  (now, uid, request_id))
