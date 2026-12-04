@@ -45,7 +45,11 @@ table.linked{min-width:0;width:auto}table.linked input{width:150px}
 #items input{box-sizing:content-box;padding:4px 6px}
 #item-add{margin-top:10px}
 #editbar{position:fixed;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:10px 20px;background:#fffbe9;border-top:2px solid #d9822b;z-index:10}
-.map-wrap{position:relative;width:max-content}
+.map-wrap{position:relative;width:max-content;transform-origin:0 0}
+.map-stage{position:relative;overflow:hidden}
+.map-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-bottom:8px;font-size:13px;color:#4d6b5c}
+.map-toolbar button{font:inherit;padding:4px 10px;border:1px solid #b9d1c3;border-radius:6px;background:#fff;color:#185b3b;cursor:pointer}
+.map-toolbar #map-zoom-val{display:inline-block;min-width:44px;text-align:center;font-weight:700;color:#203b30;font-variant-numeric:tabular-nums}
 #route-layer{position:absolute;left:0;top:0;pointer-events:none;z-index:4;overflow:visible}
 body.route-input .map .cell{cursor:crosshair}
 #route-box{margin-top:14px}#route-box .check{display:inline-flex;align-items:center;gap:4px}
@@ -61,7 +65,7 @@ body.route-input .map .cell{cursor:crosshair}
 <body>
 <header><h1>石狩倉庫2F 棚番号</h1><nav class="actions" aria-label="棚番号メニュー"><a href="#directory">棚番号一覧へ</a><a href="ishikari-2f.xlsx" download="石狩倉庫2F_棚番号.xlsx">Excelをダウンロード</a><button type="button" id="edit-toggle" hidden>編集モード</button></nav></header>
 <p id="load-note" role="status"></p>
-<section aria-label="棚番号配置図"><div class="map-scroll" tabindex="0" aria-label="配置図。横へスクロールできます"><div class="map-wrap"><div class="map" id="map"></div><svg id="route-layer" aria-hidden="true"></svg></div></div></section>
+<section aria-label="棚番号配置図"><div class="map-toolbar" aria-label="配置図の表示倍率"><button type="button" id="map-fit" class="primary">横幅に合わせる</button><button type="button" id="map-zoom-out" aria-label="縮小">－</button><span id="map-zoom-val">100%</span><button type="button" id="map-zoom-in" aria-label="拡大">＋</button><button type="button" id="map-zoom-100">原寸(100%)</button></div><div class="map-scroll" tabindex="0" aria-label="配置図。スクロールできます"><div class="map-stage" id="map-stage"><div class="map-wrap" id="map-wrap"><div class="map" id="map"></div><svg id="route-layer" aria-hidden="true"></svg></div></div></div></section>
 <section id="block-editor" hidden aria-label="ブロックの編集"><h2>配置図のブロックの編集</h2><div class="actions"><button type="button" id="block-add">＋ ブロックを追加</button><button type="button" id="block-copy">選んだブロックを複製</button><button type="button" id="block-delete">選んだブロックを削除</button></div><div id="block-fields"></div></section>
 <section id="route-box" aria-label="ルート"><div class="actions"><label class="check"><input type="checkbox" id="route-show"> ルートを表示</label><span id="route-summary" class="hint"></span></div>
 <div id="route-editor" hidden><h2>ルート入力</h2><div class="actions"><button type="button" id="route-mode">ルート入力を始める</button><button type="button" id="route-clear">ルートを全部消す</button><button type="button" id="route-undo" disabled title="直前のルート操作を取り消します（Ctrl+Z）">1つ戻す</button></div><p id="route-msg" class="hint" role="status"></p><ol id="route-list"></ol></div></section>
@@ -69,6 +73,6 @@ body.route-input .map .cell{cursor:crosshair}
 <div class="table-scroll" tabindex="0"><table><thead><tr><th>名称</th><th>棚番号</th><th>名称別の枝番号</th><th>棚全体の枝番号</th><th>ラック</th><th>確認事項</th><th id="items-head-op" hidden>操作</th></tr></thead><tbody id="items"></tbody></table></div>
 <button type="button" id="item-add" hidden>＋ 行を追加</button></section>
 <div id="editbar" hidden><span id="edit-status" role="status"></span><label><input type="checkbox" id="link-names" checked> 図と一覧を連動する（名称・棚番号・追加・削除）</label><button type="button" id="edit-cancel">取消（保存済みに戻す）</button><button type="button" id="edit-save" class="primary">保存</button></div>
-<script src="ishikari-2f.js?v=20261126_link"></script>
+<script src="ishikari-2f.js?v=20261204_fit"></script>
 </body>
 </html>

@@ -13,6 +13,31 @@ if(typeof document!=='undefined')(function(){
 const $=s=>document.querySelector(s);
 const map=$('#map'),tbody=$('#items'),search=$('#search'),count=$('#count'),editBtn=$('#edit-toggle'),editor=$('#block-editor'),bar=$('#editbar'),status=$('#edit-status'),loadNote=$('#load-note');
 const mapScroll=map.closest('.map-scroll')||map.parentElement;
+const mapStage=$('#map-stage'),mapWrap=$('#map-wrap');
+let mapFitMode=true,mapScale=1;
+const MAP_SCALE_MIN=0.2,MAP_SCALE_MAX=2.0;
+function applyMapScale(){
+  if(!data||!mapStage||!mapWrap)return;
+  const rawW=data.columns.reduce((a,b)=>a+b,0)+24;
+  const rawH=data.rows.reduce((a,b)=>a+b,0)+24;
+  if(mapFitMode){
+    const availW=Math.max(100,(mapScroll.clientWidth||window.innerWidth)-2);
+    mapScale=Math.max(MAP_SCALE_MIN,Math.min(1,availW/rawW));
+  }else{
+    mapScale=Math.max(MAP_SCALE_MIN,Math.min(MAP_SCALE_MAX,mapScale));
+  }
+  mapWrap.style.transform=mapScale===1?'':`scale(${mapScale})`;
+  mapStage.style.width=Math.ceil(rawW*mapScale)+'px';
+  mapStage.style.height=Math.ceil(rawH*mapScale)+'px';
+  const val=$('#map-zoom-val'),fitBtn=$('#map-fit'),btn100=$('#map-zoom-100');
+  if(val)val.textContent=Math.round(mapScale*100)+'%';
+  if(fitBtn)fitBtn.classList.toggle('primary',mapFitMode);
+  if(btn100)btn100.classList.toggle('primary',!mapFitMode&&Math.abs(mapScale-1)<0.005);
+}
+if($('#map-fit'))$('#map-fit').onclick=()=>{mapFitMode=true;applyMapScale()};
+if($('#map-zoom-100'))$('#map-zoom-100').onclick=()=>{mapFitMode=false;mapScale=1;applyMapScale()};
+if($('#map-zoom-out'))$('#map-zoom-out').onclick=()=>{mapFitMode=false;mapScale=Math.max(MAP_SCALE_MIN,Math.round((mapScale-0.1)*10)/10);applyMapScale()};
+if($('#map-zoom-in'))$('#map-zoom-in').onclick=()=>{mapFitMode=false;mapScale=Math.min(MAP_SCALE_MAX,Math.round((mapScale+0.1)*10)/10);applyMapScale()};
 let saved=null,data=null,version=0,canEdit=false,editing=false,dirty=false,selected=null,busy=false;
 const clone=v=>JSON.parse(JSON.stringify(v));
 const newId=p=>p+(crypto.randomUUID?crypto.randomUUID().slice(0,8):Date.now().toString(36)+Math.random().toString(36).slice(2,6));
@@ -32,6 +57,7 @@ function renderMap(){
   }));
   fitAll();
   drawRoute();
+  applyMapScale();
 }
 // 文字が枠に入りきらないときは折り返し、それでも入らなければ文字を小さくして全体を見せる（表示だけ。保存する大きさは変えない）。
 const MIN_FIT=6;
@@ -52,7 +78,7 @@ function fitCell(d){
 function fitAll(){for(const d of map.children)fitCell(d)}
 if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>{if(data)fitAll()});
 // 非表示で読み込まれたときや画面の大きさが変わったときも合わせ直す
-let fitQueued=false;if(window.ResizeObserver)new ResizeObserver(()=>{if(fitQueued||!data)return;fitQueued=true;requestAnimationFrame(()=>{fitQueued=false;fitAll()})}).observe(mapScroll);
+let fitQueued=false;if(window.ResizeObserver)new ResizeObserver(()=>{if(fitQueued||!data)return;fitQueued=true;requestAnimationFrame(()=>{fitQueued=false;fitAll();applyMapScale()})}).observe(mapScroll);
 function block(id){return data.blocks.find(b=>b.id===id)}
 function starts(sizes){const out=[12];for(const s of sizes)out.push(out[out.length-1]+s);return out}
 function trackAt(st,x){for(let i=0;i<st.length-1;i++)if(x<st[i+1])return i+1;return st.length-1}
@@ -72,8 +98,8 @@ map.addEventListener('pointerdown',e=>{
 });
 map.addEventListener('pointermove',e=>{
   if(!drag)return;
-  const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
-  if(!drag.moved&&Math.abs(dx)+Math.abs(dy)<4)return;
+  const dx=(e.clientX-drag.x)/mapScale,dy=(e.clientY-drag.y)/mapScale;
+  if(!drag.moved&&Math.abs(e.clientX-drag.x)+Math.abs(e.clientY-drag.y)<4)return;
   drag.moved=true;
   const cs=starts(data.columns),rs=starts(data.rows),o=drag.orig,b=drag.b,nc=data.columns.length,nr=data.rows.length;
   if(drag.mode==='move'){
@@ -126,7 +152,7 @@ function addBlock(){
   const src=selected&&block(selected),nc=data.columns.length,nr=data.rows.length;
   const b=src?{...clone(src),id:newId('b')}:{id:newId('b'),r:1,c:1,rs:2,cs:4,text:'新しいブロック',size:13.3,bg:'#DCECDF',fg:'#173A30',border:'trbl',vertical:false};
   if(src){b.c=Math.min(src.c+src.cs,nc-b.cs+1);b.r=Math.min(src.r,nr-b.rs+1)}
-  else{const sc=mapScroll,cs=starts(data.columns),rs=starts(data.rows);b.c=Math.min(trackAt(cs,sc.scrollLeft+sc.clientWidth/2),nc-b.cs+1);b.r=Math.min(trackAt(rs,sc.scrollTop+Math.min(sc.clientHeight,rs[rs.length-1])/2),nr-b.rs+1)}
+  else{const sc=mapScroll,cs=starts(data.columns),rs=starts(data.rows);b.c=Math.min(trackAt(cs,(sc.scrollLeft+sc.clientWidth/2)/mapScale),nc-b.cs+1);b.r=Math.min(trackAt(rs,(sc.scrollTop+Math.min(sc.clientHeight,rs[rs.length-1]*mapScale)/2)/mapScale),nr-b.rs+1)}
   const free=freeSpot(b);if(free){b.r=free[0];b.c=free[1]}
   data.blocks.push(b);selected=b.id;linkNote='';addItemForBlock(b);markDirty();renderMap();renderEditor();
   map.querySelector(`[data-id="${CSS.escape(b.id)}"]`)?.scrollIntoView({block:'nearest',inline:'nearest'});
