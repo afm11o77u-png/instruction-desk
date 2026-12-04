@@ -27,6 +27,7 @@ import shutil
 import sqlite3
 import time
 import unicodedata
+import uuid
 from copy import copy
 from datetime import date, datetime, timedelta, timezone
 from io import BytesIO
@@ -127,6 +128,7 @@ def log_sort_failure(exc, log_path):
         log.write(line + "\n")
 
 _REPORT_KEYS = ("requester", "customer", "name", "maker", "sku", "size", "condition", "quantity", "note", "note2")
+_REPORT_RUN_COL = 15
 _SHEET_XML = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 _DOCUMENT_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
@@ -1287,7 +1289,7 @@ def _save_ishikari_workbook(now: datetime, rows: list[dict], custom_filename: st
     return out_path, counts
 
 
-def _append_rows_to_report_sheet(ws, rows_data: list[dict], title: str, now: datetime, file_name: str):
+def _append_rows_to_report_sheet(ws, rows_data: list[dict], title: str, now: datetime, file_name: str, run_id: str | None = None):
     """報告用リストの指定シートにデータを追記"""
     ws.sheet_format.defaultRowHeight = 31.5
     ws.sheet_format.customHeight = True
@@ -1323,6 +1325,8 @@ def _append_rows_to_report_sheet(ws, rows_data: list[dict], title: str, now: dat
     start_row = last_data_row + 1
     for r_idx, r in enumerate(rows_data, start=start_row):
         row_vals = [r[key] for key in _REPORT_KEYS] + [""] * 4
+        if run_id:
+            row_vals.append(run_id)
         ws.row_dimensions[r_idx].height = 32
         for col_idx, value in enumerate(row_vals, start=1):
             cell = ws.cell(row=r_idx, column=col_idx)
@@ -1338,6 +1342,8 @@ def _append_rows_to_report_sheet(ws, rows_data: list[dict], title: str, now: dat
                 cell.font = font_data
                 cell.alignment = align_left
 
+    if run_id:
+        ws.column_dimensions[get_column_letter(_REPORT_RUN_COL)].hidden = True
     col_widths = {1:9.0, 2:32.0, 3:20.0, 4:11.0, 5:14.0, 6:7.0, 7:5.5, 8:6.0, 9:15.0, 10:8.0, 11:8.0, 12:6.5, 13:6.5, 14:6.5}
     for col_idx, width in col_widths.items():
         ws.column_dimensions[get_column_letter(col_idx)].width = width
@@ -1374,7 +1380,7 @@ def _report_has_external_data(path: Path) -> bool:
     return False
 
 
-def _append_to_external_report(source: Path, destination: Path, rows: list[dict]):
+def _append_to_external_report(source: Path, destination: Path, rows: list[dict], run_id: str | None = None):
     """Patch only the report sheet in the original Excel package."""
     with ZipFile(source) as original:
         book = ElementTree.fromstring(original.read("xl/workbook.xml"))
@@ -1440,7 +1446,8 @@ def _append_to_external_report(source: Path, destination: Path, rows: list[dict]
             existing_cells = {
                 cell.getAttribute("r"): cell for cell in row.getElementsByTagNameNS(_SHEET_XML, "c")
             }
-            for col in range(1, 15):
+            last_col = _REPORT_RUN_COL if run_id else 14
+            for col in range(1, last_col + 1):
                 letter = get_column_letter(col)
                 ref = f"{letter}{index}"
                 cell = existing_cells.pop(ref, None)
@@ -1453,7 +1460,12 @@ def _append_to_external_report(source: Path, destination: Path, rows: list[dict]
                     row.removeChild(cell)
                     if cell.hasAttribute("t"):
                         cell.removeAttribute("t")
-                value = values[_REPORT_KEYS[col - 1]] if col <= len(_REPORT_KEYS) else ""
+                if col == _REPORT_RUN_COL:
+                    value = run_id or ""
+                elif col <= len(_REPORT_KEYS):
+                    value = values[_REPORT_KEYS[col - 1]]
+                else:
+                    value = ""
                 if value != "":
                     if col == 8:
                         child = element("v")
@@ -1512,10 +1524,23 @@ def _append_to_external_report(source: Path, destination: Path, rows: list[dict]
             existing_rows[index] = row
         end_row = max(end_row, end_format)
 
+        if run_id:
+            cols_nodes = root.getElementsByTagNameNS(_SHEET_XML, "cols")
+            cols = cols_nodes[0] if cols_nodes else element("cols")
+            if not cols_nodes:
+                root.insertBefore(cols, data)
+            col = element("col")
+            col.setAttribute("min", str(_REPORT_RUN_COL))
+            col.setAttribute("max", str(_REPORT_RUN_COL))
+            col.setAttribute("width", "0")
+            col.setAttribute("hidden", "1")
+            col.setAttribute("customWidth", "1")
+            cols.appendChild(col)
         dimensions = root.getElementsByTagNameNS(_SHEET_XML, "dimension")
         if dimensions:
             _, top, right, bottom = range_boundaries(dimensions[0].getAttribute("ref"))
-            dimensions[0].setAttribute("ref", f"A{min(top, first_row)}:{get_column_letter(max(14, right))}{max(bottom, end_row)}")
+            width = max(_REPORT_RUN_COL if run_id else 14, right)
+            dimensions[0].setAttribute("ref", f"A{min(top, first_row)}:{get_column_letter(width)}{max(bottom, end_row)}")
         patched = doc.toxml(encoding="utf-8")
         ElementTree.fromstring(patched)
         with ZipFile(destination, "w") as output:
@@ -1523,12 +1548,18 @@ def _append_to_external_report(source: Path, destination: Path, rows: list[dict]
                 output.writestr(entry, patched if entry.filename == part else original.read(entry))
 
 
-def _save_report_workbook(now: datetime, rows: list[dict], custom_filename: str | None = None) -> tuple[Path | None, dict]:
+def _report_file_name(now: datetime, custom_filename: str | None) -> str:
+    if custom_filename and str(custom_filename).strip():
+        return _sanitize_custom_filename(str(custom_filename), "報告用リスト保存名")
+    return get_default_report_filename(now)
+
+
+def _save_report_workbook(now: datetime, rows: list[dict], custom_filename: str | None = None, run_id: str | None = None) -> tuple[Path | None, dict]:
     with _REPORT_SAVE_LOCK:
-        return _save_report_workbook_locked(now, rows, custom_filename)
+        return _save_report_workbook_locked(now, rows, custom_filename, run_id)
 
 
-def _save_report_workbook_locked(now: datetime, rows: list[dict], custom_filename: str | None) -> tuple[Path | None, dict]:
+def _save_report_workbook_locked(now: datetime, rows: list[dict], custom_filename: str | None, run_id: str | None = None) -> tuple[Path | None, dict]:
     r"""報告用リスト (報告用リスト\報告用YYMMDD.xlsx) の「持ち込み」シートに追記保存"""
     carry_rows = [r for r in rows if r["stock"] == "b"]
 
@@ -1540,10 +1571,7 @@ def _save_report_workbook_locked(now: datetime, rows: list[dict], custom_filenam
     report_dir = get_report_base_dir()
     report_dir.mkdir(parents=True, exist_ok=True)
 
-    if custom_filename and custom_filename.strip():
-        file_name = _sanitize_custom_filename(custom_filename, "報告用リスト保存名")
-    else:
-        file_name = get_default_report_filename(now)
+    file_name = _report_file_name(now, custom_filename)
     out_path = report_dir / file_name
 
     if out_path.exists() and _report_has_external_data(out_path):
@@ -1552,7 +1580,7 @@ def _save_report_workbook_locked(now: datetime, rows: list[dict], custom_filenam
         try:
             with NamedTemporaryFile(dir=report_dir, suffix=".xlsx", delete=False) as temp:
                 temp_path = Path(temp.name)
-            _append_to_external_report(out_path, temp_path, carry_rows)
+            _append_to_external_report(out_path, temp_path, carry_rows, run_id)
             after = out_path.stat()
             if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
                 raise OSError("報告用リストが編集中に更新されました。再度仕分けを実行してください。")
@@ -1578,7 +1606,7 @@ def _save_report_workbook_locked(now: datetime, rows: list[dict], custom_filenam
         ws_carry = wb.create_sheet(title="持ち込み", index=0)
     else:
         ws_carry = wb["持ち込み"]
-    _append_rows_to_report_sheet(ws_carry, carry_rows, "持ち込みリスト", now, out_path.name)
+    _append_rows_to_report_sheet(ws_carry, carry_rows, "持ち込みリスト", now, out_path.name, run_id)
 
     if "工場" not in wb.sheetnames:
         wb.create_sheet(title="工場", index=wb.index(ws_carry) + 1)
@@ -1793,13 +1821,74 @@ def _prepare_execute_sort(custom_ishikari_file, custom_report_file, processed_da
     }
 
 
+def _report_has_run_id(path: Path, run_id: str) -> bool:
+    """持ち込みシートの非表示列に、この実行IDの行があるか。"""
+    if not run_id or not path.is_file():
+        return False
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=False)
+    try:
+        if "持ち込み" not in wb.sheetnames:
+            return False
+        ws = wb["持ち込み"]
+        for (value,) in ws.iter_rows(min_col=_REPORT_RUN_COL, max_col=_REPORT_RUN_COL, values_only=True):
+            if value == run_id:
+                return True
+        return False
+    finally:
+        wb.close()
+
+
+def _rows_for_resume_append(journal, barcode_loader):
+    rows = []
+    processing = get_processing_dir()
+    for entry in journal.get("moves") or []:
+        source = processing / entry["source"]
+        if source.is_file():
+            rows.extend(_extract_rows_from_workbook(source, strict=True))
+    if barcode_loader:
+        _ids, batches = barcode_loader()
+        for title, batch_rows in batches:
+            rows.extend(barcode_sort_rows(batch_rows, f"バーコード:{title}"))
+    return rows
+
+
+def _commit_report_append(journal_path, journal, rows):
+    """追記予定の記録があるときだけ追記する。済み、または同じ実行IDの行が既にあるときは追記しない。"""
+    if journal.get("report_append") != "planned":
+        return
+    run_id = journal.get("run_id") or ""
+    name = journal.get("report_name") or ""
+    out = get_report_base_dir() / name if name else None
+    if out is not None and _report_has_run_id(out, run_id):
+        carry = sum(1 for row in rows if row.get("stock") == "b")
+        journal["result"]["report_file"] = out.name
+        journal["result"]["report_path"] = str(out)
+        journal["result"]["report_counts"] = {"carry": carry, "factory": 0}
+    else:
+        now = _default_sort_date(datetime.now(timezone(timedelta(hours=9))))
+        report_path, report_counts = _save_report_workbook(
+            now, rows, custom_filename=name or None, run_id=run_id or None,
+        )
+        journal["result"]["report_file"] = report_path.name if report_path else None
+        journal["result"]["report_path"] = str(report_path) if report_path else None
+        journal["result"]["report_counts"] = report_counts
+        if report_path is not None and not journal.get("report_name"):
+            journal["report_name"] = report_path.name
+    journal["report_append"] = "done"
+    _save_move_journal(journal_path, journal)
+
+
 def _execute_sort(custom_ishikari_file, custom_report_file, processed_date, customer_readings=None, route_rank=None, barcode_loader=None):
     prepared = call_with_retry(lambda: _prepare_execute_sort(
         custom_ishikari_file, custom_report_file, processed_date, barcode_loader
     ))
     if prepared["action"] == "resume":
-        # 前回Excel保存済みの再開。統合したバーコード明細のidは記録(result)に残っている
-        result = _finish_saved_sort(prepared["journal_path"], prepared["journal"])
+        journal = prepared["journal"]
+        journal_path = prepared["journal_path"]
+        if journal.get("report_append") == "planned":
+            _commit_report_append(journal_path, journal, _rows_for_resume_append(journal, barcode_loader))
+        # 前回Excel保存済みの再開。追記済みの記録はここでは追記しない。移動の途中再開も同じ。
+        result = _finish_saved_sort(journal_path, journal)
         result.setdefault("success", True)
         return result
     if prepared["action"] == "empty":
@@ -1821,20 +1910,19 @@ def _execute_sort(custom_ishikari_file, custom_report_file, processed_date, cust
         now, all_rows, custom_filename=custom_ishikari_file, customer_readings=customer_readings, route_rank=route_rank
     )
 
-    # 2. 報告用リストへ追記してから移動用記録を書く。
-    # 追記後・記録前に失敗すると、再実行で報告用リストへ二重追記になる。
-    # 記録が書けたあとの移動失敗は、既存の journal 再開で追記し直さない。
-    report_path, report_counts = _save_report_workbook(now, all_rows, custom_filename=custom_report_file)
-
+    # 2. 追記の前に実行IDと「予定」を記録し、追記後に「済み」へ更新する。
+    # 予定のまま再実行したときは、報告用リストに同じ実行IDの行があれば追記しない。
+    carry = any(row.get("stock") == "b" for row in all_rows)
+    report_name = _report_file_name(now, custom_report_file) if carry else ""
     result = {
         "success": True,
         "message": "指示書の仕分けと保存が完了しました。",
         "ishikari_file": ishikari_path.name if ishikari_path else None,
         "ishikari_path": str(ishikari_path) if ishikari_path else None,
         "ishikari_counts": ishikari_counts,
-        "report_file": report_path.name if report_path else None,
-        "report_path": str(report_path) if report_path else None,
-        "report_counts": report_counts,
+        "report_file": report_name or None,
+        "report_path": str(get_report_base_dir() / report_name) if report_name else None,
+        "report_counts": {"carry": 0, "factory": 0},
         "processed_dir": str(dest_dir),
         "processed_date": move_date.isoformat(),
         "ref_repairs": ref_repairs,
@@ -1842,6 +1930,13 @@ def _execute_sort(custom_ishikari_file, custom_report_file, processed_date, cust
         "barcode_lists": len(barcode_ids),
         "barcode_rows": barcode_count,
     }
-    journal = {"moves": moves, "result": result}
+    journal = {
+        "moves": moves,
+        "result": result,
+        "run_id": uuid.uuid4().hex,
+        "report_append": "planned",
+        "report_name": report_name,
+    }
     _save_move_journal(journal_path, journal)
+    _commit_report_append(journal_path, journal, all_rows)
     return _finish_saved_sort(journal_path, journal, addresses)
