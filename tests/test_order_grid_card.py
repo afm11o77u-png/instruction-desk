@@ -114,6 +114,7 @@ class OrderGridCardLayoutTest(unittest.TestCase):
         self.assertIn('flex-direction:row', band)
         number = rule('.list-grid .dm-card .dm-number')
         self.assertIn('display:flex', number)
+        self.assertIn('flex-wrap:nowrap', number)
         dones = rule('.list-grid .dm-card .flag-done')
         self.assertIn('border-radius:3px', dones)
 

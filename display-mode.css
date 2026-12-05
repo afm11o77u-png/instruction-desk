@@ -232,8 +232,9 @@
   border-radius:10px;
   background:#fff;
 }
-.list-grid .dm-card .dm-number{text-align:left;line-height:1.2;margin-bottom:-2px;display:flex;flex-wrap:wrap;align-items:center;gap:4px}
-.list-grid .dm-card .flag-dones{margin-left:0;gap:3px}
+.list-grid .dm-card .dm-number{text-align:left;line-height:1.2;margin-bottom:-2px;display:flex;flex-wrap:nowrap;align-items:center;gap:4px;min-width:0}
+.list-grid .dm-card .dm-number .number{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.list-grid .dm-card .flag-dones{margin-left:0;gap:3px;flex:0 0 auto;flex-wrap:nowrap}
 .list-grid .dm-card .flag-done{padding:0 5px;border-radius:3px;font-size:.7rem}
 .list-grid .dm-card .dm-primary{font-size:1.05rem;font-weight:700;line-height:1.35;word-break:break-word}
 .list-grid .dm-card .dm-secondary{font-size:.85rem;color:#3d5344;line-height:1.45;word-break:break-word}

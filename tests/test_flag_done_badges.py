@@ -43,6 +43,16 @@ class FlagDoneBadgesTest(unittest.TestCase):
         self.assertIn('border-radius:3px', STYLE)
         self.assertIn('print-color-adjust:exact', STYLE[STYLE.find('.flag-done{') : STYLE.find('.flag-done{') + 280])
 
+    def test_metaline_keeps_badges_on_same_row(self):
+        self.assertIn('#rows td:first-child .metaline{display:flex;flex-wrap:nowrap', STYLE)
+        self.assertIn('#rows td:first-child .flag-dones{flex:0 0 auto', STYLE)
+        # 番号は省略、札は縮めない
+        self.assertIn('#rows td:first-child .metaline .dm-secondary{display:block;min-width:0;flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}', STYLE)
+        self.assertNotIn(
+            '#rows td:first-child .dm-primary,#rows td:first-child .metaline,#rows td:first-child .dm-secondary{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block;max-width:100%}',
+            STYLE,
+        )
+
 
 if __name__ == '__main__':
     unittest.main()
