@@ -5,6 +5,9 @@
   else Object.assign(root, api);
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   const MIN_MODULE_MM = 0.19;
+  const QUIET_MODULES = 10;
+  const MIN_QUIET_MM = MIN_MODULE_MM * QUIET_MODULES; // 1.9mm
+  const BARCODE_GAP_MM = 4;
 
   const SIZES = {
     '50x24': { id: '50x24', label: '50×24 mm', w: 50, h: 24 },
@@ -14,7 +17,7 @@
 
   const TEXT_FIELDS = {
     customer_name: '顧客名',
-    employee_code: '社員番号',
+    employee_code: '個人コード',
     wearer_name: '着用者名',
     department: '部署',
     product_name: '商品名',
@@ -22,16 +25,16 @@
     color: '色',
     embroidery: '加工',
     size: 'サイズ',
-    asset_code: '管理番号',
+    asset_code: '個体番号',
     unit_barcode: '個体バーコード',
     none: '（なし）'
   };
 
   const BARCODE_FIELDS = {
     none: '（なし）',
-    employee_code: '社員番号',
+    employee_code: '個人コード',
     product_code: '商品コード',
-    asset_code: '管理番号',
+    asset_code: '個体番号',
     unit_barcode: '個体バーコード'
   };
 
@@ -141,32 +144,76 @@
     return { ok: true, codes: codes, patterns: patterns, pattern: patterns.join('') };
   }
 
-  function moduleWidthMm(patternBits, maxWidthMm) {
-    const modules = patternBits.length;
-    if (!modules || !maxWidthMm) return 0;
-    return maxWidthMm / modules;
+  /** 行内の各バーコード枠幅（余白込み）。2枠のときは枠間に BARCODE_GAP_MM を確保。 */
+  function barcodeRowMetrics(labelWidthMm, cellCount) {
+    const n = Math.max(1, Number(cellCount) || 1);
+    const gapMm = n > 1 ? BARCODE_GAP_MM : 0;
+    const width = Math.max(0, Number(labelWidthMm) || 0);
+    const slotWidthMm = (width - gapMm * (n - 1)) / n;
+    return { cellCount: n, gapMm: gapMm, slotWidthMm: slotWidthMm, labelWidthMm: width };
+  }
+
+  /**
+   * 1バーコード枠（slot）内のモジュール幅・クワイエットゾーン。
+   * 余白はモジュール幅×10（最低 MIN_QUIET_MM）。判定は余白を取ったあとの1モジュール幅。
+   */
+  function barcodeGeometry(moduleCount, slotWidthMm) {
+    const n = Math.max(1, Number(moduleCount) || 1);
+    const slot = Math.max(0, Number(slotWidthMm) || 0);
+    let moduleMm = slot / (n + QUIET_MODULES * 2);
+    let quietMm = moduleMm * QUIET_MODULES;
+    if (quietMm < MIN_QUIET_MM) {
+      quietMm = MIN_QUIET_MM;
+      moduleMm = Math.max(0, (slot - 2 * quietMm) / n);
+    }
+    const barsWidthMm = moduleMm * n;
+    const warnNarrow = moduleMm > 0 && moduleMm < MIN_MODULE_MM;
+    return {
+      moduleCount: n,
+      slotWidthMm: slot,
+      moduleMm: moduleMm,
+      quietMm: quietMm,
+      barsWidthMm: barsWidthMm,
+      warnNarrow: warnNarrow
+    };
   }
 
   function code128Svg(text, opts) {
     opts = opts || {};
     const heightMm = opts.heightMm != null ? Number(opts.heightMm) : 7;
-    const maxWidthMm = opts.maxWidthMm != null ? Number(opts.maxWidthMm) : 48;
+    const slotWidthMm =
+      opts.slotWidthMm != null
+        ? Number(opts.slotWidthMm)
+        : opts.maxWidthMm != null
+          ? Number(opts.maxWidthMm)
+          : 24;
     const showText = opts.showText !== false;
+    const forPrint = !!opts.forPrint;
     const encoded = encodeCode128B(text);
     if (!encoded.ok) {
       return {
         ok: false,
         error: encoded.error,
-        html: '<div class="bc-err">バーコード不可</div>',
+        html: forPrint
+          ? '<div class="bc-empty" style="height:' + heightMm + 'mm"></div>'
+          : '<div class="bc-err">バーコード不可</div>',
         moduleMm: 0,
-        warnNarrow: false
+        quietMm: MIN_QUIET_MM,
+        warnNarrow: false,
+        geometry: null
       };
     }
     const bits = encoded.pattern;
-    const moduleMm = moduleWidthMm(bits, maxWidthMm);
-    const warnNarrow = moduleMm > 0 && moduleMm < MIN_MODULE_MM;
-    const barH = showText ? Math.max(2, heightMm - 2.2) : heightMm;
-    const parts = ['<svg xmlns="http://www.w3.org/2000/svg" width="' + maxWidthMm + 'mm" height="' + heightMm + 'mm" viewBox="0 0 ' + bits.length + ' ' + (showText ? 120 : 100) + '" preserveAspectRatio="none" class="bc-svg">'];
+    const geo = barcodeGeometry(bits.length, slotWidthMm);
+    const parts = [
+      '<svg xmlns="http://www.w3.org/2000/svg" width="' +
+        geo.barsWidthMm +
+        'mm" height="' +
+        heightMm +
+        'mm" viewBox="0 0 ' +
+        bits.length +
+        ' 100" preserveAspectRatio="none" class="bc-svg">'
+    ];
     let x = 0;
     let run = 0;
     let on = bits.charAt(0) === '1';
@@ -177,21 +224,36 @@
         continue;
       }
       if (on && run) {
-        parts.push('<rect x="' + x + '" y="0" width="' + run + '" height="' + (showText ? 100 : 100) + '" fill="#000"/>');
+        parts.push('<rect x="' + x + '" y="0" width="' + run + '" height="100" fill="#000"/>');
       }
       x += run;
       run = 1;
       on = bitOn;
     }
-    if (showText) {
-      parts.push(
-        '<text x="' + bits.length / 2 + '" y="118" text-anchor="middle" font-size="14" font-family="monospace">' +
-          escapeHtml(text) +
-          '</text>'
-      );
-    }
     parts.push('</svg>');
-    return { ok: true, html: parts.join(''), moduleMm: moduleMm, warnNarrow: warnNarrow, encoded: encoded };
+    const textHtml = showText
+      ? '<div class="bc-text">' + escapeHtml(text) + '</div>'
+      : '';
+    const html =
+      '<div class="bc-symbol" style="width:' +
+      geo.slotWidthMm +
+      'mm">' +
+      '<div class="bc-bars" style="padding:0 ' +
+      geo.quietMm +
+      'mm">' +
+      parts.join('') +
+      '</div>' +
+      textHtml +
+      '</div>';
+    return {
+      ok: true,
+      html: html,
+      moduleMm: geo.moduleMm,
+      quietMm: geo.quietMm,
+      warnNarrow: geo.warnNarrow,
+      geometry: geo,
+      encoded: encoded
+    };
   }
 
   function sizeOf(layout) {
@@ -241,32 +303,45 @@
     );
   }
 
-  function barcodeCellHtml(field, fields, heightMm, showText, maxWidthMm) {
+  function barcodeCellHtml(field, fields, heightMm, showText, slotWidthMm, opts) {
+    opts = opts || {};
     const value = fieldValue(fields, field);
-    if (!value) {
-      return '<div class="bc-empty" style="height:' + heightMm + 'mm"></div>';
+    if (!value || field === 'none') {
+      return (
+        '<div class="bc-wrap" style="width:' +
+        slotWidthMm +
+        'mm"><div class="bc-empty" style="height:' +
+        heightMm +
+        'mm"></div></div>'
+      );
     }
-    const svg = code128Svg(value, { heightMm: heightMm, maxWidthMm: maxWidthMm, showText: showText });
+    const svg = code128Svg(value, {
+      heightMm: heightMm,
+      slotWidthMm: slotWidthMm,
+      showText: showText,
+      forPrint: !!opts.forPrint
+    });
     return '<div class="bc-wrap">' + svg.html + '</div>';
   }
 
-  function buildLabelPageHtml(layout, fields) {
+  function buildLabelPageHtml(layout, fields, opts) {
+    opts = opts || {};
     const resolved = resolveLayout(layout);
     const size = sizeOf(resolved);
-    const innerW = Math.max(10, size.w - 2);
+    const forPrint = !!opts.forPrint;
     const rowsHtml = (resolved.rows || [])
       .map((row) => {
         if (row.type === 'barcode') {
           const heightMm = Number(row.height_mm) || 7;
           const showText = row.show_text !== false;
           const cells = row.cells || [{ field: 'none' }];
-          const cellW = innerW / Math.max(1, cells.length) - 0.4;
+          const metrics = barcodeRowMetrics(size.w, cells.length);
           const parts = cells.map((cell) =>
-            barcodeCellHtml(cell.field, fields, heightMm, showText, cellW)
+            barcodeCellHtml(cell.field, fields, heightMm, showText, metrics.slotWidthMm, { forPrint: forPrint })
           );
           return (
-            '<div class="row barcode-row" style="height:' +
-            (heightMm + (showText ? 0.2 : 0)) +
+            '<div class="row barcode-row" style="gap:' +
+            metrics.gapMm +
             'mm">' +
             parts.join('') +
             '</div>'
@@ -306,16 +381,21 @@
       size.w +
       'mm;height:' +
       size.h +
-      'mm;padding:1mm;overflow:hidden;display:flex;flex-direction:column;gap:0.3mm;' +
+      'mm;padding:0.8mm 0;overflow:hidden;display:flex;flex-direction:column;gap:0.3mm;' +
       'break-after:page;page-break-after:always}' +
       '.label-page:last-child{break-after:auto;page-break-after:auto}' +
       '.row{display:flex;gap:0.6mm;align-items:center;min-height:0;width:100%}' +
+      '.text-row{padding:0 1mm}' +
       '.text-row .cell-text{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;line-height:1.15}' +
-      '.barcode-row{align-items:flex-end}' +
-      '.bc-wrap{flex:1;min-width:0;text-align:center}' +
-      '.bc-wrap svg{display:block;width:100%;max-width:100%;height:auto}' +
-      '.bc-empty{flex:1;border-bottom:0.2mm dashed #999}' +
-      '.bc-err{font-size:7pt;color:#900}'
+      '.barcode-row{align-items:flex-end;justify-content:flex-start}' +
+      '.bc-wrap{flex:0 0 auto;min-width:0;text-align:center}' +
+      '.bc-symbol{display:flex;flex-direction:column;align-items:stretch}' +
+      '.bc-bars{display:flex;justify-content:center;align-items:flex-end}' +
+      '.bc-bars svg{display:block;flex:0 0 auto}' +
+      '.bc-text{margin-top:0.3mm;font-size:6pt;line-height:1.1;text-align:center;' +
+      'font-family:monospace,"Yu Gothic","YuGothic",Meiryo,sans-serif;white-space:nowrap;overflow:hidden}' +
+      '.bc-empty{border-bottom:0.2mm dashed #999}' +
+      '.bc-err{font-size:7pt;color:#900;text-align:center;padding:1mm}'
     );
   }
 
@@ -328,14 +408,16 @@
       'body{padding:4mm;background:#f3f3f3}' +
       '.label-page{background:#fff;box-shadow:0 0 0 0.2mm #ccc;margin:0 auto}' +
       '</style></head><body>' +
-      buildLabelPageHtml(resolved, fields || {}) +
+      buildLabelPageHtml(resolved, fields || {}, { forPrint: false }) +
       '</body></html>'
     );
   }
 
   function barcodeLabelPrintHtml(layout, fieldList) {
     const resolved = resolveLayout(layout);
-    const pages = (fieldList || []).map((fields) => buildLabelPageHtml(resolved, fields || {})).join('');
+    const pages = (fieldList || [])
+      .map((fields) => buildLabelPageHtml(resolved, fields || {}, { forPrint: true }))
+      .join('');
     return (
       '<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>バーコードラベル印刷</title>' +
       '<style>' +
@@ -382,12 +464,12 @@
     return values;
   }
 
-  function barcodeMaxWidthMm(layout) {
+  function barcodeSlotWidthForLayout(layout) {
     const resolved = resolveLayout(layout);
     const size = sizeOf(resolved);
     const barcodeRow = (resolved.rows || []).find((r) => r.type === 'barcode');
     const n = barcodeRow && barcodeRow.cells ? Math.max(1, barcodeRow.cells.length) : 1;
-    return (size.w - 2) / n - 0.4;
+    return barcodeRowMetrics(size.w, n).slotWidthMm;
   }
 
   function analyzePrintJobs(layout, fieldList) {
@@ -395,7 +477,7 @@
     let emptyBarcode = 0;
     let invalidChars = 0;
     let tooLong = 0;
-    const maxW = barcodeMaxWidthMm(layout);
+    const slotW = barcodeSlotWidthForLayout(layout);
     list.forEach((fields) => {
       const values = barcodeValuesForLayout(layout, fields);
       if (!values.length) return;
@@ -412,7 +494,8 @@
           anyInvalid = true;
           return;
         }
-        if (moduleWidthMm(enc.pattern, maxW) < MIN_MODULE_MM) anyTooLong = true;
+        const geo = barcodeGeometry(enc.pattern.length, slotW);
+        if (geo.warnNarrow) anyTooLong = true;
       });
       if (anyEmpty) emptyBarcode++;
       if (anyInvalid) invalidChars++;
@@ -592,8 +675,7 @@
       preview.srcdoc = html;
       const warns = [];
       if (estimateOverflow(draft)) warns.push('行の高さ合計がラベル高さを超える可能性があります。');
-      const maxW = barcodeMaxWidthMm(draft);
-      const sample = code128Svg('EMP001P001', { heightMm: 7, maxWidthMm: maxW, showText: true });
+      const slotW = barcodeSlotWidthForLayout(draft);
       const barcodeRow = (draft.rows || []).find((r) => r.type === 'barcode');
       if (barcodeRow) {
         (barcodeRow.cells || []).forEach((cell) => {
@@ -601,13 +683,12 @@
           if (!v) return;
           const svg = code128Svg(v, {
             heightMm: Number(barcodeRow.height_mm) || 7,
-            maxWidthMm: maxW,
-            showText: barcodeRow.show_text !== false
+            slotWidthMm: slotW,
+            showText: barcodeRow.show_text !== false,
+            forPrint: false
           });
           if (svg.warnNarrow) warns.push('バーコードのモジュール幅が ' + MIN_MODULE_MM + ' mm 未満になる可能性があります。');
         });
-      } else if (sample.warnNarrow) {
-        warns.push('バーコードのモジュール幅が ' + MIN_MODULE_MM + ' mm 未満になる可能性があります。');
       }
       const uniq = warns.filter((x, i, a) => a.indexOf(x) === i);
       warnEl.hidden = !uniq.length;
@@ -772,7 +853,26 @@
       commit(draft);
     };
     sizeSel.onchange = () => {
-      draft.size = sizeSel.value;
+      const next = sizeSel.value;
+      const prev = draft.size;
+      if (next === '50x80' && (draft.rows || []).some((r) => r.type === 'barcode')) {
+        if (
+          !confirm(
+            '50×80 ではバーコード行を使えません。バーコード行を削除してサイズを切り替えますか？'
+          )
+        ) {
+          sizeSel.value = prev;
+          return;
+        }
+        draft.rows = draft.rows.filter((r) => r.type !== 'barcode');
+        if (!draft.rows.length) {
+          draft.rows.push({
+            type: 'text',
+            cells: [{ field: 'customer_name', bold: false, size_pt: 7, align: 'left' }]
+          });
+        }
+      }
+      draft.size = next;
       emitDraft();
       renderRows();
     };
@@ -838,10 +938,15 @@
     openBarcodeLabelPrint: openBarcodeLabelPrint,
     mountCompanyBarcodeLabel: mountCompanyBarcodeLabel,
     estimateOverflow: estimateOverflow,
+    barcodeGeometry: barcodeGeometry,
+    barcodeRowMetrics: barcodeRowMetrics,
     TEXT_FIELDS: TEXT_FIELDS,
     BARCODE_FIELDS: BARCODE_FIELDS,
     SIZES: SIZES,
     MIN_MODULE_MM: MIN_MODULE_MM,
+    MIN_QUIET_MM: MIN_QUIET_MM,
+    QUIET_MODULES: QUIET_MODULES,
+    BARCODE_GAP_MM: BARCODE_GAP_MM,
     SYMBOLOGIES: SYMBOLOGIES
   };
 });

@@ -1,11 +1,10 @@
 'use strict'
-/** barcode-label.js 単体（CODE128・HTML・警告）。 */
+/** barcode-label.js 単体（CODE128・余白・HTML・警告）。 */
 const assert = require('assert')
 const path = require('path')
 const api = require(path.join(__dirname, '..', 'barcode-label.js'))
 
 function checksumHI123() {
-  // StartB=104, H=40, I=41, 1=17, 2=18, 3=19
   const vals = [104, 40, 41, 17, 18, 19]
   let sum = vals[0]
   for (let i = 1; i < vals.length; i++) sum += i * vals[i]
@@ -24,9 +23,24 @@ function checksumHI123() {
   const empty = api.encodeCode128B('')
   assert.strictEqual(empty.ok, false)
 
+  assert.strictEqual(api.TEXT_FIELDS.employee_code, '個人コード')
+  assert.strictEqual(api.TEXT_FIELDS.asset_code, '個体番号')
+  assert.strictEqual(api.BARCODE_FIELDS.employee_code, '個人コード')
+  assert.strictEqual(api.BARCODE_FIELDS.asset_code, '個体番号')
+
   const layout = api.resolveLayout(null)
   assert.strictEqual(layout.template, 'emp')
   assert.strictEqual(layout.size, '50x24')
+
+  // 余白込みの枠幅・2枠が重ならないこと
+  const metrics = api.barcodeRowMetrics(50, 2)
+  assert.strictEqual(metrics.gapMm, api.BARCODE_GAP_MM)
+  assert.ok(metrics.gapMm >= 4)
+  assert.ok(Math.abs(metrics.slotWidthMm * 2 + metrics.gapMm - 50) < 1e-9)
+  const geo = api.barcodeGeometry(enc.pattern.length, metrics.slotWidthMm)
+  assert.ok(geo.quietMm + 1e-9 >= api.MIN_QUIET_MM)
+  assert.ok(geo.quietMm + 1e-9 >= geo.moduleMm * api.QUIET_MODULES - 1e-9 || geo.quietMm === api.MIN_QUIET_MM)
+  assert.ok(geo.barsWidthMm + 2 * geo.quietMm <= metrics.slotWidthMm + 1e-6)
 
   const fields = {
     customer_name: 'ダミー顧客',
@@ -40,8 +54,12 @@ function checksumHI123() {
   const page = api.buildLabelPageHtml(layout, fields)
   assert.ok(page.includes('ダミー顧客'))
   assert.ok(page.includes('白衣'))
-  assert.ok(page.includes('<strong>') || page.includes('font-weight:700') || page.includes('font-weight:bold'))
+  assert.ok(page.includes('font-weight:700') || page.includes('font-weight:bold'))
   assert.ok((page.match(/<svg/g) || []).length >= 2)
+  // バーコード下の文字は HTML（SVG text ではない）
+  assert.ok(page.includes('class="bc-text"'))
+  assert.ok(page.includes('EMP001'))
+  assert.ok(!/<svg[^>]*>[\s\S]*<text[\s\S]*<\/svg>/.test(page))
 
   const noneLayout = {
     ...layout,
@@ -71,7 +89,7 @@ function checksumHI123() {
 
   const longCode = 'A'.repeat(40)
   const longFields = { ...fields, employee_code: longCode, product_code: longCode }
-  const longSvg = api.code128Svg(longCode, { heightMm: 7, maxWidthMm: 23, showText: true })
+  const longSvg = api.code128Svg(longCode, { heightMm: 7, slotWidthMm: metrics.slotWidthMm, showText: true })
   assert.strictEqual(longSvg.warnNarrow, true)
   const longStats = api.analyzePrintJobs(layout, [longFields])
   assert.ok(longStats.tooLong >= 1)
@@ -81,6 +99,12 @@ function checksumHI123() {
   assert.strictEqual(stats.total, 3)
   assert.ok(stats.emptyBarcode >= 1)
   assert.ok(stats.invalidChars >= 1)
+
+  // 印刷では不可文字を空欄、プレビューでは赤字
+  const invalidPrint = api.buildLabelPageHtml(layout, { ...fields, employee_code: 'あ', product_code: 'P001' }, { forPrint: true })
+  assert.ok(!invalidPrint.includes('バーコード不可'))
+  const invalidPreview = api.buildLabelPageHtml(layout, { ...fields, employee_code: 'あ', product_code: 'P001' }, { forPrint: false })
+  assert.ok(invalidPreview.includes('バーコード不可'))
 
   const unit = {
     id: 1,
@@ -106,6 +130,7 @@ function checksumHI123() {
   const html = api.barcodeLabelPrintHtml(layout, [fields])
   assert.ok(html.includes('@page'))
   assert.ok(html.includes('50mm') && html.includes('24mm'))
+  assert.ok(html.includes('class="bc-text"'))
 
   console.log('ok')
 })()

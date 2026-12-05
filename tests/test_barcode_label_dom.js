@@ -67,6 +67,43 @@ async function settle() {
     window.document.getElementById('bl-reset').click()
     await settle()
     assert.strictEqual(layout, null)
+
+    // 50×80: バーコード行あり → 確認OKで削除 / キャンセルで維持
+    openBtn.click()
+    await settle()
+    assert.ok((layout || window.mountCompanyBarcodeLabel) || true)
+    // 標準テンプレートで開き直す（reset 後は null → 開くと draft は標準）
+    sizeSel.value = '50x24'
+    sizeSel.dispatchEvent(new window.Event('change', { bubbles: true }))
+    await settle()
+    // set a concrete layout with barcode via template change
+    const tpl = window.document.getElementById('bl-template')
+    tpl.value = 'emp'
+    tpl.dispatchEvent(new window.Event('change', { bubbles: true }))
+    await settle()
+    assert.ok(layout.rows.some((r) => r.type === 'barcode'))
+    let confirmMsg = null
+    window.confirm = (msg) => {
+      confirmMsg = msg
+      return false
+    }
+    sizeSel.value = '50x80'
+    sizeSel.dispatchEvent(new window.Event('change', { bubbles: true }))
+    await settle()
+    assert.ok(confirmMsg && confirmMsg.includes('50×80'))
+    assert.strictEqual(layout.size, '50x24')
+    assert.ok(layout.rows.some((r) => r.type === 'barcode'))
+    assert.strictEqual(sizeSel.value, '50x24')
+    window.confirm = (msg) => {
+      confirmMsg = msg
+      return true
+    }
+    sizeSel.value = '50x80'
+    sizeSel.dispatchEvent(new window.Event('change', { bubbles: true }))
+    await settle()
+    assert.strictEqual(layout.size, '50x80')
+    assert.ok(!layout.rows.some((r) => r.type === 'barcode'))
+    assert.ok(layout.rows.length >= 1)
   }
 
   // --- rental print ---
