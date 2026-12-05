@@ -112,8 +112,10 @@ class OrderGridCardLayoutTest(unittest.TestCase):
 
         band = rule('.list-grid .dm-card .dm-status-band')
         self.assertIn('flex-direction:row', band)
-        checks = rule('.list-grid .dm-card .flagchecks')
-        self.assertIn('flex-direction:column', checks)
+        number = rule('.list-grid .dm-card .dm-number')
+        self.assertIn('display:flex', number)
+        dones = rule('.list-grid .dm-card .flag-done')
+        self.assertIn('border-radius:3px', dones)
 
     def test_order_actions_open_print_due_labels(self):
         body = _fn('orderActionsHtml')
