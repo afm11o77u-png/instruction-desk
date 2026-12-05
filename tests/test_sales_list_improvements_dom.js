@@ -144,7 +144,6 @@ function makeSandbox(role, manage = 0) {
     ordersListSeenLoaded: true,
     viewAsKey: null,
     currentUser: { id: 10, role, manage, name: 'テスト' },
-    draftStage: 'editing',
     postingPick: new Set(),
     postingBusy: false,
     shipPick: new Set(),

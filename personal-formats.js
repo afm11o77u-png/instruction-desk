@@ -399,6 +399,7 @@
    editor.dataset.formatId = entry.id;
    $('#edittitle').textContent = '書式を編集 — '+entry.name;
    saveButton.textContent = 'この書式を更新';
+   if(typeof syncEditorFormatsSaveLabel==='function')syncEditorFormatsSaveLabel();
   }
   dirty = true;
  }
