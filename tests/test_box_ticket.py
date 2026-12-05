@@ -16,8 +16,8 @@ BOX = (ROOT / 'box_ticket.js').read_text(encoding='utf-8')
 class BoxTicketSharedLayoutTest(unittest.TestCase):
     def test_shared_module_loaded_before_app_and_sheet(self):
         self.assertIn('src="/box_ticket.js"', INDEX)
-        self.assertLess(INDEX.index('src="/box_ticket.js"'), INDEX.index('src="/app.js"'))
-        self.assertLess(INDEX.index('src="/box_ticket.js"'), INDEX.index('src="/sheet.js"'))
+        self.assertLess(INDEX.index('src="/box_ticket.js"'), INDEX.index('src="/app.js'))
+        self.assertLess(INDEX.index('src="/box_ticket.js"'), INDEX.index('src="/sheet.js'))
         self.assertIn("'/box_ticket.js':'box_ticket.js'", SERVER)
 
     def test_label_desk_has_ticket_mode_without_removing_address(self):
