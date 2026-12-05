@@ -228,12 +228,11 @@
     if (tab !== 'home') {
       $('#ledger-title').textContent = titles[tab];
       $('#ledger-description').textContent = descriptions[tab];
-      $('#create').textContent = tab === 'contracts' && catalog.sharedContracts
-        ? '顧客・契約管理で登録・変更'
-        : tab === 'loans'
-          ? '貸与・着用を登録'
-          : titles[tab].replace('台帳', '') + 'を登録';
-      $('#create').hidden = !catalog.canWrite;
+      $('#create').textContent = tab === 'loans'
+        ? '貸与・着用を登録'
+        : titles[tab].replace('台帳', '') + 'を登録';
+      // 契約は顧客・契約管理が正本。バナーのリンクで開く（登録ボタンは出さない）。
+      $('#create').hidden = !catalog.canWrite || (tab === 'contracts' && catalog.sharedContracts);
       const states = {
         contracts: [],
         wearers: ['在籍', '休止', '退職'],
