@@ -23,9 +23,10 @@ class PickingEmbedAuthTest(unittest.TestCase):
         self.assertIn("location.replace('/')", body)
         # The unconditional replace that used to run for embed is gone from boot.
         boot = PICKING[PICKING.index('run(async()=>{const me=await api(\'/api/me\')'):]
-        boot_head = boot[:boot.index('if(role===\'owner\')')]
+        boot_head = boot[:boot.index("if(role==='owner'||user?.manage)")]
         self.assertIn('denyPickingAccess(true)', boot_head)
         self.assertNotIn("location.replace('/')", boot_head)
+        self.assertIn('user?.manage', boot_head)
 
     def test_parent_handles_picking_auth_and_reloads_drifted_iframe(self):
         self.assertIn("e.data.type==='picking-auth'", APP)

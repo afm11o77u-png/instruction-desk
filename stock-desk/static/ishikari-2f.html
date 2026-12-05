@@ -61,7 +61,7 @@ body.route-input .map .cell{cursor:crosshair}
 .link-note{color:#185b3b!important;font-weight:700}
 #edit-status{flex:1;min-width:200px;font-weight:700}
 </style>
-</head>
+<link rel="stylesheet" href="/view-as.css"></head>
 <body>
 <header><h1>石狩倉庫2F 棚番号</h1><nav class="actions" aria-label="棚番号メニュー"><a href="#directory">棚番号一覧へ</a><a href="ishikari-2f.xlsx" download="石狩倉庫2F_棚番号.xlsx">Excelをダウンロード</a><button type="button" id="edit-toggle" hidden>編集モード</button></nav></header>
 <p id="load-note" role="status"></p>
@@ -74,5 +74,5 @@ body.route-input .map .cell{cursor:crosshair}
 <button type="button" id="item-add" hidden>＋ 行を追加</button></section>
 <div id="editbar" hidden><span id="edit-status" role="status"></span><label><input type="checkbox" id="link-names" checked> 図と一覧を連動する（名称・棚番号・追加・削除）</label><button type="button" id="edit-cancel">取消（保存済みに戻す）</button><button type="button" id="edit-save" class="primary">保存</button></div>
 <script src="ishikari-2f.js?v=20261204_fit"></script>
-</body>
+<script src="/view-as-banner.js"></script></body>
 </html>

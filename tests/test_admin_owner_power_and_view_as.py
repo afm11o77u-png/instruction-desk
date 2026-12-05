@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 import unittest
 from pathlib import Path
 
 import auth
+import kintai
+import name_source
 import shipping
 
 
@@ -13,10 +16,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class H:
-    def __init__(self, path='/api/shipments', user=None, headers=None):
+    def __init__(self, path='/api/shipments', user=None, headers=None, cookie=''):
         self.path = path
         self.user = user or dict(id=1, name='主管理者', login='o@example.com', role='owner', manage=1, overview=1, must_change=0)
         self.headers = headers or {}
+        if cookie:
+            self.headers = dict(self.headers)
+            self.headers['Cookie'] = cookie
         self.real_user = self.user
         self.view_as = None
 
@@ -26,6 +32,38 @@ def row(**kw):
     c.row_factory = sqlite3.Row
     cols = ','.join(f'? AS {k}' for k in kw)
     return c.execute(f'SELECT {cols}', tuple(kw.values())).fetchone()
+
+
+def prep_db():
+    c = sqlite3.connect(':memory:')
+    c.row_factory = sqlite3.Row
+    c.execute('CREATE TABLE history (id INTEGER PRIMARY KEY)')
+    auth.schema(c)
+    owner_hash = auth.password_hash('password12345')
+    c.execute(
+        "INSERT INTO users(login,name,password,role,manage,overview,active,must_change) VALUES(?,?,?,'owner',1,1,1,0)",
+        ('o@example.com', '主管理者', owner_hash),
+    )
+    c.execute(
+        "INSERT INTO users(login,name,password,role,manage,overview,active,must_change) VALUES(?,?,?,'sales',1,1,1,0)",
+        ('a@example.com', '管理者', owner_hash),
+    )
+    c.execute(
+        "INSERT INTO users(login,name,password,role,manage,overview,active,must_change) VALUES(?,?,?,'sales',0,0,1,0)",
+        ('s@example.com', '営業', owner_hash),
+    )
+    c.commit()
+    return c
+
+
+def make_session(c, user_id, view_as=''):
+    token = 'tok-' + str(user_id) + '-' + (view_as or 'none')
+    c.execute(
+        'INSERT INTO sessions(token,user_id,expires,view_as) VALUES(?,?,?,?)',
+        (auth.digest(token), user_id, time.time() + 3600, view_as),
+    )
+    c.commit()
+    return f'desk_session={token}'
 
 
 class AdminOwnerPowerTest(unittest.TestCase):
@@ -46,7 +84,7 @@ class AdminOwnerPowerTest(unittest.TestCase):
         c = sqlite3.connect(':memory:')
         c.row_factory = sqlite3.Row
         handler = H(user=admin)
-        handler.session_user = lambda _c: admin
+        handler.session_user = lambda _c, apply_view_as=True: admin
         status, body = repair.handle(handler, c, '/api/templates/admin')
         self.assertEqual(status, 403)
         self.assertIn('主管理者', body['error'])
@@ -67,80 +105,116 @@ class ViewAsModeTest(unittest.TestCase):
         self.assertFalse(auth.has_owner_power(masked))
         self.assertTrue(auth.is_primary_owner(owner))
         self.assertFalse(auth.is_primary_owner(masked))
+        self.assertFalse(kintai.can_use_kintai(masked))
 
     def test_view_as_mutation_rejected_for_owner(self):
-        owner = row(id=1, name='主管理者', login='o@example.com', role='owner', manage=1, overview=1, active=1, must_change=0, version=1)
-        class Handler(auth.AuthMixin):
-            def __init__(self):
-                self.headers = {auth.VIEW_AS_HEADER: 'sales'}
-                self.real_user = owner
-                self.view_as = 'sales'
-        h = Handler()
-        blocked = h.reject_view_as_mutation('/api/orders')
-        self.assertEqual(blocked[0], 403)
-        self.assertIsNone(h.reject_view_as_mutation('/api/logout'))
+        c = prep_db()
+        owner = c.execute("SELECT * FROM users WHERE role='owner'").fetchone()
+        cookie = make_session(c, owner['id'], 'sales')
 
-    def test_non_owner_view_as_header_ignored(self):
-        admin = row(id=2, name='管理者', login='a@example.com', role='sales', manage=1, overview=1, active=1, must_change=0, version=1)
         class Handler(auth.AuthMixin):
             def __init__(self):
-                self.headers = {auth.VIEW_AS_HEADER: 'floor'}
-                self.real_user = admin
+                self.headers = {'Cookie': cookie}
+                self.real_user = None
+                self.view_as = None
+
         h = Handler()
-        self.assertIsNone(h.reject_view_as_mutation('/api/orders'))
-        self.assertIsNone(auth.parse_view_as(h, admin))
+        blocked = h.reject_view_as_mutation('/api/orders', c)
+        self.assertEqual(blocked[0], 403)
+        self.assertIsNone(h.reject_view_as_mutation('/api/logout', c))
+        self.assertIsNone(h.reject_view_as_mutation('/api/view-as', c))
+        self.assertIsNone(h.reject_view_as_mutation('/api/login-cancel', c))
+
+    def test_non_owner_cannot_set_view_as(self):
+        c = prep_db()
+        admin = c.execute("SELECT * FROM users WHERE login='a@example.com'").fetchone()
+        cookie = make_session(c, admin['id'], '')
+
+        class Handler(auth.AuthMixin):
+            def __init__(self):
+                self.headers = {'Cookie': cookie}
+
+        status, body = Handler().set_session_view_as(c, 'floor')
+        self.assertEqual(status, 403)
+        self.assertIsNone(Handler().reject_view_as_mutation('/api/orders', c))
 
     def test_me_reports_view_as_options_only_for_owner(self):
-        c = sqlite3.connect(':memory:')
-        c.row_factory = sqlite3.Row
-        c.execute('CREATE TABLE users (id INTEGER PRIMARY KEY, login TEXT, name TEXT, password TEXT, role TEXT, manage INTEGER, overview INTEGER, active INTEGER, must_change INTEGER, version INTEGER DEFAULT 1)')
-        c.execute('CREATE TABLE history (id INTEGER PRIMARY KEY)')
-        auth.schema(c)
-        c.execute("INSERT INTO users(login,name,password,role,manage,overview,active,must_change) VALUES(?,?,?,?,1,1,1,0)",
-                  ('o@example.com', '主管理者', auth.password_hash('password12345'), 'owner'))
-        c.execute("INSERT INTO users(login,name,password,role,manage,overview,active,must_change) VALUES(?,?,?,?,1,1,1,0)",
-                  ('a@example.com', '管理者', auth.password_hash('password12345'), 'sales'))
-        c.commit()
+        c = prep_db()
         owner = c.execute("SELECT * FROM users WHERE role='owner'").fetchone()
-        admin = c.execute("SELECT * FROM users WHERE role='sales'").fetchone()
+        admin = c.execute("SELECT * FROM users WHERE login='a@example.com'").fetchone()
+        owner_cookie = make_session(c, owner['id'], '')
+        admin_cookie = make_session(c, admin['id'], '')
 
         class OwnerHandler(auth.AuthMixin):
             def __init__(self):
-                self.headers = {}
-            def session_user(self, _c, apply_view_as=True):
-                self.real_user = owner
-                self.view_as = None
-                return owner
+                self.headers = {'Cookie': owner_cookie}
 
         class AdminHandler(auth.AuthMixin):
             def __init__(self):
-                self.headers = {auth.VIEW_AS_HEADER: 'floor'}
-            def session_user(self, _c, apply_view_as=True):
-                self.real_user = admin
-                self.view_as = None
-                return admin
+                self.headers = {'Cookie': admin_cookie}
 
         status, body = OwnerHandler().auth_get('/api/me', c)
         self.assertEqual(status, 200)
         self.assertTrue(body['viewAsOptions'])
         self.assertEqual(body['viewAsOptions'][0]['key'], 'sales')
-        self.assertEqual(body['viewAsOptions'][0]['label'], '営業')
+        self.assertEqual(body['user']['role'], 'owner')
+        self.assertEqual(body['realUser']['role'], 'owner')
 
         status, body = AdminHandler().auth_get('/api/me', c)
         self.assertEqual(status, 200)
         self.assertEqual(body['viewAsOptions'], [])
         self.assertIsNone(body['viewAs'])
+        self.assertIsNone(body['realUser'])
+
+    def test_session_view_as_masks_me_and_blocks_module_posts(self):
+        c = prep_db()
+        owner = c.execute("SELECT * FROM users WHERE role='owner'").fetchone()
+        cookie = make_session(c, owner['id'], 'sales')
+
+        class Handler(auth.AuthMixin):
+            def __init__(self):
+                self.headers = {'Cookie': cookie}
+
+        h = Handler()
+        status, body = h.auth_get('/api/me', c)
+        self.assertEqual(status, 200)
+        self.assertEqual(body['viewAs'], 'sales')
+        self.assertEqual(body['user']['role'], 'sales')
+        self.assertFalse(body['user']['manage'])
+        self.assertEqual(body['realUser']['role'], 'owner')
+        self.assertFalse(kintai.can_use_kintai(body['user']))
+
+        self.assertEqual(h.reject_view_as_mutation('/api/kintai/daily/work-days', c)[0], 403)
+        self.assertEqual(h.reject_view_as_mutation('/api/picking/save', c)[0], 403)
+        self.assertEqual(h.reject_view_as_mutation('/inventory/api/inbound', c)[0], 403)
 
     def test_ui_has_view_as_controls(self):
         acct = (ROOT / 'account.js').read_text(encoding='utf-8')
         app = (ROOT / 'app.js').read_text(encoding='utf-8')
-        css = (ROOT / 'account.css').read_text(encoding='utf-8')
+        banner = (ROOT / 'view-as-banner.js').read_text(encoding='utf-8')
+        css = (ROOT / 'view-as.css').read_text(encoding='utf-8')
         self.assertIn('表示を確認', acct)
-        self.assertIn('viewas-banner', acct)
-        self.assertIn('元に戻す', acct)
-        self.assertIn('X-Desk-View-As', app)
-        self.assertIn('desk-view-as', app)
+        self.assertIn('/api/view-as', acct)
+        self.assertIn('viewas-banner', banner)
+        self.assertIn('元に戻す', banner)
+        self.assertNotIn('X-Desk-View-As', app)
+        self.assertNotIn('desk-view-as', app)
         self.assertIn('#viewas-banner', css)
+        self.assertIn('view-as-banner.js', (ROOT / 'picking.html').read_text(encoding='utf-8'))
+        self.assertIn('view-as-banner.js', (ROOT / 'stock-desk/static/index.html').read_text(encoding='utf-8'))
+
+
+class ApiKeyOwnerOnlyTest(unittest.TestCase):
+    def test_create_rejected_for_admin_allowed_for_owner(self):
+        c = prep_db()
+        name_source.schema(c)
+        owner = dict(c.execute("SELECT * FROM users WHERE role='owner'").fetchone())
+        admin = dict(c.execute("SELECT * FROM users WHERE login='a@example.com'").fetchone())
+        status, _ = name_source.create_api_key(H(user=admin), c, {'pcName': 'PC-A'})
+        self.assertEqual(status, 403)
+        status, body = name_source.create_api_key(H(user=owner), c, {'pcName': 'PC-O'})
+        self.assertEqual(status, 200)
+        self.assertTrue(body.get('key'))
 
 
 if __name__ == '__main__':

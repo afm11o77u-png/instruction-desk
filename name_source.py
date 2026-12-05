@@ -169,12 +169,14 @@ def list_rows(handler, c):
     meta = json.loads(meta['value']) if meta else {}
     cols = [{'key': k, 'label': v} for k, v in COLUMNS]
     cols.insert(1, {'key': 'nameId', 'label': 'ネームID'})
+    import auth as auth_mod
     return 200, {
         'columns': cols,
         'syncFields': list(SYNC_FIELDS),
         'rows': [_row_dict(r) for r in _rows(c)],
         'meta': {'importedAt': meta.get('importedAt') or '', 'fileName': meta.get('fileName') or ''},
-        'canEdit': __import__('auth').has_owner_power(handler.user),
+        'canEdit': auth_mod.has_owner_power(handler.user),
+        'canManageApiKeys': auth_mod.is_primary_owner(handler.user),
     }
 
 
@@ -1445,8 +1447,18 @@ def api_v1_rows(handler, c):
     }, headers
 
 
+def _require_api_key_owner(user):
+    blocked = _require(user)
+    if blocked:
+        return blocked
+    from auth import is_primary_owner
+    if not is_primary_owner(user):
+        return 403, {'error': 'APIキーの発行・失効は主管理者だけが行えます。'}
+    return None
+
+
 def list_api_keys(handler, c):
-    blocked = _owner(handler.user)
+    blocked = _require_api_key_owner(handler.user)
     if blocked:
         return blocked
     rows = c.execute(
@@ -1468,7 +1480,7 @@ def list_api_keys(handler, c):
 
 
 def create_api_key(handler, c, d):
-    blocked = _owner(handler.user)
+    blocked = _require_api_key_owner(handler.user)
     if blocked:
         return blocked
     pc_name = _str((d or {}).get('pcName'))
@@ -1493,7 +1505,7 @@ def create_api_key(handler, c, d):
 
 
 def revoke_api_key(handler, c, d):
-    blocked = _owner(handler.user)
+    blocked = _require_api_key_owner(handler.user)
     if blocked:
         return blocked
     try:

@@ -37,9 +37,9 @@ async function loadNameSource(){
  try{ns=await api('/api/name-source')}catch(e){$('#nsstatus').textContent=e.message;return}
  $('#nsimport').hidden=$('#nsadd').hidden=!ns.canEdit;
  $('#nsjsonbox').hidden=!ns.canEdit;
- $('#nsapikeybox').hidden=!ns.canEdit;
+ $('#nsapikeybox').hidden=!ns.canManageApiKeys;
  nsPaint();
- if(ns.canEdit)nsLoadApiKeys();
+ if(ns.canManageApiKeys)nsLoadApiKeys();
 }
 window.loadNameSource=loadNameSource;
 nsMount();
