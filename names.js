@@ -124,7 +124,7 @@ function paintNameFormats(data){
  const box=$('#nameformats');
  const link=data.linkStatus==='対応'?`指示書デスクの顧客名と一致：${data.linkedName}`:'指示書デスクの顧客とは未対応です。名前だけでは結び付けていません。';
  const formats=(data.formats||[]).map(item=>({...item,sourceName:data.sourceName})).map(item=>`<button type="button" class="namecard" data-id="${item.id}"><span class="namesize-heading">${esc(nameSizeHeading(item))}</span>${nameChoicePictures(item)}<b>${esc(item.format)}</b><span class="namecolors">${namePaperChoices(item).length?nameChoiceSwatches(item):nameSwatches(item.colors,item.fixedColor,item.mixColors)}</span><span>${esc(item.placement)||'貼付け位置の指定なし'}</span>${item.needsReview?'<em>要確認</em>':''}</button>`).join('');
- const owner=currentUser?.role==='owner';
+ const owner=(typeof hasOwnerPower==='function'?hasOwnerPower():currentUser?.role==='owner');
  const childCount=(data.formats||[]).length;
  box.innerHTML=`<div class="namehead"><h2>${esc(data.sourceName)}</h2><p>${esc(link)}</p><p>${esc(data.reading)?`読み：${esc(data.reading)}`:''}</p>${owner?`<div class="namehead-actions"><button type="button" id="nameaddformat">この顧客に形式を追加</button><button type="button" class="danger" id="namedeletecustomer">この顧客を削除</button></div>`:''}</div><p class="namescale-note">大小を同じ縮尺で表示しています（実物大ではありません）。形式を開くと、見本をクリックして拡大できます。</p><div class="namegrid">${formats||'<p>形式はありません。</p>'}</div>`;
  box.querySelectorAll('.namecard').forEach(button=>button.onclick=()=>openNameFormat(Number(button.dataset.id)));
@@ -184,7 +184,7 @@ function paintNameDetail(item){
  const colors=choices.length?nameChoiceSwatches(item):nameSwatches(item.colors,item.fixedColor,item.mixColors);
  const displaySamples=choices.length?(item.samples||[]).flatMap(sample=>choices.map(color=>({...sample,displayKey:sample.id+'-'+color,paperColor:color,paperPreviewColor:color,condition:'先方指定',caption:'先方の指定に従い、緑・赤のどちらか1色を使用。氏名は見本です。'}))):(item.samples||[]);
  const mixNoteFor=value=>nameMixNote(value,item.mixColors);
- const samples=displaySamples.map(sample=>`<figure class="namesample"><p class="namesize-heading">${esc(nameSizeHeading(item))}</p>${sample.hasImage?`<button type="button" class="namezoom-trigger" data-namezoom="${sample.displayKey||sample.id}" aria-label="${esc(item.format)}の見本を拡大">${nameScalePicture({...item,paperPreviewColor:sample.paperPreviewColor},nameSampleUrl(sample.id),sample.paperColor||item.fixedColor)}<span class="namezoom-hint">クリックして拡大</span></button>`:nameScalePicture(item,null)}<figcaption>${sample.condition?esc(sample.condition)+'　':''}${esc(sample.paperColor)?`この条件の用紙色：${esc(sample.paperColor)}`:''}<br>${esc(sample.caption)}${mixNoteFor(sample.paperColor||item.fixedColor)?`<br>${esc(mixNoteFor(sample.paperColor||item.fixedColor))}`:''}</figcaption>${currentUser?.role==='owner'?`<button type="button" class="danger namesample-delete" data-delete-sample="${sample.id}">この画像を削除</button>`:''}</figure>`).join('');
+ const samples=displaySamples.map(sample=>`<figure class="namesample"><p class="namesize-heading">${esc(nameSizeHeading(item))}</p>${sample.hasImage?`<button type="button" class="namezoom-trigger" data-namezoom="${sample.displayKey||sample.id}" aria-label="${esc(item.format)}の見本を拡大">${nameScalePicture({...item,paperPreviewColor:sample.paperPreviewColor},nameSampleUrl(sample.id),sample.paperColor||item.fixedColor)}<span class="namezoom-hint">クリックして拡大</span></button>`:nameScalePicture(item,null)}<figcaption>${sample.condition?esc(sample.condition)+'　':''}${esc(sample.paperColor)?`この条件の用紙色：${esc(sample.paperColor)}`:''}<br>${esc(sample.caption)}${mixNoteFor(sample.paperColor||item.fixedColor)?`<br>${esc(mixNoteFor(sample.paperColor||item.fixedColor))}`:''}</figcaption>${(typeof hasOwnerPower==='function'?hasOwnerPower():currentUser?.role==='owner')?`<button type="button" class="danger namesample-delete" data-delete-sample="${sample.id}">この画像を削除</button>`:''}</figure>`).join('');
  const reasons=(item.reviewReasons||[]).filter(text=>!/書体|代替表示/.test(text)).map(text=>`<li>${esc(text)}</li>`).join('');
  const deptRole=paintNameDeptRoleSection(item);
  const departments=deptRole.hideInlineDepartments?'':(item.departments||[]).map(esc).join('、');
@@ -210,10 +210,10 @@ function paintNameDetail(item){
  paintNameReview(item);
  $('#namebody').querySelectorAll('[data-namezoom]').forEach(button=>button.onclick=()=>{const sample=displaySamples.find(x=>String(x.displayKey||x.id)===button.dataset.namezoom);if(sample)openNameZoom(item,sample)});
  const edit=$('#nameeditbtn');
- if(edit){edit.hidden=currentUser?.role!=='owner';edit.onclick=()=>openNameEditor(item)}
+ if(edit){edit.hidden=!(typeof hasOwnerPower==='function'?hasOwnerPower():currentUser?.role==='owner');edit.onclick=()=>openNameEditor(item)}
  $('#namebody').querySelectorAll('[data-delete-sample]').forEach(button=>button.onclick=()=>{const sample=item.samples.find(x=>String(x.id)===button.dataset.deleteSample);if(sample)confirmDeleteSample(item,sample)});
  const delFmt=$('#namedeleteformat');
- if(delFmt){delFmt.hidden=currentUser?.role!=='owner';delFmt.onclick=()=>confirmDeleteFormat(item)}
+ if(delFmt){delFmt.hidden=!(typeof hasOwnerPower==='function'?hasOwnerPower():currentUser?.role==='owner');delFmt.onclick=()=>confirmDeleteFormat(item)}
 }
 async function openNameFormat(id){
  const item=await api('/api/name-labels/formats/'+id);
@@ -221,7 +221,7 @@ async function openNameFormat(id){
  if(!$('#namedetail').open)$('#namedetail').showModal();
 }
 async function confirmDeleteCustomer(data,childCount){
- if(currentUser?.role!=='owner')return;
+ if(!(typeof hasOwnerPower==='function'?hasOwnerPower():currentUser?.role==='owner'))return;
  const n=Number(childCount)||0;
  const msg=`「${data.sourceName}」を削除しますか？\n\n子情報（形式）${n}件もまとめて一覧から非表示になります。\n見本画像ファイルは削除しません。後から「削除済み」から復元できます。\n\nキャンセルなら何も変わりません。`;
  if(!confirm(msg))return;
@@ -233,7 +233,7 @@ async function confirmDeleteCustomer(data,childCount){
  }catch(e){toast(e.message||'削除できませんでした。')}
 }
 async function confirmDeleteFormat(item){
- if(currentUser?.role!=='owner')return;
+ if(!(typeof hasOwnerPower==='function'?hasOwnerPower():currentUser?.role==='owner'))return;
  const msg=`「${item.format}」（顧客：${item.sourceName}）を削除しますか？\n\nこの形式と見本表示だけが一覧から消えます。顧客や他の形式は残ります。\n見本画像ファイルは削除しません。後から「削除済み」から復元できます。\n\nキャンセルなら何も変わりません。`;
  if(!confirm(msg))return;
  try{
@@ -249,7 +249,7 @@ function nameSampleLabel(sample){
  return parts.join('　')||sample.caption||`見本 ${sample.id}`;
 }
 async function confirmDeleteSample(item,sample){
- if(currentUser?.role!=='owner')return;
+ if(!(typeof hasOwnerPower==='function'?hasOwnerPower():currentUser?.role==='owner'))return;
  if((item.samples||[]).length<=1){toast('この形式に残っている最後の見本のため削除できません。不要な場合は「この形式を削除」を使ってください。');return}
  const msg=`「${item.format}」（顧客：${item.sourceName}）の見本「${nameSampleLabel(sample)}」を削除しますか？\n\nこの画像1件だけが表示から消えます。形式・顧客・他の見本は残ります。\n画像ファイルは削除しません。後から「削除済み」から復元できます。\n内容が変わるため、了承済みの場合は再確認が必要になります。\n\nキャンセルなら何も変わりません。`;
  if(!confirm(msg))return;
@@ -261,7 +261,7 @@ async function confirmDeleteSample(item,sample){
  }catch(e){toast(e.message||'削除できませんでした。')}
 }
 async function openNameDeleted(){
- if(currentUser?.role!=='owner')return;
+ if(!(typeof hasOwnerPower==='function'?hasOwnerPower():currentUser?.role==='owner'))return;
  const box=$('#namedeletedbody');
  box.innerHTML='<p>読み込んでいます。</p>';
  if(!$('#namedeleted').open)$('#namedeleted').showModal();
@@ -303,7 +303,7 @@ async function openNameDeleted(){
 }
 function syncNameDeletedButton(){
  const button=$('#namedeletedopen');
- if(button)button.hidden=currentUser?.role!=='owner';
+ if(button)button.hidden=!(typeof hasOwnerPower==='function'?hasOwnerPower():currentUser?.role==='owner');
 }
 $('#namesearch').onsubmit=e=>{e.preventDefault();loadNames(true)};
 $('#nameclose').onclick=()=>$('#namedetail').close();
@@ -387,7 +387,7 @@ function syncNameSize(){
  if(kind==='large'&&!$('#nameformwidth').value){$('#nameformwidth').value='80';$('#nameformheight').value='50'}
 }
 function openNameEditor(item,customer){
- if(currentUser?.role!=='owner')return;
+ if(!(typeof hasOwnerPower==='function'?hasOwnerPower():currentUser?.role==='owner'))return;
  nameEditing=item?{id:item.id,customerId:item.customerId}:customer?{id:null,customerId:customer.id}:null;
  $('#nameformerror').textContent='';
  $('#nameformtitle').textContent=item?'ネーム情報を修正':'ネーム情報を登録';
@@ -418,7 +418,7 @@ $('#nameformclose').onclick=()=>$('#nameform').close();
 $('#nameform').addEventListener('cancel',e=>{e.preventDefault();$('#nameform').close()});
 $('#nameedit').onsubmit=async e=>{
  e.preventDefault();
- if(currentUser?.role!=='owner'||$('#nameformsave').disabled)return;
+ if(!(typeof hasOwnerPower==='function'?hasOwnerPower():currentUser?.role==='owner')||$('#nameformsave').disabled)return;
  $('#nameformerror').textContent='';
  const file=$('#nameformimage').files[0];
  if(file&&file.size>8*1024*1024){$('#nameformerror').textContent='見本画像は8MBまでです。';return}
@@ -453,7 +453,7 @@ $('#nameedit').onsubmit=async e=>{
 
 function paintNameReview(item){
  const r=item.review||{};
- const owner=currentUser?.role==='owner';
+ const owner=(typeof hasOwnerPower==='function'?hasOwnerPower():currentUser?.role==='owner');
  const showConfirm=!!r.canConfirm||(owner&&r.status!=='了承');
  if(!showConfirm&&!owner)return;
  const panel=document.createElement('section');panel.className='name-review-panel';

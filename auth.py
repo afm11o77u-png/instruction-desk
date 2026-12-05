@@ -7,12 +7,90 @@ import workspace_config
 SESSION_IDLE_SECONDS=12*3600  # 無操作で切れるまで（操作のたびに延長）
 SESSION_REFRESH_SECONDS=60  # 延長の書き込み間隔
 
+# 主管理者の「表示を確認」で選べる権限（主管理者以外）。キーはセッション保存用。
+VIEW_AS_OPTIONS = (
+    ('sales', '営業'),
+    ('floor', '現場'),
+    ('floor2', '現場２'),
+    ('floor3', '現場３'),
+    ('warehouse', '倉庫担当'),
+    ('admin', '管理者'),
+)
+VIEW_AS_KEYS = {key for key, _ in VIEW_AS_OPTIONS}
+VIEW_AS_LABELS = dict(VIEW_AS_OPTIONS)
+VIEW_AS_MUTATION_ALLOWED = ('/api/logout', '/api/login-cancel', '/api/view-as')
+
 
 def _flag(user, key):
     """ログイン中の利用者（sqlite3.Row）でも dict でも、フラグを読む。Row には .get がないため。"""
     try:
         return bool(user[key])
     except (KeyError, IndexError):
+        return False
+
+
+def is_primary_owner(user):
+    """主管理者（role=owner）。管理メニュー専用判定に使う。"""
+    return bool(user) and user['role'] == 'owner'
+
+
+def has_owner_power(user):
+    """管理メニュー以外で主管理者相当。主管理者または管理者（manage）。"""
+    if not user:
+        return False
+    return user['role'] == 'owner' or _flag(user, 'manage')
+
+
+def _user_dict(user):
+    if user is None:
+        return None
+    if isinstance(user, dict):
+        return dict(user)
+    return {k: user[k] for k in user.keys()}
+
+
+def normalize_view_as(key):
+    key = (key or '').strip()
+    return key if key in VIEW_AS_KEYS else None
+
+
+def mask_for_view_as(user, view_as):
+    """確認用の見え方用に権限だけ差し替えた利用者辞書。本人の id/name はそのまま。"""
+    if not view_as or not user:
+        return user
+    data = _user_dict(user)
+    if view_as == 'admin':
+        data['role'] = 'sales'
+        data['manage'] = 1
+        data['overview'] = 1
+        data['mark_kintai'] = 0
+        data['sales_manager'] = 0
+    else:
+        data['role'] = view_as
+        data['manage'] = 0
+        data['overview'] = 0
+        data['mark_kintai'] = 0
+        data['sales_manager'] = 0
+    return data
+
+
+def view_as_denied():
+    return 403, {'error': '表示の確認中は登録・変更・削除などの更新操作はできません。'}
+
+
+def _session_token(handler):
+    try:
+        cookie = SimpleCookie(handler.headers.get('Cookie', ''))
+        return cookie['desk_session'].value
+    except (KeyError, Exception):
+        return None
+
+
+def sessions_have_view_as(c):
+    """旧DB互換: sessions に view_as 列があるか。"""
+    try:
+        return 'view_as' in {r['name'] for r in c.execute('PRAGMA table_info(sessions)')}
+    except Exception:
         return False
 
 
@@ -37,7 +115,7 @@ def stock_can_write(user):
     """在庫数量・マスタを変更できる人。倉庫担当は含めない。"""
     if not user:
         return False
-    return user['role'] == 'owner' or _flag(user, 'manage')
+    return has_owner_power(user)
 
 
 def session_cookie(token):
@@ -107,7 +185,10 @@ def schema(c):
         c.execute('ALTER TABLE users ADD COLUMN mark_kintai INTEGER NOT NULL DEFAULT 0')
     if 'sales_manager' not in cols:
         c.execute('ALTER TABLE users ADD COLUMN sales_manager INTEGER NOT NULL DEFAULT 0')
-    c.execute('CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires REAL NOT NULL)')
+    c.execute('CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires REAL NOT NULL, view_as TEXT NOT NULL DEFAULT \'\')')
+    session_cols={r['name'] for r in c.execute('PRAGMA table_info(sessions)')}
+    if 'view_as' not in session_cols:
+        c.execute("ALTER TABLE sessions ADD COLUMN view_as TEXT NOT NULL DEFAULT ''")
     c.execute('CREATE TABLE IF NOT EXISTS login_gates (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires REAL NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS auth_attempts (key TEXT PRIMARY KEY, count INTEGER NOT NULL, until REAL NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at TEXT NOT NULL, actor_id INTEGER, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL)')
@@ -141,24 +222,96 @@ def identity(d):
     return login,name
 
 class AuthMixin:
-    def session_user(self,c):
-        try:
-            cookie=SimpleCookie(self.headers.get('Cookie','')); token=cookie['desk_session'].value
-        except (KeyError, Exception): return None
+    def session_user(self,c, apply_view_as=True):
+        token=_session_token(self)
+        if not token:
+            self.real_user=None; self.view_as=None; return None
         now=time.time()
-        row=c.execute('SELECT u.*, s.expires AS session_expires FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.active=1',(digest(token),now)).fetchone()
+        has_view_as=sessions_have_view_as(c)
+        if has_view_as:
+            row=c.execute('SELECT u.*, s.expires AS session_expires, s.view_as AS session_view_as FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.active=1',(digest(token),now)).fetchone()
+        else:
+            row=c.execute('SELECT u.*, s.expires AS session_expires FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.active=1',(digest(token),now)).fetchone()
         if row and row['session_expires']<now+SESSION_IDLE_SECONDS-SESSION_REFRESH_SECONDS:
             # 操作中は延長（最後の操作から SESSION_IDLE_SECONDS で切れる）
             c.execute('UPDATE sessions SET expires=? WHERE token=?',(now+SESSION_IDLE_SECONDS,digest(token)))
             c.commit()
             if not getattr(self,'cookie',None):
                 self.cookie=session_cookie(token)
+        self.real_user=row
+        view_as=None
+        raw_view=''
+        if has_view_as and row:
+            try:
+                raw_view=row['session_view_as'] or ''
+            except (KeyError, IndexError):
+                raw_view=''
+        if row and is_primary_owner(row):
+            view_as=normalize_view_as(raw_view)
+            if has_view_as and raw_view and not view_as:
+                c.execute("UPDATE sessions SET view_as='' WHERE token=?",(digest(token),))
+                c.commit()
+        elif row and has_view_as and raw_view:
+            # 主管理者以外に残った確認状態は捨てる
+            c.execute("UPDATE sessions SET view_as='' WHERE token=?",(digest(token),))
+            c.commit()
+        self.view_as=view_as
+        if apply_view_as and self.view_as:
+            return mask_for_view_as(row, self.view_as)
         return row
+
+    def reject_view_as_mutation(self, path, c=None):
+        """確認中の更新系を拒否。許可パス以外は 403。"""
+        if path in VIEW_AS_MUTATION_ALLOWED:
+            return None
+        if c is None:
+            return None
+        try:
+            self.session_user(c, apply_view_as=False)
+        except TypeError:
+            self.session_user(c)
+        if getattr(self, 'view_as', None):
+            return view_as_denied()
+        return None
+
+    def set_session_view_as(self, c, key):
+        """主管理者のセッションに確認用の権限キーを保存。空で解除。"""
+        token=_session_token(self)
+        if not token:
+            return 401, {'error': 'ログインしてください。'}
+        if not sessions_have_view_as(c):
+            # schema 適用前でも設定できるよう列を足す
+            c.execute("ALTER TABLE sessions ADD COLUMN view_as TEXT NOT NULL DEFAULT ''")
+        real=self.session_user(c, apply_view_as=False)
+        if not real:
+            return 401, {'error': 'ログインしてください。'}
+        if not is_primary_owner(real):
+            return 403, {'error': '表示の確認は主管理者だけが使えます。'}
+        if key in (None, ''):
+            value=''
+            view_as=None
+        else:
+            view_as=normalize_view_as(key)
+            if not view_as:
+                return 400, {'error': '確認する権限を選んでください。'}
+            value=view_as
+        c.execute('UPDATE sessions SET view_as=? WHERE token=?',(value, digest(token)))
+        self.view_as=view_as
+        return 200, {
+            'ok': True,
+            'viewAs': view_as,
+            'viewAsLabel': VIEW_AS_LABELS.get(view_as) if view_as else None,
+            'user': public(mask_for_view_as(real, view_as) if view_as else real),
+            'realUser': public(real),
+        }
 
     def new_session(self,c,uid):
         token=secrets.token_urlsafe(32)
         c.execute('DELETE FROM sessions WHERE expires<=?',(time.time(),))
-        c.execute('INSERT INTO sessions VALUES(?,?,?)',(digest(token),uid,time.time()+SESSION_IDLE_SECONDS))
+        if sessions_have_view_as(c):
+            c.execute('INSERT INTO sessions(token,user_id,expires,view_as) VALUES(?,?,?,?)',(digest(token),uid,time.time()+SESSION_IDLE_SECONDS,''))
+        else:
+            c.execute('INSERT INTO sessions(token,user_id,expires) VALUES(?,?,?)',(digest(token),uid,time.time()+SESSION_IDLE_SECONDS))
         self.cookie=[session_cookie(token),'desk_gate=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0']
 
     def gate_user(self,c):
@@ -184,8 +337,19 @@ class AuthMixin:
 
     def auth_get(self,path,c):
         if path=='/api/me':
-            u=self.session_user(c)
-            return 200,{'setup':not c.execute('SELECT 1 FROM users LIMIT 1').fetchone(),'user':public(u) if u else None,'show_top_menu':workspace_config.SHOW_TOP_MENU}
+            real=self.session_user(c, apply_view_as=False)
+            view_as=getattr(self, 'view_as', None)
+            effective=mask_for_view_as(real, view_as) if view_as else real
+            body={
+                'setup':not c.execute('SELECT 1 FROM users LIMIT 1').fetchone(),
+                'user':public(effective) if effective else None,
+                'realUser':public(real) if real and is_primary_owner(real) else None,
+                'show_top_menu':workspace_config.SHOW_TOP_MENU,
+                'viewAs':view_as,
+                'viewAsLabel':VIEW_AS_LABELS.get(view_as) if view_as else None,
+                'viewAsOptions':[{'key':k,'label':lab} for k,lab in VIEW_AS_OPTIONS] if real and is_primary_owner(real) else [],
+            }
+            return 200, body
         u=self.session_user(c)
         if not u: return 401,{'error':'ログインしてください。'}
         if u['must_change']: return 403,{'error':'最初に仮パスワードを変更してください。'}
@@ -200,6 +364,8 @@ class AuthMixin:
         return None
 
     def auth_post(self,path,d,c):
+        if path=='/api/view-as':
+            return self.set_session_view_as(c, (d or {}).get('viewAs'))
         u=self.session_user(c)
         if path=='/api/setup':
             if c.execute('SELECT 1 FROM users LIMIT 1').fetchone(): return 409,{'error':'初回設定は完了しています。ログインしてください。'}

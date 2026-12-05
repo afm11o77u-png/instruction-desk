@@ -74,7 +74,9 @@ class HideTopMenuHTTPTest(unittest.TestCase):
             auth.schema(c)
             c.commit()
         class Handler(server.Handler):
-            def session_user(self, c):
+            def session_user(self, c, apply_view_as=True):
+                self.real_user = None
+                self.view_as = None
                 return None
             def log_message(self, *args):
                 pass

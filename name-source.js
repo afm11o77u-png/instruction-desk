@@ -32,14 +32,14 @@ function nsMount(){
  $('#nstable').addEventListener('click',nsClick);
 }
 async function loadNameSource(){
- if(currentUser?.role!=='owner'){const desk=document.getElementById('namesourcedesk');if(desk)desk.hidden=true;return}
+ if(!(typeof hasOwnerPower==='function'?hasOwnerPower():currentUser?.role==='owner')){const desk=document.getElementById('namesourcedesk');if(desk)desk.hidden=true;return}
  nsMount();$('#namesourcedesk').hidden=false;
  try{ns=await api('/api/name-source')}catch(e){$('#nsstatus').textContent=e.message;return}
  $('#nsimport').hidden=$('#nsadd').hidden=!ns.canEdit;
  $('#nsjsonbox').hidden=!ns.canEdit;
- $('#nsapikeybox').hidden=!ns.canEdit;
+ $('#nsapikeybox').hidden=!ns.canManageApiKeys;
  nsPaint();
- if(ns.canEdit)nsLoadApiKeys();
+ if(ns.canManageApiKeys)nsLoadApiKeys();
 }
 window.loadNameSource=loadNameSource;
 nsMount();

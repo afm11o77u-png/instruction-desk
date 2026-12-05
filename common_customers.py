@@ -40,7 +40,8 @@ def directory(c,stock_path,user):
             ids={n['id'] for n in nodes}
             row.update(rentalEnabled=cid in rental_ids,updatedAt=raw['updated_at'],regions=sum(n['kind']=='region' for n in nodes),sites=sum(n['kind']=='site' for n in nodes),contractCount=len(contracts),staffNames=sorted({staff[x['user_id']] for x in org['staff_scopes'] if x['node_id'] in ids and x['user_id'] in staff}|{staff[x] for x in [cfg.get('primary_user_id'),cfg.get('backup_user_id')] if x in staff}),webEnabled=any(x['customer_id']==cid for x in org.get('request_pages',[])),stockEnabled=bool(s.execute('SELECT 1 FROM customer_products WHERE customer_id=? LIMIT 1',(cid,)).fetchone()))
             result.append(row)
-    return dict(customers=result,canWrite=can_write(user),isOwner=user['role']=='owner')
+    from auth import has_owner_power
+    return dict(customers=result,canWrite=can_write(user),isOwner=has_owner_power(user))
 
 def save(stock_path,user,body):
     import stock
@@ -95,7 +96,8 @@ def import_excel(stock_path,user,body):
 def unify(c,stock_path,user,apply=False,expected=None):
     import stock
     access(user)
-    if user['role']!='owner':raise PermissionError('表記揺れの統合は主管理者が行います。')
+    from auth import has_owner_power
+    if not has_owner_power(user):raise PermissionError('表記揺れの統合は主管理者・管理者が行います。')
     with closing(stock.connect(stock_path)) as s, s:
         s.execute('BEGIN IMMEDIATE')
         preview=stock.preview_customer_duplicates(s)

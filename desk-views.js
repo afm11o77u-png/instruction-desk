@@ -55,7 +55,7 @@
   /* 作業状況の変更計画。プルダウンと同じ条件（主管理者のみ・下書きは対象外・同じ状況は何もしない）。 */
   function planStatusMove(order, target, user, states) {
     if (!order) return { ok: false, error: '指示書が見つかりません。' };
-    if (!user || user.role !== 'owner') return { ok: false, error: '作業状況の修正は主管理者だけができます。' };
+    if (!user || !(user.role === 'owner' || user.manage)) return { ok: false, error: '作業状況の修正は主管理者・管理者だけができます。' };
     if (!Array.isArray(states) || !states.includes(target) || target === '下書き') return { ok: false, error: '作業状況を選択してください。' };
     if (order.status === '下書き') return { ok: false, error: '下書きの投函は指示書一覧または編集画面から行ってください。' };
     if (order.status === target) return { ok: false, same: true };

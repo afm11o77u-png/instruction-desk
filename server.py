@@ -6,7 +6,7 @@ from pathlib import Path
 from contextlib import closing
 from datetime import datetime, date, timedelta
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
-from auth import AuthMixin, schema, _flag, can_open_stock, stock_can_write, stock_shelves_only, STOCK_SHELVES_ONLY_PATHS, stock_shelves_only, STOCK_SHELVES_ONLY_PATHS
+from auth import AuthMixin, schema, _flag, can_open_stock, stock_can_write, stock_shelves_only, STOCK_SHELVES_ONLY_PATHS, has_owner_power, is_primary_owner
 import templates
 import label_sets
 import fixed_label_formats
@@ -43,6 +43,22 @@ DATA.mkdir(parents=True, exist_ok=True)
 DB = DATA / 'instructions.sqlite3'
 STOCK_DB = DATA / 'stock.sqlite3'
 RENTAL_DB = DATA / 'rental.sqlite3'
+VIEW_AS_HTML_INJECT = '<link rel="stylesheet" href="/view-as.css"><script src="/view-as-banner.js"></script>'
+
+
+def inject_view_as_assets(html_bytes):
+    """request-web.html など未編集の HTML に表示確認帯を差し込む。"""
+    try:
+        text = html_bytes.decode('utf-8')
+    except UnicodeDecodeError:
+        return html_bytes
+    if 'view-as-banner.js' in text:
+        return html_bytes
+    marker = '</body>'
+    idx = text.lower().rfind(marker)
+    if idx < 0:
+        return html_bytes
+    return (text[:idx] + VIEW_AS_HTML_INJECT + text[idx:]).encode('utf-8')
 def _stock_root():
     # Prefer nested stock-desk inside this repo; keep legacy paths as transition fallbacks.
     nested = ROOT / 'stock-desk'
@@ -115,6 +131,12 @@ def initialize():
             import restore_approvals
             restore_approvals.restore_name_approvals_safe(c)
         except Exception:
+            pass
+        # 再起動で表示確認を解除（ログアウト以外でもセッション内の確認状態を空にする）
+        try:
+            if 'view_as' in {r['name'] for r in c.execute('PRAGMA table_info(sessions)')}:
+                c.execute("UPDATE sessions SET view_as=''")
+        except sqlite3.Error:
             pass
         if not c.execute("SELECT 1 FROM settings WHERE key='seeded'").fetchone():
             customers = ['ダミー顧客A', 'ダミー顧客B', 'ダミー顧客C', 'ダミー顧客D']
@@ -260,7 +282,7 @@ def tune_flags(handler,d):
         c.execute('BEGIN IMMEDIATE')
         current=handler.session_user(c)
         if not current or current['must_change']: return 401, {'error':'ログインし直してください。'}
-        if current['role']!='owner': return 403, {'error':'確認用の変更は主管理者だけができます。'}
+        if not has_owner_power(current): return 403, {'error':'確認用の変更は主管理者・管理者が行えます。'}
         row=c.execute('SELECT * FROM orders WHERE id=?',(d['id'],)).fetchone()
         if not row: return 404, {'error':'指示書が見つかりません。'}
         if row['version']!=d.get('version'): return 409, {'error':'別の画面で更新されました。一覧を更新してください。'}
@@ -328,7 +350,7 @@ def debug_flags(handler,d):
         c.execute('BEGIN IMMEDIATE')
         current=handler.session_user(c)
         if not current or current['must_change']: return 401, {'error':'ログインし直してください。'}
-        if current['role']!='owner': return 403, {'error':'確認用の変更は主管理者だけができます。'}
+        if not has_owner_power(current): return 403, {'error':'確認用の変更は主管理者・管理者が行えます。'}
         people={r['id']:r['name'] for r in c.execute("SELECT id,name FROM users WHERE active=1 AND role IN ('owner','floor')")}
         updated=[]
         for item in raw:
@@ -390,7 +412,7 @@ def status_flag(handler,d):
         c.execute('BEGIN IMMEDIATE')
         current=handler.session_user(c)
         if not current or current['must_change']: return 401, {'error':'ログインし直してください。'}
-        if current['role']!='owner': return 403, {'error':'作業状況の修正は主管理者だけができます。'}
+        if not has_owner_power(current): return 403, {'error':'作業状況の修正は主管理者・管理者が行えます。'}
         row=c.execute('SELECT * FROM orders WHERE id=?',(d['id'],)).fetchone()
         if not row: return 404, {'error':'指示書が見つかりません。'}
         if row['version']!=d.get('version'): return 409, {'error':'別の画面で更新されています。一覧を更新してください。操作は実行していません。'}
@@ -413,7 +435,7 @@ def print_flag(handler,d):
         c.execute('BEGIN IMMEDIATE')
         current=handler.session_user(c)
         if not current or current['must_change']: return 401, {'error':'ログインし直してください。'}
-        if current['role']!='owner': return 403, {'error':'印刷の修正は主管理者だけができます。'}
+        if not has_owner_power(current): return 403, {'error':'印刷の修正は主管理者・管理者が行えます。'}
         row=c.execute('SELECT * FROM orders WHERE id=?',(d['id'],)).fetchone()
         if not row: return 404, {'error':'指示書が見つかりません。'}
         if row['version']!=d.get('version'): return 409, {'error':'別の画面で更新されています。一覧を更新してください。操作は実行していません。'}
@@ -475,7 +497,7 @@ def complete_shipped(handler,d):
         c.execute('BEGIN IMMEDIATE')
         current=handler.session_user(c)
         if not current or current['must_change']: return 401, {'error':'ログインし直してください。'}
-        if current['role'] not in ('owner','sales'): return 403, {'error':'完了への変更は営業と主管理者が行えます。'}
+        if current['role'] not in ('owner','sales') and not has_owner_power(current): return 403, {'error':'完了への変更は営業と主管理者・管理者が行えます。'}
         updated=[]
         for item in items:
             row=c.execute('SELECT * FROM orders WHERE id=?',(item['id'],)).fetchone()
@@ -533,7 +555,7 @@ def ship_order(handler,d):
         c.execute('BEGIN IMMEDIATE')
         current=handler.session_user(c)
         if not current or current['must_change']: return 401, {'error':'ログインし直してください。'}
-        if current['role'] not in ('owner','floor'): return 403, {'error':'出荷仕分けは現場と主管理者が使用します。'}
+        if current['role'] not in ('owner','floor') and not has_owner_power(current): return 403, {'error':'出荷仕分けは現場と主管理者・管理者が使用します。'}
         worker=c.execute("SELECT id,name FROM users WHERE id=? AND active=1 AND role IN ('owner','floor')",(worker_id,)).fetchone()
         if not worker: return 400, {'error':'作業者を選び直してください。'}
         row=find_order_by_number(c, raw)
@@ -782,7 +804,7 @@ def floor_progress(handler,d):
         c.execute('BEGIN IMMEDIATE')
         current=handler.session_user(c)
         if not current or current['must_change']: return 401, {'error':'ログインし直してください。'}
-        if current['role'] not in ('owner','floor'): return 403, {'error':'現場進捗の登録は現場と主管理者が行えます。'}
+        if current['role'] not in ('owner','floor') and not has_owner_power(current): return 403, {'error':'現場進捗の登録は現場と主管理者・管理者が行えます。'}
         row=c.execute('SELECT * FROM orders WHERE id=?',(d['id'],)).fetchone()
         if not row: return 404, {'error':'指示書が見つかりません。'}
         if row['version']!=d['version']: return 409, {'error':'別の画面で更新されました。入力内容は残しています。一覧を更新してから、もう一度保存してください。'}
@@ -831,7 +853,7 @@ def due_confirm(handler,d):
         c.execute('BEGIN IMMEDIATE')
         current=handler.session_user(c)
         if not current or current['must_change']: return 401, {'error':'ログインし直してください。'}
-        if current['role'] not in ('owner','sales'): return 403, {'error':'納期の確認は営業と主管理者が行えます。'}
+        if current['role'] not in ('owner','sales') and not has_owner_power(current): return 403, {'error':'納期の確認は営業と主管理者・管理者が行えます。'}
         row=c.execute('SELECT * FROM orders WHERE id=?',(d['id'],)).fetchone()
         if not row: return 404, {'error':'指示書が見つかりません。'}
         if row['version']!=d['version']: return 409, {'error':'別の画面で更新されました。入力内容は残しています。一覧を更新してから、もう一度保存してください。'}
@@ -856,14 +878,13 @@ def due_confirm(handler,d):
         return 200, record(c.execute('SELECT * FROM orders WHERE id=?',(row['id'],)).fetchone())
 
 def posted_only_admin(user):
-    flags = dict(user)
-    return flags['role'] != 'owner' and bool(flags.get('manage') or flags.get('overview'))
+    """旧: 管理者は下書き以外のみ。管理者を主管理者相当にしたため常に False。"""
+    return False
 
 
 def can_access(user,payload):
     if user['role'] in ('floor2','floor3','warehouse'): return False
-    if user['role']=='owner': return True
-    if posted_only_admin(user): return payload.get('status') != '下書き'
+    if has_owner_power(user): return True
     if user['role']=='floor': return payload.get('status')!='下書き'
     return user['id'] in (payload.get('authorId'),payload.get('assigneeId'))
 
@@ -1164,14 +1185,14 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             return self.reply(403, {'error':'現場３は在庫管理の「石狩倉庫2F 棚番号」だけを見られます。'})
         # overview-only and 倉庫担当 are read-only for stock quantity changes. 現場３（棚番号だけ）も見るだけ。
         can_write = False if shelves_only else stock_can_write(u)
-        actor = {'id': u['id'], 'name': u['name'], 'role': u['role']}
+        actor = {'id': u['id'], 'name': u['name'], 'role': u['role'], 'manage': int(bool(_flag(u, 'manage')))}
         ensure_stock()
         if path in ('/inventory/api/ishikari-2f','/inventory/ishikari-2f.xlsx'):
             return self.serve_ishikari_shelves(method, path, u, can_write)
         if path.startswith('/inventory/api'):
             api_path=path[len('/inventory'):] or '/'
-            # 商品登録の全削除（検証用）は主管理者のみ（manage 権限でも不可）
-            if api_path in ('/api/products/registry-wipe', '/api/products/registry-wipe/preview') and u['role']!='owner':
+            # 商品登録の全削除（検証用）は主管理者のみ（manage・表示確認中は不可）
+            if api_path in ('/api/products/registry-wipe', '/api/products/registry-wipe/preview') and not is_primary_owner(u):
                 return self.reply(403, {'error':'商品登録の全削除は主管理者だけが実行できます。', 'deleted': False})
             if method=='GET':
                 return self.reply(*stockdesk().api_get(STOCK_DB, 'desk', api_path, parse_qs(parsed.query), can_write=can_write, actor=actor))
@@ -1256,7 +1277,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 user = self.session_user(c)
                 if not user or user['must_change']:
                     return self.reply(401, {'error': 'ログインし直してください。'})
-                can_edit = not shared or user['role'] == 'owner'
+                can_edit = not shared or has_owner_power(user)
                 if shared and (not kintai.can_use_kintai(user) or (save and not can_edit)):
                     return self.reply(403, {'error': '連絡メモを操作する権限がありません。'})
                 query = parse_qs(urlsplit(self.path).query)
@@ -1588,7 +1609,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             try:
                 if path.endswith('/info'):
                     name_exe.check_user(u)
-                    owner=u['role']=='owner'
+                    owner=has_owner_power(u)
                     meta=name_exe.info(DATA)
                     setup=name_setup.info(DATA)
                     data={'exe': dict(meta) if meta else None, 'setup': dict(setup) if setup else None, 'canUpload': owner, 'maxBytes': name_setup.MAX_BYTES}
@@ -1665,7 +1686,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             return self.reply(200,rows)
         if path in ('/kintai', '/kintai/attendance', '/kintai/register', '/kintai/summary', '/kintai/daily'):
             path = '/'
-        files={'/contract-products.js':'contract-products.js','/customer-data.js':'customer-data.js','/workspace-switcher.js':'workspace-switcher.js','/workspace-switcher.css':'workspace-switcher.css','/customer-directory.js':'customer-directory.js','/customer-contracts':'request-web.html','/request-organizations.js':'request-organizations.js','/request-web':'request-web.html','/request-web.css':'request-web.css','/request-web.js':'request-web.js','/web-request-extras.js':'web-request-extras.js','/web-request-desk.js':'web-request-desk.js','/collection-days-import.js':'collection-days-import.js','/request-building.png':'request-building.png','/memos.js':'memos.js','/repair.js':'repair.js','/repair.css':'repair.css','/shipping.js':'shipping.js','/placement.js':'placement.js','/names.js':'names.js','/name-source.js':'name-source.js','/name-source.css':'name-source.css','/size-sheets.js':'size-sheets.js','/size-sheets.css':'size-sheets.css','/kintai.js':'kintai.js','/kintai-tot-attendance.js':'kintai-tot-attendance.js','/kintai-shift.js':'kintai-shift.js','/kintai-bihin.js':'kintai-bihin.js','/kintai-crimp.js':'kintai-crimp.js','/picking':'picking.html','/picking-history':'picking-history.html','/users':'users.html','/users.js':'users.js','/users.css':'users.css','/picking-history.js':'picking-history.js','/picking-board':'picking-board.html','/picking-board.js':'picking-board.js','/picking.js':'picking.js','/picking-route.js':'picking-route.js','/picking.css':'picking.css','/':'index.html','/personal-formats.js':'personal-formats.js','/app.js':'app.js','/work-batches.js':'work-batches.js','/picking-sort.js':'picking-sort.js','/processed-stats.js':'processed-stats.js','/barcode-delivery.js':'barcode-delivery.js','/style.css':'style.css','/account.js':'account.js','/account.css':'account.css','/box_ticket.js':'box_ticket.js','/fixed_label.js':'fixed_label.js','/handwrite_label.js':'handwrite_label.js','/label_paste.js':'label_paste.js','/sheet.js':'sheet.js','/sheet.css':'sheet.css','/display-mode.js':'display-mode.js','/display-mode.css':'display-mode.css','/desk-views.js':'desk-views.js','/desk-views.css':'desk-views.css','/logo.jpg':'logo.jpg','/favicon.png':'favicon.png','/mascots.png':'mascots.png'}
+        files={'/contract-products.js':'contract-products.js','/customer-data.js':'customer-data.js','/workspace-switcher.js':'workspace-switcher.js','/workspace-switcher.css':'workspace-switcher.css','/customer-directory.js':'customer-directory.js','/customer-contracts':'request-web.html','/request-organizations.js':'request-organizations.js','/request-web':'request-web.html','/request-web.css':'request-web.css','/request-web.js':'request-web.js','/web-request-extras.js':'web-request-extras.js','/web-request-desk.js':'web-request-desk.js','/collection-days-import.js':'collection-days-import.js','/request-building.png':'request-building.png','/memos.js':'memos.js','/repair.js':'repair.js','/repair.css':'repair.css','/shipping.js':'shipping.js','/placement.js':'placement.js','/names.js':'names.js','/name-source.js':'name-source.js','/name-source.css':'name-source.css','/size-sheets.js':'size-sheets.js','/size-sheets.css':'size-sheets.css','/kintai.js':'kintai.js','/kintai-tot-attendance.js':'kintai-tot-attendance.js','/kintai-shift.js':'kintai-shift.js','/kintai-bihin.js':'kintai-bihin.js','/kintai-crimp.js':'kintai-crimp.js','/picking':'picking.html','/picking-history':'picking-history.html','/users':'users.html','/users.js':'users.js','/users.css':'users.css','/picking-history.js':'picking-history.js','/picking-board':'picking-board.html','/picking-board.js':'picking-board.js','/picking.js':'picking.js','/picking-route.js':'picking-route.js','/picking.css':'picking.css','/':'index.html','/personal-formats.js':'personal-formats.js','/app.js':'app.js','/work-batches.js':'work-batches.js','/picking-sort.js':'picking-sort.js','/processed-stats.js':'processed-stats.js','/barcode-delivery.js':'barcode-delivery.js','/style.css':'style.css','/account.js':'account.js','/account.css':'account.css','/view-as-banner.js':'view-as-banner.js','/view-as.css':'view-as.css','/box_ticket.js':'box_ticket.js','/fixed_label.js':'fixed_label.js','/handwrite_label.js':'handwrite_label.js','/label_paste.js':'label_paste.js','/sheet.js':'sheet.js','/sheet.css':'sheet.css','/display-mode.js':'display-mode.js','/display-mode.css':'display-mode.css','/desk-views.js':'desk-views.js','/desk-views.css':'desk-views.css','/logo.jpg':'logo.jpg','/favicon.png':'favicon.png','/mascots.png':'mascots.png'}
         if path in ('/customer-data.js', '/customer-directory.js', '/customer-contracts', '/request-organizations.js', '/collection-days-import.js', '/request-web', '/request-web.css', '/request-web.js', '/request-building.png'):
             with closing(connect()) as c:
                 request_user = self.session_user(c)
@@ -1697,7 +1718,10 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if path in files:
             f=local_assets.path(files[path]) if files[path] in local_assets.MOVED else ROOT/files[path]
             if not f.is_file(): return self.reply(404,{'error':'not found'})
-            return self.reply(200,f.read_bytes(),{'html':'text/html; charset=utf-8','js':'text/javascript; charset=utf-8','css':'text/css; charset=utf-8','jpg':'image/jpeg','png':'image/png'}[f.suffix[1:]])
+            data=f.read_bytes()
+            if files[path]=='request-web.html':
+                data=inject_view_as_assets(data)
+            return self.reply(200,data,{'html':'text/html; charset=utf-8','js':'text/javascript; charset=utf-8','css':'text/css; charset=utf-8','jpg':'image/jpeg','png':'image/png'}[f.suffix[1:]])
         if path.startswith('/fixed-label/'):
             rel=path[len('/fixed-label/'):]
             if not rel or '/' in rel or rel in ('.','..') or '..' in rel:
@@ -1714,6 +1738,9 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
     def do_POST(self):
         if self.headers.get('Host') not in ALLOWED_HOSTS: return self.reply(403, {'error':'接続先アドレスを確認してください。'})
         route=self.path.split('?')[0]
+        with connect() as c:
+            blocked=self.reject_view_as_mutation(route, c)
+            if blocked: return self.reply(*blocked)
         if route.startswith('/inventory/'):
             if migration.is_busy(): return self.reply(503, {'error':'移行処理の実行中です。完了するまで操作を待ってください。'})
             return self.serve_inventory('POST')
@@ -2144,8 +2171,6 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                         return self.reply(401, {'error': 'ログインし直してください。'})
                     if current['role'] in ('floor', 'floor2', 'floor3', 'warehouse'):
                         return self.reply(403, {'error': 'この権限では指示書を投函できません。'})
-                    if posted_only_admin(current):
-                        return self.reply(403, {'error':'管理者は投函待ちの指示書を操作できません。'})
                     if not isinstance(d, dict):
                         raise ValueError('投函する指示書を選んでください。')
                     code, result = post_ready_orders(c, current, d.get('orders'), datetime.now().isoformat(timespec='seconds'))
@@ -2159,8 +2184,6 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if not current or current['must_change']: return self.reply(401,{'error':'ログインし直してください。'})
                 if current['role'] in ('floor2','floor3','warehouse'): return self.reply(403,{'error':'この権限では指示書を変更できません。'})
                 if current['role']=='floor': return self.reply(403,{'error':'現場の指示書は閲覧専用です。変更は営業担当者に依頼してください。'})
-                if posted_only_admin(current) and payload['status'] == '下書き':
-                    return self.reply(403, {'error':'管理者は投函済みの指示書を利用できます。'})
                 if d.get('id'):
                     old=c.execute('SELECT * FROM orders WHERE id=?',(d['id'],)).fetchone()
                     if not old: return self.reply(404,{'error':'指示書が見つかりません。'})

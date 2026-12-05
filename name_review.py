@@ -55,7 +55,7 @@ def action(handler,c,d):
  if token is None:return 404,{'error':'書式が見つかりません。'}
  now=datetime.now().isoformat(timespec='seconds')
  if d.get('action')=='assign':
-  if user['role']!='owner':return 403,{'error':'担当者を変更できるのは主管理者です。'}
+  if not __import__('auth').has_owner_power(user):return 403,{'error':'担当者を変更できるのは主管理者・管理者です。'}
   try:uid=int(d.get('assigneeId')) if d.get('assigneeId') else None
   except (ValueError,TypeError):return 400,{'error':'担当者を選択してください。'}
   if uid and not c.execute("SELECT id FROM users WHERE id=? AND active=1 AND login NOT LIKE '*name:%'",(uid,)).fetchone():return 400,{'error':'有効な利用者を選択してください。'}

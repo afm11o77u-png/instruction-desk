@@ -34,8 +34,8 @@ def folder(data_dir):
 def check_user(user, upload=False):
     if not user or user['must_change']:
         raise ExeError(401, 'ログインしてください。')
-    if upload and user['role'] != 'owner':
-        raise ExeError(403, '統合ネームラベルのexeは主管理者だけがアップロードできます。')
+    if upload and not __import__('auth').has_owner_power(user):
+        raise ExeError(403, '統合ネームラベルのexeは主管理者・管理者だけがアップロードできます。')
 
 
 def clean_name(name):

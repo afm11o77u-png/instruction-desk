@@ -115,7 +115,7 @@ def api_get(db_path, mode, path, query, *, can_write=True, actor=None):
         body['canWrite'] = bool(can_write)
         body['actorName'] = (actor or {}).get('name') or ''
         body['actorRole'] = (actor or {}).get('role') or ''
-        body['isOwner'] = (actor or {}).get('role') == 'owner'
+        body['isOwner'] = (actor or {}).get('role') == 'owner' or bool((actor or {}).get('manage'))
         import stock_close
         body['stockHold'] = stock_close.hold_state(c)
         body['canHoldStock'] = stock_close.can_hold(actor)
