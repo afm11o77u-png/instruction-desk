@@ -42,8 +42,17 @@ def catalog(path):
         def trade_types(raw):
             parts={x.strip() for x in str(raw or '').replace('、',',').replace('・',',').split(',') if x.strip()}
             return [t for t in trade_order if t in parts]
-        for r in s.execute('SELECT id,name,kana,'+colsql('customer_code')+','+colsql('postal_code')+','+colsql('address')+','+colsql('phone')+','+colsql('contact')+','+colsql('fax')+','+colsql('email')+','+colsql('memo')+','+colsql('trade_types')+','+colsql('counterparty_code')+','+colsql('delivery_slip_format')+','+colsql('delivery_slip_note')+','+colsql('updated_at')+' FROM customers WHERE active=1 ORDER BY name'):
-            customers.append(dict(id=r['id'],name=r['name'],kana=r['kana'] or '',address=r['address'] or '',phone=r['phone'] or '',contact=r['contact'] or '',customerCode=r['customer_code'] or '',postalCode=r['postal_code'] or '',fax=r['fax'] or '',email=r['email'] or '',memo=r['memo'] or '',tradeTypes=trade_types(r['trade_types'] if 'trade_types' in r.keys() else ''),counterpartyCode=(r['counterparty_code'] if 'counterparty_code' in r.keys() else '') or '',deliverySlipFormat=(r['delivery_slip_format'] if 'delivery_slip_format' in r.keys() else '') or '',deliverySlipNote=(r['delivery_slip_note'] if 'delivery_slip_note' in r.keys() else '') or '',updatedAt=r['updated_at'] or ''))
+        try:
+            import barcode_label_layout as _bll
+        except ImportError:
+            import sys
+            from pathlib import Path as _P
+            _root=str(_P(__file__).resolve().parent)
+            if _root not in sys.path:sys.path.insert(0,_root)
+            import barcode_label_layout as _bll
+        for r in s.execute('SELECT id,name,kana,'+colsql('customer_code')+','+colsql('postal_code')+','+colsql('address')+','+colsql('phone')+','+colsql('contact')+','+colsql('fax')+','+colsql('email')+','+colsql('memo')+','+colsql('trade_types')+','+colsql('counterparty_code')+','+colsql('delivery_slip_format')+','+colsql('delivery_slip_note')+','+colsql('barcode_label_layout')+','+colsql('updated_at')+' FROM customers WHERE active=1 ORDER BY name'):
+            layout_raw=(r['barcode_label_layout'] if 'barcode_label_layout' in r.keys() else '') or ''
+            customers.append(dict(id=r['id'],name=r['name'],kana=r['kana'] or '',address=r['address'] or '',phone=r['phone'] or '',contact=r['contact'] or '',customerCode=r['customer_code'] or '',postalCode=r['postal_code'] or '',fax=r['fax'] or '',email=r['email'] or '',memo=r['memo'] or '',tradeTypes=trade_types(r['trade_types'] if 'trade_types' in r.keys() else ''),counterpartyCode=(r['counterparty_code'] if 'counterparty_code' in r.keys() else '') or '',deliverySlipFormat=(r['delivery_slip_format'] if 'delivery_slip_format' in r.keys() else '') or '',deliverySlipNote=(r['delivery_slip_note'] if 'delivery_slip_note' in r.keys() else '') or '',barcodeLabelLayout=_bll.parse_stored(layout_raw),updatedAt=r['updated_at'] or ''))
 
         manufacturer="manufacturer" if "manufacturer" in {r[1] for r in s.execute("PRAGMA table_info(products)")} else "'' AS manufacturer"
         products=[dict(r) for r in s.execute("SELECT id,code,name,color,"+manufacturer+" FROM products WHERE active=1 AND merged_into_id IS NULL AND category IN ('','制服') ORDER BY name,id")]

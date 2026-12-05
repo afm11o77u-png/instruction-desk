@@ -46,6 +46,40 @@
   const cid = () => selectedCustomerId;
   const selectedCustomer = () => catalog.customers.find((c) => c.id === selectedCustomerId) || null;
 
+  function unitFieldsForPrint(unit) {
+    const api = window;
+    if (!api.prepareUnitFields) return null;
+    return api.prepareUnitFields(unit, selectedCustomer(), catalog);
+  }
+
+  function printUnitLabels(units) {
+    const api = window;
+    if (!api.openBarcodeLabelPrint || !api.resolveLayout || !api.prepareUnitFields) {
+      alert('ラベル印刷の準備ができていません。再読み込みしてください。');
+      return;
+    }
+    const list = (units || []).map((u) => unitFieldsForPrint(u)).filter(Boolean);
+    const layout = api.resolveLayout(selectedCustomer()?.barcodeLabelLayout);
+    api.openBarcodeLabelPrint(layout, list);
+  }
+
+  function selectedUnitsFromChecks() {
+    const ids = new Set([...document.querySelectorAll('[data-unit-check]:checked')].map((el) => Number(el.value)));
+    return rows.filter((r) => ids.has(r.id));
+  }
+
+  function syncUnitsPrintBar() {
+    const bar = $('#units-print-bar');
+    if (!bar) return;
+    const show = tab === 'units' && !!selectedCustomerId;
+    bar.hidden = !show;
+    if (!show) return;
+    const n = document.querySelectorAll('[data-unit-check]:checked').length;
+    const hint = $('#print-labels-hint');
+    if (hint) hint.textContent = n ? (n + ' 件選択中') : '行を選んで印刷できます';
+  }
+
+
   function options(items, valueKey = 'id', labelKey = 'name') {
     return items.map((x) => `<option value="${esc(x[valueKey])}">${esc(x[labelKey])}</option>`).join('');
   }
@@ -245,6 +279,7 @@
       $('#status').disabled = !states.length;
       $('#search').disabled = tab === 'loans';
     }
+    syncUnitsPrintBar();
   }
 
   async function loadCustomerCounts() {
@@ -340,7 +375,7 @@
     const heads = {
       contracts: ['契約', '顧客', '契約期間', '対象制服', '状態', ''],
       wearers: ['着用者', '顧客・所属', '利用契約', '貸与・着用中', '在籍状態', ''],
-      units: ['個体管理番号', '制服', '顧客', 'サイズ', '状態・貸与先', ''],
+      units: ['', '個体管理番号', '制服', '顧客', 'サイズ', '状態・貸与先', ''],
       loans: ['個体', '着用者', '契約・区分', '開始日', '終了日', '']
     }[tab];
     $('#head').innerHTML = '<tr>' + heads.map((x) => `<th>${x}</th>`).join('') + '</tr>';
@@ -367,6 +402,7 @@
         }
         if (tab === 'units') {
           cells = [
+            `<label class="unit-check"><input type="checkbox" data-unit-check value="${r.id}" aria-label="選択"></label>`,
             `<strong>${esc(r.asset_code)}</strong><small>${esc(r.barcode)}</small>`,
             esc(productLabel(r.customer_product_id, r.product_id)),
             esc(customerName(r.customer_id)),
@@ -387,10 +423,12 @@
               : '<span class="badge">' + (r.relation_type === '着用登録' ? '着用登録中' : '貸与中') + '</span>'
           ];
         }
-        return '<tr>' + cells.map((x, i) => `<td class="${i < 2 ? 'wrap' : ''}">${x}</td>`).join('')
+        const start = tab === 'units' ? 1 : 0;
+        return '<tr>' + cells.map((x, i) => `<td class="${i === 0 && tab === 'units' ? 'check-cell' : (i < start + 2 ? 'wrap' : '')}">${x}</td>`).join('')
           + `<td><button type="button" data-detail="${r.id}">詳細</button></td></tr>`;
       }).join('')
-      : `<tr><td colspan="6" class="empty">まだ登録がありません。${catalog.canWrite ? '右上の登録ボタンから始められます。' : ''}</td></tr>`;
+      : `<tr><td colspan="${tab === 'units' ? 7 : 6}" class="empty">まだ登録がありません。${catalog.canWrite ? '右上の登録ボタンから始められます。' : ''}</td></tr>`;
+    syncUnitsPrintBar();
   }
 
   const field = (label, name, value = '', type = 'text', extra = '') =>
@@ -810,7 +848,7 @@
           ).join('') + '</ol>';
       }
       $('#detail-body').innerHTML = html;
-      $('#detail-actions').innerHTML = catalog.canWrite
+      const writeActions = catalog.canWrite
         ? (entity !== 'loans'
           ? '<button type="button" id="detail-edit">' + (entity === 'contracts' && catalog.sharedContracts ? '顧客・契約管理で変更' : '台帳を編集') + '</button>'
           : '')
@@ -821,6 +859,10 @@
             ? `<button type="button" id="detail-return" class="primary">${r.relation_type === '着用登録' ? '着用登録を解除' : '返却を記録'}</button>`
             : '')
         : '';
+      const printAction = entity === 'units'
+        ? '<button type="button" id="detail-print-label">ラベル印刷</button>'
+        : '';
+      $('#detail-actions').innerHTML = writeActions + printAction;
       if (!$('#detail').open) $('#detail').showModal();
     } catch (e) {
       error(e);
@@ -867,6 +909,9 @@
     if (b.id === 'detail-return') {
       $('#detail').close();
       openEditor('loan', detail.row, detail.row.relation_type === '着用登録' ? 'unassign' : 'return');
+    }
+    if (b.id === 'detail-print-label' && detail.entity === 'units') {
+      printUnitLabels([detail.row]);
     }
   });
 
@@ -1082,6 +1127,17 @@
   $('#status').onchange = () => { page = 1; refresh(); };
   $('#prev').onclick = () => { if (page > 1) { page--; refresh(); } };
   $('#next').onclick = () => { if (page * 50 < total) { page++; refresh(); } };
+  $('#print-labels')?.addEventListener('click', () => {
+    const picked = selectedUnitsFromChecks();
+    if (!picked.length) {
+      alert('印刷する個体を選んでください。');
+      return;
+    }
+    printUnitLabels(picked);
+  });
+  document.addEventListener('change', (e) => {
+    if (e.target && e.target.matches && e.target.matches('[data-unit-check]')) syncUnitsPrintBar();
+  });
   window.addEventListener('beforeunload', (e) => {
     if (dirty) {
       e.preventDefault();

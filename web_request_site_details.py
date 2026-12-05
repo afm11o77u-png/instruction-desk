@@ -110,6 +110,8 @@ def save(c, path, d, user, cid, data):
                 body['deliverySlipFormat'] = d.get('deliverySlipFormat')
             if 'deliverySlipNote' in d:
                 body['deliverySlipNote'] = d.get('deliverySlipNote')
+            if 'barcodeLabelLayout' in d:
+                body['barcodeLabelLayout'] = d.get('barcodeLabelLayout')
             stock.save_customer(s, body)
         node['name'] = official
         node['official_name'] = official

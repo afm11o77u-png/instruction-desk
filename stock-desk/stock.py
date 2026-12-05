@@ -1301,7 +1301,22 @@ CUSTOMER_PROFILE_COLUMNS = (
     ('counterparty_code', ''),
     ('delivery_slip_format', ''),
     ('delivery_slip_note', ''),
+    ('barcode_label_layout', ''),
 )
+
+
+def _barcode_label_layout():
+    try:
+        import barcode_label_layout as mod
+        return mod
+    except ImportError:
+        import sys
+        from pathlib import Path
+        root = str(Path(__file__).resolve().parents[1])
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        import barcode_label_layout as mod
+        return mod
 
 
 def normalize_trade_types(value):
@@ -1423,6 +1438,9 @@ def save_customer(c, body):
     counterparty_code = normalize_counterparty_code(body.get('counterpartyCode')) if 'counterpartyCode' in body else None
     delivery_slip_format = normalize_delivery_slip_format(body.get('deliverySlipFormat')) if 'deliverySlipFormat' in body else None
     delivery_slip_note = optional(body.get('deliverySlipNote'), '納品書の補足', 200) if 'deliverySlipNote' in body else None
+    barcode_label_layout = None
+    if 'barcodeLabelLayout' in body:
+        barcode_label_layout = _barcode_label_layout().encode_for_storage(body.get('barcodeLabelLayout'))
     active = flag(body.get('active', True))
     t = stamp()
     cid = body.get('id')
@@ -1447,7 +1465,7 @@ def save_customer(c, body):
             if conflict:
                 raise ValueError('同じ顧客コードが既にあります。別の番号を指定してください。')
             c.execute('UPDATE customers SET customer_code=? WHERE id=?', (code, cid))
-        extras = [('postal_code', postal_code), ('fax', fax), ('email', email), ('memo', memo), ('trade_types', trade_types), ('counterparty_code', counterparty_code), ('delivery_slip_format', delivery_slip_format), ('delivery_slip_note', delivery_slip_note)]
+        extras = [('postal_code', postal_code), ('fax', fax), ('email', email), ('memo', memo), ('trade_types', trade_types), ('counterparty_code', counterparty_code), ('delivery_slip_format', delivery_slip_format), ('delivery_slip_note', delivery_slip_note), ('barcode_label_layout', barcode_label_layout)]
         for column, value in extras:
             if value is not None:
                 c.execute('UPDATE customers SET %s=? WHERE id=?' % column, (value, cid))
@@ -1463,7 +1481,7 @@ def save_customer(c, body):
         cid = c.execute('SELECT last_insert_rowid()').fetchone()[0]
         if office_code:
             c.execute('UPDATE customers SET office_code=? WHERE id=?', (office_code, cid))
-        extras = [('postal_code', postal_code), ('fax', fax), ('email', email), ('memo', memo), ('trade_types', trade_types), ('counterparty_code', counterparty_code), ('delivery_slip_format', delivery_slip_format), ('delivery_slip_note', delivery_slip_note)]
+        extras = [('postal_code', postal_code), ('fax', fax), ('email', email), ('memo', memo), ('trade_types', trade_types), ('counterparty_code', counterparty_code), ('delivery_slip_format', delivery_slip_format), ('delivery_slip_note', delivery_slip_note), ('barcode_label_layout', barcode_label_layout)]
         for column, value in extras:
             if value is not None:
                 c.execute('UPDATE customers SET %s=? WHERE id=?' % column, (value, cid))
@@ -2472,7 +2490,8 @@ def customer_row(c, cid):
             'tradeTypes': parse_trade_types(col('trade_types')),
             'counterpartyCode': col('counterparty_code'),
             'deliverySlipFormat': col('delivery_slip_format'),
-            'deliverySlipNote': col('delivery_slip_note')}
+            'deliverySlipNote': col('delivery_slip_note'),
+            'barcodeLabelLayout': _barcode_label_layout().parse_stored(col('barcode_label_layout'))}
 
 
 def supplier_row(c, sid):
