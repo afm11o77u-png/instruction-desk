@@ -82,6 +82,12 @@ async function settle() {
     tpl.dispatchEvent(new window.Event('change', { bubbles: true }))
     await settle()
     assert.ok(layout.rows.some((r) => r.type === 'barcode'))
+    const barcodeRow = layout.rows.find((r) => r.type === 'barcode')
+    assert.strictEqual(barcodeRow.cells.length, 1)
+    assert.strictEqual(barcodeRow.cells[0].field, 'unit_barcode')
+    assert.ok(!dialog.querySelector('[data-bc-field]'), 'barcode field selects should be gone')
+    assert.ok(dialog.querySelector('[data-bc-height]'))
+    assert.ok(dialog.querySelector('[data-bc-text]'))
     let confirmMsg = null
     window.confirm = (msg) => {
       confirmMsg = msg
@@ -179,7 +185,9 @@ async function settle() {
     assert.strictEqual(state.prints.length, 1)
     assert.ok(state.prints[0].html.includes('ダミー顧客甲'))
     assert.ok(state.prints[0].html.includes('@page'))
-    assert.ok(state.prints[0].fields[0].employee_code === 'E1' || state.prints[0].html.includes('E1'))
+    assert.ok(state.prints[0].html.includes('HI123'))
+    assert.strictEqual((state.prints[0].html.match(/<svg/g) || []).length, 1)
+    assert.strictEqual(state.prints[0].fields[0].unit_barcode, 'HI123')
   }
 
   console.log('ok')
