@@ -21,6 +21,7 @@ import name_source
 import size_sheets
 import estimates
 import display_modes
+import user_list_seen
 import migration
 import kintai
 import kintai_crimp
@@ -120,6 +121,7 @@ def initialize():
         label_sets.initialize(c)
         fixed_label_formats.initialize(c)
         display_modes.initialize(c)
+        user_list_seen.initialize(c)
         picking.initialize(c)
         picking.backfill_picking_flags(c)
         picking.backfill_batch_carry(c)
@@ -422,8 +424,14 @@ def status_flag(handler,d):
         if '下書き' in (before, status):
             return 400, {'error': '下書きの投函は指示書一覧または編集画面から行ってください。'}
         payload['status']=status
+        shipped_set=False
+        if status=='発送済' and not payload.get('shippedAt'):
+            payload['shippedAt']=now
+            shipped_set=True
         c.execute('UPDATE orders SET version=version+1,payload=? WHERE id=?',(json.dumps(payload,ensure_ascii=False),row['id']))
         changes={'status':{'before':before,'after':status}}
+        if shipped_set:
+            changes['shippedAt']={'before':'','after':payload['shippedAt']}
         c.execute('INSERT INTO history(order_id,at,action,actor_id,actor,changes) VALUES(?,?,?,?,?,?)',(row['id'],now,'作業状況を変更',current['id'],f"{current['name']} ({current['login']})",json.dumps(changes,ensure_ascii=False)))
         return 200, record(c.execute('SELECT * FROM orders WHERE id=?',(row['id'],)).fetchone())
 
@@ -882,17 +890,34 @@ def posted_only_admin(user):
     return False
 
 
+
+def shipped_at_from_history(c, order_id):
+    rows=c.execute('SELECT at,changes FROM history WHERE order_id=? ORDER BY id DESC LIMIT 40',(order_id,)).fetchall()
+    for hr in rows:
+        try: changes=json.loads(hr['changes'] or '{}')
+        except Exception: continue
+        status=changes.get('status') if isinstance(changes,dict) else None
+        if isinstance(status,dict) and status.get('after')=='発送済':
+            return hr['at'] or ''
+        shipped=changes.get('shippedAt') if isinstance(changes,dict) else None
+        if isinstance(shipped,dict) and shipped.get('after'):
+            return shipped.get('after') or ''
+    return ''
+
 def can_access(user,payload):
     if user['role'] in ('floor2','floor3','warehouse'): return False
     if has_owner_power(user): return True
     if user['role']=='floor': return payload.get('status')!='下書き'
     return user['id'] in (payload.get('authorId'),payload.get('assigneeId'))
 
-def present(row,user,names):
+def present(row,user,names,c=None):
     item=record(row)
     if not can_access(user,item): return None
     item['authorName']=names.get(item.get('authorId')) or item.get('authorName') or '担当未設定'
     item['assigneeName']=names.get(item.get('assigneeId')) or ''
+    if c is not None and item.get('status')=='発送済' and not item.get('shippedAt'):
+        at=shipped_at_from_history(c, row['id'])
+        if at: item['shippedAt']=at
     return item
 
 def charge_person(c,raw):
@@ -1562,6 +1587,9 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if path=='/api/display-modes':
             with connect() as c: result=display_modes.handle_get(self,c)
             return self.reply(*result)
+        if path=='/api/orders-list-seen':
+            with connect() as c: result=user_list_seen.handle_get(self,c)
+            return self.reply(*result)
         if path=='/api/ship-workers':
             if self.user['role'] not in ('owner','floor'): return self.reply(403,{'error':'出荷仕分けは現場と主管理者が使用します。'})
             with connect() as c:
@@ -1577,7 +1605,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 links=picking.request_links(c)
                 rows=[]
                 for r in c.execute('SELECT * FROM orders ORDER BY id DESC'):
-                    item=present(r,self.user,user_names)
+                    item=present(r,self.user,user_names,c)
                     if not item: continue
                     extra=picking.order_extra(r['id'], json.loads(r['payload']), links)
                     item.update(extra)
@@ -2026,6 +2054,11 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 with connect() as c:
                     c.execute('BEGIN IMMEDIATE')
                     result=display_modes.handle_post(self,c,d)
+                return self.reply(*result)
+            if self.path=='/api/orders-list-seen':
+                with connect() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    result=user_list_seen.handle_post(self,c,d)
                 return self.reply(*result)
             if self.path=='/api/ship': return self.reply(*ship_order(self,d))
             if self.path=='/api/orders/flags': return self.reply(*tune_flags(self,d))
