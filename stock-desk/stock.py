@@ -1305,6 +1305,20 @@ CUSTOMER_PROFILE_COLUMNS = (
 )
 
 
+def _barcode_label_layout():
+    try:
+        import barcode_label_layout as mod
+        return mod
+    except ImportError:
+        import sys
+        from pathlib import Path
+        root = str(Path(__file__).resolve().parents[1])
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        import barcode_label_layout as mod
+        return mod
+
+
 def normalize_trade_types(value):
     """Accept list or comma/、/・ separated string; store as fixed-order comma join."""
     if value is None:
@@ -1426,8 +1440,7 @@ def save_customer(c, body):
     delivery_slip_note = optional(body.get('deliverySlipNote'), '納品書の補足', 200) if 'deliverySlipNote' in body else None
     barcode_label_layout = None
     if 'barcodeLabelLayout' in body:
-        import barcode_label_layout as _bll
-        barcode_label_layout = _bll.encode_for_storage(body.get('barcodeLabelLayout'))
+        barcode_label_layout = _barcode_label_layout().encode_for_storage(body.get('barcodeLabelLayout'))
     active = flag(body.get('active', True))
     t = stamp()
     cid = body.get('id')
@@ -2466,7 +2479,6 @@ def customer_row(c, cid):
     keys = r.keys()
     def col(name):
         return (r[name] if name in keys else '') or ''
-    import barcode_label_layout as _bll
     return {'id': r['id'], 'name': r['name'], 'kana': col('kana'), 'address': col('address'), 'phone': col('phone'),
             'contact': col('contact'), 'active': bool(r['active']), 'sortKey': customer_sort_key(r['name']),
             'officeCode': col('office_code'),
@@ -2479,7 +2491,7 @@ def customer_row(c, cid):
             'counterpartyCode': col('counterparty_code'),
             'deliverySlipFormat': col('delivery_slip_format'),
             'deliverySlipNote': col('delivery_slip_note'),
-            'barcodeLabelLayout': _bll.parse_stored(col('barcode_label_layout'))}
+            'barcodeLabelLayout': _barcode_label_layout().parse_stored(col('barcode_label_layout'))}
 
 
 def supplier_row(c, sid):
