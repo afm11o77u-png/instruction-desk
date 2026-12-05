@@ -43,6 +43,22 @@ DATA.mkdir(parents=True, exist_ok=True)
 DB = DATA / 'instructions.sqlite3'
 STOCK_DB = DATA / 'stock.sqlite3'
 RENTAL_DB = DATA / 'rental.sqlite3'
+VIEW_AS_HTML_INJECT = '<link rel="stylesheet" href="/view-as.css"><script src="/view-as-banner.js"></script>'
+
+
+def inject_view_as_assets(html_bytes):
+    """request-web.html など未編集の HTML に表示確認帯を差し込む。"""
+    try:
+        text = html_bytes.decode('utf-8')
+    except UnicodeDecodeError:
+        return html_bytes
+    if 'view-as-banner.js' in text:
+        return html_bytes
+    marker = '</body>'
+    idx = text.lower().rfind(marker)
+    if idx < 0:
+        return html_bytes
+    return (text[:idx] + VIEW_AS_HTML_INJECT + text[idx:]).encode('utf-8')
 def _stock_root():
     # Prefer nested stock-desk inside this repo; keep legacy paths as transition fallbacks.
     nested = ROOT / 'stock-desk'
@@ -115,6 +131,12 @@ def initialize():
             import restore_approvals
             restore_approvals.restore_name_approvals_safe(c)
         except Exception:
+            pass
+        # 再起動で表示確認を解除（ログアウト以外でもセッション内の確認状態を空にする）
+        try:
+            if 'view_as' in {r['name'] for r in c.execute('PRAGMA table_info(sessions)')}:
+                c.execute("UPDATE sessions SET view_as=''")
+        except sqlite3.Error:
             pass
         if not c.execute("SELECT 1 FROM settings WHERE key='seeded'").fetchone():
             customers = ['ダミー顧客A', 'ダミー顧客B', 'ダミー顧客C', 'ダミー顧客D']
@@ -1696,7 +1718,10 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if path in files:
             f=local_assets.path(files[path]) if files[path] in local_assets.MOVED else ROOT/files[path]
             if not f.is_file(): return self.reply(404,{'error':'not found'})
-            return self.reply(200,f.read_bytes(),{'html':'text/html; charset=utf-8','js':'text/javascript; charset=utf-8','css':'text/css; charset=utf-8','jpg':'image/jpeg','png':'image/png'}[f.suffix[1:]])
+            data=f.read_bytes()
+            if files[path]=='request-web.html':
+                data=inject_view_as_assets(data)
+            return self.reply(200,data,{'html':'text/html; charset=utf-8','js':'text/javascript; charset=utf-8','css':'text/css; charset=utf-8','jpg':'image/jpeg','png':'image/png'}[f.suffix[1:]])
         if path.startswith('/fixed-label/'):
             rel=path[len('/fixed-label/'):]
             if not rel or '/' in rel or rel in ('.','..') or '..' in rel:

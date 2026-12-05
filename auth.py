@@ -86,6 +86,14 @@ def _session_token(handler):
         return None
 
 
+def sessions_have_view_as(c):
+    """旧DB互換: sessions に view_as 列があるか。"""
+    try:
+        return 'view_as' in {r['name'] for r in c.execute('PRAGMA table_info(sessions)')}
+    except Exception:
+        return False
+
+
 def can_open_stock(user):
     """在庫画面を開ける人。倉庫担当は管理者フラグなしで閲覧だけ入る。"""
     if not user:
@@ -219,7 +227,11 @@ class AuthMixin:
         if not token:
             self.real_user=None; self.view_as=None; return None
         now=time.time()
-        row=c.execute('SELECT u.*, s.expires AS session_expires, s.view_as AS session_view_as FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.active=1',(digest(token),now)).fetchone()
+        has_view_as=sessions_have_view_as(c)
+        if has_view_as:
+            row=c.execute('SELECT u.*, s.expires AS session_expires, s.view_as AS session_view_as FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.active=1',(digest(token),now)).fetchone()
+        else:
+            row=c.execute('SELECT u.*, s.expires AS session_expires FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.active=1',(digest(token),now)).fetchone()
         if row and row['session_expires']<now+SESSION_IDLE_SECONDS-SESSION_REFRESH_SECONDS:
             # 操作中は延長（最後の操作から SESSION_IDLE_SECONDS で切れる）
             c.execute('UPDATE sessions SET expires=? WHERE token=?',(now+SESSION_IDLE_SECONDS,digest(token)))
@@ -228,12 +240,18 @@ class AuthMixin:
                 self.cookie=session_cookie(token)
         self.real_user=row
         view_as=None
+        raw_view=''
+        if has_view_as and row:
+            try:
+                raw_view=row['session_view_as'] or ''
+            except (KeyError, IndexError):
+                raw_view=''
         if row and is_primary_owner(row):
-            view_as=normalize_view_as(row['session_view_as'] if 'session_view_as' in row.keys() else '')
-            if (row['session_view_as'] if 'session_view_as' in row.keys() else '') and not view_as:
+            view_as=normalize_view_as(raw_view)
+            if has_view_as and raw_view and not view_as:
                 c.execute("UPDATE sessions SET view_as='' WHERE token=?",(digest(token),))
                 c.commit()
-        elif row and (row['session_view_as'] if 'session_view_as' in row.keys() else ''):
+        elif row and has_view_as and raw_view:
             # 主管理者以外に残った確認状態は捨てる
             c.execute("UPDATE sessions SET view_as='' WHERE token=?",(digest(token),))
             c.commit()
@@ -248,8 +266,11 @@ class AuthMixin:
             return None
         if c is None:
             return None
-        self.session_user(c, apply_view_as=False)
-        if self.view_as:
+        try:
+            self.session_user(c, apply_view_as=False)
+        except TypeError:
+            self.session_user(c)
+        if getattr(self, 'view_as', None):
             return view_as_denied()
         return None
 
@@ -258,6 +279,9 @@ class AuthMixin:
         token=_session_token(self)
         if not token:
             return 401, {'error': 'ログインしてください。'}
+        if not sessions_have_view_as(c):
+            # schema 適用前でも設定できるよう列を足す
+            c.execute("ALTER TABLE sessions ADD COLUMN view_as TEXT NOT NULL DEFAULT ''")
         real=self.session_user(c, apply_view_as=False)
         if not real:
             return 401, {'error': 'ログインしてください。'}
@@ -284,7 +308,10 @@ class AuthMixin:
     def new_session(self,c,uid):
         token=secrets.token_urlsafe(32)
         c.execute('DELETE FROM sessions WHERE expires<=?',(time.time(),))
-        c.execute('INSERT INTO sessions(token,user_id,expires,view_as) VALUES(?,?,?,?)',(digest(token),uid,time.time()+SESSION_IDLE_SECONDS,''))
+        if sessions_have_view_as(c):
+            c.execute('INSERT INTO sessions(token,user_id,expires,view_as) VALUES(?,?,?,?)',(digest(token),uid,time.time()+SESSION_IDLE_SECONDS,''))
+        else:
+            c.execute('INSERT INTO sessions(token,user_id,expires) VALUES(?,?,?)',(digest(token),uid,time.time()+SESSION_IDLE_SECONDS))
         self.cookie=[session_cookie(token),'desk_gate=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0']
 
     def gate_user(self,c):

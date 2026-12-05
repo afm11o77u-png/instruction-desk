@@ -33,3 +33,6 @@ body:not(.authenticated)>aside,body:not(.authenticated)>main{display:none}#auths
 #viewas-controls{margin-top:4px}
 #viewas-controls .viewas-label{display:grid;gap:4px;color:#d7eadf;font-size:.78rem;font-weight:600}
 #viewas-controls select{width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #7eaa90;border-radius:6px;background:#123525;color:#f4faf6}
+
+#viewas-banner{position:sticky;top:0;z-index:40;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px;padding:10px 14px;background:#d9f0c7;color:#1f3b28;border-bottom:1px solid #9dceae;font-weight:700;text-align:center}
+#viewas-banner button{background:#fff;border:1px solid #7eaa90;color:#1f3b28;border-radius:6px;padding:6px 12px;cursor:pointer}

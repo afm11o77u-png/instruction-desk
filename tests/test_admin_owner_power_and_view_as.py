@@ -200,6 +200,7 @@ class ViewAsModeTest(unittest.TestCase):
         self.assertNotIn('X-Desk-View-As', app)
         self.assertNotIn('desk-view-as', app)
         self.assertIn('#viewas-banner', css)
+        self.assertNotIn('pointer-events:none', css)
         self.assertIn('view-as-banner.js', (ROOT / 'picking.html').read_text(encoding='utf-8'))
         self.assertIn('view-as-banner.js', (ROOT / 'stock-desk/static/index.html').read_text(encoding='utf-8'))
 
@@ -215,6 +216,56 @@ class ApiKeyOwnerOnlyTest(unittest.TestCase):
         status, body = name_source.create_api_key(H(user=owner), c, {'pcName': 'PC-O'})
         self.assertEqual(status, 200)
         self.assertTrue(body.get('key'))
+
+
+class ViewAsCompatAndStartupTest(unittest.TestCase):
+    def test_session_user_works_without_view_as_column(self):
+        c = sqlite3.connect(':memory:')
+        c.row_factory = sqlite3.Row
+        c.execute('CREATE TABLE users (id INTEGER PRIMARY KEY, login TEXT, name TEXT, password TEXT DEFAULT "", role TEXT, manage INTEGER DEFAULT 0, overview INTEGER DEFAULT 0, active INTEGER DEFAULT 1, must_change INTEGER DEFAULT 0, version INTEGER DEFAULT 1)')
+        c.execute('CREATE TABLE sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires REAL NOT NULL)')
+        c.execute("INSERT INTO users(id,login,name,role,active,must_change) VALUES(1,'o@example.com','主管理者','owner',1,0)")
+        token = 'legacy-tok'
+        c.execute('INSERT INTO sessions VALUES(?,?,?)', (auth.digest(token), 1, time.time() + 3600))
+        c.commit()
+
+        class Handler(auth.AuthMixin):
+            def __init__(self):
+                self.headers = {'Cookie': f'desk_session={token}'}
+
+        h = Handler()
+        user = h.session_user(c)
+        self.assertIsNotNone(user)
+        self.assertEqual(user['role'], 'owner')
+        self.assertIsNone(h.view_as)
+        self.assertFalse(auth.sessions_have_view_as(c))
+
+    def test_request_web_html_response_injects_view_as_banner(self):
+        import server
+        html = (ROOT / 'request-web.html').read_bytes()
+        self.assertNotIn(b'view-as-banner.js', html)
+        out = server.inject_view_as_assets(html)
+        text = out.decode('utf-8')
+        self.assertIn('view-as-banner.js', text)
+        self.assertIn('view-as.css', text)
+        self.assertIn('</body>', text.lower())
+        self.assertLess(text.lower().index('view-as-banner.js'), text.lower().rindex('</body>'))
+        # ファイル本体は変えない
+        self.assertNotIn('view-as-banner.js', (ROOT / 'request-web.html').read_text(encoding='utf-8'))
+        self.assertIn("files[path]=='request-web.html'", (ROOT / 'server.py').read_text(encoding='utf-8'))
+
+    def test_initialize_clears_session_view_as(self):
+        c = prep_db()
+        owner = c.execute("SELECT * FROM users WHERE role='owner'").fetchone()
+        make_session(c, owner['id'], 'sales')
+        self.assertEqual(c.execute("SELECT view_as FROM sessions").fetchone()[0], 'sales')
+        # initialize() と同じクリア処理
+        if 'view_as' in {r['name'] for r in c.execute('PRAGMA table_info(sessions)')}:
+            c.execute("UPDATE sessions SET view_as=''")
+        c.commit()
+        self.assertEqual(c.execute("SELECT view_as FROM sessions").fetchone()[0], '')
+        src = (ROOT / 'server.py').read_text(encoding='utf-8')
+        self.assertIn("UPDATE sessions SET view_as=''", src)
 
 
 if __name__ == '__main__':

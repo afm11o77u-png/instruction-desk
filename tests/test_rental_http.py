@@ -18,9 +18,12 @@ class RentalHTTPTest(unittest.TestCase):
         target=sqlite3.connect(self.desk);self.fixture.c.backup(target);target.close()
         self.rental=self.root/'rental.sqlite3';rental_management.initialize(self.rental)
         class Handler(server.Handler):
-            def session_user(self,c):
+            def session_user(self,c, apply_view_as=True):
+                self.real_user=None; self.view_as=None
                 role=self.headers.get('X-Test-Role')
-                return dict(id=1,name='検証者',role=role,manage=0,must_change=0) if role else None
+                user=dict(id=1,name='検証者',role=role,manage=0,must_change=0) if role else None
+                self.real_user=user
+                return user
             def log_message(self,*args):pass
         self.http=ThreadingHTTPServer(('127.0.0.1',0),Handler);self.host='127.0.0.1:'+str(self.http.server_address[1]);self.url='http://'+self.host
         self.patches=[patch.object(server,'DB',self.desk),patch.object(server,'STOCK_DB',self.fixture.path),patch.object(server,'RENTAL_DB',self.rental),patch.object(server,'ALLOWED_HOSTS',{self.host}),patch.object(server,'ALLOWED_ORIGINS',{self.url})]
