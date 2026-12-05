@@ -506,7 +506,72 @@ function addLabelTicketPerson(data){
  syncLabelTicketKind();
  return card;
 }
+let labelTicketBarcodeRevision=0;
+let labelTicketBarcodeQueue=Promise.resolve();
+function normalizeLabelTicketBarcode(raw){
+ let code=String(raw||'').normalize('NFKC').replace(/[\u2010-\u2015\u2212\u30fc\uff0d\uff70]/g,'-').trim();
+ code=code.replace(/^\*+/,'').replace(/\*+$/,'').trim();
+ return code;
+}
+function findLabelTicketOrderByNumber(code,list){
+ const want=normalizeLabelTicketBarcode(code);
+ if(!want)return null;
+ return (Array.isArray(list)?list:[]).find(o=>normalizeLabelTicketBarcode(o&&o.number)===want)||null;
+}
+async function lookupLabelTicketOrderByBarcode(code){
+ const want=normalizeLabelTicketBarcode(code);
+ if(!want)return null;
+ let hit=findLabelTicketOrderByNumber(want,typeof orders!=='undefined'?orders:[]);
+ if(hit)return hit;
+ const list=await api('/api/orders');
+ return findLabelTicketOrderByNumber(want,list);
+}
+function labelTicketInstructionTaken(code,exceptCard){
+ const want=normalizeLabelTicketBarcode(code);
+ if(!want)return false;
+ return labelTicketPersonCards().some(card=>{
+  if(exceptCard&&card===exceptCard)return false;
+  return normalizeLabelTicketBarcode(card.querySelector('[data-k="instructionNumber"]')?.value)===want;
+ });
+}
+function firstEmptyLabelTicketPerson(){
+ return labelTicketPersonCards().find(card=>!labelTicketPersonHasInput(card))||null;
+}
+function setLabelTicketRequestValue(card,request){
+ const select=card?.querySelector('[data-k="request"]');if(!select)return;
+ const value=String(request||'').trim();
+ if(!value){select.value='';return}
+ if(![...select.options].some(opt=>opt.value===value||opt.textContent===value)){
+  const opt=document.createElement('option');
+  opt.value=value;
+  opt.textContent=value;
+  select.append(opt);
+ }
+ select.value=value;
+}
+function fillLabelTicketPersonFromOrder(card,order){
+ if(!card||!order)return;
+ const set=(key,val)=>{const el=card.querySelector(`[data-k="${key}"]`);if(el)el.value=val||''};
+ set('customer',order.customer);
+ set('employee',order.employee);
+ set('instructionNumber',order.number);
+ set('markShipDate',order.markShipDate);
+ setLabelTicketRequestValue(card,order.request);
+ if(selectedLabelTicketKind()!=='shortage')return;
+ const waiting=typeof activeBoxTicketShortages==='function'?activeBoxTicketShortages(order):[];
+ const box=card.querySelector('.tickshortagerows');if(!box)return;
+ if(!waiting.length){
+  ensureLabelTicketShortageRows(card);
+  return;
+ }
+ box.replaceChildren();
+ waiting.forEach(s=>addLabelTicketShortageRow(card,{name:s.name||'',sku:s.sku||'',size:s.size||''}));
+}
 function resetLabelTicketForm(){
+ labelTicketBarcodeRevision++;
+ labelTicketBarcodeQueue=Promise.resolve();
+ const barcode=$('#labelticketbarcode');if(barcode)barcode.value='';
+ const status=$('#labelticketbarcodestatus');if(status)status.textContent='';
  const repair=document.querySelector('input[name="labelticketkind"][value="repair"]');
  if(repair)repair.checked=true;
  const box=labelTicketPeopleBox();if(box)box.replaceChildren();
@@ -514,6 +579,58 @@ function resetLabelTicketForm(){
  addLabelTicketPerson();
  syncLabelTicketKind();
 }
+$('#labelticketbarcodeform')?.addEventListener('submit',event=>{
+ event.preventDefault();
+ const input=$('#labelticketbarcode');
+ const status=$('#labelticketbarcodestatus');
+ if(!input||!status)return;
+ const code=normalizeLabelTicketBarcode(input.value);
+ if(!code)return;
+ const revision=labelTicketBarcodeRevision;
+ input.value='';
+ input.focus();
+ labelTicketBarcodeQueue=labelTicketBarcodeQueue.then(async()=>{
+  if(revision!==labelTicketBarcodeRevision)return;
+  if(labelTicketInstructionTaken(code)){
+   status.textContent='同じ指示書番号がすでに入力されています。';
+   return;
+  }
+  if(!firstEmptyLabelTicketPerson()&&labelTicketPersonCards().length>=labelTicketMaxPeople()){
+   status.textContent=`人数がいっぱいです（最大${labelTicketMaxPeople()}人）。`;
+   return;
+  }
+  status.textContent='指示書を照会しています…';
+  try{
+   const order=await lookupLabelTicketOrderByBarcode(code);
+   if(revision!==labelTicketBarcodeRevision)return;
+   if(!order){
+    status.textContent='このバーコードの指示書が見つかりません。';
+    return;
+   }
+   if(labelTicketInstructionTaken(order.number)){
+    status.textContent='同じ指示書番号がすでに入力されています。';
+    return;
+   }
+   let card=firstEmptyLabelTicketPerson();
+   if(!card){
+    if(labelTicketPersonCards().length>=labelTicketMaxPeople()){
+     status.textContent=`人数がいっぱいです（最大${labelTicketMaxPeople()}人）。`;
+     return;
+    }
+    card=addLabelTicketPerson();
+   }
+   if(!card){
+    status.textContent=`人数がいっぱいです（最大${labelTicketMaxPeople()}人）。`;
+    return;
+   }
+   fillLabelTicketPersonFromOrder(card,order);
+   const title=card.querySelector('.labelticketperson-title')?.textContent||'';
+   status.textContent=title?`${title}に入力しました。`:'入力しました。';
+  }catch(err){
+   if(revision===labelTicketBarcodeRevision)status.textContent=err.message||'照会できませんでした。';
+  }
+ });
+});
 function printManualBoxTicket(){
  $('#labelticketerror').textContent='';
  if(typeof buildManualBoxTicketOrders!=='function'||typeof boxTicketPages!=='function'){
