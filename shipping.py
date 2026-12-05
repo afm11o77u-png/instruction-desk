@@ -59,12 +59,13 @@ def store(handler, c):
     if path.startswith(CONTRACT_PREFIX): return _ContractStore(c)
     return c
 
-LEGACY_DENIED=(403, {'error':'旧データは主管理者だけが利用できます。'})
+LEGACY_DENIED=(403, {'error':'旧データは主管理者・管理者だけが利用できます。'})
 
 def _legacy_denied(handler, c):
-    """旧データ（元の出荷情報 shipments）の画面・APIは主管理者のみ。バーコード配送などはDBを直接読むので影響しない。"""
+    """旧データ（元の出荷情報 shipments）の画面・APIは主管理者・管理者。バーコード配送などはDBを直接読むので影響しない。"""
+    from auth import has_owner_power
     user=getattr(handler,'user',None)
-    return not isinstance(c, _AltStore) and bool(user) and not user['must_change'] and user['role']!='owner'
+    return not isinstance(c, _AltStore) and bool(user) and not user['must_change'] and not has_owner_power(user)
 
 def schema(c):
     c.execute('''CREATE TABLE IF NOT EXISTS shipments (
@@ -123,14 +124,16 @@ def _row_public(row):
     }
 
 def _require_view(user):
+    from auth import has_owner_power
     if not user or user['must_change']: return 401, {'error':'ログインし直してください。'}
-    if user['role'] not in ('owner','sales','floor','floor2','floor3'): return 403, {'error':'出荷情報は閲覧できません。'}
+    if user['role'] not in ('owner','sales','floor','floor2','floor3') and not has_owner_power(user): return 403, {'error':'出荷情報は閲覧できません。'}
     return None
 
 def _require_edit(user):
+    from auth import has_owner_power
     blocked=_require_view(user)
     if blocked: return blocked
-    if user['role']!='owner': return 403, {'error':'出荷情報の登録と修正は主管理者が行えます。'}
+    if not has_owner_power(user): return 403, {'error':'出荷情報の登録と修正は主管理者・管理者が行えます。'}
     return None
 
 def _text(value, label, limit, required=False):

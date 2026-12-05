@@ -27,11 +27,15 @@ def initialize(c):
     c.execute('CREATE TABLE IF NOT EXISTS carry_checks (day TEXT NOT NULL, row_key TEXT NOT NULL, checked INTEGER NOT NULL, PRIMARY KEY(day, row_key))')
     c.execute('CREATE TABLE IF NOT EXISTS carry_prints (day TEXT PRIMARY KEY, at TEXT NOT NULL, by_name TEXT NOT NULL)')
 
+def _owner_like(u):
+    from auth import has_owner_power
+    return has_owner_power(u)
+
 def visible(u,r):
-    return u['role'] in ('owner','floor') or u['overview'] or u['id']==r['creator']
+    return u['role'] in ('owner','floor') or _owner_like(u) or u['overview'] or u['id']==r['creator']
 
 def editable(u,r):
-    return u['role'] in ('owner','floor') or u['id']==r['creator']
+    return u['role'] in ('owner','floor') or _owner_like(u) or u['id']==r['creator']
 
 def stock_counts(payload):
     counts={'warehouse':0,'factory':0,'carry':0}
@@ -1026,11 +1030,11 @@ def handle(h,c,path,d,can_access):
         if path=='/api/picking/test-reset': return test_reset_apply(c,u,d)
         return 404,{'error':'見つかりません。'}
     if path.startswith('/api/carry-input'):
-        if u['role'] not in ('owner','floor'): return 403,{'error':'管理担当持込の入力は現場と主管理者が使用します。'}
+        if u['role'] not in ('owner','floor') and not _owner_like(u): return 403,{'error':'管理担当持込の入力は現場と主管理者・管理者が使用します。'}
         return carry_input(c,u,path,d or {})
     if path in ('/api/picking/route','/api/picking/route-alias'):
         # 石狩倉庫2Fのルート順と、顧客名→棚の覚えさせ（ピッキングを使う人なら誰でも）
-        if u['role'] not in ('owner','floor','sales','floor3'): return 403,{'error':'この操作はできません。'}
+        if u['role'] not in ('owner','floor','sales','floor3') and not _owner_like(u): return 403,{'error':'この操作はできません。'}
         import ishikari_route
         if d is None:
             return (200,ishikari_route.info(c)) if path=='/api/picking/route' else (404,{'error':'見つかりません。'})
@@ -1038,7 +1042,7 @@ def handle(h,c,path,d,can_access):
         return 200,ishikari_route.save_alias(c,d.get('customer'),d.get('block_id'),u['name'])
     if path == '/api/picking/merge-queue':
         # バーコードでピッキングリスト作成の「統合待ち」（自動仕分けの実行時に指示書と一緒に統合）
-        if u['role'] not in ('owner','floor','floor3'): return 403,{'error':'この操作はできません。'}
+        if u['role'] not in ('owner','floor','floor3') and not _owner_like(u): return 403,{'error':'この操作はできません。'}
         import picking_merge_queue as mq
         if d is None: return 200,{'batches':mq.listing(c)}
         if not isinstance(d,dict): raise ValueError('内容を確認してください。')
@@ -1053,10 +1057,10 @@ def handle(h,c,path,d,can_access):
             return 200,{'id':bid,'batches':mq.listing(c)}
         raise ValueError('操作を確認してください。')
     scan_export = path == '/api/picking/scan-xlsx' and d is not None
-    if u['role'] not in ('owner','floor','sales') and not (scan_export and u['role']=='floor3'): return 403,{'error':'この操作はできません。'}
-    if path in ('/api/picking/carry-day','/api/picking/carry-check','/api/picking/carry-print','/api/picking/carry-month') and u['role'] not in ('owner','sales'): return 403,{'error':'管理担当持込の出力は営業と主管理者が使用します。'}
-    if u['role']=='sales' and path not in ('/api/picking/carry-day','/api/picking/carry-check','/api/picking/carry-print','/api/picking/carry-month','/api/picking/save','/api/picking/cancel','/api/picking/mail','/api/picking/sent','/api/picking/arrange','/api/picking/reopen','/api/picking') and not re.fullmatch(r'/api/picking/\d+/(history|xlsx)',path):
-        return 403,{'error':'管理担当持込の出力は営業と主管理者が使用します。'}
+    if u['role'] not in ('owner','floor','sales') and not _owner_like(u) and not (scan_export and u['role']=='floor3'): return 403,{'error':'この操作はできません。'}
+    if path in ('/api/picking/carry-day','/api/picking/carry-check','/api/picking/carry-print','/api/picking/carry-month') and u['role'] not in ('owner','sales') and not _owner_like(u): return 403,{'error':'管理担当持込の出力は営業と主管理者・管理者が使用します。'}
+    if u['role']=='sales' and not _owner_like(u) and path not in ('/api/picking/carry-day','/api/picking/carry-check','/api/picking/carry-print','/api/picking/carry-month','/api/picking/save','/api/picking/cancel','/api/picking/mail','/api/picking/sent','/api/picking/arrange','/api/picking/reopen','/api/picking') and not re.fullmatch(r'/api/picking/\d+/(history|xlsx)',path):
+        return 403,{'error':'管理担当持込の出力は営業と主管理者・管理者が使用します。'}
     if d is None:
         if path=='/api/picking/work-batches':
             return 200,[record(r,u) for r in c.execute(

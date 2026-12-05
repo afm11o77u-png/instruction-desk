@@ -9205,7 +9205,7 @@ def detail(handler, c, format_id):
         'needsReview': bool(row['needs_review']), 'reviewReasons': json.loads(row['review_json'] or '[]'),
         'blank': bool(row['blank']), 'flags': spec, 'samples': samples,
         'review': name_review.state(c,format_id,handler.user),
-        'reviewUsers': [dict(u) for u in c.execute("SELECT id,name FROM users WHERE active=1 AND login NOT LIKE '*name:%' ORDER BY name")] if handler.user['role']=='owner' else [],
+        'reviewUsers': [dict(u) for u in c.execute("SELECT id,name FROM users WHERE active=1 AND login NOT LIKE '*name:%' ORDER BY name")] if __import__('auth').has_owner_power(handler.user) else [],
     }
 
 def send_sample(handler, c, sample_id):
@@ -9231,13 +9231,13 @@ def send_sample(handler, c, sample_id):
 def _owner(user):
     blocked = _require(user)
     if blocked: return blocked
-    if user['role'] != 'owner': return 403, {'error': 'ネーム情報の登録と修正は主管理者だけができます。'}
+    if not __import__('auth').has_owner_power(user): return 403, {'error': 'ネーム情報の登録と修正は主管理者・管理者が行えます。'}
     return None
 
 def _owner_delete(user):
     blocked = _require(user)
     if blocked: return blocked
-    if user['role'] != 'owner': return 403, {'error': 'ネーム情報の削除と復元は主管理者だけができます。'}
+    if not __import__('auth').has_owner_power(user): return 403, {'error': 'ネーム情報の削除と復元は主管理者・管理者が行えます。'}
     return None
 
 def _actor_fields(user):

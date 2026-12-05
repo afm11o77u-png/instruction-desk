@@ -7,6 +7,20 @@ import workspace_config
 SESSION_IDLE_SECONDS=12*3600  # 無操作で切れるまで（操作のたびに延長）
 SESSION_REFRESH_SECONDS=60  # 延長の書き込み間隔
 
+# 主管理者の「表示を確認」で選べる権限（主管理者以外）。キーは API / ヘッダ用。
+VIEW_AS_OPTIONS = (
+    ('sales', '営業'),
+    ('floor', '現場'),
+    ('floor2', '現場２'),
+    ('floor3', '現場３'),
+    ('warehouse', '倉庫担当'),
+    ('admin', '管理者'),
+)
+VIEW_AS_KEYS = {key for key, _ in VIEW_AS_OPTIONS}
+VIEW_AS_LABELS = dict(VIEW_AS_OPTIONS)
+VIEW_AS_HEADER = 'X-Desk-View-As'
+VIEW_AS_MUTATION_ALLOWED = ('/api/logout', '/api/login-cancel')
+
 
 def _flag(user, key):
     """ログイン中の利用者（sqlite3.Row）でも dict でも、フラグを読む。Row には .get がないため。"""
@@ -14,6 +28,61 @@ def _flag(user, key):
         return bool(user[key])
     except (KeyError, IndexError):
         return False
+
+
+def is_primary_owner(user):
+    """主管理者（role=owner）。管理メニュー専用判定に使う。"""
+    return bool(user) and user['role'] == 'owner'
+
+
+def has_owner_power(user):
+    """管理メニュー以外で主管理者相当。主管理者または管理者（manage）。"""
+    if not user:
+        return False
+    return user['role'] == 'owner' or _flag(user, 'manage')
+
+
+def _user_dict(user):
+    if user is None:
+        return None
+    if isinstance(user, dict):
+        return dict(user)
+    return {k: user[k] for k in user.keys()}
+
+
+def parse_view_as(handler, user):
+    """主管理者だけが確認用ヘッダを使える。他権限は無視。"""
+    if not is_primary_owner(user):
+        return None
+    try:
+        key = (handler.headers.get(VIEW_AS_HEADER) or '').strip()
+    except Exception:
+        return None
+    return key if key in VIEW_AS_KEYS else None
+
+
+def mask_for_view_as(user, view_as):
+    """確認用の見え方用に権限だけ差し替えた利用者辞書。本人の id/name はそのまま。"""
+    if not view_as or not user:
+        return user
+    data = _user_dict(user)
+    if view_as == 'admin':
+        data['role'] = 'sales'
+        data['manage'] = 1
+        data['overview'] = 1
+        data['mark_kintai'] = 0
+        data['sales_manager'] = 0
+    else:
+        data['role'] = view_as
+        data['manage'] = 0
+        data['overview'] = 0
+        data['mark_kintai'] = 0
+        data['sales_manager'] = 0
+    return data
+
+
+def view_as_denied():
+    return 403, {'error': '表示の確認中は登録・変更・削除などの更新操作はできません。'}
 
 
 def can_open_stock(user):
@@ -37,7 +106,7 @@ def stock_can_write(user):
     """在庫数量・マスタを変更できる人。倉庫担当は含めない。"""
     if not user:
         return False
-    return user['role'] == 'owner' or _flag(user, 'manage')
+    return has_owner_power(user)
 
 
 def session_cookie(token):
@@ -141,10 +210,11 @@ def identity(d):
     return login,name
 
 class AuthMixin:
-    def session_user(self,c):
+    def session_user(self,c, apply_view_as=True):
         try:
             cookie=SimpleCookie(self.headers.get('Cookie','')); token=cookie['desk_session'].value
-        except (KeyError, Exception): return None
+        except (KeyError, Exception):
+            self.real_user=None; self.view_as=None; return None
         now=time.time()
         row=c.execute('SELECT u.*, s.expires AS session_expires FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.active=1',(digest(token),now)).fetchone()
         if row and row['session_expires']<now+SESSION_IDLE_SECONDS-SESSION_REFRESH_SECONDS:
@@ -153,7 +223,30 @@ class AuthMixin:
             c.commit()
             if not getattr(self,'cookie',None):
                 self.cookie=session_cookie(token)
+        self.real_user=row
+        self.view_as=parse_view_as(self, row) if row else None
+        if apply_view_as and self.view_as:
+            return mask_for_view_as(row, self.view_as)
         return row
+
+    def reject_view_as_mutation(self, path, c=None):
+        """確認中の更新系を拒否。許可パス以外は 403。主管理者以外のヘッダは無視。"""
+        if path in VIEW_AS_MUTATION_ALLOWED:
+            return None
+        key = None
+        try:
+            key = (self.headers.get(VIEW_AS_HEADER) or '').strip()
+        except Exception:
+            key = None
+        if not key or key not in VIEW_AS_KEYS:
+            return None
+        real = getattr(self, 'real_user', None)
+        if real is None and c is not None:
+            real = self.session_user(c, apply_view_as=False)
+        if not is_primary_owner(real):
+            return None
+        self.view_as = key
+        return view_as_denied()
 
     def new_session(self,c,uid):
         token=secrets.token_urlsafe(32)
@@ -184,8 +277,17 @@ class AuthMixin:
 
     def auth_get(self,path,c):
         if path=='/api/me':
-            u=self.session_user(c)
-            return 200,{'setup':not c.execute('SELECT 1 FROM users LIMIT 1').fetchone(),'user':public(u) if u else None,'show_top_menu':workspace_config.SHOW_TOP_MENU}
+            u=self.session_user(c, apply_view_as=False)
+            view_as=parse_view_as(self, u) if u else None
+            body={
+                'setup':not c.execute('SELECT 1 FROM users LIMIT 1').fetchone(),
+                'user':public(u) if u else None,
+                'show_top_menu':workspace_config.SHOW_TOP_MENU,
+                'viewAs':view_as,
+                'viewAsLabel':VIEW_AS_LABELS.get(view_as) if view_as else None,
+                'viewAsOptions':[{'key':k,'label':lab} for k,lab in VIEW_AS_OPTIONS] if u and is_primary_owner(u) else [],
+            }
+            return 200, body
         u=self.session_user(c)
         if not u: return 401,{'error':'ログインしてください。'}
         if u['must_change']: return 403,{'error':'最初に仮パスワードを変更してください。'}

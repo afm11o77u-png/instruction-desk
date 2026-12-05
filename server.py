@@ -6,7 +6,7 @@ from pathlib import Path
 from contextlib import closing
 from datetime import datetime, date, timedelta
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
-from auth import AuthMixin, schema, _flag, can_open_stock, stock_can_write, stock_shelves_only, STOCK_SHELVES_ONLY_PATHS, stock_shelves_only, STOCK_SHELVES_ONLY_PATHS
+from auth import AuthMixin, schema, _flag, can_open_stock, stock_can_write, stock_shelves_only, STOCK_SHELVES_ONLY_PATHS, has_owner_power, is_primary_owner
 import templates
 import label_sets
 import fixed_label_formats
@@ -260,7 +260,7 @@ def tune_flags(handler,d):
         c.execute('BEGIN IMMEDIATE')
         current=handler.session_user(c)
         if not current or current['must_change']: return 401, {'error':'ログインし直してください。'}
-        if current['role']!='owner': return 403, {'error':'確認用の変更は主管理者だけができます。'}
+        if not has_owner_power(current): return 403, {'error':'確認用の変更は主管理者・管理者が行えます。'}
         row=c.execute('SELECT * FROM orders WHERE id=?',(d['id'],)).fetchone()
         if not row: return 404, {'error':'指示書が見つかりません。'}
         if row['version']!=d.get('version'): return 409, {'error':'別の画面で更新されました。一覧を更新してください。'}
@@ -328,7 +328,7 @@ def debug_flags(handler,d):
         c.execute('BEGIN IMMEDIATE')
         current=handler.session_user(c)
         if not current or current['must_change']: return 401, {'error':'ログインし直してください。'}
-        if current['role']!='owner': return 403, {'error':'確認用の変更は主管理者だけができます。'}
+        if not has_owner_power(current): return 403, {'error':'確認用の変更は主管理者・管理者が行えます。'}
         people={r['id']:r['name'] for r in c.execute("SELECT id,name FROM users WHERE active=1 AND role IN ('owner','floor')")}
         updated=[]
         for item in raw:
@@ -390,7 +390,7 @@ def status_flag(handler,d):
         c.execute('BEGIN IMMEDIATE')
         current=handler.session_user(c)
         if not current or current['must_change']: return 401, {'error':'ログインし直してください。'}
-        if current['role']!='owner': return 403, {'error':'作業状況の修正は主管理者だけができます。'}
+        if not has_owner_power(current): return 403, {'error':'作業状況の修正は主管理者・管理者が行えます。'}
         row=c.execute('SELECT * FROM orders WHERE id=?',(d['id'],)).fetchone()
         if not row: return 404, {'error':'指示書が見つかりません。'}
         if row['version']!=d.get('version'): return 409, {'error':'別の画面で更新されています。一覧を更新してください。操作は実行していません。'}
@@ -413,7 +413,7 @@ def print_flag(handler,d):
         c.execute('BEGIN IMMEDIATE')
         current=handler.session_user(c)
         if not current or current['must_change']: return 401, {'error':'ログインし直してください。'}
-        if current['role']!='owner': return 403, {'error':'印刷の修正は主管理者だけができます。'}
+        if not has_owner_power(current): return 403, {'error':'印刷の修正は主管理者・管理者が行えます。'}
         row=c.execute('SELECT * FROM orders WHERE id=?',(d['id'],)).fetchone()
         if not row: return 404, {'error':'指示書が見つかりません。'}
         if row['version']!=d.get('version'): return 409, {'error':'別の画面で更新されています。一覧を更新してください。操作は実行していません。'}
@@ -475,7 +475,7 @@ def complete_shipped(handler,d):
         c.execute('BEGIN IMMEDIATE')
         current=handler.session_user(c)
         if not current or current['must_change']: return 401, {'error':'ログインし直してください。'}
-        if current['role'] not in ('owner','sales'): return 403, {'error':'完了への変更は営業と主管理者が行えます。'}
+        if current['role'] not in ('owner','sales') and not has_owner_power(current): return 403, {'error':'完了への変更は営業と主管理者・管理者が行えます。'}
         updated=[]
         for item in items:
             row=c.execute('SELECT * FROM orders WHERE id=?',(item['id'],)).fetchone()
@@ -533,7 +533,7 @@ def ship_order(handler,d):
         c.execute('BEGIN IMMEDIATE')
         current=handler.session_user(c)
         if not current or current['must_change']: return 401, {'error':'ログインし直してください。'}
-        if current['role'] not in ('owner','floor'): return 403, {'error':'出荷仕分けは現場と主管理者が使用します。'}
+        if current['role'] not in ('owner','floor') and not has_owner_power(current): return 403, {'error':'出荷仕分けは現場と主管理者・管理者が使用します。'}
         worker=c.execute("SELECT id,name FROM users WHERE id=? AND active=1 AND role IN ('owner','floor')",(worker_id,)).fetchone()
         if not worker: return 400, {'error':'作業者を選び直してください。'}
         row=find_order_by_number(c, raw)
@@ -782,7 +782,7 @@ def floor_progress(handler,d):
         c.execute('BEGIN IMMEDIATE')
         current=handler.session_user(c)
         if not current or current['must_change']: return 401, {'error':'ログインし直してください。'}
-        if current['role'] not in ('owner','floor'): return 403, {'error':'現場進捗の登録は現場と主管理者が行えます。'}
+        if current['role'] not in ('owner','floor') and not has_owner_power(current): return 403, {'error':'現場進捗の登録は現場と主管理者・管理者が行えます。'}
         row=c.execute('SELECT * FROM orders WHERE id=?',(d['id'],)).fetchone()
         if not row: return 404, {'error':'指示書が見つかりません。'}
         if row['version']!=d['version']: return 409, {'error':'別の画面で更新されました。入力内容は残しています。一覧を更新してから、もう一度保存してください。'}
@@ -831,7 +831,7 @@ def due_confirm(handler,d):
         c.execute('BEGIN IMMEDIATE')
         current=handler.session_user(c)
         if not current or current['must_change']: return 401, {'error':'ログインし直してください。'}
-        if current['role'] not in ('owner','sales'): return 403, {'error':'納期の確認は営業と主管理者が行えます。'}
+        if current['role'] not in ('owner','sales') and not has_owner_power(current): return 403, {'error':'納期の確認は営業と主管理者・管理者が行えます。'}
         row=c.execute('SELECT * FROM orders WHERE id=?',(d['id'],)).fetchone()
         if not row: return 404, {'error':'指示書が見つかりません。'}
         if row['version']!=d['version']: return 409, {'error':'別の画面で更新されました。入力内容は残しています。一覧を更新してから、もう一度保存してください。'}
@@ -856,14 +856,13 @@ def due_confirm(handler,d):
         return 200, record(c.execute('SELECT * FROM orders WHERE id=?',(row['id'],)).fetchone())
 
 def posted_only_admin(user):
-    flags = dict(user)
-    return flags['role'] != 'owner' and bool(flags.get('manage') or flags.get('overview'))
+    """旧: 管理者は下書き以外のみ。管理者を主管理者相当にしたため常に False。"""
+    return False
 
 
 def can_access(user,payload):
     if user['role'] in ('floor2','floor3','warehouse'): return False
-    if user['role']=='owner': return True
-    if posted_only_admin(user): return payload.get('status') != '下書き'
+    if has_owner_power(user): return True
     if user['role']=='floor': return payload.get('status')!='下書き'
     return user['id'] in (payload.get('authorId'),payload.get('assigneeId'))
 
@@ -1164,14 +1163,15 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             return self.reply(403, {'error':'現場３は在庫管理の「石狩倉庫2F 棚番号」だけを見られます。'})
         # overview-only and 倉庫担当 are read-only for stock quantity changes. 現場３（棚番号だけ）も見るだけ。
         can_write = False if shelves_only else stock_can_write(u)
-        actor = {'id': u['id'], 'name': u['name'], 'role': u['role']}
+        actor = {'id': u['id'], 'name': u['name'], 'role': u['role'], 'manage': int(bool(_flag(u, 'manage')))}
         ensure_stock()
         if path in ('/inventory/api/ishikari-2f','/inventory/ishikari-2f.xlsx'):
             return self.serve_ishikari_shelves(method, path, u, can_write)
         if path.startswith('/inventory/api'):
             api_path=path[len('/inventory'):] or '/'
             # 商品登録の全削除（検証用）は主管理者のみ（manage 権限でも不可）
-            if api_path in ('/api/products/registry-wipe', '/api/products/registry-wipe/preview') and u['role']!='owner':
+            real = getattr(self, 'real_user', None) or u
+            if api_path in ('/api/products/registry-wipe', '/api/products/registry-wipe/preview') and real['role']!='owner':
                 return self.reply(403, {'error':'商品登録の全削除は主管理者だけが実行できます。', 'deleted': False})
             if method=='GET':
                 return self.reply(*stockdesk().api_get(STOCK_DB, 'desk', api_path, parse_qs(parsed.query), can_write=can_write, actor=actor))
@@ -1256,7 +1256,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 user = self.session_user(c)
                 if not user or user['must_change']:
                     return self.reply(401, {'error': 'ログインし直してください。'})
-                can_edit = not shared or user['role'] == 'owner'
+                can_edit = not shared or has_owner_power(user)
                 if shared and (not kintai.can_use_kintai(user) or (save and not can_edit)):
                     return self.reply(403, {'error': '連絡メモを操作する権限がありません。'})
                 query = parse_qs(urlsplit(self.path).query)
@@ -1588,7 +1588,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             try:
                 if path.endswith('/info'):
                     name_exe.check_user(u)
-                    owner=u['role']=='owner'
+                    owner=has_owner_power(u)
                     meta=name_exe.info(DATA)
                     setup=name_setup.info(DATA)
                     data={'exe': dict(meta) if meta else None, 'setup': dict(setup) if setup else None, 'canUpload': owner, 'maxBytes': name_setup.MAX_BYTES}
@@ -1714,6 +1714,9 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
     def do_POST(self):
         if self.headers.get('Host') not in ALLOWED_HOSTS: return self.reply(403, {'error':'接続先アドレスを確認してください。'})
         route=self.path.split('?')[0]
+        with connect() as c:
+            blocked=self.reject_view_as_mutation(route, c)
+            if blocked: return self.reply(*blocked)
         if route.startswith('/inventory/'):
             if migration.is_busy(): return self.reply(503, {'error':'移行処理の実行中です。完了するまで操作を待ってください。'})
             return self.serve_inventory('POST')
@@ -2144,8 +2147,6 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                         return self.reply(401, {'error': 'ログインし直してください。'})
                     if current['role'] in ('floor', 'floor2', 'floor3', 'warehouse'):
                         return self.reply(403, {'error': 'この権限では指示書を投函できません。'})
-                    if posted_only_admin(current):
-                        return self.reply(403, {'error':'管理者は投函待ちの指示書を操作できません。'})
                     if not isinstance(d, dict):
                         raise ValueError('投函する指示書を選んでください。')
                     code, result = post_ready_orders(c, current, d.get('orders'), datetime.now().isoformat(timespec='seconds'))
@@ -2159,8 +2160,6 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if not current or current['must_change']: return self.reply(401,{'error':'ログインし直してください。'})
                 if current['role'] in ('floor2','floor3','warehouse'): return self.reply(403,{'error':'この権限では指示書を変更できません。'})
                 if current['role']=='floor': return self.reply(403,{'error':'現場の指示書は閲覧専用です。変更は営業担当者に依頼してください。'})
-                if posted_only_admin(current) and payload['status'] == '下書き':
-                    return self.reply(403, {'error':'管理者は投函済みの指示書を利用できます。'})
                 if d.get('id'):
                     old=c.execute('SELECT * FROM orders WHERE id=?',(d['id'],)).fetchone()
                     if not old: return self.reply(404,{'error':'指示書が見つかりません。'})

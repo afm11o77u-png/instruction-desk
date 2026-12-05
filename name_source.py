@@ -107,11 +107,12 @@ def _parse_id(value):
 
 
 def _require(user):
+    from auth import has_owner_power
     blocked = names._require(user)
     if blocked:
         return blocked
-    if user['role'] != 'owner':
-        return 403, {'error': 'ネーム情報（ソース）は主管理者だけが閲覧できます。'}
+    if not has_owner_power(user):
+        return 403, {'error': 'ネーム情報（ソース）は主管理者・管理者だけが閲覧できます。'}
     return None
 
 
@@ -173,7 +174,7 @@ def list_rows(handler, c):
         'syncFields': list(SYNC_FIELDS),
         'rows': [_row_dict(r) for r in _rows(c)],
         'meta': {'importedAt': meta.get('importedAt') or '', 'fileName': meta.get('fileName') or ''},
-        'canEdit': handler.user['role'] == 'owner',
+        'canEdit': __import__('auth').has_owner_power(handler.user),
     }
 
 
@@ -1181,7 +1182,7 @@ def diff(handler, c, d=None):
     blocked = _require(handler.user)
     if blocked:
         return blocked
-    if (d or {}).get('relink') and handler.user['role'] == 'owner':
+    if (d or {}).get('relink') and __import__('auth').has_owner_power(handler.user):
         auto_link(c)
     items, counts = compute(c)
     return 200, {'items': items, 'counts': counts}

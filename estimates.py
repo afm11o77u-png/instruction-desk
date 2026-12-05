@@ -18,6 +18,11 @@ def can_open(user) -> bool:
     if user['role'] == 'owner':
         return True
     try:
+        if user['manage']:
+            return True
+    except (KeyError, IndexError, TypeError):
+        pass
+    try:
         return bool(user['sales_manager'])
     except (KeyError, IndexError, TypeError):
         return False

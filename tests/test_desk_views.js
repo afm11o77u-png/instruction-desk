@@ -17,7 +17,10 @@ const owner = { role: 'owner' }
   // 同じ列・主管理者以外・下書きは送らない
   calls.length = 0
   assert.deepStrictEqual(await DV.moveStatus(fakeApi, order, '未着手', owner, states), { changed: false })
-  await assert.rejects(DV.moveStatus(fakeApi, order, '作業中', { role: 'sales' }, states), /主管理者だけ/)
+  await assert.rejects(DV.moveStatus(fakeApi, order, '作業中', { role: 'sales' }, states), /主管理者・管理者だけ/)
+  const adminMove = await DV.moveStatus(fakeApi, { id: 8, version: 1, status: '未着手' }, '作業中', { role: 'sales', manage: 1 }, states)
+  assert.strictEqual(adminMove.changed, true)
+  calls.length = 0
   await assert.rejects(DV.moveStatus(fakeApi, { id: 1, version: 1, status: '下書き' }, '未着手', owner, states), /下書き/)
   await assert.rejects(DV.moveStatus(fakeApi, order, '下書き', owner, states), /選択/)
   assert.strictEqual(calls.length, 0)
