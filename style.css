@@ -1180,7 +1180,7 @@ body:not(.authenticated) #workspace-home{display:none!important}
 .list-stage-main{min-width:0;flex:1 1 auto}
 .list-stage.detail-open{display:flex;align-items:stretch}
 .list-stage.detail-open .list-stage-main{min-width:0;flex:1 1 auto;max-width:100%}
-.order-detail{display:flex;flex-direction:column;background:#fff;border-left:1px solid #d5ead4;min-width:0;overflow:auto}
+.order-detail{display:flex;flex-direction:column;background:#fff;color:#1b2a1f;border-left:1px solid #d5ead4;min-width:0;overflow:auto}
 .order-detail[hidden]{display:none!important}
 .order-detail-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-bottom:1px solid #d5ead4;position:sticky;top:0;background:#fff;z-index:1}
 .order-detail-head strong{font-size:.95rem;letter-spacing:.04em}
