@@ -1173,3 +1173,49 @@ body:not(.authenticated) #workspace-home{display:none!important}
 .web-req-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .web-req-return-form{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .web-req-return-form input{flex:1;min-width:200px;padding:6px 10px;border:1px solid #c5d4c8;border-radius:6px}
+
+
+/* Order list detail panel + fixed columns */
+.list-stage{position:relative;min-width:0}
+.list-stage-main{min-width:0;flex:1 1 auto}
+.list-stage.detail-open{display:flex;align-items:stretch}
+.list-stage.detail-open .list-stage-main{min-width:0;flex:1 1 auto;max-width:100%}
+.order-detail{display:flex;flex-direction:column;background:#fff;border-left:1px solid #d5ead4;min-width:0;overflow:auto}
+.order-detail[hidden]{display:none!important}
+.order-detail-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-bottom:1px solid #d5ead4;position:sticky;top:0;background:#fff;z-index:1}
+.order-detail-head strong{font-size:.95rem;letter-spacing:.04em}
+.order-detail-body{padding:12px 14px 18px;display:grid;gap:14px;font-size:.9rem}
+.order-detail-block{display:grid;gap:6px;margin:0;padding:0;border:0}
+.order-detail-block dt{font-size:.75rem;font-weight:700;color:#3d5344;margin:0}
+.order-detail-block dd{margin:0 0 6px;font-weight:700;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
+.order-detail-items{display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.order-detail-items li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:baseline;padding:6px 0;border-bottom:1px solid #e7f0e7}
+.order-detail-items li:last-child{border-bottom:0}
+.order-detail-items .od-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}
+.order-detail-items .od-size,.order-detail-items .od-qty{font-variant-numeric:tabular-nums;white-space:nowrap}
+.order-detail-flags{display:grid;gap:6px}
+.order-detail-flags p{margin:0;font-weight:700}
+#orderliststage .tablewrap table{table-layout:fixed;width:100%;max-width:100%}
+#orderliststage .tablewrap th,#orderliststage .tablewrap td{vertical-align:middle}
+#orderliststage:not(.ship-review) .tablewrap th:nth-child(1),#orderliststage:not(.ship-review) .tablewrap td:nth-child(1){width:24%}
+#orderliststage:not(.ship-review) .tablewrap th:nth-child(2),#orderliststage:not(.ship-review) .tablewrap td:nth-child(2){width:12%}
+#orderliststage:not(.ship-review) .tablewrap th:nth-child(3),#orderliststage:not(.ship-review) .tablewrap td:nth-child(3){width:12%}
+#orderliststage:not(.ship-review) .tablewrap th:nth-child(4),#orderliststage:not(.ship-review) .tablewrap td:nth-child(4){width:14%}
+#orderliststage:not(.ship-review) .tablewrap th:nth-child(5),#orderliststage:not(.ship-review) .tablewrap td:nth-child(5){width:14%}
+#orderliststage:not(.ship-review) .tablewrap th:nth-child(6),#orderliststage:not(.ship-review) .tablewrap td:nth-child(6){width:16%}
+#orderliststage .tablewrap th:last-child,#orderliststage .tablewrap td:last-child{width:5.5em;text-align:right;overflow:visible;white-space:nowrap}
+#rows td:first-child{min-width:0;max-width:none;overflow:hidden}
+#rows td:first-child .dm-primary,#rows td:first-child .metaline,#rows td:first-child .dm-secondary{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block;max-width:100%}
+#rows td .cell-ellip{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+#rows td:has(.dm-status-band),#rows td:has(.badge),#rows td:has(.flagchecks){overflow:visible;white-space:normal}
+#rows tr.order-row{cursor:pointer}
+#rows tr.order-row.is-selected td{background:#e7f5ea}
+#rows tr.order-row.is-selected:hover td{background:#dcefe1}
+#rows tr.authorhead{cursor:default}
+@media(min-width:1280px){
+ .list-stage.detail-open .order-detail{position:relative;flex:0 0 360px;width:360px;max-width:360px;align-self:stretch;max-height:min(74vh,920px)}
+}
+@media(max-width:1279px){
+ .list-stage.detail-open{display:block}
+ .list-stage.detail-open .order-detail{position:absolute;top:0;right:0;bottom:0;width:min(360px,92vw);z-index:6;box-shadow:-8px 0 24px #146b2818;max-height:none}
+}
