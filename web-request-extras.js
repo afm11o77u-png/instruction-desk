@@ -109,7 +109,7 @@
     sec = document.createElement('section');
     sec.id = 'web-product-display';
     sec.className = 'request-record web-product-display';
-    sec.innerHTML = '<h3>② 制服の表示名・写真</h3><p class="small">お客さんの依頼画面に出す商品名と写真を、商品ごとに設定します。同じ商品を使うすべての会社で共通です。↑↓で依頼画面の並び順（左上から右へ）を変えられます（会社ごと）。表示名が空欄のときは在庫の商品名、写真がないときは今のイラストを表示します。社内の画面・指示書・在庫は元の商品名のままです。</p><input id="web-product-display-search" type="search" placeholder="商品名・品番で絞り込み" aria-label="商品を絞り込み"><div id="web-product-display-list"></div>';
+    sec.innerHTML = '<h3>制服の表示名・写真</h3><p class="small">お客さんの依頼画面に出す商品名と写真を、商品ごとに設定します。同じ商品を使うすべての会社で共通です。↑↓で依頼画面の並び順（左上から右へ）を変えられます（会社ごと）。表示名が空欄のときは在庫の商品名、写真がないときは今のイラストを表示します。社内の画面・指示書・在庫は元の商品名のままです。</p><input id="web-product-display-search" type="search" placeholder="商品名・品番で絞り込み" aria-label="商品を絞り込み"><div id="web-product-display-list"></div>';
     anchor.after(sec);
     sec.querySelector('#web-product-display-search').oninput = renderProductSection;
     sec.addEventListener('click', onProductClick);
