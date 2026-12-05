@@ -64,18 +64,22 @@ class DueChipBadgesSourceTest(unittest.TestCase):
 
     def test_css_heavy_light_band_print(self):
         self.assertIn('.due-badge-heavy', STYLE)
-        self.assertIn('background:#1a1a1a', STYLE)
+        # 画面は暗い赤、印刷は黒
+        self.assertIn('background:#7a1f1f', STYLE)
+        self.assertIn('@media print{.due-badge-heavy{background:#1a1a1a', STYLE)
         self.assertIn('print-color-adjust:exact', STYLE)
         self.assertIn('-webkit-print-color-adjust:exact', STYLE)
         self.assertIn('.due-badge-light', STYLE)
         self.assertIn('.order-row.due-alert', STYLE)
         self.assertIn('.dm-card.due-alert', STYLE)
-        self.assertIn('box-shadow:inset 4px 0 0', STYLE)
+        self.assertIn('box-shadow:inset 4px 0 0 #7a1f1f', STYLE)
+        self.assertIn('.order-row.due-alert,.dm-card.due-alert{box-shadow:inset 4px 0 0 #111', STYLE)
         self.assertIn('border-radius:3px', STYLE)
-        # nav-badge は赤丸のまま
+        # nav-badge は赤丸のまま（正方形の遅延札と混ぜない）
         self.assertIn('.nav-badge{', STYLE)
         self.assertIn('background:#d9480f', STYLE)
         self.assertIn('border-radius:999px', STYLE)
+        self.assertNotEqual('#7a1f1f', '#d9480f')
         # サイズ調整は根の display-mode.css
         self.assertIn('.due-badge', DM_CSS)
 

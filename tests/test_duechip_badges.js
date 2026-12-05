@@ -137,7 +137,7 @@ function baseSandbox() {
   s.orderActionsHtml = () => '<button class="quiet open">開く</button>'
   s.ownerStatusSelect = () => ''
   s.scanWhen = (v) => v || ''
-  loadFns(s, ['orderStatusBand', 'orderStatusBlock', 'orderGridCard'])
+  loadFns(s, ['requestWorkSummary', 'requestCellHtml', 'orderStatusBand', 'orderStatusBlock', 'orderGridCard'])
 
   const flagChecks = () => ''
   const block = s.orderStatusBlock(need, flagChecks)
@@ -175,9 +175,11 @@ function baseSandbox() {
 
   const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8')
   assert.ok(css.includes('background:#d9480f'))
-  assert.ok(css.includes('.due-badge-heavy') && css.includes('background:#1a1a1a'))
+  assert.ok(css.includes('.due-badge-heavy') && css.includes('background:#7a1f1f'))
+  assert.ok(css.includes('@media print{.due-badge-heavy{background:#1a1a1a'))
   assert.ok(css.includes('print-color-adjust:exact'))
-  assert.ok(css.includes('box-shadow:inset 4px 0 0'))
+  assert.ok(css.includes('box-shadow:inset 4px 0 0 #7a1f1f'))
+  assert.ok(css.includes('box-shadow:inset 4px 0 0 #111'))
 
   console.log('ok')
 })()

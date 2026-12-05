@@ -27,7 +27,7 @@ class OrderGridCardLayoutTest(unittest.TestCase):
         self.assertIn('class="dm-number"', card)
         self.assertIn('class="dm-primary"', card)
         row = re.search(
-            r'<div class="dm-meta"><span class="dm-request">.*?</span><span class="dm-employee">.*?</span></div>',
+            r'<div class="dm-meta"><span class="dm-request"[^>]*>[\s\S]*?</span><span class="dm-employee">[\s\S]*?</span></div>',
             card,
         )
         self.assertIsNotNone(row, 'request and employee must be adjacent spans in one dm-meta row')
@@ -47,10 +47,11 @@ class OrderGridCardLayoutTest(unittest.TestCase):
         self.assertIn('マーク出荷日 ${mark}', body)
         self.assertNotIn('マーク出荷日 ${mark}</span></div><div class="dm-status">', body)
 
-    def test_floor_owner_stays_on_employee_cell(self):
+    def test_floor_card_omits_owner_on_employee_cell(self):
         body = _fn('orderGridCard')
-        self.assertIn("view==='floor'&&o.owner", body)
+        self.assertNotIn("view==='floor'&&o.owner", body)
         self.assertIn('dm-employee', body)
+        self.assertIn("const owner=''", body)
         self.assertNotRegex(
             _fn('orderGridCard').split('if(shipReview)')[1],
             r'dm-secondary">\$\{esc\(o\.employee\)',
