@@ -54,11 +54,11 @@ class CustomerContractsNavTest(unittest.TestCase):
         )
         # 顧客・契約管理から order/history だけ /request-web へ（web-settings は残す）
         self.assertIn(
-            "sharedPage&&!data.previewAccountId&&!data.previewPageId&&['order','history'].includes(id)",
+            "sharedPage&&!isCustomerFacingPreview()&&['order','history'].includes(id)",
             self.js,
         )
         self.assertNotIn(
-            "sharedPage&&!data.previewAccountId&&!data.previewPageId&&['order','history','web-settings'].includes(id)",
+            "sharedPage&&!isCustomerFacingPreview()&&['order','history','web-settings'].includes(id)",
             self.js,
         )
         # /request-web では設定タブを隠す
@@ -68,12 +68,16 @@ class CustomerContractsNavTest(unittest.TestCase):
             self.org,
         )
 
-    def test_toolbar_web_opens_same_screen_step(self):
-        self.assertIn("data-common-destination=\"web\"", self.js)
-        self.assertIn("data-common-destination=\"rental\"", self.js)
-        self.assertIn('WEB依頼設定', self.js)
-        self.assertIn("if(destination==='web'){tab('web-settings');return}", self.js)
-        self.assertIn('レンタル管理', self.js)
+    def test_toolbar_opens_customer_preview(self):
+        self.assertIn("data-common-destination=\"web-preview\"", self.js)
+        self.assertIn('お客さんの画面を見る', self.js)
+        self.assertIn("destination==='web-preview'", self.js)
+        self.assertIn('preview_customer', self.js)
+        self.assertIn("window.open(u.pathname+u.search,'_blank','noopener')", self.js)
+        self.assertNotIn("data-common-destination=\"web\"", self.js)
+        self.assertNotIn("data-common-destination=\"rental\"", self.js)
+        self.assertNotIn('WEB依頼設定', self.js)
+        # ヘッダーから外すが、ワークスペース切替の入口は残す
         self.assertIn("['rental','ユニフォーム管理'", self.switcher)
         self.assertIn("['web','WEB依頼'", self.switcher)
 

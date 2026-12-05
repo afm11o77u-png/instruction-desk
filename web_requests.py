@@ -91,7 +91,7 @@ def permitted(profile,u):
     cfg=profile['draft']; assigned=[cfg.get('primary_user_id'),cfg.get('backup_user_id')]
     return not any(assigned) or u['id'] in assigned
 
-def state(c,path,user=None,preview_account_id=None,preview_page_id=None):
+def state(c,path,user=None,preview_account_id=None,preview_page_id=None,preview_customer_id=None):
     data=catalog(path)
     with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)) as s:
         s.row_factory=sqlite3.Row
@@ -100,11 +100,19 @@ def state(c,path,user=None,preview_account_id=None,preview_page_id=None):
     org=organizations.read(c)
     assigned=organizations.staff_ids(org,user['id']) if user else set()
     data['profiles']=[x for x in profiles if permitted(x,user) or x['customer_id'] in assigned]
-    preview=preview_account_id is not None or preview_page_id is not None
+    preview_count=sum(x is not None for x in (preview_account_id,preview_page_id,preview_customer_id))
+    preview=preview_count>0
     if preview:
         if not organizations.admin(user):raise PermissionError('顧客向け表示の確認は管理者が行ってください。')
-        if preview_account_id is not None and preview_page_id is not None:raise ValueError('確認する利用者かページを1つ選んでください。')
-        if preview_page_id is not None:
+        if preview_count>1:raise ValueError('確認する利用者かページ、または会社を1つ選んでください。')
+        if preview_customer_id is not None:
+            cid=int(preview_customer_id)
+            permitted_ids={p['customer_id'] for p in data['profiles']}
+            customer=next((x for x in data['customers'] if x['id']==cid),None)
+            if customer is None or cid not in permitted_ids:raise ValueError('この会社は確認できません。')
+            scope={cid};visible={n['id'] for n in org['nodes'] if n['customer_id']==cid};can_request=False
+            data['previewCustomerId']=cid;data['previewCustomerName']=customer.get('name') or '会社'
+        elif preview_page_id is not None:
             page=organizations.request_page(org,preview_page_id);scope=organizations.customer_ids(org,page['node_ids']);can_request=page['can_request'];visible=organizations.descendant_ids(org,page['node_ids'])
             data['previewPageId']=page['id'];data['previewPageName']=page['name']
         else:

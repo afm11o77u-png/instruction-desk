@@ -153,7 +153,7 @@
     if (!sec) return;
     const data = d.getData() || {};
     const cid = Number(($('#org-root-customer') || {}).value);
-    const show = d.getMode() === 'web-settings' && !!cid && !!data.isAdmin && !data.previewAccountId && !data.previewPageId;
+    const show = d.getMode() === 'web-settings' && !!cid && !!data.isAdmin && !data.previewAccountId && !data.previewPageId && !data.previewCustomerId;
     sec.hidden = !show;
     if (!show) return;
     if (sec.querySelector('.web-product-row.busy')) return;

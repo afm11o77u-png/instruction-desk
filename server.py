@@ -45,6 +45,14 @@ DB = DATA / 'instructions.sqlite3'
 STOCK_DB = DATA / 'stock.sqlite3'
 RENTAL_DB = DATA / 'rental.sqlite3'
 VIEW_AS_HTML_INJECT = '<link rel="stylesheet" href="/view-as.css"><script src="/view-as-banner.js"></script>'
+REQUEST_WEB_ASSET_VERSION = '20261205_custprev'
+REQUEST_WEB_VERSIONED_ASSETS = (
+    'request-web.css',
+    'request-web.js',
+    'request-organizations.js',
+    'web-request-extras.js',
+    'collection-days-import.js',
+)
 
 
 def inject_view_as_assets(html_bytes):
@@ -60,6 +68,22 @@ def inject_view_as_assets(html_bytes):
     if idx < 0:
         return html_bytes
     return (text[:idx] + VIEW_AS_HTML_INJECT + text[idx:]).encode('utf-8')
+
+
+def inject_request_web_asset_versions(html_bytes):
+    """未編集の request-web.html 配信時だけ、関連 JS/CSS の ?v= を差し替える。"""
+    try:
+        text = html_bytes.decode('utf-8')
+    except UnicodeDecodeError:
+        return html_bytes
+    import re
+    for name in REQUEST_WEB_VERSIONED_ASSETS:
+        text = re.sub(
+            rf'(/{re.escape(name)})(?:\?v=[^"\']*)?',
+            rf'\1?v={REQUEST_WEB_ASSET_VERSION}',
+            text,
+        )
+    return text.encode('utf-8')
 def _stock_root():
     # Prefer nested stock-desk inside this repo; keep legacy paths as transition fallbacks.
     nested = ROOT / 'stock-desk'
@@ -1427,9 +1451,16 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     return self.reply(403, {'error':'主管理者・管理者・担当者だけが利用できます。'})
                 try:
                     from urllib.parse import urlparse as _org_urlparse, parse_qs as _org_parse_qs
-                    account_id=_org_parse_qs(_org_urlparse(self.path).query).get('account_id',[None])[0]
-                    page_id=_org_parse_qs(_org_urlparse(self.path).query).get('page_id',[None])[0]
-                    state=web_requests.state(c, STOCK_DB, u, int(account_id) if account_id is not None else None, page_id)
+                    qs=_org_parse_qs(_org_urlparse(self.path).query)
+                    account_id=qs.get('account_id',[None])[0]
+                    page_id=qs.get('page_id',[None])[0]
+                    preview_customer=qs.get('preview_customer',[None])[0]
+                    state=web_requests.state(
+                        c, STOCK_DB, u,
+                        int(account_id) if account_id is not None else None,
+                        page_id,
+                        int(preview_customer) if preview_customer is not None else None,
+                    )
                     if isinstance(state, dict):
                         state['localTerms']={k:local_terms.get(k) for k in ('wr.default.part','wr.default.name') if local_terms.get(k)}
                     return self.reply(200, state)
@@ -1752,7 +1783,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             if not f.is_file(): return self.reply(404,{'error':'not found'})
             data=f.read_bytes()
             if files[path]=='request-web.html':
-                data=inject_view_as_assets(data)
+                data=inject_request_web_asset_versions(inject_view_as_assets(data))
             return self.reply(200,data,{'html':'text/html; charset=utf-8','js':'text/javascript; charset=utf-8','css':'text/css; charset=utf-8','jpg':'image/jpeg','png':'image/png'}[f.suffix[1:]])
         if path.startswith('/fixed-label/'):
             rel=path[len('/fixed-label/'):]
