@@ -1154,6 +1154,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     body=json.loads(self.rfile.read(n))
                     if not isinstance(body,dict):raise ValueError('送信内容を確認してください。')
                     if action=='save':result=common_customers.save(STOCK_DB,user,body)
+                    elif action=='import_preview':result=common_customers.import_preview(STOCK_DB,user,body)
                     elif action=='import':result=common_customers.import_excel(STOCK_DB,user,body)
                     elif action in ('unify-preview','unify-apply'):result=common_customers.unify(c,STOCK_DB,user,action=='unify-apply',body.get('expected'))
                     else:raise ValueError('操作を確認してください。')

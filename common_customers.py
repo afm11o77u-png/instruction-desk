@@ -7,7 +7,7 @@ from pathlib import Path
 import web_requests
 import web_request_organizations as organizations
 
-COLUMNS=[('顧客ID','id',False),('顧客名','name',True),('フリガナ','kana',False),('住所','address',False),('電話番号','phone',False),('顧客窓口','contact',False),('営業所コード','officeCode',False),('利用状態','active',False)]
+COLUMNS=[('顧客ID','id',False),('顧客名','name',True),('フリガナ','kana',False),('住所','address',False),('電話番号','phone',False),('顧客窓口','contact',False),('営業所コード','officeCode',False),('利用状態','active',False),('取引の種類','tradeTypes',False),('相手先コード','counterpartyCode',False),('納品書の形式','deliverySlipFormat',False)]
 
 def access(user):
     if not web_requests.can_open(user):raise PermissionError('顧客・契約管理を利用する権限がありません。')
@@ -56,13 +56,62 @@ def save(stock_path,user,body):
         row=stock.save_customer(s,body)
     return row
 
-def excel(stock_path,template=False):
-    import stock,excel_book
-    with closing(stock.connect(stock_path)) as s, s:
-        rows=[] if template else [[r['id'],r['name'],r['kana'],r['address'],r['phone'],r['contact'],r['office_code'],'使用中' if r['active'] else '停止中'] for r in s.execute('SELECT * FROM customers ORDER BY id')]
-    return excel_book.workbook([('顧客',[x[0] for x in COLUMNS],rows)])
+def _trade_types_cell(value):
+    if value in (None,''):
+        return None
+    import stock
+    return stock.normalize_trade_types(value)
 
-def import_excel(stock_path,user,body):
+def _row_payload(stock,s,number,item,current):
+    state=item.get('active','')
+    if state not in ('','使用中','停止中'):
+        raise ValueError(f'{number}行目の利用状態は「使用中」「停止中」で指定してください。')
+    stored=stock.customer_row(s,current['id']) if current else None
+    payload={'id':current['id'] if current else None,'name':item['name']}
+    # Empty cells keep current values on update (same idea as stock-desk excel_book._people).
+    # address/phone/contact/kana are always written by save_customer, so fill from stored when blank.
+    for key in ('kana','address','phone','contact'):
+        raw=item.get(key,'')
+        if current:
+            payload[key]=raw if raw!='' else (stored.get(key) or '')
+        else:
+            payload[key]=raw
+    raw_office=item.get('officeCode','')
+    if current:
+        if raw_office!='':
+            payload['officeCode']=raw_office
+    else:
+        payload['officeCode']=raw_office
+    if state:
+        payload['active']=state!='停止中'
+    elif current:
+        payload['active']=stored['active']
+    else:
+        payload['active']=True
+    if 'tradeTypes' in item:
+        raw=item.get('tradeTypes','')
+        if raw!='' or not current:
+            try:
+                payload['tradeTypes']=_trade_types_cell(raw) if raw!='' else []
+            except ValueError as e:
+                raise ValueError(f'{number}行目の{e}') from e
+    if 'counterpartyCode' in item:
+        raw=item.get('counterpartyCode','')
+        if raw!='' or not current:
+            try:
+                payload['counterpartyCode']=stock.normalize_counterparty_code(raw)
+            except ValueError as e:
+                raise ValueError(f'{number}行目の{e}') from e
+    if 'deliverySlipFormat' in item:
+        raw=item.get('deliverySlipFormat','')
+        if raw!='' or not current:
+            try:
+                payload['deliverySlipFormat']=stock.normalize_delivery_slip_format(raw)
+            except ValueError as e:
+                raise ValueError(f'{number}行目の{e}') from e
+    return payload
+
+def _prepare_import_rows(stock_path,user,body):
     import stock,excel_book
     access(user)
     if not can_write(user):raise PermissionError('Excel取込は主管理者・管理者が行います。')
@@ -72,9 +121,51 @@ def import_excel(stock_path,user,body):
     if set(sheets)!={'顧客'}:raise ValueError('共通登録の「顧客」シートだけのExcelを使用してください。')
     rows,_=excel_book._table(sheets.get('顧客'),'顧客',COLUMNS)
     if not rows:raise ValueError('登録する顧客がありません。')
+    return rows
+
+def import_preview(stock_path,user,body):
+    import stock
+    rows=_prepare_import_rows(stock_path,user,body)
+    created=updated=0;errors=[]
+    with closing(stock.connect(stock_path)) as s, s:
+        stock.ensure_customer_profile_columns(s)
+        seen=set()
+        for number,item in rows:
+            try:
+                raw_id=item.get('id','');cid=None
+                if raw_id:
+                    try:cid=int(raw_id)
+                    except (TypeError,ValueError):raise ValueError(f'{number}行目の顧客IDを確認してください。')
+                    if cid in seen:raise ValueError('同じ顧客IDが複数行あります。')
+                    seen.add(cid)
+                current=s.execute('SELECT id FROM customers WHERE id=?',(cid,)).fetchone() if cid else s.execute('SELECT id FROM customers WHERE name=?',(item['name'],)).fetchone()
+                if cid and not current:raise ValueError(f'{number}行目の顧客IDは登録されていません。新規はIDを空欄にしてください。')
+                _row_payload(stock,s,number,item,current)
+                if current:updated+=1
+                else:created+=1
+            except ValueError as e:
+                errors.append(str(e))
+    return dict(created=created,updated=updated,errors=errors,summary=f'新規{created}件・更新{updated}件'+(f'・エラー{len(errors)}件' if errors else ''))
+
+def excel(stock_path,template=False):
+    import stock,excel_book
+    with closing(stock.connect(stock_path)) as s, s:
+        stock.ensure_customer_profile_columns(s)
+        rows=[]
+        if not template:
+            for r in s.execute('SELECT * FROM customers ORDER BY id'):
+                profile=stock.customer_row(s,r['id'])
+                trade='・'.join(profile.get('tradeTypes') or [])
+                rows.append([r['id'],r['name'],r['kana'],r['address'],r['phone'],r['contact'],r['office_code'],'使用中' if r['active'] else '停止中',trade,profile.get('counterpartyCode') or '',profile.get('deliverySlipFormat') or ''])
+    return excel_book.workbook([('顧客',[x[0] for x in COLUMNS],rows)])
+
+def import_excel(stock_path,user,body):
+    import stock
+    rows=_prepare_import_rows(stock_path,user,body)
     seen=set();created=updated=0
     with closing(stock.connect(stock_path)) as s, s:
         s.execute('BEGIN IMMEDIATE')
+        stock.ensure_customer_profile_columns(s)
         for number,item in rows:
             raw_id=item.get('id','');cid=None
             if raw_id:
@@ -84,11 +175,11 @@ def import_excel(stock_path,user,body):
                 seen.add(cid)
             current=s.execute('SELECT id FROM customers WHERE id=?',(cid,)).fetchone() if cid else s.execute('SELECT id FROM customers WHERE name=?',(item['name'],)).fetchone()
             if cid and not current:raise ValueError(f'{number}行目の顧客IDは登録されていません。新規はIDを空欄にしてください。')
-            state=item.get('active','')
-            if state not in ('','使用中','停止中'):raise ValueError(f'{number}行目の利用状態は「使用中」「停止中」で指定してください。')
-            payload=dict(item);payload['id']=current['id'] if current else None
-            payload['active']=state!='停止中' if state else (stock.customer_row(s,current['id'])['active'] if current else True)
-            stock.save_customer(s,payload)
+            payload=_row_payload(stock,s,number,item,current)
+            try:
+                stock.save_customer(s,payload)
+            except ValueError as e:
+                raise ValueError(f'{number}行目の{e}') from e
             if current:updated+=1
             else:created+=1
     return dict(created=created,updated=updated,summary=f'顧客を新規{created}件・更新{updated}件登録しました。')

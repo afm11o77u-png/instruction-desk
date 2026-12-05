@@ -2076,7 +2076,7 @@ function mountOpeningHandleCreateForm(dlg){
     clearBtn:$('#handleCustomerClear',root),
     hint:$('#handleCustomerHint',root),
     emptyText:'該当する顧客がありません。先に顧客台帳で登録してください',
-    getItems:()=>filterOpeningCustomers(state.data.customers,customerInput.value).map(c=>({
+    getItems:()=>filterOpeningCustomers(customersWithProducts(state.data.customers),customerInput.value).map(c=>({
       id:c.id,
       label:c.name,
       html:`<span class="dm-primary">${esc(c.name)}</span>${c.kana?`<span class="sub dm-secondary">${esc(c.kana)}</span>`:''}`,
@@ -2622,7 +2622,7 @@ function stockList(){
     try{await loadStock();paint()}catch(error){toast(error.message)}
   }
   if(!barReuse){
-    const customers=customersBySortKey(data.customers)
+    const customers=customersBySortKey(customersWithProducts(data.customers))
     bindStockListPicker('fCustomer','customerId',customers,
       q=>filterHistoryCustomers(q, customers),customerLabel,apply)
     bindStockListPicker('fProduct','productId',data.products,
@@ -3084,7 +3084,7 @@ function historyPage(){
   const prodInput=$('#hProductQ')
   bindOpeningSearchPicker({
     input:custInput,list:$('#hCustomerList'),clearBtn:$('#hCustomerClear'),hint:$('#hCustomerHint'),
-    getItems:()=>filterHistoryCustomers(custInput.value).slice(0,40).map(c=>({
+    getItems:()=>filterHistoryCustomers(custInput.value,customersWithProducts(state.data.customers||[])).slice(0,40).map(c=>({
       id:c.id,label:c.name,
       html:`<span class="dm-primary">${esc(c.name)}</span>${c.active?'':'<span class="badge stop">停止</span>'}${c.kana?`<span class="sub dm-secondary">${esc(c.kana)}</span>`:''}`,
     })),
@@ -3475,7 +3475,7 @@ function openInboundDialog(target){
       if(shelfEl)shelfEl.onchange=()=>{draft.shelfId=shelfEl.value;state.moveDirty=true;render()}
       bindOpeningSearchPicker({
         input:$('#moveCustomer'),list:$('#moveCustomerList'),clearBtn:$('#moveCustomerClear'),hint:$('#moveCustomerHint'),
-        getItems:()=>filterOpeningCustomers(state.data.customers,$('#moveCustomer').value).map(c=>({id:c.id,label:c.name,html:esc(c.name),raw:c})),
+        getItems:()=>filterOpeningCustomers(customersWithProducts(state.data.customers),$('#moveCustomer').value).map(c=>({id:c.id,label:c.name,html:esc(c.name),raw:c})),
         emptyText:'該当する顧客がありません',
         isConfirmed:()=>!!resolveConfirmedOpeningCustomer(state.data.customers,draft.customerId),
         confirmedLabel:()=>(resolveConfirmedOpeningCustomer(state.data.customers,draft.customerId)||{}).name||'',

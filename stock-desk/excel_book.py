@@ -36,8 +36,9 @@ YES = {'する', '1', 'はい', '標準', '○', '不明', 'true', 'True'}
 LEGACY_CONDITION_NOTE = '状態列のない旧形式の初期在庫は新品として取り込みました。'
 
 
-def template():
-    return workbook([(name, [label for label, _, _ in cols], []) for name, cols in SHEETS])
+def template(*, include_customers=True):
+    sheets = SHEETS if include_customers else [(n, c) for n, c in SHEETS if n != '顧客']
+    return workbook([(name, [label for label, _, _ in cols], []) for name, cols in sheets])
 
 
 def workbook(sheets):

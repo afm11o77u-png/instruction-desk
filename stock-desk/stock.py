@@ -1288,13 +1288,68 @@ def stamp():
 
 
 CUSTOMER_CODE_RE = re.compile(r'^C[0-9]{4,10}$')
+TRADE_TYPES = ('レンタル', 'リース', 'CL')
+DELIVERY_SLIP_FORMATS = ('3枚複写伝票',)
+COUNTERPARTY_CODE_RE = re.compile(r'^[A-Za-z0-9\-]*$')
 CUSTOMER_PROFILE_COLUMNS = (
     ('customer_code', ''),
     ('postal_code', ''),
     ('fax', ''),
     ('email', ''),
     ('memo', ''),
+    ('trade_types', ''),
+    ('counterparty_code', ''),
+    ('delivery_slip_format', ''),
+    ('delivery_slip_note', ''),
 )
+
+
+def normalize_trade_types(value):
+    """Accept list or comma/、/・ separated string; store as fixed-order comma join."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        raw = [x.strip() for x in value.replace('、', ',').replace('・', ',').split(',') if x.strip()]
+    elif isinstance(value, (list, tuple)):
+        raw = [str(x).strip() for x in value if str(x).strip()]
+    else:
+        raise ValueError('取引の種類を確認してください。')
+    bad = [x for x in raw if x not in TRADE_TYPES]
+    if bad:
+        raise ValueError('取引の種類は「レンタル」「リース」「CL」から選んでください。')
+    ordered = [t for t in TRADE_TYPES if t in raw]
+    return ','.join(ordered)
+
+
+def parse_trade_types(stored):
+    raw = [x.strip() for x in str(stored or '').replace('、', ',').replace('・', ',').split(',') if x.strip()]
+    return [t for t in TRADE_TYPES if t in raw]
+
+
+def normalize_counterparty_code(value):
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError('相手先コードを確認してください。')
+    value = value.strip()
+    if len(value) > 40:
+        raise ValueError('相手先コードは40文字以内で入力してください。')
+    if not COUNTERPARTY_CODE_RE.fullmatch(value):
+        raise ValueError('相手先コードは英数字とハイフンだけにしてください。')
+    return value
+
+
+def normalize_delivery_slip_format(value):
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError('納品書の形式を確認してください。')
+    value = value.strip()
+    if value == '':
+        return ''
+    if value not in DELIVERY_SLIP_FORMATS:
+        raise ValueError('納品書の形式は「3枚複写伝票」を選ぶか、空欄にしてください。')
+    return value
 
 
 def ensure_customer_profile_columns(c):
@@ -1364,6 +1419,10 @@ def save_customer(c, body):
     fax = optional(body.get('fax'), 'FAX', 40) if 'fax' in body else None
     email = optional(body.get('email'), 'メール', 120) if 'email' in body else None
     memo = optional(body.get('memo'), 'メモ', 2000) if 'memo' in body else None
+    trade_types = normalize_trade_types(body.get('tradeTypes')) if 'tradeTypes' in body else None
+    counterparty_code = normalize_counterparty_code(body.get('counterpartyCode')) if 'counterpartyCode' in body else None
+    delivery_slip_format = normalize_delivery_slip_format(body.get('deliverySlipFormat')) if 'deliverySlipFormat' in body else None
+    delivery_slip_note = optional(body.get('deliverySlipNote'), '納品書の補足', 200) if 'deliverySlipNote' in body else None
     active = flag(body.get('active', True))
     t = stamp()
     cid = body.get('id')
@@ -1388,7 +1447,7 @@ def save_customer(c, body):
             if conflict:
                 raise ValueError('同じ顧客コードが既にあります。別の番号を指定してください。')
             c.execute('UPDATE customers SET customer_code=? WHERE id=?', (code, cid))
-        extras = [('postal_code', postal_code), ('fax', fax), ('email', email), ('memo', memo)]
+        extras = [('postal_code', postal_code), ('fax', fax), ('email', email), ('memo', memo), ('trade_types', trade_types), ('counterparty_code', counterparty_code), ('delivery_slip_format', delivery_slip_format), ('delivery_slip_note', delivery_slip_note)]
         for column, value in extras:
             if value is not None:
                 c.execute('UPDATE customers SET %s=? WHERE id=?' % column, (value, cid))
@@ -1404,7 +1463,7 @@ def save_customer(c, body):
         cid = c.execute('SELECT last_insert_rowid()').fetchone()[0]
         if office_code:
             c.execute('UPDATE customers SET office_code=? WHERE id=?', (office_code, cid))
-        extras = [('postal_code', postal_code), ('fax', fax), ('email', email), ('memo', memo)]
+        extras = [('postal_code', postal_code), ('fax', fax), ('email', email), ('memo', memo), ('trade_types', trade_types), ('counterparty_code', counterparty_code), ('delivery_slip_format', delivery_slip_format), ('delivery_slip_note', delivery_slip_note)]
         for column, value in extras:
             if value is not None:
                 c.execute('UPDATE customers SET %s=? WHERE id=?' % column, (value, cid))
@@ -2402,14 +2461,18 @@ def customer_row(c, cid):
     keys = r.keys()
     def col(name):
         return (r[name] if name in keys else '') or ''
-    return {'id': r['id'], 'name': r['name'], 'kana': r['kana'], 'address': r['address'], 'phone': r['phone'],
-            'contact': r['contact'], 'active': bool(r['active']), 'sortKey': customer_sort_key(r['name']),
+    return {'id': r['id'], 'name': r['name'], 'kana': col('kana'), 'address': col('address'), 'phone': col('phone'),
+            'contact': col('contact'), 'active': bool(r['active']), 'sortKey': customer_sort_key(r['name']),
             'officeCode': col('office_code'),
             'customerCode': col('customer_code'),
             'postalCode': col('postal_code'),
             'fax': col('fax'),
             'email': col('email'),
-            'memo': col('memo')}
+            'memo': col('memo'),
+            'tradeTypes': parse_trade_types(col('trade_types')),
+            'counterpartyCode': col('counterparty_code'),
+            'deliverySlipFormat': col('delivery_slip_format'),
+            'deliverySlipNote': col('delivery_slip_note')}
 
 
 def supplier_row(c, sid):
@@ -2696,6 +2759,12 @@ def resolve_opening_location(site_id, shelf_id, locations):
 
 def bootstrap(c):
     customers = [customer_row(c, r['id']) for r in c.execute('SELECT id FROM customers ORDER BY id')]
+    with_products = {r['customer_id'] for r in c.execute('SELECT DISTINCT customer_id FROM customer_products')}
+    with_lots = {r['customer_id'] for r in c.execute(
+        "SELECT DISTINCT cp.customer_id FROM lots l JOIN customer_products cp ON cp.id=l.customer_product_id")}
+    has_products = with_products | with_lots
+    for row in customers:
+        row['hasProducts'] = row['id'] in has_products
     suppliers = [supplier_row(c, r['id']) for r in c.execute('SELECT id FROM suppliers ORDER BY id')]
     products = product_rows_all(c)
     locations = [location_row(c, r['id']) for r in c.execute('SELECT id FROM locations ORDER BY parent_id IS NOT NULL, id')]
