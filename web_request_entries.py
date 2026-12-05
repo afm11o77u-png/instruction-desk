@@ -76,6 +76,8 @@ def get(c, path, user, rid):
 
 def create(c, path, user, d):
     ensure(c)
+    if d.get('previewCustomerId') is not None:
+        raise ValueError('この画面は確認専用です。依頼は送信できません。')
     account = d.get('requesterAccountId') if type(d.get('requesterAccountId')) is int else None
     page = d.get('requestPageId') if isinstance(d.get('requestPageId'), str) and d.get('requestPageId') and account is None else None
     data, allowed = _visible(c, path, user, account, page)

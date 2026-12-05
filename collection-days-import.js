@@ -3,7 +3,7 @@
 (()=>{'use strict';
 const $=s=>document.querySelector(s),desk=()=>window.WebRequestDesk,esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let file=null,preview=null,busy=false;
-const isAdmin=()=>{const d=desk()?.getData?.();return !!(d&&d.isAdmin&&!d.previewAccountId&&!d.previewPageId)};
+const isAdmin=()=>{const d=desk()?.getData?.();return !!(d&&d.isAdmin&&!d.previewAccountId&&!d.previewPageId&&!d.previewCustomerId)};
 async function post(body){const r=await fetch('/api/web-request/settings',{method:'POST',headers:{'Content-Type':'application/json','X-Desk-Request':'1'},body:JSON.stringify(body)});let result={};try{result=await r.json()}catch(e){}if(!r.ok)throw Error(result.error||'取り込みに失敗しました。');return result}
 function readFile(f){return new Promise((ok,ng)=>{const fr=new FileReader();fr.onload=()=>ok(String(fr.result).split(',',2)[1]||'');fr.onerror=()=>ng(Error('ファイルを読み取れませんでした。'));fr.readAsDataURL(f)})}
 function ensure(){
