@@ -277,11 +277,7 @@ def list_stocktakes(c):
         months.append({'month': r['month'], 'customerCount': r['customers'], 'appliedCount': r['applied'],
                        'rowCount': r['n'], 'enteredCount': r['entered'], 'createdAt': r['created_at']})
     customers = [{'id': r['id'], 'name': r['name'], 'kana': r['kana'] or ''} for r in c.execute(
-        "SELECT DISTINCT cu.id, cu.name, cu.kana FROM customers cu "
-        "WHERE cu.active=1 AND ("
-        "EXISTS (SELECT 1 FROM customer_products cp WHERE cp.customer_id=cu.id) "
-        "OR EXISTS (SELECT 1 FROM lots l JOIN customer_products cp ON cp.id=l.customer_product_id "
-        "WHERE cp.customer_id=cu.id)) ORDER BY cu.name")]
+        'SELECT id, name, kana FROM customers WHERE active=1 ORDER BY name')]
     customers.sort(key=lambda x: stock.customer_sort_key(x['name']))
     return {'months': months, 'customers': customers}
 
