@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261205_customer_first">
+  <link rel="stylesheet" href="/rental/style.css?v=20261205_barcode">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261124_flow">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -157,6 +157,10 @@
             <span id="page-label"></span>
             <button id="next" type="button">次へ</button>
           </div>
+          <div id="units-print-bar" class="units-print-bar" hidden>
+            <button id="print-labels" type="button">ラベル印刷</button>
+            <span id="print-labels-hint" class="muted"></span>
+          </div>
         </section>
       </section>
 
@@ -209,7 +213,8 @@
   </dialog>
 
   <div id="notice" role="status" hidden></div>
-  <script src="/rental/app.js?v=20261205_customer_first"></script>
+  <script src="/barcode-label.js?v=20261205_barcode"></script>
+  <script src="/rental/app.js?v=20261205_barcode"></script>
   <script src="/workspace-switcher.js?v=20261124_flow"></script>
   <script src="/view-as-banner.js"></script>
 </body>
