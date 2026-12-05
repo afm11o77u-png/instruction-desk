@@ -258,6 +258,27 @@ def get(path,data,params):
             counts['assigned']=c.execute("SELECT count(*) FROM loans t WHERE "+where+" AND t.returned_date IS NULL AND t.relation_type='着用登録'",args).fetchone()[0]
             counts['return_pending']=c.execute("SELECT count(*) FROM loans t JOIN wearers w ON w.id=t.wearer_id WHERE "+where+" AND t.returned_date IS NULL AND t.relation_type='貸与' AND w.status='退職'",args).fetchone()[0]
             return counts
+        if entity=='customer_counts':
+            def by_customer(sql,params=()):
+                return {int(r['customer_id']):int(r['n']) for r in c.execute(sql,params)}
+            contracts=by_customer('SELECT customer_id,count(*) AS n FROM contracts t WHERE '+where+' GROUP BY customer_id',args)
+            wearers=by_customer('SELECT customer_id,count(*) AS n FROM wearers t WHERE '+where+' GROUP BY customer_id',args)
+            units=by_customer('SELECT customer_id,count(*) AS n FROM units t WHERE '+where+' GROUP BY customer_id',args)
+            loaned=by_customer("SELECT customer_id,count(*) AS n FROM loans t WHERE "+where+" AND returned_date IS NULL AND relation_type='貸与' GROUP BY customer_id",args)
+            assigned=by_customer("SELECT customer_id,count(*) AS n FROM loans t WHERE "+where+" AND returned_date IS NULL AND relation_type='着用登録' GROUP BY customer_id",args)
+            pending=by_customer("SELECT t.customer_id,count(*) AS n FROM loans t JOIN wearers w ON w.id=t.wearer_id WHERE "+where+" AND t.returned_date IS NULL AND t.relation_type='貸与' AND w.status='退職' GROUP BY t.customer_id",args)
+            rows=[]
+            for cid in allowed:
+                rows.append(dict(
+                    customer_id=cid,
+                    contracts=contracts.get(cid,0),
+                    wearers=wearers.get(cid,0),
+                    units=units.get(cid,0),
+                    loaned=loaned.get(cid,0),
+                    assigned=assigned.get(cid,0),
+                    return_pending=pending.get(cid,0),
+                ))
+            return dict(rows=rows)
         table={'contracts':'contracts','wearers':'wearers','units':'units','loans':'loans','events':'events'}.get(entity)
         if not table:raise ValueError('表示する台帳を確認してください。')
         ident=params.get('id');search=str(params.get('q','')).strip()[:200];status=params.get('status','')
@@ -273,8 +294,11 @@ def get(path,data,params):
                 where+=' AND t.status=?';args.append(status)
                 if status=='待機':where+=' AND NOT EXISTS(SELECT 1 FROM loans z WHERE z.unit_id=t.id AND z.returned_date IS NULL)'
         if status and entity=='loans':
-            where+=' AND t.returned_date IS '+('NULL' if status in ('貸与中','着用登録中') else 'NOT NULL')
-            where+=' AND t.relation_type=?';args.append('着用登録' if status in ('着用登録中','着用解除済み') else '貸与')
+            if status=='退職者の返却待ち':
+                where+=" AND t.returned_date IS NULL AND t.relation_type='貸与' AND EXISTS(SELECT 1 FROM wearers w WHERE w.id=t.wearer_id AND w.status='退職')"
+            else:
+                where+=' AND t.returned_date IS '+('NULL' if status in ('貸与中','着用登録中') else 'NOT NULL')
+                where+=' AND t.relation_type=?';args.append('着用登録' if status in ('着用登録中','着用解除済み') else '貸与')
         if params.get('wearer_id') and entity=='loans':where+=' AND t.wearer_id=?';args.append(int(params['wearer_id']))
         if params.get('unit_id') and entity=='loans':where+=' AND t.unit_id=?';args.append(int(params['unit_id']))
         if params.get('record_id') and entity=='events':

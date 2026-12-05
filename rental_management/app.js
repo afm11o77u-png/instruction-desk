@@ -1,71 +1,1136 @@
-(()=>{'use strict';
-const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let catalog={customers:[],products:[],handles:[],sites:[],presets:[],canWrite:false},tab='home',page=1,total=0,rows=[],editor=null,detail=null,busy=false,dirty=false,ticket=0,lookupTicket=0;
-const customerFilters={};
-const titles={contracts:'契約台帳',wearers:'着用者台帳',units:'制服個体台帳',loans:'貸与・着用登録'},single={contracts:'contract',wearers:'wearer',units:'unit'},plural={contract:'contracts',wearer:'wearers',unit:'units'};
-const descriptions={contracts:'顧客の契約期間と、制服ごとの貸与枚数を管理します。',wearers:'所属・契約・サイズ情報と、現在の貸与枚数を確認します。',units:'個体管理番号とバーコードで、制服1枚ずつを管理します。',loans:'レンタルの貸与・返却と、クリーニング品の着用登録・解除を確認します。'};
-const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')},cid=()=>Number($('#customer').value)||null;
-function options(items,valueKey='id',labelKey='name'){return items.map(x=>`<option value="${esc(x[valueKey])}">${esc(x[labelKey])}</option>`).join('')}
-function customerName(id){return catalog.customers.find(x=>x.id===id)?.name||'顧客 #'+id}
-function productLabel(hid,pid){const h=catalog.handles.find(x=>x.id===hid),p=catalog.products.find(x=>x.id===(pid||h?.product_id));return p?`${p.code} / ${p.name} / ${p.color||'色指定なし'} / ${h?.embroidery||'加工なし'}`:'商品 #'+(pid||h?.product_id||'未確認')}
-function notice(message){$('#notice').textContent=message;$('#notice').hidden=false;setTimeout(()=>$('#notice').hidden=true,4500)}
-function error(e){$('#error').hidden=false;$('#error').textContent=e.message||String(e)}
-async function api(url,body){const response=await fetch(url,body?{method:'POST',headers:{'Content-Type':'application/json','X-Desk-Request':'1'},body:JSON.stringify(body)}:{cache:'no-store'}),result=await response.json();if(!response.ok)throw Error(result.error||'処理できませんでした。');return result}
-async function records(entity,extra={}){const q=new URLSearchParams({entity,...(cid()?{customer_id:cid()}:{}),...extra});return api('/api/rental/records?'+q)}
-function normalize(s){return String(s).normalize('NFKC').toLocaleLowerCase().replace(/\s+/g,' ').trim()}
-function renderCustomers(){const old=$('#customer').value;$('#customer').innerHTML='<option value="">閲覧できるすべての顧客</option>'+options(sortedCustomers());if(catalog.customers.some(c=>String(c.id)===old))$('#customer').value=old;$('#customer-count').textContent=catalog.customers.length+'件の顧客';syncMainCustomer()}
-function syncMainCustomer(){syncSharedContractLink();const selected=catalog.customers.find(c=>c.id===cid());$('#customer-search').value=selected?selected.name:'';customerFilters[tab]={customer:$('#customer').value}}
-function restoreCustomerFilter(){const selected=customerFilters[tab]?.customer||'';renderCustomers();$('#customer').value=selected;syncMainCustomer()}
+(() => {
+  'use strict';
 
-let initialLocation=true;
-function sharedContractUrl(ref=null){const u=new URL('/customer-contracts',location.origin);u.searchParams.set('page','settings');const entry=catalog.common_contracts?.find(x=>x.ref===ref);if(entry){u.searchParams.set('customer_id',entry.customer_id);u.searchParams.set('department_id',entry.department_id);u.searchParams.set('contract_key',entry.contract_key);if(entry.node_id)u.searchParams.set('node_id',entry.node_id)}else if(cid())u.searchParams.set('customer_id',cid());const back=new URL('/rental',location.origin);back.searchParams.set('tab',tab);if(cid())back.searchParams.set('customer_id',cid());u.searchParams.set('return_to',back.pathname+back.search);return u.pathname+u.search}
-function syncSharedContractLink(){$('#shared-contracts-open').hidden=!catalog.canWrite;$('#shared-contracts-open').href=sharedContractUrl()}
-async function loadCatalog(){catalog=await api('/api/rental/catalog');$('#user-name').textContent=catalog.user?.name||'';renderCustomers();if(initialLocation){initialLocation=false;const q=new URLSearchParams(location.search),customer=q.get('customer_id');if(catalog.customers.some(x=>String(x.id)===customer)){$('#customer').value=customer;syncMainCustomer()}const requested=q.get('tab');if(['home',...Object.keys(titles)].includes(requested)&&requested!==tab){customerFilters[requested]={customer:$('#customer').value};changeTab(requested)}}syncSharedContractLink();await refresh()}
-async function refresh(){const current=++ticket;$('#error').hidden=true;try{if(tab==='home'){const s=await records('summary');if(current!==ticket)return;$('#summary').innerHTML=[['契約',s.contracts,'件'],['着用者',s.wearers,'人'],['制服個体',s.units,'枚'],['貸与中',s.loaned,'枚'],['着用登録中',s.assigned||0,'枚'],['退職者の返却待ち',s.return_pending,'枚']].map(([name,n,unit],i)=>`<div class="stat ${i===4&&n?'alert':''}"><span>${name}</span><strong>${n.toLocaleString()} <small>${unit}</small></strong></div>`).join('');return}const result=await records(tab,{page,q:$('#search').value,status:$('#status').value});if(current!==ticket)return;rows=result.rows;total=result.total;renderRows();$('#result-count').textContent=total.toLocaleString()+'件';$('#page-label').textContent=page+' / '+Math.max(1,Math.ceil(total/50));$('#prev').disabled=page<=1;$('#next').disabled=page*50>=total}catch(e){if(current===ticket)error(e)}}
-function changeTab(next){if(busy)return;if(next===tab)return;customerFilters[tab]={search:$('#customer-search').value,customer:$('#customer').value};tab=next;restoreCustomerFilter();page=1;$('#home').hidden=tab!=='home';$('#ledger').hidden=tab==='home';document.querySelectorAll('#tabs [data-tab]').forEach(b=>{b.classList.toggle('active',b.dataset.tab===tab);if(b.dataset.tab===tab)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});if(tab!=='home'){$('#ledger-title').textContent=titles[tab];$('#ledger-description').textContent=descriptions[tab];$('#create').textContent=tab==='contracts'&&catalog.sharedContracts?'顧客・契約管理で登録・変更':tab==='loans'?'貸与・着用を登録':titles[tab].replace('台帳','')+'を登録';$('#create').hidden=!catalog.canWrite;$('#search').value='';const states={contracts:[],wearers:['在籍','休止','退職'],units:['待機','貸与中','着用登録中','修理','廃棄'],loans:['貸与中','返却済み','着用登録中','着用解除済み']}[tab];$('#status').innerHTML='<option value="">すべて</option>'+states.map(x=>`<option>${x}</option>`).join('');$('#status').disabled=!states.length;$('#search').disabled=tab==='loans'}refresh()}
-function renderRows(){const heads={contracts:['契約','顧客','契約期間','対象制服','状態',''],wearers:['着用者','顧客・所属','利用契約','貸与・着用中','在籍状態',''],units:['個体管理番号','制服','顧客','サイズ','状態・貸与先',''],loans:['個体','着用者','契約・区分','開始日','終了日','']}[tab];$('#head').innerHTML='<tr>'+heads.map(x=>`<th>${x}</th>`).join('')+'</tr>';$('#rows').innerHTML=rows.length?rows.map(r=>{let cells=[];if(tab==='contracts')cells=[`<strong>${esc(r.name)}</strong><small>${esc(r.service_type)} / ${esc(r.kind)}</small>`,esc(customerName(r.customer_id)),`${r.start_date==='0001-01-01'?'開始日未設定':esc(r.start_date)}<br>〜 ${esc(r.end_date||'終了日未定')}`,r.lines.length+'種類',r.active?'有効':'停止'];if(tab==='wearers')cells=[`<strong>${esc(r.name)}</strong><small>${esc(r.employee_code)}</small>`,`${esc(customerName(r.customer_id))}<small>${esc(catalog.sites.find(s=>s.id===r.site_id)?.name||'')} ${esc(r.department)}</small>`,(r.contracts||[]).map(k=>esc(k.name)+' / '+esc(k.service_type)).join('<br>')||'未設定',r.loan_count+'枚',esc(r.status)];if(tab==='units')cells=[`<strong>${esc(r.asset_code)}</strong><small>${esc(r.barcode)}</small>`,esc(productLabel(r.customer_product_id,r.product_id)),esc(customerName(r.customer_id)),esc(r.size)+'<small>'+esc(r.ownership)+'</small>',r.loan_id?`<span class="badge">${r.relation_type==='着用登録'?'着用登録中':'貸与中'}</span><small>${esc(r.wearer_name)}</small>`:esc(r.status)];if(tab==='loans')cells=[`${esc(r.asset_code)}<small>${esc(r.barcode)}</small>`,`${esc(r.wearer_name)}<small>${esc(r.employee_code)}</small>`,esc(r.contract_name)+'<small>'+esc(r.relation_type)+'</small>',esc(r.issued_date),r.returned_date?esc(r.returned_date):'<span class="badge">'+(r.relation_type==='着用登録'?'着用登録中':'貸与中')+'</span>'];return '<tr>'+cells.map((x,i)=>`<td class="${i<2?'wrap':''}">${x}</td>`).join('')+`<td><button type="button" data-detail="${r.id}">詳細</button></td></tr>`}).join(''):`<tr><td colspan="6" class="empty">まだ登録がありません。${catalog.canWrite?'右上の登録ボタンから始められます。':''}</td></tr>`}
-const field=(label,name,value='',type='text',extra='')=>`<label>${label}<input name="${name}" type="${type}" value="${esc(value)}" ${extra}></label>`;
-function customerField(value,locked){return `<div class="customer-picker editor-customer-picker"><label for="editor-customer-search">顧客</label><div class="customer-combo"><input id="editor-customer-search" type="search" placeholder="顧客名・フリガナで検索" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="editor-customer-options" ${locked?'disabled':''}><div id="editor-customer-options" role="listbox" aria-label="顧客の候補" hidden></div></div><button id="editor-customer-list" type="button" ${locked?'disabled':''}>一覧</button><select name="customer_id" ${locked?'disabled':''} hidden><option value="">顧客を選択</option>${options(sortedCustomers())}</select><small class="muted">${locked?'登録済みの顧客は変更できません。':'入力で絞り込み、一覧・右クリックでも選べます。'}</small></div>`}
-function productOptions(customer){return '<option value="">制服・加工を選択</option>'+catalog.handles.filter(h=>h.customer_id===customer&&catalog.products.some(p=>p.id===h.product_id)).map(h=>`<option value="${h.id}">${esc(productLabel(h.id))}</option>`).join('')}
-function lineHtml(line={},customer){return `<div class="contract-line"><label>制服・加工<select data-line-product required>${productOptions(customer)}</select></label><label data-quantity-label>貸与枚数<input data-line-qty type="number" min="1" max="999" value="${line.quantity||3}" required></label><button type="button" data-remove-line>外す</button></div>`}
-function addLine(line={}){const wrap=document.createElement('div');wrap.innerHTML=lineHtml(line,Number($('#edit-form [name=customer_id]').value));const element=wrap.firstElementChild;$('#contract-lines').append(element);if(line.customer_product_id)element.querySelector('select').value=String(line.customer_product_id)}
-function ownershipOptions(){return ['自社所有','顧客所有','着用者所有','その他','未確認'].map(x=>`<option>${x}</option>`).join('')}
-function syncContractService(){const cleaning=['CL','クリーニングのみ'].includes($('[name=service_type]').value);$('#quantity-note').textContent=cleaning?'枚数は洗濯対象の登録目安です。貸与枚数として扱いません。':'制服ごとの1人あたりの貸与枚数を登録します。';document.querySelectorAll('[data-quantity-label]').forEach(el=>el.firstChild.textContent=cleaning?'管理枚数の目安':'貸与枚数')}
-async function loadWearerContracts(search=''){const expectedEditor=editor,expectedCustomer=editorCustomer(),request=++lookupTicket;const selected=editor.row?.customer_id===editorCustomer()?(editor.row.contract_ids||[]):[];const response=await records('contracts',{customer_id:editorCustomer(),q:search});if(editor!==expectedEditor||editorCustomer()!==expectedCustomer||request!==lookupTicket)return;const byId=new Map(response.rows.map(k=>[k.id,k]));for(const k of (editor.row?.customer_id===editorCustomer()?editor.row.contracts||[]:[]))if(!byId.has(k.id))byId.set(k.id,k);const checked=new Set(editor.selectedContracts||selected);$('#wearer-contracts').innerHTML=[...byId.values()].map(k=>`<label class="contract-check"><input type="checkbox" name="contract_ids" value="${k.id}" ${checked.has(k.id)?'checked':''}>${esc(k.name)} / ${esc(k.service_type)}</label>`).join('')||'<p class="muted">該当する契約がありません。</p>'}
-function editorCustomer(){return Number($('#edit-form [name=customer_id]')?.value)||0}
-async function relatedSelect(selector,entity,search='',extra={},selected=null){const expectedCustomer=editorCustomer();const response=await records(entity,{customer_id:expectedCustomer,q:search,...extra});let list=response.rows;if(selected&&!list.some(x=>x.id===selected)){const old=await records(entity,{customer_id:editorCustomer(),id:selected});list.push(...old.rows)}const target=$(selector);if(!target||!editor||editorCustomer()!==expectedCustomer)return;target.innerHTML='<option value="">選択してください</option>'+list.map(x=>`<option value="${x.id}" data-service="${esc(x.service_type||'')}">${esc(entity==='units'?x.asset_code+' / '+x.barcode+' / '+productLabel(x.customer_product_id,x.product_id)+' / '+x.size:entity==='wearers'?x.employee_code+' / '+x.name:x.name+' / '+x.kind)}</option>`).join('');if(selected)target.value=String(selected)}
-async function updateEditorCustomer(){const customer=editorCustomer();if(!customer){for(const select of document.querySelectorAll('#edit-form select:not([name=customer_id]):not([name=kind]):not([name=active]):not([name=status]):not([name=service_type]):not([name=default_ownership]):not([name=ownership])'))select.innerHTML='<option value="">先に顧客を選択してください</option>';return;}if(editor.entity==='contract'){const old=$('#preset').value;$('#preset').innerHTML='<option value="">独立した契約として登録</option>'+catalog.presets.filter(x=>x.customer_id===customer).map(x=>`<option value="${esc(x.ref)}">${esc(x.department+' / '+x.name)}</option>`).join('');if(editor.row?.source_ref)$('#preset').value=editor.row.source_ref;else if([...$('#preset').options].some(x=>x.value===old))$('#preset').value=old;$('#preset').disabled=!!editor.row;document.querySelectorAll('[data-line-product]').forEach(s=>{const old=s.value;s.innerHTML=productOptions(customer);s.value=old})}if(editor.entity==='wearer'){$('[name=site_id]').innerHTML='<option value="">拠点未指定</option>'+options(catalog.sites.filter(s=>s.customer_id===customer));editor.selectedContracts=editor.row?.customer_id===customer?(editor.row.contract_ids||[]):[];await loadWearerContracts();$('[name=site_id]').value=editor.row?.site_id||''}if(editor.entity==='unit'){$('[name=customer_product_id]').innerHTML=productOptions(customer);if(editor.row)$('[name=customer_product_id]').value=String(editor.row.customer_product_id);updateSizes();if(!editor.row){await relatedSelect('[name=ownership_contract]','contracts');}}if(editor.entity==='loan'&&['issue','assign'].includes(editor.action)){await Promise.all([relatedSelect('[name=unit_id]','units','',{status:'待機'},editor.unit?.id),relatedSelect('[name=wearer_id]','wearers','',{status:'在籍'}),relatedSelect('[name=contract_id]','contracts')])}}
-function updateSizes(){const h=catalog.handles.find(h=>h.id===Number($('[name=customer_product_id]').value)),p=catalog.products.find(p=>p.id===h?.product_id);$('[name=size]').innerHTML='<option value="">選択してください</option>'+(p?.sizes||[]).map(s=>`<option>${esc(s)}</option>`).join('');if(editor.row)$('[name=size]').value=editor.row.size}
-async function openEditor(entity,row=null,action='save',unit=null){if(!catalog.canWrite)return;if(entity==='contract'&&catalog.sharedContracts){location.href=sharedContractUrl(row?.source_ref);return;}lookupTicket++;clearTimeout(lookupTimer);editor={entity,row,action,unit};dirty=false;$('#form-error').textContent='';$('#submit').disabled=true;$('#editor-title').textContent=entity==='loan'?(['return','unassign'].includes(action)?(action==='unassign'?'着用登録を解除':'返却を記録'):'貸与・着用を登録'):{contract:'契約',wearer:'着用者',unit:'制服個体'}[entity]+(row?'を編集':'を登録');const r=row||{},customer=r.customer_id||unit?.customer_id||cid()||'',notes=`<label>備考<textarea name="notes" rows="3" maxlength="2000">${esc(r.notes||'')}</textarea></label>`;let html='';
-if(entity==='contract')html=`<div class="fields">${customerField(customer,!!row)}<label>WEB依頼の契約を参照（任意）<select id="preset"></select></label>${field('契約名','name',r.name,'text','required maxlength="100"')}<label>取引区分<select name="service_type"><option>レンタル</option><option>リース</option><option>CL</option><option>クリーニングのみ</option></select></label><label>制服を新規登録するときの所有区分<select name="default_ownership">${ownershipOptions()}</select></label><label>契約形態<select name="kind" required>${['個人レンタル','リース','販売','その他'].map(x=>`<option>${x}</option>`).join('')}</select></label>${field('契約開始日','start_date',r.start_date||today(),'date','required')}${field('契約終了日（未定なら空欄）','end_date',r.end_date,'date')}<label>有効状態<select name="active"><option value="1">有効</option><option value="0">停止</option></select></label></div><p class="muted">WEB依頼を参照した場合は参照先を記録し、初期内容を読み込みます。以後の変更はこの台帳の履歴として保存します。WEB依頼の設定は変えません。</p><h3>契約の対象制服と枚数</h3><p id="quantity-note" class="muted"></p><div id="contract-lines"></div><button id="add-line" type="button">＋ 制服を追加</button>${notes}`;
-if(entity==='wearer')html=`<div class="fields">${customerField(customer,!!row)}${field('社員・管理番号','employee_code',r.employee_code,'text','required maxlength="80"')}${field('着用者名','name',r.name,'text','required maxlength="100"')}${field('フリガナ','kana',r.kana,'text','maxlength="100"')}<label>拠点<select name="site_id"></select></label>${field('部署','department',r.department,'text','maxlength="100"')}<label>利用契約を検索<input id="wearer-contract-search" type="search" placeholder="契約名を検索"></label><div class="wide"><p>利用する契約（複数選択可）</p><div id="wearer-contracts"></div><p class="muted">レンタルとクリーニングの両方を選べます。契約が未登録なら先に契約台帳で登録してください。</p></div><label>在籍状態<select name="status">${['在籍','休止','退職'].map(x=>`<option>${x}</option>`).join('')}</select></label>${field('入社日','joined_date',r.joined_date,'date')}${field('退職日','left_date',r.left_date,'date')}${field('サイズ情報','size_notes',r.size_notes,'text','maxlength="500" placeholder="例：白衣M、パンツL"')}</div><p class="muted">退職・休止に変更しても、貸与中の制服と履歴は残ります。返却待ちは全体画面で確認できます。</p>${notes}`;
-if(entity==='unit')html=`<div class="fields">${customerField(customer,!!row)}${field('制服1枚のバーコード','barcode',r.barcode,'text','required maxlength="150" '+(row?'readonly':''))}<label class="wide">在庫の商品・加工<select name="customer_product_id" required ${row?'disabled':''}></select></label><label>サイズ<select name="size" required ${row?'disabled':''}></select></label><label>個体の状態<select name="status">${['待機','修理','廃棄'].map(x=>`<option>${x}</option>`).join('')}</select></label>${!row?'<label>所有区分の初期値を入れる契約（任意）<select name="ownership_contract"></select></label>':''}<label>この1枚の所有区分<select name="ownership" required>${ownershipOptions()}</select></label>${field('登録・取得日','acquired_date',r.acquired_date||today(),'date')}</div><p class="muted">管理番号は保存時に自動採番します。バーコードは制服1枚の識別用です。倉庫の在庫行・段ボールのQRとは別に管理します。</p>${notes}`;
-if(entity==='loan'&&['issue','assign'].includes(action))html=`<div class="fields">${customerField(customer,!!unit)}<label>開始日<input name="issued_date" type="date" value="${today()}" required></label><label>個体を検索<input data-lookup="units" data-target="unit_id" type="search" placeholder="個体番号・バーコード"></label><label>制服個体<select name="unit_id" required></select></label><label>着用者を検索<input data-lookup="wearers" data-target="wearer_id" type="search" placeholder="社員番号・名前"></label><label>着用者<select name="wearer_id" required></select></label><label>契約を検索<input data-lookup="contracts" data-target="contract_id" type="search" placeholder="契約名"></label><label>適用する契約<select name="contract_id" required></select></label></div><p class="muted">レンタル契約なら貸与、クリーニングのみの契約なら着用登録になります。着用者に紐づけ済みの利用契約を選んでください。1枚の個体を同時に複数人へ登録できません。在庫数量は変わりません。</p>`;
-if(entity==='loan'&&['return','unassign'].includes(action))html=`<div class="info-card"><strong>${esc(r.asset_code)} / ${esc(r.wearer_name)}</strong><p>開始日：${esc(r.issued_date)}</p></div><div class="fields">${field(action==='unassign'?'着用終了日':'返却日','returned_date',today(),'date','required')}<label class="wide">返却メモ<textarea name="return_notes" maxlength="1000" rows="3"></textarea></label></div>`;
-$('#fields').innerHTML=html;if(entity!=='loan'||['issue','assign'].includes(action))mountEditorCustomer();$('#editor').showModal();try{if(entity!=='loan'||['issue','assign'].includes(action)){$('[name=customer_id]').value=String(customer);syncEditorCustomer();await updateEditorCustomer()}if(entity==='contract'){$('[name=service_type]').value=r.service_type||'レンタル';$('[name=default_ownership]').value=r.default_ownership||'自社所有';$('[name=kind]').value=r.kind||'個人レンタル';$('[name=active]').value=row?String(r.active):'1';for(const line of r.lines||[{}])addLine(line);syncContractService();$('#add-line').onclick=()=>{addLine();syncContractService();dirty=true};$('#preset').onchange=()=>{const preset=catalog.presets.find(x=>x.ref===$('#preset').value);if(!preset)return;$('[name=name]').value=preset.name;$('[name=kind]').value=['個人レンタル','リース','販売','その他'].includes(preset.kind)?preset.kind:'その他';$('#contract-lines').innerHTML='';preset.lines.forEach(addLine);dirty=true}}if(entity==='wearer'||entity==='unit')$('[name=status]').value=r.status||'在籍';if(entity==='unit'){$('[name=status]').value=r.status||'待機';$('[name=ownership]').value=r.ownership||'未確認';}$('#submit').disabled=false;dirty=false}catch(e){$('#form-error').textContent=e.message;$('#submit').disabled=true}}
-function closeEditor(){if(busy)return;if(dirty&&!confirm('保存していない入力を破棄しますか？'))return;dirty=false;editor=null;$('#editor').close()}
-$('#editor-close').onclick=closeEditor;$('#editor-cancel').onclick=closeEditor;$('#editor').addEventListener('cancel',e=>{e.preventDefault();closeEditor()});$('#edit-form').addEventListener('input',()=>dirty=true);
-$('#edit-form').addEventListener('change',async e=>{try{if(e.target.name==='customer_id'){await updateEditorCustomer();$('#form-error').textContent='';$('#submit').disabled=false;}if(e.target.name==='customer_product_id')updateSizes();if(e.target.name==='service_type'){syncContractService();$('[name=default_ownership]').value=['CL','クリーニングのみ'].includes(e.target.value)?'顧客所有':'自社所有'}if(e.target.name==='ownership_contract'&&e.target.value){const k=(await records('contracts',{customer_id:editorCustomer(),id:Number(e.target.value)})).rows[0];if(k)$('[name=ownership]').value=k.default_ownership;}if(e.target.name==='contract_ids'){editor.selectedContracts=[...new Set([...(editor.selectedContracts||editor.row?.contract_ids||[]).filter(k=>k!==Number(e.target.value)),...(e.target.checked?[Number(e.target.value)]:[])])];}dirty=true}catch(e){$('#form-error').textContent=e.message}});
-$('#edit-form').addEventListener('click',e=>{const b=e.target.closest('[data-remove-line]');if(b){b.closest('.contract-line').remove();dirty=true}});
-let lookupTimer;$('#edit-form').addEventListener('input',e=>{if(e.target.id==='wearer-contract-search'&&!e.isComposing){clearTimeout(lookupTimer);lookupTimer=setTimeout(()=>loadWearerContracts(e.target.value).catch(error),250)}});$('#edit-form').addEventListener('input',e=>{const el=e.target;if(!el.dataset.lookup||e.isComposing)return;clearTimeout(lookupTimer);const own=++lookupTicket;lookupTimer=setTimeout(async()=>{try{const response=await records(el.dataset.lookup,{customer_id:editorCustomer(),q:el.value,...(el.dataset.lookup==='units'?{status:'待機'}:el.dataset.lookup==='wearers'?{status:'在籍'}:{})});if(own!==lookupTicket||!editor)return;const target=$(`[name=${el.dataset.target}]`);target.innerHTML='<option value="">選択してください</option>'+response.rows.map(x=>`<option value="${x.id}" data-service="${esc(x.service_type||'')}">${esc(el.dataset.lookup==='units'?x.asset_code+' / '+x.barcode:el.dataset.lookup==='wearers'?x.employee_code+' / '+x.name:x.name)}</option>`).join('')}catch(e){$('#form-error').textContent=e.message}},250)});
-$('#edit-form').onsubmit=async e=>{e.preventDefault();if(busy||!editor)return;const values=Object.fromEntries(new FormData(e.currentTarget));const payload={...values,entity:editor.entity,action:editor.action};if(editor.row){payload.id=editor.row.id;payload.version=editor.row.version}if(editor.entity!=='loan'){payload.customer_id=editor.row?.customer_id||editorCustomer()}if(editor.entity==='contract'){payload.active=values.active==='1';payload.source_ref=editor.row?.source_ref||$('#preset').value||null;payload.lines=[...document.querySelectorAll('.contract-line')].map(line=>({customer_product_id:Number(line.querySelector('select').value),quantity:Number(line.querySelector('input').value)}))}if(editor.entity==='wearer')payload.contract_ids=editor.selectedContracts||editor.row?.contract_ids||[];if(editor.entity==='unit'){payload.customer_product_id=editor.row?.customer_product_id||Number(values.customer_product_id);payload.size=editor.row?.size||values.size}if(editor.entity==='loan'&&['issue','assign'].includes(editor.action))for(const k of ['unit_id','wearer_id','contract_id'])payload[k]=Number(values[k]);if(editor.entity==='loan'&&['issue','assign'].includes(editor.action)){payload.action=['CL','クリーニングのみ'].includes($('[name=contract_id]').selectedOptions[0]?.dataset.service)?'assign':'issue'}busy=true;$('#submit').disabled=true;$('#form-error').textContent='';try{await api('/api/rental/save',payload);dirty=false;editor=null;$('#editor').close();notice(payload.entity==='loan'?(({issue:'貸与を記録しました。',assign:'着用登録を記録しました。',unassign:'着用登録を解除しました。',return:'返却を記録しました。'})[payload.action]):'台帳に保存しました。');await refresh()}catch(e){$('#form-error').textContent=e.message}finally{busy=false;$('#submit').disabled=false}};
-const facts=items=>'<dl class="facts">'+items.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value||'—')}</dd></div>`).join('')+'</dl>';
-async function openDetail(id,entity=tab){try{const result=await records(entity,{id}),r=result.rows[0];if(!r)throw Error('対象を確認できません。');detail={entity,row:r};$('#detail-title').textContent=entity==='loans'?'貸与・着用登録の記録':titles[entity]+'の詳細';let html='';if(entity==='contracts')html=(catalog.sharedContracts?'<p class="muted">契約・対象制服・枚数は指示書デスクの共通設定を参照しています。</p>':'')+facts([['顧客',customerName(r.customer_id)],['契約名',r.name],['取引区分',r.service_type],['所有区分の初期値',r.default_ownership],['契約形態',r.kind],['期間',(r.start_date==='0001-01-01'?'開始日未設定':r.start_date)+' 〜 '+(r.end_date||'終了日未定')],['状態',r.active?'有効':'停止'],['備考',r.notes]])+'<h3>対象制服</h3>'+r.lines.map(x=>`<p>${esc(productLabel(x.customer_product_id,x.product_id))} <strong>${x.quantity==null?'数量は受注時に指定':x.quantity+'枚'}</strong></p>`).join('');if(entity==='wearers')html=facts([['顧客',customerName(r.customer_id)],['着用者',r.name],['社員・管理番号',r.employee_code],['フリガナ',r.kana],['拠点',catalog.sites.find(s=>s.id===r.site_id)?.name],['部署',r.department],['在籍状態',r.status],['利用契約',(r.contracts||[]).map(k=>k.name+' / '+k.service_type).join('、')||'未設定'],['サイズ情報',r.size_notes],['備考',r.notes]]);if(entity==='units')html=facts([['管理番号',r.asset_code],['個体バーコード',r.barcode],['顧客',customerName(r.customer_id)],['制服',productLabel(r.customer_product_id,r.product_id)],['サイズ',r.size],['所有区分',r.ownership],['状態',r.loan_id?(r.relation_type==='着用登録'?'着用登録中 / ':'貸与中 / ')+r.wearer_name:r.status],['登録・取得日',r.acquired_date],['備考',r.notes]]);if(entity==='loans')html=facts([['管理番号',r.asset_code],['バーコード',r.barcode],['顧客',customerName(r.customer_id)],['着用者',r.wearer_name],['適用契約',r.contract_name],['登録区分',r.relation_type],['開始日',r.issued_date],['終了日',r.returned_date||(r.relation_type==='着用登録'?'着用登録中':'貸与中')],['返却メモ',r.return_notes]])+'<h3>登録時の情報</h3>'+facts([['当時の着用者名',r.issued_snapshot?.wearer?.name],['当時の所属部署',r.issued_snapshot?.wearer?.department],['当時の所有区分',r.issued_snapshot?.unit?.ownership],['当時の契約名',r.issued_snapshot?.contract?.name],['当時の取引区分',r.issued_snapshot?.contract?.service_type],['当時の契約期間',(r.issued_snapshot?.contract?.start_date||'')+' 〜 '+(r.issued_snapshot?.contract?.end_date||'終了日未定')]]);
-if(['units','wearers'].includes(entity)){const loans=await records('loans',{[entity==='units'?'unit_id':'wearer_id']:r.id});html+='<h3>貸与・着用登録の履歴（直近50件）</h3>'+(loans.rows.map(l=>`<p><button type="button" data-loan-detail="${l.id}">${esc(l.asset_code)} / ${esc(l.wearer_name)} / ${esc(l.issued_date)} → ${esc(l.returned_date||(l.relation_type==='着用登録'?'着用登録中':'貸与中'))}</button></p>`).join('')||'<p class="muted">貸与・着用登録の記録はありません。</p>')}
-if(entity!=='loans'){const events=await records('events',{record_type:single[entity],record_id:r.id});html+='<h3>操作履歴（直近50件）</h3><ol class="timeline">'+events.rows.map(x=>`<li><button type="button" data-history-id="${x.id}">${esc(x.action)}の内容を見る</button><small>${esc(x.at)} / ${esc(x.actor)}</small></li>`).join('')+'</ol>'}$('#detail-body').innerHTML=html;$('#detail-actions').innerHTML=catalog.canWrite?(entity!=='loans'?'<button type="button" id="detail-edit">'+(entity==='contracts'&&catalog.sharedContracts?'顧客・契約管理で変更':'台帳を編集')+'</button>':'')+(entity==='units'&&!r.loan_id&&r.status==='待機'?'<button type="button" id="detail-issue" class="primary">この個体を貸与・着用登録</button>':'')+(entity==='loans'&&!r.returned_date?`<button type="button" id="detail-return" class="primary">${r.relation_type==='着用登録'?'着用登録を解除':'返却を記録'}</button>`:''):'';if(!$('#detail').open)$('#detail').showModal()}catch(e){error(e)}}
-$('#detail-close').onclick=()=>$('#detail').close();$('#detail').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!detail)return;if(b.dataset.historyId){records('events',{id:Number(b.dataset.historyId)}).then(result=>{const event=result.rows[0];if(!event)return;const p=event.payload||{},labels={name:'名称',employee_code:'社員・管理番号',department:'所属部署',service_type:'取引区分',default_ownership:'所有区分の初期値',ownership:'所有区分',kind:'契約形態',start_date:'契約開始日',end_date:'契約終了日',size_notes:'サイズ情報',barcode:'個体バーコード',size:'サイズ',status:'状態',issued_date:'貸与日',date:'記録日',notes:'備考',loan_id:'貸与記録番号'},items=Object.entries(labels).filter(([key])=>p[key]!==undefined).map(([key,label])=>[label,String(p[key]??'')]);let section=$('#history-snapshot');if(!section){section=document.createElement('section');section.id='history-snapshot';$('#detail-body').append(section)}section.innerHTML='<h3>'+esc(event.action)+'時点の記録</h3>'+facts(items)+(p.lines?'<h3>当時の貸与枚数</h3>'+p.lines.map(x=>'<p>'+esc(productLabel(x.customer_product_id,x.product_id))+' / '+x.quantity+'枚</p>').join(''):'');section.scrollIntoView({block:'nearest',behavior:'smooth'})}).catch(error)}if(b.dataset.loanDetail)openDetail(Number(b.dataset.loanDetail),'loans');if(b.id==='detail-edit'){$('#detail').close();openEditor(single[detail.entity],detail.row)}if(b.id==='detail-issue'){$('#detail').close();openEditor('loan',null,'issue',detail.row)}if(b.id==='detail-return'){$('#detail').close();openEditor('loan',detail.row,detail.row.relation_type==='着用登録'?'unassign':'return')}});
-document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.tab)changeTab(b.dataset.tab);if(b.dataset.detail)openDetail(Number(b.dataset.detail))});$('#create').onclick=()=>tab==='loans'?openEditor('loan',null,'issue'):openEditor(single[tab]);$('#refresh').onclick=()=>loadCatalog().catch(error);$('#customer').onchange=()=>{syncMainCustomer();page=1;refresh()};$('#customer-reset').onclick=()=>{$('#customer').value='';syncMainCustomer();page=1;refresh()};let searchTimer;$('#search').oninput=e=>{if(e.isComposing)return;clearTimeout(searchTimer);searchTimer=setTimeout(()=>{page=1;refresh()},250)};$('#search').addEventListener('compositionend',()=>{page=1;refresh()});$('#status').onchange=()=>{page=1;refresh()};$('#prev').onclick=()=>{if(page>1){page--;refresh()}};$('#next').onclick=()=>{if(page*50<total){page++;refresh()}};window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});function customerSortName(name){return String(name).normalize('NFKC').replace(/株式会社|有限会社|\(\s*[株有]\s*\)/g,'').trim()}
-function customerReadingName(c){const name=customerSortName(c.name);if(!/^\p{Script=Han}/u.test(name))return name;const reading=customerSortName(c.kana||'');return /^[ぁ-ゖァ-ヺ]/u.test(reading)?reading:name}
-function customerGroup(name){let ch=customerSortName(name).normalize('NFD')[0]||'';if(/[0-9]/.test(ch))return '数字';if(/[a-z]/i.test(ch))return ch.toUpperCase();if(ch>='ァ'&&ch<='ヶ')ch=String.fromCharCode(ch.charCodeAt(0)-0x60);const kanaRows=[['あ行','ぁあぃいぅうぇえぉお'],['か行','かきくけこゕゖ'],['さ行','さしすせそ'],['た行','たちっつてと'],['な行','なにぬねの'],['は行','はひふへほ'],['ま行','まみむめも'],['や行','ゃやゅゆょよ'],['ら行','らりるれろ'],['わ行','ゎわゐゑをん']];return kanaRows.find(x=>x[1].includes(ch))?.[0]||(/\p{Script=Han}/u.test(ch)?'読み未登録':'その他')}
-function sortedCustomers(){const collator=new Intl.Collator('ja',{numeric:true,sensitivity:'base'});return [...catalog.customers].sort((a,b)=>collator.compare(customerReadingName(a),customerReadingName(b))||collator.compare(a.name,b.name)||a.id-b.id)}
-let customerListTarget=null,mainPicker=null,editorPicker=null;
-function makePicker(input,box,select,wrapper,button,onChoose){let matches=[],cursor=-1;const close=()=>{box.hidden=true;input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant');cursor=-1};const sync=()=>{input.value=catalog.customers.find(c=>String(c.id)===select.value)?.name||'';close()};const choose=id=>{select.value=String(id);sync();onChoose();};const candidates=(all=false)=>{matches=sortedCustomers().filter(c=>all||normalize(c.name+' '+(c.kana||'')).includes(normalize(input.value.trim())));cursor=-1;box.innerHTML=matches.length?matches.map((c,i)=>`<div id="${box.id}-${i}" role="option" aria-selected="${String(c.id)===select.value}" data-customer-id="${c.id}">${esc(c.name)}</div>`).join(''):'<div class="customer-no-match" role="status">一致する顧客がありません</div>';box.hidden=false;input.setAttribute('aria-expanded','true')};const target={selectedId:()=>Number(select.value)||null,select:choose,close,sync};input.addEventListener('focus',()=>{if(input.disabled)return;candidates(true);input.select()});input.addEventListener('input',e=>{if(!e.isComposing)candidates()});input.addEventListener('compositionend',()=>candidates());input.addEventListener('blur',sync);input.addEventListener('keydown',e=>{if(e.isComposing)return;if(e.key==='Escape'){e.preventDefault();e.stopPropagation();sync()}if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();if(box.hidden)candidates(true);if(!matches.length)return;cursor=Math.max(0,Math.min(matches.length-1,cursor+(e.key==='ArrowDown'?1:-1)));box.querySelectorAll('[role=option]').forEach((el,i)=>el.classList.toggle('highlighted',i===cursor));const el=document.getElementById(box.id+'-'+cursor);input.setAttribute('aria-activedescendant',el.id);el.scrollIntoView({block:'nearest'})}if(e.key==='Enter'&&!box.hidden){e.preventDefault();if(cursor>=0)choose(matches[cursor].id);else if(matches.length===1)choose(matches[0].id)}});box.addEventListener('pointerdown',e=>{const el=e.target.closest('[data-customer-id]');if(el){e.preventDefault();choose(Number(el.dataset.customerId))}});wrapper.addEventListener('contextmenu',e=>{if(input.disabled)return;e.preventDefault();openCustomerList(target)});button.onclick=()=>openCustomerList(target);return target}
-function mountEditorCustomer(){editorPicker=makePicker($('#editor-customer-search'),$('#editor-customer-options'),$('[name=customer_id]'),$('.editor-customer-picker'),$('#editor-customer-list'),async()=>{dirty=true;try{await updateEditorCustomer();$('#form-error').textContent='';$('#submit').disabled=false}catch(e){$('#form-error').textContent=e.message}})}
-function syncEditorCustomer(){editorPicker?.sync()}
-function renderCustomerList(){const term=normalize($('#customer-list-search').value.trim()),rows=sortedCustomers().filter(c=>normalize(c.name+' '+(c.kana||'')).includes(term)),groups=new Map(),order=['数字',...'ABCDEFGHIJKLMNOPQRSTUVWXYZ','あ行','か行','さ行','た行','な行','は行','ま行','や行','ら行','わ行','読み未登録','その他'];for(const c of rows){const group=customerGroup(customerReadingName(c));if(!groups.has(group))groups.set(group,[]);groups.get(group).push(c)}const shown=order.filter(g=>groups.has(g));$('#customer-list-count').textContent=rows.length+'件 / 全'+catalog.customers.length+'件';$('#customer-list-index').innerHTML=shown.map((g,i)=>`<button type="button" data-customer-group="uc-group-${i}">${esc(g)} <small>${groups.get(g).length}</small></button>`).join('');$('#customer-list-grid').innerHTML=shown.length?shown.map((g,i)=>`<section class="customer-group" id="uc-group-${i}"><h3>${esc(g)}<span>${groups.get(g).length}件</span></h3><div class="customer-group-items">${groups.get(g).map(c=>`<button type="button" data-list-customer="${c.id}" aria-pressed="${c.id===customerListTarget?.selectedId()}">${esc(c.name)}${c.id===customerListTarget?.selectedId()?'<small>選択中</small>':''}</button>`).join('')}</div></section>`).join(''):'<p class="customer-no-match">一致する顧客がありません。</p>';$('#customer-list-grid').scrollTop=0}
-function openCustomerList(target){if(busy)return;customerListTarget=target;target.close();$('#customer-list-search').value='';renderCustomerList();$('#customer-list').showModal();$('#customer-list-search').focus()}
-$('#customer-list-close').onclick=()=>$('#customer-list').close();$('#customer-list-search').addEventListener('input',e=>{if(!e.isComposing)renderCustomerList()});$('#customer-list-search').addEventListener('compositionend',renderCustomerList);$('#customer-list-grid').onclick=e=>{const b=e.target.closest('[data-list-customer]');if(!b)return;customerListTarget?.select(Number(b.dataset.listCustomer));$('#customer-list').close()};$('#customer-list-index').onclick=e=>{const b=e.target.closest('[data-customer-group]');if(!b)return;const group=document.getElementById(b.dataset.customerGroup),container=$('#customer-list-grid');container.scrollTo({top:group.getBoundingClientRect().top-container.getBoundingClientRect().top+container.scrollTop-4,behavior:'smooth'})};$('#customer-list').addEventListener('close',()=>{customerListTarget?.close();customerListTarget=null});
-mainPicker=makePicker($('#customer-search'),$('#customer-options'),$('#customer'),$('.customer-filter .customer-picker'),$('#customer-list-open'),()=>$('#customer').onchange());
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
 
-loadCatalog().catch(error);
+  let catalog = { customers: [], products: [], handles: [], sites: [], presets: [], canWrite: false };
+  let selectedCustomerId = null;
+  let customerCounts = new Map();
+  let tab = 'home';
+  let page = 1;
+  let total = 0;
+  let rows = [];
+  let editor = null;
+  let detail = null;
+  let busy = false;
+  let dirty = false;
+  let ticket = 0;
+  let lookupTicket = 0;
+  let lookupTimer;
+  let searchTimer;
+  let pickPicker = null;
+  let customerListTarget = null;
+  let bootError = '';
+
+  const titles = {
+    contracts: '契約台帳',
+    wearers: '着用者台帳',
+    units: '制服個体台帳',
+    loans: '貸与・着用登録'
+  };
+  const single = { contracts: 'contract', wearers: 'wearer', units: 'unit' };
+  const descriptions = {
+    contracts: '顧客の契約期間と、制服ごとの貸与枚数を管理します。',
+    wearers: '所属・契約・サイズ情報と、現在の貸与枚数を確認します。',
+    units: '個体管理番号とバーコードで、制服1枚ずつを管理します。',
+    loans: 'レンタルの貸与・返却と、クリーニング品の着用登録・解除を確認します。'
+  };
+
+  const today = () => {
+    const d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  };
+  const cid = () => selectedCustomerId;
+  const selectedCustomer = () => catalog.customers.find((c) => c.id === selectedCustomerId) || null;
+
+  function options(items, valueKey = 'id', labelKey = 'name') {
+    return items.map((x) => `<option value="${esc(x[valueKey])}">${esc(x[labelKey])}</option>`).join('');
+  }
+  function customerName(id) {
+    return catalog.customers.find((x) => x.id === id)?.name || '顧客 #' + id;
+  }
+  function tradeLabel(customer) {
+    const trades = customer?.tradeTypes || [];
+    return trades.length ? trades.join('・') : '取引未設定';
+  }
+  function productLabel(hid, pid) {
+    const h = catalog.handles.find((x) => x.id === hid);
+    const p = catalog.products.find((x) => x.id === (pid || h?.product_id));
+    return p
+      ? `${p.code} / ${p.name} / ${p.color || '色指定なし'} / ${h?.embroidery || '加工なし'}`
+      : '商品 #' + (pid || h?.product_id || '未確認');
+  }
+  function notice(message) {
+    $('#notice').textContent = message;
+    $('#notice').hidden = false;
+    setTimeout(() => { $('#notice').hidden = true; }, 4500);
+  }
+  function error(e) {
+    $('#error').hidden = false;
+    $('#error').textContent = e.message || String(e);
+  }
+  function clearError() {
+    if (bootError) return;
+    $('#error').hidden = true;
+    $('#error').textContent = '';
+  }
+  function showBootError(message) {
+    bootError = message || '';
+    if (!bootError) {
+      clearError();
+      return;
+    }
+    $('#error').hidden = false;
+    $('#error').textContent = bootError;
+  }
+
+  async function api(url, body) {
+    const response = await fetch(url, body
+      ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Desk-Request': '1' }, body: JSON.stringify(body) }
+      : { cache: 'no-store' });
+    const result = await response.json();
+    if (!response.ok) throw Error(result.error || '処理できませんでした。');
+    return result;
+  }
+  async function records(entity, extra = {}) {
+    const q = new URLSearchParams({ entity, ...(cid() ? { customer_id: cid() } : {}), ...extra });
+    return api('/api/rental/records?' + q);
+  }
+  function normalize(s) {
+    return String(s).normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim();
+  }
+
+  function syncUrl() {
+    const url = new URL('/rental', location.origin);
+    if (selectedCustomerId) {
+      url.searchParams.set('customer_id', String(selectedCustomerId));
+      url.searchParams.set('tab', tab);
+    }
+    history.replaceState(null, '', url.pathname + url.search);
+  }
+
+  function sharedContractUrl(ref = null) {
+    const u = new URL('/customer-contracts', location.origin);
+    u.searchParams.set('page', 'settings');
+    const entry = catalog.common_contracts?.find((x) => x.ref === ref);
+    if (entry) {
+      u.searchParams.set('customer_id', entry.customer_id);
+      u.searchParams.set('department_id', entry.department_id);
+      u.searchParams.set('contract_key', entry.contract_key);
+      if (entry.node_id) u.searchParams.set('node_id', entry.node_id);
+    } else if (cid()) {
+      u.searchParams.set('customer_id', cid());
+    }
+    const back = new URL('/rental', location.origin);
+    if (cid()) back.searchParams.set('customer_id', cid());
+    back.searchParams.set('tab', tab);
+    u.searchParams.set('return_to', back.pathname + back.search);
+    return u.pathname + u.search;
+  }
+
+  function syncSharedContractLink() {
+    const link = $('#shared-contracts-open');
+    if (!link) return;
+    link.hidden = !catalog.canWrite || !selectedCustomerId;
+    link.href = sharedContractUrl();
+  }
+
+  function confirmLeaveDirty() {
+    if (!dirty) return true;
+    return confirm('保存していない入力を破棄しますか？');
+  }
+
+  function renderSummary(target, s) {
+    const items = [
+      ['契約', s.contracts, '件'],
+      ['着用者', s.wearers, '人'],
+      ['制服個体', s.units, '枚'],
+      ['貸与中', s.loaned, '枚'],
+      ['着用登録中', s.assigned || 0, '枚'],
+      ['退職者の返却待ち', s.return_pending, '枚']
+    ];
+    target.innerHTML = items.map(([name, n, unit]) =>
+      `<div class="stat ${name === '退職者の返却待ち' && n ? 'alert' : ''}"><span>${name}</span><strong>${Number(n || 0).toLocaleString()} <small>${unit}</small></strong></div>`
+    ).join('');
+  }
+
+  function countsFor(customerId) {
+    return customerCounts.get(customerId) || {
+      contracts: 0, wearers: 0, units: 0, loaned: 0, assigned: 0, return_pending: 0
+    };
+  }
+
+  function pickVisibleCustomers() {
+    const showUnset = $('#pick-show-unset').checked;
+    const term = normalize($('#pick-search').value.trim());
+    return sortedCustomers().filter((c) => {
+      const counts = countsFor(c.id);
+      const trades = c.tradeTypes || [];
+      const hasActivity = trades.length > 0
+        || counts.contracts > 0
+        || counts.wearers > 0
+        || counts.units > 0
+        || counts.loaned > 0
+        || counts.assigned > 0
+        || counts.return_pending > 0;
+      if (!showUnset && !hasActivity) return false;
+      if (!term) return true;
+      return normalize(c.name + ' ' + (c.kana || '')).includes(term);
+    });
+  }
+
+  function renderPickList() {
+    const list = pickVisibleCustomers();
+    $('#pick-count').textContent = list.length + '件 / 全' + catalog.customers.length + '件';
+    $('#pick-empty').hidden = list.length > 0;
+    $('#pick-rows').innerHTML = list.map((c) => {
+      const counts = countsFor(c.id);
+      const active = counts.loaned + counts.assigned;
+      const pending = counts.return_pending;
+      return `<tr class="pick-row" data-pick-customer="${c.id}">
+        <td class="wrap"><strong>${esc(c.name)}</strong>${c.kana ? `<small>${esc(c.kana)}</small>` : ''}</td>
+        <td>${esc(tradeLabel(c))}</td>
+        <td>${counts.wearers.toLocaleString()}</td>
+        <td>${counts.units.toLocaleString()}</td>
+        <td>${active.toLocaleString()}</td>
+        <td>${pending ? `<span class="badge alert-badge">${pending.toLocaleString()}</span>` : '0'}</td>
+      </tr>`;
+    }).join('');
+  }
+
+  function syncWorkspaceChrome() {
+    const onPick = !selectedCustomerId;
+    $('#customer-pick').hidden = !onPick;
+    $('#customer-workspace').hidden = onPick;
+    $('#pick-customer').classList.toggle('active', onPick);
+    if (onPick) {
+      $('#pick-customer').setAttribute('aria-current', 'page');
+    } else {
+      $('#pick-customer').removeAttribute('aria-current');
+    }
+    const customer = selectedCustomer();
+    if (customer) {
+      $('#customer-name').textContent = customer.name;
+      $('#customer-trades').textContent = '取引：' + tradeLabel(customer);
+    }
+    syncSharedContractLink();
+    document.querySelectorAll('#tabs [data-tab]').forEach((b) => {
+      const active = b.dataset.tab === tab;
+      b.classList.toggle('active', active);
+      if (active) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+    });
+    $('#home').hidden = tab !== 'home';
+    $('#ledger').hidden = tab === 'home';
+    if (tab !== 'home') {
+      $('#ledger-title').textContent = titles[tab];
+      $('#ledger-description').textContent = descriptions[tab];
+      $('#create').textContent = tab === 'contracts' && catalog.sharedContracts
+        ? '顧客・契約管理で登録・変更'
+        : tab === 'loans'
+          ? '貸与・着用を登録'
+          : titles[tab].replace('台帳', '') + 'を登録';
+      $('#create').hidden = !catalog.canWrite;
+      const states = {
+        contracts: [],
+        wearers: ['在籍', '休止', '退職'],
+        units: ['待機', '貸与中', '着用登録中', '修理', '廃棄'],
+        loans: ['貸与中', '返却済み', '着用登録中', '着用解除済み', '退職者の返却待ち']
+      }[tab];
+      const currentStatus = $('#status').value;
+      $('#status').innerHTML = '<option value="">すべて</option>' + states.map((x) => `<option>${x}</option>`).join('');
+      if (states.includes(currentStatus)) $('#status').value = currentStatus;
+      $('#status').disabled = !states.length;
+      $('#search').disabled = tab === 'loans';
+    }
+  }
+
+  async function loadCustomerCounts() {
+    const result = await api('/api/rental/records?entity=customer_counts');
+    customerCounts = new Map((result.rows || []).map((r) => [r.customer_id, r]));
+  }
+
+  async function refresh() {
+    const current = ++ticket;
+    if (!bootError) clearError();
+    try {
+      if (!selectedCustomerId) {
+        const s = await records('summary');
+        if (current !== ticket) return;
+        renderSummary($('#global-summary'), s);
+        renderPickList();
+        return;
+      }
+      if (tab === 'home') {
+        const s = await records('summary');
+        if (current !== ticket) return;
+        renderSummary($('#summary'), s);
+        return;
+      }
+      const result = await records(tab, { page, q: $('#search').value, status: $('#status').value });
+      if (current !== ticket) return;
+      rows = result.rows;
+      total = result.total;
+      renderRows();
+      $('#result-count').textContent = total.toLocaleString() + '件';
+      $('#page-label').textContent = page + ' / ' + Math.max(1, Math.ceil(total / 50));
+      $('#prev').disabled = page <= 1;
+      $('#next').disabled = page * 50 >= total;
+    } catch (e) {
+      if (current === ticket) error(e);
+    }
+  }
+
+  function selectCustomer(id, nextTab = 'home') {
+    const customer = catalog.customers.find((c) => c.id === Number(id));
+    if (!customer) return false;
+    if (editor?.entity && dirty && !confirmLeaveDirty()) return false;
+    if (editor) {
+      dirty = false;
+      editor = null;
+      if ($('#editor').open) $('#editor').close();
+    }
+    selectedCustomerId = customer.id;
+    tab = ['home', 'contracts', 'wearers', 'units', 'loans'].includes(nextTab) ? nextTab : 'home';
+    page = 1;
+    $('#search').value = '';
+    $('#status').value = '';
+    showBootError('');
+    syncUrl();
+    syncWorkspaceChrome();
+    refresh();
+    return true;
+  }
+
+  function clearCustomer() {
+    if (editor?.entity && dirty && !confirmLeaveDirty()) return;
+    if (editor) {
+      dirty = false;
+      editor = null;
+      if ($('#editor').open) $('#editor').close();
+    }
+    selectedCustomerId = null;
+    tab = 'home';
+    page = 1;
+    $('#pick-search').value = '';
+    $('#pick-customer-select').value = '';
+    $('#pick-show-unset').checked = false;
+    showBootError('');
+    syncUrl();
+    syncWorkspaceChrome();
+    refresh();
+  }
+
+  function changeTab(next) {
+    if (busy || !selectedCustomerId) return;
+    if (next === tab) return;
+    if (!['home', 'contracts', 'wearers', 'units', 'loans'].includes(next)) return;
+    tab = next;
+    page = 1;
+    $('#search').value = '';
+    $('#status').value = '';
+    syncUrl();
+    syncWorkspaceChrome();
+    refresh();
+  }
+
+  function renderRows() {
+    const heads = {
+      contracts: ['契約', '顧客', '契約期間', '対象制服', '状態', ''],
+      wearers: ['着用者', '顧客・所属', '利用契約', '貸与・着用中', '在籍状態', ''],
+      units: ['個体管理番号', '制服', '顧客', 'サイズ', '状態・貸与先', ''],
+      loans: ['個体', '着用者', '契約・区分', '開始日', '終了日', '']
+    }[tab];
+    $('#head').innerHTML = '<tr>' + heads.map((x) => `<th>${x}</th>`).join('') + '</tr>';
+    $('#rows').innerHTML = rows.length
+      ? rows.map((r) => {
+        let cells = [];
+        if (tab === 'contracts') {
+          cells = [
+            `<strong>${esc(r.name)}</strong><small>${esc(r.service_type)} / ${esc(r.kind)}</small>`,
+            esc(customerName(r.customer_id)),
+            `${r.start_date === '0001-01-01' ? '開始日未設定' : esc(r.start_date)}<br>〜 ${esc(r.end_date || '終了日未定')}`,
+            r.lines.length + '種類',
+            r.active ? '有効' : '停止'
+          ];
+        }
+        if (tab === 'wearers') {
+          cells = [
+            `<strong>${esc(r.name)}</strong><small>${esc(r.employee_code)}</small>`,
+            `${esc(customerName(r.customer_id))}<small>${esc(catalog.sites.find((s) => s.id === r.site_id)?.name || '')} ${esc(r.department)}</small>`,
+            (r.contracts || []).map((k) => esc(k.name) + ' / ' + esc(k.service_type)).join('<br>') || '未設定',
+            r.loan_count + '枚',
+            esc(r.status)
+          ];
+        }
+        if (tab === 'units') {
+          cells = [
+            `<strong>${esc(r.asset_code)}</strong><small>${esc(r.barcode)}</small>`,
+            esc(productLabel(r.customer_product_id, r.product_id)),
+            esc(customerName(r.customer_id)),
+            esc(r.size) + '<small>' + esc(r.ownership) + '</small>',
+            r.loan_id
+              ? `<span class="badge">${r.relation_type === '着用登録' ? '着用登録中' : '貸与中'}</span><small>${esc(r.wearer_name)}</small>`
+              : esc(r.status)
+          ];
+        }
+        if (tab === 'loans') {
+          cells = [
+            `${esc(r.asset_code)}<small>${esc(r.barcode)}</small>`,
+            `${esc(r.wearer_name)}<small>${esc(r.employee_code)}</small>`,
+            esc(r.contract_name) + '<small>' + esc(r.relation_type) + '</small>',
+            esc(r.issued_date),
+            r.returned_date
+              ? esc(r.returned_date)
+              : '<span class="badge">' + (r.relation_type === '着用登録' ? '着用登録中' : '貸与中') + '</span>'
+          ];
+        }
+        return '<tr>' + cells.map((x, i) => `<td class="${i < 2 ? 'wrap' : ''}">${x}</td>`).join('')
+          + `<td><button type="button" data-detail="${r.id}">詳細</button></td></tr>`;
+      }).join('')
+      : `<tr><td colspan="6" class="empty">まだ登録がありません。${catalog.canWrite ? '右上の登録ボタンから始められます。' : ''}</td></tr>`;
+  }
+
+  const field = (label, name, value = '', type = 'text', extra = '') =>
+    `<label>${label}<input name="${name}" type="${type}" value="${esc(value)}" ${extra}></label>`;
+
+  function customerField(value) {
+    const name = customerName(Number(value) || selectedCustomerId);
+    return `<div class="editor-customer-locked wide">
+      <label>顧客
+        <input type="text" value="${esc(name)}" disabled>
+        <input type="hidden" name="customer_id" value="${esc(value || selectedCustomerId || '')}">
+      </label>
+      <small class="muted">選択中の顧客で登録します。顧客を変える場合は台帳を閉じて選び直してください。</small>
+    </div>`;
+  }
+
+  function productOptions(customer) {
+    return '<option value="">制服・加工を選択</option>' + catalog.handles
+      .filter((h) => h.customer_id === customer && catalog.products.some((p) => p.id === h.product_id))
+      .map((h) => `<option value="${h.id}">${esc(productLabel(h.id))}</option>`).join('');
+  }
+  function lineHtml(line = {}, customer) {
+    return `<div class="contract-line"><label>制服・加工<select data-line-product required>${productOptions(customer)}</select></label><label data-quantity-label>貸与枚数<input data-line-qty type="number" min="1" max="999" value="${line.quantity || 3}" required></label><button type="button" data-remove-line>外す</button></div>`;
+  }
+  function addLine(line = {}) {
+    const wrap = document.createElement('div');
+    wrap.innerHTML = lineHtml(line, Number($('#edit-form [name=customer_id]').value));
+    const element = wrap.firstElementChild;
+    $('#contract-lines').append(element);
+    if (line.customer_product_id) element.querySelector('select').value = String(line.customer_product_id);
+  }
+  function ownershipOptions() {
+    return ['自社所有', '顧客所有', '着用者所有', 'その他', '未確認'].map((x) => `<option>${x}</option>`).join('');
+  }
+  function syncContractService() {
+    const cleaning = ['CL', 'クリーニングのみ'].includes($('[name=service_type]').value);
+    $('#quantity-note').textContent = cleaning
+      ? '枚数は洗濯対象の登録目安です。貸与枚数として扱いません。'
+      : '制服ごとの1人あたりの貸与枚数を登録します。';
+    document.querySelectorAll('[data-quantity-label]').forEach((el) => {
+      el.firstChild.textContent = cleaning ? '管理枚数の目安' : '貸与枚数';
+    });
+  }
+
+  async function loadWearerContracts(search = '') {
+    const expectedEditor = editor;
+    const expectedCustomer = editorCustomer();
+    const request = ++lookupTicket;
+    const selected = editor.row?.customer_id === editorCustomer() ? (editor.row.contract_ids || []) : [];
+    const response = await records('contracts', { customer_id: editorCustomer(), q: search });
+    if (editor !== expectedEditor || editorCustomer() !== expectedCustomer || request !== lookupTicket) return;
+    const byId = new Map(response.rows.map((k) => [k.id, k]));
+    for (const k of (editor.row?.customer_id === editorCustomer() ? editor.row.contracts || [] : [])) {
+      if (!byId.has(k.id)) byId.set(k.id, k);
+    }
+    const checked = new Set(editor.selectedContracts || selected);
+    $('#wearer-contracts').innerHTML = [...byId.values()].map((k) =>
+      `<label class="contract-check"><input type="checkbox" name="contract_ids" value="${k.id}" ${checked.has(k.id) ? 'checked' : ''}>${esc(k.name)} / ${esc(k.service_type)}</label>`
+    ).join('') || '<p class="muted">該当する契約がありません。</p>';
+  }
+
+  function editorCustomer() {
+    return Number($('#edit-form [name=customer_id]')?.value) || selectedCustomerId || 0;
+  }
+
+  async function relatedSelect(selector, entity, search = '', extra = {}, selected = null) {
+    const expectedCustomer = editorCustomer();
+    const response = await records(entity, { customer_id: expectedCustomer, q: search, ...extra });
+    let list = response.rows;
+    if (selected && !list.some((x) => x.id === selected)) {
+      const old = await records(entity, { customer_id: editorCustomer(), id: selected });
+      list.push(...old.rows);
+    }
+    const target = $(selector);
+    if (!target || !editor || editorCustomer() !== expectedCustomer) return;
+    target.innerHTML = '<option value="">選択してください</option>' + list.map((x) =>
+      `<option value="${x.id}" data-service="${esc(x.service_type || '')}">${esc(
+        entity === 'units'
+          ? x.asset_code + ' / ' + x.barcode + ' / ' + productLabel(x.customer_product_id, x.product_id) + ' / ' + x.size
+          : entity === 'wearers'
+            ? x.employee_code + ' / ' + x.name
+            : x.name + ' / ' + x.kind
+      )}</option>`
+    ).join('');
+    if (selected) target.value = String(selected);
+  }
+
+  async function updateEditorCustomer() {
+    const customer = editorCustomer();
+    if (!customer) {
+      for (const select of document.querySelectorAll('#edit-form select:not([name=customer_id]):not([name=kind]):not([name=active]):not([name=status]):not([name=service_type]):not([name=default_ownership]):not([name=ownership])')) {
+        select.innerHTML = '<option value="">先に顧客を選択してください</option>';
+      }
+      return;
+    }
+    if (editor.entity === 'contract') {
+      const old = $('#preset').value;
+      $('#preset').innerHTML = '<option value="">独立した契約として登録</option>'
+        + catalog.presets.filter((x) => x.customer_id === customer)
+          .map((x) => `<option value="${esc(x.ref)}">${esc(x.department + ' / ' + x.name)}</option>`).join('');
+      if (editor.row?.source_ref) $('#preset').value = editor.row.source_ref;
+      else if ([...$('#preset').options].some((x) => x.value === old)) $('#preset').value = old;
+      $('#preset').disabled = !!editor.row;
+      document.querySelectorAll('[data-line-product]').forEach((s) => {
+        const previous = s.value;
+        s.innerHTML = productOptions(customer);
+        s.value = previous;
+      });
+    }
+    if (editor.entity === 'wearer') {
+      $('[name=site_id]').innerHTML = '<option value="">拠点未指定</option>' + options(catalog.sites.filter((s) => s.customer_id === customer));
+      editor.selectedContracts = editor.row?.customer_id === customer ? (editor.row.contract_ids || []) : [];
+      await loadWearerContracts();
+      $('[name=site_id]').value = editor.row?.site_id || '';
+    }
+    if (editor.entity === 'unit') {
+      $('[name=customer_product_id]').innerHTML = productOptions(customer);
+      if (editor.row) $('[name=customer_product_id]').value = String(editor.row.customer_product_id);
+      updateSizes();
+      if (!editor.row) await relatedSelect('[name=ownership_contract]', 'contracts');
+    }
+    if (editor.entity === 'loan' && ['issue', 'assign'].includes(editor.action)) {
+      await Promise.all([
+        relatedSelect('[name=unit_id]', 'units', '', { status: '待機' }, editor.unit?.id),
+        relatedSelect('[name=wearer_id]', 'wearers', '', { status: '在籍' }),
+        relatedSelect('[name=contract_id]', 'contracts')
+      ]);
+    }
+  }
+
+  function updateSizes() {
+    const h = catalog.handles.find((h) => h.id === Number($('[name=customer_product_id]').value));
+    const p = catalog.products.find((p) => p.id === h?.product_id);
+    $('[name=size]').innerHTML = '<option value="">選択してください</option>' + (p?.sizes || []).map((s) => `<option>${esc(s)}</option>`).join('');
+    if (editor.row) $('[name=size]').value = editor.row.size;
+  }
+
+  async function openEditor(entity, row = null, action = 'save', unit = null) {
+    if (!catalog.canWrite) return;
+    if (entity === 'contract' && catalog.sharedContracts) {
+      location.href = sharedContractUrl(row?.source_ref);
+      return;
+    }
+    lookupTicket++;
+    clearTimeout(lookupTimer);
+    editor = { entity, row, action, unit };
+    dirty = false;
+    $('#form-error').textContent = '';
+    $('#submit').disabled = true;
+    $('#editor-title').textContent = entity === 'loan'
+      ? (['return', 'unassign'].includes(action)
+        ? (action === 'unassign' ? '着用登録を解除' : '返却を記録')
+        : '貸与・着用を登録')
+      : { contract: '契約', wearer: '着用者', unit: '制服個体' }[entity] + (row ? 'を編集' : 'を登録');
+    const r = row || {};
+    const customer = r.customer_id || unit?.customer_id || cid() || '';
+    const notes = `<label>備考<textarea name="notes" rows="3" maxlength="2000">${esc(r.notes || '')}</textarea></label>`;
+    let html = '';
+    if (entity === 'contract') {
+      html = `<div class="fields">${customerField(customer)}<label>WEB依頼の契約を参照（任意）<select id="preset"></select></label>${field('契約名', 'name', r.name, 'text', 'required maxlength="100"')}<label>取引区分<select name="service_type"><option>レンタル</option><option>リース</option><option>CL</option><option>クリーニングのみ</option></select></label><label>制服を新規登録するときの所有区分<select name="default_ownership">${ownershipOptions()}</select></label><label>契約形態<select name="kind" required>${['個人レンタル', 'リース', '販売', 'その他'].map((x) => `<option>${x}</option>`).join('')}</select></label>${field('契約開始日', 'start_date', r.start_date || today(), 'date', 'required')}${field('契約終了日（未定なら空欄）', 'end_date', r.end_date, 'date')}<label>有効状態<select name="active"><option value="1">有効</option><option value="0">停止</option></select></label></div><p class="muted">WEB依頼を参照した場合は参照先を記録し、初期内容を読み込みます。以後の変更はこの台帳の履歴として保存します。WEB依頼の設定は変えません。</p><h3>契約の対象制服と枚数</h3><p id="quantity-note" class="muted"></p><div id="contract-lines"></div><button id="add-line" type="button">＋ 制服を追加</button>${notes}`;
+    }
+    if (entity === 'wearer') {
+      html = `<div class="fields">${customerField(customer)}${field('社員・管理番号', 'employee_code', r.employee_code, 'text', 'required maxlength="80"')}${field('着用者名', 'name', r.name, 'text', 'required maxlength="100"')}${field('フリガナ', 'kana', r.kana, 'text', 'maxlength="100"')}<label>拠点<select name="site_id"></select></label>${field('部署', 'department', r.department, 'text', 'maxlength="100"')}<label>利用契約を検索<input id="wearer-contract-search" type="search" placeholder="契約名を検索"></label><div class="wide"><p>利用する契約（複数選択可）</p><div id="wearer-contracts"></div><p class="muted">レンタルとクリーニングの両方を選べます。契約が未登録なら先に契約台帳で登録してください。</p></div><label>在籍状態<select name="status">${['在籍', '休止', '退職'].map((x) => `<option>${x}</option>`).join('')}</select></label>${field('入社日', 'joined_date', r.joined_date, 'date')}${field('退職日', 'left_date', r.left_date, 'date')}${field('サイズ情報', 'size_notes', r.size_notes, 'text', 'maxlength="500" placeholder="例：白衣M、パンツL"')}</div><p class="muted">退職・休止に変更しても、貸与中の制服と履歴は残ります。返却待ちは概要で確認できます。</p>${notes}`;
+    }
+    if (entity === 'unit') {
+      html = `<div class="fields">${customerField(customer)}${field('制服1枚のバーコード', 'barcode', r.barcode, 'text', 'required maxlength="150" ' + (row ? 'readonly' : ''))}<label class="wide">在庫の商品・加工<select name="customer_product_id" required ${row ? 'disabled' : ''}></select></label><label>サイズ<select name="size" required ${row ? 'disabled' : ''}></select></label><label>個体の状態<select name="status">${['待機', '修理', '廃棄'].map((x) => `<option>${x}</option>`).join('')}</select></label>${!row ? '<label>所有区分の初期値を入れる契約（任意）<select name="ownership_contract"></select></label>' : ''}<label>この1枚の所有区分<select name="ownership" required>${ownershipOptions()}</select></label>${field('登録・取得日', 'acquired_date', r.acquired_date || today(), 'date')}</div><p class="muted">管理番号は保存時に自動採番します。バーコードは制服1枚の識別用です。倉庫の在庫行・段ボールのQRとは別に管理します。</p>${notes}`;
+    }
+    if (entity === 'loan' && ['issue', 'assign'].includes(action)) {
+      html = `<div class="fields">${customerField(customer)}<label>開始日<input name="issued_date" type="date" value="${today()}" required></label><label>個体を検索<input data-lookup="units" data-target="unit_id" type="search" placeholder="個体番号・バーコード"></label><label>制服個体<select name="unit_id" required></select></label><label>着用者を検索<input data-lookup="wearers" data-target="wearer_id" type="search" placeholder="社員番号・名前"></label><label>着用者<select name="wearer_id" required></select></label><label>契約を検索<input data-lookup="contracts" data-target="contract_id" type="search" placeholder="契約名"></label><label>適用する契約<select name="contract_id" required></select></label></div><p class="muted">レンタル契約なら貸与、クリーニングのみの契約なら着用登録になります。着用者に紐づけ済みの利用契約を選んでください。1枚の個体を同時に複数人へ登録できません。在庫数量は変わりません。</p>`;
+    }
+    if (entity === 'loan' && ['return', 'unassign'].includes(action)) {
+      html = `<div class="info-card"><strong>${esc(r.asset_code)} / ${esc(r.wearer_name)}</strong><p>開始日：${esc(r.issued_date)}</p></div><div class="fields">${field(action === 'unassign' ? '着用終了日' : '返却日', 'returned_date', today(), 'date', 'required')}<label class="wide">返却メモ<textarea name="return_notes" maxlength="1000" rows="3"></textarea></label></div>`;
+    }
+    $('#fields').innerHTML = html;
+    $('#editor').showModal();
+    try {
+      if (entity !== 'loan' || ['issue', 'assign'].includes(action)) {
+        $('[name=customer_id]').value = String(customer);
+        await updateEditorCustomer();
+      }
+      if (entity === 'contract') {
+        $('[name=service_type]').value = r.service_type || 'レンタル';
+        $('[name=default_ownership]').value = r.default_ownership || '自社所有';
+        $('[name=kind]').value = r.kind || '個人レンタル';
+        $('[name=active]').value = row ? String(r.active) : '1';
+        for (const line of r.lines || [{}]) addLine(line);
+        syncContractService();
+        $('#add-line').onclick = () => { addLine(); syncContractService(); dirty = true; };
+        $('#preset').onchange = () => {
+          const preset = catalog.presets.find((x) => x.ref === $('#preset').value);
+          if (!preset) return;
+          $('[name=name]').value = preset.name;
+          $('[name=kind]').value = ['個人レンタル', 'リース', '販売', 'その他'].includes(preset.kind) ? preset.kind : 'その他';
+          $('#contract-lines').innerHTML = '';
+          preset.lines.forEach(addLine);
+          dirty = true;
+        };
+      }
+      if (entity === 'wearer' || entity === 'unit') $('[name=status]').value = r.status || '在籍';
+      if (entity === 'unit') {
+        $('[name=status]').value = r.status || '待機';
+        $('[name=ownership]').value = r.ownership || '未確認';
+      }
+      $('#submit').disabled = false;
+      dirty = false;
+    } catch (e) {
+      $('#form-error').textContent = e.message;
+      $('#submit').disabled = true;
+    }
+  }
+
+  function closeEditor() {
+    if (busy) return;
+    if (dirty && !confirm('保存していない入力を破棄しますか？')) return;
+    dirty = false;
+    editor = null;
+    $('#editor').close();
+  }
+
+  $('#editor-close').onclick = closeEditor;
+  $('#editor-cancel').onclick = closeEditor;
+  $('#editor').addEventListener('cancel', (e) => { e.preventDefault(); closeEditor(); });
+  $('#edit-form').addEventListener('input', () => { dirty = true; });
+  $('#edit-form').addEventListener('change', async (e) => {
+    try {
+      if (e.target.name === 'customer_product_id') updateSizes();
+      if (e.target.name === 'service_type') {
+        syncContractService();
+        $('[name=default_ownership]').value = ['CL', 'クリーニングのみ'].includes(e.target.value) ? '顧客所有' : '自社所有';
+      }
+      if (e.target.name === 'ownership_contract' && e.target.value) {
+        const k = (await records('contracts', { customer_id: editorCustomer(), id: Number(e.target.value) })).rows[0];
+        if (k) $('[name=ownership]').value = k.default_ownership;
+      }
+      if (e.target.name === 'contract_ids') {
+        editor.selectedContracts = [...new Set([
+          ...(editor.selectedContracts || editor.row?.contract_ids || []).filter((k) => k !== Number(e.target.value)),
+          ...(e.target.checked ? [Number(e.target.value)] : [])
+        ])];
+      }
+      dirty = true;
+    } catch (err) {
+      $('#form-error').textContent = err.message;
+    }
+  });
+  $('#edit-form').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-remove-line]');
+    if (b) {
+      b.closest('.contract-line').remove();
+      dirty = true;
+    }
+  });
+  $('#edit-form').addEventListener('input', (e) => {
+    if (e.target.id === 'wearer-contract-search' && !e.isComposing) {
+      clearTimeout(lookupTimer);
+      lookupTimer = setTimeout(() => loadWearerContracts(e.target.value).catch(error), 250);
+    }
+  });
+  $('#edit-form').addEventListener('input', (e) => {
+    const el = e.target;
+    if (!el.dataset.lookup || e.isComposing) return;
+    clearTimeout(lookupTimer);
+    const own = ++lookupTicket;
+    lookupTimer = setTimeout(async () => {
+      try {
+        const response = await records(el.dataset.lookup, {
+          customer_id: editorCustomer(),
+          q: el.value,
+          ...(el.dataset.lookup === 'units' ? { status: '待機' } : el.dataset.lookup === 'wearers' ? { status: '在籍' } : {})
+        });
+        if (own !== lookupTicket || !editor) return;
+        const target = $(`[name=${el.dataset.target}]`);
+        target.innerHTML = '<option value="">選択してください</option>' + response.rows.map((x) =>
+          `<option value="${x.id}" data-service="${esc(x.service_type || '')}">${esc(
+            el.dataset.lookup === 'units'
+              ? x.asset_code + ' / ' + x.barcode
+              : el.dataset.lookup === 'wearers'
+                ? x.employee_code + ' / ' + x.name
+                : x.name
+          )}</option>`
+        ).join('');
+      } catch (err) {
+        $('#form-error').textContent = err.message;
+      }
+    }, 250);
+  });
+
+  $('#edit-form').onsubmit = async (e) => {
+    e.preventDefault();
+    if (busy || !editor) return;
+    const values = Object.fromEntries(new FormData(e.currentTarget));
+    const payload = { ...values, entity: editor.entity, action: editor.action };
+    if (editor.row) {
+      payload.id = editor.row.id;
+      payload.version = editor.row.version;
+    }
+    if (editor.entity !== 'loan') {
+      payload.customer_id = editor.row?.customer_id || selectedCustomerId || editorCustomer();
+    }
+    if (editor.entity === 'contract') {
+      payload.active = values.active === '1';
+      payload.source_ref = editor.row?.source_ref || $('#preset').value || null;
+      payload.lines = [...document.querySelectorAll('.contract-line')].map((line) => ({
+        customer_product_id: Number(line.querySelector('select').value),
+        quantity: Number(line.querySelector('input').value)
+      }));
+    }
+    if (editor.entity === 'wearer') {
+      payload.contract_ids = editor.selectedContracts || editor.row?.contract_ids || [];
+    }
+    if (editor.entity === 'unit') {
+      payload.customer_product_id = editor.row?.customer_product_id || Number(values.customer_product_id);
+      payload.size = editor.row?.size || values.size;
+    }
+    if (editor.entity === 'loan' && ['issue', 'assign'].includes(editor.action)) {
+      for (const k of ['unit_id', 'wearer_id', 'contract_id']) payload[k] = Number(values[k]);
+      payload.action = ['CL', 'クリーニングのみ'].includes($('[name=contract_id]').selectedOptions[0]?.dataset.service)
+        ? 'assign'
+        : 'issue';
+    }
+    busy = true;
+    $('#submit').disabled = true;
+    $('#form-error').textContent = '';
+    try {
+      await api('/api/rental/save', payload);
+      dirty = false;
+      editor = null;
+      $('#editor').close();
+      notice(payload.entity === 'loan'
+        ? ({
+          issue: '貸与を記録しました。',
+          assign: '着用登録を記録しました。',
+          unassign: '着用登録を解除しました。',
+          return: '返却を記録しました。'
+        })[payload.action]
+        : '台帳に保存しました。');
+      await refresh();
+    } catch (err) {
+      $('#form-error').textContent = err.message;
+    } finally {
+      busy = false;
+      $('#submit').disabled = false;
+    }
+  };
+
+  const facts = (items) => '<dl class="facts">' + items.map(([label, value]) =>
+    `<div><dt>${label}</dt><dd>${esc(value || '—')}</dd></div>`
+  ).join('') + '</dl>';
+
+  async function openDetail(id, entity = tab) {
+    try {
+      const result = await records(entity, { id });
+      const r = result.rows[0];
+      if (!r) throw Error('対象を確認できません。');
+      detail = { entity, row: r };
+      $('#detail-title').textContent = entity === 'loans' ? '貸与・着用登録の記録' : titles[entity] + 'の詳細';
+      let html = '';
+      if (entity === 'contracts') {
+        html = (catalog.sharedContracts ? '<p class="muted">契約・対象制服・枚数は指示書デスクの共通設定を参照しています。</p>' : '')
+          + facts([
+            ['顧客', customerName(r.customer_id)], ['契約名', r.name], ['取引区分', r.service_type],
+            ['所有区分の初期値', r.default_ownership], ['契約形態', r.kind],
+            ['期間', (r.start_date === '0001-01-01' ? '開始日未設定' : r.start_date) + ' 〜 ' + (r.end_date || '終了日未定')],
+            ['状態', r.active ? '有効' : '停止'], ['備考', r.notes]
+          ])
+          + '<h3>対象制服</h3>'
+          + r.lines.map((x) => `<p>${esc(productLabel(x.customer_product_id, x.product_id))} <strong>${x.quantity == null ? '数量は受注時に指定' : x.quantity + '枚'}</strong></p>`).join('');
+      }
+      if (entity === 'wearers') {
+        html = facts([
+          ['顧客', customerName(r.customer_id)], ['着用者', r.name], ['社員・管理番号', r.employee_code],
+          ['フリガナ', r.kana], ['拠点', catalog.sites.find((s) => s.id === r.site_id)?.name],
+          ['部署', r.department], ['在籍状態', r.status],
+          ['利用契約', (r.contracts || []).map((k) => k.name + ' / ' + k.service_type).join('、') || '未設定'],
+          ['サイズ情報', r.size_notes], ['備考', r.notes]
+        ]);
+      }
+      if (entity === 'units') {
+        html = facts([
+          ['管理番号', r.asset_code], ['個体バーコード', r.barcode], ['顧客', customerName(r.customer_id)],
+          ['制服', productLabel(r.customer_product_id, r.product_id)], ['サイズ', r.size],
+          ['所有区分', r.ownership],
+          ['状態', r.loan_id ? (r.relation_type === '着用登録' ? '着用登録中 / ' : '貸与中 / ') + r.wearer_name : r.status],
+          ['登録・取得日', r.acquired_date], ['備考', r.notes]
+        ]);
+      }
+      if (entity === 'loans') {
+        html = facts([
+          ['管理番号', r.asset_code], ['バーコード', r.barcode], ['顧客', customerName(r.customer_id)],
+          ['着用者', r.wearer_name], ['適用契約', r.contract_name], ['登録区分', r.relation_type],
+          ['開始日', r.issued_date],
+          ['終了日', r.returned_date || (r.relation_type === '着用登録' ? '着用登録中' : '貸与中')],
+          ['返却メモ', r.return_notes]
+        ])
+          + '<h3>登録時の情報</h3>'
+          + facts([
+            ['当時の着用者名', r.issued_snapshot?.wearer?.name],
+            ['当時の所属部署', r.issued_snapshot?.wearer?.department],
+            ['当時の所有区分', r.issued_snapshot?.unit?.ownership],
+            ['当時の契約名', r.issued_snapshot?.contract?.name],
+            ['当時の取引区分', r.issued_snapshot?.contract?.service_type],
+            ['当時の契約期間', (r.issued_snapshot?.contract?.start_date || '') + ' 〜 ' + (r.issued_snapshot?.contract?.end_date || '終了日未定')]
+          ]);
+      }
+      if (['units', 'wearers'].includes(entity)) {
+        const loans = await records('loans', { [entity === 'units' ? 'unit_id' : 'wearer_id']: r.id });
+        html += '<h3>貸与・着用登録の履歴（直近50件）</h3>'
+          + (loans.rows.map((l) =>
+            `<p><button type="button" data-loan-detail="${l.id}">${esc(l.asset_code)} / ${esc(l.wearer_name)} / ${esc(l.issued_date)} → ${esc(l.returned_date || (l.relation_type === '着用登録' ? '着用登録中' : '貸与中'))}</button></p>`
+          ).join('') || '<p class="muted">貸与・着用登録の記録はありません。</p>');
+      }
+      if (entity !== 'loans') {
+        const events = await records('events', { record_type: single[entity], record_id: r.id });
+        html += '<h3>操作履歴（直近50件）</h3><ol class="timeline">'
+          + events.rows.map((x) =>
+            `<li><button type="button" data-history-id="${x.id}">${esc(x.action)}の内容を見る</button><small>${esc(x.at)} / ${esc(x.actor)}</small></li>`
+          ).join('') + '</ol>';
+      }
+      $('#detail-body').innerHTML = html;
+      $('#detail-actions').innerHTML = catalog.canWrite
+        ? (entity !== 'loans'
+          ? '<button type="button" id="detail-edit">' + (entity === 'contracts' && catalog.sharedContracts ? '顧客・契約管理で変更' : '台帳を編集') + '</button>'
+          : '')
+          + (entity === 'units' && !r.loan_id && r.status === '待機'
+            ? '<button type="button" id="detail-issue" class="primary">この個体を貸与・着用登録</button>'
+            : '')
+          + (entity === 'loans' && !r.returned_date
+            ? `<button type="button" id="detail-return" class="primary">${r.relation_type === '着用登録' ? '着用登録を解除' : '返却を記録'}</button>`
+            : '')
+        : '';
+      if (!$('#detail').open) $('#detail').showModal();
+    } catch (e) {
+      error(e);
+    }
+  }
+
+  $('#detail-close').onclick = () => $('#detail').close();
+  $('#detail').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b || !detail) return;
+    if (b.dataset.historyId) {
+      records('events', { id: Number(b.dataset.historyId) }).then((result) => {
+        const event = result.rows[0];
+        if (!event) return;
+        const p = event.payload || {};
+        const labels = {
+          name: '名称', employee_code: '社員・管理番号', department: '所属部署', service_type: '取引区分',
+          default_ownership: '所有区分の初期値', ownership: '所有区分', kind: '契約形態',
+          start_date: '契約開始日', end_date: '契約終了日', size_notes: 'サイズ情報',
+          barcode: '個体バーコード', size: 'サイズ', status: '状態', issued_date: '貸与日',
+          date: '記録日', notes: '備考', loan_id: '貸与記録番号'
+        };
+        const items = Object.entries(labels).filter(([key]) => p[key] !== undefined).map(([key, label]) => [label, String(p[key] ?? '')]);
+        let section = $('#history-snapshot');
+        if (!section) {
+          section = document.createElement('section');
+          section.id = 'history-snapshot';
+          $('#detail-body').append(section);
+        }
+        section.innerHTML = '<h3>' + esc(event.action) + '時点の記録</h3>' + facts(items)
+          + (p.lines ? '<h3>当時の貸与枚数</h3>' + p.lines.map((x) => '<p>' + esc(productLabel(x.customer_product_id, x.product_id)) + ' / ' + x.quantity + '枚</p>').join('') : '');
+        section.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }).catch(error);
+    }
+    if (b.dataset.loanDetail) openDetail(Number(b.dataset.loanDetail), 'loans');
+    if (b.id === 'detail-edit') {
+      $('#detail').close();
+      openEditor(single[detail.entity], detail.row);
+    }
+    if (b.id === 'detail-issue') {
+      $('#detail').close();
+      openEditor('loan', null, 'issue', detail.row);
+    }
+    if (b.id === 'detail-return') {
+      $('#detail').close();
+      openEditor('loan', detail.row, detail.row.relation_type === '着用登録' ? 'unassign' : 'return');
+    }
+  });
+
+  function customerSortName(name) {
+    return String(name).normalize('NFKC').replace(/株式会社|有限会社|\(\s*[株有]\s*\)/g, '').trim();
+  }
+  function customerReadingName(c) {
+    const name = customerSortName(c.name);
+    if (!/^\p{Script=Han}/u.test(name)) return name;
+    const reading = customerSortName(c.kana || '');
+    return /^[ぁ-ゖァ-ヺ]/u.test(reading) ? reading : name;
+  }
+  function customerGroup(name) {
+    let ch = customerSortName(name).normalize('NFD')[0] || '';
+    if (/[0-9]/.test(ch)) return '数字';
+    if (/[a-z]/i.test(ch)) return ch.toUpperCase();
+    if (ch >= 'ァ' && ch <= 'ヶ') ch = String.fromCharCode(ch.charCodeAt(0) - 0x60);
+    const kanaRows = [
+      ['あ行', 'ぁあぃいぅうぇえぉお'], ['か行', 'かきくけこゕゖ'], ['さ行', 'さしすせそ'],
+      ['た行', 'たちっつてと'], ['な行', 'なにぬねの'], ['は行', 'はひふへほ'],
+      ['ま行', 'まみむめも'], ['や行', 'ゃやゅゆょよ'], ['ら行', 'らりるれろ'], ['わ行', 'ゎわゐゑをん']
+    ];
+    return kanaRows.find((x) => x[1].includes(ch))?.[0] || (/\p{Script=Han}/u.test(ch) ? '読み未登録' : 'その他');
+  }
+  function sortedCustomers() {
+    const collator = new Intl.Collator('ja', { numeric: true, sensitivity: 'base' });
+    return [...catalog.customers].sort((a, b) =>
+      collator.compare(customerReadingName(a), customerReadingName(b))
+      || collator.compare(a.name, b.name)
+      || a.id - b.id
+    );
+  }
+
+  function makePicker(input, box, select, wrapper, button, onChoose) {
+    let matches = [];
+    let cursor = -1;
+    const close = () => {
+      box.hidden = true;
+      input.setAttribute('aria-expanded', 'false');
+      input.removeAttribute('aria-activedescendant');
+      cursor = -1;
+    };
+    const sync = () => {
+      input.value = catalog.customers.find((c) => String(c.id) === select.value)?.name || '';
+      close();
+    };
+    const choose = (id) => {
+      select.value = String(id);
+      sync();
+      onChoose();
+    };
+    const candidates = (all = false) => {
+      matches = sortedCustomers().filter((c) =>
+        all || normalize(c.name + ' ' + (c.kana || '')).includes(normalize(input.value.trim()))
+      );
+      cursor = -1;
+      box.innerHTML = matches.length
+        ? matches.map((c, i) =>
+          `<div id="${box.id}-${i}" role="option" aria-selected="${String(c.id) === select.value}" data-customer-id="${c.id}">${esc(c.name)}</div>`
+        ).join('')
+        : '<div class="customer-no-match" role="status">一致する顧客がありません</div>';
+      box.hidden = false;
+      input.setAttribute('aria-expanded', 'true');
+    };
+    const target = { selectedId: () => Number(select.value) || null, select: choose, close, sync };
+    input.addEventListener('focus', () => {
+      if (input.disabled) return;
+      candidates(true);
+      input.select();
+    });
+    input.addEventListener('input', (e) => {
+      if (!e.isComposing) {
+        candidates();
+        renderPickList();
+      }
+    });
+    input.addEventListener('compositionend', () => {
+      candidates();
+      renderPickList();
+    });
+    input.addEventListener('blur', () => {
+      // Keep typed search for the pick table; only close the dropdown.
+      close();
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.isComposing) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+      }
+      if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
+        e.preventDefault();
+        if (box.hidden) candidates(true);
+        if (!matches.length) return;
+        cursor = Math.max(0, Math.min(matches.length - 1, cursor + (e.key === 'ArrowDown' ? 1 : -1)));
+        box.querySelectorAll('[role=option]').forEach((el, i) => el.classList.toggle('highlighted', i === cursor));
+        const el = document.getElementById(box.id + '-' + cursor);
+        input.setAttribute('aria-activedescendant', el.id);
+        el.scrollIntoView({ block: 'nearest' });
+      }
+      if (e.key === 'Enter' && !box.hidden) {
+        e.preventDefault();
+        if (cursor >= 0) choose(matches[cursor].id);
+        else if (matches.length === 1) choose(matches[0].id);
+      }
+    });
+    box.addEventListener('pointerdown', (e) => {
+      const el = e.target.closest('[data-customer-id]');
+      if (el) {
+        e.preventDefault();
+        choose(Number(el.dataset.customerId));
+      }
+    });
+    wrapper.addEventListener('contextmenu', (e) => {
+      if (input.disabled) return;
+      e.preventDefault();
+      openCustomerList(target);
+    });
+    button.onclick = () => openCustomerList(target);
+    return target;
+  }
+
+  function renderCustomerList() {
+    const term = normalize($('#customer-list-search').value.trim());
+    const list = sortedCustomers().filter((c) => normalize(c.name + ' ' + (c.kana || '')).includes(term));
+    const groups = new Map();
+    const order = ['数字', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'あ行', 'か行', 'さ行', 'た行', 'な行', 'は行', 'ま行', 'や行', 'ら行', 'わ行', '読み未登録', 'その他'];
+    for (const c of list) {
+      const group = customerGroup(customerReadingName(c));
+      if (!groups.has(group)) groups.set(group, []);
+      groups.get(group).push(c);
+    }
+    const shown = order.filter((g) => groups.has(g));
+    $('#customer-list-count').textContent = list.length + '件 / 全' + catalog.customers.length + '件';
+    $('#customer-list-index').innerHTML = shown.map((g, i) =>
+      `<button type="button" data-customer-group="uc-group-${i}">${esc(g)} <small>${groups.get(g).length}</small></button>`
+    ).join('');
+    $('#customer-list-grid').innerHTML = shown.length
+      ? shown.map((g, i) =>
+        `<section class="customer-group" id="uc-group-${i}"><h3>${esc(g)}<span>${groups.get(g).length}件</span></h3><div class="customer-group-items">${
+          groups.get(g).map((c) =>
+            `<button type="button" data-list-customer="${c.id}" aria-pressed="${c.id === customerListTarget?.selectedId()}">${esc(c.name)}${c.id === customerListTarget?.selectedId() ? '<small>選択中</small>' : ''}</button>`
+          ).join('')
+        }</div></section>`
+      ).join('')
+      : '<p class="customer-no-match">一致する顧客がありません。</p>';
+    $('#customer-list-grid').scrollTop = 0;
+  }
+
+  function openCustomerList(target) {
+    if (busy) return;
+    customerListTarget = target;
+    target.close?.();
+    $('#customer-list-search').value = '';
+    renderCustomerList();
+    $('#customer-list').showModal();
+    $('#customer-list-search').focus();
+  }
+
+  $('#customer-list-close').onclick = () => $('#customer-list').close();
+  $('#customer-list-search').addEventListener('input', (e) => {
+    if (!e.isComposing) renderCustomerList();
+  });
+  $('#customer-list-search').addEventListener('compositionend', renderCustomerList);
+  $('#customer-list-grid').onclick = (e) => {
+    const b = e.target.closest('[data-list-customer]');
+    if (!b) return;
+    customerListTarget?.select(Number(b.dataset.listCustomer));
+    $('#customer-list').close();
+  };
+  $('#customer-list-index').onclick = (e) => {
+    const b = e.target.closest('[data-customer-group]');
+    if (!b) return;
+    const group = document.getElementById(b.dataset.customerGroup);
+    const container = $('#customer-list-grid');
+    container.scrollTo({
+      top: group.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop - 4,
+      behavior: 'smooth'
+    });
+  };
+  $('#customer-list').addEventListener('close', () => {
+    customerListTarget?.close?.();
+    customerListTarget = null;
+  });
+
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('button, tr[data-pick-customer]');
+    if (!b) return;
+    if (b.dataset.tab) changeTab(b.dataset.tab);
+    if (b.dataset.detail) openDetail(Number(b.dataset.detail));
+    if (b.dataset.pickCustomer) selectCustomer(Number(b.dataset.pickCustomer));
+  });
+
+  $('#create').onclick = () => {
+    if (tab === 'loans') openEditor('loan', null, 'issue');
+    else openEditor(single[tab]);
+  };
+  $('#refresh').onclick = () => loadCatalog().catch(error);
+  $('#pick-customer').onclick = () => clearCustomer();
+  $('#change-customer').onclick = () => clearCustomer();
+  $('#pick-show-unset').onchange = () => renderPickList();
+  $('#pick-search').addEventListener('input', (e) => {
+    if (!e.isComposing) renderPickList();
+  });
+  $('#pick-search').addEventListener('compositionend', renderPickList);
+  $('#search').oninput = (e) => {
+    if (e.isComposing) return;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { page = 1; refresh(); }, 250);
+  };
+  $('#search').addEventListener('compositionend', () => { page = 1; refresh(); });
+  $('#status').onchange = () => { page = 1; refresh(); };
+  $('#prev').onclick = () => { if (page > 1) { page--; refresh(); } };
+  $('#next').onclick = () => { if (page * 50 < total) { page++; refresh(); } };
+  window.addEventListener('beforeunload', (e) => {
+    if (dirty) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
+
+  async function loadCatalog() {
+    catalog = await api('/api/rental/catalog');
+    $('#user-name').textContent = catalog.user?.name || '';
+    $('#pick-customer-select').innerHTML = '<option value=""></option>' + options(sortedCustomers());
+    await loadCustomerCounts();
+    const q = new URLSearchParams(location.search);
+    const requestedCustomer = q.get('customer_id');
+    const requestedTab = q.get('tab') || 'home';
+    if (requestedCustomer) {
+      if (catalog.customers.some((x) => String(x.id) === requestedCustomer)) {
+        selectCustomer(Number(requestedCustomer), requestedTab);
+      } else {
+        selectedCustomerId = null;
+        tab = 'home';
+        showBootError('指定された顧客を開けません。一覧から選び直してください。');
+        syncUrl();
+        syncWorkspaceChrome();
+        await refresh();
+      }
+    } else {
+      selectedCustomerId = null;
+      tab = 'home';
+      showBootError('');
+      syncUrl();
+      syncWorkspaceChrome();
+      await refresh();
+    }
+    syncSharedContractLink();
+  }
+
+  pickPicker = makePicker(
+    $('#pick-search'),
+    $('#pick-options'),
+    $('#pick-customer-select'),
+    $('.pick-toolbar'),
+    $('#pick-list-open'),
+    () => {
+      const id = Number($('#pick-customer-select').value);
+      if (id) selectCustomer(id);
+    }
+  );
+
+  loadCatalog().catch(error);
 })();
