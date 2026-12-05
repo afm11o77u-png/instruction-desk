@@ -1,0 +1,243 @@
+'use strict'
+/**
+ * ユニフォーム管理・顧客選択起点の DOM テスト（jsdom）。
+ * a〜h: 選択画面／一覧フィルタ／顧客オープン／URL／権限／契約リンク
+ */
+const assert = require('assert')
+const fs = require('fs')
+const path = require('path')
+const { JSDOM } = require('jsdom')
+
+const ROOT = path.join(__dirname, '..')
+const APP = fs.readFileSync(path.join(ROOT, 'rental_management/app.js'), 'utf8')
+const HTML = fs.readFileSync(path.join(ROOT, 'rental_management/index.html'), 'utf8')
+  .replace(/<script[\s\S]*?<\/script>/g, '')
+
+const customers = [
+  { id: 1, name: 'ダミー顧客甲', kana: 'ダミーコウ', tradeTypes: ['レンタル', 'CL'] },
+  { id: 2, name: 'ダミー顧客乙', kana: 'ダミーオツ', tradeTypes: [] },
+  { id: 3, name: 'ダミー顧客丙', kana: 'ダミーヘイ', tradeTypes: [] },
+]
+
+const counts = [
+  { customer_id: 1, contracts: 1, wearers: 2, units: 3, loaned: 1, assigned: 0, return_pending: 1 },
+  { customer_id: 2, contracts: 0, wearers: 0, units: 0, loaned: 0, assigned: 0, return_pending: 0 },
+  { customer_id: 3, contracts: 1, wearers: 0, units: 0, loaned: 0, assigned: 0, return_pending: 0 },
+]
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms))
+}
+
+async function settle() {
+  for (let i = 0; i < 20; i++) {
+    await sleep(10)
+    await new Promise((r) => setImmediate(r))
+  }
+}
+
+function makeFetch(state) {
+  return async (url, opts = {}) => {
+    const u = typeof url === 'string' ? url : String(url)
+    state.calls.push({ url: u, body: opts.body ? JSON.parse(opts.body) : null, method: opts.method || 'GET' })
+    if (u.startsWith('/api/rental/catalog')) {
+      return {
+        ok: true,
+        json: async () => ({
+          customers: state.customers,
+          products: [],
+          handles: [],
+          sites: [],
+          presets: [],
+          common_contracts: [],
+          sharedContracts: true,
+          canWrite: state.canWrite,
+          user: { name: 'テスト' },
+        }),
+      }
+    }
+    if (u.includes('/api/rental/records?')) {
+      const q = new URL(u, 'http://local').searchParams
+      const entity = q.get('entity')
+      const customerId = q.get('customer_id')
+      state.recordCalls.push({ entity, customerId, status: q.get('status'), q: q.get('q') })
+      if (entity === 'summary') {
+        return {
+          ok: true,
+          json: async () => ({
+            contracts: customerId ? 1 : 2,
+            wearers: customerId ? 2 : 3,
+            units: customerId ? 3 : 4,
+            loaned: customerId ? 1 : 1,
+            assigned: 0,
+            return_pending: customerId ? 1 : 1,
+          }),
+        }
+      }
+      if (entity === 'customer_counts') {
+        return { ok: true, json: async () => ({ rows: counts }) }
+      }
+      if (entity === 'contracts') {
+        return {
+          ok: true,
+          json: async () => ({
+            rows: customerId
+              ? [{ id: 10, customer_id: Number(customerId), name: '契約', service_type: 'レンタル', kind: '個人レンタル', start_date: '2026-01-01', end_date: '', active: 1, lines: [] }]
+              : [],
+            total: customerId ? 1 : 0,
+            page: 1,
+            pageSize: 50,
+          }),
+        }
+      }
+      if (entity === 'wearers' || entity === 'units' || entity === 'loans' || entity === 'events') {
+        return { ok: true, json: async () => ({ rows: [], total: 0, page: 1, pageSize: 50 }) }
+      }
+      return { ok: false, json: async () => ({ error: 'unknown entity ' + entity }) }
+    }
+    if (u === '/api/rental/save') {
+      state.saves.push(JSON.parse(opts.body))
+      return { ok: true, json: async () => ({ ok: true, id: 99 }) }
+    }
+    return { ok: false, json: async () => ({ error: 'unexpected ' + u }) }
+  }
+}
+
+async function boot(search = '/rental', { canWrite = true, customerList = customers } = {}) {
+  const state = { calls: [], recordCalls: [], saves: [], canWrite, customers: customerList }
+  const dom = new JSDOM(HTML, { url: 'http://local' + search, runScripts: 'outside-only' })
+  const { window } = dom
+  window.HTMLDialogElement.prototype.showModal = function showModal() { this.open = true }
+  window.HTMLDialogElement.prototype.close = function close() { this.open = false }
+  window.confirm = () => true
+  window.fetch = makeFetch(state)
+  window.history.replaceState = (a, b, url) => {
+    const next = new URL(url, 'http://local')
+    dom.reconfigure({ url: next.href })
+  }
+  const script = new window.Function(APP)
+  script.call(window)
+  await settle()
+  return { window, document: window.document, state, $: (s) => window.document.querySelector(s) }
+}
+
+;(async () => {
+  // a: no customer_id → pick screen, no tabs workspace, global summary
+  {
+    const { $, document } = await boot('/rental')
+    assert.strictEqual($('#customer-pick').hidden, false)
+    assert.strictEqual($('#customer-workspace').hidden, true)
+    assert.ok($('#global-summary').textContent.includes('契約'))
+    assert.ok($('#global-summary').querySelectorAll('.stat').length >= 6)
+    assert.ok(!$('#tabs').closest('#customer-pick'))
+  }
+
+  // b: default filter + toggle + search
+  {
+    const { $, document } = await boot('/rental')
+    let rows = [...document.querySelectorAll('#pick-rows tr')]
+    const ids = rows.map((r) => Number(r.dataset.pickCustomer)).sort()
+    // 甲(tradeTypes) and 丙(contracts>0); 乙 has neither
+    assert.deepStrictEqual(ids, [1, 3])
+    $('#pick-show-unset').checked = true
+    $('#pick-show-unset').dispatchEvent(new document.defaultView.Event('change', { bubbles: true }))
+    await settle()
+    rows = [...document.querySelectorAll('#pick-rows tr')]
+    assert.deepStrictEqual(rows.map((r) => Number(r.dataset.pickCustomer)).sort(), [1, 2, 3])
+    $('#pick-search').value = '丙'
+    $('#pick-search').dispatchEvent(new document.defaultView.Event('input', { bubbles: true }))
+    await settle()
+    rows = [...document.querySelectorAll('#pick-rows tr')]
+    assert.deepStrictEqual(rows.map((r) => Number(r.dataset.pickCustomer)), [3])
+  }
+
+  // c: click row opens customer, tabs show, URL + subsequent APIs have customer_id
+  {
+    const ctx = await boot('/rental')
+    const { $, document, state, window } = ctx
+    document.querySelector('[data-pick-customer="1"]').click()
+    await settle()
+    assert.strictEqual($('#customer-pick').hidden, true)
+    assert.strictEqual($('#customer-workspace').hidden, false)
+    assert.ok($('#customer-name').textContent.includes('ダミー顧客甲'))
+    assert.ok($('#customer-trades').textContent.includes('レンタル'))
+    assert.ok(window.location.search.includes('customer_id=1'))
+    assert.ok(window.location.search.includes('tab=home'))
+    const before = state.recordCalls.length
+    $('[data-tab="wearers"]').click()
+    await settle()
+    const after = state.recordCalls.slice(before)
+    assert.ok(after.some((c) => c.entity === 'wearers' && c.customerId === '1'))
+    assert.ok(window.location.search.includes('tab=wearers'))
+  }
+
+  // d: deep link wearers; invalid customer → pick + error
+  {
+    const ok = await boot('/rental?customer_id=1&tab=wearers')
+    assert.strictEqual(ok.$('#customer-workspace').hidden, false)
+    assert.strictEqual(ok.$('#ledger').hidden, false)
+    assert.strictEqual(ok.$('#home').hidden, true)
+    assert.ok(ok.$('#tabs [data-tab="wearers"]').classList.contains('active'))
+
+    const bad = await boot('/rental?customer_id=999&tab=wearers')
+    assert.strictEqual(bad.$('#customer-pick').hidden, false)
+    assert.strictEqual(bad.$('#customer-workspace').hidden, true)
+    assert.ok(bad.$('#error').textContent.includes('顧客'))
+  }
+
+  // e: editor customer locked; save payload customer_id matches
+  {
+    const { $, document, state, window } = await boot('/rental?customer_id=1&tab=wearers')
+    await settle()
+    $('#create').click()
+    await settle()
+    assert.ok($('#editor').open)
+    assert.ok($('.editor-customer-locked'))
+    assert.strictEqual($('[name=customer_id]').value, '1')
+    assert.ok(!$('#editor-customer-list'))
+    $('[name=employee_code]').value = 'E-1'
+    $('[name=name]').value = '新規着用者'
+    $('#edit-form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }))
+    // form onsubmit is assigned; trigger via requestSubmit if available
+    if ($('#edit-form').requestSubmit) $('#edit-form').requestSubmit()
+    else {
+      const ev = new window.Event('submit', { bubbles: true, cancelable: true })
+      $('#edit-form').dispatchEvent(ev)
+    }
+    await settle()
+    assert.ok(state.saves.length >= 1)
+    assert.strictEqual(Number(state.saves[state.saves.length - 1].customer_id), 1)
+  }
+
+  // f: contracts tab has no create/register button; has shared contracts link
+  {
+    const { $ } = await boot('/rental?customer_id=1&tab=contracts')
+    await settle()
+    assert.strictEqual($('#create').hidden, true)
+    assert.strictEqual($('#shared-contracts-open').hidden, false)
+    assert.ok($('#shared-contracts-open').href.includes('/customer-contracts'))
+  }
+
+  // g: change customer returns to pick
+  {
+    const { $ } = await boot('/rental?customer_id=1&tab=home')
+    await settle()
+    $('#change-customer').click()
+    await settle()
+    assert.strictEqual($('#customer-pick').hidden, false)
+    assert.strictEqual($('#customer-workspace').hidden, true)
+  }
+
+  // h: canWrite false → no create / return actions
+  {
+    const { $, document } = await boot('/rental?customer_id=1&tab=wearers', { canWrite: false })
+    await settle()
+    assert.strictEqual($('#create').hidden, true)
+    assert.strictEqual($('#shared-contracts-open').hidden, true)
+  }
+
+  console.log('ok')
+})().catch((e) => {
+  console.error(e)
+  process.exitCode = 1
+})
