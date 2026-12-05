@@ -3,6 +3,7 @@ const assert = require('assert')
 const path = require('path')
 const {
   filterOpeningCustomers,
+  customersWithProducts,
   filterOpeningOfferings,
   filterOpeningHandles,
   filterOpeningProducts,
@@ -254,6 +255,20 @@ test('list filter matches customer code productName; empty query returns all', (
   // color / basisDate are not search fields
   assert.deepStrictEqual(filterOpeningListEntries(listEntries, '紺').map(e => e.id), [])
   assert.deepStrictEqual(filterOpeningListEntries(listEntries, '2026-09').map(e => e.id), [])
+})
+
+test('customers without products stay selectable for handle create', () => {
+  const mixed = [
+    {id: 1, name: '取扱あり病院', kana: 'ア', active: true, hasProducts: true},
+    {id: 2, name: '新規ダミー顧客', kana: 'シンキ', active: true, hasProducts: false},
+  ]
+  // 取扱を新しく登録: filterOpeningCustomers(state.data.customers) — no customersWithProducts
+  const createItems = filterOpeningCustomers(mixed, '')
+  assert.deepStrictEqual(createItems.map(c => c.id).sort(), [1, 2])
+  // 入出庫など: customersWithProducts で絞る画面とは結果が違う
+  const opsItems = filterOpeningCustomers(customersWithProducts(mixed), '')
+  assert.deepStrictEqual(opsItems.map(c => c.id), [1])
+  assert.ok(createItems.some(c => c.hasProducts === false))
 })
 
 if (!process.exitCode) console.log('All opening picker unit tests passed')

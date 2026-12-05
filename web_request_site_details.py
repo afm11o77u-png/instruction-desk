@@ -102,6 +102,14 @@ def save(c, path, d, user, cid, data):
             )
             if 'customerCode' in d:
                 body['customerCode'] = d.get('customerCode')
+            if 'tradeTypes' in d:
+                body['tradeTypes'] = d.get('tradeTypes')
+            if 'counterpartyCode' in d:
+                body['counterpartyCode'] = d.get('counterpartyCode')
+            if 'deliverySlipFormat' in d:
+                body['deliverySlipFormat'] = d.get('deliverySlipFormat')
+            if 'deliverySlipNote' in d:
+                body['deliverySlipNote'] = d.get('deliverySlipNote')
             stock.save_customer(s, body)
         node['name'] = official
         node['official_name'] = official
@@ -113,6 +121,13 @@ def save(c, path, d, user, cid, data):
         node['contact'] = contact
         node['email'] = email
         node['memo'] = memo
+        if 'deliveryMethod' in d:
+            node['delivery_method'] = d.get('deliveryMethod') if d.get('deliveryMethod') is not None else ''
+        if 'collectionDays' in d:
+            days = d.get('collectionDays') or []
+            if not isinstance(days, list):
+                raise ValueError('集配曜日を確認してください。')
+            node['collection_days'] = days
         organizations.save(c, org, d['orgVersion'], {x['id'] for x in data['customers']}, {x['id'] for x in data.get('organizationStaff', data['staff'])}, user)
     else:
         node['name'] = official

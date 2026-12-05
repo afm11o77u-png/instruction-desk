@@ -161,7 +161,7 @@ const Stocktake={
     $('#main').innerHTML=`<section class="panel">
       <div class="bar"><button type="button" id="stBack">一覧へ</button><b>${esc(s.month)} 棚卸</b></div>
       ${w?`<div class="st-pick"><div class="st-pick-head"><input id="stFind" type="search" placeholder="顧客を検索"><span class="sub" id="stPicked"></span><button type="button" id="stAdd">選んだ顧客を追加</button></div>
-        <div class="st-pick-list">${L.customers.map(c=>{const has=inSheet.has(c.id);return `<label class="check${has?' st-has':''}" data-st-name="${esc(c.name+' '+(c.kana||''))}"><input type="checkbox" value="${c.id}"${has?' checked disabled':''}> ${esc(c.name)}${has?' <span class="sub">追加済</span>':''}</label>`}).join('')||'<span class="sub">顧客がありません。</span>'}</div></div>`:''}
+        <div class="st-pick-list">${(L.customers||[]).filter(c=>{const full=(state.data&&state.data.customers||[]).find(x=>Number(x.id)===Number(c.id));return !full||full.hasProducts}).map(c=>{const has=inSheet.has(c.id);return `<label class="check${has?' st-has':''}" data-st-name="${esc(c.name+' '+(c.kana||''))}"><input type="checkbox" value="${c.id}"${has?' checked disabled':''}> ${esc(c.name)}${has?' <span class="sub">追加済</span>':''}</label>`}).join('')||'<span class="sub">顧客がありません。</span>'}</div></div>`:''}
       <div class="bar"><button type="button" id="stCheck">チェックシート</button><button type="button" id="stXlsx">Excel出力</button>${w&&open?'<button type="button" id="stImport">Excel取込</button>':''}
         ${w&&open?'<button type="button" id="stSave">保存</button><button type="button" class="primary" id="stApply">実棚で在庫を上書き</button>':''}
       </div>

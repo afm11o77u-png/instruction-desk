@@ -277,7 +277,7 @@ const PurchaseOrders={
       })
       bindOpeningSearchPicker({
         input:$('#poCustomer'),list:$('#poCustomerList'),clearBtn:$('#poCustomerClear'),hint:$('#poCustomerHint'),
-        getItems:()=>filterOpeningCustomers(state.data.customers,$('#poCustomer').value).map(c=>({id:c.id,label:c.name,html:esc(c.name),raw:c})),
+        getItems:()=>filterOpeningCustomers(customersWithProducts(state.data.customers),$('#poCustomer').value).map(c=>({id:c.id,label:c.name,html:esc(c.name),raw:c})),
         emptyText:'該当する顧客がありません',
         isConfirmed:()=>!!resolveConfirmedOpeningCustomer(state.data.customers,draft.customerId),
         confirmedLabel:()=>(resolveConfirmedOpeningCustomer(state.data.customers,draft.customerId)||{}).name||'',

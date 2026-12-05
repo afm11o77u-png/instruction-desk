@@ -99,7 +99,7 @@ def api_get(db_path, mode, path, query, *, can_write=True, actor=None):
         return 200, dict(VERSION)
     if path == '/api/import/template':
         import excel_book
-        return 200, excel_book.template(), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        return 200, excel_book.template(include_customers=(mode != 'desk')), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     if path == '/api/qr-link/template':
         import qr_link_import
         return (

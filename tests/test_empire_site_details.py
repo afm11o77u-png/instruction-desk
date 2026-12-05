@@ -202,6 +202,8 @@ class SourceAndHtmlGuardTest(unittest.TestCase):
         js = (ROOT / 'request-web.js').read_text(encoding='utf-8')
         self.assertIn('data-tab="details"', js)
         self.assertIn('裾上げ（他）', js)
+        self.assertIn('details-company-extra', js)
+        self.assertIn('会社の配送方法と集配曜日はここでも変えられます', js)
         orgjs = (ROOT / 'request-organizations.js').read_text(encoding='utf-8')
         self.assertIn('すべてチェック', orgjs)
         self.assertIn('bindRubberBand', orgjs)

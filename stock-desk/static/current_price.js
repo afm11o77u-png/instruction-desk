@@ -93,7 +93,7 @@ const CurrentPrice=(()=>{
     if(!el||!product||!product.id)return
     const pid=product.id
     const sizes=(product.sizes||[]).map(s=>typeof s==='string'?s:(s.label||s.size||'')).filter(Boolean)
-    const customers=((state.data&&state.data.customers)||[]).filter(c=>c.active!==false)
+    const customers=customersWithProducts(((state.data&&state.data.customers)||[]).filter(c=>c.active!==false))
     const suppliers=(state.data&&state.data.suppliers)||[]
     const paint=async()=>{
       let r

@@ -13,6 +13,10 @@ function activeOpeningCustomers(customers){
   return (customers||[]).filter(c=>c&&c.active)
 }
 
+function customersWithProducts(customers){
+  return (customers||[]).filter(c=>c&&c.hasProducts)
+}
+
 function filterOpeningCustomers(customers, query){
   const needle=normalizeOpeningQuery(query)
   const list=activeOpeningCustomers(customers)
@@ -247,6 +251,7 @@ if(typeof module!=='undefined'&&module.exports){
   module.exports={
     normalizeOpeningQuery,
     activeOpeningCustomers,
+    customersWithProducts,
     filterOpeningCustomers,
     activeOpeningProducts,
     filterOpeningProducts,
