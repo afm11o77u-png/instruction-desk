@@ -13,7 +13,7 @@ class MoveWebSettingsSaveBarTest(unittest.TestCase):
         self.assertIn("function placeWebPageSaveBar()", js)
         self.assertIn('editors.after(bar)', js)
         self.assertIn("save.textContent='利用者の設定を保存'", js)
-        self.assertIn('③で適用した利用者の範囲・依頼可否をまとめて保存します。「保存済みを再読込」で未保存の変更を取り消します。', js)
+        self.assertIn('適用した利用者の範囲・依頼可否をまとめて保存します。「保存済みを再読込」で未保存の変更を取り消します。', js)
         self.assertIn('placeWebPageSaveBar();', js)
         self.assertIn('先に「利用者の設定を保存」を押してください。', js)
         self.assertNotIn('先にWEB依頼の設定を保存してください。', js)
