@@ -230,6 +230,9 @@ def set_posting_fields(payload, previous, user, now):
         if ready:
             check_posting(payload)
             payload['postingReady'] = True
+        elif previous.get('postingReady') is True:
+            # 下書き保存では必須チェックをかけず、既存の投函待ちフラグだけ残す
+            payload['postingReady'] = True
     elif previous.get('status', '下書き') == '下書き':
         payload['postedAt'] = now
         payload['postedBy'] = user['name']
@@ -250,21 +253,21 @@ def post_ready_orders(c, user, entries, now):
         row = c.execute('SELECT * FROM orders WHERE id=?', (oid,)).fetchone()
         if row is None or not can_access(user, previous := json.loads(row['payload'])):
             return 404, {'error': '投函する指示書が見つかりません。一覧を更新してください。'}
-        if row['version'] != entry['version'] or previous.get('status') != '下書き' or previous.get('postingReady') is not True:
+        if row['version'] != entry['version'] or previous.get('status') != '下書き':
             return 409, {'error': '指示書の状態が変わりました。一覧を更新して選び直してください。'}
         payload = dict(previous, status='未着手')
         check_posting(payload)
         set_posting_fields(payload, previous, user, now)
-        pending.append((oid, payload))
+        pending.append((oid, previous, payload))
     result = []
-    for oid, payload in pending:
+    for oid, previous, payload in pending:
         fix_received_and_number(c, payload, {'status': '下書き'}, oid)
         c.execute('UPDATE orders SET version=version+1,payload=? WHERE id=?',
                   (json.dumps(payload, ensure_ascii=False), oid))
         changes = {'status': {'before': '下書き', 'after': '未着手'},
-                   'postingReady': {'before': True, 'after': None}}
+                   'postingReady': {'before': previous.get('postingReady'), 'after': None}}
         c.execute('INSERT INTO history(order_id,at,action,actor_id,actor,changes) VALUES(?,?,?,?,?,?)',
-                  (oid, now, '投函待ち → 投函', user['id'], f"{user['name']} ({user['login']})",
+                  (oid, now, '下書き → 投函', user['id'], f"{user['name']} ({user['login']})",
                    json.dumps(changes, ensure_ascii=False)))
         result.append(record(c.execute('SELECT * FROM orders WHERE id=?', (oid,)).fetchone()))
     return 200, {'orders': result}
