@@ -93,13 +93,10 @@ def normalize(value):
             barcode_count += 1
             if size == '50x80':
                 _error('50×80 のラベルではバーコード行を使えません。')
+            # 旧形式（2セル／unit_barcode 以外）は読み替えて1本に固定する
             for j, cell in enumerate(cells, 1):
                 if not isinstance(cell, dict):
                     _error('%d行目のバーコード項目を確認してください。' % i)
-                field = cell.get('field')
-                if field not in BARCODE_FIELDS:
-                    _error('バーコードに使える項目を確認してください。')
-                out_cells.append(dict(field=field))
             height_mm = row.get('height_mm', 7)
             if type(height_mm) is not int and type(height_mm) is not float:
                 _error('バーコードの高さを確認してください。')
@@ -112,7 +109,7 @@ def normalize(value):
             show_text = row.get('show_text', True)
             if not isinstance(show_text, bool):
                 _error('バーコード下の文字表示を確認してください。')
-            out_rows.append(dict(type='barcode', cells=out_cells, height_mm=height_mm, show_text=show_text))
+            out_rows.append(dict(type='barcode', cells=[dict(field='unit_barcode')], height_mm=height_mm, show_text=show_text))
 
     if barcode_count > 1:
         _error('バーコードの行は1つまでにしてください。')

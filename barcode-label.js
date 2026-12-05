@@ -26,16 +26,12 @@
     embroidery: '加工',
     size: 'サイズ',
     asset_code: '個体番号',
-    unit_barcode: '個体バーコード',
+    unit_barcode: 'バーコード番号',
     none: '（なし）'
   };
 
   const BARCODE_FIELDS = {
-    none: '（なし）',
-    employee_code: '個人コード',
-    product_code: '商品コード',
-    asset_code: '個体番号',
-    unit_barcode: '個体バーコード'
+    unit_barcode: 'バーコード番号'
   };
 
   const DEFAULT_EMP = {
@@ -54,7 +50,7 @@
       { type: 'text', cells: [{ field: 'size', bold: false, size_pt: 8, align: 'left' }] },
       {
         type: 'barcode',
-        cells: [{ field: 'employee_code' }, { field: 'product_code' }],
+        cells: [{ field: 'unit_barcode' }],
         height_mm: 7,
         show_text: true
       }
@@ -106,9 +102,22 @@
     return JSON.parse(JSON.stringify(layout));
   }
 
+  /** 旧形式のバーコード行（2セル／unit_barcode 以外）を1本に読み替える。 */
+  function coerceBarcodeRows(layout) {
+    const out = cloneLayout(layout);
+    (out.rows || []).forEach((row) => {
+      if (!row || row.type !== 'barcode') return;
+      const cells = row.cells || [];
+      const only =
+        cells.length === 1 && cells[0] && cells[0].field === 'unit_barcode';
+      if (!only) row.cells = [{ field: 'unit_barcode' }];
+    });
+    return out;
+  }
+
   function resolveLayout(saved) {
     if (saved && typeof saved === 'object' && saved.version === 1 && Array.isArray(saved.rows)) {
-      return cloneLayout(saved);
+      return coerceBarcodeRows(saved);
     }
     return cloneLayout(DEFAULT_EMP);
   }
@@ -554,7 +563,7 @@
     embroidery: '',
     size: 'M',
     asset_code: 'RU-00000001',
-    unit_barcode: 'HI01'
+    unit_barcode: '51234567'
   };
 
   function optionHtml(map, selected) {
@@ -665,7 +674,7 @@
     function refreshPreview() {
       const fields = Object.assign({}, DUMMY_FIELDS, {
         customer_name: getCustomerName() || DUMMY_FIELDS.customer_name,
-        unit_barcode: 'HI01',
+        unit_barcode: '51234567',
         employee_code: 'EMP001',
         product_code: 'P001',
         product_name: '白衣',
@@ -732,17 +741,7 @@
         const cellsWrap = document.createElement('div');
         cellsWrap.className = 'bl-cells';
         if (row.type === 'barcode') {
-          (row.cells || []).forEach((cell, ci) => {
-            const cellEl = document.createElement('div');
-            cellEl.className = 'bl-cell';
-            cellEl.innerHTML =
-              '<label>項目<select data-bc-field="' +
-              ci +
-              '">' +
-              optionHtml(BARCODE_FIELDS, cell.field || 'none') +
-              '</select></label>';
-            cellsWrap.appendChild(cellEl);
-          });
+          row.cells = [{ field: 'unit_barcode' }];
           const opts = document.createElement('div');
           opts.className = 'bl-cell-opts';
           opts.innerHTML =
@@ -752,7 +751,6 @@
             '<label><input data-bc-text type="checkbox"' +
             (row.show_text !== false ? ' checked' : '') +
             '> 文字を表示</label>';
-          box.appendChild(cellsWrap);
           box.appendChild(opts);
         } else {
           (row.cells || []).forEach((cell, ci) => {
@@ -808,12 +806,6 @@
         box.querySelectorAll('[data-tx-align]').forEach((el) => {
           el.onchange = () => {
             draft.rows[index].cells[Number(el.getAttribute('data-tx-align'))].align = el.value;
-            emitDraft();
-          };
-        });
-        box.querySelectorAll('[data-bc-field]').forEach((el) => {
-          el.onchange = () => {
-            draft.rows[index].cells[Number(el.getAttribute('data-bc-field'))].field = el.value;
             emitDraft();
           };
         });
@@ -897,7 +889,7 @@
       }
       draft.rows.push({
         type: 'barcode',
-        cells: [{ field: 'employee_code' }, { field: 'product_code' }],
+        cells: [{ field: 'unit_barcode' }],
         height_mm: 7,
         show_text: true
       });

@@ -51,6 +51,34 @@ class NormalizeTest(unittest.TestCase):
         self.assertIsNone(bll.normalize(None))
         self.assertIsNone(bll.normalize(''))
 
+    def test_legacy_barcode_row_coerces_to_unit_barcode(self):
+        out = bll.normalize(VALID)
+        barcode = next(r for r in out['rows'] if r['type'] == 'barcode')
+        self.assertEqual(barcode['cells'], [{'field': 'unit_barcode'}])
+        self.assertEqual(barcode['height_mm'], 7)
+        self.assertTrue(barcode['show_text'])
+        # テキスト行とサイズは維持
+        self.assertEqual(out['rows'][0]['cells'][0]['field'], 'customer_name')
+        self.assertEqual(out['rows'][1]['cells'][1]['field'], 'product_name')
+        self.assertEqual(out['size'], '50x24')
+        # parse_stored（表示・API）でも同様
+        stored = bll.encode_for_storage(VALID)
+        parsed = bll.parse_stored(stored)
+        self.assertEqual(
+            next(r for r in parsed['rows'] if r['type'] == 'barcode')['cells'],
+            [{'field': 'unit_barcode'}],
+        )
+        # すでに1本の新形式もそのまま
+        modern = json.loads(json.dumps(VALID))
+        modern['rows'][-1]['cells'] = [{'field': 'unit_barcode'}]
+        modern['rows'][-1]['height_mm'] = 8
+        modern['rows'][-1]['show_text'] = False
+        again = bll.normalize(modern)
+        barcode2 = next(r for r in again['rows'] if r['type'] == 'barcode')
+        self.assertEqual(barcode2['cells'], [{'field': 'unit_barcode'}])
+        self.assertEqual(barcode2['height_mm'], 8)
+        self.assertFalse(barcode2['show_text'])
+
     def test_rejects_with_japanese(self):
         cases = [
             {**VALID, 'rows': [{'type': 'text', 'cells': [{'field': 'unknown', 'bold': False, 'size_pt': 8, 'align': 'left'}]}]},

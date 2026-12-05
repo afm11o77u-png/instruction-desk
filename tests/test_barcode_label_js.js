@@ -25,22 +25,46 @@ function checksumHI123() {
 
   assert.strictEqual(api.TEXT_FIELDS.employee_code, '個人コード')
   assert.strictEqual(api.TEXT_FIELDS.asset_code, '個体番号')
-  assert.strictEqual(api.BARCODE_FIELDS.employee_code, '個人コード')
-  assert.strictEqual(api.BARCODE_FIELDS.asset_code, '個体番号')
+  assert.strictEqual(api.TEXT_FIELDS.unit_barcode, 'バーコード番号')
+  assert.strictEqual(api.BARCODE_FIELDS.unit_barcode, 'バーコード番号')
 
   const layout = api.resolveLayout(null)
   assert.strictEqual(layout.template, 'emp')
   assert.strictEqual(layout.size, '50x24')
+  const defaultBc = layout.rows.find((r) => r.type === 'barcode')
+  assert.deepStrictEqual(defaultBc.cells, [{ field: 'unit_barcode' }])
 
-  // 余白込みの枠幅・2枠が重ならないこと
-  const metrics = api.barcodeRowMetrics(50, 2)
-  assert.strictEqual(metrics.gapMm, api.BARCODE_GAP_MM)
-  assert.ok(metrics.gapMm >= 4)
-  assert.ok(Math.abs(metrics.slotWidthMm * 2 + metrics.gapMm - 50) < 1e-9)
-  const geo = api.barcodeGeometry(enc.pattern.length, metrics.slotWidthMm)
+  // 1枠時の余白（モジュール×10・最低 1.9mm）を維持
+  const metrics1 = api.barcodeRowMetrics(50, 1)
+  assert.strictEqual(metrics1.gapMm, 0)
+  assert.strictEqual(metrics1.slotWidthMm, 50)
+  const geo = api.barcodeGeometry(enc.pattern.length, metrics1.slotWidthMm)
   assert.ok(geo.quietMm + 1e-9 >= api.MIN_QUIET_MM)
   assert.ok(geo.quietMm + 1e-9 >= geo.moduleMm * api.QUIET_MODULES - 1e-9 || geo.quietMm === api.MIN_QUIET_MM)
-  assert.ok(geo.barsWidthMm + 2 * geo.quietMm <= metrics.slotWidthMm + 1e-6)
+  assert.ok(geo.barsWidthMm + 2 * geo.quietMm <= metrics1.slotWidthMm + 1e-6)
+
+  // 旧形式（個人コード＋商品コード）は resolveLayout で1本に読み替える
+  const legacy = {
+    version: 1,
+    template: 'emp',
+    size: '50x26',
+    rows: [
+      { type: 'text', cells: [{ field: 'customer_name', bold: false, size_pt: 7, align: 'left' }] },
+      {
+        type: 'barcode',
+        cells: [{ field: 'employee_code' }, { field: 'product_code' }],
+        height_mm: 8,
+        show_text: false,
+      },
+    ],
+  }
+  const coerced = api.resolveLayout(legacy)
+  assert.strictEqual(coerced.size, '50x26')
+  assert.strictEqual(coerced.rows[0].cells[0].field, 'customer_name')
+  const coercedBc = coerced.rows.find((r) => r.type === 'barcode')
+  assert.deepStrictEqual(coercedBc.cells, [{ field: 'unit_barcode' }])
+  assert.strictEqual(coercedBc.height_mm, 8)
+  assert.strictEqual(coercedBc.show_text, false)
 
   const fields = {
     customer_name: 'ダミー顧客',
@@ -48,33 +72,18 @@ function checksumHI123() {
     product_name: '白衣',
     product_code: 'P001',
     size: 'M',
-    unit_barcode: 'U001',
+    unit_barcode: '51234567',
     asset_code: 'RU-00000001',
   }
   const page = api.buildLabelPageHtml(layout, fields)
   assert.ok(page.includes('ダミー顧客'))
   assert.ok(page.includes('白衣'))
   assert.ok(page.includes('font-weight:700') || page.includes('font-weight:bold'))
-  assert.ok((page.match(/<svg/g) || []).length >= 2)
+  assert.strictEqual((page.match(/<svg/g) || []).length, 1)
+  assert.ok(page.includes('51234567'))
   // バーコード下の文字は HTML（SVG text ではない）
   assert.ok(page.includes('class="bc-text"'))
-  assert.ok(page.includes('EMP001'))
   assert.ok(!/<svg[^>]*>[\s\S]*<text[\s\S]*<\/svg>/.test(page))
-
-  const noneLayout = {
-    ...layout,
-    rows: [
-      { type: 'text', cells: [{ field: 'customer_name', bold: false, size_pt: 7, align: 'left' }] },
-      {
-        type: 'barcode',
-        cells: [{ field: 'none' }, { field: 'product_code' }],
-        height_mm: 7,
-        show_text: true,
-      },
-    ],
-  }
-  const nonePage = api.buildLabelPageHtml(noneLayout, fields)
-  assert.strictEqual((nonePage.match(/<svg/g) || []).length, 1)
 
   const overflowLayout = {
     version: 1,
@@ -88,22 +97,22 @@ function checksumHI123() {
   assert.strictEqual(api.estimateOverflow(overflowLayout), true)
 
   const longCode = 'A'.repeat(40)
-  const longFields = { ...fields, employee_code: longCode, product_code: longCode }
-  const longSvg = api.code128Svg(longCode, { heightMm: 7, slotWidthMm: metrics.slotWidthMm, showText: true })
+  const longFields = { ...fields, unit_barcode: longCode }
+  const longSvg = api.code128Svg(longCode, { heightMm: 7, slotWidthMm: metrics1.slotWidthMm, showText: true })
   assert.strictEqual(longSvg.warnNarrow, true)
   const longStats = api.analyzePrintJobs(layout, [longFields])
   assert.ok(longStats.tooLong >= 1)
 
-  const emptyBarcodeFields = { ...fields, employee_code: '', product_code: '' }
-  const stats = api.analyzePrintJobs(layout, [fields, emptyBarcodeFields, { ...fields, employee_code: 'あ' }])
+  const emptyBarcodeFields = { ...fields, unit_barcode: '' }
+  const stats = api.analyzePrintJobs(layout, [fields, emptyBarcodeFields, { ...fields, unit_barcode: 'あ' }])
   assert.strictEqual(stats.total, 3)
   assert.ok(stats.emptyBarcode >= 1)
   assert.ok(stats.invalidChars >= 1)
 
   // 印刷では不可文字を空欄、プレビューでは赤字
-  const invalidPrint = api.buildLabelPageHtml(layout, { ...fields, employee_code: 'あ', product_code: 'P001' }, { forPrint: true })
+  const invalidPrint = api.buildLabelPageHtml(layout, { ...fields, unit_barcode: 'あ' }, { forPrint: true })
   assert.ok(!invalidPrint.includes('バーコード不可'))
-  const invalidPreview = api.buildLabelPageHtml(layout, { ...fields, employee_code: 'あ', product_code: 'P001' }, { forPrint: false })
+  const invalidPreview = api.buildLabelPageHtml(layout, { ...fields, unit_barcode: 'あ' }, { forPrint: false })
   assert.ok(invalidPreview.includes('バーコード不可'))
 
   const unit = {
@@ -126,11 +135,13 @@ function checksumHI123() {
   assert.strictEqual(mapped.employee_code, 'E1')
   assert.strictEqual(mapped.product_code, 'A01')
   assert.strictEqual(mapped.embroidery, '刺')
+  assert.strictEqual(mapped.unit_barcode, 'BC1')
 
   const html = api.barcodeLabelPrintHtml(layout, [fields])
   assert.ok(html.includes('@page'))
   assert.ok(html.includes('50mm') && html.includes('24mm'))
   assert.ok(html.includes('class="bc-text"'))
+  assert.ok(html.includes('51234567'))
 
   console.log('ok')
 })()
