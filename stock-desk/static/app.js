@@ -2076,7 +2076,7 @@ function mountOpeningHandleCreateForm(dlg){
     clearBtn:$('#handleCustomerClear',root),
     hint:$('#handleCustomerHint',root),
     emptyText:'該当する顧客がありません。先に顧客台帳で登録してください',
-    getItems:()=>filterOpeningCustomers(customersWithProducts(state.data.customers),customerInput.value).map(c=>({
+    getItems:()=>filterOpeningCustomers(state.data.customers,customerInput.value).map(c=>({
       id:c.id,
       label:c.name,
       html:`<span class="dm-primary">${esc(c.name)}</span>${c.kana?`<span class="sub dm-secondary">${esc(c.kana)}</span>`:''}`,

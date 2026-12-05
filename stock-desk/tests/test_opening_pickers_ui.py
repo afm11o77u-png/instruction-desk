@@ -57,6 +57,16 @@ class OpeningPickersUiTest(unittest.TestCase):
         self.assertIn('cancelOpeningHandleCreate', APP_JS)
         self.assertIn('selectOpeningHandle', body)
 
+    def test_handle_create_customer_picker_includes_customers_without_products(self):
+        """取扱が無い顧客も選べないと、最初の取扱を登録できない。"""
+        body = _fn(APP_JS, 'mountOpeningHandleCreateForm')
+        self.assertIn('filterOpeningCustomers(state.data.customers,customerInput.value)', body)
+        self.assertNotIn('customersWithProducts', body)
+        # 商品編集の取扱リンクも全顧客のまま（絞らない）
+        product = _fn(APP_JS, 'bindProductEditor')
+        self.assertIn('filterOpeningCustomers(allCustomers,input.value)', product)
+        self.assertNotIn('customersWithProducts', product)
+
     def test_confirm_requires_confirmed_handle_id(self):
         body = _fn(APP_JS, 'confirmOpening')
         self.assertIn('resolveConfirmedOpeningHandle', body)
