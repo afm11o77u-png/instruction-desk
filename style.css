@@ -1219,3 +1219,7 @@ body:not(.authenticated) #workspace-home{display:none!important}
  .list-stage.detail-open{display:block}
  .list-stage.detail-open .order-detail{position:absolute;top:0;right:0;bottom:0;width:min(360px,92vw);z-index:6;box-shadow:-8px 0 24px #146b2818;max-height:none}
 }
+
+#stats .stat[data-sales-filter]{cursor:pointer}
+#stats .stat[data-sales-filter].on{border-top-color:#124f2e;background:#eef8ef}
+#stats .stat.duewait{border-top-color:#9a3412}
