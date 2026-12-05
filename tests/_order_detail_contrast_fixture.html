@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>order detail contrast check</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+/* サイドバー用グローバル aside を残したまま、パネルを section で並べる確認 */
+main{margin-left:248px;padding:20px}
+</style>
+</head>
+<body>
+<aside>
+  <div class="brand"><span id="brandtitle">指示書デスク</span></div>
+</aside>
+<main>
+  <div class="list-stage detail-open" id="orderliststage" style="min-height:420px;border:1px solid #d5ead4">
+    <div class="list-stage-main" style="padding:12px">一覧（ダミー）</div>
+    <section id="orderdetail" class="order-detail" aria-label="指示書の詳細">
+      <div class="order-detail-head"><strong>詳細</strong>
+        <button type="button" id="orderdetailclose" class="quiet">閉じる</button>
+      </div>
+      <div id="orderdetailbody" class="order-detail-body">
+        <dl class="order-detail-block">
+          <dt>顧客名</dt><dd>ダミー顧客ア</dd>
+          <dt>指示番号</dt><dd>D-101</dd>
+          <dt>マーク出荷日</dt><dd>2026-12-10</dd>
+          <dt>状況</dt><dd>未着手</dd>
+        </dl>
+        <div class="order-detail-block">
+          <ul class="order-detail-items">
+            <li><span class="od-name">スクラブ</span><span class="od-size">M</span><span class="od-qty">2</span></li>
+          </ul>
+        </div>
+        <dl class="order-detail-block"><dt>加工内容</dt><dd>袖丈つめ</dd></dl>
+        <dl class="order-detail-block"><dt>メモ</dt><dd>急ぎ対応メモA</dd></dl>
+        <div class="order-detail-block order-detail-flags"><p>—</p></div>
+      </div>
+    </section>
+  </div>
+</main>
+</body>
+</html>
