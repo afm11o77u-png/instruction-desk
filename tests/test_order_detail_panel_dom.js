@@ -159,6 +159,7 @@ assert.ok(text.includes('D-101'), text)
 assert.ok(text.includes('M'), text)
 assert.ok(text.includes('袖丈つめ'), text)
 assert.ok(text.includes('急ぎ対応メモA'), text)
+assert.ok(text.includes('営業担当'), text)
 assert.ok(!text.includes('印刷済') && !text.includes('未印刷'), 'sales must not see print: ' + text)
 assert.ok(!text.includes('ピッキング済') && !text.includes('未ピッキング'), 'sales must not see picking: ' + text)
 
