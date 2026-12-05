@@ -23,7 +23,28 @@ function resetListFilters(){for(const id of ['search','status','from','to','auth
 function dueAttention(o){if(o.shipEstimateUnknown)return true;const est=o.shipEstimateDate||'',mark=o.markShipDate||'';return !!(est&&mark&&est>mark)}
 function dueConfirmed(o){if(!o.salesConfirmedAt)return false;return (o.salesConfirmedEstimate||'')===(o.shipEstimateDate||'')&&!!o.salesConfirmedUnknown===!!o.shipEstimateUnknown&&(o.salesConfirmedMark||'')===(o.markShipDate||'')}
 function dueNeedsConfirm(o){if(dueConfirmed(o))return false;return dueAttention(o)||!!o.salesConfirmPending}
-function dueChip(o){const shortages=Array.isArray(o.shortages)?o.shortages:[];const waitingRows=shortages.filter(s=>s.supply!=='入荷済み');const waiting=waitingRows.length>0;const stock=waiting?('在庫不足 '+waitingRows.length+'件'):(shortages.length?'入荷済み':'');if(!o.floorUpdatedAt&&!o.salesConfirmPending&&!stock)return '';const repair=o.floorProgress&&o.floorProgress!=='通常作業'?o.floorProgress:(o.floorUpdatedAt&&!stock?'通常作業':'');const when=o.shipEstimateUnknown?'代替未定':(o.shipEstimateDate?('代替 '+o.shipEstimateDate.slice(5).replace('-','/')):(o.floorUpdatedAt?'代替なし':''));const late=!o.shipEstimateUnknown&&o.shipEstimateDate&&o.markShipDate&&o.shipEstimateDate>o.markShipDate?'指定超過':'';const flag=dueNeedsConfirm(o)?'要確認':(dueConfirmed(o)?'確認済み':'');return '<small class="duechip'+(dueNeedsConfirm(o)?' duewait':late?' duelate':'')+'">'+esc([repair,stock,when,late,flag].filter(Boolean).join(' · '))+'</small>'}
+function dueItems(o){
+ const shortages=Array.isArray(o.shortages)?o.shortages:[];
+ const waitingRows=shortages.filter(s=>s.supply!=='入荷済み');
+ const waiting=waitingRows.length>0;
+ const stock=waiting?('在庫不足 '+waitingRows.length+'件'):(shortages.length?'入荷済み':'');
+ if(!o.floorUpdatedAt&&!o.salesConfirmPending&&!stock)return [];
+ const repair=o.floorProgress&&o.floorProgress!=='通常作業'?o.floorProgress:(o.floorUpdatedAt&&!stock?'通常作業':'');
+ const when=o.shipEstimateUnknown?'代替未定':(o.shipEstimateDate?('代替 '+o.shipEstimateDate.slice(5).replace('-','/')):(o.floorUpdatedAt?'代替なし':''));
+ const late=!o.shipEstimateUnknown&&o.shipEstimateDate&&o.markShipDate&&o.shipEstimateDate>o.markShipDate?'指定超過':'';
+ const flag=dueNeedsConfirm(o)?'要確認':(dueConfirmed(o)?'確認済み':'');
+ const heavyLabels=new Set(['修理待ち','修理中','指定超過','要確認','代替未定']);
+ return [repair,stock,when,late,flag].filter(Boolean).map(label=>({
+  label,
+  heavy:heavyLabels.has(label)||String(label).startsWith('在庫不足')
+ }));
+}
+function dueHasAlert(o){return dueItems(o).some(x=>x.heavy)}
+function dueChip(o){
+ const items=dueItems(o);
+ if(!items.length)return '';
+ return '<small class="duechip">'+items.map(x=>`<span class="due-badge ${x.heavy?'due-badge-heavy':'due-badge-light'}">${esc(x.label)}</span>`).join('')+'</small>';
+}
 
 function isSalesViewer(u=currentUser){return !!u&&u.role==='sales'&&!hasOwnerPower(u)}
 function weekEndDate(base=today()){const d=new Date(base+'T00:00:00');const day=d.getDay();const add=day===0?0:7-day;d.setDate(d.getDate()+add);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
@@ -216,12 +237,13 @@ function orderGridCard(o,flagChecks){
  const mark=esc(o.markShipDate)||'未定';
  const late=o.markShipDate&&o.markShipDate<today()&&!['下書き','発送済','完了'].includes(o.status)?' late':'';
  const owner=view==='floor'&&o.owner?`　${esc(o.owner)}`:'';
- return `<article class="dm-card${late}" data-id="${o.id}"><div class="dm-number"><span class="number">${o.number}${o.sample?' ・サンプル':''}</span></div><div class="dm-primary">${esc(o.customer)||'顧客未設定'}</div><div class="dm-meta"><span class="dm-request">${esc(o.request)||'—'}</span><span class="dm-employee">${esc(o.employee)||'—'}${owner}</span></div>${made}<div class="dm-status">${orderStatusBand(o,flagChecks)}</div>${dueChip(o)}<div class="dm-mark">マーク出荷日 ${mark}</div><div class="dm-actions">${orderActionsHtml(o)}</div></article>`;
+ const alert=dueHasAlert(o)?' due-alert':'';
+ return `<article class="dm-card${late}${alert}" data-id="${o.id}"><div class="dm-number"><span class="number">${o.number}${o.sample?' ・サンプル':''}</span></div><div class="dm-primary">${esc(o.customer)||'顧客未設定'}</div><div class="dm-meta"><span class="dm-request">${esc(o.request)||'—'}</span><span class="dm-employee">${esc(o.employee)||'—'}${owner}</span></div>${made}<div class="dm-status">${orderStatusBand(o,flagChecks)}</div>${dueChip(o)}<div class="dm-mark">マーク出荷日 ${mark}</div><div class="dm-actions">${orderActionsHtml(o)}</div></article>`;
 }
 
 function canSeeDetailFlags(){const role=currentUser?.role;return hasOwnerPower()||role==='floor'||role==='floor2'||role==='floor3'}
 function detailDash(v){const s=String(v??'').trim();return s||'—'}
-function dueStatusText(o){const shortages=Array.isArray(o.shortages)?o.shortages:[];const waitingRows=shortages.filter(s=>s.supply!=='入荷済み');const waiting=waitingRows.length>0;const stock=waiting?('在庫不足 '+waitingRows.length+'件'):(shortages.length?'入荷済み':'');if(!o.floorUpdatedAt&&!o.salesConfirmPending&&!stock)return '—';const repair=o.floorProgress&&o.floorProgress!=='通常作業'?o.floorProgress:(o.floorUpdatedAt&&!stock?'通常作業':'');const when=o.shipEstimateUnknown?'代替未定':(o.shipEstimateDate?('代替 '+o.shipEstimateDate.slice(5).replace('-','/')):(o.floorUpdatedAt?'代替なし':''));const late=!o.shipEstimateUnknown&&o.shipEstimateDate&&o.markShipDate&&o.shipEstimateDate>o.markShipDate?'指定超過':'';const flag=dueNeedsConfirm(o)?'要確認':(dueConfirmed(o)?'確認済み':'');return [repair,stock,when,late,flag].filter(Boolean).join(' · ')||'—'}
+function dueStatusText(o){const items=dueItems(o);return items.length?items.map(x=>x.label).join(' · '):'—'}
 function cellEllip(text,fallback='—'){const raw=String(text??'').trim();const shown=raw||fallback;return `<span class="cell-ellip" title="${esc(shown)}">${esc(shown)}</span>`}
 function orderDetailItemsHtml(o){const items=Array.isArray(o.items)?o.items:[];const rows=items.filter(it=>it&&(String(it.name||'').trim()||String(it.size||'').trim()||Number(it.quantity)));if(!rows.length)return '<p>—</p>';return `<ul class="order-detail-items">${rows.map(it=>{const name=detailDash(it.name);const size=detailDash(it.size);const qty=it.quantity==null||it.quantity===''?'—':String(it.quantity);return `<li><span class="od-name" title="${esc(name)}">${esc(name)}</span><span class="od-size" title="${esc(size)}">${esc(size)}</span><span class="od-qty" title="${esc(qty)}">${esc(qty)}</span></li>`}).join('')}</ul>`}
 function orderDetailHtml(o){const status=o.status==='下書き'?(o.postingReady===true?'投函待ち':'編集中'):detailDash(o.status);const flags=[];if(canSeeDetailFlags()){flags.push(`<p>${o.printedAt?'印刷済':'未印刷'}</p>`);flags.push(`<p>${o.pickingListed?'ピッキング済':'未ピッキング'}</p>`)}flags.push(`<p>${esc(dueStatusText(o))}</p>`);return `<dl class="order-detail-block"><dt>顧客名</dt><dd>${esc(detailDash(o.customer))}</dd><dt>指示番号</dt><dd>${esc(detailDash(o.number))}</dd><dt>マーク出荷日</dt><dd>${esc(detailDash(o.markShipDate))}</dd><dt>状況</dt><dd>${esc(status)}</dd></dl><div class="order-detail-block">${orderDetailItemsHtml(o)}</div><dl class="order-detail-block"><dt>加工内容</dt><dd>${esc(detailDash(o.repair))}</dd></dl><dl class="order-detail-block"><dt>メモ</dt><dd>${esc(detailDash(o.notes))}</dd></dl><div class="order-detail-block order-detail-flags">${flags.join('')}</div>`}
@@ -257,7 +279,8 @@ function render(){
   const made=o.authorId&&o.assigneeId&&o.authorId!==o.assigneeId?`<span class="dm-secondary">作成 ${esc(o.authorName)}</span>`:'';
   const statusCell=orderStatusBlock(o,flagChecks);
   const selected=detailOrderId===o.id?' is-selected':'';
-  return `<tr class="order-row${selected}" data-id="${o.id}"><td title="${esc((o.number||'')+(o.sample?' ・サンプル':'')+' '+(o.customer||''))}"><span class="metaline"><span class="number dm-secondary">${o.number}${o.sample?' ・サンプル':''}</span></span><strong class="dm-primary">${esc(o.customer)}</strong>${made}</td><td>${cellEllip(o.employee)}</td>${hideOwner?'':'<td>'+cellEllip(o.owner)+'</td>'}<td>${cellEllip(o.request)}</td>${['markShipDate'].map(k=>`<td class="${o[k]&&o[k]<today()&&!['下書き','発送済','完了'].includes(o.status)?'late':''}" title="${esc(o[k]||'未定')}">${esc(o[k])||'未定'}</td>`).join('')}<td>${statusCell}</td><td>${orderActionsHtml(o)}</td></tr>`;
+  const alert=dueHasAlert(o)?' due-alert':'';
+  return `<tr class="order-row${selected}${alert}" data-id="${o.id}"><td title="${esc((o.number||'')+(o.sample?' ・サンプル':'')+' '+(o.customer||''))}"><span class="metaline"><span class="number dm-secondary">${o.number}${o.sample?' ・サンプル':''}</span></span><strong class="dm-primary">${esc(o.customer)}</strong>${made}</td><td>${cellEllip(o.employee)}</td>${hideOwner?'':'<td>'+cellEllip(o.owner)+'</td>'}<td>${cellEllip(o.request)}</td>${['markShipDate'].map(k=>`<td class="${o[k]&&o[k]<today()&&!['下書き','発送済','完了'].includes(o.status)?'late':''}" title="${esc(o[k]||'未定')}">${esc(o[k])||'未定'}</td>`).join('')}<td>${statusCell}</td><td>${orderActionsHtml(o)}</td></tr>`;
  };
  const empty=(view==='done'||view==='shipped')&&!doneQuery()?'顧客名・従業員名・指示番号、または期間を指定すると表示します。':view==='done'?'該当する完了した指示書はありません。<br>キーワードか期間を変えてください。':view==='shipped'?'該当する発送済の指示書はありません。<br>キーワードか期間を変えてください。':shipReview?'発送済の指示書はありません。':'該当する指示書はありません。<br>条件を変更するか、新しい指示書を作成してください。';
  let body='';

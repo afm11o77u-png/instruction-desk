@@ -95,15 +95,17 @@ const sandbox = {
     u = u || this.currentUser
     return !!u && (u.role === 'owner' || !!u.manage)
   },
-  dueNeedsConfirm: () => false,
-  dueConfirmed: () => false,
   orderListScreenId: () => 'orders',
 }
 
 const fnNames = [
+  'dueAttention',
+  'dueConfirmed',
+  'dueNeedsConfirm',
+  'dueItems',
+  'dueStatusText',
   'canSeeDetailFlags',
   'detailDash',
-  'dueStatusText',
   'orderDetailItemsHtml',
   'orderDetailHtml',
   'detailListIds',

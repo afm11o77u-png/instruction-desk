@@ -23,7 +23,7 @@ def _fn(name: str) -> str:
 class OrderGridCardLayoutTest(unittest.TestCase):
     def test_request_and_employee_share_third_row(self):
         body = _fn('orderGridCard')
-        card = body[body.index('class="dm-card${late}"'):]
+        card = body[body.index('class="dm-card${late}${alert}"'):]
         self.assertIn('class="dm-number"', card)
         self.assertIn('class="dm-primary"', card)
         row = re.search(
