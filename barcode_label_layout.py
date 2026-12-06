@@ -12,7 +12,7 @@ ROW_TYPES = ('text', 'barcode')
 TEXT_FIELDS = (
     'customer_name', 'employee_code', 'wearer_name', 'department',
     'product_name', 'product_code', 'color', 'embroidery', 'size',
-    'asset_code', 'unit_barcode', 'none',
+    'inseam', 'asset_code', 'unit_barcode', 'none',
 )
 BARCODE_FIELDS = ('none', 'employee_code', 'product_code', 'asset_code', 'unit_barcode')
 ALIGNS = ('left', 'center', 'right')
@@ -87,7 +87,10 @@ def normalize(value):
                 align = cell.get('align', 'left')
                 if align not in ALIGNS:
                     _error('%d行目の文字位置を確認してください。' % i)
-                out_cells.append(dict(field=field, bold=bold, size_pt=size_pt, align=align))
+                wrap = cell.get('wrap', False)
+                if not isinstance(wrap, bool):
+                    _error('%d行目の折り返し設定を確認してください。' % i)
+                out_cells.append(dict(field=field, bold=bold, size_pt=size_pt, align=align, wrap=wrap))
             out_rows.append(dict(type='text', cells=out_cells))
         else:
             barcode_count += 1

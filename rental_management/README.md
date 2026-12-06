@@ -47,6 +47,12 @@
 
 取り込み実行直前に `data/rental.sqlite3` を `data/backups/` へ自動コピーする。現行の管理・修正の分割バックアップへの専用DB連動は今後。
 
+## スキーマ7（個体の股下・洗濯・枝番・ラベル替えと識別コード取込）
+
+- `units` に `inseam_cm` / `wash_count` / `branch_no` / `relabel_needed` を追加。
+- `unit_legacy` に識別コード取込の控え（JSON）。`legacy_idcode_product_map` / `legacy_idcode_size_map` で旧商品・サイズ対応を記憶。
+- 識別コードマスタ取り込みは管理者のみ（`/api/rental/idcode_import_*`）。プレビューで商品対応を確認してから確定。
+
 ## スキーマ6（管理番号を任意に）
 
 - 着用者 `employee_code` は空欄可。`UNIQUE(customer_id, employee_code)` を外し、空でないときだけ効く部分一意索引へ移行。

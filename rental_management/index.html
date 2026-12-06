@@ -95,6 +95,22 @@
             <button id="legacy-import-preview" type="button">プレビュー</button>
           </div>
           <div id="legacy-import-result"></div>
+          <div class="section-title" style="margin-top:1.5rem">
+            <div>
+              <h2>識別コード取り込み</h2>
+              <p class="muted">識別コードマスタから制服1枚（バーコード）を取り込みます。商品対応を確認してから確定します。</p>
+            </div>
+          </div>
+          <div class="legacy-import-actions">
+            <label>識別コードマスタ
+              <input id="idcode-import-file" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv">
+            </label>
+            <label>商品マスタ（任意）
+              <input id="idcode-product-file" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv">
+            </label>
+            <button id="idcode-import-preview" type="button">プレビュー</button>
+          </div>
+          <div id="idcode-import-result"></div>
         </section>
       </section>
 
@@ -277,8 +293,8 @@
   </dialog>
 
   <div id="notice" role="status" hidden></div>
-  <script src="/barcode-label.js?v=20261206_restruct"></script>
-  <script src="/rental/app.js?v=20261207_empcode"></script>
+  <script src="/barcode-label.js?v=20261207_idcode"></script>
+  <script src="/rental/app.js?v=20261207_idcode"></script>
   <script src="/workspace-switcher.js?v=20261124_flow"></script>
   <script src="/view-as-banner.js"></script>
 </body>

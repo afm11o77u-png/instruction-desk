@@ -1,0 +1,202 @@
+"""識別コードマスタ取り込み・スキーマ7（ダミーデータのみ）。"""
+import base64
+import csv
+import io
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from openpyxl import Workbook
+
+from rental_management import service as r
+from rental_management import idcode_import as idcode
+from rental_management import legacy_import as legacy
+
+
+ID_HEADERS = list(idcode.REQUIRED_HEADERS)
+PROD_HEADERS = ['商品コード', '商品名', '削除フラグ']
+
+
+def _xlsx(rows, sheet, headers):
+    wb = Workbook()
+    ws = wb.active
+    ws.title = sheet
+    ws.append(headers)
+    for row in rows:
+        ws.append([row.get(h, '') for h in headers])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def _b64(blob):
+    return base64.b64encode(blob).decode()
+
+
+def _id_row(**kw):
+    base = {h: '' for h in ID_HEADERS}
+    base.update(kw)
+    return base
+
+
+class Schema7AndIdcodeTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = Path(self.temp.name) / 'rental.sqlite3'
+        self.backup = Path(self.temp.name) / 'backups'
+        r.initialize(self.path)
+        self.owner = dict(id=1, name='主管理者', role='owner', manage=0, must_change=0)
+        self.data = dict(
+            customers=[dict(id=1, name='会社A', customerCode='A')],
+            products=[dict(id=1, code='P1', name='白衣在庫', color='白', sizes=['M', 'L'])],
+            handles=[dict(id=10, customer_id=1, product_id=1, embroidery='')],
+            sites=[],
+            presets=[],
+            productDisplay={'1': dict(display_name='白衣WEB', photo_version=0)},
+        )
+        now = '2026-01-01T00:00:00'
+        with r.connection(self.path) as c:
+            c.execute(
+                "INSERT INTO contracts(customer_id,name,kind,start_date,end_date,notes,active,source_ref,version,created_at,updated_at,external_key,service_type) "
+                "VALUES(1,'契約','個人レンタル','2026-01-01','','',1,NULL,1,?,?,NULL,'レンタル')",
+                (now, now),
+            )
+            cid = c.execute('SELECT id FROM contracts').fetchone()[0]
+            c.execute('INSERT INTO contract_lines(contract_id,customer_product_id,product_id,quantity) VALUES(?,?,?,?)', (cid, 10, 1, 3))
+            c.execute(
+                "INSERT INTO wearers(customer_id,employee_code,name,status,version,created_at,updated_at,external_key) "
+                "VALUES(1,'E1','山田','在籍',1,?,?,?)",
+                (now, now, 'oldkid:K1'),
+            )
+            wid = c.execute('SELECT id FROM wearers').fetchone()[0]
+            c.execute('INSERT INTO wearer_contracts VALUES(?,?)', (wid, cid))
+            c.commit()
+        self.contract_id = cid
+        self.wearer_id = wid
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_schema7_migrate_with_child_rows_and_backup(self):
+        legacy_path = Path(self.temp.name) / 'from6.sqlite3'
+        with sqlite3.connect(legacy_path) as c:
+            c.execute('PRAGMA foreign_keys=ON')
+            c.executescript("""
+                CREATE TABLE rental_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+                INSERT INTO rental_meta VALUES('schema_version','6');
+                CREATE TABLE contracts(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL,start_date TEXT NOT NULL,end_date TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',active INTEGER NOT NULL DEFAULT 1,source_ref TEXT UNIQUE,version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE,service_type TEXT NOT NULL DEFAULT 'レンタル',default_ownership TEXT NOT NULL DEFAULT '自社所有',barcode_color TEXT NOT NULL DEFAULT '',name_color TEXT NOT NULL DEFAULT '');
+                CREATE TABLE wearers(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,employee_code TEXT NOT NULL DEFAULT '',name TEXT NOT NULL,kana TEXT NOT NULL DEFAULT '',site_id TEXT,department TEXT NOT NULL DEFAULT '',contract_id INTEGER REFERENCES contracts(id),status TEXT NOT NULL DEFAULT '在籍',joined_date TEXT NOT NULL DEFAULT '',left_date TEXT NOT NULL DEFAULT '',size_notes TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE,staff_code TEXT NOT NULL DEFAULT '',barcode_color TEXT NOT NULL DEFAULT '',name_color TEXT NOT NULL DEFAULT '',name_label TEXT NOT NULL DEFAULT '',service_start_date TEXT NOT NULL DEFAULT '');
+                CREATE TABLE units(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,asset_code TEXT NOT NULL UNIQUE,barcode TEXT NOT NULL UNIQUE,customer_product_id INTEGER NOT NULL,product_id INTEGER NOT NULL,size TEXT NOT NULL,status TEXT NOT NULL DEFAULT '待機',acquired_date TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE,ownership TEXT NOT NULL DEFAULT '未確認');
+                CREATE TABLE loans(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,unit_id INTEGER NOT NULL REFERENCES units(id),wearer_id INTEGER NOT NULL REFERENCES wearers(id),contract_id INTEGER NOT NULL REFERENCES contracts(id),issued_date TEXT NOT NULL,returned_date TEXT,issued_snapshot TEXT NOT NULL,return_notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,relation_type TEXT NOT NULL DEFAULT '貸与');
+                CREATE TABLE wearer_contracts(wearer_id INTEGER NOT NULL REFERENCES wearers(id),contract_id INTEGER NOT NULL REFERENCES contracts(id),PRIMARY KEY(wearer_id,contract_id));
+                CREATE TABLE wearer_legacy(wearer_id INTEGER PRIMARY KEY REFERENCES wearers(id),kid TEXT UNIQUE,old_customer_code TEXT NOT NULL DEFAULT '',set_code TEXT NOT NULL DEFAULT '',move_to TEXT NOT NULL DEFAULT '',personal_code TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+                CREATE TABLE events(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,entity TEXT NOT NULL,entity_id INTEGER NOT NULL,action TEXT NOT NULL,actor TEXT NOT NULL,at TEXT NOT NULL,payload TEXT NOT NULL);
+                INSERT INTO contracts(id,customer_id,name,kind,start_date,created_at,updated_at) VALUES(1,1,'C','個人レンタル','2020-01-01','t','t');
+                INSERT INTO wearers(id,customer_id,employee_code,name,created_at,updated_at) VALUES(1,1,'E','人','t','t');
+                INSERT INTO units(id,customer_id,asset_code,barcode,customer_product_id,product_id,size,created_at,updated_at) VALUES(1,1,'RU-1','BC1',10,1,'M','t','t');
+                INSERT INTO loans(id,customer_id,unit_id,wearer_id,contract_id,issued_date,issued_snapshot,created_at,updated_at) VALUES(1,1,1,1,1,'2020-01-01','{}','t','t');
+                INSERT INTO wearer_contracts VALUES(1,1);
+                INSERT INTO wearer_legacy(wearer_id,kid,created_at,updated_at) VALUES(1,'K','t','t');
+            """)
+            self.assertEqual(list(c.execute('PRAGMA foreign_key_check')), [])
+            c.commit()
+        r.initialize(legacy_path)
+        backups = list((Path(self.temp.name) / 'backups').glob('rental-before-schema7-*.sqlite3'))
+        self.assertTrue(backups)
+        with r.connection(legacy_path) as c:
+            self.assertEqual(c.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0], '7')
+            cols = {row[1] for row in c.execute('PRAGMA table_info(units)')}
+            for name in ('inseam_cm', 'wash_count', 'branch_no', 'relabel_needed'):
+                self.assertIn(name, cols)
+            self.assertEqual(list(c.execute('PRAGMA foreign_key_check')), [])
+            self.assertEqual(c.execute('SELECT barcode FROM units WHERE id=1').fetchone()[0], 'BC1')
+            self.assertEqual(c.execute('SELECT wearer_id FROM loans WHERE id=1').fetchone()[0], 1)
+
+    def test_return_flags_and_errors(self):
+        rows = [
+            _id_row(MasterCode='MC1', KID='K1', 商品コード='OP1', サイズ='M', 返却フラグ='', 登録年月日='2024-01-01', 洗濯回数='2', 総丈='78'),
+            _id_row(MasterCode='MC2', KID='K1', 商品コード='OP1', サイズ='M', 返却フラグ='1', 登録年月日='2024-01-02'),
+            _id_row(MasterCode='MC3', KID='K1', 商品コード='OP1', サイズ='M', 返却フラグ='2', 登録年月日='2024-01-03', 最終入荷日='2024-02-01'),
+            _id_row(MasterCode='MC4', KID='K1', 商品コード='OP1', サイズ='M', 返却フラグ='3', 登録年月日='2024-01-04'),
+            _id_row(MasterCode='MC5', KID='K1', 商品コード='OP1', サイズ='M', 廃棄日='2024-03-01', 登録年月日='2024-01-05'),
+            _id_row(MasterCode='MC6', KID='K1', 商品コード='OP1', サイズ='M', 削除フラグ='1'),
+            _id_row(MasterCode='MC7', KID='MISSING', 商品コード='OP1', サイズ='M'),
+            _id_row(MasterCode='DUP', KID='K1', 商品コード='OP1', サイズ='M'),
+            _id_row(MasterCode='DUP', KID='K1', 商品コード='OP1', サイズ='M'),
+        ]
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        plan = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='id.xlsx',
+            product_map={'1|OP1': 10}, size_map={'1|OP1|M': 'M'},
+        ))
+        self.assertEqual(plan['counts']['deleted'], 1)
+        self.assertGreaterEqual(plan['counts']['errors'], 3)  # missing kid + 2 dups
+        self.assertEqual(plan['counts']['import_new'], 5)
+        self.assertTrue(plan['can_apply'])
+        result = idcode.apply(
+            self.path, self.data, self.owner,
+            dict(
+                confirm=True, file=_b64(blob), filename='id.xlsx',
+                file_hash=plan['file_hash'], product_file_hash='',
+                product_map=plan['product_map'], size_map=plan['size_map'],
+                expected=dict(import_new=5, import_update=0, errors=plan['counts']['errors']),
+            ),
+            backup_dir=self.backup,
+        )
+        self.assertEqual(result['saved'], 5)
+        with r.connection(self.path) as c:
+            by_bc = {row['barcode']: dict(row) for row in c.execute('SELECT * FROM units')}
+            self.assertEqual(by_bc['MC1']['wash_count'], 2)
+            self.assertEqual(by_bc['MC1']['inseam_cm'], 78)
+            self.assertEqual(by_bc['MC4']['relabel_needed'], 1)
+            self.assertEqual(by_bc['MC5']['status'], '廃棄')
+            loans = {row['unit_id']: dict(row) for row in c.execute('SELECT * FROM loans')}
+            closed = [u for u in by_bc.values() if u['barcode'] in ('MC3', 'MC5')]
+            for u in closed:
+                self.assertIsNotNone(loans[u['id']]['returned_date'])
+            active = [u for u in by_bc.values() if u['barcode'] in ('MC1', 'MC2', 'MC4')]
+            for u in active:
+                self.assertIsNone(loans[u['id']]['returned_date'])
+
+    def test_product_map_persists(self):
+        rows = [_id_row(MasterCode='MX1', KID='K1', 商品コード='OPZ', サイズ='L', 登録年月日='2024-01-01')]
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        plan = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='id.xlsx',
+            product_map={'1|OPZ': 10}, size_map={'1|OPZ|L': 'L'},
+        ))
+        idcode.apply(
+            self.path, self.data, self.owner,
+            dict(
+                confirm=True, file=_b64(blob), filename='id.xlsx',
+                file_hash=plan['file_hash'], product_file_hash='',
+                product_map={'1|OPZ': 10}, size_map={'1|OPZ|L': 'L'},
+                expected=dict(import_new=1, import_update=0, errors=0),
+            ),
+            backup_dir=self.backup,
+        )
+        again = idcode.preview(self.path, self.data, dict(file=_b64(blob), filename='id.xlsx'))
+        self.assertEqual(again['product_map'].get('1|OPZ'), 10)
+        self.assertEqual(again['size_map'].get('1|OPZ|L'), 'L')
+        # existing barcode conflict
+        self.assertEqual(again['counts']['skip_conflict'], 1)
+
+
+class BarcodeLabelExtrasTest(unittest.TestCase):
+    def test_wrap_and_inseam_in_js_and_layout(self):
+        import barcode_label_layout as layout
+        js = (Path(__file__).resolve().parents[1] / 'barcode-label.js').read_text(encoding='utf-8')
+        self.assertIn('inseam', layout.TEXT_FIELDS)
+        self.assertIn("inseam: '股下'", js)
+        self.assertIn('2行まで折り返す', js)
+        self.assertIn('resolveCustomerProductName', js)
+        normalized = layout.normalize({
+            'version': 1, 'template': 'emp', 'size': '50x24',
+            'rows': [{'type': 'text', 'cells': [{'field': 'product_name', 'bold': False, 'size_pt': 8, 'align': 'left', 'wrap': True}]}],
+        })
+        self.assertTrue(normalized['rows'][0]['cells'][0]['wrap'])
+
+
+if __name__ == '__main__':
+    unittest.main()
