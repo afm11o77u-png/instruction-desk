@@ -467,7 +467,7 @@
         if (tab === 'uniforms') {
           const selected = selectedWearerId === r.id;
           cells = [
-            `<strong>${esc(r.name)}</strong><small>管理番号 ${esc(r.employee_code)}${r.staff_code ? ' / 社員番号 ' + esc(r.staff_code) : ''}</small>`,
+            `<strong>${esc(r.name)}</strong><small>${r.employee_code ? '管理番号 ' + esc(r.employee_code) : ''}${r.staff_code ? (r.employee_code ? ' / ' : '') + '社員番号 ' + esc(r.staff_code) : ''}</small>`,
             `${esc(customerName(r.customer_id))}<small>${esc(catalog.sites.find((s) => s.id === r.site_id)?.name || '')} ${esc(r.department)}</small>`,
             (r.contracts || []).map((k) => esc(k.name) + ' / ' + esc(k.service_type)).join('<br>') || '未設定',
             r.loan_count + '枚',
@@ -547,10 +547,10 @@
       return;
     }
     const w = selectedWearer;
-    title.textContent = w.name + '（' + w.employee_code + '）';
+    title.textContent = w.employee_code ? (w.name + '（' + w.employee_code + '）') : w.name;
     meta.textContent = [catalog.sites.find((s) => s.id === w.site_id)?.name, w.department, w.status]
       .filter(Boolean).join(' / ')
-      + ' · 管理番号 ' + (w.employee_code || '—')
+      + (w.employee_code ? ' · 管理番号 ' + w.employee_code : '')
       + (w.staff_code ? ' · 社員番号 ' + w.staff_code : '')
       + ' · 契約：' + ((w.contracts || []).map((k) => k.name).join('、') || '未設定')
       + ' · バーコード色 ' + colorLabel(w.effective_barcode_color, w.effective_barcode_color_source)
@@ -777,7 +777,7 @@
         entity === 'units'
           ? x.asset_code + ' / ' + x.barcode + ' / ' + productLabel(x.customer_product_id, x.product_id) + ' / ' + x.size
           : entity === 'wearers'
-            ? x.employee_code + ' / ' + x.name
+            ? (x.employee_code ? x.employee_code + ' / ' + x.name : x.name)
             : x.name + ' / ' + x.kind
       )}</option>`
     ).join('');
@@ -865,7 +865,7 @@
       const nameLabelButton = nameLabelEmpty ? '氏名と同じにする' : '氏名をコピー';
       const nameLabelHint = nameLabelEmpty ? '<small class="muted">未確認（空欄のまま保存できます）</small>' : '';
       html = '<div class="fields">' + customerField(customer)
-        + field('管理番号', 'employee_code', r.employee_code, 'text', 'required maxlength="80"')
+        + field('管理番号（任意）', 'employee_code', r.employee_code, 'text', 'maxlength="80"')
         + field('社員番号', 'staff_code', r.staff_code || '', 'text', 'maxlength="80"')
         + field('着用者名', 'name', r.name, 'text', 'required maxlength="100"')
         + field('フリガナ', 'kana', r.kana, 'text', 'maxlength="100"')
@@ -1009,7 +1009,7 @@
             el.dataset.lookup === 'units'
               ? x.asset_code + ' / ' + x.barcode
               : el.dataset.lookup === 'wearers'
-                ? x.employee_code + ' / ' + x.name
+                ? (x.employee_code ? x.employee_code + ' / ' + x.name : x.name)
                 : x.name
           )}</option>`
         ).join('');
@@ -1591,10 +1591,18 @@
     const miss = p.contract_miss || {};
     const notes = p.notes_split || {};
     const errors = (p.errors || []).map((e) => [e.row + '行目', e.reason]);
+    const errOverflow = p.error_overflow || Math.max(0, (n.errors || 0) - errors.length);
     const errTable = errors.length
       ? `<div class="legacy-import-scroll"><table class="legacy-import-table"><thead><tr><th>行</th><th>理由</th></tr></thead><tbody>${
         errors.map((r) => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join('')
-      }</tbody></table></div>`
+      }</tbody></table></div>${errOverflow ? `<p class="muted">ほかに${errOverflow}件（総数 ${n.errors || 0}）</p>` : ''}`
+      : '<p class="muted">ありません。</p>';
+    const codeRows = (p.employee_codes || []).map((e) => [e.row + '行目', e.employee_code || '（なし）']);
+    const codeOverflow = p.employee_code_overflow || 0;
+    const codeTable = codeRows.length
+      ? `<div class="legacy-import-scroll"><table class="legacy-import-table"><thead><tr><th>行</th><th>管理番号</th></tr></thead><tbody>${
+        codeRows.map((r) => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join('')
+      }</tbody></table></div>${codeOverflow ? `<p class="muted">ほかに${codeOverflow}件</p>` : ''}`
       : '<p class="muted">ありません。</p>';
     const canApply = (n.import_new + n.import_update) > 0 && !legacyBusy;
     out.innerHTML = `
@@ -1611,6 +1619,8 @@
       <p class="muted">不明な契約区分: ${unknown}</p>
       <p class="muted">特記の振り分け: 社員番号 ${notes.staff_code || 0}・バーコード色 ${notes.barcode_color || 0}・ネーム色 ${notes.name_color || 0}・特記残 ${notes.notes || 0}</p>
       <p class="muted">契約未結: 部署なし ${miss.no_department || 0}・不一致 ${miss.no_match || 0}・複数 ${miss.ambiguous || 0}・区分不明 ${miss.unknown_type || 0}</p>
+      <p class="muted">管理番号なし ${n.employee_code_empty || 0}</p>
+      <details><summary>取り出す管理番号（${(n.import_new || 0) + (n.import_update || 0)}）</summary>${codeTable}</details>
       <details${errors.length ? ' open' : ''}><summary>エラー行（${n.errors || 0}）</summary>${errTable}</details>
       <div class="legacy-import-actions">
         <button type="button" class="primary" id="legacy-import-apply" ${canApply ? '' : 'disabled'}>この内容で取り込む</button>

@@ -184,7 +184,9 @@ class LegacyImportTest(unittest.TestCase):
         self.assertEqual(dest['site_id'], 'site-sap')
         text = json.dumps(plan, ensure_ascii=False)
         self.assertNotIn('山田', text)
-        self.assertNotIn('1406', text)
+        codes = {x['employee_code'] for x in plan.get('employee_codes') or []}
+        self.assertEqual(codes, {'1406', '1407', '1408'})
+        self.assertEqual(plan['counts'].get('employee_code_empty'), 0)
 
     def test_hash_mismatch_and_confirm(self):
         plan, _c, _m, body = self.preview()
@@ -342,7 +344,7 @@ class LegacyImportTest(unittest.TestCase):
         )
         self.assertEqual({w['employee_code'] for w in r.get(self.path, self.data, dict(entity='wearers'))['rows']}, {'3101'})
 
-    def test_personal_code_without_leading_digits_is_error(self):
+    def test_personal_code_without_code_imports_empty(self):
         rows = [
             dict(KID='KN1', 顧客コード='OLD1', 契約区分='P', 部署名='営業部', 個人コード='氏名のみ', 個人名='仮名',
                  レンタル開始日='2024-04-01'),
@@ -350,7 +352,9 @@ class LegacyImportTest(unittest.TestCase):
                  レンタル開始日='2024-04-01'),
         ]
         plan, _c, _m, body = self.preview(contract_rows=rows)
-        self.assertEqual(plan['counts']['errors'], 1)
+        self.assertEqual(plan['counts']['errors'], 0)
+        self.assertEqual(plan['counts']['employee_code_empty'], 1)
+        self.assertEqual(plan['counts']['import_new'], 2)
         text = json.dumps(plan, ensure_ascii=False)
         self.assertNotIn('仮名', text)
         self.assertNotIn('氏名のみ', text)
@@ -358,10 +362,119 @@ class LegacyImportTest(unittest.TestCase):
             self.path, self.data, self.owner,
             dict(body, confirm=True, file_hash=plan['file_hash'], customer_file_hash=plan['customer_file_hash'],
                  site_map=plan['site_map'], existing_kid_policy='skip',
-                 expected=dict(import_new=1, import_update=0, errors=1)),
+                 expected=dict(import_new=2, import_update=0, errors=0)),
             backup_dir=self.backup, org=self.org,
         )
-        self.assertEqual({w['employee_code'] for w in r.get(self.path, self.data, dict(entity='wearers'))['rows']}, {'4200'})
+        codes = {w['employee_code'] for w in r.get(self.path, self.data, dict(entity='wearers'))['rows']}
+        self.assertEqual(codes, {'', '4200'})
+
+    def test_employee_from_personal_patterns(self):
+        self.assertEqual(legacy.employee_from_personal('A123山田太郎', '山田太郎'), 'A123')
+        self.assertEqual(legacy.employee_from_personal('1500 山田太郎', '山田太郎'), '1500')
+        self.assertEqual(legacy.employee_from_personal('山田太郎', '山田太郎'), '')
+        self.assertEqual(legacy.employee_from_personal('\ufeff山田太郎', '山田太郎'), '')
+        self.assertEqual(legacy.employee_from_personal('Ａ１２３\u3000山田太郎', '山田太郎'), 'A123')
+        self.assertEqual(legacy.employee_from_personal('1500\u3000山田太郎', '山田太郎'), '1500')
+        with self.assertRaises(ValueError):
+            legacy.employee_from_personal('X' * 81 + '名前', '名前')
+
+    def test_same_name_personal_code_imports_empty(self):
+        rows = [
+            dict(KID='KS1', 顧客コード='OLD1', 契約区分='P', 部署名='営業部', 個人コード='山田太郎', 個人名='山田太郎',
+                 レンタル開始日='2024-04-01'),
+            dict(KID='KS2', 顧客コード='OLD1', 契約区分='P', 部署名='営業部', 個人コード='佐藤花子', 個人名='佐藤花子',
+                 レンタル開始日='2024-04-01'),
+            dict(KID='KS3', 顧客コード='OLD1', 契約区分='P', 部署名='営業部', 個人コード='A123山田太郎', 個人名='山田太郎',
+                 レンタル開始日='2024-04-01'),
+        ]
+        plan, _c, _m, body = self.preview(contract_rows=rows)
+        self.assertEqual(plan['counts']['errors'], 0)
+        self.assertEqual(plan['counts']['employee_code_empty'], 2)
+        self.assertEqual(plan['counts']['import_new'], 3)
+        by_row = {x['row']: x['employee_code'] for x in plan['employee_codes']}
+        self.assertEqual(by_row[2], '')
+        self.assertEqual(by_row[3], '')
+        self.assertEqual(by_row[4], 'A123')
+        legacy.apply(
+            self.path, self.data, self.owner,
+            dict(body, confirm=True, file_hash=plan['file_hash'], customer_file_hash=plan['customer_file_hash'],
+                 site_map=plan['site_map'], existing_kid_policy='skip',
+                 expected=dict(import_new=3, import_update=0, errors=0)),
+            backup_dir=self.backup, org=self.org,
+        )
+        wearers = r.get(self.path, self.data, dict(entity='wearers'))['rows']
+        self.assertEqual(sum(1 for w in wearers if w['employee_code'] == ''), 2)
+        self.assertEqual({w['employee_code'] for w in wearers}, {'', 'A123'})
+
+    def test_empty_employee_codes_can_coexist_and_nonempty_dup_errors(self):
+        a = r.save(self.path, self.data, self.owner, dict(
+            entity='wearer', customer_id=1, employee_code='', name='空欄1', status='在籍',
+        ))
+        b = r.save(self.path, self.data, self.owner, dict(
+            entity='wearer', customer_id=1, employee_code='', name='空欄2', status='在籍',
+        ))
+        self.assertNotEqual(a['id'], b['id'])
+        r.save(self.path, self.data, self.owner, dict(
+            entity='wearer', customer_id=1, employee_code='DUP1', name='有番1', status='在籍',
+        ))
+        with self.assertRaises(ValueError):
+            r.save(self.path, self.data, self.owner, dict(
+                entity='wearer', customer_id=1, employee_code='DUP1', name='有番2', status='在籍',
+            ))
+
+    def test_schema6_migrates_optional_employee_unique(self):
+        legacy_path = Path(self.temp.name) / 'legacy-schema5.sqlite3'
+        with r.connection(legacy_path) as c:
+            c.executescript("""
+                CREATE TABLE rental_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+                INSERT INTO rental_meta VALUES('schema_version','5');
+                CREATE TABLE contracts(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL,start_date TEXT NOT NULL,end_date TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',active INTEGER NOT NULL DEFAULT 1,source_ref TEXT UNIQUE,version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE,service_type TEXT NOT NULL DEFAULT 'レンタル',default_ownership TEXT NOT NULL DEFAULT '自社所有',barcode_color TEXT NOT NULL DEFAULT '',name_color TEXT NOT NULL DEFAULT '');
+                CREATE TABLE wearers(
+                    id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,employee_code TEXT NOT NULL DEFAULT '',
+                    name TEXT NOT NULL,kana TEXT NOT NULL DEFAULT '',site_id TEXT,department TEXT NOT NULL DEFAULT '',
+                    contract_id INTEGER,status TEXT NOT NULL DEFAULT '在籍',joined_date TEXT NOT NULL DEFAULT '',
+                    left_date TEXT NOT NULL DEFAULT '',size_notes TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',
+                    version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,
+                    external_key TEXT UNIQUE,staff_code TEXT NOT NULL DEFAULT '',barcode_color TEXT NOT NULL DEFAULT '',
+                    name_color TEXT NOT NULL DEFAULT '',name_label TEXT NOT NULL DEFAULT '',service_start_date TEXT NOT NULL DEFAULT '',
+                    UNIQUE(customer_id,employee_code)
+                );
+                CREATE TABLE units(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,asset_code TEXT NOT NULL UNIQUE,barcode TEXT NOT NULL UNIQUE,customer_product_id INTEGER NOT NULL,product_id INTEGER NOT NULL,size TEXT NOT NULL,status TEXT NOT NULL DEFAULT '待機',acquired_date TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE,ownership TEXT NOT NULL DEFAULT '未確認');
+                CREATE TABLE loans(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,unit_id INTEGER NOT NULL,wearer_id INTEGER NOT NULL,contract_id INTEGER NOT NULL,issued_date TEXT NOT NULL,returned_date TEXT,issued_snapshot TEXT NOT NULL,return_notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,relation_type TEXT NOT NULL DEFAULT '貸与');
+                CREATE TABLE events(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,entity TEXT NOT NULL,entity_id INTEGER NOT NULL,action TEXT NOT NULL,actor TEXT NOT NULL,at TEXT NOT NULL,payload TEXT NOT NULL);
+                INSERT INTO wearers(customer_id,employee_code,name,created_at,updated_at) VALUES(1,'KEEP','残す人','2020-01-01T00:00:00','2020-01-01T00:00:00');
+            """)
+            c.commit()
+        r.initialize(legacy_path)
+        with r.connection(legacy_path) as c:
+            self.assertEqual(c.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0], '6')
+            sql = c.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='wearers'").fetchone()[0]
+            self.assertNotIn('UNIQUE(customer_id,employee_code)', sql.replace(' ', ''))
+            idx = c.execute(
+                "SELECT sql FROM sqlite_master WHERE type='index' AND name='wearers_customer_employee_code'"
+            ).fetchone()[0]
+            self.assertIn("WHERE", idx.upper())
+            self.assertIn("employee_code", idx)
+            self.assertEqual(c.execute("SELECT employee_code,name FROM wearers").fetchone()[0], 'KEEP')
+            c.execute(
+                "INSERT INTO wearers(customer_id,employee_code,name,created_at,updated_at) VALUES(1,'','空1','2020-01-01T00:00:00','2020-01-01T00:00:00')"
+            )
+            c.execute(
+                "INSERT INTO wearers(customer_id,employee_code,name,created_at,updated_at) VALUES(1,'','空2','2020-01-01T00:00:00','2020-01-01T00:00:00')"
+            )
+            c.commit()
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM wearers WHERE employee_code=''").fetchone()[0], 2)
+
+    def test_error_overflow_reports_remaining(self):
+        rows = [
+            dict(KID=f'KE{i}', 顧客コード='OLD1', 契約区分='P', 部署名='営業部',
+                 個人コード=f'{1000 + (i % 50)}重複', 個人名=f'名前{i}', レンタル開始日='2024-04-01')
+            for i in range(1, 251)
+        ]
+        plan, *_ = self.preview(contract_rows=rows)
+        self.assertGreater(plan['counts']['errors'], 200)
+        self.assertEqual(len(plan['errors']), 200)
+        self.assertEqual(plan['error_overflow'], plan['counts']['errors'] - 200)
 
     def test_csv_and_schema_personal_code(self):
         cblob = _csv([dict(KID='KC', 顧客コード='OLD1', 契約区分='P', 部署名='営業部', 個人コード='1500検証', 個人名='検証',
@@ -377,7 +490,7 @@ class LegacyImportTest(unittest.TestCase):
             backup_dir=self.backup, org=self.org,
         )
         with r.connection(self.path) as c:
-            self.assertEqual(c.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0], '5')
+            self.assertEqual(c.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0], '6')
             leg = dict(c.execute('SELECT personal_code,kid FROM wearer_legacy').fetchone())
             self.assertEqual(leg['personal_code'], '1500検証')
             mapped = dict(c.execute('SELECT customer_id,site_id FROM legacy_import_customer_map WHERE old_code=?', ('OLD1',)).fetchone())
@@ -478,7 +591,7 @@ class LegacyImportHTTPTest(unittest.TestCase):
 
     def test_asset_version_marker(self):
         html = (Path(__file__).resolve().parents[1] / 'rental_management/index.html').read_text(encoding='utf-8')
-        self.assertIn('20261206_sitematch', html)
+        self.assertIn('20261207_empcode', html)
         self.assertIn('legacy-customer-file', html)
 
 

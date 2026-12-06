@@ -15,8 +15,9 @@ INSERT OR IGNORE INTO rental_meta VALUES('schema_version','1');
 CREATE TABLE IF NOT EXISTS contracts(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL,start_date TEXT NOT NULL,end_date TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',active INTEGER NOT NULL DEFAULT 1,source_ref TEXT UNIQUE,version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE);
 CREATE INDEX IF NOT EXISTS contracts_customer ON contracts(customer_id,active,id);
 CREATE TABLE IF NOT EXISTS contract_lines(id INTEGER PRIMARY KEY,contract_id INTEGER NOT NULL REFERENCES contracts(id),customer_product_id INTEGER NOT NULL,product_id INTEGER NOT NULL,quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 999),UNIQUE(contract_id,customer_product_id));
-CREATE TABLE IF NOT EXISTS wearers(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,employee_code TEXT NOT NULL,name TEXT NOT NULL,kana TEXT NOT NULL DEFAULT '',site_id TEXT,department TEXT NOT NULL DEFAULT '',contract_id INTEGER REFERENCES contracts(id),status TEXT NOT NULL DEFAULT '在籍',joined_date TEXT NOT NULL DEFAULT '',left_date TEXT NOT NULL DEFAULT '',size_notes TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE,UNIQUE(customer_id,employee_code));
+CREATE TABLE IF NOT EXISTS wearers(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,employee_code TEXT NOT NULL DEFAULT '',name TEXT NOT NULL,kana TEXT NOT NULL DEFAULT '',site_id TEXT,department TEXT NOT NULL DEFAULT '',contract_id INTEGER REFERENCES contracts(id),status TEXT NOT NULL DEFAULT '在籍',joined_date TEXT NOT NULL DEFAULT '',left_date TEXT NOT NULL DEFAULT '',size_notes TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE);
 CREATE INDEX IF NOT EXISTS wearers_customer ON wearers(customer_id,status,id);
+CREATE UNIQUE INDEX IF NOT EXISTS wearers_customer_employee_code ON wearers(customer_id, employee_code) WHERE IFNULL(employee_code,'') != '';
 CREATE TABLE IF NOT EXISTS units(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,asset_code TEXT NOT NULL UNIQUE,barcode TEXT NOT NULL UNIQUE,customer_product_id INTEGER NOT NULL,product_id INTEGER NOT NULL,size TEXT NOT NULL,status TEXT NOT NULL DEFAULT '待機',acquired_date TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE);
 CREATE INDEX IF NOT EXISTS units_customer ON units(customer_id,status,id);
 CREATE TABLE IF NOT EXISTS loans(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,unit_id INTEGER NOT NULL REFERENCES units(id),wearer_id INTEGER NOT NULL REFERENCES wearers(id),contract_id INTEGER NOT NULL REFERENCES contracts(id),issued_date TEXT NOT NULL,returned_date TEXT,issued_snapshot TEXT NOT NULL,return_notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
@@ -37,9 +38,53 @@ def can_write(user):
     return can_open(user) and (user['role'] in ('owner','sales') or bool(user['manage']))
 
 
+def _wearers_has_employee_unique_constraint(c):
+    row=c.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='wearers'").fetchone()
+    sql=(row[0] if row else '') or ''
+    compact=sql.replace(' ','')
+    return 'UNIQUE(customer_id,employee_code)' in compact
+
+
+def _backup_before_schema6(path):
+    from migration import _online_backup
+    backup_dir=Path(path).resolve().parent/'backups'
+    stamp=datetime.now().strftime('%Y%m%d-%H%M%S')
+    _online_backup(path,backup_dir/f'rental-before-schema6-{stamp}.sqlite3')
+
+
+def _migrate_optional_employee_code(c):
+    """空の管理番号が複数あっても保存できるよう、顧客内一意を部分インデックスに切り替える。"""
+    if not _wearers_has_employee_unique_constraint(c):
+        return
+    cols=[r[1] for r in c.execute('PRAGMA table_info(wearers)')]
+    c.execute('PRAGMA foreign_keys=OFF')
+    c.execute("""CREATE TABLE wearers_new(
+        id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,employee_code TEXT NOT NULL DEFAULT '',
+        name TEXT NOT NULL,kana TEXT NOT NULL DEFAULT '',site_id TEXT,department TEXT NOT NULL DEFAULT '',
+        contract_id INTEGER REFERENCES contracts(id),status TEXT NOT NULL DEFAULT '在籍',
+        joined_date TEXT NOT NULL DEFAULT '',left_date TEXT NOT NULL DEFAULT '',size_notes TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,
+        external_key TEXT UNIQUE,staff_code TEXT NOT NULL DEFAULT '',barcode_color TEXT NOT NULL DEFAULT '',
+        name_color TEXT NOT NULL DEFAULT '',name_label TEXT NOT NULL DEFAULT '',service_start_date TEXT NOT NULL DEFAULT ''
+    )""")
+    present={r[1] for r in c.execute('PRAGMA table_info(wearers_new)')}
+    copy_cols=[x for x in cols if x in present]
+    c.execute('INSERT INTO wearers_new('+ ','.join(copy_cols)+') SELECT '+','.join(copy_cols)+' FROM wearers')
+    c.execute('DROP TABLE wearers')
+    c.execute('ALTER TABLE wearers_new RENAME TO wearers')
+    c.execute('CREATE INDEX IF NOT EXISTS wearers_customer ON wearers(customer_id,status,id)')
+    c.execute('PRAGMA foreign_keys=ON')
+
+
 def initialize(path):
+    with closing(sqlite3.connect(path,timeout=15)) as probe:
+        probe.execute('PRAGMA journal_mode=WAL');probe.execute('PRAGMA foreign_keys=ON');probe.executescript(SCHEMA)
+        version=probe.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0]
+        needs_employee_migrate=version in ('1','2','3','4','5') and _wearers_has_employee_unique_constraint(probe)
+    if needs_employee_migrate:
+        _backup_before_schema6(path)
     with closing(sqlite3.connect(path,timeout=15)) as c:
-        c.execute('PRAGMA journal_mode=WAL');c.execute('PRAGMA foreign_keys=ON');c.executescript(SCHEMA)
+        c.execute('PRAGMA foreign_keys=ON')
         c.execute('BEGIN IMMEDIATE')
         for table,columns in {
             'contracts':{
@@ -89,7 +134,10 @@ def initialize(path):
             c.execute('INSERT OR IGNORE INTO wearer_contracts SELECT id,contract_id FROM wearers WHERE contract_id IS NOT NULL')
         if version in ('1','2'):
             c.execute("UPDATE wearers SET service_start_date=joined_date WHERE IFNULL(service_start_date,'')='' AND IFNULL(joined_date,'')!=''")
-        c.execute("UPDATE rental_meta SET value='5' WHERE key='schema_version'");c.commit()
+        if version in ('1','2','3','4','5'):
+            _migrate_optional_employee_code(c)
+        c.execute("CREATE UNIQUE INDEX IF NOT EXISTS wearers_customer_employee_code ON wearers(customer_id, employee_code) WHERE IFNULL(employee_code,'') != ''")
+        c.execute("UPDATE rental_meta SET value='6' WHERE key='schema_version'");c.commit()
 
 
 @contextmanager
@@ -277,7 +325,7 @@ def save(path,data,user,d):
                 c.execute('DELETE FROM contract_lines WHERE contract_id=?',(ident,));c.executemany('INSERT INTO contract_lines(contract_id,customer_product_id,product_id,quantity) VALUES(?,?,?,?)',[(ident,*x) for x in checked])
                 snapshot=dict(d,lines=[dict(customer_product_id=x[0],product_id=x[1],quantity=x[2]) for x in checked])
             elif entity=='wearer':
-                name=text(d.get('name',''),'着用者名',100,True);code=text(d.get('employee_code',''),'管理番号',80,True);kana=text(d.get('kana',''),'フリガナ',100);department=text(d.get('department',''),'部署',100);site=d.get('site_id') or None
+                name=text(d.get('name',''),'着用者名',100,True);code=text(d.get('employee_code',''),'管理番号',80);kana=text(d.get('kana',''),'フリガナ',100);department=text(d.get('department',''),'部署',100);site=d.get('site_id') or None
                 staff_code=text(d.get('staff_code',''),'社員番号',80);barcode_color=text(d.get('barcode_color',''),'バーコードの色',40);name_color=text(d.get('name_color',''),'ネームの色',40);name_label=text(d.get('name_label',''),'ネームラベル出力名',100)
                 if site and not any(n['id']==site and n['customer_id']==cid for n in data['sites']):raise ValueError('この顧客の拠点を選択してください。')
                 status=d.get('status');service_start=day(d.get('service_start_date',''),'開始日');left=day(d.get('left_date',''),'退職日')
@@ -405,7 +453,7 @@ def import_wearer_on_connection(c,data,user,d,*,created_at=None,updated_at=None,
     cid=scope(data,body.get('customer_id'))
     if row and row['customer_id']!=cid:raise ValueError('登録後の顧客は変更できません。')
     notes=text(body.get('notes',''),'備考',2000)
-    name=text(body.get('name',''),'着用者名',100,True);code=text(body.get('employee_code',''),'管理番号',80,True);kana=text(body.get('kana',''),'フリガナ',100);department=text(body.get('department',''),'部署',100);site=body.get('site_id') or None
+    name=text(body.get('name',''),'着用者名',100,True);code=text(body.get('employee_code',''),'管理番号',80);kana=text(body.get('kana',''),'フリガナ',100);department=text(body.get('department',''),'部署',100);site=body.get('site_id') or None
     staff_code=text(body.get('staff_code',''),'社員番号',80);barcode_color=text(body.get('barcode_color',''),'バーコードの色',40);name_color=text(body.get('name_color',''),'ネームの色',40);name_label=text(body.get('name_label',''),'ネームラベル出力名',100)
     if site and not any(n['id']==site and n['customer_id']==cid for n in data['sites']):raise ValueError('この顧客の拠点を選択してください。')
     status=body.get('status');joined=day(body.get('joined_date',''),'入社日');service_start=day(body.get('service_start_date',joined),'開始日');left=day(body.get('left_date',''),'退職日')
