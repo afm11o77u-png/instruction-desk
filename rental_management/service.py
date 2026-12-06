@@ -41,14 +41,42 @@ def initialize(path):
     with closing(sqlite3.connect(path,timeout=15)) as c:
         c.execute('PRAGMA journal_mode=WAL');c.execute('PRAGMA foreign_keys=ON');c.executescript(SCHEMA)
         c.execute('BEGIN IMMEDIATE')
-        for table,columns in {'contracts':{'service_type':"TEXT NOT NULL DEFAULT 'レンタル'",'default_ownership':"TEXT NOT NULL DEFAULT '自社所有'"},'units':{'ownership':"TEXT NOT NULL DEFAULT '未確認'"},'loans':{'relation_type':"TEXT NOT NULL DEFAULT '貸与'"}}.items():
+        for table,columns in {
+            'contracts':{
+                'service_type':"TEXT NOT NULL DEFAULT 'レンタル'",
+                'default_ownership':"TEXT NOT NULL DEFAULT '自社所有'",
+                'barcode_color':"TEXT NOT NULL DEFAULT ''",
+                'name_color':"TEXT NOT NULL DEFAULT ''",
+            },
+            'units':{'ownership':"TEXT NOT NULL DEFAULT '未確認'"},
+            'loans':{'relation_type':"TEXT NOT NULL DEFAULT '貸与'"},
+            'wearers':{
+                'staff_code':"TEXT NOT NULL DEFAULT ''",
+                'barcode_color':"TEXT NOT NULL DEFAULT ''",
+                'name_color':"TEXT NOT NULL DEFAULT ''",
+                'name_label':"TEXT NOT NULL DEFAULT ''",
+                'service_start_date':"TEXT NOT NULL DEFAULT ''",
+            },
+        }.items():
             existing_columns={r[1] for r in c.execute('PRAGMA table_info('+table+')')}
             for name,definition in columns.items():
                 if name not in existing_columns:c.execute('ALTER TABLE '+table+' ADD COLUMN '+name+' '+definition)
         c.execute('CREATE TABLE IF NOT EXISTS wearer_contracts(wearer_id INTEGER NOT NULL REFERENCES wearers(id),contract_id INTEGER NOT NULL REFERENCES contracts(id),PRIMARY KEY(wearer_id,contract_id))')
-        if c.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0]=='1':
+        c.execute("""CREATE TABLE IF NOT EXISTS wearer_legacy(
+            wearer_id INTEGER PRIMARY KEY REFERENCES wearers(id),
+            kid TEXT UNIQUE,
+            old_customer_code TEXT NOT NULL DEFAULT '',
+            set_code TEXT NOT NULL DEFAULT '',
+            move_to TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )""")
+        version=c.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0]
+        if version=='1':
             c.execute('INSERT OR IGNORE INTO wearer_contracts SELECT id,contract_id FROM wearers WHERE contract_id IS NOT NULL')
-        c.execute("UPDATE rental_meta SET value='2' WHERE key='schema_version'");c.commit()
+        if version in ('1','2'):
+            c.execute("UPDATE wearers SET service_start_date=joined_date WHERE IFNULL(service_start_date,'')='' AND IFNULL(joined_date,'')!=''")
+        c.execute("UPDATE rental_meta SET value='3' WHERE key='schema_version'");c.commit()
 
 
 @contextmanager
@@ -177,6 +205,24 @@ def barcode_for_new_unit(c,value):
     return barcode if barcode is not None else next_auto_barcode(c)
 
 
+def resolve_color_choice(personal,contracts,key):
+    personal=(personal or '').strip()
+    if personal:return personal,'個人'
+    values=sorted({(c.get(key) or '').strip() for c in (contracts or []) if (c.get(key) or '').strip()})
+    if not values:return '','未設定'
+    if len(values)==1:return values[0],'契約初期値'
+    return '','契約によって異なる'
+
+
+def enrich_wearer_colors(row):
+    contracts=row.get('contracts') or []
+    bc,bc_src=resolve_color_choice(row.get('barcode_color'),contracts,'barcode_color')
+    nc,nc_src=resolve_color_choice(row.get('name_color'),contracts,'name_color')
+    row['effective_barcode_color']=bc;row['effective_barcode_color_source']=bc_src
+    row['effective_name_color']=nc;row['effective_name_color_source']=nc_src
+    return row
+
+
 def save(path,data,user,d):
     if not can_write(user):raise PermissionError('登録・貸与を行う権限がありません。')
     if not isinstance(d,dict):raise ValueError('入力を確認してください。')
@@ -213,14 +259,17 @@ def save(path,data,user,d):
                     seen.add(h['id']);checked.append((h['id'],p['id'],integer(item.get('quantity'),'貸与枚数',1,999)))
                 # An existing WEB reference is immutable so it cannot be silently switched.
                 if row and ref!=row['source_ref']:raise ValueError('登録後のWEB契約の参照先は変更できません。')
-                ident=insert_or_update(c,table,dict(customer_id=cid,name=name,kind=kind,start_date=start,end_date=end,notes=notes,active=int(d['active']),source_ref=ref,service_type=service_type,default_ownership=default_ownership),row)
+                barcode_color=text(d.get('barcode_color',row['barcode_color'] if row else ''),'バーコードの色',40);name_color=text(d.get('name_color',row['name_color'] if row else ''),'ネームの色',40)
+                ident=insert_or_update(c,table,dict(customer_id=cid,name=name,kind=kind,start_date=start,end_date=end,notes=notes,active=int(d['active']),source_ref=ref,service_type=service_type,default_ownership=default_ownership,barcode_color=barcode_color,name_color=name_color),row)
                 c.execute('DELETE FROM contract_lines WHERE contract_id=?',(ident,));c.executemany('INSERT INTO contract_lines(contract_id,customer_product_id,product_id,quantity) VALUES(?,?,?,?)',[(ident,*x) for x in checked])
                 snapshot=dict(d,lines=[dict(customer_product_id=x[0],product_id=x[1],quantity=x[2]) for x in checked])
             elif entity=='wearer':
-                name=text(d.get('name',''),'着用者名',100,True);code=text(d.get('employee_code',''),'社員・管理番号',80,True);kana=text(d.get('kana',''),'フリガナ',100);department=text(d.get('department',''),'部署',100);site=d.get('site_id') or None
+                name=text(d.get('name',''),'着用者名',100,True);code=text(d.get('employee_code',''),'管理番号',80,True);kana=text(d.get('kana',''),'フリガナ',100);department=text(d.get('department',''),'部署',100);site=d.get('site_id') or None
+                staff_code=text(d.get('staff_code',''),'社員番号',80);barcode_color=text(d.get('barcode_color',''),'バーコードの色',40);name_color=text(d.get('name_color',''),'ネームの色',40);name_label=text(d.get('name_label',''),'ネームラベル出力名',100)
                 if site and not any(n['id']==site and n['customer_id']==cid for n in data['sites']):raise ValueError('この顧客の拠点を選択してください。')
-                status=d.get('status');joined=day(d.get('joined_date',''),'入社日');left=day(d.get('left_date',''),'退職日')
-                if status not in ('在籍','休止','退職') or (joined and left and left<joined):raise ValueError('在籍状態と日付を確認してください。')
+                status=d.get('status');service_start=day(d.get('service_start_date',''),'開始日');left=day(d.get('left_date',''),'退職日')
+                joined=row['joined_date'] if row else ''
+                if status not in ('在籍','休止','退職') or (service_start and left and left<service_start):raise ValueError('在籍状態と日付を確認してください。')
                 contract_ids=d.get('contract_ids',([d['contract_id']] if d.get('contract_id') else []))
                 if not isinstance(contract_ids,list) or len(contract_ids)>200:raise ValueError('利用する契約を確認してください。')
                 contract_ids=list(dict.fromkeys(integer(k,'契約') for k in contract_ids))
@@ -228,9 +277,9 @@ def save(path,data,user,d):
                     contract=existing(c,'contracts',contract_id,data)
                     if contract['customer_id']!=cid:raise ValueError('同じ顧客の契約を選択してください。')
                 contract_id=contract_ids[0] if contract_ids else None
-                ident=insert_or_update(c,table,dict(customer_id=cid,name=name,employee_code=code,kana=kana,site_id=site,department=department,contract_id=contract_id,status=status,joined_date=joined,left_date=left,size_notes=text(d.get('size_notes',''),'サイズ情報',500),notes=notes),row)
+                ident=insert_or_update(c,table,dict(customer_id=cid,name=name,employee_code=code,kana=kana,site_id=site,department=department,contract_id=contract_id,status=status,joined_date=joined,left_date=left,size_notes=text(d.get('size_notes',''),'サイズ情報',500),notes=notes,staff_code=staff_code,barcode_color=barcode_color,name_color=name_color,name_label=name_label,service_start_date=service_start),row)
                 c.execute('DELETE FROM wearer_contracts WHERE wearer_id=?',(ident,))
-                c.executemany('INSERT INTO wearer_contracts VALUES(?,?)',[(ident,k) for k in contract_ids]);snapshot=dict(d,contract_ids=contract_ids)
+                c.executemany('INSERT INTO wearer_contracts VALUES(?,?)',[(ident,k) for k in contract_ids]);snapshot=dict(d,contract_ids=contract_ids,joined_date=joined)
             else:
                 size=text(d.get('size',''),'サイズ',40,True);h,p=handle(data,cid,d.get('customer_product_id'),size);status=d.get('status')
                 ownership=d.get('ownership',row['ownership'] if row else '未確認')
@@ -300,6 +349,71 @@ def loan_action(c,data,user,d,row,action):
     raise ValueError('貸与・返却の操作を確認してください。')
 
 
+def upsert_wearer_legacy(c,wearer_id,legacy,now=None):
+    if not isinstance(legacy,dict):return
+    now=now or datetime.now().isoformat(timespec='seconds')
+    kid=legacy.get('kid')
+    kid=None if kid in (None,'') else text(str(kid),'KID',120,True)
+    values=dict(kid=kid,old_customer_code=text(str(legacy.get('old_customer_code','')),'旧顧客コード',80),set_code=text(str(legacy.get('set_code','')),'セットコード',80),move_to=text(str(legacy.get('move_to','')),'移動先',120),updated_at=now)
+    if c.execute('SELECT 1 FROM wearer_legacy WHERE wearer_id=?',(wearer_id,)).fetchone():
+        c.execute('UPDATE wearer_legacy SET kid=?,old_customer_code=?,set_code=?,move_to=?,updated_at=? WHERE wearer_id=?',(values['kid'],values['old_customer_code'],values['set_code'],values['move_to'],now,wearer_id))
+    else:
+        c.execute('INSERT INTO wearer_legacy(wearer_id,kid,old_customer_code,set_code,move_to,created_at,updated_at) VALUES(?,?,?,?,?,?,?)',(wearer_id,values['kid'],values['old_customer_code'],values['set_code'],values['move_to'],now,now))
+
+
+def _import_stamp(value,label,fallback):
+    if value in (None,''):return fallback
+    if not isinstance(value,str):raise ValueError(label+'を確認してください。')
+    value=value.strip()
+    if not value or len(value)>40:raise ValueError(label+'を確認してください。')
+    return value
+
+
+def import_wearer(path,data,user,d,*,created_at=None,updated_at=None,legacy=None):
+    """取り込み専用。画面の /api/rental/save からは呼ばない。作成日・更新日を指定できる。"""
+    if not can_write(user):raise PermissionError('登録・貸与を行う権限がありません。')
+    if not isinstance(d,dict):raise ValueError('入力を確認してください。')
+    body=dict(d);body.pop('created_at',None);body.pop('updated_at',None)
+    with connection(path) as c:
+        c.execute('BEGIN IMMEDIATE')
+        try:
+            row=existing(c,'wearers',body['id'],data) if body.get('id') else None
+            if row:version(row,body)
+            cid=scope(data,body.get('customer_id'))
+            if row and row['customer_id']!=cid:raise ValueError('登録後の顧客は変更できません。')
+            notes=text(body.get('notes',''),'備考',2000)
+            name=text(body.get('name',''),'着用者名',100,True);code=text(body.get('employee_code',''),'管理番号',80,True);kana=text(body.get('kana',''),'フリガナ',100);department=text(body.get('department',''),'部署',100);site=body.get('site_id') or None
+            staff_code=text(body.get('staff_code',''),'社員番号',80);barcode_color=text(body.get('barcode_color',''),'バーコードの色',40);name_color=text(body.get('name_color',''),'ネームの色',40);name_label=text(body.get('name_label',''),'ネームラベル出力名',100)
+            if site and not any(n['id']==site and n['customer_id']==cid for n in data['sites']):raise ValueError('この顧客の拠点を選択してください。')
+            status=body.get('status');joined=day(body.get('joined_date',''),'入社日');service_start=day(body.get('service_start_date',joined),'開始日');left=day(body.get('left_date',''),'退職日')
+            if status not in ('在籍','休止','退職') or (service_start and left and left<service_start):raise ValueError('在籍状態と日付を確認してください。')
+            contract_ids=body.get('contract_ids',([body['contract_id']] if body.get('contract_id') else []))
+            if not isinstance(contract_ids,list) or len(contract_ids)>200:raise ValueError('利用する契約を確認してください。')
+            contract_ids=list(dict.fromkeys(integer(k,'契約') for k in contract_ids))
+            for contract_id in contract_ids:
+                contract=existing(c,'contracts',contract_id,data)
+                if contract['customer_id']!=cid:raise ValueError('同じ顧客の契約を選択してください。')
+            contract_id=contract_ids[0] if contract_ids else None
+            now=datetime.now().isoformat(timespec='seconds')
+            created=_import_stamp(created_at,'作成日',now);updated=_import_stamp(updated_at,'更新日',now)
+            values=dict(customer_id=cid,name=name,employee_code=code,kana=kana,site_id=site,department=department,contract_id=contract_id,status=status,joined_date=joined,left_date=left,size_notes=text(body.get('size_notes',''),'サイズ情報',500),notes=notes,staff_code=staff_code,barcode_color=barcode_color,name_color=name_color,name_label=name_label,service_start_date=service_start,updated_at=updated)
+            if row:
+                c.execute('UPDATE wearers SET '+','.join(k+'=?' for k in values)+',version=version+1 WHERE id=?',(*values.values(),row['id']));ident=row['id']
+            else:
+                values=dict(values,created_at=created)
+                ident=c.execute('INSERT INTO wearers('+','.join(values)+') VALUES('+','.join('?' for _ in values)+')',tuple(values.values())).lastrowid
+            c.execute('DELETE FROM wearer_contracts WHERE wearer_id=?',(ident,))
+            c.executemany('INSERT INTO wearer_contracts VALUES(?,?)',[(ident,k) for k in contract_ids])
+            if legacy is not None:upsert_wearer_legacy(c,ident,legacy,updated)
+            if body.get('external_key') not in (None,''):
+                c.execute('UPDATE wearers SET external_key=? WHERE id=?',(text(str(body.get('external_key')),'external_key',200,True),ident))
+            emit(c,cid,'wearer',ident,'取込' if not row else '取込更新',user,dict(body,contract_ids=contract_ids));c.commit();return dict(ok=True,id=ident)
+        except sqlite3.IntegrityError as e:
+            c.rollback();raise ValueError('管理番号・KID・外部キーが重複していないか確認してください。') from e
+        except Exception:
+            c.rollback();raise
+
+
 def get(path,data,params):
     entity=params.get('entity','summary');cid=params.get('customer_id');allowed=[x['id'] for x in data['customers']]
     if cid:allowed=[scope(data,int(cid))]
@@ -338,7 +452,7 @@ def get(path,data,params):
         ident=params.get('id');search=str(params.get('q','')).strip()[:200];status=params.get('status','')
         if ident:where+=' AND t.id=?';args.append(integer(int(ident),'対象'))
         if search:
-            columns={'contracts':['name','notes'],'wearers':['employee_code','name','kana','department'],'units':['asset_code','barcode','notes'],'loans':[],'events':['action','actor']}[entity]
+            columns={'contracts':['name','notes'],'wearers':['employee_code','name','kana','department','staff_code','notes'],'units':['asset_code','barcode','notes'],'loans':[],'events':['action','actor']}[entity]
             if columns:where+=' AND ('+' OR '.join('instr(lower(t.'+col+'),lower(?))>0' for col in columns)+')';args.extend([search]*len(columns))
         if status and entity=='wearers':where+=' AND t.status=?';args.append(status)
         if status and entity=='units':
@@ -373,7 +487,7 @@ def get(path,data,params):
         rows=[dict(r) for r in c.execute('SELECT t.*'+extra+' FROM '+table+' t'+joins+' WHERE '+where+' ORDER BY t.id DESC LIMIT ? OFFSET ?',(*args,limit,(page-1)*limit))]
         for row in rows:
             if entity=='wearers':
-                row['contracts']=[dict(r) for r in c.execute('SELECT k.id,k.name,k.service_type FROM contracts k JOIN wearer_contracts w ON w.contract_id=k.id WHERE w.wearer_id=? ORDER BY k.id',(row['id'],))];row['contract_ids']=[k['id'] for k in row['contracts']]
+                row['contracts']=[dict(r) for r in c.execute('SELECT k.id,k.name,k.service_type,k.barcode_color,k.name_color,k.default_ownership FROM contracts k JOIN wearer_contracts w ON w.contract_id=k.id WHERE w.wearer_id=? ORDER BY k.id',(row['id'],))];row['contract_ids']=[k['id'] for k in row['contracts']];enrich_wearer_colors(row)
             if entity=='contracts':row['lines']=[dict(r) for r in c.execute('SELECT * FROM contract_lines WHERE contract_id=? ORDER BY id',(row['id'],))]
             if entity=='contracts' and row['service_type'] in ('CL','クリーニングのみ'):
                 for line in row['lines']:line['quantity']=None
