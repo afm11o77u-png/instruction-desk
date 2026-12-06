@@ -19,6 +19,8 @@ from auth import has_owner_power
 from rental_management import service as rental
 
 MAX_BYTES = 8_000_000
+# 契約マスタ＋顧客マスタ（各8MB）を Base64 で載せた JSON 一式。
+MAX_REQUEST_BYTES = 25_000_000
 MAX_ROWS = 20_000
 CONTRACT_SHEET = 'dbo_M_契約マスタ'
 CUSTOMER_SHEET = 'dbo_M_顧客マスタ'

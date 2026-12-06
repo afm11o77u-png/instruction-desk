@@ -154,6 +154,17 @@ class LegacyImportTest(unittest.TestCase):
         self.assertFalse(legacy.can_import(self.warehouse))
         self.assertFalse(legacy.can_import(self.owner, view_as='sales'))
 
+    def test_request_limit_fits_two_8mb_files(self):
+        # 各ファイル8MBを Base64（4/3）で載せるため、旧12MB制限では足りない。
+        self.assertEqual(legacy.MAX_BYTES, 8_000_000)
+        needed = int(2 * legacy.MAX_BYTES * 4 / 3) + 200_000
+        self.assertGreater(needed, 12_000_000)
+        self.assertGreaterEqual(legacy.MAX_REQUEST_BYTES, 24_000_000)
+        self.assertGreaterEqual(legacy.MAX_REQUEST_BYTES, needed)
+        server = (Path(__file__).resolve().parents[1] / 'server.py').read_text(encoding='utf-8')
+        self.assertIn('MAX_REQUEST_BYTES', server)
+        self.assertIn("<=200000", server)  # /api/rental/save は据え置き
+
     def test_requires_customer_master(self):
         cblob = _xlsx(self.sample_contract_rows())
         with self.assertRaises(ValueError) as ctx:

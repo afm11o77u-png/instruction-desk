@@ -1166,7 +1166,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if legacy:
                     if not can_import:return self.reply(403, {'error':'旧データの取り込みは主管理者・管理者が行えます。'})
                     length=int(self.headers.get('Content-Length') or 0)
-                    if not 0<length<=12_000_000:raise ValueError('送信する内容を確認してください。')
+                    if not 0<length<=rental_legacy.MAX_REQUEST_BYTES:raise ValueError('送信する内容を確認してください。')
                     body=json.loads(self.rfile.read(length))
                     if not isinstance(body,dict):raise ValueError('送信する内容を確認してください。')
                     import web_request_organizations as rental_orgs
