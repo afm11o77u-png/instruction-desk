@@ -115,53 +115,50 @@ class CompanyDetailsSaveTest(unittest.TestCase):
         body.update(extra)
         return body
 
-    def test_company_saves_profile_and_delivery(self):
+    def test_company_saves_profile_without_trade_or_non_destination_delivery(self):
+        # 拠点がある会社は届け先ではないので配送を送っても会社ノードへは書かない。tradeTypes も無視。
+        with closing(stock.connect(self.path)) as s, s:
+            stock.save_customer(s, {'id': 1, 'name': '顧客A', 'tradeTypes': ['リース']})
         loaded = w.save(self.c, self.path, dict(action='load_site_details', customer_id=1), self.owner)
         saved = w.save(self.c, self.path, self._base(loaded,
             tradeTypes=['レンタル', 'CL'], counterpartyCode='CP-9',
             deliverySlipFormat='3枚複写伝票', deliverySlipNote='補足',
             deliveryMethod='自社集配', collectionDays=['月', '水'],
         ), self.owner)
-        self.assertEqual(saved['customer']['tradeTypes'], ['レンタル', 'CL'])
+        self.assertEqual(saved['customer']['tradeTypes'], ['リース'])
         self.assertEqual(saved['customer']['counterpartyCode'], 'CP-9')
+        self.assertEqual(saved['customer']['deliverySlipFormat'], '3枚複写伝票')
         company = next(n for n in saved['nodes'] if n['kind'] == 'company')
-        self.assertEqual(company['delivery_method'], '自社集配')
-        self.assertEqual(company['collection_days'], ['月', '水'])
-        with self.assertRaisesRegex(ValueError, '配送方法'):
-            w.save(self.c, self.path, self._base(saved, deliveryMethod='バイク便', collectionDays=[]), self.owner)
-        saved2 = w.save(self.c, self.path, dict(action='load_site_details', customer_id=1), self.owner)
-        with self.assertRaisesRegex(ValueError, '集配曜日'):
-            w.save(self.c, self.path, self._base(saved2,
-                deliveryMethod='福山便', collectionDays=['月'],
-            ), self.owner)
+        self.assertEqual(company.get('delivery_method') or '', '')
 
-    def test_site_save_ignores_profile_and_delivery(self):
+    def test_site_saves_delivery_and_slip_without_touching_company(self):
+        with closing(stock.connect(self.path)) as s, s:
+            stock.save_customer(s, {
+                'id': 1, 'name': '顧客A', 'tradeTypes': ['リース'],
+                'counterpartyCode': 'KEEP', 'deliverySlipFormat': '3枚複写伝票',
+                'deliverySlipNote': '残す',
+            })
         loaded = w.save(self.c, self.path, dict(action='load_site_details', customer_id=1), self.owner)
         company = w.save(self.c, self.path, self._base(loaded,
-            tradeTypes=['リース'], counterpartyCode='KEEP',
-            deliverySlipFormat='3枚複写伝票', deliverySlipNote='残す',
-            deliveryMethod='佐川便', collectionDays=[],
+            counterpartyCode='KEEP', deliverySlipFormat='3枚複写伝票', deliverySlipNote='残す',
         ), self.owner)
-        # 拠点保存では customers の会社値・配送は変えない。取引・納品書の個別は拠点ノードへ書ける。
         site = w.save(self.c, self.path, dict(
             action='save_site_details', customer_id=1, node_id='site',
             orgVersion=company['orgVersion'], customerUpdatedAt=company['customerUpdatedAt'],
             officialName='札幌店', kana='', postalCode='061', address='北区',
             phone='', fax='', contact='', email='', memo='店',
-            tradeTypesSource='custom', tradeTypes=['CL'],
             deliverySlipFormatSource='custom', deliverySlipFormat='',
+            barcodeLabelLayoutSource='company',
             counterpartyCode='NOPE', deliverySlipNote='消す',
-            deliveryMethod='ヤマト便', collectionDays=['金'],
+            deliveryMethod='ヤマト便', collectionDays=[],
         ), self.owner)
         self.assertEqual(site['customer']['tradeTypes'], ['リース'])
         self.assertEqual(site['customer']['counterpartyCode'], 'KEEP')
         self.assertEqual(site['customer']['deliverySlipNote'], '残す')
         self.assertEqual(site['customer']['deliverySlipFormat'], '3枚複写伝票')
-        company_node = next(n for n in site['nodes'] if n['kind'] == 'company')
-        self.assertEqual(company_node['delivery_method'], '佐川便')
         site_node = next(n for n in site['nodes'] if n['id'] == 'site')
-        self.assertEqual(site_node.get('delivery_method') or '', '')
-        self.assertEqual(site_node.get('trade_types'), ['CL'])
+        self.assertEqual(site_node.get('delivery_method'), 'ヤマト便')
+        self.assertNotIn('trade_types', site_node)
         self.assertEqual(site_node.get('delivery_slip_format'), '')
 
 
@@ -185,9 +182,9 @@ DROP TABLE old_customers;""")
             deliverySlipFormat='3枚複写伝票',
         ))
         headers = [x[0] for x in master.COLUMNS]
-        # update row with blanks for address/phone/contact/office/trade
+        self.assertNotIn('取引の種類', headers)
         blob = excel_book.workbook([('顧客', headers, [[
-            row['id'], '共通顧客', '', '', '', '', '', '使用中', '', '', '',
+            row['id'], '共通顧客', '', '', '', '', '', '使用中', '', '',
         ]])])
         preview = master.import_preview(self.f.path, self.f.owner, dict(file=base64.b64encode(blob).decode()))
         self.assertEqual(preview['updated'], 1)
@@ -207,17 +204,19 @@ DROP TABLE old_customers;""")
         self.assertEqual(after['tradeTypes'], ['レンタル'])
         self.assertEqual(after['counterpartyCode'], 'Z-1')
 
-    def test_bad_trade_type_has_row_number(self):
-        headers = [x[0] for x in master.COLUMNS]
+    def test_old_excel_trade_column_is_ignored(self):
+        headers = [x[0] for x in master.COLUMNS] + ['取引の種類']
         blob = excel_book.workbook([('顧客', headers, [[
-            '', '新規ダミー', '', '', '', '', '', '使用中', '販売', '', '',
+            '', '新規ダミー', '', '', '', '', '', '使用中', '', '', '販売',
         ]])])
         preview = master.import_preview(self.f.path, self.f.owner, dict(file=base64.b64encode(blob).decode()))
-        self.assertTrue(any('行目' in e and '取引の種類' in e for e in preview['errors']))
-        with self.assertRaisesRegex(ValueError, r'行目.*取引の種類'):
-            master.import_excel(self.f.path, self.f.owner, dict(file=base64.b64encode(blob).decode()))
+        self.assertEqual(preview['errors'], [])
+        result = master.import_excel(self.f.path, self.f.owner, dict(file=base64.b64encode(blob).decode()))
+        self.assertEqual(result['created'], 1)
         with closing(stock.connect(self.f.path)) as s:
-            self.assertFalse(s.execute("SELECT 1 FROM customers WHERE name='新規ダミー'").fetchone())
+            row = s.execute("SELECT trade_types FROM customers WHERE name='新規ダミー'").fetchone()
+            self.assertTrue(row)
+            self.assertEqual(row['trade_types'] or '', '')
 
 
 class BootstrapHasProductsTest(unittest.TestCase):
@@ -283,14 +282,15 @@ class CompanyDetailsDomTest(unittest.TestCase):
         page.set_content(html.replace('__CSS__', css.replace('</', '<\\/')))
         page.evaluate('() => { window.$ = s => document.querySelector(s); }')
         names = [
-            'ensureDetailsPage', 'deliverySummary', 'detailsMsLabel', 'syncDetailsTradeBtn',
-            'syncDetailsDaysBtn', 'syncDetailsDaysEnabled', 'formatTradeTypes', 'formatSlipFormat',
-            'siteProfileResolved', 'syncSiteTradeBtn', 'syncSiteProfileEnabled', 'fillSiteProfileForm',
+            'ensureDetailsPage', 'deliverySummary', 'detailsMsLabel',
+            'syncDetailsDaysBtn', 'syncDetailsDaysEnabled', 'formatSlipFormat', 'formatBarcodeLayout',
+            'siteProfileResolved', 'syncSiteProfileEnabled', 'syncSiteDaysBtn', 'syncSiteDaysEnabled',
+            'fillSiteProfileForm', 'syncBulkDaysBtn', 'syncBulkDeliveryFields',
             'fillBulkSiteChecks', 'syncBulkSitesBtn', 'fillDetailsForm', 'bindDetailsPage',
-            'saveSiteDetails',
+            'saveSiteDetails', 'companyPersonnel',
         ]
         stubs = '''
-          var detailsDirty=false, detailsNodeId=null, mode='details';
+          var detailsDirty=false, detailsNodeId=null, mode=\'details\', detailsBarcodeLayout=null;
           var data={customers:[],organizations:{nodes:[],version:1}};
           function cid(){return 1}
           function detailsCustomer(){return data.customers.find(c=>c.id===1)}
@@ -299,16 +299,21 @@ class CompanyDetailsDomTest(unittest.TestCase):
           function openDetailsNode(){}
           function renderDetailsList(){}
           function notify(){}
+          function loadBarcodeLabelJs(){return Promise.resolve()}
+          function loadCollectionDaysImportJs(){return Promise.resolve()}
+          function clearBarcodeMountHost(){}
+          function mountDetailsBarcodeLabel(){}
+          function mountSiteBarcodeLabel(){}
           var lastPayload=null;
           async function api(payload){lastPayload=payload;return {customer:Object.assign({},detailsCustomer(),payload),nodes:data.organizations.nodes,orgVersion:1}}
           window.__last=()=>lastPayload;
           window.__setDetailsNode=id=>{detailsNodeId=id};
           window.__fillCompany=()=>{
-            data.customers=[{id:1,name:'会社',kana:'',customerCode:'C0001',postalCode:'',address:'',phone:'',fax:'',contact:'',email:'',memo:'',
-              tradeTypes:['レンタル'],counterpartyCode:'A-1',deliverySlipFormat:'3枚複写伝票',deliverySlipNote:'注',updatedAt:'t'}];
+            data.customers=[{id:1,name:\'会社\',kana:\'\',customerCode:\'C0001\',postalCode:\'\',address:\'\',phone:\'\',fax:\'\',contact:\'\',email:\'\',memo:\'\',
+              counterpartyCode:\'A-1\',deliverySlipFormat:\'3枚複写伝票\',deliverySlipNote:\'注\',barcodeLabelLayout:null,updatedAt:\'t\'}];
             data.organizations.nodes=[
-              {id:'co',kind:'company',customer_id:1,name:'会社',delivery_method:'自社集配',collection_days:['火']},
-              {id:'si',kind:'site',customer_id:1,name:'拠点',delivery_method:'福山便',collection_days:[]}
+              {id:\'co\',kind:\'company\',customer_id:1,name:\'会社\',personnel_registration:true,delivery_method:\'自社集配\',collection_days:[\'火\']},
+              {id:\'si\',kind:\'site\',customer_id:1,name:\'拠点\',delivery_method:\'福山便\',collection_days:[]}
             ];
             fillDetailsForm(data.organizations.nodes[0], data.customers[0]);
           };
@@ -317,21 +322,20 @@ class CompanyDetailsDomTest(unittest.TestCase):
         page.add_script_tag(content=stubs + '\n' + '\n'.join(extract(webjs, n) for n in names) + '\nensureDetailsPage();bindDetailsPage();document.getElementById("details").hidden=false;')
         page.evaluate('() => window.__fillCompany()')
         self.assertFalse(page.evaluate('() => document.getElementById("details-company-extra").hidden'))
-        self.assertEqual(page.locator('#details-trade-btn').inner_text(), 'レンタル')
-        page.locator('#details-trade-btn').click()
-        page.locator('#details-trade-pop input[value="CL"]').check()
-        self.assertEqual(page.locator('#details-trade-btn').inner_text(), 'レンタル・CL')
+        self.assertTrue(page.evaluate('() => !document.getElementById("details-trade-btn")'))
+        self.assertFalse(page.evaluate('() => document.getElementById("details-company-delivery-wrap").hidden'))
         page.evaluate('() => window.__setDetailsNode("co")')
         page.locator('#details-save').click()
         page.wait_for_function('() => window.__last()')
         payload = page.evaluate('() => window.__last()')
-        self.assertEqual(payload['tradeTypes'], ['レンタル', 'CL'])
+        self.assertNotIn('tradeTypes', payload)
         self.assertEqual(payload['deliveryMethod'], '自社集配')
         self.assertIn('火', payload['collectionDays'])
         page.evaluate('() => window.__fillSite()')
         self.assertTrue(page.evaluate('() => document.getElementById("details-company-extra").hidden'))
         self.assertFalse(page.evaluate('() => document.getElementById("details-site-profile").hidden'))
         self.assertIn('会社と同じ', page.locator('#details-site-profile-hint').inner_text())
+        self.assertTrue(page.evaluate('() => !!document.getElementById("details-site-delivery-method")'))
         page.close()
 
 

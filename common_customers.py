@@ -7,7 +7,7 @@ from pathlib import Path
 import web_requests
 import web_request_organizations as organizations
 
-COLUMNS=[('顧客ID','id',False),('顧客名','name',True),('フリガナ','kana',False),('住所','address',False),('電話番号','phone',False),('顧客窓口','contact',False),('営業所コード','officeCode',False),('利用状態','active',False),('取引の種類','tradeTypes',False),('相手先コード','counterpartyCode',False),('納品書の形式','deliverySlipFormat',False)]
+COLUMNS=[('顧客ID','id',False),('顧客名','name',True),('フリガナ','kana',False),('住所','address',False),('電話番号','phone',False),('顧客窓口','contact',False),('営業所コード','officeCode',False),('利用状態','active',False),('相手先コード','counterpartyCode',False),('納品書の形式','deliverySlipFormat',False)]
 
 def access(user):
     if not web_requests.can_open(user):raise PermissionError('顧客・契約管理を利用する権限がありません。')
@@ -56,12 +56,6 @@ def save(stock_path,user,body):
         row=stock.save_customer(s,body)
     return row
 
-def _trade_types_cell(value):
-    if value in (None,''):
-        return None
-    import stock
-    return stock.normalize_trade_types(value)
-
 def _row_payload(stock,s,number,item,current):
     state=item.get('active','')
     if state not in ('','使用中','停止中'):
@@ -88,13 +82,7 @@ def _row_payload(stock,s,number,item,current):
         payload['active']=stored['active']
     else:
         payload['active']=True
-    if 'tradeTypes' in item:
-        raw=item.get('tradeTypes','')
-        if raw!='' or not current:
-            try:
-                payload['tradeTypes']=_trade_types_cell(raw) if raw!='' else []
-            except ValueError as e:
-                raise ValueError(f'{number}行目の{e}') from e
+    # 古いExcelの「取引の種類」列は COLUMNS 外のため読み込まれない。ここでも書かない。
     if 'counterpartyCode' in item:
         raw=item.get('counterpartyCode','')
         if raw!='' or not current:
@@ -155,8 +143,7 @@ def excel(stock_path,template=False):
         if not template:
             for r in s.execute('SELECT * FROM customers ORDER BY id'):
                 profile=stock.customer_row(s,r['id'])
-                trade='・'.join(profile.get('tradeTypes') or [])
-                rows.append([r['id'],r['name'],r['kana'],r['address'],r['phone'],r['contact'],r['office_code'],'使用中' if r['active'] else '停止中',trade,profile.get('counterpartyCode') or '',profile.get('deliverySlipFormat') or ''])
+                rows.append([r['id'],r['name'],r['kana'],r['address'],r['phone'],r['contact'],r['office_code'],'使用中' if r['active'] else '停止中',profile.get('counterpartyCode') or '',profile.get('deliverySlipFormat') or ''])
     return excel_book.workbook([('顧客',[x[0] for x in COLUMNS],rows)])
 
 def import_excel(stock_path,user,body):

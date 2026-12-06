@@ -1,4 +1,4 @@
-/* 集配曜日の一括取り込み（組織構成・担当者の画面）。主管理者・管理者のみ。
+/* 集配曜日の一括取り込み（④拠点の詳細）。主管理者・管理者のみ。
    ファイルを選ぶ → プレビュー（保存しない） → 「この内容で取り込む」で保存。 */
 (()=>{'use strict';
 const $=s=>document.querySelector(s),desk=()=>window.WebRequestDesk,esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -6,14 +6,28 @@ let file=null,preview=null,busy=false;
 const isAdmin=()=>{const d=desk()?.getData?.();return !!(d&&d.isAdmin&&!d.previewAccountId&&!d.previewPageId&&!d.previewCustomerId)};
 async function post(body){const r=await fetch('/api/web-request/settings',{method:'POST',headers:{'Content-Type':'application/json','X-Desk-Request':'1'},body:JSON.stringify(body)});let result={};try{result=await r.json()}catch(e){}if(!r.ok)throw Error(result.error||'取り込みに失敗しました。');return result}
 function readFile(f){return new Promise((ok,ng)=>{const fr=new FileReader();fr.onload=()=>ok(String(fr.result).split(',',2)[1]||'');fr.onerror=()=>ng(Error('ファイルを読み取れませんでした。'));fr.readAsDataURL(f)})}
+function detailsImportActions(){
+  let host=$('#details-collection-import-actions');
+  if(!host){
+    const form=$('#details-form');
+    if(!form)return null;
+    host=document.createElement('div');
+    host.id='details-collection-import-actions';
+    host.className='details-collection-import-actions';
+    const err=$('#details-error');
+    if(err)form.insertBefore(host, err);
+    else form.append(host);
+  }
+  return host;
+}
 function ensure(){
-  const actions=window.orgImportActions?.();if(!actions)return null;
+  const actions=detailsImportActions();if(!actions)return null;
   let btn=$('#collection-import-open');
   if(!btn){btn=document.createElement('button');btn.type='button';btn.id='collection-import-open';btn.textContent='集配曜日の一括取り込み';btn.onclick=open;actions.append(btn)}
   let box=$('#collection-import');
   if(!box){
     box=document.createElement('dialog');box.id='collection-import';box.className='collection-import';box.setAttribute('aria-labelledby','collection-import-title');
-    box.innerHTML='<h2 id="collection-import-title">集配曜日の一括取り込み</h2><p class="small">顧客マスタ（Excel・CSV）の「集配曜日フラグ」から、拠点の配送方法と集配曜日をまとめて登録します。拠点は営業所コード＝顧客コード、なければ拠点名＝顧客名の店名で探します（末尾の「店」や会社名の有無は同じとみなします）。登録済みの拠点だけが対象で、新しい拠点は作りません。先に「拠点の一括取り込み」で拠点を追加して保存してから行ってください。プレビューを表示し、「この内容で取り込む」を押すまで保存しません。</p><div class="actions"><input id="collection-import-file" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"><button type="button" id="collection-import-preview">プレビュー</button></div><div id="collection-import-result"></div><div class="dialog-actions"><button type="button" id="collection-import-close">閉じる</button></div>';
+    box.innerHTML='<h2 id="collection-import-title">集配曜日の一括取り込み</h2><p class="small">顧客マスタ（Excel・CSV）の「集配曜日フラグ」から、拠点の配送方法と集配曜日をまとめて登録します。拠点は営業所コード＝顧客コード、なければ拠点名＝顧客名の店名で探します（末尾の「店」や会社名の有無は同じとみなします）。登録済みの拠点だけが対象で、新しい拠点は作りません。プレビューを表示し、「この内容で取り込む」を押すまで保存しません。</p><div class="actions"><input id="collection-import-file" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"><button type="button" id="collection-import-preview">プレビュー</button></div><div id="collection-import-result"></div><div class="dialog-actions"><button type="button" id="collection-import-close">閉じる</button></div>';
     document.body.append(box);
     $('#collection-import-file').onchange=()=>{file=$('#collection-import-file').files[0]||null;preview=null;show()};
     $('#collection-import-preview').onclick=runPreview;
@@ -56,8 +70,15 @@ async function runApply(){
   try{const r=await post({action:'collection_days_import',file:preview._raw,filename:preview._name,confirm:true,organization_version:preview.organization_version,expected_changes:preview.counts.changes});const saved=r.collectionImport?.saved||0;preview=null;file=null;const input=$('#collection-import-file');if(input)input.value='';await desk().loadSettings();$('#collection-import')?.close();desk().notify('集配曜日を'+saved+'件の拠点に取り込みました。')}
   catch(e){desk().notify(e.message)}finally{busy=false;show()}
 }
-function render(){const btn=ensure();if(!btn)return;btn.hidden=!isAdmin()}
-window.CollectionDaysImport={render};
+function render(){
+  const btn=ensure();
+  if(!btn)return;
+  const onDetails=desk()?.getMode?.()==='details';
+  btn.hidden=!isAdmin()||!onDetails;
+  const host=$('#details-collection-import-actions');
+  if(host)host.hidden=!isAdmin()||!onDetails;
+}
+window.CollectionDaysImport={render,ensure};
 window.addEventListener('web-request-data',render);
 render();
 })();

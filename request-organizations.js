@@ -40,8 +40,8 @@ function tree(){const root=selectedRoot();if(!root){$('#org-tree').innerHTML='<p
 
 function visibleSites(){return [...document.querySelectorAll('#org-tree [data-org-kind="site"]')].map(el=>el.dataset.orgSelect)}
 function currentCompanySites(){const root=selectedRoot();return root?org.nodes.filter(n=>n.customer_id===root.customer_id&&n.kind==='site'):[]}
-function selectAllSites(on){selectedSites=new Set(on?currentCompanySites().map(n=>n.id):[]);renderDeliveryBulk();tree();syncSelectToolbar()}
-function selectDiagramNode(id,opts={}){const node=org.nodes.find(n=>n.id===id);if(!node)return;if(!opts.keepPending&&pending.has('node')&&!confirm('入力途中の組織を破棄して選択を切り替えますか？'))return;if(!opts.keepPending)pending.delete('node');diagramSelection=id;if(!opts.silent){if(node.kind==='company')newNode();else if(!(opts.multiOnly&&node.kind==='site'))editNode(id)}tree();renderDeliveryBulk()}
+function selectAllSites(on){selectedSites=new Set(on?currentCompanySites().map(n=>n.id):[]);tree();syncSelectToolbar()}
+function selectDiagramNode(id,opts={}){const node=org.nodes.find(n=>n.id===id);if(!node)return;if(!opts.keepPending&&pending.has('node')&&!confirm('入力途中の組織を破棄して選択を切り替えますか？'))return;if(!opts.keepPending)pending.delete('node');diagramSelection=id;if(!opts.silent){if(node.kind==='company')newNode();else if(!(opts.multiOnly&&node.kind==='site'))editNode(id)}tree()}
 function addDiagramNode(kind,parentId=null){if(pending.has('node')&&!confirm('入力途中の組織を破棄して追加しますか？'))return;const selected=org.nodes.find(n=>n.id===(parentId||diagramSelection))||selectedRoot();if(!selected)return;diagramSelection=selected.id;tree();newNode();$('#org-kind').value=kind;parentOptions();$('#org-parent').value=kind==='region'?selectedRoot().id:(selected.kind==='site'?selected.parent_id:selected.id);$('#org-editor').hidden=false;$('#org-editor-title').textContent=(kind==='region'?'カテゴリ':'店舗・事業所')+'を追加';$('#org-name').focus();$('#org-editor').scrollIntoView({block:'nearest',behavior:'smooth'});setStatus()}
 
 function parentOptions(){const kind=$('#org-kind').value,old=$('#org-parent').value,root=selectedRoot(),allowed=root?descendants(root.id):new Set();$('#org-parent').innerHTML='<option value="">所属先を選択</option>'+nodeOptions(org.nodes.filter(n=>allowed.has(n.id)&&n.id!==editing&&(n.kind==='company'||(kind==='site'&&n.kind==='region'))));if(root&&kind==='site'){const o=[...$('#org-parent').options].find(o=>o.value===root.id);if(o)o.textContent=root.name+' / '+directName(root)+'（会社の直下）'}if(old&&[...$('#org-parent').options].some(o=>o.value===old))$('#org-parent').value=old;else if(root)$('#org-parent').value=root.id;$('#org-parent').disabled=!admin();$('#org-source-customer-fields').hidden=true;updateNameLabel();updatePlacementPreview();}
@@ -187,7 +187,7 @@ $('#org-selection').onclick=e=>$('#org-tree').onclick(e);
 function syncMoveUndo(){const button=$('#org-move-undo');if(button){button.disabled=!admin()||saving||!moveHistory.length;button.hidden=!admin();$('#org-move-state').textContent=moveHistory.length?'未保存のドラッグ移動：'+moveHistory.length+'件':'移動したら図に反映されます。最後に「まとめて保存」で確定します。'}}
 function validDrop(site,parent){return admin()&&!saving&&!pending.size&&site?.kind==='site'&&parent&&['company','region'].includes(parent.kind)&&site.customer_id===parent.customer_id&&site.parent_id!==parent.id&&!org.nodes.some(n=>n.id!==site.id&&n.parent_id===parent.id&&nameKey(n.name)===nameKey(site.name))}
 function clearDropHighlights(){document.querySelectorAll('#org-tree .drop-ready,#org-tree .drop-over,#org-tree .dragging').forEach(el=>el.classList.remove('drop-ready','drop-over','dragging'))}
-function refreshAfterMove(site){if(site)diagramSelection=site.id;tree();scopeSelectors();if(site&&editing===site.id)editNode(site.id);else parentOptions();setStatus();syncMoveUndo();renderDeliveryBulk()}
+function refreshAfterMove(site){if(site)diagramSelection=site.id;tree();scopeSelectors();if(site&&editing===site.id)editNode(site.id);else parentOptions();setStatus();syncMoveUndo()}
 function moveSite(site,parent){if(!validDrop(site,parent))return false;moveHistory.push({id:site.id,from:site.parent_id,to:parent.id,dirtyBefore:dirty,order:nodeOrder()});if(moveHistory.length>50)moveHistory.shift();site.parent_id=parent.id;toCategoryEnd([site]);dirty=true;refreshAfterMove(site);notice(site.name+'を'+parent.name+'へ移動しました。ドラッグで戻すか「移動を元に戻す」で取り消せます。');return true}
 function canBatchMove(sites,parent){if(!parent||!['company','region'].includes(parent.kind))return '移動先の会社・カテゴリを確認してください。';const taken=new Set(org.nodes.filter(n=>n.parent_id===parent.id&&n.kind==='site'&&!sites.some(s=>s.id===n.id)).map(n=>nameKey(n.name)));for(const site of sites){if(site.kind!=='site'||site.customer_id!==parent.customer_id)return '同じ会社の拠点だけをまとめて移動できます。';if(site.parent_id===parent.id)continue;if(taken.has(nameKey(site.name)))return '同じ所属先に同名の拠点があるため、まとめて移動できません。';taken.add(nameKey(site.name))}return ''}
 function moveSites(sites,parent){const message=canBatchMove(sites,parent);if(message){notice(message);return false}const moving=sites.filter(s=>s.parent_id!==parent.id);if(!moving.length)return false;const batch=moving.map(s=>({id:s.id,from:s.parent_id,to:parent.id}));moveHistory.push({batch,dirtyBefore:dirty,id:moving[0].id,from:moving[0].parent_id,to:parent.id,order:nodeOrder()});if(moveHistory.length>50)moveHistory.shift();moving.forEach(s=>{s.parent_id=parent.id});toCategoryEnd(moving);dirty=true;refreshAfterMove(moving[0]);notice(moving.length===1?moving[0].name+'を'+parent.name+'へ移動しました。':'拠点'+moving.length+'件を'+parent.name+'へ移動しました。最後に「変更をまとめて保存」で確定します。');return true}
@@ -254,7 +254,7 @@ window.addEventListener('beforeunload',e=>{if(dirty||pending.size){e.preventDefa
   }
   diagramSelection=id;
   tree();
-  renderDeliveryBulk();
+  
 }
 function ensureOrgToolbars(){
   const treeEl=$('#org-tree');
@@ -263,7 +263,7 @@ function ensureOrgToolbars(){
     const bar=document.createElement('div');
     bar.id='org-select-toolbar';
     bar.className='org-select-toolbar';
-    bar.innerHTML='<div class="org-move-toolbar"><span>拠点の複数選択</span><strong id="org-select-count"></strong><button type="button" id="org-select-all">すべてチェック</button><button type="button" id="org-select-none">すべてチェックを外す</button><button type="button" id="org-move-undo">移動を元に戻す</button><p id="org-move-state"></p><p class="small">Ctrl（または⌘）クリック、Shiftクリック、図の余白をドラッグして複数の拠点を選べます。選んだ拠点はまとめて移動・配送設定できます。</p></div>';
+    bar.innerHTML='<div class="org-move-toolbar"><span>拠点の複数選択</span><strong id="org-select-count"></strong><button type="button" id="org-select-all">すべてチェック</button><button type="button" id="org-select-none">すべてチェックを外す</button><button type="button" id="org-move-undo">移動を元に戻す</button><p id="org-move-state"></p><p class="small">Ctrl（または⌘）クリック、Shiftクリック、図の余白をドラッグして複数の拠点を選べます。選んだ拠点はまとめて移動できます。</p></div>';
     const panel=treeEl.closest('.org-diagram-panel')||treeEl.parentElement;
     panel.insertBefore(bar, treeEl);
     $('#org-select-all').onclick=()=>selectAllSites(true);
@@ -277,17 +277,6 @@ function ensureOrgToolbars(){
     $('#org-reception-open').onclick=()=>setReception(selectedSiteNodes().map(n=>n.id),false);
     $('#org-reception-pause').onclick=()=>setReception(selectedSiteNodes().map(n=>n.id),true);
   }
-  if(!$('#org-delivery-bulk')){
-    const box=document.createElement('section');
-    box.id='org-delivery-bulk';
-    box.className='org-delivery-bulk request-record';
-    box.hidden=true;
-    box.innerHTML='<h3>選んだ拠点の配送設定</h3><p class="small" id="org-delivery-count"></p><label>配送方法<select id="org-delivery-method"><option value="">未設定</option><option value="自社集配">自社集配</option><option value="福山便">福山便</option><option value="佐川便">佐川便</option><option value="ヤマト便">ヤマト便</option></select></label><fieldset id="org-collection-days" hidden><legend>集配曜日（月〜日・複数可）</legend>'+['月','火','水','木','金','土','日'].map(d=>'<label class="check"><input type="checkbox" value="'+d+'">'+d+'</label>').join('')+'</fieldset><div class="actions"><button type="button" class="primary" id="org-delivery-apply">選んだ拠点に適用</button></div><p class="small">適用した内容は、下の「変更をまとめて保存」で確定します。</p>';
-    const editor=$('#org-editor');
-    if(editor)editor.insertBefore(box, editor.firstChild);
-    $('#org-delivery-method').onchange=()=>{$('#org-collection-days').hidden=$('#org-delivery-method').value!=='自社集配'};
-    $('#org-delivery-apply').onclick=applyDeliveryBulk;
-  }
   if(!$('#org-staff-from-diagram')&&$('#org-staff-none')){
     const wrap=document.createElement('span');wrap.id='org-staff-from-diagram';wrap.className='org-staff-from-diagram';
     wrap.innerHTML='<button type="button" id="org-staff-diagram-add">図で選んだ拠点をチェック</button><button type="button" id="org-staff-diagram-only">図で選んだ拠点だけにする</button>';
@@ -295,9 +284,6 @@ function ensureOrgToolbars(){
     $('#org-staff-diagram-add').onclick=()=>staffFromDiagram(false);
     $('#org-staff-diagram-only').onclick=()=>staffFromDiagram(true);
   }
-  // 「選んだ拠点の配送設定」は「社内担当者を設定」のすぐ下に置く。
-  const access=$('#org-access-section'),bulk=$('#org-delivery-bulk');
-  if(access&&bulk&&access.nextElementSibling!==bulk)access.after(bulk);
   syncStaffDiagramButtons();
   bindRubberBand();
 }
@@ -380,38 +366,8 @@ function onReceptionBadge(e){
 }
 $('#org-tree').addEventListener('click',onReceptionBadge,true);$('#org-tree').addEventListener('keydown',onReceptionBadge,true);
 function selectedSiteNodes(){return currentCompanySites().filter(n=>selectedSites.has(n.id))}
-function renderDeliveryBulk(){
-  syncStaffDiagramButtons();syncSelectToolbar();
-  const box=$('#org-delivery-bulk');
-  if(!box)return;
-  const sites=selectedSiteNodes();
-  box.hidden=!admin()||!sites.length;
-  if($('#org-delivery-count'))$('#org-delivery-count').textContent=sites.length?('選択中の拠点：'+sites.length+'件。配送方法を選んで適用します。'):'';
-  if(!sites.length)return;
-  const methods=[...new Set(sites.map(n=>n.delivery_method||''))];
-  $('#org-delivery-method').value=methods.length===1?methods[0]:'';
-  $('#org-collection-days').hidden=$('#org-delivery-method').value!=='自社集配';
-  const daySet=new Set();
-  let mixed=false;
-  sites.forEach((n,i)=>{
-    const days=n.collection_days||[];
-    if(i===0)days.forEach(d=>daySet.add(d));
-    else if(days.join()!==[...daySet].join())mixed=true;
-  });
-  $('#org-collection-days').querySelectorAll('input').forEach(inp=>{inp.checked=!mixed&&daySet.has(inp.value)});
-}
-function applyDeliveryBulk(){
-  const sites=selectedSiteNodes();
-  if(!sites.length)return notice('先に拠点を選んでください。');
-  const method=$('#org-delivery-method').value;
-  if(method&&!['自社集配','福山便','佐川便','ヤマト便'].includes(method))return notice('配送方法を確認してください。');
-  const days=method==='自社集配'?[...$('#org-collection-days').querySelectorAll('input:checked')].map(x=>x.value):[];
-  sites.forEach(n=>{n.delivery_method=method;n.collection_days=days});
-  mark();
-  tree();
-  renderDeliveryBulk();
-  notice('選んだ拠点'+sites.length+'件に配送設定を適用しました。最後に「変更をまとめて保存」を押してください。');
-}
+function renderDeliveryBulk(){syncStaffDiagramButtons();syncSelectToolbar()}
+function applyDeliveryBulk(){}
 function bindRubberBand(){
   const canvas=$('#org-tree');
   if(!canvas||canvas.dataset.rubberBound)return;
@@ -448,12 +404,12 @@ function bindRubberBand(){
         });
         if(selectedSites.size){const first=[...selectedSites][0];diagramSelection=first;lastSiteClick=first}
         tree();
-        renderDeliveryBulk();
+        
       }else if(!ev.ctrlKey&&!ev.metaKey&&!ev.shiftKey&&selectedSites.size){
         // 余白をクリック（ほぼ動かさない）したら、拠点の複数選択だけを解除する（未保存の変更はそのまま）。
         selectedSites=new Set();lastSiteClick=null;
         tree();
-        renderDeliveryBulk();
+        
       }
       band=null;
     };
@@ -474,7 +430,7 @@ $('#org-page-apply').onclick=()=>{if(!admin())return;if(pending.has('node')||pen
 $('#org-page-preview').onclick=async()=>{const id=$('#org-request-page').value;if(!id)return notice('作成したページを選択してください。');if(dirty||pending.size)return notice('先に「ページ・利用者の設定を保存」を押してください。');try{await desk().loadSettings(null,id)}catch(e){notice(e.message)}};
 $('#org-page-delete').onclick=()=>{const id=$('#org-request-page').value;if(!admin()||!id)return notice('削除するページを選んでください。');if(org.customer_scopes.some(s=>s.page_id===id))return notice('このページを利用する人が設定されています。先にその人の利用ページを変更してください。');if(!confirm('このページを編集中の一覧から削除しますか？制服・拠点は削除されません。'))return;org.request_pages=org.request_pages.filter(p=>p.id!==id);pending.delete('page');mark();scopeSelectors()};
 $('#org-account-page').onchange=()=>{$('#org-account-direct-fields').hidden=!!$('#org-account-page').value;mark('account')};
-if(!document.getElementById('collection-days-import-js')){const sc=document.createElement('script');sc.id='collection-days-import-js';sc.src='/collection-days-import.js?v=20261126_collection_import';document.head.appendChild(sc)}
+
 })();
 
 

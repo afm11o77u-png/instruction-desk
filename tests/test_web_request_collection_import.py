@@ -133,7 +133,8 @@ class SundayTest(unittest.TestCase):
         self.assertTrue(delivery.is_allowed('2026-11-29', '2026-11-28', '自社集配', ['日']))  # 2026-11-29は日曜
         js = (ROOT / 'request-web.js').read_text(encoding='utf-8')
         self.assertIn("COLLECTION_DAYS=['月','火','水','木','金','土','日']", js)
-        self.assertIn('集配曜日（月〜日・複数可）', (ROOT / 'request-organizations.js').read_text(encoding='utf-8'))
+        self.assertIn('集配曜日', (ROOT / 'request-web.js').read_text(encoding='utf-8'))
+        self.assertIn('details-collection-import-actions', (ROOT / 'collection-days-import.js').read_text(encoding='utf-8'))
         self.assertIn('/collection-days-import.js', (ROOT / 'server.py').read_text(encoding='utf-8'))
 
 
