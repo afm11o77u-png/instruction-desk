@@ -1086,7 +1086,7 @@
   };
 
   const facts = (items) => '<dl class="facts">' + items.map(([label, value]) =>
-    `<div><dt>${label}</dt><dd>${esc(value || '—')}</dd></div>`
+    `<div><dt>${label}</dt><dd>${value == null || value === undefined ? '—' : esc(value)}</dd></div>`
   ).join('') + '</dl>';
 
   async function openDetail(id, entity = ledgerEntity()) {

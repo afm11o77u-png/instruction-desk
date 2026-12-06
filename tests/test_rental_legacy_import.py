@@ -465,6 +465,111 @@ class LegacyImportTest(unittest.TestCase):
             c.commit()
             self.assertEqual(c.execute("SELECT COUNT(*) FROM wearers WHERE employee_code=''").fetchone()[0], 2)
 
+    def test_schema6_migrate_keeps_child_foreign_keys(self):
+        legacy_path = Path(self.temp.name) / 'legacy-schema5-fk.sqlite3'
+        with sqlite3.connect(legacy_path) as c:
+            c.execute('PRAGMA foreign_keys=ON')
+            c.executescript("""
+                CREATE TABLE rental_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+                INSERT INTO rental_meta VALUES('schema_version','5');
+                CREATE TABLE contracts(
+                    id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL,
+                    start_date TEXT NOT NULL,end_date TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',
+                    active INTEGER NOT NULL DEFAULT 1,source_ref TEXT UNIQUE,version INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE,
+                    service_type TEXT NOT NULL DEFAULT 'レンタル',default_ownership TEXT NOT NULL DEFAULT '自社所有',
+                    barcode_color TEXT NOT NULL DEFAULT '',name_color TEXT NOT NULL DEFAULT ''
+                );
+                CREATE TABLE wearers(
+                    id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,employee_code TEXT NOT NULL DEFAULT '',
+                    name TEXT NOT NULL,kana TEXT NOT NULL DEFAULT '',site_id TEXT,department TEXT NOT NULL DEFAULT '',
+                    contract_id INTEGER REFERENCES contracts(id),status TEXT NOT NULL DEFAULT '在籍',
+                    joined_date TEXT NOT NULL DEFAULT '',left_date TEXT NOT NULL DEFAULT '',
+                    size_notes TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',
+                    version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,
+                    external_key TEXT UNIQUE,staff_code TEXT NOT NULL DEFAULT '',barcode_color TEXT NOT NULL DEFAULT '',
+                    name_color TEXT NOT NULL DEFAULT '',name_label TEXT NOT NULL DEFAULT '',
+                    service_start_date TEXT NOT NULL DEFAULT '',
+                    UNIQUE(customer_id,employee_code)
+                );
+                CREATE TABLE units(
+                    id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,asset_code TEXT NOT NULL UNIQUE,
+                    barcode TEXT NOT NULL UNIQUE,customer_product_id INTEGER NOT NULL,product_id INTEGER NOT NULL,
+                    size TEXT NOT NULL,status TEXT NOT NULL DEFAULT '待機',acquired_date TEXT NOT NULL DEFAULT '',
+                    notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,external_key TEXT UNIQUE,ownership TEXT NOT NULL DEFAULT '未確認'
+                );
+                CREATE TABLE loans(
+                    id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,
+                    unit_id INTEGER NOT NULL REFERENCES units(id),
+                    wearer_id INTEGER NOT NULL REFERENCES wearers(id),
+                    contract_id INTEGER NOT NULL REFERENCES contracts(id),
+                    issued_date TEXT NOT NULL,returned_date TEXT,issued_snapshot TEXT NOT NULL,
+                    return_notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,updated_at TEXT NOT NULL,relation_type TEXT NOT NULL DEFAULT '貸与'
+                );
+                CREATE TABLE wearer_contracts(
+                    wearer_id INTEGER NOT NULL REFERENCES wearers(id),
+                    contract_id INTEGER NOT NULL REFERENCES contracts(id),
+                    PRIMARY KEY(wearer_id,contract_id)
+                );
+                CREATE TABLE wearer_legacy(
+                    wearer_id INTEGER PRIMARY KEY REFERENCES wearers(id),
+                    kid TEXT UNIQUE,old_customer_code TEXT NOT NULL DEFAULT '',
+                    set_code TEXT NOT NULL DEFAULT '',move_to TEXT NOT NULL DEFAULT '',
+                    personal_code TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL
+                );
+                CREATE TABLE events(
+                    id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,entity TEXT NOT NULL,entity_id INTEGER NOT NULL,
+                    action TEXT NOT NULL,actor TEXT NOT NULL,at TEXT NOT NULL,payload TEXT NOT NULL
+                );
+                INSERT INTO contracts(id,customer_id,name,kind,start_date,created_at,updated_at)
+                VALUES(10,1,'旧契約','個人レンタル','2020-01-01','2020-01-01T00:00:00','2020-01-01T00:00:00');
+                INSERT INTO wearers(id,customer_id,employee_code,name,contract_id,created_at,updated_at)
+                VALUES(7,1,'KEEP','残す人',10,'2020-01-01T00:00:00','2020-01-01T00:00:00');
+                INSERT INTO units(id,customer_id,asset_code,barcode,customer_product_id,product_id,size,created_at,updated_at)
+                VALUES(3,1,'RU-00000003','BC-3',10,1,'M','2020-01-01T00:00:00','2020-01-01T00:00:00');
+                INSERT INTO loans(id,customer_id,unit_id,wearer_id,contract_id,issued_date,issued_snapshot,created_at,updated_at)
+                VALUES(5,1,3,7,10,'2020-02-01','{}','2020-02-01T00:00:00','2020-02-01T00:00:00');
+                INSERT INTO wearer_contracts(wearer_id,contract_id) VALUES(7,10);
+                INSERT INTO wearer_legacy(wearer_id,kid,old_customer_code,personal_code,created_at,updated_at)
+                VALUES(7,'K-LEG','OLD1','KEEP残す人','2020-01-01T00:00:00','2020-01-01T00:00:00');
+            """)
+            self.assertEqual(c.execute('PRAGMA foreign_keys').fetchone()[0], 1)
+            self.assertEqual(list(c.execute('PRAGMA foreign_key_check')), [])
+            c.commit()
+        r.initialize(legacy_path)
+        with r.connection(legacy_path) as c:
+            self.assertEqual(c.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0], '6')
+            self.assertEqual(list(c.execute('PRAGMA foreign_key_check')), [])
+            wearer = dict(c.execute(
+                'SELECT id,employee_code,name,contract_id FROM wearers WHERE id=7'
+            ).fetchone())
+            self.assertEqual(wearer, dict(id=7, employee_code='KEEP', name='残す人', contract_id=10))
+            self.assertEqual(
+                dict(c.execute('SELECT wearer_id,contract_id FROM wearer_contracts').fetchone()),
+                dict(wearer_id=7, contract_id=10),
+            )
+            leg = dict(c.execute(
+                'SELECT wearer_id,kid,personal_code FROM wearer_legacy WHERE wearer_id=7'
+            ).fetchone())
+            self.assertEqual(leg, dict(wearer_id=7, kid='K-LEG', personal_code='KEEP残す人'))
+            loan = dict(c.execute(
+                'SELECT id,unit_id,wearer_id,contract_id FROM loans WHERE id=5'
+            ).fetchone())
+            self.assertEqual(loan, dict(id=5, unit_id=3, wearer_id=7, contract_id=10))
+            c.execute(
+                "INSERT INTO wearers(customer_id,employee_code,name,created_at,updated_at) "
+                "VALUES(1,'','空1','2020-01-01T00:00:00','2020-01-01T00:00:00')"
+            )
+            c.execute(
+                "INSERT INTO wearers(customer_id,employee_code,name,created_at,updated_at) "
+                "VALUES(1,'','空2','2020-01-01T00:00:00','2020-01-01T00:00:00')"
+            )
+            c.commit()
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM wearers WHERE employee_code=''").fetchone()[0], 2)
+            self.assertEqual(list(c.execute('PRAGMA foreign_key_check')), [])
+
     def test_error_overflow_reports_remaining(self):
         rows = [
             dict(KID=f'KE{i}', 顧客コード='OLD1', 契約区分='P', 部署名='営業部',

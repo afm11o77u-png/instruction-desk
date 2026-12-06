@@ -53,11 +53,13 @@ def _backup_before_schema6(path):
 
 
 def _migrate_optional_employee_code(c):
-    """空の管理番号が複数あっても保存できるよう、顧客内一意を部分インデックスに切り替える。"""
+    """空の管理番号が複数あっても保存できるよう、顧客内一意を部分インデックスに切り替える。
+
+    呼び出し側がトランザクション開始前に PRAGMA foreign_keys=OFF しておくこと。
+    """
     if not _wearers_has_employee_unique_constraint(c):
         return
     cols=[r[1] for r in c.execute('PRAGMA table_info(wearers)')]
-    c.execute('PRAGMA foreign_keys=OFF')
     c.execute("""CREATE TABLE wearers_new(
         id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,employee_code TEXT NOT NULL DEFAULT '',
         name TEXT NOT NULL,kana TEXT NOT NULL DEFAULT '',site_id TEXT,department TEXT NOT NULL DEFAULT '',
@@ -73,7 +75,6 @@ def _migrate_optional_employee_code(c):
     c.execute('DROP TABLE wearers')
     c.execute('ALTER TABLE wearers_new RENAME TO wearers')
     c.execute('CREATE INDEX IF NOT EXISTS wearers_customer ON wearers(customer_id,status,id)')
-    c.execute('PRAGMA foreign_keys=ON')
 
 
 def initialize(path):
@@ -84,60 +85,73 @@ def initialize(path):
     if needs_employee_migrate:
         _backup_before_schema6(path)
     with closing(sqlite3.connect(path,timeout=15)) as c:
-        c.execute('PRAGMA foreign_keys=ON')
-        c.execute('BEGIN IMMEDIATE')
-        for table,columns in {
-            'contracts':{
-                'service_type':"TEXT NOT NULL DEFAULT 'レンタル'",
-                'default_ownership':"TEXT NOT NULL DEFAULT '自社所有'",
-                'barcode_color':"TEXT NOT NULL DEFAULT ''",
-                'name_color':"TEXT NOT NULL DEFAULT ''",
-            },
-            'units':{'ownership':"TEXT NOT NULL DEFAULT '未確認'"},
-            'loans':{'relation_type':"TEXT NOT NULL DEFAULT '貸与'"},
-            'wearers':{
-                'staff_code':"TEXT NOT NULL DEFAULT ''",
-                'barcode_color':"TEXT NOT NULL DEFAULT ''",
-                'name_color':"TEXT NOT NULL DEFAULT ''",
-                'name_label':"TEXT NOT NULL DEFAULT ''",
-                'service_start_date':"TEXT NOT NULL DEFAULT ''",
-            },
-        }.items():
-            existing_columns={r[1] for r in c.execute('PRAGMA table_info('+table+')')}
-            for name,definition in columns.items():
-                if name not in existing_columns:c.execute('ALTER TABLE '+table+' ADD COLUMN '+name+' '+definition)
-        c.execute('CREATE TABLE IF NOT EXISTS wearer_contracts(wearer_id INTEGER NOT NULL REFERENCES wearers(id),contract_id INTEGER NOT NULL REFERENCES contracts(id),PRIMARY KEY(wearer_id,contract_id))')
-        c.execute("""CREATE TABLE IF NOT EXISTS wearer_legacy(
-            wearer_id INTEGER PRIMARY KEY REFERENCES wearers(id),
-            kid TEXT UNIQUE,
-            old_customer_code TEXT NOT NULL DEFAULT '',
-            set_code TEXT NOT NULL DEFAULT '',
-            move_to TEXT NOT NULL DEFAULT '',
-            personal_code TEXT NOT NULL DEFAULT '',
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        )""")
-        legacy_cols={r[1] for r in c.execute('PRAGMA table_info(wearer_legacy)')}
-        if 'personal_code' not in legacy_cols:
-            c.execute("ALTER TABLE wearer_legacy ADD COLUMN personal_code TEXT NOT NULL DEFAULT ''")
-        c.execute("""CREATE TABLE IF NOT EXISTS legacy_import_customer_map(
-            old_code TEXT PRIMARY KEY,
-            customer_id INTEGER NOT NULL,
-            site_id TEXT NOT NULL DEFAULT '',
-            updated_at TEXT NOT NULL
-        )""")
-        map_cols={r[1] for r in c.execute('PRAGMA table_info(legacy_import_customer_map)')}
-        if 'site_id' not in map_cols:
-            c.execute("ALTER TABLE legacy_import_customer_map ADD COLUMN site_id TEXT NOT NULL DEFAULT ''")
-        version=c.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0]
-        if version=='1':
-            c.execute('INSERT OR IGNORE INTO wearer_contracts SELECT id,contract_id FROM wearers WHERE contract_id IS NOT NULL')
-        if version in ('1','2'):
-            c.execute("UPDATE wearers SET service_start_date=joined_date WHERE IFNULL(service_start_date,'')='' AND IFNULL(joined_date,'')!=''")
-        if version in ('1','2','3','4','5'):
-            _migrate_optional_employee_code(c)
-        c.execute("CREATE UNIQUE INDEX IF NOT EXISTS wearers_customer_employee_code ON wearers(customer_id, employee_code) WHERE IFNULL(employee_code,'') != ''")
-        c.execute("UPDATE rental_meta SET value='6' WHERE key='schema_version'");c.commit()
+        # SQLite: foreign_keys はトランザクション中に切り替えても効かない。表作り直し前に OFF にする。
+        c.execute('PRAGMA foreign_keys='+('OFF' if needs_employee_migrate else 'ON'))
+        try:
+            c.execute('BEGIN IMMEDIATE')
+            try:
+                for table,columns in {
+                    'contracts':{
+                        'service_type':"TEXT NOT NULL DEFAULT 'レンタル'",
+                        'default_ownership':"TEXT NOT NULL DEFAULT '自社所有'",
+                        'barcode_color':"TEXT NOT NULL DEFAULT ''",
+                        'name_color':"TEXT NOT NULL DEFAULT ''",
+                    },
+                    'units':{'ownership':"TEXT NOT NULL DEFAULT '未確認'"},
+                    'loans':{'relation_type':"TEXT NOT NULL DEFAULT '貸与'"},
+                    'wearers':{
+                        'staff_code':"TEXT NOT NULL DEFAULT ''",
+                        'barcode_color':"TEXT NOT NULL DEFAULT ''",
+                        'name_color':"TEXT NOT NULL DEFAULT ''",
+                        'name_label':"TEXT NOT NULL DEFAULT ''",
+                        'service_start_date':"TEXT NOT NULL DEFAULT ''",
+                    },
+                }.items():
+                    existing_columns={r[1] for r in c.execute('PRAGMA table_info('+table+')')}
+                    for name,definition in columns.items():
+                        if name not in existing_columns:c.execute('ALTER TABLE '+table+' ADD COLUMN '+name+' '+definition)
+                c.execute('CREATE TABLE IF NOT EXISTS wearer_contracts(wearer_id INTEGER NOT NULL REFERENCES wearers(id),contract_id INTEGER NOT NULL REFERENCES contracts(id),PRIMARY KEY(wearer_id,contract_id))')
+                c.execute("""CREATE TABLE IF NOT EXISTS wearer_legacy(
+                    wearer_id INTEGER PRIMARY KEY REFERENCES wearers(id),
+                    kid TEXT UNIQUE,
+                    old_customer_code TEXT NOT NULL DEFAULT '',
+                    set_code TEXT NOT NULL DEFAULT '',
+                    move_to TEXT NOT NULL DEFAULT '',
+                    personal_code TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )""")
+                legacy_cols={r[1] for r in c.execute('PRAGMA table_info(wearer_legacy)')}
+                if 'personal_code' not in legacy_cols:
+                    c.execute("ALTER TABLE wearer_legacy ADD COLUMN personal_code TEXT NOT NULL DEFAULT ''")
+                c.execute("""CREATE TABLE IF NOT EXISTS legacy_import_customer_map(
+                    old_code TEXT PRIMARY KEY,
+                    customer_id INTEGER NOT NULL,
+                    site_id TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL
+                )""")
+                map_cols={r[1] for r in c.execute('PRAGMA table_info(legacy_import_customer_map)')}
+                if 'site_id' not in map_cols:
+                    c.execute("ALTER TABLE legacy_import_customer_map ADD COLUMN site_id TEXT NOT NULL DEFAULT ''")
+                version=c.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0]
+                if version=='1':
+                    c.execute('INSERT OR IGNORE INTO wearer_contracts SELECT id,contract_id FROM wearers WHERE contract_id IS NOT NULL')
+                if version in ('1','2'):
+                    c.execute("UPDATE wearers SET service_start_date=joined_date WHERE IFNULL(service_start_date,'')='' AND IFNULL(joined_date,'')!=''")
+                if version in ('1','2','3','4','5'):
+                    _migrate_optional_employee_code(c)
+                c.execute("CREATE UNIQUE INDEX IF NOT EXISTS wearers_customer_employee_code ON wearers(customer_id, employee_code) WHERE IFNULL(employee_code,'') != ''")
+                c.execute("UPDATE rental_meta SET value='6' WHERE key='schema_version'")
+                if needs_employee_migrate:
+                    violations=list(c.execute('PRAGMA foreign_key_check'))
+                    if violations:
+                        raise RuntimeError('スキーマ移行後の外部キー検査に失敗しました。')
+                c.commit()
+            except Exception:
+                c.rollback()
+                raise
+        finally:
+            c.execute('PRAGMA foreign_keys=ON')
 
 
 @contextmanager
