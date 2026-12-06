@@ -34,7 +34,7 @@ class RestructurePhase1Test(unittest.TestCase):
     def test_schema_version_and_employee_code_kept(self):
         ver = r.connection(self.path)
         with r.connection(self.path) as c:
-            self.assertEqual(c.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0], '3')
+            self.assertEqual(c.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0], '4')
             cols = {row[1] for row in c.execute('PRAGMA table_info(wearers)')}
             for name in ('staff_code', 'barcode_color', 'name_color', 'name_label', 'service_start_date'):
                 self.assertIn(name, cols)

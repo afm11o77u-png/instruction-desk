@@ -1147,19 +1147,31 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 })
         return self.reply(416, b'', content_type, {'Content-Range': f'bytes */{size}'})
 
-    def serve_rental(self, path, save=False):
+    def serve_rental(self, path, save=False, legacy=False):
         with closing(connect()) as c:
             user=self.session_user(c)
             if not user:return self.reply(401, {'error':'ログインしてからレンタル管理を開いてください。'})
             if not rental_management.can_open(user):return self.reply(403, {'error':'レンタル管理を利用する権限がありません。'})
-            if path in ('/rental','/rental/app.js','/rental/style.css') and not save:
+            if path in ('/rental','/rental/app.js','/rental/style.css') and not save and not legacy:
                 files={'/rental':('index.html','text/html; charset=utf-8'),'/rental/app.js':('app.js','application/javascript; charset=utf-8'),'/rental/style.css':('style.css','text/css; charset=utf-8')}
                 name,ctype=files[path]
                 return self.reply(200,(ROOT/'rental_management'/name).read_bytes(),ctype)
             if migration.is_busy():return self.reply(503, {'error':'データ移行中です。完了してからレンタル管理を開いてください。'})
             try:
-                data=rental_management.catalog(c,STOCK_DB,user)
+                from rental_management import legacy_import as rental_legacy
+                real=self.session_user(c, apply_view_as=False)
+                can_import=rental_legacy.can_import(real, getattr(self,'view_as',None))
+                data=rental_management.catalog(c,STOCK_DB,user,can_import=can_import)
                 common_contracts.synchronize(RENTAL_DB,data)
+                if legacy:
+                    if not can_import:return self.reply(403, {'error':'旧データの取り込みは主管理者・管理者が行えます。'})
+                    length=int(self.headers.get('Content-Length') or 0)
+                    if not 0<length<=12_000_000:raise ValueError('送信する内容を確認してください。')
+                    body=json.loads(self.rfile.read(length))
+                    if not isinstance(body,dict):raise ValueError('送信する内容を確認してください。')
+                    if path=='/api/rental/legacy_import_preview':
+                        return self.reply(200,rental_legacy.preview(RENTAL_DB,data,body))
+                    return self.reply(200,rental_legacy.apply(RENTAL_DB,data,real,body,backup_dir=ROOT/'data'/'backups'))
                 if save:
                     if not rental_management.can_write(user):return self.reply(403, {'error':'登録・貸与を行う権限がありません。'})
                     length=int(self.headers.get('Content-Length') or 0)
@@ -1169,7 +1181,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 from urllib.parse import parse_qs as _rental_qs,urlparse as _rental_url
                 params={k:v[0] for k,v in _rental_qs(_rental_url(self.path).query).items()}
                 if path=='/api/rental/catalog':
-                    data['user']={'name':user['name'],'role':user['role']}
+                    data['user']={'name':user['name'],'role':user['role'],'manage':bool(user['manage']),'canImport':can_import}
                     return self.reply(200,data)
                 return self.reply(200,rental_management.get(RENTAL_DB,data,params))
             except PermissionError as e:return self.reply(403,{'error':str(e)})
@@ -1816,6 +1828,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if migration.is_busy() and not route.startswith('/api/migration/'):
             return self.reply(503, {'error':'移行処理の実行中です。完了するまで操作を待ってください。'})
         if route == '/api/rental/save':return self.serve_rental(route,save=True)
+        if route in ('/api/rental/legacy_import_preview','/api/rental/legacy_import'):return self.serve_rental(route,legacy=True)
         if route == '/api/contact-note': return self.serve_personal_note(save=True, shared=True)
         if route == '/api/personal-formats': return self.serve_personal_formats(save=True)
         if route == '/api/personal-note': return self.serve_personal_note(save=True)
