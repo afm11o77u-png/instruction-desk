@@ -232,6 +232,102 @@ class LegacyImportTest(unittest.TestCase):
             self.assertEqual(leg['kid'], 'KC')
             self.assertEqual(leg['personal_code'], '1500検証')
 
+    def test_duplicate_kid_marks_all_rows_and_writes_none(self):
+        rows = [
+            dict(KID='KDUP', 顧客コード='C001', 契約区分='P', 部署名='営業部', 個人コード='2101甲', 個人名='甲野',
+                 レンタル開始日='2024-04-01'),
+            dict(KID='KDUP', 顧客コード='C001', 契約区分='P', 部署名='営業部', 個人コード='2102乙', 個人名='乙野',
+                 レンタル開始日='2024-04-01'),
+            dict(KID='KOK1', 顧客コード='C001', 契約区分='P', 部署名='営業部', 個人コード='2103丙', 個人名='丙野',
+                 レンタル開始日='2024-04-01'),
+        ]
+        blob = _xlsx(rows)
+        raw = _b64(blob)
+        plan = legacy.preview(self.path, self.data, dict(file=raw, filename='dummy.xlsx'))
+        self.assertEqual(plan['counts']['errors'], 2)
+        self.assertEqual(plan['counts']['import_new'], 1)
+        reasons = {e['reason'] for e in plan['errors']}
+        self.assertEqual(reasons, {'ファイル内でKIDが重複しています'})
+        self.assertEqual({e['row'] for e in plan['errors']}, {2, 3})
+        text = json.dumps(plan, ensure_ascii=False)
+        self.assertNotIn('甲野', text)
+        self.assertNotIn('2101', text)
+        result = legacy.apply(
+            self.path, self.data, self.owner,
+            dict(
+                file=raw, filename='dummy.xlsx', confirm=True, file_hash=plan['file_hash'],
+                customer_map=plan['customer_map'], existing_kid_policy='skip',
+                expected=dict(import_new=1, import_update=0, errors=2),
+            ),
+            backup_dir=self.backup,
+        )
+        self.assertEqual(result['saved'], 1)
+        codes = {w['employee_code'] for w in r.get(self.path, self.data, dict(entity='wearers'))['rows']}
+        self.assertEqual(codes, {'2103'})
+        with r.connection(self.path) as c:
+            self.assertIsNone(c.execute("SELECT 1 FROM wearer_legacy WHERE kid='KDUP'").fetchone())
+
+    def test_duplicate_employee_in_file_marks_all_rows_and_writes_none(self):
+        rows = [
+            dict(KID='KE1', 顧客コード='C001', 契約区分='P', 部署名='営業部', 個人コード='3100丁', 個人名='丁野',
+                 レンタル開始日='2024-04-01'),
+            dict(KID='KE2', 顧客コード='C001', 契約区分='P', 部署名='営業部', 個人コード='3100戊', 個人名='戊野',
+                 レンタル開始日='2024-04-01'),
+            dict(KID='KE3', 顧客コード='C001', 契約区分='P', 部署名='営業部', 個人コード='3101己', 個人名='己野',
+                 レンタル開始日='2024-04-01'),
+        ]
+        blob = _xlsx(rows)
+        raw = _b64(blob)
+        plan = legacy.preview(self.path, self.data, dict(file=raw, filename='dummy.xlsx'))
+        self.assertEqual(plan['counts']['errors'], 2)
+        self.assertEqual(plan['counts']['import_new'], 1)
+        self.assertEqual({e['reason'] for e in plan['errors']}, {'同じ会社内で管理番号が重複しています'})
+        self.assertEqual({e['row'] for e in plan['errors']}, {2, 3})
+        text = json.dumps(plan, ensure_ascii=False)
+        self.assertNotIn('丁野', text)
+        self.assertNotIn('3100', text)
+        result = legacy.apply(
+            self.path, self.data, self.owner,
+            dict(
+                file=raw, filename='dummy.xlsx', confirm=True, file_hash=plan['file_hash'],
+                customer_map=plan['customer_map'], existing_kid_policy='skip',
+                expected=dict(import_new=1, import_update=0, errors=2),
+            ),
+            backup_dir=self.backup,
+        )
+        self.assertEqual(result['saved'], 1)
+        wearers = r.get(self.path, self.data, dict(entity='wearers'))['rows']
+        self.assertEqual({w['employee_code'] for w in wearers}, {'3101'})
+        self.assertEqual(sum(1 for w in wearers if w['employee_code'] == '3100'), 0)
+
+    def test_personal_code_without_leading_digits_is_error(self):
+        rows = [
+            dict(KID='KN1', 顧客コード='C001', 契約区分='P', 部署名='営業部', 個人コード='氏名のみ', 個人名='仮名',
+                 レンタル開始日='2024-04-01'),
+            dict(KID='KN2', 顧客コード='C001', 契約区分='P', 部署名='営業部', 個人コード='4200実', 個人名='実名',
+                 レンタル開始日='2024-04-01'),
+        ]
+        blob = _xlsx(rows)
+        raw = _b64(blob)
+        plan = legacy.preview(self.path, self.data, dict(file=raw, filename='dummy.xlsx'))
+        self.assertEqual(plan['counts']['errors'], 1)
+        self.assertEqual(plan['counts']['import_new'], 1)
+        self.assertEqual(plan['errors'][0]['reason'], '個人コードから管理番号を取れません')
+        text = json.dumps(plan, ensure_ascii=False)
+        self.assertNotIn('仮名', text)
+        self.assertNotIn('氏名のみ', text)
+        result = legacy.apply(
+            self.path, self.data, self.owner,
+            dict(
+                file=raw, filename='dummy.xlsx', confirm=True, file_hash=plan['file_hash'],
+                customer_map=plan['customer_map'], existing_kid_policy='skip',
+                expected=dict(import_new=1, import_update=0, errors=1),
+            ),
+            backup_dir=self.backup,
+        )
+        self.assertEqual(result['saved'], 1)
+        self.assertEqual({w['employee_code'] for w in r.get(self.path, self.data, dict(entity='wearers'))['rows']}, {'4200'})
+
 
 class LegacyImportHTTPTest(unittest.TestCase):
     def setUp(self):

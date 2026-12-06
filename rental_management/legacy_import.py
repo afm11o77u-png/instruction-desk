@@ -393,8 +393,22 @@ def build_plan(path, data, table, *, customer_map=None, existing_kid_policy='ski
     notes_split = Counter()
     contract_miss = Counter()
     end_date_ignored = 0
-    kid_in_file = {}
-    employee_in_file = {}
+
+    kid_counts = Counter()
+    employee_rows = {}
+    for row_no, cells in table:
+        if is_deleted(cells.get('削除フラグ')):
+            continue
+        kid = cell_text(cells.get('KID'))
+        if kid:
+            kid_counts[kid] += 1
+        old_code = cell_text(cells.get('顧客コード'))
+        target_cid = customer_map.get(old_code)
+        employee_code = employee_from_personal(cells.get('個人コード'))
+        if target_cid is not None and employee_code:
+            employee_rows.setdefault((target_cid, employee_code), []).append(row_no)
+    duplicate_kids = {kid for kid, n in kid_counts.items() if n > 1}
+    duplicate_employees = {key for key, rows in employee_rows.items() if len(rows) > 1}
 
     with rental.connection(path) as c:
         for row_no, cells in table:
@@ -415,10 +429,9 @@ def build_plan(path, data, table, *, customer_map=None, existing_kid_policy='ski
             if not kid:
                 errors.append(dict(row=row_no, reason='KIDが空です'))
                 continue
-            if kid in kid_in_file:
+            if kid in duplicate_kids:
                 errors.append(dict(row=row_no, reason='ファイル内でKIDが重複しています'))
                 continue
-            kid_in_file[kid] = row_no
 
             if not name:
                 errors.append(dict(row=row_no, reason='個人名が空です'))
@@ -460,6 +473,10 @@ def build_plan(path, data, table, *, customer_map=None, existing_kid_policy='ski
                 skip_unmapped += 1
                 continue
 
+            if (target_cid, employee_code) in duplicate_employees:
+                errors.append(dict(row=row_no, reason='同じ会社内で管理番号が重複しています'))
+                continue
+
             existing = find_by_kid(c, kid)
             if existing:
                 if existing['customer_id'] != target_cid:
@@ -469,11 +486,6 @@ def build_plan(path, data, table, *, customer_map=None, existing_kid_policy='ski
                     skip_existing += 1
                     continue
 
-            emp_key = (target_cid, employee_code)
-            prev = employee_in_file.get(emp_key)
-            if prev and prev['kid'] != kid:
-                errors.append(dict(row=row_no, reason='同じ会社内で管理番号が重複しています'))
-                continue
             clash = c.execute(
                 'SELECT id,external_key FROM wearers WHERE customer_id=? AND employee_code=?',
                 (target_cid, employee_code),
@@ -483,7 +495,6 @@ def build_plan(path, data, table, *, customer_map=None, existing_kid_policy='ski
                 if not same:
                     errors.append(dict(row=row_no, reason='既存の着用者と管理番号が衝突しています'))
                     continue
-            employee_in_file[emp_key] = dict(kid=kid, row=row_no)
 
             if not service_code:
                 service_types = ()
