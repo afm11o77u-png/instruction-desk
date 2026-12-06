@@ -1187,7 +1187,7 @@
         if (!event) return;
         const p = event.payload || {};
         const labels = {
-          name: '名称', employee_code: '社員・管理番号', department: '所属部署', service_type: '取引区分',
+          name: '名称', employee_code: '管理番号', department: '所属部署', service_type: '取引区分',
           default_ownership: '所有区分の初期値', ownership: '所有区分', kind: '契約形態',
           start_date: '契約開始日', end_date: '契約終了日', size_notes: 'サイズ情報',
           barcode: '個体バーコード', size: 'サイズ', status: '状態', issued_date: '貸与日',
