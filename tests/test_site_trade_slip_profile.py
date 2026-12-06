@@ -15,9 +15,9 @@ class RedirectedHooksTest(unittest.TestCase):
         self.assertIn('details-site-profile', js)
         self.assertIn('bulk_site_profile', js)
         self.assertNotIn('tradeTypes', js)
-        self.assertIn('20261206_destprof', server)
+        self.assertIn('20261206_cleaningfee', server)
         self.assertNotIn('details-site-profile', html)
-        self.assertNotIn('20261206_destprof', html)
+        self.assertNotIn('20261206_cleaningfee', html)
 
 
 if __name__ == '__main__':

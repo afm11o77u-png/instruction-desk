@@ -1,0 +1,218 @@
+"""クリーニング料金：validate・保存確認・権限・範囲（ダミーのみ）。"""
+from __future__ import annotations
+
+import copy
+import unittest
+from contextlib import closing
+from pathlib import Path
+
+import stock
+import test_web_request_settings as fixture
+import web_request_cleaning_fees as fees
+import web_request_department_registry as registry
+import web_request_organizations as org
+import web_requests as w
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _uniform(hid, **extra):
+    row = dict(
+        id='u-' + str(hid), customer_product_id=hid, product_id=1,
+        display_name='', description='', default_qty=3, sort_order=1,
+        photo='', active=True, hem_processing=False, processing_days=0,
+    )
+    row.update(extra)
+    return row
+
+
+class NormalizeFeeTest(unittest.TestCase):
+    def test_values(self):
+        self.assertIsNone(fees.normalize_fee(None))
+        self.assertIsNone(fees.normalize_fee(''))
+        self.assertEqual(fees.normalize_fee(0), 0)
+        self.assertEqual(fees.normalize_fee(1200), 1200)
+        with self.assertRaises(ValueError):
+            fees.normalize_fee(-1)
+        with self.assertRaises(ValueError):
+            fees.normalize_fee(1.5)
+        with self.assertRaises(ValueError):
+            fees.normalize_fee(True)
+        with self.assertRaises(ValueError):
+            fees.normalize_fee(fees.FEE_MAX + 1)
+
+
+class ValidateKeepsFeeTest(unittest.TestCase):
+    def setUp(self):
+        self.f = fixture.SettingsTest()
+        self.f.setUp()
+        self.c, self.path, self.owner = self.f.c, self.f.path, self.f.owner
+        data = w.state(self.c, self.path, self.owner)
+        self.data = data
+        self.handle = next(h for h in data['handles'] if h['customer_id'] == 1)
+
+    def tearDown(self):
+        self.f.tearDown()
+
+    def _cfg(self, service, fee=None, include_fee=True):
+        u = _uniform(self.handle['id'], default_qty=None if service in ('CL', 'クリーニングのみ') else 3)
+        if include_fee:
+            if fee is None:
+                u['cleaning_fee'] = None
+            else:
+                u['cleaning_fee'] = fee
+        base = w.default_config()
+        base['departments'] = [dict(id='dep1', name='本社', contracts=[dict(
+            id='con1', name='契約A', kind='リース' if service == 'リース' else 'その他',
+            default_qty=None if service in ('CL', 'クリーニングのみ') else 3,
+            active=True, service_type=service,
+            default_ownership='顧客所有' if service in ('CL', 'クリーニングのみ') else '自社所有',
+            start_date='', end_date='', notes='', uniforms=[u],
+        )])]
+        return base
+
+    def test_lease_cl_cleaning_keep_fee_rental_drops(self):
+        for service in ('リース', 'CL', 'クリーニングのみ'):
+            cfg = w.validate_config(self._cfg(service, 500), self.data, 1)
+            u = cfg['departments'][0]['contracts'][0]['uniforms'][0]
+            self.assertEqual(u.get('cleaning_fee'), 500, service)
+        rental = w.validate_config(self._cfg('レンタル', 500), self.data, 1)
+        self.assertNotIn('cleaning_fee', rental['departments'][0]['contracts'][0]['uniforms'][0])
+        zero = w.validate_config(self._cfg('リース', 0), self.data, 1)
+        self.assertEqual(zero['departments'][0]['contracts'][0]['uniforms'][0]['cleaning_fee'], 0)
+        unset = w.validate_config(self._cfg('リース', None), self.data, 1)
+        self.assertNotIn('cleaning_fee', unset['departments'][0]['contracts'][0]['uniforms'][0])
+        missing = w.validate_config(self._cfg('リース', include_fee=False), self.data, 1)
+        self.assertNotIn('cleaning_fee', missing['departments'][0]['contracts'][0]['uniforms'][0])
+
+
+class SaveConfirmAndAuthTest(unittest.TestCase):
+    def setUp(self):
+        self.f = fixture.SettingsTest()
+        self.f.setUp()
+        self.c, self.path, self.owner = self.f.c, self.f.path, self.f.owner
+        self.data = w.state(self.c, self.path, self.owner)
+        self.handle = next(h for h in self.data['handles'] if h['customer_id'] == 1)
+        # seed library
+        cfg = w.default_config()
+        cfg['departments'] = [dict(id='dep1', name='本社', contracts=[dict(
+            id='con1', name='リース契約', kind='リース', default_qty=3, active=True,
+            service_type='リース', default_ownership='自社所有',
+            start_date='', end_date='', notes='',
+            uniforms=[_uniform(self.handle['id'])],
+        )])]
+        cfg = w.validate_config(cfg, self.data, 1)
+        w.save(self.c, self.path, dict(
+            action='department_library', customer_id=1, version=0, config=cfg,
+        ), self.owner)
+        self.base_cfg = cfg
+
+    def tearDown(self):
+        self.f.tearDown()
+
+    def _next(self, fee, confirmed=False):
+        cfg = copy.deepcopy(registry.library(self.c, w.read_config(self.c, 1))['draft'])
+        cfg['departments'][0]['contracts'][0]['uniforms'][0]['cleaning_fee'] = fee
+        ver = registry.library(self.c, w.read_config(self.c, 1))['version']
+        body = dict(action='department_library', customer_id=1, version=ver, config=cfg)
+        if confirmed:
+            body['confirmed'] = True
+        return body
+
+    def test_requires_confirm_and_writes_history(self):
+        with self.assertRaisesRegex(ValueError, '確認'):
+            w.save(self.c, self.path, self._next(800), self.owner)
+        w.save(self.c, self.path, self._next(800, True), self.owner)
+        lib = registry.library(self.c, w.read_config(self.c, 1))
+        self.assertEqual(lib['draft']['departments'][0]['contracts'][0]['uniforms'][0]['cleaning_fee'], 800)
+        hist = fees.list_history(self.c, 1)
+        self.assertEqual(len(hist), 1)
+        self.assertIsNone(hist[0]['old_fee'])
+        self.assertEqual(hist[0]['new_fee'], 800)
+
+    def test_version_mismatch(self):
+        body = self._next(100, True)
+        body['version'] = 999
+        with self.assertRaisesRegex(ValueError, '更新'):
+            w.save(self.c, self.path, body, self.owner)
+
+    def test_non_admin_keeps_fee(self):
+        w.save(self.c, self.path, self._next(300, True), self.owner)
+        # 顧客設定の主担当を営業にし、営業が department_library を保存できるようにする
+        draft = dict(w.read_config(self.c, 1)['draft'], primary_user_id=2)
+        w.save(self.c, self.path, dict(
+            action='save', customer_id=1, version=w.read_config(self.c, 1)['version'], config=draft,
+        ), self.owner)
+        lib = registry.library(self.c, w.read_config(self.c, 1))
+        cfg = copy.deepcopy(lib['draft'])
+        cfg['departments'][0]['contracts'][0]['uniforms'][0]['cleaning_fee'] = 9999
+        sales = dict(id=2, role='sales', manage=0, must_change=0, name='担当A', login='a@example.test')
+        w.save(self.c, self.path, dict(
+            action='department_library', customer_id=1, version=lib['version'], config=cfg,
+        ), sales)
+        kept = registry.library(self.c, w.read_config(self.c, 1))
+        self.assertEqual(kept['draft']['departments'][0]['contracts'][0]['uniforms'][0]['cleaning_fee'], 300)
+
+
+class ScopeIsolationTest(unittest.TestCase):
+    def setUp(self):
+        self.f = fixture.SettingsTest()
+        self.f.setUp()
+        self.c, self.path, self.owner = self.f.c, self.f.path, self.f.owner
+        self.data = w.state(self.c, self.path, self.owner)
+        self.handle = next(h for h in self.data['handles'] if h['customer_id'] == 1)
+        cfg = w.default_config()
+        cfg['departments'] = [dict(id='dep1', name='本社', contracts=[dict(
+            id='con1', name='CL契約', kind='その他', default_qty=None, active=True,
+            service_type='CL', default_ownership='顧客所有',
+            start_date='', end_date='', notes='',
+            uniforms=[_uniform(self.handle['id'], default_qty=None, cleaning_fee=1500)],
+        )])]
+        cfg = w.validate_config(cfg, self.data, 1)
+        w.save(self.c, self.path, dict(
+            action='department_library', customer_id=1, version=0, config=cfg, confirmed=True,
+        ), self.owner)
+
+    def tearDown(self):
+        self.f.tearDown()
+
+    def test_other_customer_preview_excludes_fees(self):
+        # customer 2 preview must not include customer 1 rows
+        other = next(x for x in self.data['customers'] if x['id'] != 1)
+        result = fees.customer_live_fees(
+            self.c, self.path, self.owner, preview_customer_id=other['id'],
+        )
+        self.assertEqual(result['customer_id'], other['id'])
+        self.assertFalse(any(r.get('cleaning_fee') == 1500 for r in result['rows']))
+        own = fees.customer_live_fees(
+            self.c, self.path, self.owner, preview_customer_id=1,
+        )
+        self.assertTrue(any(r.get('cleaning_fee') == 1500 for r in own['rows']))
+        self.assertNotIn('history', own)
+
+    def test_desk_scoped_to_visible_customer(self):
+        desk = fees.desk_fees(self.c, self.path, self.owner, 1)
+        self.assertTrue(any(r['cleaning_fee'] == 1500 for r in desk['rows']))
+        self.assertIn('history', desk)
+        with self.assertRaises(PermissionError):
+            fees.desk_fees(self.c, self.path, self.owner, 999999)
+
+
+class SourceHooksTest(unittest.TestCase):
+    def test_hooks(self):
+        js = (ROOT / 'request-web.js').read_text(encoding='utf-8')
+        desk = (ROOT / 'cleaning-fees-desk.js').read_text(encoding='utf-8')
+        html = (ROOT / 'index.html').read_text(encoding='utf-8')
+        server = (ROOT / 'server.py').read_text(encoding='utf-8')
+        self.assertIn('feeEligible', js)
+        self.assertIn('cleaning_fees_customer', js)
+        self.assertIn('company-cleaning-fees', js)
+        self.assertIn('nav-cleaning-fees', html)
+        self.assertIn('cleaningfeesdesk', html)
+        self.assertIn('cleaning_fees_desk', desk)
+        self.assertIn('20261206_cleaningfee', server)
+        self.assertNotIn('cleaning_fee', (ROOT / 'request-web.html').read_text(encoding='utf-8'))
+
+
+if __name__ == '__main__':
+    unittest.main()

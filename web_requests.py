@@ -29,6 +29,8 @@ def schema(c):
     organizations.schema(c)
     product_display.schema(c)
     inheritance.schema(c)
+    import web_request_cleaning_fees as cleaning_fees
+    cleaning_fees.schema(c)
 
 def catalog(path):
     if not path.exists(): return {'customers':[], 'products':[]}
@@ -281,7 +283,10 @@ def validate_config(cfg,data,cid):
                 seen.add(hid)
                 hem=bool(u.get('hem_processing'));days=number(u.get('processing_days',0),'加工日数',0,365);days=days if hem else 0
                 if hem and days<1:raise ValueError('裾上げ（他）の加工日数を1日以上で入力してください。')
-                contract['uniforms'].append(dict(id=ident(u),customer_product_id=hid,product_id=h['product_id'] if h else u.get('product_id'),display_name=text(u.get('display_name',''),'表示名',120),description=text(u.get('description',''),'説明',1000),default_qty=None if service in ('CL','クリーニングのみ') else number(u.get('default_qty'),'契約枚数',1,999),sort_order=number(u.get('sort_order',0),'表示順',0,9999),photo=normalize_photo(u.get('photo','')),active=bool(u.get('active')),hem_processing=hem,processing_days=days))
+                uniform_row=dict(id=ident(u),customer_product_id=hid,product_id=h['product_id'] if h else u.get('product_id'),display_name=text(u.get('display_name',''),'表示名',120),description=text(u.get('description',''),'説明',1000),default_qty=None if service in ('CL','クリーニングのみ') else number(u.get('default_qty'),'契約枚数',1,999),sort_order=number(u.get('sort_order',0),'表示順',0,9999),photo=normalize_photo(u.get('photo','')),active=bool(u.get('active')),hem_processing=hem,processing_days=days)
+                import web_request_cleaning_fees as cleaning_fees
+                cleaning_fees.apply_uniform_fee(uniform_row,u,service)
+                contract['uniforms'].append(uniform_row)
             dep['contracts'].append(contract)
         out['departments'].append(dep)
     return out
@@ -312,6 +317,9 @@ def save(c,path,d,user=None):
         if d.get('action')=='bulk_site_trade_slip':
             d=dict(d);d['action']='bulk_site_profile'
         return site_details.handle(c,path,d,user)
+    if d.get('action') in ('cleaning_fees_desk','cleaning_fees_customer','cleaning_fees_history'):
+        import web_request_cleaning_fees as cleaning_fees
+        return cleaning_fees.handle(c,path,d,user)
     if d.get('action') in ('department_assignment_import_preview','department_assignment_import'):
         import department_excel_assignment as importer
         cid=number(d.get('customer_id'),'顧客',1,2147483647);data=state(c,path,user)
@@ -376,11 +384,20 @@ def save(c,path,d,user=None):
         base=read_config(c,cid);org=organizations.read(c)
         if d['action']=='department_library':
             if not permitted(base,user) and cid not in data['manageCommonCustomerIds']:raise PermissionError('会社の部署を編集する権限がありません。')
+            import web_request_cleaning_fees as cleaning_fees
             cfg=validate_config(d.get('config'),data,cid)
             c.execute('BEGIN IMMEDIATE')
             try:
                 current=department_registry.library(c,base)
                 if type(d.get('version')) is not int or current['version']!=d['version']:raise ValueError('部署一覧が更新されています。再読込してください。')
+                if not organizations.admin(user):
+                    cfg=cleaning_fees.restore_fees(cfg,current['draft'])
+                else:
+                    changes=cleaning_fees.fee_diffs(current['draft'],cfg)
+                    if changes:
+                        if not d.get('confirmed'):
+                            raise ValueError('内容を確認してから実行してください。')
+                        cleaning_fees.write_history(c,user,cid,changes,data)
                 c.execute('INSERT INTO web_request_department_library VALUES(?,?,?) ON CONFLICT(customer_id) DO UPDATE SET version=excluded.version,config=excluded.config',(cid,current['version']+1,json.dumps(cfg,ensure_ascii=False)))
                 c.commit()
             except Exception:c.rollback();raise
