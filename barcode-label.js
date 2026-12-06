@@ -584,7 +584,13 @@
   }
 
   function mountCompanyBarcodeLabel(hostEl, api) {
-    if (!hostEl || hostEl.dataset.barcodeMounted) return;
+    if (!hostEl) return;
+    if (hostEl.dataset.barcodeMounted) {
+      hostEl.innerHTML = '';
+      delete hostEl.dataset.barcodeMounted;
+      const oldDialog = document.getElementById('details-barcode-dialog');
+      if (oldDialog) oldDialog.remove();
+    }
     hostEl.dataset.barcodeMounted = '1';
     api = api || {};
     const getLayout = api.getLayout || (() => null);
