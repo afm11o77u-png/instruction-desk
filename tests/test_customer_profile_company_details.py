@@ -142,21 +142,27 @@ class CompanyDetailsSaveTest(unittest.TestCase):
             deliverySlipFormat='3枚複写伝票', deliverySlipNote='残す',
             deliveryMethod='佐川便', collectionDays=[],
         ), self.owner)
+        # 拠点保存では customers の会社値・配送は変えない。取引・納品書の個別は拠点ノードへ書ける。
         site = w.save(self.c, self.path, dict(
             action='save_site_details', customer_id=1, node_id='site',
             orgVersion=company['orgVersion'], customerUpdatedAt=company['customerUpdatedAt'],
             officialName='札幌店', kana='', postalCode='061', address='北区',
             phone='', fax='', contact='', email='', memo='店',
-            tradeTypes=['CL'], counterpartyCode='NOPE', deliverySlipFormat='', deliverySlipNote='消す',
+            tradeTypesSource='custom', tradeTypes=['CL'],
+            deliverySlipFormatSource='custom', deliverySlipFormat='',
+            counterpartyCode='NOPE', deliverySlipNote='消す',
             deliveryMethod='ヤマト便', collectionDays=['金'],
         ), self.owner)
         self.assertEqual(site['customer']['tradeTypes'], ['リース'])
         self.assertEqual(site['customer']['counterpartyCode'], 'KEEP')
         self.assertEqual(site['customer']['deliverySlipNote'], '残す')
+        self.assertEqual(site['customer']['deliverySlipFormat'], '3枚複写伝票')
         company_node = next(n for n in site['nodes'] if n['kind'] == 'company')
         self.assertEqual(company_node['delivery_method'], '佐川便')
         site_node = next(n for n in site['nodes'] if n['id'] == 'site')
         self.assertEqual(site_node.get('delivery_method') or '', '')
+        self.assertEqual(site_node.get('trade_types'), ['CL'])
+        self.assertEqual(site_node.get('delivery_slip_format'), '')
 
 
 class ExcelImportPreviewTest(unittest.TestCase):
@@ -278,7 +284,9 @@ class CompanyDetailsDomTest(unittest.TestCase):
         page.evaluate('() => { window.$ = s => document.querySelector(s); }')
         names = [
             'ensureDetailsPage', 'deliverySummary', 'detailsMsLabel', 'syncDetailsTradeBtn',
-            'syncDetailsDaysBtn', 'syncDetailsDaysEnabled', 'fillDetailsForm', 'bindDetailsPage',
+            'syncDetailsDaysBtn', 'syncDetailsDaysEnabled', 'formatTradeTypes', 'formatSlipFormat',
+            'siteProfileResolved', 'syncSiteTradeBtn', 'syncSiteProfileEnabled', 'fillSiteProfileForm',
+            'fillBulkSiteChecks', 'syncBulkSitesBtn', 'fillDetailsForm', 'bindDetailsPage',
             'saveSiteDetails',
         ]
         stubs = '''
@@ -322,6 +330,8 @@ class CompanyDetailsDomTest(unittest.TestCase):
         self.assertIn('火', payload['collectionDays'])
         page.evaluate('() => window.__fillSite()')
         self.assertTrue(page.evaluate('() => document.getElementById("details-company-extra").hidden'))
+        self.assertFalse(page.evaluate('() => document.getElementById("details-site-profile").hidden'))
+        self.assertIn('会社と同じ', page.locator('#details-site-profile-hint').inner_text())
         page.close()
 
 

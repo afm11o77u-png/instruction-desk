@@ -9,6 +9,8 @@ import site_name_key
 
 DELIVERY_METHODS = ('', '自社集配', '福山便', '佐川便', 'ヤマト便')
 COLLECTION_DAYS = ('月', '火', '水', '木', '金', '土', '日')
+SITE_TRADE_TYPES = ('レンタル', 'リース', 'CL')
+SITE_SLIP_FORMATS = ('', '3枚複写伝票')
 NODE_TEXT_FIELDS = (
     ('kana', 80),
     ('office_code', 40),
@@ -184,6 +186,18 @@ def validate(payload,customers,staff,accounts):
             result[-1]['collection_days']=[d for d in COLLECTION_DAYS if d in days]
         elif method and method!='自社集配':
             result[-1]['collection_days']=[]
+        if kind=='site' and 'trade_types' in node and node['trade_types'] is not None:
+            trades=node['trade_types']
+            if isinstance(trades,str):
+                trades=[x.strip() for x in trades.replace('、',',').replace('・',',').split(',') if x.strip()]
+            if not isinstance(trades,list) or len(trades)>len(SITE_TRADE_TYPES) or len(set(trades))!=len(trades) or any(t not in SITE_TRADE_TYPES for t in trades):
+                raise ValueError('取引の種類を確認してください。')
+            result[-1]['trade_types']=[t for t in SITE_TRADE_TYPES if t in trades]
+        if kind=='site' and 'delivery_slip_format' in node and node['delivery_slip_format'] is not None:
+            slip=node['delivery_slip_format']
+            if not isinstance(slip,str) or slip not in SITE_SLIP_FORMATS:
+                raise ValueError('納品書の形式を確認してください。')
+            result[-1]['delivery_slip_format']=slip
     byid={n['id']:n for n in result}
     for n in result:
         p=byid.get(n['parent_id'])

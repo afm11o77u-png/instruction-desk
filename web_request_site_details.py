@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import web_requests as w
 import web_request_organizations as organizations
+import web_request_site_profile as site_profile
 
 _STOCK = Path(__file__).resolve().parent / 'stock-desk'
 if str(_STOCK) not in sys.path:
@@ -21,8 +22,11 @@ def handle(c, path, d, user):
     data = w.state(c, path, user)
     if cid not in {x['id'] for x in data['customers']}:
         raise PermissionError('この会社の詳細を変更する権限がありません。')
-    if d.get('action') == 'load_site_details':
+    action = d.get('action')
+    if action == 'load_site_details':
         return load(c, path, cid, data)
+    if action == 'bulk_site_trade_slip':
+        return bulk_site_trade_slip(c, path, d, user, cid, data)
     return save(c, path, d, user, cid, data)
 
 
@@ -57,6 +61,34 @@ def incomplete(kind, customer, node):
     address = (node.get('address') or '').strip()
     name = (node.get('official_name') or node.get('name') or '').strip()
     return not (name and postal and address)
+
+
+def _apply_site_trade_slip(node, d):
+    import stock
+    if 'tradeTypesSource' in d:
+        source = d.get('tradeTypesSource')
+        if source == 'company':
+            node.pop('trade_types', None)
+        elif source == 'custom':
+            stored = stock.normalize_trade_types(d.get('tradeTypes') if 'tradeTypes' in d else [])
+            if stored is None:
+                stored = ''
+            node['trade_types'] = stock.parse_trade_types(stored)
+        else:
+            raise ValueError('取引の種類の指定を確認してください。')
+    if 'deliverySlipFormatSource' in d:
+        source = d.get('deliverySlipFormatSource')
+        if source == 'company':
+            node.pop('delivery_slip_format', None)
+        elif source == 'custom':
+            value = stock.normalize_delivery_slip_format(
+                d.get('deliverySlipFormat') if 'deliverySlipFormat' in d else ''
+            )
+            if value is None:
+                value = ''
+            node['delivery_slip_format'] = value
+        else:
+            raise ValueError('納品書の形式の指定を確認してください。')
 
 
 def save(c, path, d, user, cid, data):
@@ -142,9 +174,86 @@ def save(c, path, d, user, cid, data):
         node['contact'] = contact
         node['email'] = email
         node['memo'] = memo
+        _apply_site_trade_slip(node, d)
         organizations.save(c, org, d['orgVersion'], {x['id'] for x in data['customers']}, {x['id'] for x in data.get('organizationStaff', data['staff'])}, user)
     return load(c, path, cid)
 
 
+def bulk_site_trade_slip(c, path, d, user, cid, data):
+    """会社画面から、選んだ拠点の取引・納品書形式を一括更新する。confirmed 必須。"""
+    import stock
+    if not d.get('confirmed'):
+        raise ValueError('内容を確認してから実行してください。')
+    org = organizations.read(c)
+    if type(d.get('orgVersion')) is not int or d['orgVersion'] != org['version']:
+        raise ValueError('組織構成が更新されています。再読込してください。')
+    site_ids = d.get('siteIds')
+    if not isinstance(site_ids, list) or not site_ids:
+        raise ValueError('反映する拠点を選んでください。')
+    if len(site_ids) > 500 or len(set(site_ids)) != len(site_ids) or any(not isinstance(x, str) or not x for x in site_ids):
+        raise ValueError('反映する拠点を確認してください。')
+    sites = [n for n in org['nodes'] if n.get('customer_id') == cid and n['kind'] == 'site' and n['id'] in set(site_ids)]
+    if len(sites) != len(site_ids):
+        raise ValueError('反映する拠点を確認してください。')
+
+    trade_action = d.get('tradeAction') or 'keep'
+    slip_action = d.get('slipAction') or 'keep'
+    if trade_action not in ('keep', 'overwrite', 'inherit'):
+        raise ValueError('取引の種類の操作を確認してください。')
+    if slip_action not in ('keep', 'overwrite', 'inherit'):
+        raise ValueError('納品書の形式の操作を確認してください。')
+    if trade_action == 'keep' and slip_action == 'keep':
+        raise ValueError('変える項目を選んでください。')
+
+    overwrite_trades = None
+    overwrite_slip = None
+    if trade_action == 'overwrite':
+        stored = stock.normalize_trade_types(d.get('tradeTypes') if 'tradeTypes' in d else [])
+        if stored is None:
+            stored = ''
+        overwrite_trades = stock.parse_trade_types(stored)
+    if slip_action == 'overwrite':
+        overwrite_slip = stock.normalize_delivery_slip_format(
+            d.get('deliverySlipFormat') if 'deliverySlipFormat' in d else ''
+        )
+        if overwrite_slip is None:
+            overwrite_slip = ''
+
+    customer = _customer_row(path, cid)
+    changed = False
+    for node in sites:
+        if trade_action == 'inherit':
+            if 'trade_types' in node:
+                node.pop('trade_types', None)
+                changed = True
+        elif trade_action == 'overwrite':
+            before = node.get('trade_types') if 'trade_types' in node else None
+            if before != overwrite_trades:
+                node['trade_types'] = list(overwrite_trades)
+                changed = True
+        if slip_action == 'inherit':
+            if 'delivery_slip_format' in node:
+                node.pop('delivery_slip_format', None)
+                changed = True
+        elif slip_action == 'overwrite':
+            before = node.get('delivery_slip_format') if 'delivery_slip_format' in node else None
+            if before != overwrite_slip:
+                node['delivery_slip_format'] = overwrite_slip
+                changed = True
+
+    if not changed:
+        raise ValueError('今の値と違いがないため、保存しません。')
+
+    organizations.save(
+        c, org, d['orgVersion'],
+        {x['id'] for x in data['customers']},
+        {x['id'] for x in data.get('organizationStaff', data['staff'])},
+        user,
+    )
+    # customers 行は触らない
+    _ = customer
+    return load(c, path, cid)
+
+
 # Keep helper names imported by tests if needed
-__all__ = ['handle', 'load', 'save', 'incomplete']
+__all__ = ['handle', 'load', 'save', 'incomplete', 'bulk_site_trade_slip']

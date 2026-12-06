@@ -306,7 +306,7 @@ def save(c,path,d,user=None):
         if not user or not organizations.admin(user):raise PermissionError('拠点の一括取り込みは主管理者・管理者が行ってください。')
         cid=number(d.get('customer_id'),'顧客',1,2147483647)
         return dict(extra_terms=site_terms.get(c,cid))
-    if d.get('action') in ('load_site_details','save_site_details'):
+    if d.get('action') in ('load_site_details','save_site_details','bulk_site_trade_slip'):
         import web_request_site_details as site_details
         return site_details.handle(c,path,d,user)
     if d.get('action') in ('department_assignment_import_preview','department_assignment_import'):

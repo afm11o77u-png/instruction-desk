@@ -24,7 +24,7 @@ class CustomerWebPreviewWiringTest(unittest.TestCase):
         self.assertNotIn('preview_customer', self.html)
         self.assertIn('inject_request_web_asset_versions', self.server)
         self.assertIn('REQUEST_WEB_ASSET_VERSION', self.server)
-        self.assertIn('20261205_custprev', self.server)
+        self.assertRegex(self.server, r"REQUEST_WEB_ASSET_VERSION = '[^']+'")
 
     def test_button_and_open_behavior(self):
         self.assertIn('お客さんの画面を見る', self.js)
