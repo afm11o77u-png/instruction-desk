@@ -13,6 +13,12 @@
   let page = 1;
   let total = 0;
   let rows = [];
+  let selectedWearerId = null;
+  let selectedWearer = null;
+  let activeLoans = [];
+  let unassignedUnits = [];
+  let unitPool = [];
+  let unassignedTimer;
   let editor = null;
   let detail = null;
   let busy = false;
@@ -27,17 +33,24 @@
 
   const titles = {
     contracts: '契約台帳',
+    uniforms: '着用者・制服',
     wearers: '着用者台帳',
     units: '制服個体台帳',
     loans: '貸与・着用登録'
   };
-  const single = { contracts: 'contract', wearers: 'wearer', units: 'unit' };
+  const single = { contracts: 'contract', wearers: 'wearer', units: 'unit', uniforms: 'wearer' };
   const descriptions = {
     contracts: '顧客の契約期間と、制服ごとの貸与枚数を管理します。',
-    wearers: '所属・契約・サイズ情報と、現在の貸与枚数を確認します。',
-    units: '個体管理番号とバーコードで、制服1枚ずつを管理します。',
-    loans: 'レンタルの貸与・返却と、クリーニング品の着用登録・解除を確認します。'
+    uniforms: '着用者を選び、使っている制服の確認・貸与・バーコード発行・返却を行います。'
   };
+  const TAB_ALIASES = { wearers: 'uniforms', units: 'uniforms', loans: 'uniforms' };
+  function normalizeTab(next) {
+    const mapped = TAB_ALIASES[next] || next;
+    return ['home', 'contracts', 'uniforms'].includes(mapped) ? mapped : 'home';
+  }
+  function ledgerEntity() {
+    return tab === 'uniforms' ? 'wearers' : tab;
+  }
 
   const today = () => {
     const d = new Date();
@@ -83,18 +96,29 @@
 
   function selectedUnitsFromChecks() {
     const ids = new Set([...document.querySelectorAll('[data-unit-check]:checked')].map((el) => Number(el.value)));
-    return rows.filter((r) => ids.has(r.id));
+    const byId = new Map(unitPool.map((r) => [r.id, r]));
+    return [...ids].map((id) => byId.get(id)).filter(Boolean);
   }
 
   function syncUnitsPrintBar() {
     const bar = $('#units-print-bar');
     if (!bar) return;
-    const show = tab === 'units' && !!selectedCustomerId;
+    const show = tab === 'uniforms' && !!selectedCustomerId;
     bar.hidden = !show;
     if (!show) return;
     const n = document.querySelectorAll('[data-unit-check]:checked').length;
     const hint = $('#print-labels-hint');
     if (hint) hint.textContent = n ? (n + ' 件選択中') : '行を選んで印刷できます';
+  }
+
+  function syncUniformsChrome() {
+    const panel = $('#uniforms-panel');
+    const unassigned = $('#unassigned-panel');
+    const show = tab === 'uniforms' && !!selectedCustomerId;
+    if (panel) panel.hidden = !show;
+    if (unassigned) unassigned.hidden = !show;
+    const reg = $('#register-unassigned');
+    if (reg) reg.hidden = !show || !catalog.canWrite;
   }
 
 
@@ -278,23 +302,20 @@
     if (tab !== 'home') {
       $('#ledger-title').textContent = titles[tab];
       $('#ledger-description').textContent = descriptions[tab];
-      $('#create').textContent = tab === 'loans'
-        ? '貸与・着用を登録'
-        : titles[tab].replace('台帳', '') + 'を登録';
+      $('#create').textContent = tab === 'uniforms' ? '着用者を登録' : titles[tab].replace('台帳', '') + 'を登録';
       // 契約は顧客・契約管理が正本。バナーのリンクで開く（登録ボタンは出さない）。
       $('#create').hidden = !catalog.canWrite || (tab === 'contracts' && catalog.sharedContracts);
       const states = {
         contracts: [],
-        wearers: ['在籍', '休止', '退職'],
-        units: ['待機', '貸与中', '着用登録中', '修理', '廃棄'],
-        loans: ['貸与中', '返却済み', '着用登録中', '着用解除済み', '退職者の返却待ち']
-      }[tab];
+        uniforms: ['在籍', '休止', '退職']
+      }[tab] || [];
       const currentStatus = $('#status').value;
       $('#status').innerHTML = '<option value="">すべて</option>' + states.map((x) => `<option>${x}</option>`).join('');
       if (states.includes(currentStatus)) $('#status').value = currentStatus;
       $('#status').disabled = !states.length;
-      $('#search').disabled = tab === 'loans';
+      $('#search').disabled = false;
     }
+    syncUniformsChrome();
     syncUnitsPrintBar();
   }
 
@@ -320,7 +341,8 @@
         renderSummary($('#summary'), s);
         return;
       }
-      const result = await records(tab, { page, q: $('#search').value, status: $('#status').value });
+      const entity = ledgerEntity();
+      const result = await records(entity, { page, q: $('#search').value, status: $('#status').value });
       if (current !== ticket) return;
       rows = result.rows;
       total = result.total;
@@ -329,6 +351,7 @@
       $('#page-label').textContent = page + ' / ' + Math.max(1, Math.ceil(total / 50));
       $('#prev').disabled = page <= 1;
       $('#next').disabled = page * 50 >= total;
+      if (tab === 'uniforms') await refreshUniformsExtras(current);
     } catch (e) {
       if (current === ticket) error(e);
     }
@@ -344,7 +367,12 @@
       if ($('#editor').open) $('#editor').close();
     }
     selectedCustomerId = customer.id;
-    tab = ['home', 'contracts', 'wearers', 'units', 'loans'].includes(nextTab) ? nextTab : 'home';
+    tab = normalizeTab(nextTab);
+    selectedWearerId = null;
+    selectedWearer = null;
+    activeLoans = [];
+    unassignedUnits = [];
+    unitPool = [];
     page = 1;
     $('#search').value = '';
     $('#status').value = '';
@@ -365,6 +393,11 @@
     selectedCustomerId = null;
     tab = 'home';
     page = 1;
+    selectedWearerId = null;
+    selectedWearer = null;
+    activeLoans = [];
+    unassignedUnits = [];
+    unitPool = [];
     $('#pick-search').value = '';
     $('#pick-customer-select').value = '';
     $('#pick-show-unset').checked = false;
@@ -376,10 +409,15 @@
 
   function changeTab(next) {
     if (busy || !selectedCustomerId) return;
+    next = normalizeTab(next);
     if (next === tab) return;
-    if (!['home', 'contracts', 'wearers', 'units', 'loans'].includes(next)) return;
     tab = next;
     page = 1;
+    selectedWearerId = null;
+    selectedWearer = null;
+    activeLoans = [];
+    unassignedUnits = [];
+    unitPool = [];
     $('#search').value = '';
     $('#status').value = '';
     syncUrl();
@@ -390,9 +428,7 @@
   function renderRows() {
     const heads = {
       contracts: ['契約', '顧客', '契約期間', '対象制服', '状態', ''],
-      wearers: ['着用者', '顧客・所属', '利用契約', '貸与・着用中', '在籍状態', ''],
-      units: ['', '個体管理番号', '制服', '顧客', 'サイズ', '状態・貸与先', ''],
-      loans: ['個体', '着用者', '契約・区分', '開始日', '終了日', '']
+      uniforms: ['着用者', '顧客・所属', '利用契約', '貸与・着用中', '在籍状態', '']
     }[tab];
     $('#head').innerHTML = '<tr>' + heads.map((x) => `<th>${x}</th>`).join('') + '</tr>';
     $('#rows').innerHTML = rows.length
@@ -407,44 +443,232 @@
             r.active ? '有効' : '停止'
           ];
         }
-        if (tab === 'wearers') {
+        if (tab === 'uniforms') {
+          const selected = selectedWearerId === r.id;
           cells = [
             `<strong>${esc(r.name)}</strong><small>${esc(r.employee_code)}</small>`,
             `${esc(customerName(r.customer_id))}<small>${esc(catalog.sites.find((s) => s.id === r.site_id)?.name || '')} ${esc(r.department)}</small>`,
             (r.contracts || []).map((k) => esc(k.name) + ' / ' + esc(k.service_type)).join('<br>') || '未設定',
             r.loan_count + '枚',
-            esc(r.status)
+            esc(r.status) + (selected ? '<small>選択中</small>' : '')
           ];
         }
-        if (tab === 'units') {
-          cells = [
-            `<label class="unit-check"><input type="checkbox" data-unit-check value="${r.id}" aria-label="選択"></label>`,
-            `<strong>${esc(r.asset_code)}</strong><small>${esc(r.barcode)}</small>`,
-            esc(productLabel(r.customer_product_id, r.product_id)),
-            esc(customerName(r.customer_id)),
-            esc(r.size) + '<small>' + esc(r.ownership) + '</small>',
-            r.loan_id
-              ? `<span class="badge">${r.relation_type === '着用登録' ? '着用登録中' : '貸与中'}</span><small>${esc(r.wearer_name)}</small>`
-              : esc(r.status)
-          ];
-        }
-        if (tab === 'loans') {
-          cells = [
-            `${esc(r.asset_code)}<small>${esc(r.barcode)}</small>`,
-            `${esc(r.wearer_name)}<small>${esc(r.employee_code)}</small>`,
-            esc(r.contract_name) + '<small>' + esc(r.relation_type) + '</small>',
-            esc(r.issued_date),
-            r.returned_date
-              ? esc(r.returned_date)
-              : '<span class="badge">' + (r.relation_type === '着用登録' ? '着用登録中' : '貸与中') + '</span>'
-          ];
-        }
-        const start = tab === 'units' ? 1 : 0;
-        return '<tr>' + cells.map((x, i) => `<td class="${i === 0 && tab === 'units' ? 'check-cell' : (i < start + 2 ? 'wrap' : '')}">${x}</td>`).join('')
-          + `<td><button type="button" data-detail="${r.id}">詳細</button></td></tr>`;
+        const action = tab === 'uniforms'
+          ? `<button type="button" data-select-wearer="${r.id}">${selectedWearerId === r.id ? '再表示' : '選択'}</button>`
+            + (catalog.canWrite ? `<button type="button" data-edit-wearer="${r.id}">編集</button>` : '')
+          : `<button type="button" data-detail="${r.id}">詳細</button>`;
+        return '<tr' + (tab === 'uniforms' && selectedWearerId === r.id ? ' class="selected-wearer"' : '') + '>'
+          + cells.map((x, i) => `<td class="${i < 2 ? 'wrap' : ''}">${x}</td>`).join('')
+          + `<td>${action}</td></tr>`;
       }).join('')
-      : `<tr><td colspan="${tab === 'units' ? 7 : 6}" class="empty">まだ登録がありません。${catalog.canWrite ? '右上の登録ボタンから始められます。' : ''}</td></tr>`;
+      : `<tr><td colspan="6" class="empty">まだ登録がありません。${catalog.canWrite ? '右上の登録ボタンから始められます。' : ''}</td></tr>`;
     syncUnitsPrintBar();
+  }
+
+  async function refreshUniformsExtras(current) {
+    const unassigned = await records('units', { status: '待機', q: $('#unassigned-search')?.value || '', page: 1 });
+    if (current !== ticket) return;
+    unassignedUnits = unassigned.rows || [];
+    if (selectedWearerId) {
+      const detail = await records('wearers', { id: selectedWearerId });
+      if (current !== ticket) return;
+      selectedWearer = detail.rows[0] || null;
+      if (!selectedWearer) {
+        selectedWearerId = null;
+        activeLoans = [];
+      } else {
+        const loans = await records('loans', { wearer_id: selectedWearerId, status: '使用中', page: 1 });
+        if (current !== ticket) return;
+        activeLoans = loans.rows || [];
+      }
+    } else {
+      selectedWearer = null;
+      activeLoans = [];
+    }
+    unitPool = [
+      ...unassignedUnits,
+      ...activeLoans.map((l) => ({
+        id: l.unit_id,
+        asset_code: l.asset_code,
+        barcode: l.barcode,
+        customer_id: l.customer_id,
+        customer_product_id: l.customer_product_id,
+        product_id: l.product_id,
+        size: l.size,
+        ownership: l.issued_snapshot?.unit?.ownership,
+        wearer_site_id: selectedWearer?.site_id || null,
+        loan_id: l.id,
+        relation_type: l.relation_type,
+        wearer_name: l.wearer_name
+      }))
+    ];
+    renderUniformsPanel();
+    renderUnassignedPanel();
+    syncUnitsPrintBar();
+  }
+
+  function renderUniformsPanel() {
+    const title = $('#uniforms-wearer-title');
+    const meta = $('#uniforms-wearer-meta');
+    const actions = $('#uniforms-wearer-actions');
+    const active = $('#uniforms-active');
+    const issue = $('#uniforms-issue');
+    if (!title || !active) return;
+    if (!selectedWearer) {
+      title.textContent = '着用者を選ぶと、使っている制服が表示されます';
+      meta.textContent = '';
+      actions.innerHTML = '';
+      active.innerHTML = '<p class="empty muted">一覧から着用者を選択してください。</p>';
+      if (issue) { issue.hidden = true; issue.innerHTML = ''; }
+      return;
+    }
+    const w = selectedWearer;
+    title.textContent = w.name + '（' + w.employee_code + '）';
+    meta.textContent = [catalog.sites.find((s) => s.id === w.site_id)?.name, w.department, w.status]
+      .filter(Boolean).join(' / ')
+      + ' · 契約：' + ((w.contracts || []).map((k) => k.name).join('、') || '未設定');
+    actions.innerHTML = (catalog.canWrite
+      ? `<button type="button" data-edit-wearer="${w.id}">着用者を編集</button>`
+        + `<button type="button" class="primary" id="issue-new-toggle">新しい制服を渡す</button>`
+        + `<button type="button" id="issue-existing-toggle">既存個体を渡す</button>`
+      : '')
+      + (w.status === '退職' ? '<span class="badge alert-badge">退職者の返却待ちを確認</span>' : '');
+    active.innerHTML = activeLoans.length
+      ? `<table><thead><tr><th></th><th>バーコード</th><th>管理番号</th><th>商品</th><th>サイズ</th><th>所有区分</th><th>区分</th><th>開始日</th><th></th></tr></thead><tbody>`
+        + activeLoans.map((l) => {
+          const own = l.issued_snapshot?.unit?.ownership || '';
+          const retLabel = l.relation_type === '着用登録' ? '着用解除' : '返却';
+          return `<tr>
+            <td class="check-cell"><label class="unit-check"><input type="checkbox" data-unit-check value="${l.unit_id}" aria-label="選択"></label></td>
+            <td>${esc(l.barcode)}</td><td>${esc(l.asset_code)}</td>
+            <td class="wrap">${esc(productLabel(l.customer_product_id, l.product_id))}</td>
+            <td>${esc(l.size)}</td><td>${esc(own)}</td>
+            <td><span class="badge">${esc(l.relation_type)}</span></td>
+            <td>${esc(l.issued_date)}</td>
+            <td>${catalog.canWrite ? `<button type="button" data-return-loan="${l.id}">${retLabel}</button>` : ''}
+              <button type="button" data-print-unit="${l.unit_id}">ラベル印刷</button></td>
+          </tr>`;
+        }).join('') + '</tbody></table>'
+      : '<p class="empty muted">いま使っている制服はありません。</p>';
+    if (issue) { issue.hidden = true; issue.innerHTML = ''; }
+  }
+
+  function renderUnassignedPanel() {
+    const body = $('#unassigned-rows');
+    if (!body) return;
+    body.innerHTML = unassignedUnits.length
+      ? unassignedUnits.map((u) => `<tr>
+          <td class="check-cell"><label class="unit-check"><input type="checkbox" data-unit-check value="${u.id}" aria-label="選択"></label></td>
+          <td><strong>${esc(u.asset_code)}</strong></td>
+          <td>${esc(u.barcode)}</td>
+          <td class="wrap">${esc(productLabel(u.customer_product_id, u.product_id))}</td>
+          <td>${esc(u.size)}</td>
+          <td>${esc(u.ownership)}</td>
+          <td>
+            <button type="button" data-print-unit="${u.id}">ラベル印刷</button>
+            ${catalog.canWrite && selectedWearerId ? `<button type="button" data-assign-unit="${u.id}">この着用者へ渡す</button>` : ''}
+            ${u.loan_id ? '' : ''}
+          </td>
+        </tr>`).join('')
+      : '<tr><td colspan="7" class="empty">未割り当ての個体はありません。</td></tr>';
+  }
+
+  async function showIssueForm(mode) {
+    if (!catalog.canWrite || !selectedWearer) return;
+    const box = $('#uniforms-issue');
+    if (!box) return;
+    const contracts = selectedWearer.contracts || [];
+    if (!contracts.length) {
+      notice('先に着用者へ利用契約を付けてください。');
+      return;
+    }
+    box.hidden = false;
+    if (mode === 'new') {
+      box.innerHTML = `<h4>新しい制服を渡す</h4>
+        <form id="issue-new-form" class="fields">
+          <label>適用する契約<select name="contract_id" required>${contracts.map((k) => `<option value="${k.id}" data-service="${esc(k.service_type)}" data-ownership="${esc(k.default_ownership || '')}">${esc(k.name)} / ${esc(k.service_type)}</option>`).join('')}</select></label>
+          <label>開始日<input name="issued_date" type="date" value="${today()}" required></label>
+          <label class="wide">商品・加工<select name="customer_product_id" required>${productOptions(cid())}</select></label>
+          <label>サイズ<select name="size" required></select></label>
+          <label>所有区分<select name="ownership" required>${ownershipOptions()}</select></label>
+          <label>バーコード（空欄なら自動発行）<input name="barcode" maxlength="150" placeholder="空欄で自動"></label>
+          <label class="wide">備考<textarea name="notes" rows="2" maxlength="2000"></textarea></label>
+          <div class="wide"><button class="primary" type="submit">登録して渡す</button> <button type="button" id="issue-cancel">閉じる</button></div>
+          <p id="issue-form-error" class="form-error" role="alert"></p>
+        </form>`;
+      const form = $('#issue-new-form');
+      const syncSize = () => {
+        const h = catalog.handles.find((x) => x.id === Number(form.customer_product_id.value));
+        const p = catalog.products.find((x) => x.id === h?.product_id);
+        form.size.innerHTML = '<option value="">選択してください</option>' + (p?.sizes || []).map((s) => `<option>${esc(s)}</option>`).join('');
+      };
+      const syncOwn = () => {
+        const opt = form.contract_id.selectedOptions[0];
+        if (opt?.dataset.ownership) form.ownership.value = opt.dataset.ownership;
+      };
+      form.customer_product_id.onchange = syncSize;
+      form.contract_id.onchange = syncOwn;
+      syncSize(); syncOwn();
+      $('#issue-cancel').onclick = () => { box.hidden = true; box.innerHTML = ''; };
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        if (busy) return;
+        const values = Object.fromEntries(new FormData(form));
+        busy = true;
+        $('#issue-form-error').textContent = '';
+        try {
+          const result = await api('/api/rental/save', {
+            entity: 'loan', action: 'issue_new', customer_id: cid(),
+            wearer_id: selectedWearerId, contract_id: Number(values.contract_id),
+            customer_product_id: Number(values.customer_product_id), size: values.size,
+            ownership: values.ownership, issued_date: values.issued_date,
+            barcode: values.barcode || '', notes: values.notes || ''
+          });
+          notice('制服を登録し、渡しました。バーコード：' + result.barcode);
+          box.hidden = true; box.innerHTML = '';
+          await refresh();
+          try {
+            const unit = (await records('units', { id: result.unit_id })).rows[0];
+            if (unit) printUnitLabels([unit]);
+          } catch (_) { /* print optional */ }
+        } catch (err) {
+          $('#issue-form-error').textContent = err.message;
+        } finally { busy = false; }
+      };
+    } else {
+      box.innerHTML = `<h4>既存個体を渡す</h4>
+        <form id="issue-existing-form" class="fields">
+          <label>適用する契約<select name="contract_id" required>${contracts.map((k) => `<option value="${k.id}" data-service="${esc(k.service_type)}">${esc(k.name)} / ${esc(k.service_type)}</option>`).join('')}</select></label>
+          <label>開始日<input name="issued_date" type="date" value="${today()}" required></label>
+          <label class="wide">バーコードまたは管理番号<input name="code" required placeholder="完全一致で引き当て"></label>
+          <div class="wide"><button class="primary" type="submit">引き当てて渡す</button> <button type="button" id="issue-cancel">閉じる</button></div>
+          <p id="issue-form-error" class="form-error" role="alert"></p>
+        </form>`;
+      $('#issue-cancel').onclick = () => { box.hidden = true; box.innerHTML = ''; };
+      $('#issue-existing-form').onsubmit = async (e) => {
+        e.preventDefault();
+        if (busy) return;
+        const values = Object.fromEntries(new FormData(e.currentTarget));
+        busy = true;
+        $('#issue-form-error').textContent = '';
+        try {
+          const found = await records('units', { code: values.code, customer_id: cid() });
+          const unit = found.rows[0];
+          if (!unit) throw Error('この顧客に一致する個体がありません。');
+          const service = e.currentTarget.contract_id.selectedOptions[0]?.dataset.service;
+          const action = ['CL', 'クリーニングのみ'].includes(service) ? 'assign' : 'issue';
+          await api('/api/rental/save', {
+            entity: 'loan', action, unit_id: unit.id, wearer_id: selectedWearerId,
+            contract_id: Number(values.contract_id), issued_date: values.issued_date
+          });
+          notice('個体を渡しました。');
+          box.hidden = true; box.innerHTML = '';
+          await refresh();
+        } catch (err) {
+          $('#issue-form-error').textContent = err.message;
+        } finally { busy = false; }
+      };
+    }
   }
 
   const field = (label, name, value = '', type = 'text', extra = '') =>
@@ -610,7 +834,7 @@
       html = `<div class="fields">${customerField(customer)}${field('社員・管理番号', 'employee_code', r.employee_code, 'text', 'required maxlength="80"')}${field('着用者名', 'name', r.name, 'text', 'required maxlength="100"')}${field('フリガナ', 'kana', r.kana, 'text', 'maxlength="100"')}<label>拠点<select name="site_id"></select></label>${field('部署', 'department', r.department, 'text', 'maxlength="100"')}<label>利用契約を検索<input id="wearer-contract-search" type="search" placeholder="契約名を検索"></label><div class="wide"><p>利用する契約（複数選択可）</p><div id="wearer-contracts"></div><p class="muted">レンタルとクリーニングの両方を選べます。契約が未登録なら先に契約台帳で登録してください。</p></div><label>在籍状態<select name="status">${['在籍', '休止', '退職'].map((x) => `<option>${x}</option>`).join('')}</select></label>${field('入社日', 'joined_date', r.joined_date, 'date')}${field('退職日', 'left_date', r.left_date, 'date')}${field('サイズ情報', 'size_notes', r.size_notes, 'text', 'maxlength="500" placeholder="例：白衣M、パンツL"')}</div><p class="muted">退職・休止に変更しても、貸与中の制服と履歴は残ります。返却待ちは概要で確認できます。</p>${notes}`;
     }
     if (entity === 'unit') {
-      html = `<div class="fields">${customerField(customer)}${field('制服1枚のバーコード', 'barcode', r.barcode, 'text', 'required maxlength="150" ' + (row ? 'readonly' : ''))}<label class="wide">在庫の商品・加工<select name="customer_product_id" required ${row ? 'disabled' : ''}></select></label><label>サイズ<select name="size" required ${row ? 'disabled' : ''}></select></label><label>個体の状態<select name="status">${['待機', '修理', '廃棄'].map((x) => `<option>${x}</option>`).join('')}</select></label>${!row ? '<label>所有区分の初期値を入れる契約（任意）<select name="ownership_contract"></select></label>' : ''}<label>この1枚の所有区分<select name="ownership" required>${ownershipOptions()}</select></label>${field('登録・取得日', 'acquired_date', r.acquired_date || today(), 'date')}</div><p class="muted">管理番号は保存時に自動採番します。バーコードは制服1枚の識別用です。倉庫の在庫行・段ボールのQRとは別に管理します。</p>${notes}`;
+      html = `<div class="fields">${customerField(customer)}${field('制服1枚のバーコード（空欄なら自動発行）', 'barcode', r.barcode || '', 'text', 'maxlength="150" ' + (row ? 'readonly' : '') + ' placeholder="空欄で自動"')}<label class="wide">在庫の商品・加工<select name="customer_product_id" required ${row ? 'disabled' : ''}></select></label><label>サイズ<select name="size" required ${row ? 'disabled' : ''}></select></label><label>個体の状態<select name="status">${['待機', '修理', '廃棄'].map((x) => `<option>${x}</option>`).join('')}</select></label>${!row ? '<label>所有区分の初期値を入れる契約（任意）<select name="ownership_contract"></select></label>' : ''}<label>この1枚の所有区分<select name="ownership" required>${ownershipOptions()}</select></label>${field('登録・取得日', 'acquired_date', r.acquired_date || today(), 'date')}</div><p class="muted">管理番号は保存時に RU-＋8桁で自動採番します。バーコードを空欄にすると 5 始まりの8桁数字を発行します（管理番号とは別）。倉庫の在庫行・段ボールのQRとは別に管理します。</p>${notes}`;
     }
     if (entity === 'loan' && ['issue', 'assign'].includes(action)) {
       html = `<div class="fields">${customerField(customer)}<label>開始日<input name="issued_date" type="date" value="${today()}" required></label><label>個体を検索<input data-lookup="units" data-target="unit_id" type="search" placeholder="個体番号・バーコード"></label><label>制服個体<select name="unit_id" required></select></label><label>着用者を検索<input data-lookup="wearers" data-target="wearer_id" type="search" placeholder="社員番号・名前"></label><label>着用者<select name="wearer_id" required></select></label><label>契約を検索<input data-lookup="contracts" data-target="contract_id" type="search" placeholder="契約名"></label><label>適用する契約<select name="contract_id" required></select></label></div><p class="muted">レンタル契約なら貸与、クリーニングのみの契約なら着用登録になります。着用者に紐づけ済みの利用契約を選んでください。1枚の個体を同時に複数人へ登録できません。在庫数量は変わりません。</p>`;
@@ -769,7 +993,7 @@
     $('#submit').disabled = true;
     $('#form-error').textContent = '';
     try {
-      await api('/api/rental/save', payload);
+      const saved = await api('/api/rental/save', payload);
       dirty = false;
       editor = null;
       $('#editor').close();
@@ -780,8 +1004,16 @@
           unassign: '着用登録を解除しました。',
           return: '返却を記録しました。'
         })[payload.action]
-        : '台帳に保存しました。');
+        : (payload.entity === 'unit' && !payload.id && saved.barcode
+          ? '個体を登録しました。バーコード：' + saved.barcode
+          : '台帳に保存しました。'));
       await refresh();
+      if (payload.entity === 'unit' && !payload.id && saved.id) {
+        try {
+          const unit = (await records('units', { id: saved.id })).rows[0];
+          if (unit) printUnitLabels([unit]);
+        } catch (_) { /* optional */ }
+      }
     } catch (err) {
       $('#form-error').textContent = err.message;
     } finally {
@@ -794,7 +1026,7 @@
     `<div><dt>${label}</dt><dd>${esc(value || '—')}</dd></div>`
   ).join('') + '</dl>';
 
-  async function openDetail(id, entity = tab) {
+  async function openDetail(id, entity = ledgerEntity()) {
     try {
       const result = await records(entity, { id });
       const r = result.rows[0];
@@ -1118,13 +1350,39 @@
     const b = e.target.closest('button, tr[data-pick-customer]');
     if (!b) return;
     if (b.dataset.tab) changeTab(b.dataset.tab);
-    if (b.dataset.detail) openDetail(Number(b.dataset.detail));
+    if (b.dataset.detail) openDetail(Number(b.dataset.detail), ledgerEntity());
     if (b.dataset.pickCustomer) selectCustomer(Number(b.dataset.pickCustomer));
+    if (b.dataset.selectWearer) {
+      selectedWearerId = Number(b.dataset.selectWearer);
+      refresh();
+    }
+    if (b.dataset.editWearer) {
+      const row = rows.find((x) => x.id === Number(b.dataset.editWearer)) || selectedWearer;
+      if (row) openEditor('wearer', row);
+    }
+    if (b.id === 'issue-new-toggle') showIssueForm('new');
+    if (b.id === 'issue-existing-toggle') showIssueForm('existing');
+    if (b.dataset.returnLoan) {
+      const loan = activeLoans.find((x) => x.id === Number(b.dataset.returnLoan));
+      if (loan) openEditor('loan', loan, loan.relation_type === '着用登録' ? 'unassign' : 'return');
+    }
+    if (b.dataset.printUnit) {
+      const unit = unitPool.find((x) => x.id === Number(b.dataset.printUnit));
+      if (unit) printUnitLabels([unit]);
+    }
+    if (b.dataset.assignUnit && selectedWearerId) {
+      selectedWearerId = selectedWearerId;
+      showIssueForm('existing');
+      setTimeout(() => {
+        const input = document.querySelector('#issue-existing-form [name=code]');
+        const unit = unassignedUnits.find((x) => x.id === Number(b.dataset.assignUnit));
+        if (input && unit) input.value = unit.barcode || unit.asset_code;
+      }, 0);
+    }
   });
 
   $('#create').onclick = () => {
-    if (tab === 'loans') openEditor('loan', null, 'issue');
-    else openEditor(single[tab]);
+    openEditor(single[tab] || 'wearer');
   };
   $('#refresh').onclick = () => loadCatalog().catch(error);
   $('#pick-customer').onclick = () => clearCustomer();
@@ -1151,6 +1409,13 @@
     }
     printUnitLabels(picked);
   });
+  $('#register-unassigned')?.addEventListener('click', () => openEditor('unit'));
+  $('#unassigned-search')?.addEventListener('input', (e) => {
+    if (e.isComposing) return;
+    clearTimeout(unassignedTimer);
+    unassignedTimer = setTimeout(() => { if (tab === 'uniforms') refresh(); }, 250);
+  });
+  $('#unassigned-search')?.addEventListener('compositionend', () => { if (tab === 'uniforms') refresh(); });
   document.addEventListener('change', (e) => {
     if (e.target && e.target.matches && e.target.matches('[data-unit-check]')) syncUnitsPrintBar();
   });

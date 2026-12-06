@@ -145,6 +145,38 @@ def insert_or_update(c,table,values,row):
     return c.execute('INSERT INTO '+table+'('+','.join(values)+') VALUES('+','.join('?' for _ in values)+')',tuple(values.values())).lastrowid
 
 
+def resolve_unit_barcode(value,row=None):
+    if row is not None:
+        return text(value if value is not None else row['barcode'],'個体バーコード',150,True)
+    if value is None:value=''
+    if not isinstance(value,str):raise ValueError('個体バーコードを確認してください。')
+    value=value.strip()
+    if len(value)>150:raise ValueError('個体バーコードを確認してください。')
+    return value or None
+
+
+def is_auto_barcode(value):
+    return isinstance(value,str) and len(value)==8 and value.isdigit() and value[0]=='5'
+
+
+def next_auto_barcode(c):
+    """空欄時の個体バーコード。5始まり8桁（50000001〜59999999）を採番する。"""
+    mx=50000000
+    for (barcode,) in c.execute('SELECT barcode FROM units'):
+        if is_auto_barcode(barcode):mx=max(mx,int(barcode))
+    nxt=mx+1
+    while nxt<=59999999:
+        code=str(nxt)
+        if not c.execute('SELECT 1 FROM units WHERE barcode=?',(code,)).fetchone():return code
+        nxt+=1
+    raise ValueError('自動バーコードの番号枠（50000001〜59999999）がいっぱいです。')
+
+
+def barcode_for_new_unit(c,value):
+    barcode=resolve_unit_barcode(value)
+    return barcode if barcode is not None else next_auto_barcode(c)
+
+
 def save(path,data,user,d):
     if not can_write(user):raise PermissionError('登録・貸与を行う権限がありません。')
     if not isinstance(d,dict):raise ValueError('入力を確認してください。')
@@ -200,16 +232,22 @@ def save(path,data,user,d):
                 c.execute('DELETE FROM wearer_contracts WHERE wearer_id=?',(ident,))
                 c.executemany('INSERT INTO wearer_contracts VALUES(?,?)',[(ident,k) for k in contract_ids]);snapshot=dict(d,contract_ids=contract_ids)
             else:
-                barcode=text(d.get('barcode',''),'個体バーコード',150,True);size=text(d.get('size',''),'サイズ',40,True);h,p=handle(data,cid,d.get('customer_product_id'),size);status=d.get('status')
+                size=text(d.get('size',''),'サイズ',40,True);h,p=handle(data,cid,d.get('customer_product_id'),size);status=d.get('status')
                 ownership=d.get('ownership',row['ownership'] if row else '未確認')
                 if ownership not in OWNERS:raise ValueError('制服の所有区分を確認してください。')
                 if status not in ('待機','修理','廃棄'):raise ValueError('個体の状態を確認してください。')
+                barcode=resolve_unit_barcode(d.get('barcode',''),row) if row else barcode_for_new_unit(c,d.get('barcode',''))
                 if row and (row['customer_product_id']!=h['id'] or row['size']!=size or row['barcode']!=barcode):raise ValueError('個体の登録後は、商品・サイズ・バーコードを変更できません。')
                 if row and c.execute('SELECT 1 FROM loans WHERE unit_id=? AND returned_date IS NULL',(row['id'],)).fetchone() and status!='待機':raise ValueError('貸与中の個体は、先に返却を記録してください。')
                 ident=insert_or_update(c,table,dict(customer_id=cid,asset_code=row['asset_code'] if row else 'PENDING-'+uuid.uuid4().hex,barcode=barcode,customer_product_id=h['id'],product_id=p['id'],size=size,status=status,acquired_date=day(d.get('acquired_date',''),'登録・取得日'),notes=notes,ownership=ownership),row)
                 if not row:c.execute('UPDATE units SET asset_code=? WHERE id=?',('RU-'+str(ident).zfill(8),ident))
                 snapshot=d
-            emit(c,cid,entity,ident,'変更' if row else '登録',user,snapshot);c.commit();return dict(ok=True,id=ident)
+            emit(c,cid,entity,ident,'変更' if row else '登録',user,snapshot)
+            result=dict(ok=True,id=ident)
+            if entity=='unit' and not row:
+                unit=c.execute('SELECT asset_code,barcode FROM units WHERE id=?',(ident,)).fetchone()
+                result.update(asset_code=unit['asset_code'],barcode=unit['barcode'])
+            c.commit();return result
         except sqlite3.IntegrityError as e:
             c.rollback();raise ValueError('管理番号・個体バーコード・WEB契約の参照先が重複していないか確認してください。') from e
         except Exception:c.rollback();raise
@@ -217,6 +255,22 @@ def save(path,data,user,d):
 
 def loan_action(c,data,user,d,row,action):
     today=date.today().isoformat()
+    if action=='issue_new' and row is None:
+        cid=scope(data,d.get('customer_id'))
+        wearer=existing(c,'wearers',d.get('wearer_id'),data);contract=existing(c,'contracts',d.get('contract_id'),data)
+        if wearer['customer_id']!=cid or contract['customer_id']!=cid:raise ValueError('顧客の異なる制服・着用者・契約を組み合わせることはできません。')
+        size=text(d.get('size',''),'サイズ',40,True);h,p=handle(data,cid,d.get('customer_product_id'),size)
+        ownership=d.get('ownership','未確認')
+        if ownership not in OWNERS:raise ValueError('制服の所有区分を確認してください。')
+        notes=text(d.get('notes',''),'備考',2000)
+        barcode=barcode_for_new_unit(c,d.get('barcode',''))
+        unit_id=insert_or_update(c,'units',dict(customer_id=cid,asset_code='PENDING-'+uuid.uuid4().hex,barcode=barcode,customer_product_id=h['id'],product_id=p['id'],size=size,status='待機',acquired_date=day(d.get('acquired_date',''),'登録・取得日'),notes=notes,ownership=ownership),None)
+        c.execute('UPDATE units SET asset_code=? WHERE id=?',('RU-'+str(unit_id).zfill(8),unit_id))
+        unit=dict(c.execute('SELECT * FROM units WHERE id=?',(unit_id,)).fetchone())
+        emit(c,cid,'unit',unit_id,'登録',user,dict(d,asset_code=unit['asset_code'],barcode=unit['barcode']))
+        loan_kind='assign' if contract['service_type'] in ('CL','クリーニングのみ') else 'issue'
+        result=loan_action(c,data,user,dict(d,unit_id=unit_id,wearer_id=wearer['id'],contract_id=contract['id']),None,loan_kind)
+        return dict(ok=True,id=result['id'],unit_id=unit_id,asset_code=unit['asset_code'],barcode=unit['barcode'])
     if action in ('issue','assign') and row is None:
         unit=existing(c,'units',d.get('unit_id'),data);wearer=existing(c,'wearers',d.get('wearer_id'),data);contract=existing(c,'contracts',d.get('contract_id'),data)
         if len({unit['customer_id'],wearer['customer_id'],contract['customer_id']})!=1:raise ValueError('顧客の異なる制服・着用者・契約を組み合わせることはできません。')
@@ -296,11 +350,17 @@ def get(path,data,params):
         if status and entity=='loans':
             if status=='退職者の返却待ち':
                 where+=" AND t.returned_date IS NULL AND t.relation_type='貸与' AND EXISTS(SELECT 1 FROM wearers w WHERE w.id=t.wearer_id AND w.status='退職')"
+            elif status=='使用中':
+                where+=' AND t.returned_date IS NULL'
             else:
                 where+=' AND t.returned_date IS '+('NULL' if status in ('貸与中','着用登録中') else 'NOT NULL')
                 where+=' AND t.relation_type=?';args.append('着用登録' if status in ('着用登録中','着用解除済み') else '貸与')
         if params.get('wearer_id') and entity=='loans':where+=' AND t.wearer_id=?';args.append(int(params['wearer_id']))
         if params.get('unit_id') and entity=='loans':where+=' AND t.unit_id=?';args.append(int(params['unit_id']))
+        if entity=='units' and params.get('code'):
+            code=str(params.get('code','')).strip()
+            if not code:raise ValueError('バーコードまたは管理番号を確認してください。')
+            where+=' AND (t.barcode=? OR t.asset_code=?)';args.extend([code,code])
         if params.get('record_id') and entity=='events':
             if params.get('record_type') not in ('contract','wearer','unit'):raise ValueError('履歴の対象を確認してください。')
             where+=' AND t.entity=? AND t.entity_id=?';args.extend([params['record_type'],int(params['record_id'])])

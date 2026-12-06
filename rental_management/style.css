@@ -57,3 +57,13 @@
 .unit-check{display:inline-flex;align-items:center;margin:0}
 .unit-check input{width:auto;max-width:none;margin:0}
 td.check-cell{width:36px;text-align:center;padding-right:4px}
+.start-cards-two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.uniforms-panel,.unassigned-panel{margin:24px 0;background:#fff;border:1px solid #dce6df;border-radius:12px;padding:18px 20px}
+.uniforms-panel[hidden],.unassigned-panel[hidden]{display:none!important}
+.uniforms-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:end}
+.uniforms-actions .compact-search{min-width:180px}
+.uniforms-issue{margin-top:16px;padding-top:12px;border-top:1px solid #e3ebe5}
+.uniforms-issue .fields{margin-top:8px}
+.uniforms-active table{width:100%}
+#uniforms-active .empty{padding:24px}
+@media(max-width:760px){.start-cards-two{grid-template-columns:1fr}}
