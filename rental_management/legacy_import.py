@@ -40,7 +40,8 @@ SERVICE_MAP = {
 }
 DELETED = frozenset({'1', 'true', '削除'})
 COLOR_RE = re.compile(r'(バーコード|ネーム)\s*[:：]\s*(\S+)')
-LEADING_DIGITS = re.compile(r'^(\d+)')
+LEADING_CODE = re.compile(r'^([A-Za-z0-9-]+)')
+INVISIBLE = re.compile('[\ufeff\u200b-\u200d\u2060\xa0]')
 
 
 def can_import(user, view_as=None):
@@ -169,12 +170,38 @@ def is_deleted(value):
     return cell_text(value).casefold() in DELETED
 
 
-def employee_from_personal(personal):
-    text = unicodedata.normalize('NFKC', str(personal or '')).strip()
-    m = LEADING_DIGITS.match(text)
-    if not m:
-        return None
-    return m.group(1)
+def normalize_identity(value):
+    text = unicodedata.normalize('NFKC', str(value or ''))
+    text = INVISIBLE.sub('', text)
+    return text.strip()
+
+
+def _compact_identity(value):
+    return ''.join(normalize_identity(value).split())
+
+
+def employee_from_personal(personal, name=''):
+    """個人コードと個人名から管理番号を取り出す。空文字は管理番号なし（エラーではない）。"""
+    code = normalize_identity(personal)
+    person = normalize_identity(name)
+    code_cmp = _compact_identity(code)
+    person_cmp = _compact_identity(person)
+    if not code_cmp:
+        return ''
+    if person_cmp and code_cmp == person_cmp:
+        return ''
+    if person_cmp and code_cmp.endswith(person_cmp):
+        prefix = code_cmp[:-len(person_cmp)].strip()
+        if len(prefix) > 80:
+            raise ValueError('管理番号が長すぎます')
+        return prefix
+    m = LEADING_CODE.match(code)
+    if m:
+        emp = m.group(1)
+        if len(emp) > 80:
+            raise ValueError('管理番号が長すぎます')
+        return emp
+    return ''
 
 
 def split_notes(raw):
@@ -583,11 +610,18 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
             kid_counts[kid] += 1
         old_code = cell_text(cells.get('顧客コード'))
         target_cid = customer_map.get(old_code)
-        employee_code = employee_from_personal(cells.get('個人コード'))
+        try:
+            employee_code = employee_from_personal(
+                cell_text(cells.get('個人コード')),
+                cell_text(cells.get('個人名')),
+            )
+        except ValueError:
+            continue
         if target_cid is not None and employee_code:
             employee_rows.setdefault((target_cid, employee_code), []).append(row_no)
     duplicate_kids = {kid for kid, n in kid_counts.items() if n > 1}
     duplicate_employees = {key for key, rows in employee_rows.items() if len(rows) > 1}
+    employee_code_empty = 0
 
     with rental.connection(path) as c:
         for row_no, cells in table:
@@ -614,9 +648,10 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
             if not name:
                 errors.append(dict(row=row_no, reason='個人名が空です'))
                 continue
-            employee_code = employee_from_personal(personal)
-            if not employee_code:
-                errors.append(dict(row=row_no, reason='個人コードから管理番号を取れません'))
+            try:
+                employee_code = employee_from_personal(personal, name)
+            except ValueError:
+                errors.append(dict(row=row_no, reason='管理番号が長すぎます'))
                 continue
             try:
                 left = parse_left_flag(cells.get('退社フラグ'))
@@ -647,7 +682,7 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
             if target_cid is None or not site_id:
                 skip_unmapped += 1
                 continue
-            if (target_cid, employee_code) in duplicate_employees:
+            if employee_code and (target_cid, employee_code) in duplicate_employees:
                 errors.append(dict(row=row_no, reason='同じ会社内で管理番号が重複しています'))
                 continue
 
@@ -659,15 +694,18 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
                 if existing_kid_policy == 'skip':
                     skip_existing += 1
                     continue
-            clash = c.execute(
-                'SELECT id,external_key FROM wearers WHERE customer_id=? AND employee_code=?',
-                (target_cid, employee_code),
-            ).fetchone()
-            if clash:
-                same = existing and clash['id'] == existing['id']
-                if not same:
-                    errors.append(dict(row=row_no, reason='既存の着用者と管理番号が衝突しています'))
-                    continue
+            if employee_code:
+                clash = c.execute(
+                    "SELECT id,external_key FROM wearers WHERE customer_id=? AND employee_code=? AND IFNULL(employee_code,'')!=''",
+                    (target_cid, employee_code),
+                ).fetchone()
+                if clash:
+                    same = existing and clash['id'] == existing['id']
+                    if not same:
+                        errors.append(dict(row=row_no, reason='既存の着用者と管理番号が衝突しています'))
+                        continue
+            if not employee_code:
+                employee_code_empty += 1
 
             if not service_code:
                 service_types = ()
@@ -775,6 +813,7 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
         skip_existing_kid=skip_existing,
         skip_unmapped_customer=skip_unmapped,
         errors=len(errors),
+        employee_code_empty=employee_code_empty,
         end_date_ignored_active=end_date_ignored,
         customer_master_deleted=master.get('deleted', 0),
         customer_master_conflicted=master.get('conflicted', 0),
@@ -787,9 +826,16 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
         assign_none_wearers=source_wearers['none'],
         assign_manual_wearers=source_wearers['manual'],
     )
+    employee_codes = [
+        dict(row=a['row'], employee_code=a['payload'].get('employee_code') or '')
+        for a in actions
+    ]
     return dict(
         actions=actions,
         errors=errors[:200],
+        error_overflow=max(0, len(errors) - 200),
+        employee_codes=employee_codes[:200],
+        employee_code_overflow=max(0, len(employee_codes) - 200),
         counts=counts,
         unknown_service_types=[{'value': k, 'count': v} for k, v in sorted(unknown_types.items(), key=lambda x: (-x[1], x[0]))],
         old_customers=old_customers,
