@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261206_legacyimp">
+  <link rel="stylesheet" href="/rental/style.css?v=20261206_sitematch">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261124_flow">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -82,11 +82,16 @@
           <div class="section-title">
             <div>
               <h2>旧データ取り込み</h2>
-              <p class="muted">契約マスタ（.xlsx / .csv）から着用者のみ取り込みます。個体バーコード・貸与は対象外。上限 8MB。</p>
+              <p class="muted">契約マスタと顧客マスタ（各 .xlsx / .csv・上限8MB）から着用者のみ取り込みます。店名で拠点へ振り分けます。個体バーコード・貸与は対象外。</p>
             </div>
           </div>
           <div class="legacy-import-actions">
-            <input id="legacy-import-file" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv">
+            <label>契約マスタ
+              <input id="legacy-import-file" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv">
+            </label>
+            <label>顧客マスタ
+              <input id="legacy-customer-file" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv">
+            </label>
             <button id="legacy-import-preview" type="button">プレビュー</button>
           </div>
           <div id="legacy-import-result"></div>
@@ -260,20 +265,20 @@
   <dialog id="legacy-customer-pick" aria-labelledby="legacy-customer-pick-title">
     <div class="customer-list-header">
       <div>
-        <h2 id="legacy-customer-pick-title">取り込み先の会社</h2>
-        <p class="muted">旧顧客コードに対応する会社を選びます。</p>
+        <h2 id="legacy-customer-pick-title">取り込み先の拠点</h2>
+        <p class="muted">旧顧客コードに対応する会社と拠点を選びます。</p>
       </div>
       <button id="legacy-customer-pick-close" type="button">閉じる</button>
     </div>
     <div class="customer-list-tools">
-      <input id="legacy-customer-pick-search" type="search" placeholder="会社名・顧客コードで検索" autocomplete="off">
+      <input id="legacy-customer-pick-search" type="search" placeholder="会社名・拠点名・顧客コードで検索" autocomplete="off">
     </div>
     <div id="legacy-customer-pick-list"></div>
   </dialog>
 
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261206_restruct"></script>
-  <script src="/rental/app.js?v=20261206_legacyimp"></script>
+  <script src="/rental/app.js?v=20261206_sitematch"></script>
   <script src="/workspace-switcher.js?v=20261124_flow"></script>
   <script src="/view-as-banner.js"></script>
 </body>
