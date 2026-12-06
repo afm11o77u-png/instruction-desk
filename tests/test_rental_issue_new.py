@@ -50,11 +50,13 @@ class IssueNewTest(unittest.TestCase):
             entity='loan', action='issue_new', customer_id=1, wearer_id=w, contract_id=k,
             customer_product_id=10, size='M', ownership='自社所有', issued_date='2026-11-01', barcode='',
         ))
-        self.assertTrue(res['barcode'].startswith('RU-'))
-        self.assertEqual(res['barcode'], res['asset_code'])
+        self.assertEqual(res['barcode'], '50000001')
+        self.assertTrue(res['asset_code'].startswith('RU-'))
+        self.assertNotEqual(res['barcode'], res['asset_code'])
         self.assertEqual(self.get('loans', status='使用中', wearer_id=w)['total'], 1)
         unit = self.get('units', id=res['unit_id'])['rows'][0]
         self.assertEqual(unit['barcode'], res['barcode'])
+        self.assertEqual(unit['asset_code'], res['asset_code'])
 
     def test_issue_new_rolls_back_on_loan_failure(self):
         k = self.save(dict(
@@ -91,8 +93,27 @@ class IssueNewTest(unittest.TestCase):
             status='待機', ownership='自社所有',
         ))
         row = self.get('units', id=res['id'])['rows'][0]
-        self.assertEqual(row['barcode'], row['asset_code'])
-        self.assertTrue(row['barcode'].startswith('RU-'))
+        self.assertEqual(row['barcode'], '50000001')
+        self.assertTrue(row['asset_code'].startswith('RU-'))
+        self.assertNotEqual(row['barcode'], row['asset_code'])
+
+    def test_auto_barcode_increments_from_existing_five_digit(self):
+        self.seed_rental()
+        self.save(dict(
+            entity='unit', customer_id=1, barcode='50000007', customer_product_id=10, size='M',
+            status='待機', ownership='自社所有',
+        ))
+        # non-pattern barcodes must not affect the sequence
+        self.save(dict(
+            entity='unit', customer_id=1, barcode='UNIT-X', customer_product_id=10, size='L',
+            status='待機', ownership='自社所有',
+        ))
+        res = self.save(dict(
+            entity='unit', customer_id=1, barcode='', customer_product_id=10, size='M',
+            status='待機', ownership='自社所有',
+        ))
+        self.assertEqual(res['barcode'], '50000008')
+        self.assertTrue(res['asset_code'].startswith('RU-'))
 
     def test_lookup_and_issue_existing(self):
         k, w = self.seed_rental()

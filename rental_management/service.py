@@ -155,6 +155,28 @@ def resolve_unit_barcode(value,row=None):
     return value or None
 
 
+def is_auto_barcode(value):
+    return isinstance(value,str) and len(value)==8 and value.isdigit() and value[0]=='5'
+
+
+def next_auto_barcode(c):
+    """空欄時の個体バーコード。5始まり8桁（50000001〜59999999）を採番する。"""
+    mx=50000000
+    for (barcode,) in c.execute('SELECT barcode FROM units'):
+        if is_auto_barcode(barcode):mx=max(mx,int(barcode))
+    nxt=mx+1
+    while nxt<=59999999:
+        code=str(nxt)
+        if not c.execute('SELECT 1 FROM units WHERE barcode=?',(code,)).fetchone():return code
+        nxt+=1
+    raise ValueError('自動バーコードの番号枠（50000001〜59999999）がいっぱいです。')
+
+
+def barcode_for_new_unit(c,value):
+    barcode=resolve_unit_barcode(value)
+    return barcode if barcode is not None else next_auto_barcode(c)
+
+
 def save(path,data,user,d):
     if not can_write(user):raise PermissionError('登録・貸与を行う権限がありません。')
     if not isinstance(d,dict):raise ValueError('入力を確認してください。')
@@ -214,16 +236,11 @@ def save(path,data,user,d):
                 ownership=d.get('ownership',row['ownership'] if row else '未確認')
                 if ownership not in OWNERS:raise ValueError('制服の所有区分を確認してください。')
                 if status not in ('待機','修理','廃棄'):raise ValueError('個体の状態を確認してください。')
-                barcode=resolve_unit_barcode(d.get('barcode',''),row)
+                barcode=resolve_unit_barcode(d.get('barcode',''),row) if row else barcode_for_new_unit(c,d.get('barcode',''))
                 if row and (row['customer_product_id']!=h['id'] or row['size']!=size or row['barcode']!=barcode):raise ValueError('個体の登録後は、商品・サイズ・バーコードを変更できません。')
                 if row and c.execute('SELECT 1 FROM loans WHERE unit_id=? AND returned_date IS NULL',(row['id'],)).fetchone() and status!='待機':raise ValueError('貸与中の個体は、先に返却を記録してください。')
-                auto_barcode=not row and barcode is None
-                barcode_value=barcode if barcode is not None else ('PENDING-BC-'+uuid.uuid4().hex)
-                ident=insert_or_update(c,table,dict(customer_id=cid,asset_code=row['asset_code'] if row else 'PENDING-'+uuid.uuid4().hex,barcode=barcode_value,customer_product_id=h['id'],product_id=p['id'],size=size,status=status,acquired_date=day(d.get('acquired_date',''),'登録・取得日'),notes=notes,ownership=ownership),row)
-                if not row:
-                    code='RU-'+str(ident).zfill(8)
-                    if auto_barcode:c.execute('UPDATE units SET asset_code=?,barcode=? WHERE id=?',(code,code,ident))
-                    else:c.execute('UPDATE units SET asset_code=? WHERE id=?',(code,ident))
+                ident=insert_or_update(c,table,dict(customer_id=cid,asset_code=row['asset_code'] if row else 'PENDING-'+uuid.uuid4().hex,barcode=barcode,customer_product_id=h['id'],product_id=p['id'],size=size,status=status,acquired_date=day(d.get('acquired_date',''),'登録・取得日'),notes=notes,ownership=ownership),row)
+                if not row:c.execute('UPDATE units SET asset_code=? WHERE id=?',('RU-'+str(ident).zfill(8),ident))
                 snapshot=d
             emit(c,cid,entity,ident,'変更' if row else '登録',user,snapshot)
             result=dict(ok=True,id=ident)
@@ -246,13 +263,9 @@ def loan_action(c,data,user,d,row,action):
         ownership=d.get('ownership','未確認')
         if ownership not in OWNERS:raise ValueError('制服の所有区分を確認してください。')
         notes=text(d.get('notes',''),'備考',2000)
-        barcode=resolve_unit_barcode(d.get('barcode',''))
-        auto_barcode=barcode is None
-        barcode_value=barcode if barcode is not None else ('PENDING-BC-'+uuid.uuid4().hex)
-        unit_id=insert_or_update(c,'units',dict(customer_id=cid,asset_code='PENDING-'+uuid.uuid4().hex,barcode=barcode_value,customer_product_id=h['id'],product_id=p['id'],size=size,status='待機',acquired_date=day(d.get('acquired_date',''),'登録・取得日'),notes=notes,ownership=ownership),None)
-        code='RU-'+str(unit_id).zfill(8)
-        if auto_barcode:c.execute('UPDATE units SET asset_code=?,barcode=? WHERE id=?',(code,code,unit_id))
-        else:c.execute('UPDATE units SET asset_code=? WHERE id=?',(code,unit_id))
+        barcode=barcode_for_new_unit(c,d.get('barcode',''))
+        unit_id=insert_or_update(c,'units',dict(customer_id=cid,asset_code='PENDING-'+uuid.uuid4().hex,barcode=barcode,customer_product_id=h['id'],product_id=p['id'],size=size,status='待機',acquired_date=day(d.get('acquired_date',''),'登録・取得日'),notes=notes,ownership=ownership),None)
+        c.execute('UPDATE units SET asset_code=? WHERE id=?',('RU-'+str(unit_id).zfill(8),unit_id))
         unit=dict(c.execute('SELECT * FROM units WHERE id=?',(unit_id,)).fetchone())
         emit(c,cid,'unit',unit_id,'登録',user,dict(d,asset_code=unit['asset_code'],barcode=unit['barcode']))
         loan_kind='assign' if contract['service_type'] in ('CL','クリーニングのみ') else 'issue'
