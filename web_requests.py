@@ -267,7 +267,7 @@ def validate_config(cfg,data,cid):
                         if date.fromisoformat(value).isoformat()!=value:raise ValueError()
                     except ValueError:raise ValueError('契約期間を正しい日付で入力してください。')
             if start and end and end<start:raise ValueError('契約終了日は開始日以降にしてください。')
-            contract.update(service_type=service,default_ownership=ownership,start_date=start,end_date=end,notes=text(k.get('notes',''),'契約備考',2000))
+            contract.update(service_type=service,default_ownership=ownership,start_date=start,end_date=end,notes=text(k.get('notes',''),'契約備考',2000),barcode_color=text(k.get('barcode_color',''),'バーコードの色',40),name_color=text(k.get('name_color',''),'ネームの色',40))
             uniforms=k.get('uniforms',[])
             if not isinstance(uniforms,list) or len(uniforms)>200:raise ValueError('制服数を確認してください。')
             seen=set()

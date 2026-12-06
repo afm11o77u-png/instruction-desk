@@ -17,7 +17,7 @@
 
   const TEXT_FIELDS = {
     customer_name: '顧客名',
-    employee_code: '個人コード',
+    employee_code: '管理番号',
     wearer_name: '着用者名',
     department: '部署',
     product_name: '商品名',
@@ -44,6 +44,12 @@
         type: 'text',
         cells: [
           { field: 'employee_code', bold: false, size_pt: 8, align: 'left' },
+          { field: 'wearer_name', bold: false, size_pt: 8, align: 'left' }
+        ]
+      },
+      {
+        type: 'text',
+        cells: [
           { field: 'product_name', bold: true, size_pt: 9, align: 'left' }
         ]
       },

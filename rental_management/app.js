@@ -62,7 +62,19 @@
   function unitFieldsForPrint(unit) {
     const api = window;
     if (!api.prepareUnitFields) return null;
-    return api.prepareUnitFields(unit, selectedCustomer(), catalog);
+    const fields = api.prepareUnitFields(unit, selectedCustomer(), catalog);
+    if (!fields) return null;
+    const management = unit.wearer_employee_code || unit.employee_code || selectedWearer?.employee_code || fields.employee_code || '';
+    const printName = unit.name_label || unit.wearer_name_label || selectedWearer?.name_label || unit.wearer_name || selectedWearer?.name || fields.wearer_name || '';
+    fields.employee_code = management;
+    fields.wearer_name = printName;
+    return fields;
+  }
+
+  function colorLabel(value, source) {
+    if (source === '契約によって異なる') return '契約によって異なる';
+    if (!value) return '未設定';
+    return value + (source && source !== '未設定' ? '（' + source + '）' : '');
   }
 
   function resolveUnitBarcodeLayout(unit) {
@@ -446,7 +458,7 @@
         if (tab === 'uniforms') {
           const selected = selectedWearerId === r.id;
           cells = [
-            `<strong>${esc(r.name)}</strong><small>${esc(r.employee_code)}</small>`,
+            `<strong>${esc(r.name)}</strong><small>管理番号 ${esc(r.employee_code)}${r.staff_code ? ' / 社員番号 ' + esc(r.staff_code) : ''}</small>`,
             `${esc(customerName(r.customer_id))}<small>${esc(catalog.sites.find((s) => s.id === r.site_id)?.name || '')} ${esc(r.department)}</small>`,
             (r.contracts || []).map((k) => esc(k.name) + ' / ' + esc(k.service_type)).join('<br>') || '未設定',
             r.loan_count + '枚',
@@ -499,7 +511,10 @@
         wearer_site_id: selectedWearer?.site_id || null,
         loan_id: l.id,
         relation_type: l.relation_type,
-        wearer_name: l.wearer_name
+        wearer_name: l.wearer_name,
+        wearer_employee_code: selectedWearer?.employee_code || l.employee_code,
+        name_label: selectedWearer?.name_label || '',
+        wearer_department: selectedWearer?.department || ''
       }))
     ];
     renderUniformsPanel();
@@ -526,7 +541,11 @@
     title.textContent = w.name + '（' + w.employee_code + '）';
     meta.textContent = [catalog.sites.find((s) => s.id === w.site_id)?.name, w.department, w.status]
       .filter(Boolean).join(' / ')
-      + ' · 契約：' + ((w.contracts || []).map((k) => k.name).join('、') || '未設定');
+      + ' · 管理番号 ' + (w.employee_code || '—')
+      + (w.staff_code ? ' · 社員番号 ' + w.staff_code : '')
+      + ' · 契約：' + ((w.contracts || []).map((k) => k.name).join('、') || '未設定')
+      + ' · バーコード色 ' + colorLabel(w.effective_barcode_color, w.effective_barcode_color_source)
+      + ' · ネーム色 ' + colorLabel(w.effective_name_color, w.effective_name_color_source);
     actions.innerHTML = (catalog.canWrite
       ? `<button type="button" data-edit-wearer="${w.id}">着用者を編集</button>`
         + `<button type="button" class="primary" id="issue-new-toggle">新しい制服を渡す</button>`
@@ -831,7 +850,28 @@
       html = `<div class="fields">${customerField(customer)}<label>WEB依頼の契約を参照（任意）<select id="preset"></select></label>${field('契約名', 'name', r.name, 'text', 'required maxlength="100"')}<label>取引区分<select name="service_type"><option>レンタル</option><option>リース</option><option>CL</option><option>クリーニングのみ</option></select></label><label>制服を新規登録するときの所有区分<select name="default_ownership">${ownershipOptions()}</select></label><label>契約形態<select name="kind" required>${['個人レンタル', 'リース', '販売', 'その他'].map((x) => `<option>${x}</option>`).join('')}</select></label>${field('契約開始日', 'start_date', r.start_date || today(), 'date', 'required')}${field('契約終了日（未定なら空欄）', 'end_date', r.end_date, 'date')}<label>有効状態<select name="active"><option value="1">有効</option><option value="0">停止</option></select></label></div><p class="muted">WEB依頼を参照した場合は参照先を記録し、初期内容を読み込みます。以後の変更はこの台帳の履歴として保存します。WEB依頼の設定は変えません。</p><h3>契約の対象制服と枚数</h3><p id="quantity-note" class="muted"></p><div id="contract-lines"></div><button id="add-line" type="button">＋ 制服を追加</button>${notes}`;
     }
     if (entity === 'wearer') {
-      html = `<div class="fields">${customerField(customer)}${field('社員・管理番号', 'employee_code', r.employee_code, 'text', 'required maxlength="80"')}${field('着用者名', 'name', r.name, 'text', 'required maxlength="100"')}${field('フリガナ', 'kana', r.kana, 'text', 'maxlength="100"')}<label>拠点<select name="site_id"></select></label>${field('部署', 'department', r.department, 'text', 'maxlength="100"')}<label>利用契約を検索<input id="wearer-contract-search" type="search" placeholder="契約名を検索"></label><div class="wide"><p>利用する契約（複数選択可）</p><div id="wearer-contracts"></div><p class="muted">レンタルとクリーニングの両方を選べます。契約が未登録なら先に契約台帳で登録してください。</p></div><label>在籍状態<select name="status">${['在籍', '休止', '退職'].map((x) => `<option>${x}</option>`).join('')}</select></label>${field('入社日', 'joined_date', r.joined_date, 'date')}${field('退職日', 'left_date', r.left_date, 'date')}${field('サイズ情報', 'size_notes', r.size_notes, 'text', 'maxlength="500" placeholder="例：白衣M、パンツL"')}</div><p class="muted">退職・休止に変更しても、貸与中の制服と履歴は残ります。返却待ちは概要で確認できます。</p>${notes}`;
+      const nameLabelEmpty = !!(row && !(r.name_label || '').trim());
+      const nameLabelValue = esc(r.name_label || (!row ? (r.name || '') : ''));
+      const nameLabelPlaceholder = nameLabelEmpty ? '未確認' : '';
+      const nameLabelButton = nameLabelEmpty ? '氏名と同じにする' : '氏名をコピー';
+      const nameLabelHint = nameLabelEmpty ? '<small class="muted">未確認（空欄のまま保存できます）</small>' : '';
+      html = '<div class="fields">' + customerField(customer)
+        + field('管理番号', 'employee_code', r.employee_code, 'text', 'required maxlength="80"')
+        + field('社員番号', 'staff_code', r.staff_code || '', 'text', 'maxlength="80"')
+        + field('着用者名', 'name', r.name, 'text', 'required maxlength="100"')
+        + field('フリガナ', 'kana', r.kana, 'text', 'maxlength="100"')
+        + '<label>拠点<select name="site_id"></select></label>'
+        + field('部署', 'department', r.department, 'text', 'maxlength="100"')
+        + '<label>利用契約を検索<input id="wearer-contract-search" type="search" placeholder="契約名を検索"></label>'
+        + '<div class="wide"><p>利用する契約（複数選択可）</p><div id="wearer-contracts"></div><p class="muted">レンタルとクリーニングの両方を選べます。契約が未登録なら先に契約台帳で登録してください。</p></div>'
+        + '<label>在籍状態<select name="status">' + ['在籍', '休止', '退職'].map((x) => '<option>' + x + '</option>').join('') + '</select></label>'
+        + field('開始日', 'service_start_date', r.service_start_date || r.joined_date || '', 'date')
+        + field('退職日', 'left_date', r.left_date, 'date')
+        + field('サイズ情報', 'size_notes', r.size_notes, 'text', 'maxlength="500" placeholder="例：白衣M、パンツL"')
+        + field('バーコードの色', 'barcode_color', r.barcode_color || '', 'text', 'maxlength="40" placeholder="空欄なら契約の初期値"')
+        + field('ネームの色', 'name_color', r.name_color || '', 'text', 'maxlength="40" placeholder="空欄なら契約の初期値"')
+        + '<label class="wide">ネームラベル出力名<div class="name-label-row"><input name="name_label" type="text" maxlength="100" value="' + nameLabelValue + '" placeholder="' + nameLabelPlaceholder + '"><button type="button" id="copy-name-label">' + nameLabelButton + '</button></div>' + nameLabelHint + '</label></div>'
+        + '<p class="muted">退職・休止に変更しても、貸与中の制服と履歴は残ります。返却待ちは概要で確認できます。</p>' + notes;
     }
     if (entity === 'unit') {
       html = `<div class="fields">${customerField(customer)}${field('制服1枚のバーコード（空欄なら自動発行）', 'barcode', r.barcode || '', 'text', 'maxlength="150" ' + (row ? 'readonly' : '') + ' placeholder="空欄で自動"')}<label class="wide">在庫の商品・加工<select name="customer_product_id" required ${row ? 'disabled' : ''}></select></label><label>サイズ<select name="size" required ${row ? 'disabled' : ''}></select></label><label>個体の状態<select name="status">${['待機', '修理', '廃棄'].map((x) => `<option>${x}</option>`).join('')}</select></label>${!row ? '<label>所有区分の初期値を入れる契約（任意）<select name="ownership_contract"></select></label>' : ''}<label>この1枚の所有区分<select name="ownership" required>${ownershipOptions()}</select></label>${field('登録・取得日', 'acquired_date', r.acquired_date || today(), 'date')}</div><p class="muted">管理番号は保存時に RU-＋8桁で自動採番します。バーコードを空欄にすると 5 始まりの8桁数字を発行します（管理番号とは別）。倉庫の在庫行・段ボールのQRとは別に管理します。</p>${notes}`;
@@ -868,6 +908,20 @@
         };
       }
       if (entity === 'wearer' || entity === 'unit') $('[name=status]').value = r.status || '在籍';
+      if (entity === 'wearer') {
+        const copyBtn = $('#copy-name-label');
+        if (copyBtn) copyBtn.onclick = () => {
+          const name = $('[name=name]')?.value || '';
+          const input = $('[name=name_label]');
+          if (input) { input.value = name; dirty = true; }
+        };
+        if (!row && $('[name=name_label]') && !$('[name=name_label]').value && $('[name=name]')?.value) $('[name=name_label]').value = $('[name=name]').value;
+        $('[name=name]')?.addEventListener('input', () => {
+          if (!row && editor && $('[name=name_label]') && !$('[name=name_label]').dataset.touched) $('[name=name_label]').value = $('[name=name]').value;
+        });
+        $('[name=name_label]')?.addEventListener('input', () => { if ($('[name=name_label]')) $('[name=name_label]').dataset.touched = '1'; });
+      }
+
       if (entity === 'unit') {
         $('[name=status]').value = r.status || '待機';
         $('[name=ownership]').value = r.ownership || '未確認';
@@ -1047,11 +1101,17 @@
       }
       if (entity === 'wearers') {
         html = facts([
-          ['顧客', customerName(r.customer_id)], ['着用者', r.name], ['社員・管理番号', r.employee_code],
-          ['フリガナ', r.kana], ['拠点', catalog.sites.find((s) => s.id === r.site_id)?.name],
+          ['顧客', customerName(r.customer_id)], ['着用者', r.name], ['管理番号', r.employee_code],
+          ['社員番号', r.staff_code || '—'], ['フリガナ', r.kana],
+          ['拠点', catalog.sites.find((s) => s.id === r.site_id)?.name],
           ['部署', r.department], ['在籍状態', r.status],
+          ['開始日', r.service_start_date || '—'], ['入社日', r.joined_date || '—'], ['退職日', r.left_date || '—'],
           ['利用契約', (r.contracts || []).map((k) => k.name + ' / ' + k.service_type).join('、') || '未設定'],
-          ['サイズ情報', r.size_notes], ['備考', r.notes]
+          ['バーコードの色', colorLabel(r.effective_barcode_color, r.effective_barcode_color_source)],
+          ['ネームの色', colorLabel(r.effective_name_color, r.effective_name_color_source)],
+          ['ネームラベル出力名', (r.name_label || '').trim() ? r.name_label : '未確認'],
+          ['サイズ情報', r.size_notes], ['特記事項', r.notes],
+          ['作成日', r.created_at], ['更新日', r.updated_at]
         ]);
       }
       if (entity === 'units') {
@@ -1127,7 +1187,7 @@
         if (!event) return;
         const p = event.payload || {};
         const labels = {
-          name: '名称', employee_code: '社員・管理番号', department: '所属部署', service_type: '取引区分',
+          name: '名称', employee_code: '管理番号', department: '所属部署', service_type: '取引区分',
           default_ownership: '所有区分の初期値', ownership: '所有区分', kind: '契約形態',
           start_date: '契約開始日', end_date: '契約終了日', size_notes: 'サイズ情報',
           barcode: '個体バーコード', size: 'サイズ', status: '状態', issued_date: '貸与日',

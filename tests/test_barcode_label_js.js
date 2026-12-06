@@ -23,7 +23,7 @@ function checksumHI123() {
   const empty = api.encodeCode128B('')
   assert.strictEqual(empty.ok, false)
 
-  assert.strictEqual(api.TEXT_FIELDS.employee_code, '個人コード')
+  assert.strictEqual(api.TEXT_FIELDS.employee_code, '管理番号')
   assert.strictEqual(api.TEXT_FIELDS.asset_code, '個体番号')
   assert.strictEqual(api.TEXT_FIELDS.unit_barcode, 'バーコード番号')
   assert.strictEqual(api.BARCODE_FIELDS.unit_barcode, 'バーコード番号')
