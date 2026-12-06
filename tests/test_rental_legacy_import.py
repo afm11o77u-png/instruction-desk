@@ -447,7 +447,7 @@ class LegacyImportTest(unittest.TestCase):
             c.commit()
         r.initialize(legacy_path)
         with r.connection(legacy_path) as c:
-            self.assertEqual(c.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0], '6')
+            self.assertEqual(c.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0], '7')
             sql = c.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='wearers'").fetchone()[0]
             self.assertNotIn('UNIQUE(customer_id,employee_code)', sql.replace(' ', ''))
             idx = c.execute(
@@ -540,7 +540,7 @@ class LegacyImportTest(unittest.TestCase):
             c.commit()
         r.initialize(legacy_path)
         with r.connection(legacy_path) as c:
-            self.assertEqual(c.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0], '6')
+            self.assertEqual(c.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0], '7')
             self.assertEqual(list(c.execute('PRAGMA foreign_key_check')), [])
             wearer = dict(c.execute(
                 'SELECT id,employee_code,name,contract_id FROM wearers WHERE id=7'
@@ -595,7 +595,7 @@ class LegacyImportTest(unittest.TestCase):
             backup_dir=self.backup, org=self.org,
         )
         with r.connection(self.path) as c:
-            self.assertEqual(c.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0], '6')
+            self.assertEqual(c.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0], '7')
             leg = dict(c.execute('SELECT personal_code,kid FROM wearer_legacy').fetchone())
             self.assertEqual(leg['personal_code'], '1500検証')
             mapped = dict(c.execute('SELECT customer_id,site_id FROM legacy_import_customer_map WHERE old_code=?', ('OLD1',)).fetchone())
@@ -696,7 +696,7 @@ class LegacyImportHTTPTest(unittest.TestCase):
 
     def test_asset_version_marker(self):
         html = (Path(__file__).resolve().parents[1] / 'rental_management/index.html').read_text(encoding='utf-8')
-        self.assertIn('20261207_empcode', html)
+        self.assertIn('20261207_idcode2', html)
         self.assertIn('legacy-customer-file', html)
 
 

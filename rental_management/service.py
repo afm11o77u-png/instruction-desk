@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS contract_lines(id INTEGER PRIMARY KEY,contract_id INT
 CREATE TABLE IF NOT EXISTS wearers(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,employee_code TEXT NOT NULL DEFAULT '',name TEXT NOT NULL,kana TEXT NOT NULL DEFAULT '',site_id TEXT,department TEXT NOT NULL DEFAULT '',contract_id INTEGER REFERENCES contracts(id),status TEXT NOT NULL DEFAULT '在籍',joined_date TEXT NOT NULL DEFAULT '',left_date TEXT NOT NULL DEFAULT '',size_notes TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE);
 CREATE INDEX IF NOT EXISTS wearers_customer ON wearers(customer_id,status,id);
 CREATE UNIQUE INDEX IF NOT EXISTS wearers_customer_employee_code ON wearers(customer_id, employee_code) WHERE IFNULL(employee_code,'') != '';
-CREATE TABLE IF NOT EXISTS units(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,asset_code TEXT NOT NULL UNIQUE,barcode TEXT NOT NULL UNIQUE,customer_product_id INTEGER NOT NULL,product_id INTEGER NOT NULL,size TEXT NOT NULL,status TEXT NOT NULL DEFAULT '待機',acquired_date TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE);
+CREATE TABLE IF NOT EXISTS units(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,asset_code TEXT NOT NULL UNIQUE,barcode TEXT NOT NULL UNIQUE,customer_product_id INTEGER NOT NULL,product_id INTEGER NOT NULL,size TEXT NOT NULL,status TEXT NOT NULL DEFAULT '待機',acquired_date TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE,inseam_cm REAL,wash_count INTEGER NOT NULL DEFAULT 0,branch_no TEXT NOT NULL DEFAULT '',relabel_needed INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS units_customer ON units(customer_id,status,id);
 CREATE TABLE IF NOT EXISTS loans(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,unit_id INTEGER NOT NULL REFERENCES units(id),wearer_id INTEGER NOT NULL REFERENCES wearers(id),contract_id INTEGER NOT NULL REFERENCES contracts(id),issued_date TEXT NOT NULL,returned_date TEXT,issued_snapshot TEXT NOT NULL,return_notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_loan ON loans(unit_id) WHERE returned_date IS NULL;
@@ -45,11 +45,19 @@ def _wearers_has_employee_unique_constraint(c):
     return 'UNIQUE(customer_id,employee_code)' in compact
 
 
-def _backup_before_schema6(path):
+def _backup_rental(path,prefix):
     from migration import _online_backup
     backup_dir=Path(path).resolve().parent/'backups'
     stamp=datetime.now().strftime('%Y%m%d-%H%M%S')
-    _online_backup(path,backup_dir/f'rental-before-schema6-{stamp}.sqlite3')
+    _online_backup(path,backup_dir/f'{prefix}-{stamp}.sqlite3')
+
+
+def _backup_before_schema6(path):
+    _backup_rental(path,'rental-before-schema6')
+
+
+def _backup_before_schema7(path):
+    _backup_rental(path,'rental-before-schema7')
 
 
 def _migrate_optional_employee_code(c):
@@ -77,16 +85,55 @@ def _migrate_optional_employee_code(c):
     c.execute('CREATE INDEX IF NOT EXISTS wearers_customer ON wearers(customer_id,status,id)')
 
 
+def _migrate_schema7_unit_fields(c):
+    """股下・洗濯回数・商品枝番号・ラベル替えと、識別コード取込用の控え／対応表を追加する。"""
+    unit_cols={
+        'inseam_cm':'REAL',
+        'wash_count':'INTEGER NOT NULL DEFAULT 0',
+        'branch_no':"TEXT NOT NULL DEFAULT ''",
+        'relabel_needed':'INTEGER NOT NULL DEFAULT 0',
+    }
+    existing={r[1] for r in c.execute('PRAGMA table_info(units)')}
+    for name,definition in unit_cols.items():
+        if name not in existing:
+            c.execute('ALTER TABLE units ADD COLUMN '+name+' '+definition)
+    c.execute("""CREATE TABLE IF NOT EXISTS unit_legacy(
+        unit_id INTEGER PRIMARY KEY REFERENCES units(id),
+        payload TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""")
+    c.execute("""CREATE TABLE IF NOT EXISTS legacy_idcode_product_map(
+        customer_id INTEGER NOT NULL,
+        old_product_code TEXT NOT NULL,
+        customer_product_id INTEGER NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY(customer_id,old_product_code)
+    )""")
+    c.execute("""CREATE TABLE IF NOT EXISTS legacy_idcode_size_map(
+        customer_id INTEGER NOT NULL,
+        old_product_code TEXT NOT NULL,
+        old_size TEXT NOT NULL,
+        size TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY(customer_id,old_product_code,old_size)
+    )""")
+
+
 def initialize(path):
     with closing(sqlite3.connect(path,timeout=15)) as probe:
         probe.execute('PRAGMA journal_mode=WAL');probe.execute('PRAGMA foreign_keys=ON');probe.executescript(SCHEMA)
         version=probe.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0]
         needs_employee_migrate=version in ('1','2','3','4','5') and _wearers_has_employee_unique_constraint(probe)
+        needs_schema7=version in ('1','2','3','4','5','6')
     if needs_employee_migrate:
         _backup_before_schema6(path)
+    if needs_schema7:
+        _backup_before_schema7(path)
+    fk_off=needs_employee_migrate or needs_schema7
     with closing(sqlite3.connect(path,timeout=15)) as c:
-        # SQLite: foreign_keys はトランザクション中に切り替えても効かない。表作り直し前に OFF にする。
-        c.execute('PRAGMA foreign_keys='+('OFF' if needs_employee_migrate else 'ON'))
+        # SQLite: foreign_keys はトランザクション中に切り替えても効かない。表作り直し／移行前に OFF にする。
+        c.execute('PRAGMA foreign_keys='+('OFF' if fk_off else 'ON'))
         try:
             c.execute('BEGIN IMMEDIATE')
             try:
@@ -141,8 +188,10 @@ def initialize(path):
                 if version in ('1','2','3','4','5'):
                     _migrate_optional_employee_code(c)
                 c.execute("CREATE UNIQUE INDEX IF NOT EXISTS wearers_customer_employee_code ON wearers(customer_id, employee_code) WHERE IFNULL(employee_code,'') != ''")
-                c.execute("UPDATE rental_meta SET value='6' WHERE key='schema_version'")
-                if needs_employee_migrate:
+                if version in ('1','2','3','4','5','6'):
+                    _migrate_schema7_unit_fields(c)
+                c.execute("UPDATE rental_meta SET value='7' WHERE key='schema_version'")
+                if fk_off:
                     violations=list(c.execute('PRAGMA foreign_key_check'))
                     if violations:
                         raise RuntimeError('スキーマ移行後の外部キー検査に失敗しました。')
@@ -164,6 +213,7 @@ def connection(path):
 def catalog(desk,stock,user,*,can_import=False):
     import web_requests
     import web_request_organizations as org
+    import web_request_product_display as product_display
     if not can_open(user):raise PermissionError('レンタル管理を開く権限がありません。')
     data=web_requests.catalog(stock)
     if user['role']!='owner' and not user['manage'] and user['role']!='warehouse':
@@ -184,10 +234,54 @@ def catalog(desk,stock,user,*,can_import=False):
         for dep in cfg['departments']:
             for k in dep['contracts']:
                 if k['active']:
-                    presets.append(dict(ref=str(customer['id'])+':'+dep['id']+':'+k['id'],customer_id=customer['id'],name=k['name'],department=dep['name'],kind=k['kind'],lines=[dict(customer_product_id=u['customer_product_id'],quantity=None if k.get('service_type') in ('CL','クリーニングのみ') else u['default_qty']) for u in k['uniforms'] if u['active'] and u['customer_product_id']]))
+                    presets.append(dict(ref=str(customer['id'])+':'+dep['id']+':'+k['id'],customer_id=customer['id'],name=k['name'],department=dep['name'],kind=k['kind'],lines=[dict(customer_product_id=u['customer_product_id'],quantity=None if k.get('service_type') in ('CL','クリーニングのみ') else u['default_qty'],display_name=u.get('display_name') or '') for u in k['uniforms'] if u['active'] and u['customer_product_id']]))
     from common_contracts import records
     data['common_contracts']=records(desk,allowed);data['sharedContracts']=True
-    data['presets']=presets;data['canWrite']=can_write(user);data['canImport']=bool(can_import);return data
+    data['presets']=presets;data['canWrite']=can_write(user);data['canImport']=bool(can_import)
+    product_display.schema(desk)
+    data['productDisplay']=product_display.read_map(desk,[p['id'] for p in data['products']])
+    return data
+
+
+def optional_inseam(value):
+    if value in (None,''):return None
+    if isinstance(value,bool):raise ValueError('股下を確認してください。')
+    if isinstance(value,(int,float)):
+        if value!=value:raise ValueError('股下を確認してください。')  # NaN
+        return float(value)
+    if not isinstance(value,str):raise ValueError('股下を確認してください。')
+    text_value=value.strip()
+    if not text_value:return None
+    try:
+        return float(text_value)
+    except ValueError as error:
+        raise ValueError('股下を確認してください。') from error
+
+
+def optional_wash_count(value):
+    if value in (None,''):return 0
+    if isinstance(value,bool):raise ValueError('洗濯回数を確認してください。')
+    if type(value) is int:
+        if value<0:raise ValueError('洗濯回数を確認してください。')
+        return value
+    if isinstance(value,float) and value.is_integer() and value>=0:return int(value)
+    if isinstance(value,str) and value.strip().isdigit():return int(value.strip())
+    raise ValueError('洗濯回数を確認してください。')
+
+
+def unit_extra_fields(d,row=None):
+    inseam=optional_inseam(d['inseam_cm'] if 'inseam_cm' in d else (row.get('inseam_cm') if row else None))
+    wash=optional_wash_count(d['wash_count'] if 'wash_count' in d else (row.get('wash_count') if row else 0))
+    branch=text(d.get('branch_no',row['branch_no'] if row and row.get('branch_no') is not None else ''),'商品枝番号',80)
+    if 'relabel_needed' in d:
+        flag=d.get('relabel_needed')
+        if type(flag) is bool:relabel=int(flag)
+        elif flag in (0,1):relabel=int(flag)
+        elif flag in ('0','1'):relabel=int(flag)
+        else:raise ValueError('ラベル替えを確認してください。')
+    else:
+        relabel=int(bool(row.get('relabel_needed'))) if row else 0
+    return dict(inseam_cm=inseam,wash_count=wash,branch_no=branch,relabel_needed=relabel)
 
 
 def text(value,label,limit=200,required=False):
@@ -361,9 +455,13 @@ def save(path,data,user,d):
                 if ownership not in OWNERS:raise ValueError('制服の所有区分を確認してください。')
                 if status not in ('待機','修理','廃棄'):raise ValueError('個体の状態を確認してください。')
                 barcode=resolve_unit_barcode(d.get('barcode',''),row) if row else barcode_for_new_unit(c,d.get('barcode',''))
-                if row and (row['customer_product_id']!=h['id'] or row['size']!=size or row['barcode']!=barcode):raise ValueError('個体の登録後は、商品・サイズ・バーコードを変更できません。')
+                extras=unit_extra_fields(d,row)
+                reissuing=bool(row and row.get('relabel_needed') and barcode!=row['barcode'])
+                if row and (row['customer_product_id']!=h['id'] or row['size']!=size or (row['barcode']!=barcode and not reissuing)):
+                    raise ValueError('個体の登録後は、商品・サイズ・バーコードを変更できません。')
+                if reissuing:extras['relabel_needed']=0
                 if row and c.execute('SELECT 1 FROM loans WHERE unit_id=? AND returned_date IS NULL',(row['id'],)).fetchone() and status!='待機':raise ValueError('貸与中の個体は、先に返却を記録してください。')
-                ident=insert_or_update(c,table,dict(customer_id=cid,asset_code=row['asset_code'] if row else 'PENDING-'+uuid.uuid4().hex,barcode=barcode,customer_product_id=h['id'],product_id=p['id'],size=size,status=status,acquired_date=day(d.get('acquired_date',''),'登録・取得日'),notes=notes,ownership=ownership),row)
+                ident=insert_or_update(c,table,dict(customer_id=cid,asset_code=row['asset_code'] if row else 'PENDING-'+uuid.uuid4().hex,barcode=barcode,customer_product_id=h['id'],product_id=p['id'],size=size,status=status,acquired_date=day(d.get('acquired_date',''),'登録・取得日'),notes=notes,ownership=ownership,**extras),row)
                 if not row:c.execute('UPDATE units SET asset_code=? WHERE id=?',('RU-'+str(ident).zfill(8),ident))
                 snapshot=d
             emit(c,cid,entity,ident,'変更' if row else '登録',user,snapshot)
@@ -388,7 +486,8 @@ def loan_action(c,data,user,d,row,action):
         if ownership not in OWNERS:raise ValueError('制服の所有区分を確認してください。')
         notes=text(d.get('notes',''),'備考',2000)
         barcode=barcode_for_new_unit(c,d.get('barcode',''))
-        unit_id=insert_or_update(c,'units',dict(customer_id=cid,asset_code='PENDING-'+uuid.uuid4().hex,barcode=barcode,customer_product_id=h['id'],product_id=p['id'],size=size,status='待機',acquired_date=day(d.get('acquired_date',''),'登録・取得日'),notes=notes,ownership=ownership),None)
+        extras=unit_extra_fields(d)
+        unit_id=insert_or_update(c,'units',dict(customer_id=cid,asset_code='PENDING-'+uuid.uuid4().hex,barcode=barcode,customer_product_id=h['id'],product_id=p['id'],size=size,status='待機',acquired_date=day(d.get('acquired_date',''),'登録・取得日'),notes=notes,ownership=ownership,**extras),None)
         c.execute('UPDATE units SET asset_code=? WHERE id=?',('RU-'+str(unit_id).zfill(8),unit_id))
         unit=dict(c.execute('SELECT * FROM units WHERE id=?',(unit_id,)).fetchone())
         emit(c,cid,'unit',unit_id,'登録',user,dict(d,asset_code=unit['asset_code'],barcode=unit['barcode']))
@@ -547,7 +646,7 @@ def get(path,data,params):
         ident=params.get('id');search=str(params.get('q','')).strip()[:200];status=params.get('status','')
         if ident:where+=' AND t.id=?';args.append(integer(int(ident),'対象'))
         if search:
-            columns={'contracts':['name','notes'],'wearers':['employee_code','name','kana','department','staff_code','notes'],'units':['asset_code','barcode','notes'],'loans':[],'events':['action','actor']}[entity]
+            columns={'contracts':['name','notes'],'wearers':['employee_code','name','kana','department','staff_code','notes'],'units':['asset_code','barcode','notes','branch_no'],'loans':[],'events':['action','actor']}[entity]
             if columns:where+=' AND ('+' OR '.join('instr(lower(t.'+col+'),lower(?))>0' for col in columns)+')';args.extend([search]*len(columns))
         if status and entity=='wearers':where+=' AND t.status=?';args.append(status)
         if status and entity=='units':
@@ -576,16 +675,45 @@ def get(path,data,params):
         total=c.execute('SELECT count(*) FROM '+table+' t WHERE '+where,args).fetchone()[0]
         page=max(1,int(params.get('page',1)));limit=50
         joins='';extra=''
-        if entity=='units':joins=' LEFT JOIN loans l ON l.unit_id=t.id AND l.returned_date IS NULL LEFT JOIN wearers w ON w.id=l.wearer_id';extra=',l.id AS loan_id,l.wearer_id,l.relation_type,w.name AS wearer_name,w.employee_code AS wearer_employee_code,w.department AS wearer_department,w.site_id AS wearer_site_id'
+        if entity=='units':joins=' LEFT JOIN loans l ON l.unit_id=t.id AND l.returned_date IS NULL LEFT JOIN wearers w ON w.id=l.wearer_id';extra=',l.id AS loan_id,l.wearer_id,l.relation_type,w.name AS wearer_name,w.employee_code AS wearer_employee_code,w.department AS wearer_department,w.site_id AS wearer_site_id,w.name_label AS wearer_name_label'
         if entity=='wearers':extra=',(SELECT count(*) FROM loans l WHERE l.wearer_id=t.id AND l.returned_date IS NULL) AS loan_count'
-        if entity=='loans':joins=' JOIN units u ON u.id=t.unit_id JOIN wearers w ON w.id=t.wearer_id JOIN contracts k ON k.id=t.contract_id';extra=',u.asset_code,u.barcode,u.product_id,u.customer_product_id,u.size,w.name AS wearer_name,w.employee_code,k.name AS contract_name'
+        if entity=='loans':joins=' JOIN units u ON u.id=t.unit_id JOIN wearers w ON w.id=t.wearer_id JOIN contracts k ON k.id=t.contract_id';extra=',u.asset_code,u.barcode,u.product_id,u.customer_product_id,u.size,u.inseam_cm,u.wash_count,u.branch_no,u.relabel_needed,w.name AS wearer_name,w.employee_code,w.name_label AS wearer_name_label,k.name AS contract_name'
         rows=[dict(r) for r in c.execute('SELECT t.*'+extra+' FROM '+table+' t'+joins+' WHERE '+where+' ORDER BY t.id DESC LIMIT ? OFFSET ?',(*args,limit,(page-1)*limit))]
+        display_by_ref={}
+        for entry in data.get('common_contracts') or []:
+            uniforms={}
+            for u in (entry.get('contract') or {}).get('uniforms') or []:
+                hid=u.get('customer_product_id')
+                if hid and (u.get('display_name') or '').strip():
+                    uniforms[hid]=(u.get('display_name') or '').strip()
+            if uniforms:display_by_ref[entry['ref']]=uniforms
+        for preset in data.get('presets') or []:
+            uniforms=display_by_ref.setdefault(preset.get('ref') or '',{})
+            for line in preset.get('lines') or []:
+                hid=line.get('customer_product_id')
+                if hid and (line.get('display_name') or '').strip() and hid not in uniforms:
+                    uniforms[hid]=(line.get('display_name') or '').strip()
+        contract_refs={r['id']:r['source_ref'] for r in c.execute('SELECT id,source_ref FROM contracts') if r['source_ref']}
         for row in rows:
             if entity=='wearers':
                 row['contracts']=[dict(r) for r in c.execute('SELECT k.id,k.name,k.service_type,k.barcode_color,k.name_color,k.default_ownership FROM contracts k JOIN wearer_contracts w ON w.contract_id=k.id WHERE w.wearer_id=? ORDER BY k.id',(row['id'],))];row['contract_ids']=[k['id'] for k in row['contracts']];enrich_wearer_colors(row)
-            if entity=='contracts':row['lines']=[dict(r) for r in c.execute('SELECT * FROM contract_lines WHERE contract_id=? ORDER BY id',(row['id'],))]
+            if entity=='contracts':
+                row['lines']=[dict(r) for r in c.execute('SELECT * FROM contract_lines WHERE contract_id=? ORDER BY id',(row['id'],))]
+                ref=row.get('source_ref')
+                for line in row['lines']:
+                    line['display_name']=(display_by_ref.get(ref) or {}).get(line['customer_product_id'],'') if ref else ''
             if entity=='contracts' and row['service_type'] in ('CL','クリーニングのみ'):
                 for line in row['lines']:line['quantity']=None
-            if entity=='loans':row['issued_snapshot']=json.loads(row['issued_snapshot']) if ident else None
+            if entity=='loans':
+                row['issued_snapshot']=json.loads(row['issued_snapshot']) if ident else None
+                ref=contract_refs.get(row.get('contract_id'))
+                row['contract_display_name']=(display_by_ref.get(ref) or {}).get(row.get('customer_product_id'),'') if ref else ''
+            if entity=='units' and row.get('loan_id'):
+                loan=c.execute('SELECT contract_id FROM loans WHERE id=?',(row['loan_id'],)).fetchone()
+                if loan:
+                    ref=contract_refs.get(loan['contract_id'])
+                    row['contract_display_name']=(display_by_ref.get(ref) or {}).get(row.get('customer_product_id'),'') if ref else ''
+                else:
+                    row['contract_display_name']=''
             if entity=='events':row['payload']=json.loads(row['payload']) if ident else None
         return dict(rows=rows,total=total,page=page,pageSize=limit)

@@ -14,6 +14,14 @@
   let legacyCustomerRaw = '';
   let legacyMapTarget = null;
   let legacyBusy = false;
+  let idcodePreview = null;
+  let idcodeFile = null;
+  let idcodeRaw = '';
+  let idcodeProductFile = null;
+  let idcodeProductRaw = '';
+  let idcodeBusy = false;
+  let idcodePickTarget = null;
+  let idcodePickCustomerId = null;
   let selectedCustomerId = null;
   let customerCounts = new Map();
   let tab = 'home';
@@ -69,7 +77,10 @@
   function unitFieldsForPrint(unit) {
     const api = window;
     if (!api.prepareUnitFields) return null;
-    const fields = api.prepareUnitFields(unit, selectedCustomer(), catalog);
+    const withName = Object.assign({}, unit, {
+      contract_display_name: (unit.contract_display_name || '').trim()
+    });
+    const fields = api.prepareUnitFields(withName, selectedCustomer(), catalog);
     if (!fields) return null;
     const management = unit.wearer_employee_code || unit.employee_code || selectedWearer?.employee_code || fields.employee_code || '';
     const printName = unit.name_label || unit.wearer_name_label || selectedWearer?.name_label || unit.wearer_name || selectedWearer?.name || fields.wearer_name || '';
@@ -150,11 +161,22 @@
   function tradeLabel() {
     return '';
   }
-  function productLabel(hid, pid) {
+  function resolveProductName(hid, pid, contractDisplayName) {
     const h = catalog.handles.find((x) => x.id === hid);
     const p = catalog.products.find((x) => x.id === (pid || h?.product_id));
+    const web = (catalog.productDisplay && p && catalog.productDisplay[String(p.id)]?.display_name) || '';
+    const stock = p?.name || '';
+    if (window.resolveCustomerProductName) {
+      return window.resolveCustomerProductName(contractDisplayName || '', web, stock);
+    }
+    return (contractDisplayName || '').trim() || web.trim() || stock;
+  }
+  function productLabel(hid, pid, contractDisplayName) {
+    const h = catalog.handles.find((x) => x.id === hid);
+    const p = catalog.products.find((x) => x.id === (pid || h?.product_id));
+    const name = resolveProductName(hid, pid, contractDisplayName);
     return p
-      ? `${p.code} / ${p.name} / ${p.color || '色指定なし'} / ${h?.embroidery || '加工なし'}`
+      ? `${p.code} / ${name} / ${p.color || '色指定なし'} / ${h?.embroidery || '加工なし'}`
       : '商品 #' + (pid || h?.product_id || '未確認');
   }
   function notice(message) {
@@ -516,13 +538,19 @@
         customer_product_id: l.customer_product_id,
         product_id: l.product_id,
         size: l.size,
+        inseam_cm: l.inseam_cm,
+        wash_count: l.wash_count,
+        branch_no: l.branch_no,
+        relabel_needed: l.relabel_needed,
         ownership: l.issued_snapshot?.unit?.ownership,
         wearer_site_id: selectedWearer?.site_id || null,
         loan_id: l.id,
+        contract_id: l.contract_id,
+        contract_display_name: l.contract_display_name || '',
         relation_type: l.relation_type,
         wearer_name: l.wearer_name,
         wearer_employee_code: selectedWearer?.employee_code || l.employee_code,
-        name_label: selectedWearer?.name_label || '',
+        name_label: selectedWearer?.name_label || l.wearer_name_label || '',
         wearer_department: selectedWearer?.department || ''
       }))
     ];
@@ -569,7 +597,7 @@
           return `<tr>
             <td class="check-cell"><label class="unit-check"><input type="checkbox" data-unit-check value="${l.unit_id}" aria-label="選択"></label></td>
             <td>${esc(l.barcode)}</td><td>${esc(l.asset_code)}</td>
-            <td class="wrap">${esc(productLabel(l.customer_product_id, l.product_id))}</td>
+            <td class="wrap">${esc(productLabel(l.customer_product_id, l.product_id, l.contract_display_name))}${l.relabel_needed ? '<small>ラベル替え</small>' : ''}${l.branch_no ? '<small>枝番 ' + esc(l.branch_no) + '</small>' : ''}${l.inseam_cm != null && l.inseam_cm !== '' ? '<small>股下 ' + esc(l.inseam_cm) + 'cm</small>' : ''}${l.wash_count != null ? '<small>洗濯 ' + esc(l.wash_count) + '</small>' : ''}</td>
             <td>${esc(l.size)}</td><td>${esc(own)}</td>
             <td><span class="badge">${esc(l.relation_type)}</span></td>
             <td>${esc(l.issued_date)}</td>
@@ -589,7 +617,7 @@
           <td class="check-cell"><label class="unit-check"><input type="checkbox" data-unit-check value="${u.id}" aria-label="選択"></label></td>
           <td><strong>${esc(u.asset_code)}</strong></td>
           <td>${esc(u.barcode)}</td>
-          <td class="wrap">${esc(productLabel(u.customer_product_id, u.product_id))}</td>
+          <td class="wrap">${esc(productLabel(u.customer_product_id, u.product_id, u.contract_display_name))}${u.relabel_needed ? '<small>ラベル替え</small>' : ''}${u.branch_no ? '<small>枝番 ' + esc(u.branch_no) + '</small>' : ''}${u.inseam_cm != null && u.inseam_cm !== '' ? '<small>股下 ' + esc(u.inseam_cm) + 'cm</small>' : ''}${u.wash_count != null ? '<small>洗濯 ' + esc(u.wash_count) + '</small>' : ''}</td>
           <td>${esc(u.size)}</td>
           <td>${esc(u.ownership)}</td>
           <td>
@@ -775,7 +803,7 @@
     target.innerHTML = '<option value="">選択してください</option>' + list.map((x) =>
       `<option value="${x.id}" data-service="${esc(x.service_type || '')}">${esc(
         entity === 'units'
-          ? x.asset_code + ' / ' + x.barcode + ' / ' + productLabel(x.customer_product_id, x.product_id) + ' / ' + x.size
+          ? x.asset_code + ' / ' + x.barcode + ' / ' + productLabel(x.customer_product_id, x.product_id, x.contract_display_name) + ' / ' + x.size
           : entity === 'wearers'
             ? (x.employee_code ? x.employee_code + ' / ' + x.name : x.name)
             : x.name + ' / ' + x.kind
@@ -883,7 +911,8 @@
         + '<p class="muted">退職・休止に変更しても、貸与中の制服と履歴は残ります。返却待ちは概要で確認できます。</p>' + notes;
     }
     if (entity === 'unit') {
-      html = `<div class="fields">${customerField(customer)}${field('制服1枚のバーコード（空欄なら自動発行）', 'barcode', r.barcode || '', 'text', 'maxlength="150" ' + (row ? 'readonly' : '') + ' placeholder="空欄で自動"')}<label class="wide">在庫の商品・加工<select name="customer_product_id" required ${row ? 'disabled' : ''}></select></label><label>サイズ<select name="size" required ${row ? 'disabled' : ''}></select></label><label>個体の状態<select name="status">${['待機', '修理', '廃棄'].map((x) => `<option>${x}</option>`).join('')}</select></label>${!row ? '<label>所有区分の初期値を入れる契約（任意）<select name="ownership_contract"></select></label>' : ''}<label>この1枚の所有区分<select name="ownership" required>${ownershipOptions()}</select></label>${field('登録・取得日', 'acquired_date', r.acquired_date || today(), 'date')}</div><p class="muted">管理番号は保存時に RU-＋8桁で自動採番します。バーコードを空欄にすると 5 始まりの8桁数字を発行します（管理番号とは別）。倉庫の在庫行・段ボールのQRとは別に管理します。</p>${notes}`;
+      const barcodeReadonly = row && !r.relabel_needed ? 'readonly' : '';
+      html = `<div class="fields">${customerField(customer)}${field('制服1枚のバーコード（空欄なら自動発行）', 'barcode', r.barcode || '', 'text', 'maxlength="150" ' + barcodeReadonly + ' placeholder="空欄で自動"')}<label class="wide">在庫の商品・加工<select name="customer_product_id" required ${row ? 'disabled' : ''}></select></label><label>サイズ<select name="size" required ${row ? 'disabled' : ''}></select></label><label>個体の状態<select name="status">${['待機', '修理', '廃棄'].map((x) => `<option>${x}</option>`).join('')}</select></label>${!row ? '<label>所有区分の初期値を入れる契約（任意）<select name="ownership_contract"></select></label>' : ''}<label>この1枚の所有区分<select name="ownership" required>${ownershipOptions()}</select></label>${field('登録・取得日', 'acquired_date', r.acquired_date || today(), 'date')}${field('股下(cm)', 'inseam_cm', r.inseam_cm == null ? '' : r.inseam_cm, 'text', 'inputmode="decimal"')}${field('洗濯回数', 'wash_count', r.wash_count == null ? 0 : r.wash_count, 'number', 'min="0" step="1"')}${field('商品枝番号', 'branch_no', r.branch_no || '', 'text', 'maxlength="80"')}<label>ラベル替え<select name="relabel_needed"><option value="0">なし</option><option value="1"${r.relabel_needed ? ' selected' : ''}>あり</option></select></label></div><p class="muted">管理番号は保存時に RU-＋8桁で自動採番します。バーコードを空欄にすると 5 始まりの8桁数字を発行します（管理番号とは別）。</p>${notes}`;
     }
     if (entity === 'loan' && ['issue', 'assign'].includes(action)) {
       html = `<div class="fields">${customerField(customer)}<label>開始日<input name="issued_date" type="date" value="${today()}" required></label><label>個体を検索<input data-lookup="units" data-target="unit_id" type="search" placeholder="個体番号・バーコード"></label><label>制服個体<select name="unit_id" required></select></label><label>着用者を検索<input data-lookup="wearers" data-target="wearer_id" type="search" placeholder="社員番号・名前"></label><label>着用者<select name="wearer_id" required></select></label><label>契約を検索<input data-lookup="contracts" data-target="contract_id" type="search" placeholder="契約名"></label><label>適用する契約<select name="contract_id" required></select></label></div><p class="muted">レンタル契約なら貸与、クリーニングのみの契約なら着用登録になります。着用者に紐づけ済みの利用契約を選んでください。1枚の個体を同時に複数人へ登録できません。在庫数量は変わりません。</p>`;
@@ -1045,6 +1074,9 @@
     if (editor.entity === 'unit') {
       payload.customer_product_id = editor.row?.customer_product_id || Number(values.customer_product_id);
       payload.size = editor.row?.size || values.size;
+      payload.wash_count = values.wash_count === '' || values.wash_count == null ? 0 : Number(values.wash_count);
+      payload.inseam_cm = values.inseam_cm === '' || values.inseam_cm == null ? '' : values.inseam_cm;
+      payload.relabel_needed = values.relabel_needed === '1';
     }
     if (editor.entity === 'loan' && ['issue', 'assign'].includes(editor.action)) {
       for (const k of ['unit_id', 'wearer_id', 'contract_id']) payload[k] = Number(values[k]);
@@ -1106,7 +1138,7 @@
             ['状態', r.active ? '有効' : '停止'], ['備考', r.notes]
           ])
           + '<h3>対象制服</h3>'
-          + r.lines.map((x) => `<p>${esc(productLabel(x.customer_product_id, x.product_id))} <strong>${x.quantity == null ? '数量は受注時に指定' : x.quantity + '枚'}</strong></p>`).join('');
+          + r.lines.map((x) => `<p>${esc(productLabel(x.customer_product_id, x.product_id, x.display_name))} <strong>${x.quantity == null ? '数量は受注時に指定' : x.quantity + '枚'}</strong></p>`).join('');
       }
       if (entity === 'wearers') {
         html = facts([
@@ -1126,7 +1158,11 @@
       if (entity === 'units') {
         html = facts([
           ['管理番号', r.asset_code], ['個体バーコード', r.barcode], ['顧客', customerName(r.customer_id)],
-          ['制服', productLabel(r.customer_product_id, r.product_id)], ['サイズ', r.size],
+          ['制服', productLabel(r.customer_product_id, r.product_id, r.contract_display_name)], ['サイズ', r.size],
+          ['股下', r.inseam_cm == null || r.inseam_cm === '' ? '' : String(r.inseam_cm) + 'cm'],
+          ['洗濯回数', r.wash_count == null ? '' : String(r.wash_count)],
+          ['商品枝番号', r.branch_no || ''],
+          ['ラベル替え', r.relabel_needed ? 'あり' : ''],
           ['所有区分', r.ownership],
           ['状態', r.loan_id ? (r.relation_type === '着用登録' ? '着用登録中 / ' : '貸与中 / ') + r.wearer_name : r.status],
           ['登録・取得日', r.acquired_date], ['備考', r.notes]
@@ -1831,6 +1867,192 @@
     legacyMapTarget = null;
     $('#legacy-customer-pick')?.close();
     runLegacyPreview(true);
+  });
+
+  function renderIdcodePreview() {
+    const out = $('#idcode-import-result');
+    if (!out) return;
+    if (!idcodePreview) { out.innerHTML = ''; return; }
+    const p = idcodePreview;
+    const n = p.counts || {};
+    const errors = (p.errors || []).map((e) => [e.row + '行目', e.reason]);
+    const overflow = p.error_overflow || Math.max(0, (n.errors || 0) - errors.length);
+    const errTable = errors.length
+      ? `<div class="legacy-import-scroll"><table class="legacy-import-table"><thead><tr><th>行</th><th>理由</th></tr></thead><tbody>${
+        errors.map((r) => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join('')
+      }</tbody></table></div>${overflow ? `<p class="muted">ほかに${overflow}件（総数 ${n.errors || 0}）</p>` : ''}`
+      : '<p class="muted">ありません。</p>';
+    const groups = (p.product_groups || []).map((g) => {
+      const key = g.customer_id + '|' + g.old_product_code;
+      const sizes = (g.sizes || []).map((s) => {
+        if (!s.needs_pick) return `<div class="muted">${esc(s.old_size || '(空)')} → ${esc(s.size || '')}</div>`;
+        return `<label>${esc(s.old_size || '(空)')}
+          <select data-idcode-size="${esc(key)}|${esc(s.old_size)}">
+            <option value="">サイズを選ぶ</option>
+            ${(s.options || []).map((o) => `<option value="${esc(o)}"${o === s.size ? ' selected' : ''}>${esc(o)}</option>`).join('')}
+          </select></label>`;
+      }).join('');
+      return `<div class="legacy-import-map-row">
+        <div><strong>${esc(g.customer_name)}</strong><small>${esc(g.old_product_code)} ${esc(g.old_product_name || '')}・${g.count}件</small></div>
+        <div>${esc(g.selected_label || '未選択')}</div>
+        <button type="button" data-idcode-product="${esc(key)}" data-idcode-cid="${g.customer_id}">商品を選ぶ</button>
+        <div class="wide">${sizes}</div>
+      </div>`;
+    }).join('');
+    out.innerHTML = `
+      <p class="legacy-import-summary">総行 ${n.rows || 0} ／ 取込 ${n.import_new || 0} ／ 削除 ${n.deleted || 0} ／ 衝突 ${n.skip_conflict || 0} ／ エラー ${n.errors || 0} ／ 未対応商品 ${n.unresolved_products || 0}・サイズ ${n.unresolved_sizes || 0}</p>
+      <h3>旧商品コードの対応</h3>
+      <div class="legacy-import-map">${groups || '<p class="muted">ありません。</p>'}</div>
+      <details${errors.length ? ' open' : ''}><summary>エラー行（${n.errors || 0}）</summary>${errTable}</details>
+      <div class="legacy-import-actions">
+        <button type="button" class="primary" id="idcode-import-apply" ${p.can_apply && !idcodeBusy ? '' : 'disabled'}>この内容で取り込む</button>
+        <button type="button" id="idcode-import-refresh">プレビューを更新</button>
+        <button type="button" id="idcode-import-clear">やめる</button>
+      </div>`;
+    out.querySelectorAll('[data-idcode-product]').forEach((btn) => {
+      btn.addEventListener('click', () => openIdcodeProductPick(btn.getAttribute('data-idcode-product'), Number(btn.getAttribute('data-idcode-cid'))));
+    });
+    out.querySelectorAll('[data-idcode-size]').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        idcodePreview.size_map = idcodePreview.size_map || {};
+        idcodePreview.size_map[sel.getAttribute('data-idcode-size')] = sel.value;
+        runIdcodePreview(true);
+      });
+    });
+    $('#idcode-import-apply')?.addEventListener('click', runIdcodeApply);
+    $('#idcode-import-refresh')?.addEventListener('click', () => runIdcodePreview(true));
+    $('#idcode-import-clear')?.addEventListener('click', () => {
+      idcodePreview = null; idcodeFile = null; idcodeRaw = ''; idcodeProductFile = null; idcodeProductRaw = '';
+      const a = $('#idcode-import-file'); if (a) a.value = '';
+      const b = $('#idcode-product-file'); if (b) b.value = '';
+      renderIdcodePreview();
+    });
+  }
+
+  function normalizeIdcodeSearch(value) {
+    return String(value || '').normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+  }
+
+  function renderIdcodeProductPickList() {
+    const host = $('#idcode-product-pick-list');
+    if (!host || idcodePickCustomerId == null) return;
+    const q = normalizeIdcodeSearch($('#idcode-product-pick-search')?.value || '');
+    const handles = (idcodePreview?.handles || []).filter((h) => {
+      if (h.customer_id !== idcodePickCustomerId) return false;
+      if (!q) return true;
+      const hay = normalizeIdcodeSearch([h.label, h.code, h.name, h.search].filter(Boolean).join(' '));
+      return hay.includes(q);
+    });
+    host.innerHTML = handles.map((h) =>
+      `<button type="button" data-idcode-hid="${h.id}">${esc(h.label)}</button>`
+    ).join('') || '<p class="muted">候補がありません。</p>';
+  }
+
+  function openIdcodeProductPick(mapKey, customerId) {
+    idcodePickTarget = mapKey;
+    idcodePickCustomerId = customerId;
+    const dlg = $('#idcode-product-pick');
+    if (!dlg) return;
+    const search = $('#idcode-product-pick-search');
+    if (search) search.value = '';
+    renderIdcodeProductPickList();
+    dlg.showModal();
+  }
+
+  async function fileToB64(file) {
+    const buf = await file.arrayBuffer();
+    let binary = '';
+    const bytes = new Uint8Array(buf);
+    for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+    return btoa(binary);
+  }
+
+  async function runIdcodePreview(reuseMap) {
+    if (idcodeBusy) return;
+    try {
+      if (!idcodeFile && !idcodePreview) throw Error('識別コードマスタを選んでください。');
+      idcodeBusy = true;
+      if (idcodeFile) idcodeRaw = await fileToB64(idcodeFile);
+      if (idcodeProductFile) idcodeProductRaw = await fileToB64(idcodeProductFile);
+      const body = {
+        file: idcodeRaw || idcodePreview?._raw,
+        filename: idcodeFile?.name || idcodePreview?._name || 'idcode.xlsx',
+        product_file: idcodeProductRaw || idcodePreview?._productRaw || '',
+        product_filename: idcodeProductFile?.name || idcodePreview?._productName || '',
+      };
+      if (reuseMap && idcodePreview) {
+        body.product_map = idcodePreview.product_map || {};
+        body.size_map = idcodePreview.size_map || {};
+      }
+      idcodePreview = await api('/api/rental/idcode_import_preview', body);
+      idcodePreview._raw = body.file;
+      idcodePreview._name = body.filename;
+      idcodePreview._productRaw = body.product_file;
+      idcodePreview._productName = body.product_filename;
+      renderIdcodePreview();
+    } catch (err) {
+      idcodePreview = null;
+      renderIdcodePreview();
+      error(err);
+    } finally {
+      idcodeBusy = false;
+    }
+  }
+
+  async function runIdcodeApply() {
+    if (idcodeBusy || !idcodePreview) return;
+    const n = idcodePreview.counts || {};
+    idcodeBusy = true;
+    try {
+      const result = await api('/api/rental/idcode_import', {
+        confirm: true,
+        file: idcodePreview._raw,
+        filename: idcodePreview._name,
+        product_file: idcodePreview._productRaw || '',
+        product_filename: idcodePreview._productName || '',
+        file_hash: idcodePreview.file_hash,
+        product_file_hash: idcodePreview.product_file_hash || '',
+        product_map: idcodePreview.product_map || {},
+        size_map: idcodePreview.size_map || {},
+        expected: { import_new: n.import_new || 0, import_update: 0, errors: n.errors || 0 }
+      });
+      notice('識別コードを取り込みました（' + (result.saved || 0) + '件）。');
+      idcodePreview = null;
+      renderIdcodePreview();
+      await refresh();
+    } catch (err) {
+      error(err);
+    } finally {
+      idcodeBusy = false;
+      renderIdcodePreview();
+    }
+  }
+
+  $('#idcode-import-file')?.addEventListener('change', () => {
+    idcodeFile = $('#idcode-import-file').files?.[0] || null;
+    idcodeRaw = ''; idcodePreview = null; renderIdcodePreview();
+  });
+  $('#idcode-product-file')?.addEventListener('change', () => {
+    idcodeProductFile = $('#idcode-product-file').files?.[0] || null;
+    idcodeProductRaw = ''; idcodePreview = null; renderIdcodePreview();
+  });
+  $('#idcode-import-preview')?.addEventListener('click', () => runIdcodePreview(false));
+  $('#idcode-product-pick-close')?.addEventListener('click', () => {
+    idcodePickTarget = null;
+    idcodePickCustomerId = null;
+    $('#idcode-product-pick')?.close();
+  });
+  $('#idcode-product-pick-search')?.addEventListener('input', renderIdcodeProductPickList);
+  document.addEventListener('click', (e) => {
+    const btn = e.target?.closest?.('[data-idcode-hid]');
+    if (!btn || !idcodePickTarget || !idcodePreview) return;
+    if (!$('#idcode-product-pick')?.open) return;
+    idcodePreview.product_map = idcodePreview.product_map || {};
+    idcodePreview.product_map[idcodePickTarget] = Number(btn.getAttribute('data-idcode-hid'));
+    idcodePickTarget = null;
+    idcodePickCustomerId = null;
+    $('#idcode-product-pick')?.close();
+    runIdcodePreview(true);
   });
 
   loadCatalog().catch(error);

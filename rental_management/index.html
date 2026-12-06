@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261206_sitematch">
+  <link rel="stylesheet" href="/rental/style.css?v=20261207_idcode2">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261124_flow">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -95,6 +95,22 @@
             <button id="legacy-import-preview" type="button">プレビュー</button>
           </div>
           <div id="legacy-import-result"></div>
+          <div class="section-title" style="margin-top:1.5rem">
+            <div>
+              <h2>識別コード取り込み</h2>
+              <p class="muted">識別コードマスタから制服1枚（バーコード）を取り込みます。商品対応を確認してから確定します。</p>
+            </div>
+          </div>
+          <div class="legacy-import-actions">
+            <label>識別コードマスタ
+              <input id="idcode-import-file" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv">
+            </label>
+            <label>商品マスタ（任意）
+              <input id="idcode-product-file" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv">
+            </label>
+            <button id="idcode-import-preview" type="button">プレビュー</button>
+          </div>
+          <div id="idcode-import-result"></div>
         </section>
       </section>
 
@@ -276,9 +292,23 @@
     <div id="legacy-customer-pick-list"></div>
   </dialog>
 
+  <dialog id="idcode-product-pick" aria-labelledby="idcode-product-pick-title">
+    <div class="customer-list-header">
+      <div>
+        <h2 id="idcode-product-pick-title">在庫の商品を選ぶ</h2>
+        <p class="muted">旧商品コードに対応する制服を選びます。</p>
+      </div>
+      <button id="idcode-product-pick-close" type="button">閉じる</button>
+    </div>
+    <div class="customer-list-tools">
+      <input id="idcode-product-pick-search" type="search" placeholder="商品名・品番で検索" autocomplete="off">
+    </div>
+    <div id="idcode-product-pick-list"></div>
+  </dialog>
+
   <div id="notice" role="status" hidden></div>
-  <script src="/barcode-label.js?v=20261206_restruct"></script>
-  <script src="/rental/app.js?v=20261207_empcode"></script>
+  <script src="/barcode-label.js?v=20261207_idcode2"></script>
+  <script src="/rental/app.js?v=20261207_idcode2"></script>
   <script src="/workspace-switcher.js?v=20261124_flow"></script>
   <script src="/view-as-banner.js"></script>
 </body>

@@ -45,7 +45,7 @@ DB = DATA / 'instructions.sqlite3'
 STOCK_DB = DATA / 'stock.sqlite3'
 RENTAL_DB = DATA / 'rental.sqlite3'
 VIEW_AS_HTML_INJECT = '<link rel="stylesheet" href="/view-as.css"><script src="/view-as-banner.js"></script>'
-REQUEST_WEB_ASSET_VERSION = '20261206_restruct'
+REQUEST_WEB_ASSET_VERSION = '20261207_idcode2'
 REQUEST_WEB_VERSIONED_ASSETS = (
     'request-web.css',
     'request-web.js',
@@ -1159,6 +1159,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             if migration.is_busy():return self.reply(503, {'error':'データ移行中です。完了してからレンタル管理を開いてください。'})
             try:
                 from rental_management import legacy_import as rental_legacy
+                from rental_management import idcode_import as rental_idcode
                 real=self.session_user(c, apply_view_as=False)
                 can_import=rental_legacy.can_import(real, getattr(self,'view_as',None))
                 data=rental_management.catalog(c,STOCK_DB,user,can_import=can_import)
@@ -1173,7 +1174,11 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     org=rental_orgs.read(c)
                     if path=='/api/rental/legacy_import_preview':
                         return self.reply(200,rental_legacy.preview(RENTAL_DB,data,body,org=org))
-                    return self.reply(200,rental_legacy.apply(RENTAL_DB,data,real,body,backup_dir=ROOT/'data'/'backups',org=org))
+                    if path=='/api/rental/legacy_import':
+                        return self.reply(200,rental_legacy.apply(RENTAL_DB,data,real,body,backup_dir=ROOT/'data'/'backups',org=org))
+                    if path=='/api/rental/idcode_import_preview':
+                        return self.reply(200,rental_idcode.preview(RENTAL_DB,data,body))
+                    return self.reply(200,rental_idcode.apply(RENTAL_DB,data,real,body,backup_dir=ROOT/'data'/'backups'))
                 if save:
                     if not rental_management.can_write(user):return self.reply(403, {'error':'登録・貸与を行う権限がありません。'})
                     length=int(self.headers.get('Content-Length') or 0)
@@ -1830,7 +1835,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if migration.is_busy() and not route.startswith('/api/migration/'):
             return self.reply(503, {'error':'移行処理の実行中です。完了するまで操作を待ってください。'})
         if route == '/api/rental/save':return self.serve_rental(route,save=True)
-        if route in ('/api/rental/legacy_import_preview','/api/rental/legacy_import'):return self.serve_rental(route,legacy=True)
+        if route in ('/api/rental/legacy_import_preview','/api/rental/legacy_import','/api/rental/idcode_import_preview','/api/rental/idcode_import'):return self.serve_rental(route,legacy=True)
         if route == '/api/contact-note': return self.serve_personal_note(save=True, shared=True)
         if route == '/api/personal-formats': return self.serve_personal_formats(save=True)
         if route == '/api/personal-note': return self.serve_personal_note(save=True)

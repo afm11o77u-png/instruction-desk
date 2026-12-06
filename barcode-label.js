@@ -25,6 +25,7 @@
     color: '色',
     embroidery: '加工',
     size: 'サイズ',
+    inseam: '股下',
     asset_code: '個体番号',
     unit_barcode: 'バーコード番号',
     none: '（なし）'
@@ -282,11 +283,13 @@
       return h + (row.show_text === false ? 0.4 : 0.8);
     }
     let maxPt = 8;
+    let lines = 1;
     (row.cells || []).forEach((cell) => {
       const pt = Number(cell && cell.size_pt) || 8;
       if (pt > maxPt) maxPt = pt;
+      if (cell && cell.wrap) lines = 2;
     });
-    return maxPt * 0.3528 * 1.25 + 0.6;
+    return maxPt * 0.3528 * 1.25 * lines + 0.6;
   }
 
   function estimateOverflow(layout) {
@@ -302,9 +305,14 @@
 
   function textCellHtml(cell, fields) {
     const value = fieldValue(fields, cell && cell.field);
+    if ((cell && cell.field) === 'inseam' && !value) return '<div class="cell-text"></div>';
     const bold = cell && cell.bold ? 'font-weight:700;' : 'font-weight:400;';
     const size = Number(cell && cell.size_pt) || 8;
     const align = (cell && cell.align) || 'left';
+    const wrap = !!(cell && cell.wrap);
+    const wrapCss = wrap
+      ? 'white-space:normal;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;word-break:break-word;'
+      : 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
     return (
       '<div class="cell-text" style="font-size:' +
       size +
@@ -312,6 +320,8 @@
       bold +
       'text-align:' +
       align +
+      ';' +
+      wrapCss +
       '">' +
       escapeHtml(value) +
       '</div>'
@@ -443,6 +453,13 @@
     );
   }
 
+  function resolveCustomerProductName(contractDisplayName, productDisplayName, stockName) {
+    for (const value of [contractDisplayName, productDisplayName, stockName]) {
+      if (typeof value === 'string' && value.trim()) return value.trim();
+    }
+    return '';
+  }
+
   function prepareUnitFields(unit, catalogCustomer, catalog) {
     unit = unit || {};
     catalog = catalog || {};
@@ -451,16 +468,27 @@
     const handle = handles.find((h) => h.id === unit.customer_product_id) || null;
     const product =
       products.find((p) => p.id === (unit.product_id || (handle && handle.product_id))) || null;
+    const webName =
+      (catalog.productDisplay && product && catalog.productDisplay[String(product.id)]
+        ? catalog.productDisplay[String(product.id)].display_name
+        : '') || '';
+    const contractName = unit.contract_display_name || unit.product_display_name || '';
+    const inseamRaw = unit.inseam_cm;
+    const inseam =
+      inseamRaw === null || inseamRaw === undefined || inseamRaw === ''
+        ? ''
+        : '股下 ' + String(inseamRaw).replace(/\.0$/, '') + 'cm';
     return {
       customer_name: (catalogCustomer && catalogCustomer.name) || '',
       employee_code: unit.wearer_employee_code || '',
       wearer_name: unit.wearer_name || '',
       department: unit.wearer_department || '',
-      product_name: (product && product.name) || '',
+      product_name: resolveCustomerProductName(contractName, webName, (product && product.name) || ''),
       product_code: (product && product.code) || '',
       color: (product && product.color) || '',
       embroidery: (handle && handle.embroidery) || '',
       size: unit.size || '',
+      inseam: inseam,
       asset_code: unit.asset_code || '',
       unit_barcode: unit.barcode || ''
     };
@@ -789,7 +817,12 @@
               ci +
               '">' +
               optionHtml({ left: '左', center: '中央', right: '右' }, cell.align || 'left') +
-              '</select></label></div>';
+              '</select></label>' +
+              '<label><input data-tx-wrap="' +
+              ci +
+              '" type="checkbox"' +
+              (cell.wrap ? ' checked' : '') +
+              '> 2行まで折り返す</label></div>';
             cellsWrap.appendChild(cellEl);
           });
           box.appendChild(cellsWrap);
@@ -818,6 +851,12 @@
         box.querySelectorAll('[data-tx-align]').forEach((el) => {
           el.onchange = () => {
             draft.rows[index].cells[Number(el.getAttribute('data-tx-align'))].align = el.value;
+            emitDraft();
+          };
+        });
+        box.querySelectorAll('[data-tx-wrap]').forEach((el) => {
+          el.onchange = () => {
+            draft.rows[index].cells[Number(el.getAttribute('data-tx-wrap'))].wrap = el.checked;
             emitDraft();
           };
         });
@@ -938,6 +977,7 @@
     barcodeLabelPreviewHtml: barcodeLabelPreviewHtml,
     barcodeLabelPrintHtml: barcodeLabelPrintHtml,
     prepareUnitFields: prepareUnitFields,
+    resolveCustomerProductName: resolveCustomerProductName,
     analyzePrintJobs: analyzePrintJobs,
     openBarcodeLabelPrint: openBarcodeLabelPrint,
     mountCompanyBarcodeLabel: mountCompanyBarcodeLabel,
