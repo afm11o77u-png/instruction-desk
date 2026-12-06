@@ -679,12 +679,41 @@ def get(path,data,params):
         if entity=='wearers':extra=',(SELECT count(*) FROM loans l WHERE l.wearer_id=t.id AND l.returned_date IS NULL) AS loan_count'
         if entity=='loans':joins=' JOIN units u ON u.id=t.unit_id JOIN wearers w ON w.id=t.wearer_id JOIN contracts k ON k.id=t.contract_id';extra=',u.asset_code,u.barcode,u.product_id,u.customer_product_id,u.size,u.inseam_cm,u.wash_count,u.branch_no,u.relabel_needed,w.name AS wearer_name,w.employee_code,w.name_label AS wearer_name_label,k.name AS contract_name'
         rows=[dict(r) for r in c.execute('SELECT t.*'+extra+' FROM '+table+' t'+joins+' WHERE '+where+' ORDER BY t.id DESC LIMIT ? OFFSET ?',(*args,limit,(page-1)*limit))]
+        display_by_ref={}
+        for entry in data.get('common_contracts') or []:
+            uniforms={}
+            for u in (entry.get('contract') or {}).get('uniforms') or []:
+                hid=u.get('customer_product_id')
+                if hid and (u.get('display_name') or '').strip():
+                    uniforms[hid]=(u.get('display_name') or '').strip()
+            if uniforms:display_by_ref[entry['ref']]=uniforms
+        for preset in data.get('presets') or []:
+            uniforms=display_by_ref.setdefault(preset.get('ref') or '',{})
+            for line in preset.get('lines') or []:
+                hid=line.get('customer_product_id')
+                if hid and (line.get('display_name') or '').strip() and hid not in uniforms:
+                    uniforms[hid]=(line.get('display_name') or '').strip()
+        contract_refs={r['id']:r['source_ref'] for r in c.execute('SELECT id,source_ref FROM contracts') if r['source_ref']}
         for row in rows:
             if entity=='wearers':
                 row['contracts']=[dict(r) for r in c.execute('SELECT k.id,k.name,k.service_type,k.barcode_color,k.name_color,k.default_ownership FROM contracts k JOIN wearer_contracts w ON w.contract_id=k.id WHERE w.wearer_id=? ORDER BY k.id',(row['id'],))];row['contract_ids']=[k['id'] for k in row['contracts']];enrich_wearer_colors(row)
-            if entity=='contracts':row['lines']=[dict(r) for r in c.execute('SELECT * FROM contract_lines WHERE contract_id=? ORDER BY id',(row['id'],))]
+            if entity=='contracts':
+                row['lines']=[dict(r) for r in c.execute('SELECT * FROM contract_lines WHERE contract_id=? ORDER BY id',(row['id'],))]
+                ref=row.get('source_ref')
+                for line in row['lines']:
+                    line['display_name']=(display_by_ref.get(ref) or {}).get(line['customer_product_id'],'') if ref else ''
             if entity=='contracts' and row['service_type'] in ('CL','クリーニングのみ'):
                 for line in row['lines']:line['quantity']=None
-            if entity=='loans':row['issued_snapshot']=json.loads(row['issued_snapshot']) if ident else None
+            if entity=='loans':
+                row['issued_snapshot']=json.loads(row['issued_snapshot']) if ident else None
+                ref=contract_refs.get(row.get('contract_id'))
+                row['contract_display_name']=(display_by_ref.get(ref) or {}).get(row.get('customer_product_id'),'') if ref else ''
+            if entity=='units' and row.get('loan_id'):
+                loan=c.execute('SELECT contract_id FROM loans WHERE id=?',(row['loan_id'],)).fetchone()
+                if loan:
+                    ref=contract_refs.get(loan['contract_id'])
+                    row['contract_display_name']=(display_by_ref.get(ref) or {}).get(row.get('customer_product_id'),'') if ref else ''
+                else:
+                    row['contract_display_name']=''
             if entity=='events':row['payload']=json.loads(row['payload']) if ident else None
         return dict(rows=rows,total=total,page=page,pageSize=limit)

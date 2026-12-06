@@ -45,7 +45,7 @@ DB = DATA / 'instructions.sqlite3'
 STOCK_DB = DATA / 'stock.sqlite3'
 RENTAL_DB = DATA / 'rental.sqlite3'
 VIEW_AS_HTML_INJECT = '<link rel="stylesheet" href="/view-as.css"><script src="/view-as-banner.js"></script>'
-REQUEST_WEB_ASSET_VERSION = '20261207_idcode'
+REQUEST_WEB_ASSET_VERSION = '20261207_idcode2'
 REQUEST_WEB_VERSIONED_ASSETS = (
     'request-web.css',
     'request-web.js',

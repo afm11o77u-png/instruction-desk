@@ -409,14 +409,20 @@ def preview(path, data, body):
     plan['file_hash'] = legacy.file_hash(blob)
     plan['product_file_hash'] = legacy.file_hash(product_blob) if product_blob else ''
     plan['max_bytes'] = legacy.MAX_BYTES
-    plan['handles'] = [
-        dict(
+    plan['handles'] = []
+    for h in data['handles']:
+        p = next((x for x in data['products'] if x['id'] == h['product_id']), None)
+        web = (data.get('productDisplay') or {}).get(str(h['product_id']), {}).get('display_name') or ''
+        name = product_display.resolve_name('', web, (p or {}).get('name') or '')
+        code = (p or {}).get('code') or ''
+        plan['handles'].append(dict(
             id=h['id'], customer_id=h['customer_id'], product_id=h['product_id'],
             label=customer_product_label(data, h['id']),
-            sizes=next((p.get('sizes') or [] for p in data['products'] if p['id'] == h['product_id']), []),
-        )
-        for h in data['handles']
-    ]
+            code=code,
+            name=name,
+            search=f'{code} {name}'.strip(),
+            sizes=list((p or {}).get('sizes') or []),
+        ))
     return plan
 
 

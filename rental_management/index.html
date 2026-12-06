@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261206_sitematch">
+  <link rel="stylesheet" href="/rental/style.css?v=20261207_idcode2">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261124_flow">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -292,9 +292,23 @@
     <div id="legacy-customer-pick-list"></div>
   </dialog>
 
+  <dialog id="idcode-product-pick" aria-labelledby="idcode-product-pick-title">
+    <div class="customer-list-header">
+      <div>
+        <h2 id="idcode-product-pick-title">在庫の商品を選ぶ</h2>
+        <p class="muted">旧商品コードに対応する制服を選びます。</p>
+      </div>
+      <button id="idcode-product-pick-close" type="button">閉じる</button>
+    </div>
+    <div class="customer-list-tools">
+      <input id="idcode-product-pick-search" type="search" placeholder="商品名・品番で検索" autocomplete="off">
+    </div>
+    <div id="idcode-product-pick-list"></div>
+  </dialog>
+
   <div id="notice" role="status" hidden></div>
-  <script src="/barcode-label.js?v=20261207_idcode"></script>
-  <script src="/rental/app.js?v=20261207_idcode"></script>
+  <script src="/barcode-label.js?v=20261207_idcode2"></script>
+  <script src="/rental/app.js?v=20261207_idcode2"></script>
   <script src="/workspace-switcher.js?v=20261124_flow"></script>
   <script src="/view-as-banner.js"></script>
 </body>

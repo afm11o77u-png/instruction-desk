@@ -27,7 +27,7 @@ def records(c, customer_ids):
                     ref = f"{cid}:{dep['id']}:{contract['id']}"
                     if node_id: ref = f"scope:{node_id}:" + ref
                     shared={key:copy.deepcopy(value) for key,value in contract.items() if key!='uniforms'}
-                    shared['uniforms']=[{key:value for key,value in u.items() if key not in ('photo','description','display_name','_source')} for u in contract.get('uniforms',[])]
+                    shared['uniforms']=[{key:value for key,value in u.items() if key not in ('photo','description','_source')} for u in contract.get('uniforms',[])]
                     result.append(dict(ref=ref, customer_id=cid, node_id=node_id, department_id=dep['id'], contract_key=contract['id'], department=dep['name'], scope_name=scope_name, contract=shared))
     return result
 

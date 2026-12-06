@@ -696,7 +696,7 @@ class LegacyImportHTTPTest(unittest.TestCase):
 
     def test_asset_version_marker(self):
         html = (Path(__file__).resolve().parents[1] / 'rental_management/index.html').read_text(encoding='utf-8')
-        self.assertIn('20261207_idcode', html)
+        self.assertIn('20261207_idcode2', html)
         self.assertIn('legacy-customer-file', html)
 
 

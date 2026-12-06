@@ -21,6 +21,7 @@
   let idcodeProductRaw = '';
   let idcodeBusy = false;
   let idcodePickTarget = null;
+  let idcodePickCustomerId = null;
   let selectedCustomerId = null;
   let customerCounts = new Map();
   let tab = 'home';
@@ -76,7 +77,10 @@
   function unitFieldsForPrint(unit) {
     const api = window;
     if (!api.prepareUnitFields) return null;
-    const fields = api.prepareUnitFields(unit, selectedCustomer(), catalog);
+    const withName = Object.assign({}, unit, {
+      contract_display_name: (unit.contract_display_name || '').trim()
+    });
+    const fields = api.prepareUnitFields(withName, selectedCustomer(), catalog);
     if (!fields) return null;
     const management = unit.wearer_employee_code || unit.employee_code || selectedWearer?.employee_code || fields.employee_code || '';
     const printName = unit.name_label || unit.wearer_name_label || selectedWearer?.name_label || unit.wearer_name || selectedWearer?.name || fields.wearer_name || '';
@@ -534,13 +538,19 @@
         customer_product_id: l.customer_product_id,
         product_id: l.product_id,
         size: l.size,
+        inseam_cm: l.inseam_cm,
+        wash_count: l.wash_count,
+        branch_no: l.branch_no,
+        relabel_needed: l.relabel_needed,
         ownership: l.issued_snapshot?.unit?.ownership,
         wearer_site_id: selectedWearer?.site_id || null,
         loan_id: l.id,
+        contract_id: l.contract_id,
+        contract_display_name: l.contract_display_name || '',
         relation_type: l.relation_type,
         wearer_name: l.wearer_name,
         wearer_employee_code: selectedWearer?.employee_code || l.employee_code,
-        name_label: selectedWearer?.name_label || '',
+        name_label: selectedWearer?.name_label || l.wearer_name_label || '',
         wearer_department: selectedWearer?.department || ''
       }))
     ];
@@ -587,7 +597,7 @@
           return `<tr>
             <td class="check-cell"><label class="unit-check"><input type="checkbox" data-unit-check value="${l.unit_id}" aria-label="選択"></label></td>
             <td>${esc(l.barcode)}</td><td>${esc(l.asset_code)}</td>
-            <td class="wrap">${esc(productLabel(l.customer_product_id, l.product_id))}${l.relabel_needed ? '<small>ラベル替え</small>' : ''}${l.branch_no ? '<small>枝番 ' + esc(l.branch_no) + '</small>' : ''}${l.inseam_cm != null && l.inseam_cm !== '' ? '<small>股下 ' + esc(l.inseam_cm) + 'cm</small>' : ''}${l.wash_count != null ? '<small>洗濯 ' + esc(l.wash_count) + '</small>' : ''}</td>
+            <td class="wrap">${esc(productLabel(l.customer_product_id, l.product_id, l.contract_display_name))}${l.relabel_needed ? '<small>ラベル替え</small>' : ''}${l.branch_no ? '<small>枝番 ' + esc(l.branch_no) + '</small>' : ''}${l.inseam_cm != null && l.inseam_cm !== '' ? '<small>股下 ' + esc(l.inseam_cm) + 'cm</small>' : ''}${l.wash_count != null ? '<small>洗濯 ' + esc(l.wash_count) + '</small>' : ''}</td>
             <td>${esc(l.size)}</td><td>${esc(own)}</td>
             <td><span class="badge">${esc(l.relation_type)}</span></td>
             <td>${esc(l.issued_date)}</td>
@@ -607,7 +617,7 @@
           <td class="check-cell"><label class="unit-check"><input type="checkbox" data-unit-check value="${u.id}" aria-label="選択"></label></td>
           <td><strong>${esc(u.asset_code)}</strong></td>
           <td>${esc(u.barcode)}</td>
-          <td class="wrap">${esc(productLabel(u.customer_product_id, u.product_id))}${u.relabel_needed ? '<small>ラベル替え</small>' : ''}${u.branch_no ? '<small>枝番 ' + esc(u.branch_no) + '</small>' : ''}${u.inseam_cm != null && u.inseam_cm !== '' ? '<small>股下 ' + esc(u.inseam_cm) + 'cm</small>' : ''}${u.wash_count != null ? '<small>洗濯 ' + esc(u.wash_count) + '</small>' : ''}</td>
+          <td class="wrap">${esc(productLabel(u.customer_product_id, u.product_id, u.contract_display_name))}${u.relabel_needed ? '<small>ラベル替え</small>' : ''}${u.branch_no ? '<small>枝番 ' + esc(u.branch_no) + '</small>' : ''}${u.inseam_cm != null && u.inseam_cm !== '' ? '<small>股下 ' + esc(u.inseam_cm) + 'cm</small>' : ''}${u.wash_count != null ? '<small>洗濯 ' + esc(u.wash_count) + '</small>' : ''}</td>
           <td>${esc(u.size)}</td>
           <td>${esc(u.ownership)}</td>
           <td>
@@ -793,7 +803,7 @@
     target.innerHTML = '<option value="">選択してください</option>' + list.map((x) =>
       `<option value="${x.id}" data-service="${esc(x.service_type || '')}">${esc(
         entity === 'units'
-          ? x.asset_code + ' / ' + x.barcode + ' / ' + productLabel(x.customer_product_id, x.product_id) + ' / ' + x.size
+          ? x.asset_code + ' / ' + x.barcode + ' / ' + productLabel(x.customer_product_id, x.product_id, x.contract_display_name) + ' / ' + x.size
           : entity === 'wearers'
             ? (x.employee_code ? x.employee_code + ' / ' + x.name : x.name)
             : x.name + ' / ' + x.kind
@@ -1128,7 +1138,7 @@
             ['状態', r.active ? '有効' : '停止'], ['備考', r.notes]
           ])
           + '<h3>対象制服</h3>'
-          + r.lines.map((x) => `<p>${esc(productLabel(x.customer_product_id, x.product_id))} <strong>${x.quantity == null ? '数量は受注時に指定' : x.quantity + '枚'}</strong></p>`).join('');
+          + r.lines.map((x) => `<p>${esc(productLabel(x.customer_product_id, x.product_id, x.display_name))} <strong>${x.quantity == null ? '数量は受注時に指定' : x.quantity + '枚'}</strong></p>`).join('');
       }
       if (entity === 'wearers') {
         html = facts([
@@ -1148,7 +1158,7 @@
       if (entity === 'units') {
         html = facts([
           ['管理番号', r.asset_code], ['個体バーコード', r.barcode], ['顧客', customerName(r.customer_id)],
-          ['制服', productLabel(r.customer_product_id, r.product_id)], ['サイズ', r.size],
+          ['制服', productLabel(r.customer_product_id, r.product_id, r.contract_display_name)], ['サイズ', r.size],
           ['股下', r.inseam_cm == null || r.inseam_cm === '' ? '' : String(r.inseam_cm) + 'cm'],
           ['洗濯回数', r.wash_count == null ? '' : String(r.wash_count)],
           ['商品枝番号', r.branch_no || ''],
@@ -1919,16 +1929,33 @@
     });
   }
 
-  function openIdcodeProductPick(mapKey, customerId) {
-    idcodePickTarget = mapKey;
-    const host = $('#legacy-customer-pick-list');
-    const dlg = $('#legacy-customer-pick');
-    if (!host || !dlg) return;
-    $('#legacy-customer-pick-search').value = '';
-    const handles = (idcodePreview?.handles || []).filter((h) => h.customer_id === customerId);
+  function normalizeIdcodeSearch(value) {
+    return String(value || '').normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+  }
+
+  function renderIdcodeProductPickList() {
+    const host = $('#idcode-product-pick-list');
+    if (!host || idcodePickCustomerId == null) return;
+    const q = normalizeIdcodeSearch($('#idcode-product-pick-search')?.value || '');
+    const handles = (idcodePreview?.handles || []).filter((h) => {
+      if (h.customer_id !== idcodePickCustomerId) return false;
+      if (!q) return true;
+      const hay = normalizeIdcodeSearch([h.label, h.code, h.name, h.search].filter(Boolean).join(' '));
+      return hay.includes(q);
+    });
     host.innerHTML = handles.map((h) =>
       `<button type="button" data-idcode-hid="${h.id}">${esc(h.label)}</button>`
     ).join('') || '<p class="muted">候補がありません。</p>';
+  }
+
+  function openIdcodeProductPick(mapKey, customerId) {
+    idcodePickTarget = mapKey;
+    idcodePickCustomerId = customerId;
+    const dlg = $('#idcode-product-pick');
+    if (!dlg) return;
+    const search = $('#idcode-product-pick-search');
+    if (search) search.value = '';
+    renderIdcodeProductPickList();
     dlg.showModal();
   }
 
@@ -2010,13 +2037,21 @@
     idcodeProductRaw = ''; idcodePreview = null; renderIdcodePreview();
   });
   $('#idcode-import-preview')?.addEventListener('click', () => runIdcodePreview(false));
+  $('#idcode-product-pick-close')?.addEventListener('click', () => {
+    idcodePickTarget = null;
+    idcodePickCustomerId = null;
+    $('#idcode-product-pick')?.close();
+  });
+  $('#idcode-product-pick-search')?.addEventListener('input', renderIdcodeProductPickList);
   document.addEventListener('click', (e) => {
     const btn = e.target?.closest?.('[data-idcode-hid]');
     if (!btn || !idcodePickTarget || !idcodePreview) return;
+    if (!$('#idcode-product-pick')?.open) return;
     idcodePreview.product_map = idcodePreview.product_map || {};
     idcodePreview.product_map[idcodePickTarget] = Number(btn.getAttribute('data-idcode-hid'));
     idcodePickTarget = null;
-    $('#legacy-customer-pick')?.close();
+    idcodePickCustomerId = null;
+    $('#idcode-product-pick')?.close();
     runIdcodePreview(true);
   });
 

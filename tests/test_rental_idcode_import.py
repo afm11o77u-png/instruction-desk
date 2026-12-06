@@ -182,6 +182,39 @@ class Schema7AndIdcodeTest(unittest.TestCase):
         # existing barcode conflict
         self.assertEqual(again['counts']['skip_conflict'], 1)
 
+    def test_product_not_on_wearer_contract_errors_only_that_row(self):
+        self.data['products'].append(dict(id=2, code='P2', name='パンツ在庫', color='紺', sizes=['M']))
+        self.data['handles'].append(dict(id=20, customer_id=1, product_id=2, embroidery=''))
+        rows = [
+            _id_row(MasterCode='OK1', KID='K1', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01'),
+            _id_row(MasterCode='BAD1', KID='K1', 商品コード='OP2', サイズ='M', 登録年月日='2024-01-02'),
+        ]
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        plan = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='id.xlsx',
+            product_map={'1|OP1': 10, '1|OP2': 20},
+            size_map={'1|OP1|M': 'M', '1|OP2|M': 'M'},
+        ))
+        reasons = [e['reason'] for e in plan['errors']]
+        self.assertTrue(any('契約にありません' in x for x in reasons))
+        self.assertEqual(plan['counts']['import_new'], 1)
+        self.assertEqual(plan['counts']['errors'], 1)
+        result = idcode.apply(
+            self.path, self.data, self.owner,
+            dict(
+                confirm=True, file=_b64(blob), filename='id.xlsx',
+                file_hash=plan['file_hash'], product_file_hash='',
+                product_map=plan['product_map'], size_map=plan['size_map'],
+                expected=dict(import_new=1, import_update=0, errors=1),
+            ),
+            backup_dir=self.backup,
+        )
+        self.assertEqual(result['saved'], 1)
+        with r.connection(self.path) as c:
+            barcodes = {row[0] for row in c.execute('SELECT barcode FROM units')}
+            self.assertIn('OK1', barcodes)
+            self.assertNotIn('BAD1', barcodes)
+
 
 class BarcodeLabelExtrasTest(unittest.TestCase):
     def test_wrap_and_inseam_in_js_and_layout(self):
