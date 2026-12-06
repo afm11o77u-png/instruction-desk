@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261206_restruct">
+  <link rel="stylesheet" href="/rental/style.css?v=20261206_legacyimp">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261124_flow">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -77,6 +77,20 @@
         <p id="pick-empty" class="empty" hidden>
           表示できる顧客がありません。<a href="/customer-contracts">顧客・契約管理</a>で契約や台帳を登録してください。
         </p>
+
+        <section id="legacy-import" class="legacy-import" hidden>
+          <div class="section-title">
+            <div>
+              <h2>旧データ取り込み</h2>
+              <p class="muted">契約マスタ（.xlsx / .csv）から着用者のみ取り込みます。個体バーコード・貸与は対象外。上限 8MB。</p>
+            </div>
+          </div>
+          <div class="legacy-import-actions">
+            <input id="legacy-import-file" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv">
+            <button id="legacy-import-preview" type="button">プレビュー</button>
+          </div>
+          <div id="legacy-import-result"></div>
+        </section>
       </section>
 
       <section id="customer-workspace" hidden>
@@ -243,9 +257,23 @@
     <div id="customer-list-grid" aria-label="顧客一覧"></div>
   </dialog>
 
+  <dialog id="legacy-customer-pick" aria-labelledby="legacy-customer-pick-title">
+    <div class="customer-list-header">
+      <div>
+        <h2 id="legacy-customer-pick-title">取り込み先の会社</h2>
+        <p class="muted">旧顧客コードに対応する会社を選びます。</p>
+      </div>
+      <button id="legacy-customer-pick-close" type="button">閉じる</button>
+    </div>
+    <div class="customer-list-tools">
+      <input id="legacy-customer-pick-search" type="search" placeholder="会社名・顧客コードで検索" autocomplete="off">
+    </div>
+    <div id="legacy-customer-pick-list"></div>
+  </dialog>
+
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261206_restruct"></script>
-  <script src="/rental/app.js?v=20261206_restruct"></script>
+  <script src="/rental/app.js?v=20261206_legacyimp"></script>
   <script src="/workspace-switcher.js?v=20261124_flow"></script>
   <script src="/view-as-banner.js"></script>
 </body>

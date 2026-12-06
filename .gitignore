@@ -9,6 +9,9 @@ data/*.sqlite3
 data/*.sqlite3-wal
 data/*.sqlite3-shm
 data/backups/
+data/rental-legacy-*
+**/dbo_M_*.xlsx
+**/dbo_M_*.csv
 data/.migration-work/
 data/.migration-rollback-*/
 data/startup.log

@@ -68,7 +68,16 @@ def initialize(path):
             old_customer_code TEXT NOT NULL DEFAULT '',
             set_code TEXT NOT NULL DEFAULT '',
             move_to TEXT NOT NULL DEFAULT '',
+            personal_code TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )""")
+        legacy_cols={r[1] for r in c.execute('PRAGMA table_info(wearer_legacy)')}
+        if 'personal_code' not in legacy_cols:
+            c.execute("ALTER TABLE wearer_legacy ADD COLUMN personal_code TEXT NOT NULL DEFAULT ''")
+        c.execute("""CREATE TABLE IF NOT EXISTS legacy_import_customer_map(
+            old_code TEXT PRIMARY KEY,
+            customer_id INTEGER NOT NULL,
             updated_at TEXT NOT NULL
         )""")
         version=c.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0]
@@ -76,7 +85,7 @@ def initialize(path):
             c.execute('INSERT OR IGNORE INTO wearer_contracts SELECT id,contract_id FROM wearers WHERE contract_id IS NOT NULL')
         if version in ('1','2'):
             c.execute("UPDATE wearers SET service_start_date=joined_date WHERE IFNULL(service_start_date,'')='' AND IFNULL(joined_date,'')!=''")
-        c.execute("UPDATE rental_meta SET value='3' WHERE key='schema_version'");c.commit()
+        c.execute("UPDATE rental_meta SET value='4' WHERE key='schema_version'");c.commit()
 
 
 @contextmanager
@@ -86,7 +95,7 @@ def connection(path):
     finally:c.close()
 
 
-def catalog(desk,stock,user):
+def catalog(desk,stock,user,*,can_import=False):
     import web_requests
     import web_request_organizations as org
     if not can_open(user):raise PermissionError('レンタル管理を開く権限がありません。')
@@ -112,7 +121,7 @@ def catalog(desk,stock,user):
                     presets.append(dict(ref=str(customer['id'])+':'+dep['id']+':'+k['id'],customer_id=customer['id'],name=k['name'],department=dep['name'],kind=k['kind'],lines=[dict(customer_product_id=u['customer_product_id'],quantity=None if k.get('service_type') in ('CL','クリーニングのみ') else u['default_qty']) for u in k['uniforms'] if u['active'] and u['customer_product_id']]))
     from common_contracts import records
     data['common_contracts']=records(desk,allowed);data['sharedContracts']=True
-    data['presets']=presets;data['canWrite']=can_write(user);return data
+    data['presets']=presets;data['canWrite']=can_write(user);data['canImport']=bool(can_import);return data
 
 
 def text(value,label,limit=200,required=False):
@@ -354,11 +363,24 @@ def upsert_wearer_legacy(c,wearer_id,legacy,now=None):
     now=now or datetime.now().isoformat(timespec='seconds')
     kid=legacy.get('kid')
     kid=None if kid in (None,'') else text(str(kid),'KID',120,True)
-    values=dict(kid=kid,old_customer_code=text(str(legacy.get('old_customer_code','')),'旧顧客コード',80),set_code=text(str(legacy.get('set_code','')),'セットコード',80),move_to=text(str(legacy.get('move_to','')),'移動先',120),updated_at=now)
+    values=dict(
+        kid=kid,
+        old_customer_code=text(str(legacy.get('old_customer_code','')),'旧顧客コード',80),
+        set_code=text(str(legacy.get('set_code','')),'セットコード',80),
+        move_to=text(str(legacy.get('move_to','')),'移動先',120),
+        personal_code=text(str(legacy.get('personal_code','')),'個人コード',200),
+        updated_at=now,
+    )
     if c.execute('SELECT 1 FROM wearer_legacy WHERE wearer_id=?',(wearer_id,)).fetchone():
-        c.execute('UPDATE wearer_legacy SET kid=?,old_customer_code=?,set_code=?,move_to=?,updated_at=? WHERE wearer_id=?',(values['kid'],values['old_customer_code'],values['set_code'],values['move_to'],now,wearer_id))
+        c.execute(
+            'UPDATE wearer_legacy SET kid=?,old_customer_code=?,set_code=?,move_to=?,personal_code=?,updated_at=? WHERE wearer_id=?',
+            (values['kid'],values['old_customer_code'],values['set_code'],values['move_to'],values['personal_code'],now,wearer_id),
+        )
     else:
-        c.execute('INSERT INTO wearer_legacy(wearer_id,kid,old_customer_code,set_code,move_to,created_at,updated_at) VALUES(?,?,?,?,?,?,?)',(wearer_id,values['kid'],values['old_customer_code'],values['set_code'],values['move_to'],now,now))
+        c.execute(
+            'INSERT INTO wearer_legacy(wearer_id,kid,old_customer_code,set_code,move_to,personal_code,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)',
+            (wearer_id,values['kid'],values['old_customer_code'],values['set_code'],values['move_to'],values['personal_code'],now,now),
+        )
 
 
 def _import_stamp(value,label,fallback):
@@ -369,45 +391,52 @@ def _import_stamp(value,label,fallback):
     return value
 
 
-def import_wearer(path,data,user,d,*,created_at=None,updated_at=None,legacy=None):
-    """取り込み専用。画面の /api/rental/save からは呼ばない。作成日・更新日を指定できる。"""
+def import_wearer_on_connection(c,data,user,d,*,created_at=None,updated_at=None,legacy=None):
+    """取り込み専用（接続共有）。呼び出し側が BEGIN/COMMIT/ROLLBACK する。"""
     if not can_write(user):raise PermissionError('登録・貸与を行う権限がありません。')
     if not isinstance(d,dict):raise ValueError('入力を確認してください。')
     body=dict(d);body.pop('created_at',None);body.pop('updated_at',None)
+    row=existing(c,'wearers',body['id'],data) if body.get('id') else None
+    if row:version(row,body)
+    cid=scope(data,body.get('customer_id'))
+    if row and row['customer_id']!=cid:raise ValueError('登録後の顧客は変更できません。')
+    notes=text(body.get('notes',''),'備考',2000)
+    name=text(body.get('name',''),'着用者名',100,True);code=text(body.get('employee_code',''),'管理番号',80,True);kana=text(body.get('kana',''),'フリガナ',100);department=text(body.get('department',''),'部署',100);site=body.get('site_id') or None
+    staff_code=text(body.get('staff_code',''),'社員番号',80);barcode_color=text(body.get('barcode_color',''),'バーコードの色',40);name_color=text(body.get('name_color',''),'ネームの色',40);name_label=text(body.get('name_label',''),'ネームラベル出力名',100)
+    if site and not any(n['id']==site and n['customer_id']==cid for n in data['sites']):raise ValueError('この顧客の拠点を選択してください。')
+    status=body.get('status');joined=day(body.get('joined_date',''),'入社日');service_start=day(body.get('service_start_date',joined),'開始日');left=day(body.get('left_date',''),'退職日')
+    if status not in ('在籍','休止','退職') or (service_start and left and left<service_start):raise ValueError('在籍状態と日付を確認してください。')
+    contract_ids=body.get('contract_ids',([body['contract_id']] if body.get('contract_id') else []))
+    if not isinstance(contract_ids,list) or len(contract_ids)>200:raise ValueError('利用する契約を確認してください。')
+    contract_ids=list(dict.fromkeys(integer(k,'契約') for k in contract_ids))
+    for contract_id in contract_ids:
+        contract=existing(c,'contracts',contract_id,data)
+        if contract['customer_id']!=cid:raise ValueError('同じ顧客の契約を選択してください。')
+    contract_id=contract_ids[0] if contract_ids else None
+    now=datetime.now().isoformat(timespec='seconds')
+    created=_import_stamp(created_at,'作成日',now);updated=_import_stamp(updated_at,'更新日',now)
+    values=dict(customer_id=cid,name=name,employee_code=code,kana=kana,site_id=site,department=department,contract_id=contract_id,status=status,joined_date=joined,left_date=left,size_notes=text(body.get('size_notes',''),'サイズ情報',500),notes=notes,staff_code=staff_code,barcode_color=barcode_color,name_color=name_color,name_label=name_label,service_start_date=service_start,updated_at=updated)
+    if row:
+        c.execute('UPDATE wearers SET '+','.join(k+'=?' for k in values)+',version=version+1 WHERE id=?',(*values.values(),row['id']));ident=row['id']
+    else:
+        values=dict(values,created_at=created)
+        ident=c.execute('INSERT INTO wearers('+','.join(values)+') VALUES('+','.join('?' for _ in values)+')',tuple(values.values())).lastrowid
+    c.execute('DELETE FROM wearer_contracts WHERE wearer_id=?',(ident,))
+    c.executemany('INSERT INTO wearer_contracts VALUES(?,?)',[(ident,k) for k in contract_ids])
+    if legacy is not None:upsert_wearer_legacy(c,ident,legacy,updated)
+    if body.get('external_key') not in (None,''):
+        c.execute('UPDATE wearers SET external_key=? WHERE id=?',(text(str(body.get('external_key')),'external_key',200,True),ident))
+    emit(c,cid,'wearer',ident,'取込' if not row else '取込更新',user,dict(body,contract_ids=contract_ids))
+    return dict(ok=True,id=ident)
+
+
+def import_wearer(path,data,user,d,*,created_at=None,updated_at=None,legacy=None):
+    """取り込み専用。画面の /api/rental/save からは呼ばない。作成日・更新日を指定できる。"""
     with connection(path) as c:
         c.execute('BEGIN IMMEDIATE')
         try:
-            row=existing(c,'wearers',body['id'],data) if body.get('id') else None
-            if row:version(row,body)
-            cid=scope(data,body.get('customer_id'))
-            if row and row['customer_id']!=cid:raise ValueError('登録後の顧客は変更できません。')
-            notes=text(body.get('notes',''),'備考',2000)
-            name=text(body.get('name',''),'着用者名',100,True);code=text(body.get('employee_code',''),'管理番号',80,True);kana=text(body.get('kana',''),'フリガナ',100);department=text(body.get('department',''),'部署',100);site=body.get('site_id') or None
-            staff_code=text(body.get('staff_code',''),'社員番号',80);barcode_color=text(body.get('barcode_color',''),'バーコードの色',40);name_color=text(body.get('name_color',''),'ネームの色',40);name_label=text(body.get('name_label',''),'ネームラベル出力名',100)
-            if site and not any(n['id']==site and n['customer_id']==cid for n in data['sites']):raise ValueError('この顧客の拠点を選択してください。')
-            status=body.get('status');joined=day(body.get('joined_date',''),'入社日');service_start=day(body.get('service_start_date',joined),'開始日');left=day(body.get('left_date',''),'退職日')
-            if status not in ('在籍','休止','退職') or (service_start and left and left<service_start):raise ValueError('在籍状態と日付を確認してください。')
-            contract_ids=body.get('contract_ids',([body['contract_id']] if body.get('contract_id') else []))
-            if not isinstance(contract_ids,list) or len(contract_ids)>200:raise ValueError('利用する契約を確認してください。')
-            contract_ids=list(dict.fromkeys(integer(k,'契約') for k in contract_ids))
-            for contract_id in contract_ids:
-                contract=existing(c,'contracts',contract_id,data)
-                if contract['customer_id']!=cid:raise ValueError('同じ顧客の契約を選択してください。')
-            contract_id=contract_ids[0] if contract_ids else None
-            now=datetime.now().isoformat(timespec='seconds')
-            created=_import_stamp(created_at,'作成日',now);updated=_import_stamp(updated_at,'更新日',now)
-            values=dict(customer_id=cid,name=name,employee_code=code,kana=kana,site_id=site,department=department,contract_id=contract_id,status=status,joined_date=joined,left_date=left,size_notes=text(body.get('size_notes',''),'サイズ情報',500),notes=notes,staff_code=staff_code,barcode_color=barcode_color,name_color=name_color,name_label=name_label,service_start_date=service_start,updated_at=updated)
-            if row:
-                c.execute('UPDATE wearers SET '+','.join(k+'=?' for k in values)+',version=version+1 WHERE id=?',(*values.values(),row['id']));ident=row['id']
-            else:
-                values=dict(values,created_at=created)
-                ident=c.execute('INSERT INTO wearers('+','.join(values)+') VALUES('+','.join('?' for _ in values)+')',tuple(values.values())).lastrowid
-            c.execute('DELETE FROM wearer_contracts WHERE wearer_id=?',(ident,))
-            c.executemany('INSERT INTO wearer_contracts VALUES(?,?)',[(ident,k) for k in contract_ids])
-            if legacy is not None:upsert_wearer_legacy(c,ident,legacy,updated)
-            if body.get('external_key') not in (None,''):
-                c.execute('UPDATE wearers SET external_key=? WHERE id=?',(text(str(body.get('external_key')),'external_key',200,True),ident))
-            emit(c,cid,'wearer',ident,'取込' if not row else '取込更新',user,dict(body,contract_ids=contract_ids));c.commit();return dict(ok=True,id=ident)
+            result=import_wearer_on_connection(c,data,user,d,created_at=created_at,updated_at=updated_at,legacy=legacy)
+            c.commit();return result
         except sqlite3.IntegrityError as e:
             c.rollback();raise ValueError('管理番号・KID・外部キーが重複していないか確認してください。') from e
         except Exception:
