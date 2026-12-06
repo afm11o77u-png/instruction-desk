@@ -137,7 +137,7 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     const { $, document } = await boot('/rental')
     let rows = [...document.querySelectorAll('#pick-rows tr')]
     const ids = rows.map((r) => Number(r.dataset.pickCustomer)).sort()
-    // 甲(tradeTypes) and 丙(contracts>0); 乙 has neither
+    // 甲(counts) and 丙(contracts>0); 乙 has neither
     assert.deepStrictEqual(ids, [1, 3])
     $('#pick-show-unset').checked = true
     $('#pick-show-unset').dispatchEvent(new document.defaultView.Event('change', { bubbles: true }))
@@ -160,7 +160,7 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     assert.strictEqual($('#customer-pick').hidden, true)
     assert.strictEqual($('#customer-workspace').hidden, false)
     assert.ok($('#customer-name').textContent.includes('ダミー顧客甲'))
-    assert.ok($('#customer-trades').textContent.includes('レンタル'))
+    assert.ok($('#customer-trades').hidden)
     assert.ok(window.location.search.includes('customer_id=1'))
     assert.ok(window.location.search.includes('tab=home'))
     const before = state.recordCalls.length

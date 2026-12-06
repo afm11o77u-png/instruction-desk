@@ -43,7 +43,7 @@
         <div class="section-title">
           <div>
             <h2>顧客を選ぶ</h2>
-            <p class="muted">取引のある顧客、または台帳に登録がある顧客を表示します。</p>
+            <p class="muted">台帳に登録がある顧客を表示します。</p>
           </div>
           <button id="refresh" type="button">再読込</button>
         </div>
@@ -56,7 +56,7 @@
           </label>
           <button id="pick-list-open" type="button" title="右クリックでも一覧を開けます">一覧</button>
           <select id="pick-customer-select" hidden aria-hidden="true"></select>
-          <label class="pick-toggle"><input id="pick-show-unset" type="checkbox">取引未設定の顧客も表示</label>
+          <label class="pick-toggle"><input id="pick-show-unset" type="checkbox">登録のない顧客も表示</label>
           <span id="pick-count" class="muted" role="status"></span>
         </div>
         <div class="table-wrap">
@@ -64,7 +64,7 @@
             <thead>
               <tr>
                 <th>顧客名</th>
-                <th>取引</th>
+                <th>契約</th>
                 <th>着用者数</th>
                 <th>制服個体数</th>
                 <th>貸与・着用中</th>
@@ -75,7 +75,7 @@
           </table>
         </div>
         <p id="pick-empty" class="empty" hidden>
-          表示できる顧客がありません。<a href="/customer-contracts">顧客・契約管理</a>で取引や契約を登録してください。
+          表示できる顧客がありません。<a href="/customer-contracts">顧客・契約管理</a>で契約や台帳を登録してください。
         </p>
       </section>
 
@@ -84,7 +84,7 @@
           <div>
             <p class="eyebrow">SELECTED CUSTOMER</p>
             <h2 id="customer-name"></h2>
-            <p id="customer-trades" class="muted"></p>
+            <p id="customer-trades" class="muted" hidden></p>
           </div>
           <div class="customer-banner-actions">
             <button id="change-customer" type="button">顧客を変える</button>
@@ -213,8 +213,8 @@
   </dialog>
 
   <div id="notice" role="status" hidden></div>
-  <script src="/barcode-label.js?v=20261205_unit_bc"></script>
-  <script src="/rental/app.js?v=20261205_barcode_qz"></script>
+  <script src="/barcode-label.js?v=20261206_destprof"></script>
+  <script src="/rental/app.js?v=20261206_destprof"></script>
   <script src="/workspace-switcher.js?v=20261124_flow"></script>
   <script src="/view-as-banner.js"></script>
 </body>

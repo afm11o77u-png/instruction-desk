@@ -25,8 +25,8 @@ def handle(c, path, d, user):
     action = d.get('action')
     if action == 'load_site_details':
         return load(c, path, cid, data)
-    if action == 'bulk_site_trade_slip':
-        return bulk_site_trade_slip(c, path, d, user, cid, data)
+    if action == 'bulk_site_profile':
+        return bulk_site_profile(c, path, d, user, cid, data)
     return save(c, path, d, user, cid, data)
 
 
@@ -63,19 +63,18 @@ def incomplete(kind, customer, node):
     return not (name and postal and address)
 
 
-def _apply_site_trade_slip(node, d):
+def company_is_destination(org_nodes, cid):
+    """会社自身が届け先か（personnel_enabled と同じ条件）。"""
+    nodes = [n for n in org_nodes if n.get('customer_id') == cid]
+    root = next((n for n in nodes if n['kind'] == 'company'), None)
+    if not root:
+        return False
+    return organizations.personnel_enabled({'nodes': nodes}, root)
+
+
+def _apply_site_slip_and_barcode(node, d):
     import stock
-    if 'tradeTypesSource' in d:
-        source = d.get('tradeTypesSource')
-        if source == 'company':
-            node.pop('trade_types', None)
-        elif source == 'custom':
-            stored = stock.normalize_trade_types(d.get('tradeTypes') if 'tradeTypes' in d else [])
-            if stored is None:
-                stored = ''
-            node['trade_types'] = stock.parse_trade_types(stored)
-        else:
-            raise ValueError('取引の種類の指定を確認してください。')
+    import barcode_label_layout as bll
     if 'deliverySlipFormatSource' in d:
         source = d.get('deliverySlipFormatSource')
         if source == 'company':
@@ -89,6 +88,40 @@ def _apply_site_trade_slip(node, d):
             node['delivery_slip_format'] = value
         else:
             raise ValueError('納品書の形式の指定を確認してください。')
+    if 'barcodeLabelLayoutSource' in d:
+        source = d.get('barcodeLabelLayoutSource')
+        if source == 'company':
+            node.pop('barcode_label_layout', None)
+        elif source == 'custom':
+            layout = d.get('barcodeLabelLayout')
+            normalized = bll.normalize(layout)
+            if normalized is None:
+                raise ValueError('バーコードラベルの設定を確認してください。')
+            node['barcode_label_layout'] = normalized
+        else:
+            raise ValueError('バーコードラベルの指定を確認してください。')
+
+
+def _apply_delivery_fields(node, d):
+    if 'deliveryMethod' not in d and 'collectionDays' not in d:
+        return
+    method = d.get('deliveryMethod') if 'deliveryMethod' in d else node.get('delivery_method', '')
+    if method is None:
+        method = ''
+    if method not in organizations.DELIVERY_METHODS:
+        raise ValueError('配送方法を確認してください。')
+    node['delivery_method'] = method
+    if 'collectionDays' in d or method != '自社集配':
+        days = d.get('collectionDays') or []
+        if not isinstance(days, list):
+            raise ValueError('集配曜日を確認してください。')
+        if method != '自社集配':
+            days = []
+        if len(days) > len(organizations.COLLECTION_DAYS) or len(set(days)) != len(days) or any(
+            x not in organizations.COLLECTION_DAYS for x in days
+        ):
+            raise ValueError('集配曜日を確認してください。')
+        node['collection_days'] = [x for x in organizations.COLLECTION_DAYS if x in days]
 
 
 def save(c, path, d, user, cid, data):
@@ -134,8 +167,7 @@ def save(c, path, d, user, cid, data):
             )
             if 'customerCode' in d:
                 body['customerCode'] = d.get('customerCode')
-            if 'tradeTypes' in d:
-                body['tradeTypes'] = d.get('tradeTypes')
+            # tradeTypes は渡さない（契約台帳が正）
             if 'counterpartyCode' in d:
                 body['counterpartyCode'] = d.get('counterpartyCode')
             if 'deliverySlipFormat' in d:
@@ -155,13 +187,8 @@ def save(c, path, d, user, cid, data):
         node['contact'] = contact
         node['email'] = email
         node['memo'] = memo
-        if 'deliveryMethod' in d:
-            node['delivery_method'] = d.get('deliveryMethod') if d.get('deliveryMethod') is not None else ''
-        if 'collectionDays' in d:
-            days = d.get('collectionDays') or []
-            if not isinstance(days, list):
-                raise ValueError('集配曜日を確認してください。')
-            node['collection_days'] = days
+        if company_is_destination(org['nodes'], cid):
+            _apply_delivery_fields(node, d)
         organizations.save(c, org, d['orgVersion'], {x['id'] for x in data['customers']}, {x['id'] for x in data.get('organizationStaff', data['staff'])}, user)
     else:
         node['name'] = official
@@ -174,14 +201,26 @@ def save(c, path, d, user, cid, data):
         node['contact'] = contact
         node['email'] = email
         node['memo'] = memo
-        _apply_site_trade_slip(node, d)
+        _apply_site_slip_and_barcode(node, d)
+        _apply_delivery_fields(node, d)
         organizations.save(c, org, d['orgVersion'], {x['id'] for x in data['customers']}, {x['id'] for x in data.get('organizationStaff', data['staff'])}, user)
     return load(c, path, cid)
 
 
-def bulk_site_trade_slip(c, path, d, user, cid, data):
-    """会社画面から、選んだ拠点の取引・納品書形式を一括更新する。confirmed 必須。"""
+def _delivery_label(node):
+    method = (node.get('delivery_method') or '').strip()
+    if not method:
+        return '未設定'
+    if method != '自社集配':
+        return method
+    days = [d for d in organizations.COLLECTION_DAYS if d in (node.get('collection_days') or [])]
+    return '自社集配・' + ''.join(days) if days else '自社集配（曜日未設定）'
+
+
+def bulk_site_profile(c, path, d, user, cid, data):
+    """会社画面から選んだ拠点へ納品書・バーコード・配送を一括反映。confirmed 必須。"""
     import stock
+    import barcode_label_layout as bll
     if not d.get('confirmed'):
         raise ValueError('内容を確認してから実行してください。')
     org = organizations.read(c)
@@ -196,41 +235,49 @@ def bulk_site_trade_slip(c, path, d, user, cid, data):
     if len(sites) != len(site_ids):
         raise ValueError('反映する拠点を確認してください。')
 
-    trade_action = d.get('tradeAction') or 'keep'
     slip_action = d.get('slipAction') or 'keep'
-    if trade_action not in ('keep', 'overwrite', 'inherit'):
-        raise ValueError('取引の種類の操作を確認してください。')
+    barcode_action = d.get('barcodeAction') or 'keep'
+    delivery_action = d.get('deliveryAction') or 'keep'
     if slip_action not in ('keep', 'overwrite', 'inherit'):
         raise ValueError('納品書の形式の操作を確認してください。')
-    if trade_action == 'keep' and slip_action == 'keep':
+    if barcode_action not in ('keep', 'overwrite', 'inherit'):
+        raise ValueError('バーコードラベルの操作を確認してください。')
+    if delivery_action not in ('keep', 'overwrite'):
+        raise ValueError('配送方法の操作を確認してください。')
+    if slip_action == 'keep' and barcode_action == 'keep' and delivery_action == 'keep':
         raise ValueError('変える項目を選んでください。')
 
-    overwrite_trades = None
     overwrite_slip = None
-    if trade_action == 'overwrite':
-        stored = stock.normalize_trade_types(d.get('tradeTypes') if 'tradeTypes' in d else [])
-        if stored is None:
-            stored = ''
-        overwrite_trades = stock.parse_trade_types(stored)
+    overwrite_barcode = None
+    overwrite_method = None
+    overwrite_days = None
     if slip_action == 'overwrite':
         overwrite_slip = stock.normalize_delivery_slip_format(
             d.get('deliverySlipFormat') if 'deliverySlipFormat' in d else ''
         )
         if overwrite_slip is None:
             overwrite_slip = ''
+    if barcode_action == 'overwrite':
+        overwrite_barcode = bll.normalize(d.get('barcodeLabelLayout'))
+        if overwrite_barcode is None:
+            raise ValueError('バーコードラベルの設定を確認してください。')
+    if delivery_action == 'overwrite':
+        overwrite_method = d.get('deliveryMethod') if d.get('deliveryMethod') is not None else ''
+        if overwrite_method not in organizations.DELIVERY_METHODS:
+            raise ValueError('配送方法を確認してください。')
+        days = d.get('collectionDays') or []
+        if not isinstance(days, list):
+            raise ValueError('集配曜日を確認してください。')
+        if overwrite_method != '自社集配':
+            days = []
+        if len(days) > len(organizations.COLLECTION_DAYS) or len(set(days)) != len(days) or any(
+            x not in organizations.COLLECTION_DAYS for x in days
+        ):
+            raise ValueError('集配曜日を確認してください。')
+        overwrite_days = [x for x in organizations.COLLECTION_DAYS if x in days]
 
-    customer = _customer_row(path, cid)
     changed = False
     for node in sites:
-        if trade_action == 'inherit':
-            if 'trade_types' in node:
-                node.pop('trade_types', None)
-                changed = True
-        elif trade_action == 'overwrite':
-            before = node.get('trade_types') if 'trade_types' in node else None
-            if before != overwrite_trades:
-                node['trade_types'] = list(overwrite_trades)
-                changed = True
         if slip_action == 'inherit':
             if 'delivery_slip_format' in node:
                 node.pop('delivery_slip_format', None)
@@ -239,6 +286,22 @@ def bulk_site_trade_slip(c, path, d, user, cid, data):
             before = node.get('delivery_slip_format') if 'delivery_slip_format' in node else None
             if before != overwrite_slip:
                 node['delivery_slip_format'] = overwrite_slip
+                changed = True
+        if barcode_action == 'inherit':
+            if 'barcode_label_layout' in node:
+                node.pop('barcode_label_layout', None)
+                changed = True
+        elif barcode_action == 'overwrite':
+            before = node.get('barcode_label_layout') if 'barcode_label_layout' in node else None
+            if before != overwrite_barcode:
+                node['barcode_label_layout'] = overwrite_barcode
+                changed = True
+        if delivery_action == 'overwrite':
+            before_m = node.get('delivery_method', '') or ''
+            before_d = [x for x in organizations.COLLECTION_DAYS if x in (node.get('collection_days') or [])] if before_m == '自社集配' else []
+            if before_m != overwrite_method or before_d != overwrite_days:
+                node['delivery_method'] = overwrite_method
+                node['collection_days'] = list(overwrite_days)
                 changed = True
 
     if not changed:
@@ -250,10 +313,8 @@ def bulk_site_trade_slip(c, path, d, user, cid, data):
         {x['id'] for x in data.get('organizationStaff', data['staff'])},
         user,
     )
-    # customers 行は触らない
-    _ = customer
     return load(c, path, cid)
 
 
 # Keep helper names imported by tests if needed
-__all__ = ['handle', 'load', 'save', 'incomplete', 'bulk_site_trade_slip']
+__all__ = ['handle', 'load', 'save', 'incomplete', 'bulk_site_profile', 'company_is_destination']

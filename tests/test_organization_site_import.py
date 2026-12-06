@@ -42,7 +42,9 @@ class SiteImportTest(unittest.TestCase):
         self.assertIn('sk.some(k=>keys.has(k))', js)  # 登録済みの拠点（店の有無を無視）・営業所コードは追加しない
         self.assertIn('{backup:siteImported}', js)
         cd = (ROOT / 'collection-days-import.js').read_text(encoding='utf-8')
-        self.assertIn("window.orgImportActions?.()", cd)
+        self.assertIn('detailsImportActions', cd)
+        self.assertIn('details-collection-import-actions', cd)
+        self.assertIn("form=$('#details-form')", cd)
         self.assertIn("box=document.createElement('dialog');box.id='collection-import'", cd)
 
     def test_extra_terms_add_candidates_and_are_remembered(self):

@@ -45,13 +45,14 @@ DB = DATA / 'instructions.sqlite3'
 STOCK_DB = DATA / 'stock.sqlite3'
 RENTAL_DB = DATA / 'rental.sqlite3'
 VIEW_AS_HTML_INJECT = '<link rel="stylesheet" href="/view-as.css"><script src="/view-as-banner.js"></script>'
-REQUEST_WEB_ASSET_VERSION = '20261206_siteprof'
+REQUEST_WEB_ASSET_VERSION = '20261206_destprof'
 REQUEST_WEB_VERSIONED_ASSETS = (
     'request-web.css',
     'request-web.js',
     'request-organizations.js',
     'web-request-extras.js',
     'collection-days-import.js',
+    'customer-directory.js',
 )
 
 
@@ -1007,6 +1008,8 @@ def ensure_stock():
     if key is not None and key == _stock_prepared:
         return
     stockdesk().prepare(STOCK_DB, 'desk')
+    import web_request_clear_trade_types as clear_trades
+    clear_trades.clear_customer_trade_types(STOCK_DB)
     st = STOCK_DB.stat()
     _stock_prepared = (st.st_dev, st.st_ino)
 

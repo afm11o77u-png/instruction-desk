@@ -38,16 +38,18 @@ class DesiredDateRulesTest(unittest.TestCase):
         # 自社集配 without weekdays behaves the same
         self.assertTrue(d.is_allowed('2026-11-29', earliest, '自社集配', []))
 
-    def test_inherit_delivery_from_parent_when_site_unset(self):
+    def test_destination_only_no_parent_walk(self):
         nodes = [
             dict(id='co', parent_id=None, kind='company', delivery_method='ヤマト便'),
             dict(id='area', parent_id='co', kind='region', delivery_method='自社集配', collection_days=['火', '金']),
             dict(id='shop', parent_id='area', kind='site', delivery_method='', collection_days=[]),
             dict(id='own', parent_id='area', kind='site', delivery_method='佐川便', collection_days=['月']),
+            dict(id='own_days', parent_id='area', kind='site', delivery_method='自社集配', collection_days=['火', '金']),
         ]
-        self.assertEqual(d.resolve_delivery(nodes, 'shop'), ('自社集配', ['火', '金']))
+        self.assertEqual(d.resolve_delivery(nodes, 'shop'), ('', []))
         self.assertEqual(d.resolve_delivery(nodes, 'own'), ('佐川便', []))
-        nxt = d.next_allowed(d.earliest_date(self.TODAY, 0), *d.resolve_delivery(nodes, 'shop'))
+        self.assertEqual(d.resolve_delivery(nodes, 'own_days'), ('自社集配', ['火', '金']))
+        nxt = d.next_allowed(d.earliest_date(self.TODAY, 0), *d.resolve_delivery(nodes, 'own_days'))
         self.assertEqual(nxt, '2026-12-01')  # Tuesday
 
     def test_validate_rejects_too_early_and_wrong_weekday(self):

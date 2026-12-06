@@ -4,7 +4,7 @@ Earliest date is the request date plus two calendar days, plus the largest
 裾上げ（他） processing_days among selected uniforms. 自社集配 with collection
 weekdays limits choices to those weekdays on or after the earliest date.
 Courier methods and unset delivery allow any day on or after the earliest date.
-Site settings walk up to category then company when the site itself has none.
+Delivery uses only the destination node itself (no parent/company walk).
 """
 from datetime import date, timedelta
 
@@ -41,18 +41,17 @@ def earliest_date(today, processing=0, lead=LEAD_DAYS):
 
 
 def resolve_delivery(nodes, node_id):
+    """届け先ノード自身の配送方法・集配曜日だけを返す。親へはたどらない。"""
     by_id = {n['id']: n for n in nodes or [] if n.get('id')}
     current = by_id.get(node_id)
-    seen = set()
-    while current and current['id'] not in seen:
-        seen.add(current['id'])
-        method = (current.get('delivery_method') or '').strip()
-        if method:
-            raw = current.get('collection_days') or []
-            days = [d for d in WEEKDAYS if d in raw] if method == '自社集配' else []
-            return method, days
-        current = by_id.get(current.get('parent_id'))
-    return '', []
+    if not current:
+        return '', []
+    method = (current.get('delivery_method') or '').strip()
+    if not method:
+        return '', []
+    raw = current.get('collection_days') or []
+    days = [d for d in WEEKDAYS if d in raw] if method == '自社集配' else []
+    return method, days
 
 
 def is_allowed(iso, earliest, method='', days=None):

@@ -52,15 +52,33 @@
     return api.prepareUnitFields(unit, selectedCustomer(), catalog);
   }
 
+  function resolveUnitBarcodeLayout(unit) {
+    const customer = selectedCustomer();
+    const companyLayout = customer?.barcodeLabelLayout ?? null;
+    const siteId = unit?.wearer_site_id || null;
+    const site = siteId ? (catalog.sites || []).find((s) => s.id === siteId && s.customer_id === customer?.id) : null;
+    if (site && Object.prototype.hasOwnProperty.call(site, 'barcode_label_layout') && site.barcode_label_layout != null) {
+      return site.barcode_label_layout;
+    }
+    return companyLayout;
+  }
+
   function printUnitLabels(units) {
     const api = window;
     if (!api.openBarcodeLabelPrint || !api.resolveLayout || !api.prepareUnitFields) {
       alert('ラベル印刷の準備ができていません。再読み込みしてください。');
       return;
     }
-    const list = (units || []).map((u) => unitFieldsForPrint(u)).filter(Boolean);
-    const layout = api.resolveLayout(selectedCustomer()?.barcodeLabelLayout);
-    api.openBarcodeLabelPrint(layout, list);
+    const groups = new Map();
+    (units || []).forEach((u) => {
+      const fields = unitFieldsForPrint(u);
+      if (!fields) return;
+      const raw = resolveUnitBarcodeLayout(u);
+      const key = JSON.stringify(raw ?? null);
+      if (!groups.has(key)) groups.set(key, { layout: api.resolveLayout(raw), fields: [] });
+      groups.get(key).fields.push(fields);
+    });
+    [...groups.values()].forEach((g) => api.openBarcodeLabelPrint(g.layout, g.fields));
   }
 
   function selectedUnitsFromChecks() {
@@ -86,9 +104,8 @@
   function customerName(id) {
     return catalog.customers.find((x) => x.id === id)?.name || '顧客 #' + id;
   }
-  function tradeLabel(customer) {
-    const trades = customer?.tradeTypes || [];
-    return trades.length ? trades.join('・') : '取引未設定';
+  function tradeLabel() {
+    return '';
   }
   function productLabel(hid, pid) {
     const h = catalog.handles.find((x) => x.id === hid);
@@ -202,9 +219,7 @@
     const term = normalize($('#pick-search').value.trim());
     return sortedCustomers().filter((c) => {
       const counts = countsFor(c.id);
-      const trades = c.tradeTypes || [];
-      const hasActivity = trades.length > 0
-        || counts.contracts > 0
+      const hasActivity = counts.contracts > 0
         || counts.wearers > 0
         || counts.units > 0
         || counts.loaned > 0
@@ -226,7 +241,7 @@
       const pending = counts.return_pending;
       return `<tr class="pick-row" data-pick-customer="${c.id}">
         <td class="wrap"><strong>${esc(c.name)}</strong>${c.kana ? `<small>${esc(c.kana)}</small>` : ''}</td>
-        <td>${esc(tradeLabel(c))}</td>
+        <td>${counts.contracts.toLocaleString()}</td>
         <td>${counts.wearers.toLocaleString()}</td>
         <td>${counts.units.toLocaleString()}</td>
         <td>${active.toLocaleString()}</td>
@@ -248,7 +263,8 @@
     const customer = selectedCustomer();
     if (customer) {
       $('#customer-name').textContent = customer.name;
-      $('#customer-trades').textContent = '取引：' + tradeLabel(customer);
+      const tradesEl = $('#customer-trades');
+      if (tradesEl) { tradesEl.hidden = true; tradesEl.textContent = ''; }
     }
     syncSharedContractLink();
     document.querySelectorAll('#tabs [data-tab]').forEach((b) => {
