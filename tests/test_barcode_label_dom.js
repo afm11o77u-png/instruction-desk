@@ -156,7 +156,7 @@ async function settle() {
       }
       return { ok: true, json: async () => ({ rows: [], total: 0, page: 1, pageSize: 50 }) }
     }
-    const dom = new JSDOM(RENTAL_HTML, { url: 'http://local/rental?customer_id=1&tab=units', runScripts: 'outside-only' })
+    const dom = new JSDOM(RENTAL_HTML, { url: 'http://local/rental?customer_id=1&tab=uniforms', runScripts: 'outside-only' })
     const { window } = dom
     window.HTMLDialogElement.prototype.showModal = function () { this.open = true }
     window.HTMLDialogElement.prototype.close = function () { this.open = false }

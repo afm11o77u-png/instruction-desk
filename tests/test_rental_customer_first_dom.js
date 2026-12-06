@@ -164,22 +164,31 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     assert.ok(window.location.search.includes('customer_id=1'))
     assert.ok(window.location.search.includes('tab=home'))
     const before = state.recordCalls.length
-    $('[data-tab="wearers"]').click()
+    $('[data-tab="uniforms"]').click()
     await settle()
     const after = state.recordCalls.slice(before)
     assert.ok(after.some((c) => c.entity === 'wearers' && c.customerId === '1'))
-    assert.ok(window.location.search.includes('tab=wearers'))
+    assert.ok(window.location.search.includes('tab=uniforms'))
   }
 
-  // d: deep link wearers; invalid customer → pick + error
+  // d: deep link uniforms / legacy wearers; invalid customer → pick + error
   {
-    const ok = await boot('/rental?customer_id=1&tab=wearers')
+    const ok = await boot('/rental?customer_id=1&tab=uniforms')
     assert.strictEqual(ok.$('#customer-workspace').hidden, false)
     assert.strictEqual(ok.$('#ledger').hidden, false)
     assert.strictEqual(ok.$('#home').hidden, true)
-    assert.ok(ok.$('#tabs [data-tab="wearers"]').classList.contains('active'))
+    assert.ok(ok.$('#tabs [data-tab="uniforms"]').classList.contains('active'))
 
-    const bad = await boot('/rental?customer_id=999&tab=wearers')
+    const legacy = await boot('/rental?customer_id=1&tab=wearers')
+    assert.ok(legacy.$('#tabs [data-tab="uniforms"]').classList.contains('active'))
+    assert.ok(legacy.window.location.search.includes('tab=uniforms'))
+    for (const old of ['units', 'loans']) {
+      const alt = await boot('/rental?customer_id=1&tab=' + old)
+      assert.ok(alt.$('#tabs [data-tab="uniforms"]').classList.contains('active'))
+      assert.ok(alt.window.location.search.includes('tab=uniforms'))
+    }
+
+    const bad = await boot('/rental?customer_id=999&tab=uniforms')
     assert.strictEqual(bad.$('#customer-pick').hidden, false)
     assert.strictEqual(bad.$('#customer-workspace').hidden, true)
     assert.ok(bad.$('#error').textContent.includes('顧客'))
@@ -187,7 +196,7 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
 
   // e: editor customer locked; save payload customer_id matches
   {
-    const { $, document, state, window } = await boot('/rental?customer_id=1&tab=wearers')
+    const { $, document, state, window } = await boot('/rental?customer_id=1&tab=uniforms')
     await settle()
     $('#create').click()
     await settle()
@@ -230,7 +239,7 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
 
   // h: canWrite false → no create / return actions
   {
-    const { $, document } = await boot('/rental?customer_id=1&tab=wearers', { canWrite: false })
+    const { $, document } = await boot('/rental?customer_id=1&tab=uniforms', { canWrite: false })
     await settle()
     assert.strictEqual($('#create').hidden, true)
     assert.strictEqual($('#shared-contracts-open').hidden, true)

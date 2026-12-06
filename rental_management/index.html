@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261205_barcode_qz">
+  <link rel="stylesheet" href="/rental/style.css?v=20261206_uniforms">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261124_flow">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -32,7 +32,7 @@
         <div>
           <p class="eyebrow">UNIFORM MANAGEMENT</p>
           <h1>ユニフォーム管理</h1>
-          <p>顧客を選んでから、契約・着用者・個体・貸与を確認します。</p>
+          <p>顧客を選んでから、契約と着用者・制服を確認します。</p>
         </div>
       </div>
       <div class="foundation-note">顧客・商品は現在の在庫管理から参照します。ここでの個体登録・貸与・返却だけでは、在庫数量は変わりません。</div>
@@ -95,18 +95,16 @@
         <nav id="tabs" class="customer-tabs" aria-label="ユニフォーム台帳">
           <button data-tab="home" class="active" aria-current="page">概要</button>
           <button data-tab="contracts">契約</button>
-          <button data-tab="wearers">着用者</button>
-          <button data-tab="units">制服個体</button>
-          <button data-tab="loans">貸与・着用登録</button>
+          <button data-tab="uniforms">着用者・制服</button>
         </nav>
 
         <section id="home">
           <div id="summary" class="stats"></div>
           <div class="section-title">
             <h2>この顧客の登録を始める</h2>
-            <span class="muted">契約の確認から、1枚の貸与まで</span>
+            <span class="muted">契約の確認から、着用者への貸与・バーコード発行まで</span>
           </div>
-          <div class="start-cards">
+          <div class="start-cards start-cards-two">
             <article>
               <span class="step">01</span>
               <h2>契約を確認する</h2>
@@ -115,20 +113,14 @@
             </article>
             <article>
               <span class="step">02</span>
-              <h2>着用者を登録する</h2>
-              <p>所属・社員番号・契約・サイズ情報を管理し、異動や退職後も記録を残します。</p>
-              <button data-tab="wearers" type="button">着用者台帳を開く →</button>
-            </article>
-            <article>
-              <span class="step">03</span>
-              <h2>制服個体を登録する</h2>
-              <p>制服の個体バーコードと所有区分を登録し、誰が着ているかを確認します。</p>
-              <button data-tab="units" type="button">制服個体台帳を開く →</button>
+              <h2>着用者・制服</h2>
+              <p>着用者を登録し、その人から制服の貸与・着用登録とバーコード発行を行います。</p>
+              <button data-tab="uniforms" type="button">着用者・制服を開く →</button>
             </article>
           </div>
           <section class="info-card">
             <h2>この土台でできること</h2>
-            <p>台帳の登録・編集・検索、制服個体の所有区分、貸与・返却、着用登録・解除、操作履歴の確認に対応しています。</p>
+            <p>着用者中心の貸与・着用登録、バーコード発行、返却・解除、ラベル印刷、操作履歴の確認に対応しています。</p>
             <p class="muted">旧システムのデータ取込、洗濯工程の読み取り、請求計算は今後追加する範囲です。</p>
           </section>
         </section>
@@ -157,6 +149,45 @@
             <span id="page-label"></span>
             <button id="next" type="button">次へ</button>
           </div>
+          <section id="uniforms-panel" class="uniforms-panel" hidden>
+            <div class="section-title">
+              <div>
+                <h3 id="uniforms-wearer-title">着用者を選ぶと、使っている制服が表示されます</h3>
+                <p id="uniforms-wearer-meta" class="muted"></p>
+              </div>
+              <div id="uniforms-wearer-actions" class="uniforms-actions"></div>
+            </div>
+            <div id="uniforms-active" class="table-wrap"></div>
+            <div id="uniforms-issue" class="uniforms-issue" hidden></div>
+          </section>
+          <section id="unassigned-panel" class="unassigned-panel" hidden>
+            <div class="section-title">
+              <div>
+                <h3>未割り当ての制服</h3>
+                <p class="muted">待機中で誰にも渡していない個体です。バーコード／管理番号で探せます。</p>
+              </div>
+              <div class="uniforms-actions">
+                <button id="register-unassigned" type="button" hidden>個体だけ登録</button>
+                <label class="compact-search">検索<input id="unassigned-search" type="search" placeholder="バーコード・管理番号"></label>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th></th>
+                    <th>管理番号</th>
+                    <th>バーコード</th>
+                    <th>商品</th>
+                    <th>サイズ</th>
+                    <th>所有区分</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="unassigned-rows"></tbody>
+              </table>
+            </div>
+          </section>
           <div id="units-print-bar" class="units-print-bar" hidden>
             <button id="print-labels" type="button">ラベル印刷</button>
             <span id="print-labels-hint" class="muted"></span>
@@ -214,7 +245,7 @@
 
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261206_destprof"></script>
-  <script src="/rental/app.js?v=20261206_destprof"></script>
+  <script src="/rental/app.js?v=20261206_uniforms"></script>
   <script src="/workspace-switcher.js?v=20261124_flow"></script>
   <script src="/view-as-banner.js"></script>
 </body>
