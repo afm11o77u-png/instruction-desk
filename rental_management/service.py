@@ -78,14 +78,18 @@ def initialize(path):
         c.execute("""CREATE TABLE IF NOT EXISTS legacy_import_customer_map(
             old_code TEXT PRIMARY KEY,
             customer_id INTEGER NOT NULL,
+            site_id TEXT NOT NULL DEFAULT '',
             updated_at TEXT NOT NULL
         )""")
+        map_cols={r[1] for r in c.execute('PRAGMA table_info(legacy_import_customer_map)')}
+        if 'site_id' not in map_cols:
+            c.execute("ALTER TABLE legacy_import_customer_map ADD COLUMN site_id TEXT NOT NULL DEFAULT ''")
         version=c.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0]
         if version=='1':
             c.execute('INSERT OR IGNORE INTO wearer_contracts SELECT id,contract_id FROM wearers WHERE contract_id IS NOT NULL')
         if version in ('1','2'):
             c.execute("UPDATE wearers SET service_start_date=joined_date WHERE IFNULL(service_start_date,'')='' AND IFNULL(joined_date,'')!=''")
-        c.execute("UPDATE rental_meta SET value='4' WHERE key='schema_version'");c.commit()
+        c.execute("UPDATE rental_meta SET value='5' WHERE key='schema_version'");c.commit()
 
 
 @contextmanager

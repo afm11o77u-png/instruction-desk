@@ -1166,12 +1166,14 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if legacy:
                     if not can_import:return self.reply(403, {'error':'旧データの取り込みは主管理者・管理者が行えます。'})
                     length=int(self.headers.get('Content-Length') or 0)
-                    if not 0<length<=12_000_000:raise ValueError('送信する内容を確認してください。')
+                    if not 0<length<=rental_legacy.MAX_REQUEST_BYTES:raise ValueError('送信する内容を確認してください。')
                     body=json.loads(self.rfile.read(length))
                     if not isinstance(body,dict):raise ValueError('送信する内容を確認してください。')
+                    import web_request_organizations as rental_orgs
+                    org=rental_orgs.read(c)
                     if path=='/api/rental/legacy_import_preview':
-                        return self.reply(200,rental_legacy.preview(RENTAL_DB,data,body))
-                    return self.reply(200,rental_legacy.apply(RENTAL_DB,data,real,body,backup_dir=ROOT/'data'/'backups'))
+                        return self.reply(200,rental_legacy.preview(RENTAL_DB,data,body,org=org))
+                    return self.reply(200,rental_legacy.apply(RENTAL_DB,data,real,body,backup_dir=ROOT/'data'/'backups',org=org))
                 if save:
                     if not rental_management.can_write(user):return self.reply(403, {'error':'登録・貸与を行う権限がありません。'})
                     length=int(self.headers.get('Content-Length') or 0)

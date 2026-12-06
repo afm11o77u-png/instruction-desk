@@ -1,4 +1,4 @@
-"""旧契約マスタ（Excel／CSV）から着用者を取り込む。個体バーコード・貸与は対象外。"""
+"""旧契約マスタ＋顧客マスタから着用者を取り込む。個体バーコード・貸与は対象外。"""
 from __future__ import annotations
 
 import base64
@@ -13,12 +13,17 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import department_excel as excel
+import site_name_key
+import web_request_organizations as orgs
 from auth import has_owner_power
 from rental_management import service as rental
 
 MAX_BYTES = 8_000_000
+# 契約マスタ＋顧客マスタ（各8MB）を Base64 で載せた JSON 一式。
+MAX_REQUEST_BYTES = 25_000_000
 MAX_ROWS = 20_000
-SHEET_NAME = 'dbo_M_契約マスタ'
+CONTRACT_SHEET = 'dbo_M_契約マスタ'
+CUSTOMER_SHEET = 'dbo_M_顧客マスタ'
 EXTERNAL_PREFIX = 'oldkid:'
 REQUIRED_HEADERS = ('KID', '顧客コード', '個人コード', '個人名')
 OPTIONAL_HEADERS = (
@@ -26,6 +31,8 @@ OPTIONAL_HEADERS = (
     'レンタル開始日', 'レンタル終了日', 'ネームラベル出力名', '退社フラグ',
     '特記事項', '移動先', '削除フラグ',
 )
+CUSTOMER_REQUIRED = ('顧客コード', '顧客名')
+CUSTOMER_OPTIONAL = ('削除フラグ', '請求先コード')
 SERVICE_MAP = {
     'P': ('レンタル',),
     'R': ('リース',),
@@ -203,16 +210,17 @@ def _header_map(values):
     return mapping
 
 
-def _row_cells(values, header):
+def _row_cells(values, header, keys):
     cells = {}
-    for key in list(REQUIRED_HEADERS) + list(OPTIONAL_HEADERS):
+    for key in keys:
         idx = header.get(key)
         cells[key] = values[idx] if idx is not None and idx < len(values) else ''
     return cells
 
 
-def _xlsx_table(blob):
+def _xlsx_table(blob, required, optional, preferred_sheet, label):
     from openpyxl import load_workbook
+    keys = list(required) + list(optional)
     wb = load_workbook(io.BytesIO(blob), read_only=True, data_only=True)
     try:
         candidates = []
@@ -223,49 +231,54 @@ def _xlsx_table(blob):
             if not rows:
                 continue
             header = _header_map(rows[0])
-            if not all(k in header for k in REQUIRED_HEADERS):
+            if not all(k in header for k in required):
                 continue
             table = []
             for n, values in enumerate(rows[1:], start=2):
                 if values is None or not any(v not in (None, '') for v in values):
                     continue
-                table.append((n, _row_cells(list(values), header)))
+                table.append((n, _row_cells(list(values), header, keys)))
             entry = (name, table)
-            if name == SHEET_NAME:
+            if name == preferred_sheet:
                 preferred = entry
             candidates.append(entry)
         if preferred:
             return preferred
         if len(candidates) == 1:
             return candidates[0]
-        raise ValueError('「KID」「顧客コード」「個人コード」「個人名」のあるシートを1つ含むExcelを選んでください。')
+        raise ValueError('「' + '」「'.join(required) + '」のあるシートを1つ含む' + label + 'を選んでください。')
     finally:
         wb.close()
 
 
-def _csv_table(blob):
+def _csv_table(blob, required, optional, label):
+    keys = list(required) + list(optional)
     lines = list(csv.reader(io.StringIO(_decode_csv(blob))))
     if not lines:
-        raise ValueError('CSVが空です。')
+        raise ValueError(label + 'のCSVが空です。')
     header = _header_map(lines[0])
-    if not all(k in header for k in REQUIRED_HEADERS):
-        raise ValueError('「KID」「顧客コード」「個人コード」「個人名」の列があるファイルを選んでください。')
+    if not all(k in header for k in required):
+        raise ValueError('「' + '」「'.join(required) + '」の列がある' + label + 'を選んでください。')
     table = []
     for n, line in enumerate(lines[1:], start=2):
         if not any(str(v).strip() for v in line):
             continue
-        table.append((n, _row_cells(line, header)))
+        table.append((n, _row_cells(line, header, keys)))
     return 'csv', table
 
 
-def read_table(raw, filename=''):
+def read_table(raw, filename='', *, required=REQUIRED_HEADERS, optional=OPTIONAL_HEADERS, preferred_sheet=CONTRACT_SHEET, label='Excel'):
     blob, kind = decode_upload(raw, filename)
     try:
-        sheet, table = _xlsx_table(blob) if kind == 'xlsx' else _csv_table(blob)
+        sheet, table = (
+            _xlsx_table(blob, required, optional, preferred_sheet, label)
+            if kind == 'xlsx' else
+            _csv_table(blob, required, optional, label)
+        )
     except ValueError:
         raise
     except Exception as error:
-        raise ValueError('ファイルを読み取れませんでした。形式・容量を確認してください。') from error
+        raise ValueError(label + 'を読み取れませんでした。形式・容量を確認してください。') from error
     if len(table) > MAX_ROWS:
         raise ValueError('取り込みは2万行以内のファイルで行ってください。')
     if not table:
@@ -273,20 +286,81 @@ def read_table(raw, filename=''):
     return blob, sheet, table
 
 
+def store_name_from_customer(customer_name):
+    text = excel.normalized(customer_name)
+    if not text:
+        return ''
+    head, sep, last = text.rpartition(' ')
+    if sep and last in excel.SITE_DEPARTMENT_SUFFIXES:
+        return head
+    return text
+
+
+def parse_customer_master(raw, filename=''):
+    blob, _sheet, table = read_table(
+        raw, filename,
+        required=CUSTOMER_REQUIRED,
+        optional=CUSTOMER_OPTIONAL,
+        preferred_sheet=CUSTOMER_SHEET,
+        label='顧客マスタ',
+    )
+    deleted = 0
+    conflicted = 0
+    by_code = {}
+    conflicts = set()
+    for _row_no, cells in table:
+        if is_deleted(cells.get('削除フラグ')):
+            deleted += 1
+            continue
+        code = cell_text(cells.get('顧客コード'))
+        name = cell_text(cells.get('顧客名'))
+        billing = cell_text(cells.get('請求先コード'))
+        if not code or not name:
+            continue
+        if code in conflicts:
+            continue
+        if code in by_code and by_code[code]['name'] != name:
+            conflicts.add(code)
+            by_code.pop(code, None)
+            conflicted += 1
+            continue
+        by_code[code] = dict(name=name, billing=billing)
+    return blob, dict(
+        by_code=by_code,
+        deleted=deleted,
+        conflicted=conflicted,
+        conflict_codes=sorted(conflicts),
+        rows=len(table),
+    )
+
+
 def remembered_map(path):
     with rental.connection(path) as c:
-        return {r['old_code']: int(r['customer_id']) for r in c.execute('SELECT old_code,customer_id FROM legacy_import_customer_map')}
+        cols = {r[1] for r in c.execute('PRAGMA table_info(legacy_import_customer_map)')}
+        if 'site_id' in cols:
+            return {
+                r['old_code']: dict(customer_id=int(r['customer_id']), site_id=r['site_id'] or '')
+                for r in c.execute('SELECT old_code,customer_id,site_id FROM legacy_import_customer_map')
+            }
+        return {
+            r['old_code']: dict(customer_id=int(r['customer_id']), site_id='')
+            for r in c.execute('SELECT old_code,customer_id FROM legacy_import_customer_map')
+        }
 
 
-def save_customer_map(c, mapping):
+def save_site_map(c, mapping):
     now = datetime.now().isoformat(timespec='seconds')
-    for old_code, customer_id in mapping.items():
-        if customer_id is None:
+    for old_code, entry in mapping.items():
+        if not entry:
+            continue
+        cid = entry.get('customer_id')
+        site_id = entry.get('site_id') or ''
+        if cid is None or not site_id:
             continue
         c.execute(
-            'INSERT INTO legacy_import_customer_map(old_code,customer_id,updated_at) VALUES(?,?,?) '
-            'ON CONFLICT(old_code) DO UPDATE SET customer_id=excluded.customer_id,updated_at=excluded.updated_at',
-            (old_code, int(customer_id), now),
+            'INSERT INTO legacy_import_customer_map(old_code,customer_id,site_id,updated_at) VALUES(?,?,?,?) '
+            'ON CONFLICT(old_code) DO UPDATE SET customer_id=excluded.customer_id,site_id=excluded.site_id,updated_at=excluded.updated_at',
+            (old_code, int(cid), site_id, now),
         )
 
 
@@ -302,13 +376,143 @@ def find_by_kid(c, kid):
     return None
 
 
-def match_contract(c, data, customer_id, department, service_types):
+def _company_of_builder(org):
+    byid = {n['id']: n for n in (org.get('nodes') or [])}
+
+    def company_of(node):
+        seen = set()
+        cur = node
+        while cur and cur.get('parent_id') and cur['id'] not in seen:
+            seen.add(cur['id'])
+            cur = byid.get(cur['parent_id'])
+        return cur['name'] if cur and cur.get('kind') == 'company' else ''
+
+    return company_of
+
+
+def _code_key(value):
+    return excel.normalized(value).casefold()
+
+
+def _billing_company_ids(billing, customers, master_by_code):
+    if not billing:
+        return None
+    key = _code_key(billing)
+    hits = [c['id'] for c in customers if _code_key(c.get('customerCode')) == key and key]
+    if len(hits) == 1:
+        return {hits[0]}
+    other = master_by_code.get(billing) or next((v for k, v in master_by_code.items() if _code_key(k) == key), None)
+    if not other:
+        return None
+    target = site_name_key.company_key(other['name'])
+    if not target:
+        return None
+    companies = [c['id'] for c in customers if site_name_key.company_key(c['name']) == target]
+    if len(companies) == 1:
+        return {companies[0]}
+    return None
+
+
+def auto_match_site(old_code, master_row, sites, company_of, customers, master_by_code):
+    code = _code_key(old_code)
+    code_hits = [n for n in sites if code and _code_key(n.get('office_code')) == code]
+    if len(code_hits) == 1:
+        return code_hits[0], 'auto_code', []
+    if len(code_hits) > 1:
+        return None, 'ambiguous', [n.get('name') or '' for n in code_hits[:5]]
+    if not master_row:
+        return None, 'no_master', []
+    store = store_name_from_customer(master_row['name'])
+    if not store:
+        return None, 'no_name', []
+
+    def try_find(pool):
+        return site_name_key.find(store, '', pool, company_of)
+
+    node, how, similar = try_find(sites)
+    if node:
+        return node, 'auto_name', []
+    if how.startswith('同じ名前'):
+        narrowed_ids = _billing_company_ids(master_row.get('billing'), customers, master_by_code)
+        if narrowed_ids:
+            pool = [n for n in sites if n.get('customer_id') in narrowed_ids]
+            node2, how2, similar2 = try_find(pool)
+            if node2:
+                return node2, 'auto_name', []
+            if how2.startswith('同じ名前'):
+                return None, 'ambiguous', similar2[:5]
+            return None, 'none', similar2[:5]
+        return None, 'ambiguous', similar[:5]
+    return None, 'none', similar[:5]
+
+
+def resolve_assignments(old_codes, master, org, customers, remembered, site_map=None):
+    sites = [n for n in (org.get('nodes') or []) if n.get('kind') == 'site' and n.get('customer_id') in {c['id'] for c in customers}]
+    company_of = _company_of_builder(org)
+    master_by_code = master.get('by_code') or {}
+    allowed_sites = {(n['customer_id'], n['id']) for n in sites}
+    result = {}
+    manual = site_map is not None
+    raw_map = site_map if isinstance(site_map, dict) else {}
+
+    for code in old_codes:
+        master_row = master_by_code.get(code)
+        entry = dict(
+            old_code=code,
+            master_name=master_row['name'] if master_row else '',
+            customer_id=None,
+            site_id=None,
+            source='none',
+            similar=[],
+        )
+        if manual:
+            raw = raw_map.get(code)
+            if raw in (None, '', 'null', 'skip') or (isinstance(raw, dict) and raw.get('customer_id') in (None, '', 'skip') and raw.get('site_id') in (None, '', 'skip')):
+                entry['source'] = 'none'
+            else:
+                if not isinstance(raw, dict):
+                    raise ValueError('拠点の対応を確認してください。')
+                try:
+                    cid = int(raw['customer_id'])
+                    sid = str(raw.get('site_id') or '')
+                except (TypeError, ValueError, KeyError) as error:
+                    raise ValueError('拠点の対応を確認してください。') from error
+                if not sid or (cid, sid) not in allowed_sites:
+                    raise ValueError('拠点の対応を確認してください。')
+                entry.update(customer_id=cid, site_id=sid, source='manual')
+            result[code] = entry
+            continue
+
+        mem = remembered.get(code)
+        if mem and mem.get('customer_id') is not None and mem.get('site_id'):
+            pair = (int(mem['customer_id']), mem['site_id'])
+            if pair in allowed_sites:
+                entry.update(customer_id=pair[0], site_id=pair[1], source='memory')
+                result[code] = entry
+                continue
+
+        if code in (master.get('conflict_codes') or []):
+            entry['source'] = 'conflict'
+            result[code] = entry
+            continue
+
+        node, source, similar = auto_match_site(code, master_row, sites, company_of, customers, master_by_code)
+        entry['similar'] = similar
+        if node:
+            entry.update(customer_id=node['customer_id'], site_id=node['id'], source=source)
+        else:
+            entry['source'] = source
+        result[code] = entry
+    return result, sites
+
+
+def match_contract(c, data, customer_id, department, service_types, site_id=None, org=None):
     if not department:
         return None, 'no_department'
     if not service_types:
         return None, 'unknown_type'
     key = excel.normalized(department).casefold()
-    hits = []
+    scored = []
     for entry in data.get('common_contracts') or []:
         if entry.get('customer_id') != customer_id:
             continue
@@ -319,55 +523,31 @@ def match_contract(c, data, customer_id, department, service_types):
             continue
         if contract.get('service_type', 'レンタル') not in service_types:
             continue
+        node_id = entry.get('node_id')
+        if node_id is None:
+            priority = 2
+        elif site_id and node_id == site_id:
+            priority = 0
+        elif site_id and org and site_id in orgs.descendant_ids(org, [node_id]):
+            priority = 1
+        else:
+            continue
         row = c.execute(
             'SELECT id FROM contracts WHERE source_ref=? AND customer_id=? AND active=1',
             (entry['ref'], customer_id),
         ).fetchone()
         if row:
-            hits.append(int(row['id']))
-    uniq = list(dict.fromkeys(hits))
-    if len(uniq) == 1:
-        return uniq[0], None
-    if not uniq:
+            scored.append((priority, int(row['id'])))
+    if not scored:
         return None, 'no_match'
+    best = min(p for p, _ in scored)
+    ids = list(dict.fromkeys(i for p, i in scored if p == best))
+    if len(ids) == 1:
+        return ids[0], None
     return None, 'ambiguous'
 
 
-def _suggest_customer_id(old_code, customers, remembered):
-    if old_code in remembered:
-        cid = remembered[old_code]
-        if any(x['id'] == cid for x in customers):
-            return cid
-    code_key = excel.normalized(old_code).casefold()
-    matches = [x['id'] for x in customers if excel.normalized(x.get('customerCode')).casefold() == code_key and code_key]
-    if len(matches) == 1:
-        return matches[0]
-    return None
-
-
-def _normalize_customer_map(raw_map, old_codes, customers):
-    allowed = {int(x['id']) for x in customers}
-    result = {}
-    raw_map = raw_map if isinstance(raw_map, dict) else {}
-    for code in old_codes:
-        if code not in raw_map:
-            result[code] = None
-            continue
-        value = raw_map[code]
-        if value in (None, '', 'null', 'skip'):
-            result[code] = None
-            continue
-        try:
-            cid = int(value)
-        except (TypeError, ValueError) as error:
-            raise ValueError('旧顧客コードの対応先を確認してください。') from error
-        if cid not in allowed:
-            raise ValueError('旧顧客コードの対応先を確認してください。')
-        result[code] = cid
-    return result
-
-
-def build_plan(path, data, table, *, customer_map=None, existing_kid_policy='skip'):
+def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_policy='skip'):
     if existing_kid_policy not in ('skip', 'update'):
         raise ValueError('既存KIDの扱いを確認してください。')
     customers = data.get('customers') or []
@@ -379,10 +559,9 @@ def build_plan(path, data, table, *, customer_map=None, existing_kid_policy='ski
         if code and code not in seen_codes:
             seen_codes.add(code)
             old_codes.append(code)
-    if customer_map is None:
-        customer_map = {code: _suggest_customer_id(code, customers, remembered) for code in old_codes}
-    else:
-        customer_map = _normalize_customer_map(customer_map, old_codes, customers)
+
+    assignments, sites = resolve_assignments(old_codes, master, org, customers, remembered, site_map=site_map)
+    customer_map = {code: (assignments[code]['customer_id'] if assignments[code].get('site_id') else None) for code in old_codes}
 
     errors = []
     actions = []
@@ -432,34 +611,28 @@ def build_plan(path, data, table, *, customer_map=None, existing_kid_policy='ski
             if kid in duplicate_kids:
                 errors.append(dict(row=row_no, reason='ファイル内でKIDが重複しています'))
                 continue
-
             if not name:
                 errors.append(dict(row=row_no, reason='個人名が空です'))
                 continue
-
             employee_code = employee_from_personal(personal)
             if not employee_code:
                 errors.append(dict(row=row_no, reason='個人コードから管理番号を取れません'))
                 continue
-
             try:
                 left = parse_left_flag(cells.get('退社フラグ'))
             except ValueError:
                 errors.append(dict(row=row_no, reason='退社フラグの値が解釈できません'))
                 continue
-
             try:
                 service_start = as_day(cells.get('レンタル開始日'), 'レンタル開始日')
             except ValueError:
                 errors.append(dict(row=row_no, reason='レンタル開始日が日付として解釈できません'))
                 continue
-
             try:
                 end_date = as_day(cells.get('レンタル終了日'), 'レンタル終了日')
             except ValueError:
                 errors.append(dict(row=row_no, reason='レンタル終了日が日付として解釈できません'))
                 continue
-
             now = datetime.now().isoformat(timespec='seconds')
             try:
                 created_at = as_stamp(cells.get('データ作成日'), 'データ作成日', now)
@@ -468,11 +641,12 @@ def build_plan(path, data, table, *, customer_map=None, existing_kid_policy='ski
                 errors.append(dict(row=row_no, reason='作成日または更新日が解釈できません'))
                 continue
 
-            target_cid = customer_map.get(old_code)
-            if target_cid is None:
+            assign = assignments.get(old_code) or {}
+            target_cid = assign.get('customer_id')
+            site_id = assign.get('site_id')
+            if target_cid is None or not site_id:
                 skip_unmapped += 1
                 continue
-
             if (target_cid, employee_code) in duplicate_employees:
                 errors.append(dict(row=row_no, reason='同じ会社内で管理番号が重複しています'))
                 continue
@@ -485,7 +659,6 @@ def build_plan(path, data, table, *, customer_map=None, existing_kid_policy='ski
                 if existing_kid_policy == 'skip':
                     skip_existing += 1
                     continue
-
             clash = c.execute(
                 'SELECT id,external_key FROM wearers WHERE customer_id=? AND employee_code=?',
                 (target_cid, employee_code),
@@ -507,10 +680,10 @@ def build_plan(path, data, table, *, customer_map=None, existing_kid_policy='ski
             contract_id = None
             miss = None
             if service_types:
-                contract_id, miss = match_contract(c, data, target_cid, department, service_types)
+                contract_id, miss = match_contract(c, data, target_cid, department, service_types, site_id=site_id, org=org)
             elif department:
                 miss = 'unknown_type' if service_code else 'no_match'
-            elif not department:
+            else:
                 miss = 'no_department'
             if miss:
                 contract_miss[miss] += 1
@@ -521,10 +694,8 @@ def build_plan(path, data, table, *, customer_map=None, existing_kid_policy='ski
                     notes_split[key] += 1
 
             status = '退職' if left else '在籍'
-            left_date = ''
-            if left:
-                left_date = end_date
-            elif end_date:
+            left_date = end_date if left else ''
+            if not left and end_date:
                 end_date_ignored += 1
 
             payload = dict(
@@ -540,7 +711,7 @@ def build_plan(path, data, table, *, customer_map=None, existing_kid_policy='ski
                 barcode_color=notes['barcode_color'],
                 name_color=notes['name_color'],
                 notes=notes['notes'],
-                site_id=None,
+                site_id=site_id,
                 contract_ids=[contract_id] if contract_id else [],
                 external_key=EXTERNAL_PREFIX + kid,
             )
@@ -563,14 +734,38 @@ def build_plan(path, data, table, *, customer_map=None, existing_kid_policy='ski
                 updated_at=updated_at,
             ))
 
-    old_customers = [
-        dict(
+    source_wearers = Counter()
+    source_codes = Counter()
+    for code in old_codes:
+        src = assignments[code]['source']
+        bucket = {
+            'auto_code': 'auto', 'auto_name': 'auto', 'memory': 'auto',
+            'manual': 'manual', 'ambiguous': 'ambiguous',
+            'none': 'none', 'no_master': 'none', 'no_name': 'none', 'conflict': 'none',
+        }.get(src, 'none')
+        source_codes[bucket] += 1
+        count = sum(
+            1 for _, cells in table
+            if cell_text(cells.get('顧客コード')) == code and not is_deleted(cells.get('削除フラグ'))
+        )
+        source_wearers[bucket] += count
+
+    old_customers = []
+    for code in old_codes:
+        a = assignments[code]
+        old_customers.append(dict(
             old_code=code,
             count=sum(1 for _, cells in table if cell_text(cells.get('顧客コード')) == code and not is_deleted(cells.get('削除フラグ'))),
-            suggested_customer_id=_suggest_customer_id(code, customers, remembered),
-            mapped_customer_id=customer_map.get(code),
-        )
-        for code in old_codes
+            master_name=a.get('master_name') or '',
+            customer_id=a.get('customer_id'),
+            site_id=a.get('site_id'),
+            source=a.get('source') or 'none',
+            similar=a.get('similar') or [],
+        ))
+
+    site_options = [
+        dict(id=n['id'], name=n.get('name') or '', customer_id=n['customer_id'], office_code=n.get('office_code') or '')
+        for n in sites
     ]
     counts = dict(
         rows=len(table),
@@ -581,6 +776,16 @@ def build_plan(path, data, table, *, customer_map=None, existing_kid_policy='ski
         skip_unmapped_customer=skip_unmapped,
         errors=len(errors),
         end_date_ignored_active=end_date_ignored,
+        customer_master_deleted=master.get('deleted', 0),
+        customer_master_conflicted=master.get('conflicted', 0),
+        assign_auto_codes=source_codes['auto'],
+        assign_ambiguous_codes=source_codes['ambiguous'],
+        assign_none_codes=source_codes['none'],
+        assign_manual_codes=source_codes['manual'],
+        assign_auto_wearers=source_wearers['auto'],
+        assign_ambiguous_wearers=source_wearers['ambiguous'],
+        assign_none_wearers=source_wearers['none'],
+        assign_manual_wearers=source_wearers['manual'],
     )
     return dict(
         actions=actions,
@@ -588,25 +793,32 @@ def build_plan(path, data, table, *, customer_map=None, existing_kid_policy='ski
         counts=counts,
         unknown_service_types=[{'value': k, 'count': v} for k, v in sorted(unknown_types.items(), key=lambda x: (-x[1], x[0]))],
         old_customers=old_customers,
-        customer_map=customer_map,
+        site_map={code: dict(customer_id=assignments[code]['customer_id'], site_id=assignments[code]['site_id']) for code in old_codes},
         notes_split=dict(notes_split),
         contract_miss=dict(contract_miss),
         existing_kid_policy=existing_kid_policy,
         customers=[{'id': x['id'], 'name': x['name'], 'customerCode': x.get('customerCode') or ''} for x in customers],
+        sites=site_options,
     )
 
 
-def preview(path, data, body):
+def _require_customer_file(body):
+    if not body.get('customer_file'):
+        raise ValueError('顧客マスタ（Excel／CSV）も選んでください。')
+
+
+def preview(path, data, body, *, org):
+    _require_customer_file(body)
     blob, _sheet, table = read_table(body.get('file'), body.get('filename', ''))
+    customer_blob, master = parse_customer_master(body.get('customer_file'), body.get('customer_filename', ''))
     plan = build_plan(
-        path,
-        data,
-        table,
-        customer_map=body.get('customer_map'),
+        path, data, table, master, org,
+        site_map=body.get('site_map'),
         existing_kid_policy=body.get('existing_kid_policy') or 'skip',
     )
     plan.pop('actions', None)
     plan['file_hash'] = file_hash(blob)
+    plan['customer_file_hash'] = file_hash(customer_blob)
     plan['max_bytes'] = MAX_BYTES
     return plan
 
@@ -621,23 +833,27 @@ def backup_rental(path, backup_dir):
     return str(dest)
 
 
-def apply(path, data, user, body, *, backup_dir):
+def apply(path, data, user, body, *, backup_dir, org):
     if body.get('confirm') is not True:
         raise ValueError('プレビューを確認してから取り込んでください。')
+    _require_customer_file(body)
     blob, _sheet, table = read_table(body.get('file'), body.get('filename', ''))
+    customer_blob, master = parse_customer_master(body.get('customer_file'), body.get('customer_filename', ''))
     digest = file_hash(blob)
-    expected_hash = body.get('file_hash')
-    if not isinstance(expected_hash, str) or expected_hash != digest:
+    customer_digest = file_hash(customer_blob)
+    if not isinstance(body.get('file_hash'), str) or body.get('file_hash') != digest:
         raise ValueError('ファイルがプレビュー時と違います。もう一度プレビューしてください。')
+    if not isinstance(body.get('customer_file_hash'), str) or body.get('customer_file_hash') != customer_digest:
+        raise ValueError('顧客マスタがプレビュー時と違います。もう一度プレビューしてください。')
     policy = body.get('existing_kid_policy') or 'skip'
-    plan = build_plan(path, data, table, customer_map=body.get('customer_map'), existing_kid_policy=policy)
+    plan = build_plan(path, data, table, master, org, site_map=body.get('site_map'), existing_kid_policy=policy)
     expected = body.get('expected') or {}
     for key in ('import_new', 'import_update', 'errors'):
         if expected.get(key) != plan['counts'].get(key):
             raise ValueError('プレビューと内容が変わりました。もう一度プレビューしてください。')
     actions = plan['actions']
     if not actions:
-        return dict(ok=True, saved=0, counts=plan['counts'], file_hash=digest, backup='')
+        return dict(ok=True, saved=0, counts=plan['counts'], file_hash=digest, customer_file_hash=customer_digest, backup='')
 
     backup_path = backup_rental(path, backup_dir)
     with rental.connection(path) as c:
@@ -645,16 +861,14 @@ def apply(path, data, user, body, *, backup_dir):
         try:
             for item in actions:
                 rental.import_wearer_on_connection(
-                    c,
-                    data,
-                    user,
-                    item['payload'],
-                    created_at=item['created_at'],
-                    updated_at=item['updated_at'],
-                    legacy=item['legacy'],
+                    c, data, user, item['payload'],
+                    created_at=item['created_at'], updated_at=item['updated_at'], legacy=item['legacy'],
                 )
-            mapped = {k: v for k, v in (plan.get('customer_map') or {}).items() if v is not None}
-            save_customer_map(c, mapped)
+            mapped = {
+                code: entry for code, entry in (plan.get('site_map') or {}).items()
+                if entry and entry.get('customer_id') is not None and entry.get('site_id')
+            }
+            save_site_map(c, mapped)
             c.commit()
         except sqlite3.IntegrityError as error:
             c.rollback()
@@ -662,4 +876,4 @@ def apply(path, data, user, body, *, backup_dir):
         except Exception:
             c.rollback()
             raise
-    return dict(ok=True, saved=len(actions), counts=plan['counts'], file_hash=digest, backup=backup_path)
+    return dict(ok=True, saved=len(actions), counts=plan['counts'], file_hash=digest, customer_file_hash=customer_digest, backup=backup_path)

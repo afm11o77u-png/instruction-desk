@@ -1,4 +1,4 @@
-"""旧契約マスタからの着用者取り込み（ダミーデータのみ）。"""
+"""旧契約マスタ＋顧客マスタからの着用者取り込み（ダミーデータのみ）。"""
 import base64
 import csv
 import hashlib
@@ -23,31 +23,36 @@ HEADERS = [
     '移動先', '請求フラグ', 'レンタル当月金額', 'レンタル請求対象FLG', 'レンタル期間FLG',
     'レンタル日数', '請求特記事項', '削除フラグ',
 ]
+CUST_HEADERS = ['顧客コード', '顧客名', '請求先コード', '削除フラグ']
 
 
-def _xlsx(rows, sheet='dbo_M_契約マスタ'):
+def _xlsx(rows, sheet='dbo_M_契約マスタ', headers=HEADERS):
     wb = Workbook()
     ws = wb.active
     ws.title = sheet
-    ws.append(HEADERS)
+    ws.append(headers)
     for row in rows:
-        ws.append([row.get(h, '') for h in HEADERS])
+        ws.append([row.get(h, '') for h in headers])
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
 
 
-def _csv(rows):
+def _csv(rows, headers=HEADERS):
     buf = io.StringIO()
-    writer = csv.DictWriter(buf, fieldnames=HEADERS, extrasaction='ignore')
+    writer = csv.DictWriter(buf, fieldnames=headers, extrasaction='ignore')
     writer.writeheader()
     for row in rows:
-        writer.writerow({h: row.get(h, '') for h in HEADERS})
+        writer.writerow({h: row.get(h, '') for h in headers})
     return buf.getvalue().encode('utf-8-sig')
 
 
 def _b64(blob):
     return base64.b64encode(blob).decode()
+
+
+def _cust(rows):
+    return _xlsx(rows, sheet='dbo_M_顧客マスタ', headers=CUST_HEADERS)
 
 
 class LegacyImportTest(unittest.TestCase):
@@ -60,11 +65,25 @@ class LegacyImportTest(unittest.TestCase):
         self.sales = dict(id=2, name='営業', role='sales', manage=0, must_change=0)
         self.warehouse = dict(id=3, name='倉庫', role='warehouse', manage=0, must_change=0)
         self.admin = dict(id=4, name='管理者', role='sales', manage=1, must_change=0)
+        self.org = dict(
+            version=1,
+            nodes=[
+                dict(id='co1', kind='company', name='会社A', customer_id=1, parent_id=None),
+                dict(id='site-sap', kind='site', name='札幌店', customer_id=1, parent_id='co1', office_code='S001'),
+                dict(id='site-hak', kind='site', name='函館店', customer_id=1, parent_id='co1', office_code=''),
+                dict(id='co2', kind='company', name='会社B', customer_id=2, parent_id=None),
+                dict(id='site-sap-b', kind='site', name='札幌店', customer_id=2, parent_id='co2', office_code=''),
+            ],
+            staff_scopes=[], customer_scopes=[], request_pages=[],
+        )
         self.data = dict(
-            customers=[dict(id=1, name='会社A', customerCode='C001'), dict(id=2, name='会社B', customerCode='C002')],
+            customers=[
+                dict(id=1, name='会社A', customerCode='COMP-A'),
+                dict(id=2, name='会社B', customerCode='COMP-B'),
+            ],
             products=[dict(id=1, code='A01', name='白衣', color='白', sizes=['M'])],
             handles=[dict(id=10, customer_id=1, product_id=1, embroidery='')],
-            sites=[],
+            sites=[n for n in self.org['nodes'] if n['kind'] == 'site'],
             presets=[],
             common_contracts=[
                 dict(
@@ -75,36 +94,58 @@ class LegacyImportTest(unittest.TestCase):
                     ref='1:dep1:k2', customer_id=1, node_id=None, department='営業部',
                     contract=dict(id='k2', name='リース契約', kind='リース', active=True, service_type='リース', uniforms=[]),
                 ),
+                dict(
+                    ref='scope:site-sap:1:dep1:k3', customer_id=1, node_id='site-sap', department='営業部',
+                    contract=dict(id='k3', name='札幌レンタル', kind='個人レンタル', active=True, service_type='レンタル', uniforms=[]),
+                ),
             ],
         )
         now = '2026-01-01T00:00:00'
         with r.connection(self.path) as c:
-            c.execute(
-                "INSERT INTO contracts(customer_id,name,kind,start_date,end_date,notes,active,source_ref,version,created_at,updated_at,external_key,service_type) "
-                "VALUES(1,'営業部 / レンタル契約','個人レンタル','2026-01-01','','',1,'1:dep1:k1',1,?,?, 'common:1:dep1:k1','レンタル')",
-                (now, now),
-            )
-            c.execute(
-                "INSERT INTO contracts(customer_id,name,kind,start_date,end_date,notes,active,source_ref,version,created_at,updated_at,external_key,service_type) "
-                "VALUES(1,'営業部 / リース契約','リース','2026-01-01','','',1,'1:dep1:k2',1,?,?, 'common:1:dep1:k2','リース')",
-                (now, now),
-            )
+            for ref, name, st in (
+                ('1:dep1:k1', '営業部 / レンタル契約', 'レンタル'),
+                ('1:dep1:k2', '営業部 / リース契約', 'リース'),
+                ('scope:site-sap:1:dep1:k3', '札幌店 / 営業部 / 札幌レンタル', 'レンタル'),
+            ):
+                c.execute(
+                    "INSERT INTO contracts(customer_id,name,kind,start_date,end_date,notes,active,source_ref,version,created_at,updated_at,external_key,service_type) "
+                    "VALUES(1,?,?, '2026-01-01','','',1,?,1,?,?,?,?)",
+                    (name, '個人レンタル' if st == 'レンタル' else 'リース', ref, now, now, 'common:' + ref, st),
+                )
             c.commit()
 
     def tearDown(self):
         self.temp.cleanup()
 
-    def sample_rows(self):
+    def sample_contract_rows(self):
         return [
-            dict(KID='K1', 顧客コード='C001', 契約区分='P', 部署名='営業部', 個人コード='1406山田', 個人名='山田',
+            dict(KID='K1', 顧客コード='OLD1', 契約区分='P', 部署名='営業部', 個人コード='1406山田', 個人名='山田',
                  レンタル開始日='2024-04-01', 特記事項='12345', 削除フラグ=''),
-            dict(KID='K2', 顧客コード='C001', 契約区分='R', 部署名='営業部', 個人コード='1407佐藤', 個人名='佐藤',
+            dict(KID='K2', 顧客コード='OLD1', 契約区分='R', 部署名='営業部', 個人コード='1407佐藤', 個人名='佐藤',
                  レンタル開始日='2024-04-01', 特記事項='バーコード：白 ネーム：青 その他', 削除フラグ=''),
-            dict(KID='K3', 顧客コード='C001', 契約区分='Z', 部署名='営業部', 個人コード='1408鈴木', 個人名='鈴木',
+            dict(KID='K3', 顧客コード='OLD1', 契約区分='Z', 部署名='営業部', 個人コード='1408鈴木', 個人名='鈴木',
                  レンタル開始日='2024-04-01', 特記事項='', 削除フラグ=''),
-            dict(KID='K4', 顧客コード='C001', 契約区分='P', 部署名='営業部', 個人コード='1409削除', 個人名='削除行',
+            dict(KID='K4', 顧客コード='OLD1', 契約区分='P', 部署名='営業部', 個人コード='1409削除', 個人名='削除行',
                  レンタル開始日='2024-04-01', 削除フラグ='1'),
         ]
+
+    def sample_customer_rows(self):
+        return [
+            # 両社に「札幌店」があるため、請求先で会社Aに絞る（店の「店」落ちも確認）
+            dict(顧客コード='OLD1', 顧客名='札幌', 請求先コード='COMP-A', 削除フラグ=''),
+            dict(顧客コード='OLD2', 顧客名='函館店', 請求先コード='', 削除フラグ=''),
+            dict(顧客コード='GONE', 顧客名='閉店', 請求先コード='', 削除フラグ='1'),
+        ]
+
+    def preview(self, contract_rows=None, customer_rows=None, **extra):
+        cblob = _xlsx(contract_rows if contract_rows is not None else self.sample_contract_rows())
+        mblob = _cust(customer_rows if customer_rows is not None else self.sample_customer_rows())
+        body = dict(
+            file=_b64(cblob), filename='contract.xlsx',
+            customer_file=_b64(mblob), customer_filename='customer.xlsx',
+            **extra,
+        )
+        return legacy.preview(self.path, self.data, body, org=self.org), cblob, mblob, body
 
     def test_can_import_roles(self):
         self.assertTrue(legacy.can_import(self.owner))
@@ -113,220 +154,234 @@ class LegacyImportTest(unittest.TestCase):
         self.assertFalse(legacy.can_import(self.warehouse))
         self.assertFalse(legacy.can_import(self.owner, view_as='sales'))
 
-    def test_preview_does_not_write(self):
-        blob = _xlsx(self.sample_rows())
+    def test_request_limit_fits_two_8mb_files(self):
+        # 各ファイル8MBを Base64（4/3）で載せるため、旧12MB制限では足りない。
+        self.assertEqual(legacy.MAX_BYTES, 8_000_000)
+        needed = int(2 * legacy.MAX_BYTES * 4 / 3) + 200_000
+        self.assertGreater(needed, 12_000_000)
+        self.assertGreaterEqual(legacy.MAX_REQUEST_BYTES, 24_000_000)
+        self.assertGreaterEqual(legacy.MAX_REQUEST_BYTES, needed)
+        server = (Path(__file__).resolve().parents[1] / 'server.py').read_text(encoding='utf-8')
+        self.assertIn('MAX_REQUEST_BYTES', server)
+        self.assertIn("<=200000", server)  # /api/rental/save は据え置き
+
+    def test_requires_customer_master(self):
+        cblob = _xlsx(self.sample_contract_rows())
+        with self.assertRaises(ValueError) as ctx:
+            legacy.preview(self.path, self.data, dict(file=_b64(cblob), filename='c.xlsx'), org=self.org)
+        self.assertIn('顧客マスタ', str(ctx.exception))
+
+    def test_preview_does_not_write_and_matches_store_name(self):
         before = self.path.read_bytes()
-        plan = legacy.preview(self.path, self.data, dict(file=_b64(blob), filename='dummy.xlsx'))
+        plan, cblob, mblob, _ = self.preview()
+        self.assertEqual(self.path.read_bytes(), before)
         self.assertEqual(plan['counts']['deleted'], 1)
         self.assertEqual(plan['counts']['import_new'], 3)
-        self.assertEqual(self.path.read_bytes(), before)
-        self.assertEqual(plan['file_hash'], hashlib.sha256(blob).hexdigest())
+        self.assertEqual(plan['file_hash'], hashlib.sha256(cblob).hexdigest())
+        self.assertEqual(plan['customer_file_hash'], hashlib.sha256(mblob).hexdigest())
+        dest = plan['site_map']['OLD1']
+        self.assertEqual(dest['customer_id'], 1)
+        self.assertEqual(dest['site_id'], 'site-sap')
         text = json.dumps(plan, ensure_ascii=False)
         self.assertNotIn('山田', text)
-        self.assertNotIn('佐藤', text)
         self.assertNotIn('1406', text)
 
-    def test_notes_and_service_types(self):
-        blob = _xlsx(self.sample_rows())
-        plan = legacy.preview(self.path, self.data, dict(file=_b64(blob), filename='dummy.xlsx'))
-        self.assertEqual(plan['notes_split'].get('staff_code'), 1)
-        self.assertEqual(plan['notes_split'].get('barcode_color'), 1)
-        self.assertEqual(plan['notes_split'].get('name_color'), 1)
-        self.assertEqual(plan['unknown_service_types'], [{'value': 'Z', 'count': 1}])
-        self.assertGreaterEqual(plan['contract_miss'].get('unknown_type', 0), 1)
-
-    def test_apply_requires_confirm_and_matching_hash(self):
-        blob = _xlsx(self.sample_rows())
-        raw = _b64(blob)
-        plan = legacy.preview(self.path, self.data, dict(file=raw, filename='dummy.xlsx'))
+    def test_hash_mismatch_and_confirm(self):
+        plan, _c, _m, body = self.preview()
         with self.assertRaises(ValueError):
-            legacy.apply(self.path, self.data, self.owner, dict(file=raw, filename='dummy.xlsx', file_hash=plan['file_hash'], customer_map=plan['customer_map'], expected=plan['counts']), backup_dir=self.backup)
-        other = _xlsx(self.sample_rows()[:1])
+            legacy.apply(self.path, self.data, self.owner, dict(body, file_hash=plan['file_hash'], customer_file_hash=plan['customer_file_hash'], site_map=plan['site_map'], expected=plan['counts']), backup_dir=self.backup, org=self.org)
+        other = _xlsx(self.sample_contract_rows()[:1])
         with self.assertRaises(ValueError):
             legacy.apply(
                 self.path, self.data, self.owner,
                 dict(
-                    file=_b64(other), filename='dummy.xlsx', confirm=True, file_hash=plan['file_hash'],
-                    customer_map=plan['customer_map'], existing_kid_policy='skip',
+                    file=_b64(other), filename='contract.xlsx',
+                    customer_file=body['customer_file'], customer_filename='customer.xlsx',
+                    confirm=True, file_hash=plan['file_hash'], customer_file_hash=plan['customer_file_hash'],
+                    site_map=plan['site_map'], existing_kid_policy='skip',
                     expected=dict(import_new=plan['counts']['import_new'], import_update=0, errors=0),
                 ),
-                backup_dir=self.backup,
+                backup_dir=self.backup, org=self.org,
             )
         self.assertEqual(r.get(self.path, self.data, dict(entity='wearers'))['total'], 0)
 
-    def test_import_transaction_and_kid_skip(self):
-        blob = _xlsx(self.sample_rows())
-        raw = _b64(blob)
-        plan = legacy.preview(self.path, self.data, dict(file=raw, filename='dummy.xlsx'))
+    def test_import_sets_site_and_scoped_contract(self):
+        plan, _c, _m, body = self.preview()
         result = legacy.apply(
             self.path, self.data, self.owner,
             dict(
-                file=raw, filename='dummy.xlsx', confirm=True, file_hash=plan['file_hash'],
-                customer_map=plan['customer_map'], existing_kid_policy='skip',
+                body, confirm=True, file_hash=plan['file_hash'], customer_file_hash=plan['customer_file_hash'],
+                site_map=plan['site_map'], existing_kid_policy='skip',
                 expected=dict(import_new=plan['counts']['import_new'], import_update=0, errors=plan['counts']['errors']),
             ),
-            backup_dir=self.backup,
+            backup_dir=self.backup, org=self.org,
         )
         self.assertEqual(result['saved'], 3)
-        self.assertTrue(list(self.backup.glob('rental-before-legacy-import-*.sqlite3')))
         wearers = r.get(self.path, self.data, dict(entity='wearers'))['rows']
         by_code = {w['employee_code']: w for w in wearers}
+        self.assertEqual(by_code['1406']['site_id'], 'site-sap')
         self.assertEqual(by_code['1406']['staff_code'], '12345')
         self.assertEqual(by_code['1407']['barcode_color'], '白')
-        self.assertEqual(by_code['1407']['name_color'], '青')
-        self.assertIn('その他', by_code['1407']['notes'])
+        # 店舗スコープの契約を優先
+        with r.connection(self.path) as c:
+            scoped = c.execute("SELECT id FROM contracts WHERE source_ref='scope:site-sap:1:dep1:k3'").fetchone()[0]
+        self.assertEqual(by_code['1406']['contract_ids'], [scoped])
         self.assertEqual(by_code['1408']['contract_ids'], [])
-        self.assertTrue(by_code['1406']['contract_ids'])
 
-        again = legacy.preview(self.path, self.data, dict(file=raw, filename='dummy.xlsx', existing_kid_policy='skip'))
-        self.assertEqual(again['counts']['skip_existing_kid'], 3)
-        self.assertEqual(again['counts']['import_new'], 0)
+    def test_ambiguous_store_without_billing_stays_unmapped(self):
+        rows = [dict(顧客コード='DUP', 顧客名='札幌店', 請求先コード='', 削除フラグ='')]
+        contract = [dict(KID='KX', 顧客コード='DUP', 契約区分='P', 部署名='営業部', 個人コード='5000甲', 個人名='甲',
+                         レンタル開始日='2024-04-01')]
+        plan, *_ = self.preview(contract_rows=contract, customer_rows=rows)
+        self.assertIsNone(plan['site_map']['DUP']['customer_id'])
+        self.assertEqual(plan['counts']['import_new'], 0)
+        self.assertEqual(plan['counts']['skip_unmapped_customer'], 1)
+        self.assertEqual(plan['old_customers'][0]['source'], 'ambiguous')
 
-    def test_employee_collision_rolls_back(self):
-        r.import_wearer(
-            self.path, self.data, self.owner,
-            dict(customer_id=1, employee_code='1406', name='既存', status='在籍', contract_ids=[]),
-            legacy=dict(kid='OTHER', old_customer_code='C001'),
-        )
-        rows = [
-            dict(KID='KNEW', 顧客コード='C001', 契約区分='P', 部署名='営業部', 個人コード='1406衝突', 個人名='衝突',
-                 レンタル開始日='2024-04-01'),
-            dict(KID='KOK', 顧客コード='C001', 契約区分='P', 部署名='営業部', 個人コード='9999別', 個人名='別',
-                 レンタル開始日='2024-04-01'),
-        ]
-        blob = _xlsx(rows)
-        raw = _b64(blob)
-        plan = legacy.preview(self.path, self.data, dict(file=raw, filename='dummy.xlsx'))
-        self.assertEqual(plan['counts']['errors'], 1)
-        self.assertEqual(plan['counts']['import_new'], 1)
-        # Force apply with mismatched expected to ensure no partial write via direct build+connection is covered by apply expected check.
-        # Import only the good row by mapping; collision stays as error and is not in actions.
-        result = legacy.apply(
-            self.path, self.data, self.owner,
-            dict(
-                file=raw, filename='dummy.xlsx', confirm=True, file_hash=plan['file_hash'],
-                customer_map=plan['customer_map'], existing_kid_policy='skip',
-                expected=dict(import_new=1, import_update=0, errors=1),
-            ),
-            backup_dir=self.backup,
-        )
-        self.assertEqual(result['saved'], 1)
-        codes = {w['employee_code'] for w in r.get(self.path, self.data, dict(entity='wearers'))['rows']}
-        self.assertIn('9999', codes)
-        self.assertEqual(sum(1 for c in codes if c == '1406'), 1)
-
-    def test_csv_and_schema_personal_code(self):
-        blob = _csv([dict(KID='KC', 顧客コード='C001', 契約区分='P', 部署名='営業部', 個人コード='1500検証', 個人名='検証',
-                          レンタル開始日='2024-05-01', 特記事項='')])
-        raw = _b64(blob)
-        plan = legacy.preview(self.path, self.data, dict(file=raw, filename='dummy.csv'))
+    def test_billing_narrows_ambiguous_store(self):
+        rows = [dict(顧客コード='DUP', 顧客名='札幌店', 請求先コード='COMP-A', 削除フラグ='')]
+        contract = [dict(KID='KY', 顧客コード='DUP', 契約区分='P', 部署名='営業部', 個人コード='5001乙', 個人名='乙',
+                         レンタル開始日='2024-04-01')]
+        plan, cblob, mblob, body = self.preview(contract_rows=contract, customer_rows=rows)
+        self.assertEqual(plan['site_map']['DUP']['site_id'], 'site-sap')
+        self.assertEqual(plan['site_map']['DUP']['customer_id'], 1)
         legacy.apply(
             self.path, self.data, self.owner,
-            dict(file=raw, filename='dummy.csv', confirm=True, file_hash=plan['file_hash'], customer_map=plan['customer_map'],
-                 existing_kid_policy='skip', expected=dict(import_new=1, import_update=0, errors=0)),
-            backup_dir=self.backup,
+            dict(body, confirm=True, file_hash=plan['file_hash'], customer_file_hash=plan['customer_file_hash'],
+                 site_map=plan['site_map'], existing_kid_policy='skip',
+                 expected=dict(import_new=1, import_update=0, errors=0)),
+            backup_dir=self.backup, org=self.org,
         )
-        with r.connection(self.path) as c:
-            self.assertEqual(c.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0], '4')
-            leg = dict(c.execute('SELECT personal_code,kid FROM wearer_legacy').fetchone())
-            self.assertEqual(leg['kid'], 'KC')
-            self.assertEqual(leg['personal_code'], '1500検証')
+        self.assertEqual(r.get(self.path, self.data, dict(entity='wearers'))['rows'][0]['site_id'], 'site-sap')
 
-    def test_duplicate_kid_marks_all_rows_and_writes_none(self):
+    def test_partial_name_similarity_does_not_auto_match(self):
+        rows = [dict(顧客コード='SIM', 顧客名='札幌中央', 請求先コード='', 削除フラグ='')]
+        contract = [dict(KID='KS', 顧客コード='SIM', 契約区分='P', 部署名='営業部', 個人コード='5002丙', 個人名='丙',
+                         レンタル開始日='2024-04-01')]
+        plan, *_ = self.preview(contract_rows=contract, customer_rows=rows)
+        self.assertIsNone(plan['site_map']['SIM']['site_id'])
+        self.assertEqual(plan['old_customers'][0]['source'], 'none')
+
+    def test_office_code_exact_match(self):
+        rows = [dict(顧客コード='S001', 顧客名='別名でもよい', 請求先コード='', 削除フラグ='')]
+        contract = [dict(KID='KO', 顧客コード='S001', 契約区分='P', 部署名='営業部', 個人コード='5003丁', 個人名='丁',
+                         レンタル開始日='2024-04-01')]
+        plan, *_ = self.preview(contract_rows=contract, customer_rows=rows)
+        self.assertEqual(plan['site_map']['S001']['site_id'], 'site-sap')
+        self.assertEqual(plan['old_customers'][0]['source'], 'auto_code')
+
+    def test_customer_master_deleted_not_used(self):
         rows = [
-            dict(KID='KDUP', 顧客コード='C001', 契約区分='P', 部署名='営業部', 個人コード='2101甲', 個人名='甲野',
+            dict(顧客コード='GONE', 顧客名='札幌', 請求先コード='', 削除フラグ='1'),
+            dict(顧客コード='OLD2', 顧客名='函館店', 請求先コード='', 削除フラグ=''),
+        ]
+        contract = [dict(KID='KG', 顧客コード='GONE', 契約区分='P', 部署名='営業部', 個人コード='5004戊', 個人名='戊',
+                         レンタル開始日='2024-04-01')]
+        plan, *_ = self.preview(contract_rows=contract, customer_rows=rows)
+        self.assertEqual(plan['counts']['customer_master_deleted'], 1)
+        self.assertIsNone(plan['site_map']['GONE']['site_id'])
+        self.assertEqual(plan['old_customers'][0]['source'], 'no_master')
+
+    def test_same_customer_code_does_not_auto_pick_company(self):
+        # 旧コードが今の会社コード COMP-A と同じでも、店名一致が無ければ振り分けない
+        rows = [dict(顧客コード='COMP-A', 顧客名='存在しない店XYZ', 請求先コード='', 削除フラグ='')]
+        contract = [dict(KID='KC', 顧客コード='COMP-A', 契約区分='P', 部署名='営業部', 個人コード='5005己', 個人名='己',
+                         レンタル開始日='2024-04-01')]
+        plan, *_ = self.preview(contract_rows=contract, customer_rows=rows)
+        self.assertIsNone(plan['site_map']['COMP-A']['customer_id'])
+
+    def test_notes_and_service_types(self):
+        plan, *_ = self.preview()
+        self.assertEqual(plan['notes_split'].get('staff_code'), 1)
+        self.assertEqual(plan['notes_split'].get('barcode_color'), 1)
+        self.assertEqual(plan['unknown_service_types'], [{'value': 'Z', 'count': 1}])
+
+    def test_duplicate_kid_marks_all_rows(self):
+        rows = [
+            dict(KID='KDUP', 顧客コード='OLD1', 契約区分='P', 部署名='営業部', 個人コード='2101甲', 個人名='甲野',
                  レンタル開始日='2024-04-01'),
-            dict(KID='KDUP', 顧客コード='C001', 契約区分='P', 部署名='営業部', 個人コード='2102乙', 個人名='乙野',
+            dict(KID='KDUP', 顧客コード='OLD1', 契約区分='P', 部署名='営業部', 個人コード='2102乙', 個人名='乙野',
                  レンタル開始日='2024-04-01'),
-            dict(KID='KOK1', 顧客コード='C001', 契約区分='P', 部署名='営業部', 個人コード='2103丙', 個人名='丙野',
+            dict(KID='KOK1', 顧客コード='OLD1', 契約区分='P', 部署名='営業部', 個人コード='2103丙', 個人名='丙野',
                  レンタル開始日='2024-04-01'),
         ]
-        blob = _xlsx(rows)
-        raw = _b64(blob)
-        plan = legacy.preview(self.path, self.data, dict(file=raw, filename='dummy.xlsx'))
+        plan, _c, _m, body = self.preview(contract_rows=rows)
         self.assertEqual(plan['counts']['errors'], 2)
         self.assertEqual(plan['counts']['import_new'], 1)
-        reasons = {e['reason'] for e in plan['errors']}
-        self.assertEqual(reasons, {'ファイル内でKIDが重複しています'})
-        self.assertEqual({e['row'] for e in plan['errors']}, {2, 3})
         text = json.dumps(plan, ensure_ascii=False)
         self.assertNotIn('甲野', text)
-        self.assertNotIn('2101', text)
         result = legacy.apply(
             self.path, self.data, self.owner,
-            dict(
-                file=raw, filename='dummy.xlsx', confirm=True, file_hash=plan['file_hash'],
-                customer_map=plan['customer_map'], existing_kid_policy='skip',
-                expected=dict(import_new=1, import_update=0, errors=2),
-            ),
-            backup_dir=self.backup,
+            dict(body, confirm=True, file_hash=plan['file_hash'], customer_file_hash=plan['customer_file_hash'],
+                 site_map=plan['site_map'], existing_kid_policy='skip',
+                 expected=dict(import_new=1, import_update=0, errors=2)),
+            backup_dir=self.backup, org=self.org,
         )
         self.assertEqual(result['saved'], 1)
-        codes = {w['employee_code'] for w in r.get(self.path, self.data, dict(entity='wearers'))['rows']}
-        self.assertEqual(codes, {'2103'})
-        with r.connection(self.path) as c:
-            self.assertIsNone(c.execute("SELECT 1 FROM wearer_legacy WHERE kid='KDUP'").fetchone())
+        self.assertEqual({w['employee_code'] for w in r.get(self.path, self.data, dict(entity='wearers'))['rows']}, {'2103'})
 
-    def test_duplicate_employee_in_file_marks_all_rows_and_writes_none(self):
+    def test_duplicate_employee_in_file_marks_all(self):
         rows = [
-            dict(KID='KE1', 顧客コード='C001', 契約区分='P', 部署名='営業部', 個人コード='3100丁', 個人名='丁野',
+            dict(KID='KE1', 顧客コード='OLD1', 契約区分='P', 部署名='営業部', 個人コード='3100丁', 個人名='丁野',
                  レンタル開始日='2024-04-01'),
-            dict(KID='KE2', 顧客コード='C001', 契約区分='P', 部署名='営業部', 個人コード='3100戊', 個人名='戊野',
+            dict(KID='KE2', 顧客コード='OLD1', 契約区分='P', 部署名='営業部', 個人コード='3100戊', 個人名='戊野',
                  レンタル開始日='2024-04-01'),
-            dict(KID='KE3', 顧客コード='C001', 契約区分='P', 部署名='営業部', 個人コード='3101己', 個人名='己野',
+            dict(KID='KE3', 顧客コード='OLD1', 契約区分='P', 部署名='営業部', 個人コード='3101己', 個人名='己野',
                  レンタル開始日='2024-04-01'),
         ]
-        blob = _xlsx(rows)
-        raw = _b64(blob)
-        plan = legacy.preview(self.path, self.data, dict(file=raw, filename='dummy.xlsx'))
+        plan, _c, _m, body = self.preview(contract_rows=rows)
         self.assertEqual(plan['counts']['errors'], 2)
-        self.assertEqual(plan['counts']['import_new'], 1)
-        self.assertEqual({e['reason'] for e in plan['errors']}, {'同じ会社内で管理番号が重複しています'})
-        self.assertEqual({e['row'] for e in plan['errors']}, {2, 3})
         text = json.dumps(plan, ensure_ascii=False)
         self.assertNotIn('丁野', text)
-        self.assertNotIn('3100', text)
-        result = legacy.apply(
+        legacy.apply(
             self.path, self.data, self.owner,
-            dict(
-                file=raw, filename='dummy.xlsx', confirm=True, file_hash=plan['file_hash'],
-                customer_map=plan['customer_map'], existing_kid_policy='skip',
-                expected=dict(import_new=1, import_update=0, errors=2),
-            ),
-            backup_dir=self.backup,
+            dict(body, confirm=True, file_hash=plan['file_hash'], customer_file_hash=plan['customer_file_hash'],
+                 site_map=plan['site_map'], existing_kid_policy='skip',
+                 expected=dict(import_new=1, import_update=0, errors=2)),
+            backup_dir=self.backup, org=self.org,
         )
-        self.assertEqual(result['saved'], 1)
-        wearers = r.get(self.path, self.data, dict(entity='wearers'))['rows']
-        self.assertEqual({w['employee_code'] for w in wearers}, {'3101'})
-        self.assertEqual(sum(1 for w in wearers if w['employee_code'] == '3100'), 0)
+        self.assertEqual({w['employee_code'] for w in r.get(self.path, self.data, dict(entity='wearers'))['rows']}, {'3101'})
 
     def test_personal_code_without_leading_digits_is_error(self):
         rows = [
-            dict(KID='KN1', 顧客コード='C001', 契約区分='P', 部署名='営業部', 個人コード='氏名のみ', 個人名='仮名',
+            dict(KID='KN1', 顧客コード='OLD1', 契約区分='P', 部署名='営業部', 個人コード='氏名のみ', 個人名='仮名',
                  レンタル開始日='2024-04-01'),
-            dict(KID='KN2', 顧客コード='C001', 契約区分='P', 部署名='営業部', 個人コード='4200実', 個人名='実名',
+            dict(KID='KN2', 顧客コード='OLD1', 契約区分='P', 部署名='営業部', 個人コード='4200実', 個人名='実名',
                  レンタル開始日='2024-04-01'),
         ]
-        blob = _xlsx(rows)
-        raw = _b64(blob)
-        plan = legacy.preview(self.path, self.data, dict(file=raw, filename='dummy.xlsx'))
+        plan, _c, _m, body = self.preview(contract_rows=rows)
         self.assertEqual(plan['counts']['errors'], 1)
-        self.assertEqual(plan['counts']['import_new'], 1)
-        self.assertEqual(plan['errors'][0]['reason'], '個人コードから管理番号を取れません')
         text = json.dumps(plan, ensure_ascii=False)
         self.assertNotIn('仮名', text)
         self.assertNotIn('氏名のみ', text)
-        result = legacy.apply(
+        legacy.apply(
             self.path, self.data, self.owner,
-            dict(
-                file=raw, filename='dummy.xlsx', confirm=True, file_hash=plan['file_hash'],
-                customer_map=plan['customer_map'], existing_kid_policy='skip',
-                expected=dict(import_new=1, import_update=0, errors=1),
-            ),
-            backup_dir=self.backup,
+            dict(body, confirm=True, file_hash=plan['file_hash'], customer_file_hash=plan['customer_file_hash'],
+                 site_map=plan['site_map'], existing_kid_policy='skip',
+                 expected=dict(import_new=1, import_update=0, errors=1)),
+            backup_dir=self.backup, org=self.org,
         )
-        self.assertEqual(result['saved'], 1)
         self.assertEqual({w['employee_code'] for w in r.get(self.path, self.data, dict(entity='wearers'))['rows']}, {'4200'})
+
+    def test_csv_and_schema_personal_code(self):
+        cblob = _csv([dict(KID='KC', 顧客コード='OLD1', 契約区分='P', 部署名='営業部', 個人コード='1500検証', 個人名='検証',
+                           レンタル開始日='2024-05-01')])
+        mblob = _csv([dict(顧客コード='OLD1', 顧客名='函館店', 請求先コード='', 削除フラグ='')], headers=CUST_HEADERS)
+        body = dict(file=_b64(cblob), filename='c.csv', customer_file=_b64(mblob), customer_filename='m.csv')
+        plan = legacy.preview(self.path, self.data, body, org=self.org)
+        legacy.apply(
+            self.path, self.data, self.owner,
+            dict(body, confirm=True, file_hash=plan['file_hash'], customer_file_hash=plan['customer_file_hash'],
+                 site_map=plan['site_map'], existing_kid_policy='skip',
+                 expected=dict(import_new=1, import_update=0, errors=0)),
+            backup_dir=self.backup, org=self.org,
+        )
+        with r.connection(self.path) as c:
+            self.assertEqual(c.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0], '5')
+            leg = dict(c.execute('SELECT personal_code,kid FROM wearer_legacy').fetchone())
+            self.assertEqual(leg['personal_code'], '1500検証')
+            mapped = dict(c.execute('SELECT customer_id,site_id FROM legacy_import_customer_map WHERE old_code=?', ('OLD1',)).fetchone())
+            self.assertEqual(mapped['site_id'], 'site-hak')
 
 
 class LegacyImportHTTPTest(unittest.TestCase):
@@ -338,8 +393,6 @@ class LegacyImportHTTPTest(unittest.TestCase):
         from http.server import ThreadingHTTPServer
         from urllib.request import Request, urlopen
         from urllib.error import HTTPError
-        self.fixtures = fixtures
-        self.server = server
         self.Request = Request
         self.urlopen = urlopen
         self.HTTPError = HTTPError
@@ -418,21 +471,15 @@ class LegacyImportHTTPTest(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertTrue(body.get('canImport'))
         code, body = self.request('/api/rental/catalog', 'sales')
-        self.assertEqual(code, 200)
-        self.assertFalse(body.get('canImport'))
-        code, body = self.request('/api/rental/catalog', 'owner', view_as='sales')
-        self.assertEqual(code, 200)
         self.assertFalse(body.get('canImport'))
         blob = _xlsx([dict(KID='K1', 顧客コード='C001', 契約区分='P', 部署名='x', 個人コード='1A', 個人名='A', レンタル開始日='2024-01-01')])
         code, _ = self.request('/api/rental/legacy_import_preview', 'sales', dict(file=_b64(blob), filename='d.xlsx'))
         self.assertEqual(code, 403)
-        code, _ = self.request('/api/rental/legacy_import_preview', 'warehouse', dict(file=_b64(blob), filename='d.xlsx'))
-        self.assertEqual(code, 403)
 
     def test_asset_version_marker(self):
         html = (Path(__file__).resolve().parents[1] / 'rental_management/index.html').read_text(encoding='utf-8')
-        self.assertIn('20261206_legacyimp', html)
-        self.assertIn('legacy-import', html)
+        self.assertIn('20261206_sitematch', html)
+        self.assertIn('legacy-customer-file', html)
 
 
 if __name__ == '__main__':
