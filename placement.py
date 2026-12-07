@@ -224,19 +224,27 @@ def update(handler, c, d):
     customer=_text(d.get('customer'),'顧客',50)
     part=_text(d.get('part'),'貼付け箇所',50)
     data=DATA_DIR
-    new_files=None
-    if d.get('data'):
-        raw=_decode_image(d)
-        new_files=_store_image(data, raw, d.get('filename'))
-    now=datetime.now().isoformat(timespec='seconds')
-    original, rel, thumb=new_files if new_files else (row['original_name'], row['relative_path'], row['thumb_path'])
+    wants_image=bool(d.get('data'))
     before={'customer':row['customer'],'part':row['part'],'originalName':row['original_name']}
+    # 画像なしで顧客・貼付け箇所も同じなら、ディスクへ書かずそのまま返す。
+    if not wants_image:
+        after={'customer':customer,'part':part,'originalName':row['original_name']}
+        changes={k:{'before':before[k],'after':after[k]} for k in before if before[k]!=after[k]}
+        if not changes: return 200, _row_public(row)
+        now=datetime.now().isoformat(timespec='seconds')
+        c.execute('''UPDATE placements SET customer=?,part=?,updated_at=?,updated_by_id=?,version=version+1 WHERE id=?''',(customer, part, now, handler.user['id'], row['id']))
+        c.execute('INSERT INTO placement_history(placement_id,at,action,actor_id,actor,changes) VALUES(?,?,?,?,?,?)',(row['id'], now, '修正', handler.user['id'], _actor(handler.user), json.dumps(changes, ensure_ascii=False)))
+        return 200, _row_public(c.execute('SELECT * FROM placements WHERE id=?',(row['id'],)).fetchone())
+    # 新しい画像があるときは originalName が同じでも必ず更新する（書いたファイルを未リンクにしない）。
+    raw=_decode_image(d)
+    original, rel, thumb=_store_image(data, raw, d.get('filename'))
+    now=datetime.now().isoformat(timespec='seconds')
     after={'customer':customer,'part':part,'originalName':original}
     changes={k:{'before':before[k],'after':after[k]} for k in before if before[k]!=after[k]}
-    if not changes: return 200, _row_public(row)
+    changes['image']={'before':row['original_name'] or '（なし）','after':'差し替え'}
     c.execute('''UPDATE placements SET original_name=?,relative_path=?,thumb_path=?,customer=?,part=?,updated_at=?,updated_by_id=?,version=version+1 WHERE id=?''',(original, rel, thumb, customer, part, now, handler.user['id'], row['id']))
     c.execute('INSERT INTO placement_history(placement_id,at,action,actor_id,actor,changes) VALUES(?,?,?,?,?,?)',(row['id'], now, '修正', handler.user['id'], _actor(handler.user), json.dumps(changes, ensure_ascii=False)))
-    if new_files and row['relative_path'] and row['relative_path']!=rel:
+    if row['relative_path'] and row['relative_path']!=rel:
         for old in (row['relative_path'], row['thumb_path']):
             path=_safe_file(data, old)
             if path and path.is_file(): path.unlink()
