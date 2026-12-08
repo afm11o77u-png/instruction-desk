@@ -7,7 +7,7 @@ function nsMount(){
  if(document.getElementById('namesourcedesk'))return;
  const base=document.getElementById('nameinfodesk');if(!base)return;
  const sec=document.createElement('section');sec.id='namesourcedesk';sec.hidden=true;
- sec.innerHTML=`<form id="nsbar"><input id="nsq" placeholder="絞り込み" maxlength="80" aria-label="絞り込み"><button type="button" class="primary" id="nsdiffopen">差分を確認</button><button type="button" id="nsexport">Excel書き出し</button><button type="button" id="nsimport" hidden>Excel取り込み</button><button type="button" id="nsadd" hidden>行を追加</button><input type="file" id="nsfile" accept=".xlsx" hidden></form><p id="nsstatus"></p><div class="nswrap"><table id="nstable"></table></div><div id="nsjsonbox" hidden><button type="button" id="nsjsonopen">JSON取り込み</button><input type="file" id="nsjsonfile" accept=".json,application/json" hidden><div id="nsjsonpre" hidden><p id="nsjsoncounts"></p><ul id="nsjsonerrors"></ul><div id="nsjsondiff"></div><div class="nsjsonact"><button type="button" class="primary" id="nsjsonapply" hidden>反映</button><button type="button" id="nsjsoncancel">閉じる</button></div></div></div><details id="nsapikeybox" hidden><summary>APIキー</summary><div class="nsakbody"><form id="nsapikeyform"><input id="nsapikeypc" placeholder="PC名" maxlength="80" aria-label="PC名"><button type="submit">発行</button></form><div id="nsapikeynew" hidden><code id="nsapikeyval"></code><button type="button" id="nsapikeycopy">コピー</button><small>一度だけ表示されます。</small></div><table id="nsapikeytable"><thead><tr><th>PC名</th><th>作成日</th><th>最終使用日</th><th></th></tr></thead><tbody></tbody></table></div></details>`;
+ sec.innerHTML=`<form id="nsbar"><input id="nsq" placeholder="絞り込み" maxlength="80" aria-label="絞り込み"><button type="button" class="primary" id="nsdiffopen">差分を確認</button><button type="button" id="nsexport">Excel書き出し</button><button type="button" id="nsimport" hidden>Excel取り込み</button><button type="button" id="nsadd" hidden>行を追加</button><input type="file" id="nsfile" accept=".xlsx" hidden></form><div id="nsbignamebar" hidden><button type="button" id="nsaddbigname">大名前ラベルを追加</button></div><p id="nsstatus"></p><div class="nswrap"><table id="nstable"></table></div><div id="nsjsonbox" hidden><button type="button" id="nsjsonopen">JSON取り込み</button><input type="file" id="nsjsonfile" accept=".json,application/json" hidden><div id="nsjsonpre" hidden><p id="nsjsoncounts"></p><ul id="nsjsonerrors"></ul><div id="nsjsondiff"></div><div class="nsjsonact"><button type="button" class="primary" id="nsjsonapply" hidden>反映</button><button type="button" id="nsjsoncancel">閉じる</button></div></div></div><details id="nsapikeybox" hidden><summary>APIキー</summary><div class="nsakbody"><form id="nsapikeyform"><input id="nsapikeypc" placeholder="PC名" maxlength="80" aria-label="PC名"><button type="submit">発行</button></form><div id="nsapikeynew" hidden><code id="nsapikeyval"></code><button type="button" id="nsapikeycopy">コピー</button><small>一度だけ表示されます。</small></div><table id="nsapikeytable"><thead><tr><th>PC名</th><th>作成日</th><th>最終使用日</th><th></th></tr></thead><tbody></tbody></table></div></details>`;
  base.after(sec);
  const dlg=document.createElement('dialog');dlg.id='nsdiff';
  dlg.innerHTML=`<div class="dialoghead"><h2>差分</h2><span id="nscounts"></span><button type="button" id="nsrelink" hidden>再照合</button><button type="button" class="quiet" id="nsdiffclose">閉じる ×</button></div><div class="dialogbody" id="nsdiffbody"></div><div class="dialog-actions"><button type="button" class="primary" id="nsapply" hidden>反映</button></div>`;
@@ -18,6 +18,7 @@ function nsMount(){
  $('#nsimport').onclick=()=>$('#nsfile').click();
  $('#nsfile').onchange=nsImport;
  $('#nsadd').onclick=()=>nsAdd(null);
+ $('#nsaddbigname').onclick=()=>nsAddBigname();
  $('#nsdiffopen').onclick=()=>nsDiff(false);
  $('#nsrelink').onclick=()=>nsDiff(true);
  $('#nsdiffclose').onclick=()=>dlg.close();
@@ -35,7 +36,7 @@ async function loadNameSource(){
  if(!(typeof hasOwnerPower==='function'?hasOwnerPower():currentUser?.role==='owner')){const desk=document.getElementById('namesourcedesk');if(desk)desk.hidden=true;return}
  nsMount();$('#namesourcedesk').hidden=false;
  try{ns=await api('/api/name-source')}catch(e){$('#nsstatus').textContent=e.message;return}
- $('#nsimport').hidden=$('#nsadd').hidden=!ns.canEdit;
+ $('#nsimport').hidden=$('#nsadd').hidden=$('#nsbignamebar').hidden=!ns.canEdit;
  $('#nsjsonbox').hidden=!ns.canEdit;
  $('#nsapikeybox').hidden=!ns.canManageApiKeys;
  nsPaint();
@@ -84,6 +85,9 @@ function nsClick(e){
 }
 async function nsAdd(afterId){
  try{const row=await api('/api/name-source/add',afterId?{afterId}:{});await loadNameSource();const tr=document.querySelector(`#nstable tr[data-id="${row.id}"]`);if(tr){tr.scrollIntoView({block:'center'});tr.classList.add('nsnew')}}catch(e){toast(e.message)}
+}
+async function nsAddBigname(){
+ try{const row=await api('/api/name-source/add-bigname',{});await loadNameSource();const tr=document.querySelector(`#nstable tr[data-id="${row.id}"]`);if(tr){tr.scrollIntoView({block:'center'});tr.classList.add('nsnew')}}catch(e){toast(e.message)}
 }
 async function nsDelete(id){
  const row=ns.rows.find(r=>r.id===id);
