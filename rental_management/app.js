@@ -1886,11 +1886,16 @@
       const key = g.customer_id + '|' + g.old_product_code;
       const sizes = (g.sizes || []).map((s) => {
         if (!s.needs_pick) return `<div class="muted">${esc(s.old_size || '(空)')} → ${esc(s.size || '')}</div>`;
-        return `<label>${esc(s.old_size || '(空)')}
+        const rows = Array.isArray(s.rows) ? s.rows : [];
+        const shown = rows.slice(0, 10);
+        const rowNote = rows.length
+          ? `<small class="muted">元の行：${esc(shown.join(', '))}${rows.length > 10 ? `ほか${rows.length - 10}件` : ''}</small>`
+          : '';
+        return `<div><label>${esc(s.old_size || '(空)')}
           <select data-idcode-size="${esc(key)}|${esc(s.old_size)}">
             <option value="">サイズを選ぶ</option>
             ${(s.options || []).map((o) => `<option value="${esc(o)}"${o === s.size ? ' selected' : ''}>${esc(o)}</option>`).join('')}
-          </select></label>`;
+          </select></label>${rowNote}</div>`;
       }).join('');
       return `<div class="legacy-import-map-row">
         <div><strong>${esc(g.customer_name)}</strong><small>${esc(g.old_product_code)} ${esc(g.old_product_name || '')}・${g.count}件</small></div>
