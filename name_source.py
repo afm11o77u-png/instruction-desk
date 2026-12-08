@@ -217,8 +217,9 @@ def save_cell(handler, c, d):
         except ValueError:
             return 400, {'error': 'specはJSONオブジェクトにしてください。'}
         before = _dump_spec(_load_spec(row['spec'] if 'spec' in row.keys() else None))
-        c.execute('UPDATE name_source_rows SET spec=?, updated_at=?, updated_by=? WHERE id=?',
-                  (after, _now(), handler.user['name'], row_id))
+        name_id_val = _extract_name_id(after, row['kind'] or 'row')
+        c.execute('UPDATE name_source_rows SET spec=?, name_id=?, updated_at=?, updated_by=? WHERE id=?',
+                  (after, name_id_val, _now(), handler.user['name'], row_id))
     elif key in TEXT_KEYS:
         after = _clean(key, d.get('value'))
         before = row[key]
@@ -253,6 +254,44 @@ def add_row(handler, c, d):
               (position, kind, customer, _now(), handler.user['name']))
     row_id = c.execute('SELECT last_insert_rowid()').fetchone()[0]
     _history(c, handler.user, '行追加', row_id)
+    return 200, _row_dict(c.execute('SELECT * FROM name_source_rows WHERE id=?', (row_id,)).fetchone())
+
+
+def _next_bigname_kind(c):
+    """既存 row の spec.app.kind の最大値+1。4未満にはしない。"""
+    mx = 0
+    for row in c.execute("SELECT kind, spec FROM name_source_rows WHERE kind='row'"):
+        nid = _extract_name_id(row['spec'], row['kind'])
+        if nid is not None:
+            mx = max(mx, int(nid))
+    return max(mx + 1, 4)
+
+
+def add_bigname_row(handler, c, d=None):
+    """統合ネームラベルの大きな名前ラベル用の行を末尾に1行追加する。既存行は変えない。"""
+    blocked = _owner(handler.user)
+    if blocked:
+        return blocked
+    last = c.execute('SELECT MAX(position) p FROM name_source_rows').fetchone()
+    position = (last['p'] or 0) + 1
+    kind_no = _next_bigname_kind(c)
+    spec = {
+        'label': {'layout': 'BigName', 'size': 'large', 'renderer': 'catalog'},
+        'colors': {'white': True},
+        'input': {'needsName': True},
+        'text': {'showNoteBand': False},
+        'app': {'kind': kind_no, 'pending': '', 'hiddenCustomer': False},
+    }
+    spec_text = _dump_spec(spec)
+    name_id_val = str(kind_no)
+    now = _now()
+    c.execute(
+        'INSERT INTO name_source_rows(position, kind, customer, form_name, dims, spec, name_id, updated_at, updated_by) '
+        'VALUES(?,?,?,?,?,?,?,?,?)',
+        (position, 'row', '', '大名前ラベル', '200×100', spec_text, name_id_val, now, handler.user['name']),
+    )
+    row_id = c.execute('SELECT last_insert_rowid()').fetchone()[0]
+    _history(c, handler.user, '行追加', row_id, None, {'via': 'bigname'}, spec_text, name_id_val)
     return 200, _row_dict(c.execute('SELECT * FROM name_source_rows WHERE id=?', (row_id,)).fetchone())
 
 
