@@ -255,10 +255,11 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
 
             cid = wearer['customer_id']
             key = (cid, old_product)
-            groups.setdefault(key, dict(count=0, old_sizes=set(), rows=[]))
+            groups.setdefault(key, dict(count=0, old_sizes=set(), rows=[], size_rows={}))
             groups[key]['count'] += 1
             groups[key]['old_sizes'].add(old_size)
             groups[key]['rows'].append(row_no)
+            groups[key]['size_rows'].setdefault(old_size, []).append(row_no)
 
             hid = product_map.get(key)
             size = ''
@@ -352,6 +353,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                 size=resolved or '',
                 needs_pick=bool(product and not resolved),
                 options=list(product.get('sizes') or []) if product else [],
+                rows=sorted(info['size_rows'].get(old_size, [])),
             ))
         product_groups.append(dict(
             customer_id=cid,

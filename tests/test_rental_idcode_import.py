@@ -182,6 +182,25 @@ class Schema7AndIdcodeTest(unittest.TestCase):
         # existing barcode conflict
         self.assertEqual(again['counts']['skip_conflict'], 1)
 
+    def test_unresolved_size_rows_list_source_line_numbers(self):
+        rows = [
+            _id_row(MasterCode='R1', KID='K1', 商品コード='OP1', サイズ='LL', 登録年月日='2024-01-01'),
+            _id_row(MasterCode='R2', KID='K1', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-02'),
+            _id_row(MasterCode='R3', KID='K1', 商品コード='OP1', サイズ='LL', 登録年月日='2024-01-03'),
+            _id_row(MasterCode='R4', KID='K1', 商品コード='OP1', サイズ='LL', 登録年月日='2024-01-04'),
+        ]
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        plan = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='id.xlsx',
+            product_map={'1|OP1': 10},
+        ))
+        group = next(g for g in plan['product_groups'] if g['old_product_code'] == 'OP1')
+        by_old = {s['old_size']: s for s in group['sizes']}
+        self.assertTrue(by_old['LL']['needs_pick'])
+        self.assertEqual(by_old['LL']['rows'], [2, 4, 5])
+        self.assertFalse(by_old['M']['needs_pick'])
+        self.assertEqual(by_old['M']['rows'], [3])
+
     def test_product_not_on_wearer_contract_errors_only_that_row(self):
         self.data['products'].append(dict(id=2, code='P2', name='パンツ在庫', color='紺', sizes=['M']))
         self.data['handles'].append(dict(id=20, customer_id=1, product_id=2, embroidery=''))
