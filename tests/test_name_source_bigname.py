@@ -20,6 +20,7 @@ def _db():
     c = sqlite3.connect(':memory:')
     c.row_factory = sqlite3.Row
     c.execute('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)')
+    c.execute('CREATE TABLE orders (id INTEGER PRIMARY KEY, payload TEXT NOT NULL DEFAULT "{}")')
     c.execute('CREATE TABLE users (id INTEGER PRIMARY KEY, login TEXT, name TEXT, role TEXT, active INTEGER DEFAULT 1, must_change INTEGER DEFAULT 0)')
     names.schema(c)
     name_source.schema(c)
