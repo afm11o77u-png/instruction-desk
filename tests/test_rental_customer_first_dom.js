@@ -85,7 +85,11 @@ function makeFetch(state) {
             loaned: customerId ? 1 : 1,
             assigned: 0,
             in_use: customerId ? 1 : 1,
-            in_use_by_service: customerId ? [{ service_type: 'レンタル', count: 1 }] : [{ service_type: 'レンタル', count: 1 }],
+            in_use_by_service: [
+              { service_type: 'レンタル', count: customerId ? 1 : 1 },
+              { service_type: 'リース', count: 0 },
+              { service_type: 'CL', count: 0 },
+            ],
             return_pending: customerId ? 1 : 1,
           }),
         }

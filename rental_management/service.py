@@ -673,8 +673,11 @@ def get(path,data,params):
                 args,
             ):
                 by_service[row['service_type'] or '']=int(row['n'])
-            breakdown=[]
+            # レンタル／リース／CL は0件でも常に出し、クリーニングのみ・その他は1件以上のときだけ
+            always=('レンタル','リース','CL')
+            breakdown=[dict(service_type=service,count=by_service.pop(service,0)) for service in always]
             for service in SERVICES:
+                if service in always:continue
                 n=by_service.pop(service,0)
                 if n:breakdown.append(dict(service_type=service,count=n))
             other=sum(by_service.values())
