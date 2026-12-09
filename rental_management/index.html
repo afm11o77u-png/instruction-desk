@@ -5,26 +5,30 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261209_structure_tree">
+  <link rel="stylesheet" href="/rental/style.css?v=20261209_side_menu">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261124_flow">
   <link rel="stylesheet" href="/view-as.css">
 </head>
 <body>
-  <header>
-    <a class="brand" href="/"><img src="/logo.jpg" alt="エンパイアー"><span>業務管理</span></a>
-    <div>
-      <span id="user-name"></span>
-      <a class="button" href="/" data-workspace-switch>業務を切り替える</a>
-    </div>
-  </header>
-
   <div class="rental-layout">
     <aside class="rental-menu">
-      <p class="menu-title">ユニフォーム管理</p>
-      <nav class="rental-side-nav" aria-label="顧客選択">
+      <div class="rental-brand">
+        <div class="brandrow">
+          <img class="brandlogo" src="/logo.jpg" alt="エンパイアー">
+        </div>
+        <a class="workspace-back" href="/" data-workspace-switch>業務を切り替える</a>
+        <span class="menu-title">ユニフォーム管理</span>
+        <span id="user-name" class="menu-user"></span>
+      </div>
+      <nav class="rental-side-nav" aria-label="ユニフォーム管理メニュー">
         <button id="pick-customer" type="button">顧客を選ぶ</button>
+        <div id="customer-nav" hidden>
+          <button data-tab="home" type="button">概要</button>
+          <button data-tab="contracts" type="button">契約</button>
+          <button data-tab="uniforms" type="button">着用者・制服</button>
+          <button id="menu-change-customer" type="button">顧客を変える</button>
+        </div>
       </nav>
-      <a class="menu-back" href="/" data-workspace-switch>業務を切り替える</a>
     </aside>
 
     <main>
@@ -126,12 +130,6 @@
             <a id="shared-contracts-open" class="button" href="/customer-contracts" hidden>顧客・契約管理で開く</a>
           </div>
         </div>
-
-        <nav id="tabs" class="customer-tabs" aria-label="ユニフォーム台帳">
-          <button data-tab="home" class="active" aria-current="page">概要</button>
-          <button data-tab="contracts">契約</button>
-          <button data-tab="uniforms">着用者・制服</button>
-        </nav>
 
         <section id="home">
           <div id="summary" class="stats"></div>
@@ -315,7 +313,7 @@
 
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261207_idcode2"></script>
-  <script src="/rental/app.js?v=20261209_structure_tree"></script>
+  <script src="/rental/app.js?v=20261209_side_menu"></script>
   <script src="/workspace-switcher.js?v=20261124_flow"></script>
   <script src="/view-as-banner.js"></script>
 </body>

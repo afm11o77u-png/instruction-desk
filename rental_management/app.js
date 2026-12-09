@@ -448,12 +448,15 @@
     $('#customer-workspace').hidden = onPick;
     const legacyBox = $('#legacy-import');
     if (legacyBox) legacyBox.hidden = !onPick || !catalog.canImport;
-    $('#pick-customer').classList.toggle('active', onPick);
-    if (onPick) {
-      $('#pick-customer').setAttribute('aria-current', 'page');
-    } else {
-      $('#pick-customer').removeAttribute('aria-current');
+    const pickBtn = $('#pick-customer');
+    const customerNav = $('#customer-nav');
+    if (pickBtn) {
+      pickBtn.hidden = !onPick;
+      pickBtn.classList.toggle('active', onPick);
+      if (onPick) pickBtn.setAttribute('aria-current', 'page');
+      else pickBtn.removeAttribute('aria-current');
     }
+    if (customerNav) customerNav.hidden = onPick;
     const customer = selectedCustomer();
     if (customer) {
       $('#customer-name').textContent = customer.name;
@@ -461,8 +464,8 @@
       if (tradesEl) { tradesEl.hidden = true; tradesEl.textContent = ''; }
     }
     syncSharedContractLink();
-    document.querySelectorAll('#tabs [data-tab]').forEach((b) => {
-      const active = b.dataset.tab === tab;
+    document.querySelectorAll('.rental-menu [data-tab]').forEach((b) => {
+      const active = !onPick && b.dataset.tab === tab;
       b.classList.toggle('active', active);
       if (active) b.setAttribute('aria-current', 'page');
       else b.removeAttribute('aria-current');
@@ -1632,6 +1635,8 @@
   $('#refresh').onclick = () => loadCatalog().catch(error);
   $('#pick-customer').onclick = () => clearCustomer();
   $('#change-customer').onclick = () => clearCustomer();
+  const menuChange = $('#menu-change-customer');
+  if (menuChange) menuChange.onclick = () => clearCustomer();
   $('#pick-show-unset').onchange = () => renderPickList();
   $('#pick-search').addEventListener('input', (e) => {
     if (!e.isComposing) renderPickList();
