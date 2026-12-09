@@ -385,18 +385,25 @@
   }
 
   function renderSummary(target, s) {
+    const inUse = s.in_use != null ? s.in_use : (Number(s.loaned || 0) + Number(s.assigned || 0));
+    const breakdown = Array.isArray(s.in_use_by_service) ? s.in_use_by_service : [];
     const items = [
       ['拠点', s.sites || 0, 'か所'],
       ['在籍の着用者', s.active_wearers || 0, '人'],
       ['制服個体', s.units, '枚'],
-      ['貸与中', s.loaned, '枚'],
-      ['着用登録中', s.assigned || 0, '枚'],
+      ['使用中', inUse, '枚', breakdown],
       ['退職者の返却待ち', s.return_pending, '枚'],
       ['在庫にないサイズ', s.off_master_size || 0, '枚']
     ];
-    target.innerHTML = items.map(([name, n, unit]) =>
-      `<div class="stat ${(name === '退職者の返却待ち' || name === '在庫にないサイズ') && n ? 'alert' : ''}"><span>${name}</span><strong>${Number(n || 0).toLocaleString()} <small>${unit}</small></strong></div>`
-    ).join('');
+    target.innerHTML = items.map(([name, n, unit, lines]) => {
+      const alert = (name === '退職者の返却待ち' || name === '在庫にないサイズ') && n ? ' alert' : '';
+      const detail = Array.isArray(lines) && lines.length
+        ? `<ul class="stat-breakdown">${lines.map((x) =>
+            `<li>${esc(x.service_type)} ${Number(x.count || 0).toLocaleString()}</li>`
+          ).join('')}</ul>`
+        : '';
+      return `<div class="stat${alert}"><span>${name}</span><strong>${Number(n || 0).toLocaleString()} <small>${unit}</small></strong>${detail}</div>`;
+    }).join('');
   }
 
   function countsFor(customerId) {

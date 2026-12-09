@@ -173,7 +173,7 @@ class RentalStructureTreeTest(unittest.TestCase):
         self.assertIn('構成図', html)
         self.assertNotIn('structure-diagram', html)
         self.assertNotIn('/rental/structure-image', html)
-        self.assertIn('20261209_side_menu', html)
+        self.assertIn('20261209_inuse_card', html)
 
 
 if __name__ == '__main__':
