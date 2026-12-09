@@ -637,6 +637,9 @@ def get(path,data,params):
     with connection(path) as c:
         if entity=='summary':
             counts={t:c.execute('SELECT count(*) FROM '+t+' t WHERE '+where,args).fetchone()[0] for t in ['contracts','wearers','units']}
+            counts['active_wearers']=c.execute("SELECT count(*) FROM wearers t WHERE "+where+" AND t.status='在籍'",args).fetchone()[0]
+            allowed_set=set(allowed)
+            counts['sites']=sum(1 for s in (data.get('sites') or []) if s.get('customer_id') in allowed_set)
             counts['loaned']=c.execute("SELECT count(*) FROM loans t WHERE "+where+" AND t.returned_date IS NULL AND t.relation_type='貸与'",args).fetchone()[0]
             counts['assigned']=c.execute("SELECT count(*) FROM loans t WHERE "+where+" AND t.returned_date IS NULL AND t.relation_type='着用登録'",args).fetchone()[0]
             counts['return_pending']=c.execute("SELECT count(*) FROM loans t JOIN wearers w ON w.id=t.wearer_id WHERE "+where+" AND t.returned_date IS NULL AND t.relation_type='貸与' AND w.status='退職'",args).fetchone()[0]

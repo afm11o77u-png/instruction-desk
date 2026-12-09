@@ -324,8 +324,8 @@
 
   function renderSummary(target, s) {
     const items = [
-      ['契約', s.contracts, '件'],
-      ['着用者', s.wearers, '人'],
+      ['拠点', s.sites || 0, 'か所'],
+      ['在籍の着用者', s.active_wearers || 0, '人'],
       ['制服個体', s.units, '枚'],
       ['貸与中', s.loaned, '枚'],
       ['着用登録中', s.assigned || 0, '枚'],
