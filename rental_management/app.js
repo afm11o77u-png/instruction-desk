@@ -1960,6 +1960,7 @@
       : '<p class="muted">ありません。</p>';
     const groups = (p.product_groups || []).map((g) => {
       const key = g.customer_id + '|' + g.old_product_code;
+      const keepOld = p.keep_old_size || '__keep_old__';
       const sizes = (g.sizes || []).map((s) => {
         if (!s.needs_pick) return `<div class="muted">${esc(s.old_size || '(空)')} → ${esc(s.size || '')}</div>`;
         const rows = Array.isArray(s.rows) ? s.rows : [];
@@ -1970,7 +1971,10 @@
         return `<div><label>${esc(s.old_size || '(空)')}
           <select data-idcode-size="${esc(key)}|${esc(s.old_size)}">
             <option value="">サイズを選ぶ</option>
-            ${(s.options || []).map((o) => `<option value="${esc(o)}"${o === s.size ? ' selected' : ''}>${esc(o)}</option>`).join('')}
+            ${(s.options || []).map((o) => {
+              const label = o === keepOld ? '旧サイズのまま（在庫にないサイズ）' : o;
+              return `<option value="${esc(o)}"${o === s.size ? ' selected' : ''}>${esc(label)}</option>`;
+            }).join('')}
           </select></label>${rowNote}</div>`;
       }).join('');
       return `<div class="legacy-import-map-row">
@@ -1981,7 +1985,7 @@
       </div>`;
     }).join('');
     out.innerHTML = `
-      <p class="legacy-import-summary">総行 ${n.rows || 0} ／ 取込 ${n.import_new || 0} ／ 削除 ${n.deleted || 0} ／ 衝突 ${n.skip_conflict || 0} ／ エラー ${n.errors || 0} ／ 未対応商品 ${n.unresolved_products || 0}・サイズ ${n.unresolved_sizes || 0}</p>
+      <p class="legacy-import-summary">総行 ${n.rows || 0} ／ 取込 ${n.import_new || 0} ／ 削除 ${n.deleted || 0} ／ 衝突 ${n.skip_conflict || 0} ／ エラー ${n.errors || 0} ／ 未対応商品 ${n.unresolved_products || 0}・サイズ ${n.unresolved_sizes || 0} ／ 在庫にないサイズで取り込む：${n.off_master_size || 0}枚</p>
       <h3>旧商品コードの対応</h3>
       <div class="legacy-import-map">${groups || '<p class="muted">ありません。</p>'}</div>
       <details${errors.length ? ' open' : ''}><summary>エラー行（${n.errors || 0}）</summary>${errTable}</details>
