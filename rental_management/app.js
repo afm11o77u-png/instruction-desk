@@ -1870,10 +1870,26 @@
     }
   }
 
+  function loadStructureDiagram() {
+    const box = $('#structure-diagram');
+    const img = $('#structure-diagram-img');
+    if (!box || !img) return;
+    box.hidden = true;
+    img.onload = () => { box.hidden = false; };
+    img.onerror = () => {
+      box.hidden = true;
+      img.removeAttribute('src');
+      img.onload = null;
+      img.onerror = null;
+    };
+    img.src = '/rental/structure-image';
+  }
+
   async function loadCatalog() {
     catalog = await api('/api/rental/catalog');
     $('#user-name').textContent = catalog.user?.name || '';
     $('#pick-customer-select').innerHTML = '<option value=""></option>' + options(sortedCustomers());
+    loadStructureDiagram();
     await loadCustomerCounts();
     const q = new URLSearchParams(location.search);
     const requestedCustomer = q.get('customer_id');
