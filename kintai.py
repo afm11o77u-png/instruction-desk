@@ -4631,6 +4631,9 @@ def handle_get(h, c, path: str):
         ym = _parse_ym(q.get('ym'))
         y, m = ym if ym else (q.get('year') or date.today().year, q.get('month') or date.today().month)
         return 200, kintai_exec_report.bundle(c, y, m, q.get('fiscalYear'), month_hour_summary)
+    if path == '/api/kintai/exec-report/size-sheet-customers':
+        q = _query_map(h)
+        return kintai_exec_report.size_sheet_customers(c, q.get('from'), q.get('to'))
     if path == '/api/kintai/exec-report/xlsx':
         q = _query_map(h)
         ym = _parse_ym(q.get('ym'))
