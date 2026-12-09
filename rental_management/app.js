@@ -983,7 +983,7 @@
     }
     if (entity === 'unit') {
       const barcodeReadonly = row && !r.relabel_needed ? 'readonly' : '';
-      html = `<div class="fields">${customerField(customer)}${field('制服1枚のバーコード（空欄なら自動発行）', 'barcode', r.barcode || '', 'text', 'maxlength="150" ' + barcodeReadonly + ' placeholder="空欄で自動"')}<label class="wide">在庫の商品・加工<select name="customer_product_id" required ${row ? 'disabled' : ''}></select></label><label>サイズ<select name="size" required ${row ? 'disabled' : ''}></select></label>${row ? '' : offMasterSizeFieldsHtml()}<label>個体の状態<select name="status">${['待機', '修理', '廃棄'].map((x) => `<option>${x}</option>`).join('')}</select></label>${!row ? '<label>所有区分の初期値を入れる契約（任意）<select name="ownership_contract"></select></label>' : ''}<label>この1枚の所有区分<select name="ownership" required>${ownershipOptions()}</select></label>${field('登録・取得日', 'acquired_date', r.acquired_date || today(), 'date')}${field('股下(cm)', 'inseam_cm', r.inseam_cm == null ? '' : r.inseam_cm, 'text', 'inputmode="decimal"')}${field('洗濯回数', 'wash_count', r.wash_count == null ? 0 : r.wash_count, 'number', 'min="0" step="1"')}${field('商品枝番号', 'branch_no', r.branch_no || '', 'text', 'maxlength="80"')}<label>ラベル替え<select name="relabel_needed"><option value="0">なし</option><option value="1"${r.relabel_needed ? ' selected' : ''}>あり</option></select></label></div><p class="muted">管理番号は保存時に RU-＋8桁で自動採番します。バーコードを空欄にすると 5 始まりの8桁数字を発行します（管理番号とは別）。</p>${notes}`;
+      html = `<div class="fields">${customerField(customer)}${field('制服1枚のバーコード（空欄なら自動発行）', 'barcode', r.barcode || '', 'text', 'maxlength="150" ' + barcodeReadonly + ' placeholder="空欄で自動"')}<label class="wide">在庫の商品・加工<select name="customer_product_id" required ${row ? 'disabled' : ''}></select></label><label>サイズ<select name="size" required></select></label>${offMasterSizeFieldsHtml()}<label>個体の状態<select name="status">${['待機', '修理', '廃棄'].map((x) => `<option>${x}</option>`).join('')}</select></label>${!row ? '<label>所有区分の初期値を入れる契約（任意）<select name="ownership_contract"></select></label>' : ''}<label>この1枚の所有区分<select name="ownership" required>${ownershipOptions()}</select></label>${field('登録・取得日', 'acquired_date', r.acquired_date || today(), 'date')}${field('股下(cm)', 'inseam_cm', r.inseam_cm == null ? '' : r.inseam_cm, 'text', 'inputmode="decimal"')}${field('洗濯回数', 'wash_count', r.wash_count == null ? 0 : r.wash_count, 'number', 'min="0" step="1"')}${field('商品枝番号', 'branch_no', r.branch_no || '', 'text', 'maxlength="80"')}<label>ラベル替え<select name="relabel_needed"><option value="0">なし</option><option value="1"${r.relabel_needed ? ' selected' : ''}>あり</option></select></label></div><p class="muted">管理番号は保存時に RU-＋8桁で自動採番します。バーコードを空欄にすると 5 始まりの8桁数字を発行します（管理番号とは別）。</p>${notes}`;
     }
     if (entity === 'loan' && ['issue', 'assign'].includes(action)) {
       html = `<div class="fields">${customerField(customer)}<label>開始日<input name="issued_date" type="date" value="${today()}" required></label><label>個体を検索<input data-lookup="units" data-target="unit_id" type="search" placeholder="個体番号・バーコード"></label><label>制服個体<select name="unit_id" required></select></label><label>着用者を検索<input data-lookup="wearers" data-target="wearer_id" type="search" placeholder="社員番号・名前"></label><label>着用者<select name="wearer_id" required></select></label><label>契約を検索<input data-lookup="contracts" data-target="contract_id" type="search" placeholder="契約名"></label><label>適用する契約<select name="contract_id" required></select></label></div><p class="muted">レンタル契約なら貸与、クリーニングのみの契約なら着用登録になります。着用者に紐づけ済みの利用契約を選んでください。1枚の個体を同時に複数人へ登録できません。在庫数量は変わりません。</p>`;
@@ -1145,13 +1145,9 @@
     }
     if (editor.entity === 'unit') {
       payload.customer_product_id = editor.row?.customer_product_id || Number(values.customer_product_id);
-      if (editor.row) {
-        payload.size = editor.row.size;
-      } else {
-        const sizePayload = resolveSizePayload(e.currentTarget);
-        payload.size = sizePayload.size;
-        payload.allow_off_master_size = sizePayload.allow_off_master_size;
-      }
+      const sizePayload = resolveSizePayload(e.currentTarget);
+      payload.size = sizePayload.size;
+      payload.allow_off_master_size = sizePayload.allow_off_master_size;
       payload.wash_count = values.wash_count === '' || values.wash_count == null ? 0 : Number(values.wash_count);
       payload.inseam_cm = values.inseam_cm === '' || values.inseam_cm == null ? '' : values.inseam_cm;
       payload.relabel_needed = values.relabel_needed === '1';
@@ -1314,7 +1310,8 @@
           name: '名称', employee_code: '管理番号', department: '所属部署', service_type: '取引区分',
           default_ownership: '所有区分の初期値', ownership: '所有区分', kind: '契約形態',
           start_date: '契約開始日', end_date: '契約終了日', size_notes: 'サイズ情報',
-          barcode: '個体バーコード', size: 'サイズ', status: '状態', issued_date: '貸与日',
+          barcode: '個体バーコード', size: 'サイズ', size_before: '変更前のサイズ', size_after: '変更後のサイズ',
+          status: '状態', issued_date: '貸与日',
           date: '記録日', notes: '備考', loan_id: '貸与記録番号'
         };
         const items = Object.entries(labels).filter(([key]) => p[key] !== undefined).map(([key, label]) => [label, String(p[key] ?? '')]);

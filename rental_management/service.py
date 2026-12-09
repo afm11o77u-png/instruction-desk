@@ -476,13 +476,15 @@ def save(path,data,user,d):
                 barcode=resolve_unit_barcode(d.get('barcode',''),row) if row else barcode_for_new_unit(c,d.get('barcode',''))
                 extras=unit_extra_fields(d,row)
                 reissuing=bool(row and row.get('relabel_needed') and barcode!=row['barcode'])
-                if row and (row['customer_product_id']!=h['id'] or row['size']!=size or (row['barcode']!=barcode and not reissuing)):
-                    raise ValueError('個体の登録後は、商品・サイズ・バーコードを変更できません。')
+                if row and (row['customer_product_id']!=h['id'] or (row['barcode']!=barcode and not reissuing)):
+                    raise ValueError('個体の登録後は、商品・バーコードを変更できません。')
                 if reissuing:extras['relabel_needed']=0
                 if row and c.execute('SELECT 1 FROM loans WHERE unit_id=? AND returned_date IS NULL',(row['id'],)).fetchone() and status!='待機':raise ValueError('貸与中の個体は、先に返却を記録してください。')
+                size_before=row['size'] if row and row.get('size')!=size else None
                 ident=insert_or_update(c,table,dict(customer_id=cid,asset_code=row['asset_code'] if row else 'PENDING-'+uuid.uuid4().hex,barcode=barcode,customer_product_id=h['id'],product_id=p['id'],size=size,status=status,acquired_date=day(d.get('acquired_date',''),'登録・取得日'),notes=notes,ownership=ownership,**extras),row)
                 if not row:c.execute('UPDATE units SET asset_code=? WHERE id=?',('RU-'+str(ident).zfill(8),ident))
-                snapshot=d
+                snapshot=dict(d,size=size)
+                if size_before:snapshot.update(size_before=size_before,size_after=size)
             emit(c,cid,entity,ident,'変更' if row else '登録',user,snapshot)
             result=dict(ok=True,id=ident)
             if entity=='unit' and not row:
