@@ -61,6 +61,12 @@ function makeFetch(state) {
       const q = new URL(u, 'http://local').searchParams
       const customerId = q.get('customer_id')
       state.orgCalls.push({ customerId })
+      if (state.blockOrg) {
+        await new Promise((resolve) => { state.orgWaiters.push(resolve) })
+      }
+      if (state.failOrg) {
+        return { ok: false, json: async () => ({ error: '構成図の取得に失敗しました' }) }
+      }
       const nodes = Number(customerId) === 1
         ? [
             { id: 'c1', parent_id: null, kind: 'company', name: 'ダミー顧客甲', site_type: '', direct_group_name: '' },
@@ -124,8 +130,15 @@ function makeFetch(state) {
   }
 }
 
-async function boot(search = '/rental', { canWrite = true, customerList = customers } = {}) {
-  const state = { calls: [], recordCalls: [], orgCalls: [], saves: [], canWrite, customers: customerList }
+async function boot(search = '/rental', { canWrite = true, customerList = customers, blockOrg = false, failOrg = false } = {}) {
+  const state = {
+    calls: [], recordCalls: [], orgCalls: [], saves: [], canWrite, customers: customerList,
+    blockOrg, failOrg, orgWaiters: [],
+  }
+  state.releaseOrg = () => {
+    const waiters = state.orgWaiters.splice(0, state.orgWaiters.length)
+    waiters.forEach((resolve) => resolve())
+  }
   const dom = new JSDOM(HTML, { url: 'http://local' + search, runScripts: 'outside-only' })
   const { window } = dom
   window.HTMLDialogElement.prototype.showModal = function showModal() { this.open = true }
@@ -386,6 +399,93 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     uni.window.dispatchEvent(ev2)
     await settle()
     assert.strictEqual(uni.state.orgCalls.length, beforeUni)
+  }
+
+  // k: 応答前でも枠が出て中身が空でない（直接・tabなし・一覧・popstate・pageshow）
+  async function assertPanelWhileBlocked(label, start) {
+    const ctx = await start
+    await settle()
+    assert.ok(!ctx.$('#structure-panel').hidden, label + ': panel visible before org')
+    assert.ok(String(ctx.$('#structure-body').innerHTML || '').trim(), label + ': body not empty')
+    assert.ok(/読み込み中/.test(ctx.$('#structure-body').textContent), label + ': loading')
+    ctx.state.releaseOrg()
+    await settle()
+    assert.ok(ctx.$('#structure-body').textContent.includes('本店') || ctx.$('#structure-body').textContent.includes('拠点'), label + ': after load')
+    return ctx
+  }
+
+  await assertPanelWhileBlocked('deep-home', boot('/rental?customer_id=1&tab=home', { blockOrg: true }))
+  await assertPanelWhileBlocked('deep-no-tab', boot('/rental?customer_id=1', { blockOrg: true }))
+
+  {
+    const pick = await boot('/rental', { blockOrg: true })
+    await settle()
+    assert.ok(pick.$('#structure-panel').hidden, 'pick screen: panel hidden')
+    pick.$('#pick-show-unset').checked = true
+    pick.$('#pick-show-unset').dispatchEvent(new pick.document.defaultView.Event('change', { bubbles: true }))
+    await settle()
+    pick.document.querySelector('[data-pick-customer="1"]').click()
+    await settle()
+    assert.ok(!pick.$('#structure-panel').hidden, 'pick select: panel visible')
+    assert.ok(String(pick.$('#structure-body').innerHTML || '').trim(), 'pick select: body not empty')
+    pick.state.releaseOrg()
+    await settle()
+    assert.ok(pick.$('#structure-body').textContent.includes('本店'))
+  }
+
+  {
+    const hist = await boot('/rental?customer_id=1&tab=home')
+    await settle()
+    hist.$('.rental-menu [data-tab="contracts"]').click()
+    await settle()
+    assert.ok(hist.$('#structure-panel').hidden, 'contracts: panel hidden')
+    hist.state.blockOrg = true
+    hist.window.history.back()
+    await settle()
+    assert.ok(!hist.$('#structure-panel').hidden, 'popstate home: panel visible')
+    assert.ok(String(hist.$('#structure-body').innerHTML || '').trim(), 'popstate home: body not empty')
+    hist.state.releaseOrg()
+    await settle()
+  }
+
+  {
+    const ctx = await boot('/rental?customer_id=1&tab=home')
+    await settle()
+    ctx.state.blockOrg = true
+    const before = ctx.state.orgCalls.length
+    const ev = new ctx.window.Event('pageshow')
+    Object.defineProperty(ev, 'persisted', { value: true })
+    ctx.window.dispatchEvent(ev)
+    await settle()
+    assert.ok(!ctx.$('#structure-panel').hidden, 'pageshow: panel visible')
+    assert.ok(String(ctx.$('#structure-body').innerHTML || '').trim(), 'pageshow: body not empty')
+    assert.ok(ctx.state.orgCalls.length > before)
+    ctx.state.releaseOrg()
+    await settle()
+  }
+
+  // l: API失敗でも枠が残り、再読み込みが出る／タブ切替で枠の表示が切り替わる
+  {
+    const fail = await boot('/rental?customer_id=1&tab=home', { failOrg: true })
+    await settle()
+    assert.ok(!fail.$('#structure-panel').hidden)
+    assert.ok(fail.$('#structure-body').textContent.includes('構成図'))
+    assert.ok(fail.$('[data-structure-reload]'))
+    fail.state.failOrg = false
+    fail.$('[data-structure-reload]').click()
+    await settle()
+    assert.ok(fail.$('#structure-body').textContent.includes('本店'))
+
+    fail.$('.rental-menu [data-tab="contracts"]').click()
+    await settle()
+    assert.ok(fail.$('#structure-panel').hidden)
+    fail.$('.rental-menu [data-tab="uniforms"]').click()
+    await settle()
+    assert.ok(fail.$('#structure-panel').hidden)
+    fail.$('.rental-menu [data-tab="home"]').click()
+    await settle()
+    assert.ok(!fail.$('#structure-panel').hidden)
+    assert.ok(String(fail.$('#structure-body').innerHTML || '').trim())
   }
 
   console.log('ok')

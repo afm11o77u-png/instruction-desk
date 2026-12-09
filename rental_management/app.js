@@ -359,9 +359,27 @@
     return `${rootHtml}<div class="rental-structure-groups">${groups.join('')}</div>`;
   }
 
+  function structureVisible() {
+    return !!(selectedCustomerId && tab === 'home');
+  }
+
+  function syncStructurePanel() {
+    const panel = $('#structure-panel');
+    const link = $('#structure-open');
+    if (!panel) return;
+    const show = structureVisible();
+    panel.hidden = !show;
+    if (show && link) link.href = organizationUrl();
+  }
+
   function structureBodyIsLoading() {
     const body = $('#structure-body');
     return !!(body && /読み込み中/.test(body.textContent || ''));
+  }
+
+  function structureBodyIsEmpty() {
+    const body = $('#structure-body');
+    return !body || !String(body.innerHTML || '').trim();
   }
 
   function recoverStructureIfStuck() {
@@ -369,10 +387,20 @@
     const expectedCustomer = selectedCustomerId;
     queueMicrotask(() => {
       if (ticket !== expectedTicket) return;
-      if (tab !== 'home' || !selectedCustomerId || selectedCustomerId !== expectedCustomer) return;
+      if (!structureVisible() || selectedCustomerId !== expectedCustomer) return;
       if (!structureBodyIsLoading()) return;
       renderStructure(ticket, selectedCustomerId);
     });
+  }
+
+  function ensureStructureVisibleAndLoaded() {
+    if (!structureVisible()) return;
+    const panel = $('#structure-panel');
+    if (!panel) return;
+    if (panel.hidden || structureBodyIsEmpty()) {
+      syncWorkspaceChrome();
+      renderStructure(ticket, selectedCustomerId);
+    }
   }
 
   function shouldApplyStructure(current, requestCustomer) {
@@ -382,18 +410,10 @@
   }
 
   async function renderStructure(current, customerId = selectedCustomerId) {
-    const panel = $('#structure-panel');
     const body = $('#structure-body');
-    const link = $('#structure-open');
-    if (!panel || !body) return;
+    if (!body) return;
     const requestCustomer = customerId != null ? Number(customerId) : null;
-    if (!requestCustomer || tab !== 'home' || selectedCustomerId !== requestCustomer) {
-      panel.hidden = true;
-      body.innerHTML = '';
-      return;
-    }
-    panel.hidden = false;
-    if (link) link.href = organizationUrl();
+    if (!requestCustomer || !structureVisible() || selectedCustomerId !== requestCustomer) return;
     body.innerHTML = '<p class="muted">読み込み中…</p>';
     try {
       const data = await api('/api/rental/organization?customer_id=' + encodeURIComponent(requestCustomer));
@@ -407,7 +427,8 @@
         recoverStructureIfStuck();
         return;
       }
-      body.innerHTML = `<p class="rental-structure-empty">${esc(e.message || '構成図を読めませんでした。')}</p>`;
+      body.innerHTML = `<div class="rental-structure-empty"><p>${esc(e.message || '構成図を読めませんでした。')}</p>`
+        + '<button type="button" data-structure-reload>再読み込み</button></div>';
     }
   }
 
@@ -550,6 +571,7 @@
       $('#status').disabled = !states.length;
       $('#search').disabled = false;
     }
+    syncStructurePanel();
     syncUniformsChrome();
     syncUnitsPrintBar();
   }
@@ -561,11 +583,9 @@
 
   async function refresh() {
     const current = ++ticket;
-    const structureCustomer = selectedCustomerId;
-    const structureTab = tab;
-    const structureJob = (structureTab === 'home' && structureCustomer)
-      ? renderStructure(current, structureCustomer)
-      : renderStructure(current, null);
+    const structureJob = structureVisible()
+      ? renderStructure(current, selectedCustomerId)
+      : Promise.resolve();
     if (!bootError) clearError();
     try {
       if (!selectedCustomerId) {
@@ -597,6 +617,8 @@
     } catch (e) {
       if (current === ticket) error(e);
       await structureJob;
+    } finally {
+      if (current === ticket) ensureStructureVisibleAndLoaded();
     }
   }
 
@@ -2069,6 +2091,7 @@
       await refresh();
     }
     syncSharedContractLink();
+    ensureStructureVisibleAndLoaded();
   }
 
   window.addEventListener('popstate', () => {
@@ -2078,8 +2101,15 @@
   // bfcache から戻ったときは JS が最初から動かないので、概要の構成図・件数を読み直す
   window.addEventListener('pageshow', (event) => {
     if (!event.persisted) return;
-    if (!selectedCustomerId || tab !== 'home') return;
+    if (!structureVisible()) return;
     refresh();
+    ensureStructureVisibleAndLoaded();
+  });
+
+  $('#structure-body')?.addEventListener('click', (e) => {
+    if (!e.target?.closest?.('[data-structure-reload]')) return;
+    if (!structureVisible()) return;
+    renderStructure(ticket, selectedCustomerId);
   });
 
   pickPicker = makePicker(
