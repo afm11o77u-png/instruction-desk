@@ -173,15 +173,17 @@ class RentalStructureTreeTest(unittest.TestCase):
         self.assertIn('構成図', html)
         self.assertNotIn('id="structure-diagram"', html)
         self.assertNotIn('/rental/structure-image', html)
-        self.assertIn('20261210_structure_restore', html)
+        self.assertIn('20261210_structure_unify', html)
         self.assertIn('structure-diagram-height', html)
         self.assertIn('org-diagram-height.js', html)
         # スライダーは構成図の枠より前
         self.assertLess(html.find('structure-diagram-size'), html.find('id="structure-body"'))
         app = (Path(__file__).resolve().parents[1] / 'rental_management' / 'app.js').read_text(encoding='utf-8')
+        self.assertIn('function syncStructurePanel', app)
         self.assertIn("addEventListener('pageshow'", app)
         self.assertIn('event.persisted', app)
-        self.assertIn('recoverStructureIfStuck', app)
+        self.assertIn('ensureStructureVisibleAndLoaded', app)
+        self.assertIn('data-structure-reload', app)
 
 
 if __name__ == '__main__':

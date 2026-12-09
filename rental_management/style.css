@@ -87,6 +87,8 @@ label.off-master-size.checklabel input{width:auto;max-width:none}
 .rental-structure-frame{height:520px;max-height:none;box-sizing:border-box;overflow:auto;border:1px solid #dce6df;border-radius:8px;background:#f7faf7;padding:10px 12px}
 @media(max-width:580px){.rental-structure .org-diagram-size{gap:6px;font-size:12px;flex-wrap:wrap}.rental-structure .org-diagram-size>button{padding:8px;font-size:12px}}
 .rental-structure-empty{margin:0;font-size:13px;color:#5a6f61}
+.rental-structure-empty p{margin:0 0 8px}
+.rental-structure-empty button{margin:0}
 .rental-structure-root{margin:0 0 10px;padding:7px 9px;background:#fff;border:1px solid #c4d8cb;border-radius:6px;max-width:280px}
 .rental-structure-root .kind,.rental-structure-group .kind,.rental-structure-site .kind{display:block;font-size:10px;color:#526e5b;margin:0 0 2px}
 .rental-structure-root strong,.rental-structure-group strong,.rental-structure-site strong{display:block;font-size:13px;line-height:1.3}
