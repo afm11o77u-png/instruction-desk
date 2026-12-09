@@ -80,7 +80,7 @@ class InUseCardTest(unittest.TestCase):
                 dict(service_type='CL', count=1),
             ],
         )
-        # 0件の区分は出ない
+        # クリーニングのみ・その他は0件なら出ない
         types = [x['service_type'] for x in summary['in_use_by_service']]
         self.assertNotIn('クリーニングのみ', types)
         self.assertNotIn('その他', types)
@@ -89,7 +89,23 @@ class InUseCardTest(unittest.TestCase):
         self.assertEqual(overall['in_use'], 4)
         self.assertEqual(overall['in_use_by_service'][0]['service_type'], 'レンタル')
 
-    def test_zero_services_omitted_and_other_bucket(self):
+    def test_always_shows_rental_lease_cl_zeros(self):
+        # 使用中0件でもレンタル／リース／CLは0で出し、クリーニングのみ・その他は出さない
+        summary = r.get(self.path, self.data, dict(entity='summary', customer_id=2))
+        self.assertEqual(summary['in_use'], 0)
+        self.assertEqual(
+            summary['in_use_by_service'],
+            [
+                dict(service_type='レンタル', count=0),
+                dict(service_type='リース', count=0),
+                dict(service_type='CL', count=0),
+            ],
+        )
+        types = [x['service_type'] for x in summary['in_use_by_service']]
+        self.assertNotIn('クリーニングのみ', types)
+        self.assertNotIn('その他', types)
+
+    def test_zero_optional_services_omitted_with_always_rows(self):
         rental = self.contract('レンタル契約', 'レンタル')
         w = self.wearer('E2', [rental])
         unit = self.unit('ONLY1')
@@ -99,7 +115,14 @@ class InUseCardTest(unittest.TestCase):
         ))
         summary = r.get(self.path, self.data, dict(entity='summary', customer_id=1))
         self.assertEqual(summary['in_use'], 1)
-        self.assertEqual(summary['in_use_by_service'], [dict(service_type='レンタル', count=1)])
+        self.assertEqual(
+            summary['in_use_by_service'],
+            [
+                dict(service_type='レンタル', count=1),
+                dict(service_type='リース', count=0),
+                dict(service_type='CL', count=0),
+            ],
+        )
 
     def test_rental_issue_creates_loan_not_assign(self):
         rental = self.contract('レンタル契約', 'レンタル')
