@@ -133,7 +133,10 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     assert.ok($('#global-summary').textContent.includes('在籍の着用者'))
     assert.ok(!$('#global-summary').textContent.includes('契約'))
     assert.ok($('#global-summary').querySelectorAll('.stat').length >= 6)
-    assert.ok(!$('#tabs').closest('#customer-pick'))
+    assert.ok(!$('#tabs'))
+    assert.ok($('#pick-customer'))
+    assert.ok($('#customer-nav').hidden)
+    assert.strictEqual(document.querySelectorAll('[data-workspace-switch]').length, 1)
   }
 
   // b: default filter + toggle + search
@@ -165,14 +168,19 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     assert.strictEqual($('#customer-workspace').hidden, false)
     assert.ok($('#customer-name').textContent.includes('ダミー顧客甲'))
     assert.ok($('#customer-trades').hidden)
+    assert.ok($('#pick-customer').hidden)
+    assert.ok(!$('#customer-nav').hidden)
+    assert.ok($('.rental-menu [data-tab="home"]').classList.contains('active'))
     assert.ok(window.location.search.includes('customer_id=1'))
     assert.ok(window.location.search.includes('tab=home'))
     const before = state.recordCalls.length
-    $('[data-tab="uniforms"]').click()
+    $('.rental-menu [data-tab="uniforms"]').click()
     await settle()
     const after = state.recordCalls.slice(before)
     assert.ok(after.some((c) => c.entity === 'wearers' && c.customerId === '1'))
     assert.ok(window.location.search.includes('tab=uniforms'))
+    assert.ok($('.rental-menu [data-tab="uniforms"]').classList.contains('active'))
+    assert.strictEqual($('.rental-menu [data-tab="uniforms"]').getAttribute('aria-current'), 'page')
   }
 
   // d: deep link uniforms / legacy wearers; invalid customer → pick + error
@@ -181,14 +189,15 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     assert.strictEqual(ok.$('#customer-workspace').hidden, false)
     assert.strictEqual(ok.$('#ledger').hidden, false)
     assert.strictEqual(ok.$('#home').hidden, true)
-    assert.ok(ok.$('#tabs [data-tab="uniforms"]').classList.contains('active'))
+    assert.ok(ok.$('.rental-menu [data-tab="uniforms"]').classList.contains('active'))
+    assert.ok(!ok.$('#tabs'))
 
     const legacy = await boot('/rental?customer_id=1&tab=wearers')
-    assert.ok(legacy.$('#tabs [data-tab="uniforms"]').classList.contains('active'))
+    assert.ok(legacy.$('.rental-menu [data-tab="uniforms"]').classList.contains('active'))
     assert.ok(legacy.window.location.search.includes('tab=uniforms'))
     for (const old of ['units', 'loans']) {
       const alt = await boot('/rental?customer_id=1&tab=' + old)
-      assert.ok(alt.$('#tabs [data-tab="uniforms"]').classList.contains('active'))
+      assert.ok(alt.$('.rental-menu [data-tab="uniforms"]').classList.contains('active'))
       assert.ok(alt.window.location.search.includes('tab=uniforms'))
     }
 
