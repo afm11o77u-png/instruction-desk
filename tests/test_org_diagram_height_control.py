@@ -35,6 +35,10 @@ class OrgDiagramHeightControlTest(unittest.TestCase):
         css = (ROOT / 'rental_management' / 'style.css').read_text(encoding='utf-8')
         self.assertIn('height:520px', css)
         self.assertIn('.stat-main', css)
+        self.assertIn('.stat-breakdown{list-style:none;margin:0;padding:0;display:flex;flex-wrap:nowrap', css)
+        self.assertIn('.stat-breakdown li{font-size:11px', css)
+        self.assertIn('.stat.alert{border-top-color:#bc8c43}', css)
+        self.assertNotIn('background:#fff8f0', css)
 
 
 if __name__ == '__main__':
