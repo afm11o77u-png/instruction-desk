@@ -404,10 +404,10 @@
     }
     const groups = [];
     const commonEntries = forNode('');
-    if (showAll && commonEntries.length) {
+    if (commonEntries.length) {
       groups.push(
         `<section class="rental-structure-group rental-structure-common">`
-        + `<div class="rental-structure-group-head"><span class="kind">顧客共通</span><strong>顧客共通</strong></div>`
+        + `<div class="rental-structure-group-head"><strong>顧客共通</strong></div>`
         + `${structureDepsHtml(commonEntries)}</section>`
       );
     }

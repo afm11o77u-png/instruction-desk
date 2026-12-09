@@ -531,7 +531,9 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     assert.ok(body().includes('本店レンタル'))
     assert.ok(!body().includes('停止契約'))
     assert.ok(!body().includes('北海道'), 'category mode shows first category only')
-    assert.ok(!body().includes('顧客共通'), 'common only in all view')
+    assert.ok(body().includes('顧客共通'), 'common shown in category view')
+    assert.ok(body().includes('全社リース'))
+    assert.strictEqual((body().match(/顧客共通/g) || []).length, 1, 'common heading once')
     assert.ok(ctx.$('#structure-category-btn').textContent.includes('直轄'))
 
     const beforeOrg = ctx.state.orgCalls.length
@@ -546,6 +548,9 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     assert.ok(body().includes('北海道事務'))
     assert.ok(body().includes('北海道CL'))
     assert.ok(!body().includes('本店レンタル'))
+    assert.ok(body().includes('顧客共通'), 'common remains after category change')
+    assert.ok(body().includes('全社リース'))
+    assert.strictEqual((body().match(/顧客共通/g) || []).length, 1)
 
     ctx.$('[data-structure-view="all"]').click()
     await settle()
@@ -556,6 +561,7 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     assert.ok(body().includes('全社リース'))
     assert.ok(body().includes('本店レンタル'))
     assert.ok(!body().includes('停止契約'))
+    assert.strictEqual((body().match(/顧客共通/g) || []).length, 1)
 
     const single = await boot('/rental?customer_id=3&tab=home')
     await settle()
