@@ -73,6 +73,69 @@
   };
   const cid = () => selectedCustomerId;
   const selectedCustomer = () => catalog.customers.find((c) => c.id === selectedCustomerId) || null;
+  const OFF_MASTER_SIZE = '__off_master__';
+
+  function isOffMasterSize(customerProductId, size) {
+    const value = String(size || '').trim();
+    if (!value) return false;
+    const h = catalog.handles.find((x) => x.id === Number(customerProductId));
+    const p = catalog.products.find((x) => x.id === h?.product_id);
+    if (!p) return true;
+    return !(p.sizes || []).includes(value);
+  }
+
+  function sizeWithBadge(size, customerProductId) {
+    const badge = isOffMasterSize(customerProductId, size)
+      ? ' <span class="badge alert-badge">在庫にないサイズ</span>'
+      : '';
+    return esc(size) + badge;
+  }
+
+  function offMasterSizeFieldsHtml() {
+    return `<label class="off-master-size" hidden>手入力サイズ<input name="size_custom" maxlength="40"></label>`
+      + `<label class="off-master-size checklabel" hidden><input type="checkbox" name="allow_off_master_size" value="1">在庫にないサイズで登録する</label>`;
+  }
+
+  function fillSizeOptions(select, product, currentSize = '') {
+    if (!select) return;
+    const sizes = product?.sizes || [];
+    const current = String(currentSize || '').trim();
+    let html = '<option value="">選択してください</option>'
+      + sizes.map((s) => `<option value="${esc(s)}">${esc(s)}</option>`).join('')
+      + `<option value="${OFF_MASTER_SIZE}">在庫にないサイズ（手入力）</option>`;
+    if (current && !sizes.includes(current)) {
+      html += `<option value="${esc(current)}">${esc(current)}</option>`;
+    }
+    select.innerHTML = html;
+    if (current && sizes.includes(current)) select.value = current;
+    else if (current) select.value = current;
+    else select.value = '';
+  }
+
+  function syncOffMasterSizeFields(root) {
+    const box = root || document;
+    const select = box.querySelector('[name=size]');
+    if (!select) return;
+    const off = select.value === OFF_MASTER_SIZE;
+    box.querySelectorAll('.off-master-size').forEach((el) => { el.hidden = !off; });
+    const custom = box.querySelector('[name=size_custom]');
+    if (custom) custom.required = off;
+    const allow = box.querySelector('[name=allow_off_master_size]');
+    if (!off && allow) allow.checked = false;
+  }
+
+  function resolveSizePayload(form) {
+    const values = form instanceof HTMLFormElement
+      ? Object.fromEntries(new FormData(form))
+      : form;
+    if (values.size === OFF_MASTER_SIZE) {
+      return {
+        size: String(values.size_custom || '').trim(),
+        allow_off_master_size: values.allow_off_master_size ? 1 : 0
+      };
+    }
+    return { size: values.size || '', allow_off_master_size: 0 };
+  }
 
   function unitFieldsForPrint(unit) {
     const api = window;
@@ -266,16 +329,17 @@
       ['制服個体', s.units, '枚'],
       ['貸与中', s.loaned, '枚'],
       ['着用登録中', s.assigned || 0, '枚'],
-      ['退職者の返却待ち', s.return_pending, '枚']
+      ['退職者の返却待ち', s.return_pending, '枚'],
+      ['在庫にないサイズ', s.off_master_size || 0, '枚']
     ];
     target.innerHTML = items.map(([name, n, unit]) =>
-      `<div class="stat ${name === '退職者の返却待ち' && n ? 'alert' : ''}"><span>${name}</span><strong>${Number(n || 0).toLocaleString()} <small>${unit}</small></strong></div>`
+      `<div class="stat ${(name === '退職者の返却待ち' || name === '在庫にないサイズ') && n ? 'alert' : ''}"><span>${name}</span><strong>${Number(n || 0).toLocaleString()} <small>${unit}</small></strong></div>`
     ).join('');
   }
 
   function countsFor(customerId) {
     return customerCounts.get(customerId) || {
-      contracts: 0, wearers: 0, units: 0, loaned: 0, assigned: 0, return_pending: 0
+      contracts: 0, wearers: 0, units: 0, loaned: 0, assigned: 0, return_pending: 0, off_master_size: 0
     };
   }
 
@@ -289,7 +353,8 @@
         || counts.units > 0
         || counts.loaned > 0
         || counts.assigned > 0
-        || counts.return_pending > 0;
+        || counts.return_pending > 0
+        || counts.off_master_size > 0;
       if (!showUnset && !hasActivity) return false;
       if (!term) return true;
       return normalize(c.name + ' ' + (c.kana || '')).includes(term);
@@ -598,7 +663,7 @@
             <td class="check-cell"><label class="unit-check"><input type="checkbox" data-unit-check value="${l.unit_id}" aria-label="選択"></label></td>
             <td>${esc(l.barcode)}</td><td>${esc(l.asset_code)}</td>
             <td class="wrap">${esc(productLabel(l.customer_product_id, l.product_id, l.contract_display_name))}${l.relabel_needed ? '<small>ラベル替え</small>' : ''}${l.branch_no ? '<small>枝番 ' + esc(l.branch_no) + '</small>' : ''}${l.inseam_cm != null && l.inseam_cm !== '' ? '<small>股下 ' + esc(l.inseam_cm) + 'cm</small>' : ''}${l.wash_count != null ? '<small>洗濯 ' + esc(l.wash_count) + '</small>' : ''}</td>
-            <td>${esc(l.size)}</td><td>${esc(own)}</td>
+            <td>${sizeWithBadge(l.size, l.customer_product_id)}</td><td>${esc(own)}</td>
             <td><span class="badge">${esc(l.relation_type)}</span></td>
             <td>${esc(l.issued_date)}</td>
             <td>${catalog.canWrite ? `<button type="button" data-return-loan="${l.id}">${retLabel}</button>` : ''}
@@ -618,7 +683,7 @@
           <td><strong>${esc(u.asset_code)}</strong></td>
           <td>${esc(u.barcode)}</td>
           <td class="wrap">${esc(productLabel(u.customer_product_id, u.product_id, u.contract_display_name))}${u.relabel_needed ? '<small>ラベル替え</small>' : ''}${u.branch_no ? '<small>枝番 ' + esc(u.branch_no) + '</small>' : ''}${u.inseam_cm != null && u.inseam_cm !== '' ? '<small>股下 ' + esc(u.inseam_cm) + 'cm</small>' : ''}${u.wash_count != null ? '<small>洗濯 ' + esc(u.wash_count) + '</small>' : ''}</td>
-          <td>${esc(u.size)}</td>
+          <td>${sizeWithBadge(u.size, u.customer_product_id)}</td>
           <td>${esc(u.ownership)}</td>
           <td>
             <button type="button" data-print-unit="${u.id}">ラベル印刷</button>
@@ -646,6 +711,7 @@
           <label>開始日<input name="issued_date" type="date" value="${today()}" required></label>
           <label class="wide">商品・加工<select name="customer_product_id" required>${productOptions(cid())}</select></label>
           <label>サイズ<select name="size" required></select></label>
+          ${offMasterSizeFieldsHtml()}
           <label>所有区分<select name="ownership" required>${ownershipOptions()}</select></label>
           <label>バーコード（空欄なら自動発行）<input name="barcode" maxlength="150" placeholder="空欄で自動"></label>
           <label class="wide">備考<textarea name="notes" rows="2" maxlength="2000"></textarea></label>
@@ -656,13 +722,15 @@
       const syncSize = () => {
         const h = catalog.handles.find((x) => x.id === Number(form.customer_product_id.value));
         const p = catalog.products.find((x) => x.id === h?.product_id);
-        form.size.innerHTML = '<option value="">選択してください</option>' + (p?.sizes || []).map((s) => `<option>${esc(s)}</option>`).join('');
+        fillSizeOptions(form.size, p);
+        syncOffMasterSizeFields(form);
       };
       const syncOwn = () => {
         const opt = form.contract_id.selectedOptions[0];
         if (opt?.dataset.ownership) form.ownership.value = opt.dataset.ownership;
       };
       form.customer_product_id.onchange = syncSize;
+      form.size.onchange = () => syncOffMasterSizeFields(form);
       form.contract_id.onchange = syncOwn;
       syncSize(); syncOwn();
       $('#issue-cancel').onclick = () => { box.hidden = true; box.innerHTML = ''; };
@@ -670,13 +738,15 @@
         e.preventDefault();
         if (busy) return;
         const values = Object.fromEntries(new FormData(form));
+        const sizePayload = resolveSizePayload(form);
         busy = true;
         $('#issue-form-error').textContent = '';
         try {
           const result = await api('/api/rental/save', {
             entity: 'loan', action: 'issue_new', customer_id: cid(),
             wearer_id: selectedWearerId, contract_id: Number(values.contract_id),
-            customer_product_id: Number(values.customer_product_id), size: values.size,
+            customer_product_id: Number(values.customer_product_id), size: sizePayload.size,
+            allow_off_master_size: sizePayload.allow_off_master_size,
             ownership: values.ownership, issued_date: values.issued_date,
             barcode: values.barcode || '', notes: values.notes || ''
           });
@@ -856,10 +926,11 @@
   }
 
   function updateSizes() {
-    const h = catalog.handles.find((h) => h.id === Number($('[name=customer_product_id]').value));
-    const p = catalog.products.find((p) => p.id === h?.product_id);
-    $('[name=size]').innerHTML = '<option value="">選択してください</option>' + (p?.sizes || []).map((s) => `<option>${esc(s)}</option>`).join('');
-    if (editor.row) $('[name=size]').value = editor.row.size;
+    const form = $('#edit-form');
+    const h = catalog.handles.find((x) => x.id === Number($('[name=customer_product_id]').value));
+    const p = catalog.products.find((x) => x.id === h?.product_id);
+    fillSizeOptions($('[name=size]'), p, editor.row?.size || '');
+    syncOffMasterSizeFields(form);
   }
 
   async function openEditor(entity, row = null, action = 'save', unit = null) {
@@ -912,7 +983,7 @@
     }
     if (entity === 'unit') {
       const barcodeReadonly = row && !r.relabel_needed ? 'readonly' : '';
-      html = `<div class="fields">${customerField(customer)}${field('制服1枚のバーコード（空欄なら自動発行）', 'barcode', r.barcode || '', 'text', 'maxlength="150" ' + barcodeReadonly + ' placeholder="空欄で自動"')}<label class="wide">在庫の商品・加工<select name="customer_product_id" required ${row ? 'disabled' : ''}></select></label><label>サイズ<select name="size" required ${row ? 'disabled' : ''}></select></label><label>個体の状態<select name="status">${['待機', '修理', '廃棄'].map((x) => `<option>${x}</option>`).join('')}</select></label>${!row ? '<label>所有区分の初期値を入れる契約（任意）<select name="ownership_contract"></select></label>' : ''}<label>この1枚の所有区分<select name="ownership" required>${ownershipOptions()}</select></label>${field('登録・取得日', 'acquired_date', r.acquired_date || today(), 'date')}${field('股下(cm)', 'inseam_cm', r.inseam_cm == null ? '' : r.inseam_cm, 'text', 'inputmode="decimal"')}${field('洗濯回数', 'wash_count', r.wash_count == null ? 0 : r.wash_count, 'number', 'min="0" step="1"')}${field('商品枝番号', 'branch_no', r.branch_no || '', 'text', 'maxlength="80"')}<label>ラベル替え<select name="relabel_needed"><option value="0">なし</option><option value="1"${r.relabel_needed ? ' selected' : ''}>あり</option></select></label></div><p class="muted">管理番号は保存時に RU-＋8桁で自動採番します。バーコードを空欄にすると 5 始まりの8桁数字を発行します（管理番号とは別）。</p>${notes}`;
+      html = `<div class="fields">${customerField(customer)}${field('制服1枚のバーコード（空欄なら自動発行）', 'barcode', r.barcode || '', 'text', 'maxlength="150" ' + barcodeReadonly + ' placeholder="空欄で自動"')}<label class="wide">在庫の商品・加工<select name="customer_product_id" required ${row ? 'disabled' : ''}></select></label><label>サイズ<select name="size" required ${row ? 'disabled' : ''}></select></label>${row ? '' : offMasterSizeFieldsHtml()}<label>個体の状態<select name="status">${['待機', '修理', '廃棄'].map((x) => `<option>${x}</option>`).join('')}</select></label>${!row ? '<label>所有区分の初期値を入れる契約（任意）<select name="ownership_contract"></select></label>' : ''}<label>この1枚の所有区分<select name="ownership" required>${ownershipOptions()}</select></label>${field('登録・取得日', 'acquired_date', r.acquired_date || today(), 'date')}${field('股下(cm)', 'inseam_cm', r.inseam_cm == null ? '' : r.inseam_cm, 'text', 'inputmode="decimal"')}${field('洗濯回数', 'wash_count', r.wash_count == null ? 0 : r.wash_count, 'number', 'min="0" step="1"')}${field('商品枝番号', 'branch_no', r.branch_no || '', 'text', 'maxlength="80"')}<label>ラベル替え<select name="relabel_needed"><option value="0">なし</option><option value="1"${r.relabel_needed ? ' selected' : ''}>あり</option></select></label></div><p class="muted">管理番号は保存時に RU-＋8桁で自動採番します。バーコードを空欄にすると 5 始まりの8桁数字を発行します（管理番号とは別）。</p>${notes}`;
     }
     if (entity === 'loan' && ['issue', 'assign'].includes(action)) {
       html = `<div class="fields">${customerField(customer)}<label>開始日<input name="issued_date" type="date" value="${today()}" required></label><label>個体を検索<input data-lookup="units" data-target="unit_id" type="search" placeholder="個体番号・バーコード"></label><label>制服個体<select name="unit_id" required></select></label><label>着用者を検索<input data-lookup="wearers" data-target="wearer_id" type="search" placeholder="社員番号・名前"></label><label>着用者<select name="wearer_id" required></select></label><label>契約を検索<input data-lookup="contracts" data-target="contract_id" type="search" placeholder="契約名"></label><label>適用する契約<select name="contract_id" required></select></label></div><p class="muted">レンタル契約なら貸与、クリーニングのみの契約なら着用登録になります。着用者に紐づけ済みの利用契約を選んでください。1枚の個体を同時に複数人へ登録できません。在庫数量は変わりません。</p>`;
@@ -987,6 +1058,7 @@
   $('#edit-form').addEventListener('change', async (e) => {
     try {
       if (e.target.name === 'customer_product_id') updateSizes();
+      if (e.target.name === 'size') syncOffMasterSizeFields($('#edit-form'));
       if (e.target.name === 'service_type') {
         syncContractService();
         $('[name=default_ownership]').value = ['CL', 'クリーニングのみ'].includes(e.target.value) ? '顧客所有' : '自社所有';
@@ -1073,7 +1145,13 @@
     }
     if (editor.entity === 'unit') {
       payload.customer_product_id = editor.row?.customer_product_id || Number(values.customer_product_id);
-      payload.size = editor.row?.size || values.size;
+      if (editor.row) {
+        payload.size = editor.row.size;
+      } else {
+        const sizePayload = resolveSizePayload(e.currentTarget);
+        payload.size = sizePayload.size;
+        payload.allow_off_master_size = sizePayload.allow_off_master_size;
+      }
       payload.wash_count = values.wash_count === '' || values.wash_count == null ? 0 : Number(values.wash_count);
       payload.inseam_cm = values.inseam_cm === '' || values.inseam_cm == null ? '' : values.inseam_cm;
       payload.relabel_needed = values.relabel_needed === '1';
@@ -1158,7 +1236,8 @@
       if (entity === 'units') {
         html = facts([
           ['管理番号', r.asset_code], ['個体バーコード', r.barcode], ['顧客', customerName(r.customer_id)],
-          ['制服', productLabel(r.customer_product_id, r.product_id, r.contract_display_name)], ['サイズ', r.size],
+          ['制服', productLabel(r.customer_product_id, r.product_id, r.contract_display_name)],
+          ['サイズ', r.size + (isOffMasterSize(r.customer_product_id, r.size) ? '（在庫にないサイズ）' : '')],
           ['股下', r.inseam_cm == null || r.inseam_cm === '' ? '' : String(r.inseam_cm) + 'cm'],
           ['洗濯回数', r.wash_count == null ? '' : String(r.wash_count)],
           ['商品枝番号', r.branch_no || ''],

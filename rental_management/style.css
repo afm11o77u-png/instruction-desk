@@ -66,6 +66,8 @@ td.check-cell{width:36px;text-align:center;padding-right:4px}
 .uniforms-issue .fields{margin-top:8px}
 .uniforms-active table{width:100%}
 #uniforms-active .empty{padding:24px}
+label.off-master-size.checklabel{flex-direction:row;align-items:center;gap:8px}
+label.off-master-size.checklabel input{width:auto;max-width:none}
 @media(max-width:760px){.start-cards-two{grid-template-columns:1fr}}
 
 .name-label-row{display:flex;gap:8px;align-items:center}.name-label-row input{flex:1}.name-label-row button{flex:none;white-space:nowrap}
