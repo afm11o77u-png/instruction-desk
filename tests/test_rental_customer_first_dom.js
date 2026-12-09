@@ -10,6 +10,7 @@ const { JSDOM } = require('jsdom')
 
 const ROOT = path.join(__dirname, '..')
 const APP = fs.readFileSync(path.join(ROOT, 'rental_management/app.js'), 'utf8')
+const HEIGHT = fs.readFileSync(path.join(ROOT, 'org-diagram-height.js'), 'utf8')
 const HTML = fs.readFileSync(path.join(ROOT, 'rental_management/index.html'), 'utf8')
   .replace(/<script[\s\S]*?<\/script>/g, '')
 
@@ -159,8 +160,8 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     applyUrl(stack[index])
     window.dispatchEvent(new window.PopStateEvent('popstate', { state: null }))
   }
-  const script = new window.Function(APP)
-  script.call(window)
+  new window.Function(HEIGHT).call(window)
+  new window.Function(APP).call(window)
   await settle()
   return { window, document: window.document, state, $: (s) => window.document.querySelector(s) }
 }
@@ -178,6 +179,13 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     assert.ok(!$('#global-summary').textContent.includes('着用登録中'))
     assert.ok(!$('#global-summary').textContent.includes('契約'))
     assert.ok($('#global-summary').querySelectorAll('.stat').length >= 6)
+    const inUse = [...$('#global-summary').querySelectorAll('.stat')].find((el) => el.textContent.includes('使用中'))
+    assert.ok(inUse)
+    const main = inUse.querySelector('.stat-main')
+    assert.ok(main)
+    assert.ok(main.querySelector('strong'))
+    assert.ok(main.querySelector('.stat-breakdown'))
+    assert.ok(main.querySelector('strong').compareDocumentPosition(main.querySelector('.stat-breakdown')) & 4)
     assert.ok(!$('#tabs'))
     assert.ok($('#pick-customer'))
     assert.ok($('#customer-nav').hidden)
@@ -310,6 +318,11 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     assert.ok(deep.state.orgCalls.some((c) => c.customerId === '1'))
     assert.ok(!deep.$('#structure-panel').hidden)
     assert.ok(deep.$('#structure-body').textContent.includes('本店'))
+    const size = deep.$('#structure-diagram-size')
+    const body = deep.$('#structure-body')
+    assert.ok(size)
+    assert.ok(size.compareDocumentPosition(body) & 4) // size precedes body
+    assert.ok(deep.$('#summary .stat-main .stat-breakdown'))
 
     const nav = await boot('/rental?customer_id=1&tab=uniforms')
     await settle()

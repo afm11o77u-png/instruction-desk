@@ -415,8 +415,24 @@
             `<li>${esc(x.service_type)} ${Number(x.count || 0).toLocaleString()}</li>`
           ).join('')}</ul>`
         : '';
-      return `<div class="stat${alert}"><span>${name}</span><strong>${Number(n || 0).toLocaleString()} <small>${unit}</small></strong>${detail}</div>`;
+      return `<div class="stat${alert}"><span>${name}</span><div class="stat-main"><strong>${Number(n || 0).toLocaleString()} <small>${unit}</small></strong>${detail}</div></div>`;
     }).join('');
+  }
+
+  function bindStructureHeight() {
+    if (!window.InstructionDeskDiagramHeight || typeof InstructionDeskDiagramHeight.bind !== 'function') return;
+    InstructionDeskDiagramHeight.bind({
+      frame: '#structure-body',
+      input: '#structure-diagram-height',
+      output: '#structure-diagram-height-value',
+      reset: '#structure-diagram-height-reset',
+      size: '#structure-diagram-size',
+      storageKey: 'instruction-desk.rental-structure-height',
+      defaultHeight: 520,
+      min: 400,
+      max: 1600,
+      step: 50
+    });
   }
 
   function countsFor(customerId) {
@@ -2273,5 +2289,6 @@
     runIdcodePreview(true);
   });
 
+  bindStructureHeight();
   loadCatalog().catch(error);
 })();

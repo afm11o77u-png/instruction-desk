@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261209_structure_reload">
+  <link rel="stylesheet" href="/rental/style.css?v=20261209_compact_cards">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261124_flow">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -137,6 +137,12 @@
             <div class="section-title">
               <h2>構成図</h2>
               <a id="structure-open" href="/customer-contracts?page=organization">顧客・契約管理で開く</a>
+            </div>
+            <div class="org-diagram-size" id="structure-diagram-size">
+              <label for="structure-diagram-height">図の高さ</label>
+              <input id="structure-diagram-height" title="ホイールを上に回すと高く、下に回すと低くなります。" type="range" min="400" max="1600" step="50" value="520">
+              <output id="structure-diagram-height-value" for="structure-diagram-height">520px</output>
+              <button id="structure-diagram-height-reset" type="button">標準に戻す</button>
             </div>
             <div id="structure-body" class="rental-structure-frame" aria-live="polite"></div>
           </section>
@@ -313,7 +319,8 @@
 
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261207_idcode2"></script>
-  <script src="/rental/app.js?v=20261209_structure_reload"></script>
+  <script src="/org-diagram-height.js?v=20261209_compact_cards"></script>
+  <script src="/rental/app.js?v=20261209_compact_cards"></script>
   <script src="/workspace-switcher.js?v=20261124_flow"></script>
   <script src="/view-as-banner.js"></script>
 </body>
