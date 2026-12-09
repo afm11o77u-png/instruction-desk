@@ -2171,6 +2171,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 handlers={'/api/name-source/save':name_source.save_cell,'/api/name-source/add':name_source.add_row,
                     '/api/name-source/add-bigname':name_source.add_bigname_row,
                     '/api/name-source/add-dept-name-pair':name_source.add_dept_name_pair_row,
+                    '/api/name-source/add-dept-name-pair35':name_source.add_dept_name_pair35_row,
                     '/api/name-source/set-layout':name_source.set_layout,
                     '/api/name-source/delete':name_source.delete_row,'/api/name-source/import':name_source.import_excel,
                     '/api/name-source/import-json':name_source.import_json,

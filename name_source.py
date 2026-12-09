@@ -299,8 +299,22 @@ BIGNAME_FORM_NAME = '大名前ラベル'
 BIGNAME_DIMS = '200×100'
 DEPT_PAIR_FORM_NAME = '部署・氏名2段（左右50×24）'
 DEPT_PAIR_DIMS = '100×24（50×24を左右に2枚）'
+DEPT_PAIR35_FORM_NAME = '部署・氏名2段（左右50×35）'
+DEPT_PAIR35_DIMS = '100×35（50×35を左右に2枚）'
 DEPT_PAIR_LINES = '2段（上は部署名と役職、下は氏名）、または1段'
-SWITCHABLE_LAYOUTS = ('BigName', 'DeptNamePair')
+SWITCHABLE_LAYOUTS = ('BigName', 'DeptNamePair', 'DeptNamePair35')
+LAYOUT_FORM_NAMES = {
+    'BigName': BIGNAME_FORM_NAME,
+    'DeptNamePair': DEPT_PAIR_FORM_NAME,
+    'DeptNamePair35': DEPT_PAIR35_FORM_NAME,
+}
+LAYOUT_DIMS = {
+    'BigName': BIGNAME_DIMS,
+    'DeptNamePair': DEPT_PAIR_DIMS,
+    'DeptNamePair35': DEPT_PAIR35_DIMS,
+}
+PRESET_FORM_NAMES = frozenset(('', BIGNAME_FORM_NAME, DEPT_PAIR_FORM_NAME, DEPT_PAIR35_FORM_NAME))
+PRESET_DIMS = frozenset(('', BIGNAME_DIMS, DEPT_PAIR_DIMS, DEPT_PAIR35_DIMS))
 
 
 def _layout_of_spec(spec_value):
@@ -343,8 +357,31 @@ def add_dept_name_pair_row(handler, c, d=None):
     return 200, _row_dict(c.execute('SELECT * FROM name_source_rows WHERE id=?', (row_id,)).fetchone())
 
 
+def add_dept_name_pair35_row(handler, c, d=None):
+    """統合ネームラベルの部署・氏名2段（50×35）用の行を末尾に1行追加する。既存行は変えない。"""
+    blocked = _owner(handler.user)
+    if blocked:
+        return blocked
+    last = c.execute('SELECT MAX(position) p FROM name_source_rows').fetchone()
+    position = (last['p'] or 0) + 1
+    kind_no = _next_bigname_kind(c)
+    spec = _dept_pair_spec(kind_no, 'DeptNamePair35')
+    spec_text = _dump_spec(spec)
+    name_id_val = str(kind_no)
+    now = _now()
+    c.execute(
+        'INSERT INTO name_source_rows(position, kind, customer, form_name, dims, lines, font, spec, name_id, updated_at, updated_by) '
+        'VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+        (position, 'row', '', DEPT_PAIR35_FORM_NAME, DEPT_PAIR35_DIMS, DEPT_PAIR_LINES, '',
+         spec_text, name_id_val, now, handler.user['name']),
+    )
+    row_id = c.execute('SELECT last_insert_rowid()').fetchone()[0]
+    _history(c, handler.user, '行追加', row_id, None, {'via': 'dept_name_pair35'}, spec_text, name_id_val)
+    return 200, _row_dict(c.execute('SELECT * FROM name_source_rows WHERE id=?', (row_id,)).fetchone())
+
+
 def set_layout(handler, c, d):
-    """kind=row の行の label.layout を BigName / DeptNamePair に切り替える。"""
+    """kind=row の行の label.layout を BigName / DeptNamePair / DeptNamePair35 に切り替える。"""
     blocked = _owner(handler.user)
     if blocked:
         return blocked
@@ -380,23 +417,20 @@ def set_layout(handler, c, d):
 
     form_name = row['form_name'] or ''
     dims = row['dims'] or ''
-    if layout == 'DeptNamePair':
-        if form_name in ('', BIGNAME_FORM_NAME):
-            form_name = DEPT_PAIR_FORM_NAME
-        if dims in ('', BIGNAME_DIMS):
-            dims = DEPT_PAIR_DIMS
-    else:
-        if form_name in ('', DEPT_PAIR_FORM_NAME):
-            form_name = BIGNAME_FORM_NAME
-        if dims in ('', DEPT_PAIR_DIMS):
-            dims = BIGNAME_DIMS
+    font = row['font'] or ''
+    if form_name in PRESET_FORM_NAMES:
+        form_name = LAYOUT_FORM_NAMES[layout]
+    if dims in PRESET_DIMS:
+        dims = LAYOUT_DIMS[layout]
+    if layout in ('DeptNamePair', 'DeptNamePair35'):
+        font = ''
 
     spec_text = _dump_spec(spec)
     name_id_val = _extract_name_id(spec, 'row')
     now = _now()
     c.execute(
-        'UPDATE name_source_rows SET form_name=?, dims=?, spec=?, name_id=?, updated_at=?, updated_by=? WHERE id=?',
-        (form_name, dims, spec_text, name_id_val, now, handler.user['name'], row_id),
+        'UPDATE name_source_rows SET form_name=?, dims=?, font=?, spec=?, name_id=?, updated_at=?, updated_by=? WHERE id=?',
+        (form_name, dims, font, spec_text, name_id_val, now, handler.user['name'], row_id),
     )
     _history(
         c, handler.user, '形式変更', row_id, None,

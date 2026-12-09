@@ -7,7 +7,7 @@ function nsMount(){
  if(document.getElementById('namesourcedesk'))return;
  const base=document.getElementById('nameinfodesk');if(!base)return;
  const sec=document.createElement('section');sec.id='namesourcedesk';sec.hidden=true;
- sec.innerHTML=`<form id="nsbar"><input id="nsq" placeholder="絞り込み" maxlength="80" aria-label="絞り込み"><button type="button" class="primary" id="nsdiffopen">差分を確認</button><button type="button" id="nsexport">Excel書き出し</button><button type="button" id="nsimport" hidden>Excel取り込み</button><button type="button" id="nsadd" hidden>行を追加</button><input type="file" id="nsfile" accept=".xlsx" hidden></form><div id="nsbignamebar" hidden><button type="button" id="nsaddbigname">大名前ラベルを追加</button><button type="button" id="nsadddeptpair">部署・氏名2段を追加</button></div><p id="nsstatus"></p><div class="nswrap"><table id="nstable"></table></div><div id="nsjsonbox" hidden><button type="button" id="nsjsonopen">JSON取り込み</button><input type="file" id="nsjsonfile" accept=".json,application/json" hidden><div id="nsjsonpre" hidden><p id="nsjsoncounts"></p><ul id="nsjsonerrors"></ul><div id="nsjsondiff"></div><div class="nsjsonact"><button type="button" class="primary" id="nsjsonapply" hidden>反映</button><button type="button" id="nsjsoncancel">閉じる</button></div></div></div><details id="nsapikeybox" hidden><summary>APIキー</summary><div class="nsakbody"><form id="nsapikeyform"><input id="nsapikeypc" placeholder="PC名" maxlength="80" aria-label="PC名"><button type="submit">発行</button></form><div id="nsapikeynew" hidden><code id="nsapikeyval"></code><button type="button" id="nsapikeycopy">コピー</button><small>一度だけ表示されます。</small></div><table id="nsapikeytable"><thead><tr><th>PC名</th><th>作成日</th><th>最終使用日</th><th></th></tr></thead><tbody></tbody></table></div></details>`;
+ sec.innerHTML=`<form id="nsbar"><input id="nsq" placeholder="絞り込み" maxlength="80" aria-label="絞り込み"><button type="button" class="primary" id="nsdiffopen">差分を確認</button><button type="button" id="nsexport">Excel書き出し</button><button type="button" id="nsimport" hidden>Excel取り込み</button><button type="button" id="nsadd" hidden>行を追加</button><input type="file" id="nsfile" accept=".xlsx" hidden></form><div id="nsbignamebar" hidden><button type="button" id="nsaddbigname">大名前ラベルを追加</button><button type="button" id="nsadddeptpair">部署・氏名2段を追加</button><button type="button" id="nsadddeptpair35">部署・氏名2段（50×35）を追加</button></div><p id="nsstatus"></p><div class="nswrap"><table id="nstable"></table></div><div id="nsjsonbox" hidden><button type="button" id="nsjsonopen">JSON取り込み</button><input type="file" id="nsjsonfile" accept=".json,application/json" hidden><div id="nsjsonpre" hidden><p id="nsjsoncounts"></p><ul id="nsjsonerrors"></ul><div id="nsjsondiff"></div><div class="nsjsonact"><button type="button" class="primary" id="nsjsonapply" hidden>反映</button><button type="button" id="nsjsoncancel">閉じる</button></div></div></div><details id="nsapikeybox" hidden><summary>APIキー</summary><div class="nsakbody"><form id="nsapikeyform"><input id="nsapikeypc" placeholder="PC名" maxlength="80" aria-label="PC名"><button type="submit">発行</button></form><div id="nsapikeynew" hidden><code id="nsapikeyval"></code><button type="button" id="nsapikeycopy">コピー</button><small>一度だけ表示されます。</small></div><table id="nsapikeytable"><thead><tr><th>PC名</th><th>作成日</th><th>最終使用日</th><th></th></tr></thead><tbody></tbody></table></div></details>`;
  base.after(sec);
  const dlg=document.createElement('dialog');dlg.id='nsdiff';
  dlg.innerHTML=`<div class="dialoghead"><h2>差分</h2><span id="nscounts"></span><button type="button" id="nsrelink" hidden>再照合</button><button type="button" class="quiet" id="nsdiffclose">閉じる ×</button></div><div class="dialogbody" id="nsdiffbody"></div><div class="dialog-actions"><button type="button" class="primary" id="nsapply" hidden>反映</button></div>`;
@@ -20,6 +20,7 @@ function nsMount(){
  $('#nsadd').onclick=()=>nsAdd(null);
  $('#nsaddbigname').onclick=()=>nsAddBigname();
  $('#nsadddeptpair').onclick=()=>nsAddDeptPair();
+ $('#nsadddeptpair35').onclick=()=>nsAddDeptPair35();
  $('#nsdiffopen').onclick=()=>nsDiff(false);
  $('#nsrelink').onclick=()=>nsDiff(true);
  $('#nsdiffclose').onclick=()=>dlg.close();
@@ -74,10 +75,11 @@ function nsRowLayout(r){
 function nsLayoutSelect(r){
  if(!r||r.kind!=='row')return '';
  const layout=nsRowLayout(r);
- if(!['BigName','DeptNamePair',''].includes(layout))return '';
+ if(!['BigName','DeptNamePair','DeptNamePair35',''].includes(layout))return '';
  return `<label class="nslayout">形式<select data-ns-layout>
   <option value="BigName"${layout==='BigName'?' selected':''}>大名前</option>
   <option value="DeptNamePair"${layout==='DeptNamePair'?' selected':''}>部署・氏名2段</option>
+  <option value="DeptNamePair35"${layout==='DeptNamePair35'?' selected':''}>部署・氏名2段（左右50×35）</option>
  </select></label>`;
 }
 function nsClick(e){
@@ -114,6 +116,9 @@ async function nsAddBigname(){
 }
 async function nsAddDeptPair(){
  try{const row=await api('/api/name-source/add-dept-name-pair',{});await loadNameSource();const tr=document.querySelector(`#nstable tr[data-id="${row.id}"]`);if(tr){tr.scrollIntoView({block:'center'});tr.classList.add('nsnew')}}catch(e){toast(e.message)}
+}
+async function nsAddDeptPair35(){
+ try{const row=await api('/api/name-source/add-dept-name-pair35',{});await loadNameSource();const tr=document.querySelector(`#nstable tr[data-id="${row.id}"]`);if(tr){tr.scrollIntoView({block:'center'});tr.classList.add('nsnew')}}catch(e){toast(e.message)}
 }
 async function nsLayoutChange(e){
  const sel=e.target.closest('[data-ns-layout]');if(!sel)return;
