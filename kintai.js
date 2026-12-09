@@ -910,6 +910,13 @@
     `;
   }
 
+  function syncExecSizeSheetMonths(ym) {
+    const from = $('#kintaiexecssfrom');
+    const to = $('#kintaiexecssto');
+    if (from && !from.value) from.value = ym || '';
+    if (to && !to.value) to.value = ym || '';
+  }
+
   function paintExecReport(data) {
     execReportData = data || null;
     execContractsDirty = false;
@@ -917,6 +924,7 @@
     if (el && data && data.year && data.month) {
       el.value = `${data.year}-${String(data.month).padStart(2, '0')}`;
     }
+    syncExecSizeSheetMonths(currentExecYm());
     const slotCount = Math.max(
       6,
       (data && data.newContracts && data.newContracts.length) || 0,
@@ -1007,6 +1015,50 @@
     renderExecContractRows('kintaiexecnewbody', newList, 'new');
     renderExecContractRows('kintaiexecrenbody', renList, 'renewal');
     execContractsDirty = true;
+  }
+
+  async function importExecFromSizeSheets() {
+    if (!canKintai()) throw Error('マーク管理の権限がありません。');
+    if (!execReportData) throw Error('対象月の報告を読み込んでからやり直してください。');
+    const from = ($('#kintaiexecssfrom')?.value || '').trim();
+    const to = ($('#kintaiexecssto')?.value || '').trim();
+    const target = $('#kintaiexecsstarget')?.value === 'new' ? 'new' : 'renewal';
+    const data = await api(`/api/kintai/exec-report/size-sheet-customers?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+    const customers = Array.isArray(data?.customers) ? data.customers : [];
+    if (!customers.length) {
+      toast('該当するサイズ表はありません');
+      return;
+    }
+    let newList = collectExecSide('kintaiexecnewbody');
+    let renList = collectExecSide('kintaiexecrenbody');
+    const targetList = target === 'new' ? newList : renList;
+    const otherList = target === 'new' ? renList : newList;
+    const existing = new Set(targetList.map(r => (r.customer || '').trim()).filter(Boolean));
+    let skippedFull = 0;
+    for (const item of customers) {
+      const name = String(item?.customer || '').trim();
+      const people = Number(item?.people || 0);
+      if (name && existing.has(name)) continue;
+      let idx = targetList.findIndex(r => !(r.customer || '').trim());
+      if (idx < 0) {
+        if (targetList.length >= 30) {
+          skippedFull += 1;
+          continue;
+        }
+        targetList.push({ customer: '', period: '', note: '' });
+        otherList.push({ customer: '', period: '', note: '' });
+        idx = targetList.length - 1;
+      }
+      const row = targetList[idx] || { customer: '', period: '', note: '' };
+      row.customer = name;
+      if (!(row.note || '').trim()) row.note = `${people}名`;
+      targetList[idx] = row;
+      if (name) existing.add(name);
+    }
+    renderExecContractRows('kintaiexecnewbody', newList, 'new');
+    renderExecContractRows('kintaiexecrenbody', renList, 'renewal');
+    execContractsDirty = true;
+    if (skippedFull) toast(`${skippedFull}件は入りませんでした`);
   }
 
   async function saveExecContracts(silent) {
@@ -1904,6 +1956,8 @@
     });
     const execAdd = $('#kintaiexecaddslot');
     if (execAdd) execAdd.onclick = () => addExecContractSlot();
+    const execSsImport = $('#kintaiexecssimport');
+    if (execSsImport) execSsImport.onclick = () => importExecFromSizeSheets().catch(e => toast(e.message));
     const execSave = $('#kintaiexecsave');
     if (execSave) execSave.onclick = () => saveExecContracts(false).catch(e => toast(e.message));
     const execXlsx = $('#kintaiexecxlsx');
