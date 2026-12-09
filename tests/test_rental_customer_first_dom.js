@@ -67,6 +67,8 @@ function makeFetch(state) {
           json: async () => ({
             contracts: customerId ? 1 : 2,
             wearers: customerId ? 2 : 3,
+            active_wearers: customerId ? 1 : 2,
+            sites: customerId ? 1 : 2,
             units: customerId ? 3 : 4,
             loaned: customerId ? 1 : 1,
             assigned: 0,
@@ -127,7 +129,9 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     const { $, document } = await boot('/rental')
     assert.strictEqual($('#customer-pick').hidden, false)
     assert.strictEqual($('#customer-workspace').hidden, true)
-    assert.ok($('#global-summary').textContent.includes('契約'))
+    assert.ok($('#global-summary').textContent.includes('拠点'))
+    assert.ok($('#global-summary').textContent.includes('在籍の着用者'))
+    assert.ok(!$('#global-summary').textContent.includes('契約'))
     assert.ok($('#global-summary').querySelectorAll('.stat').length >= 6)
     assert.ok(!$('#tabs').closest('#customer-pick'))
   }
