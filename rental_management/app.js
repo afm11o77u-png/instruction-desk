@@ -45,6 +45,9 @@
   let pickPicker = null;
   let customerListTarget = null;
   let bootError = '';
+  let structureCache = null;
+  let structureView = 'category';
+  let structureCategoryKey = null;
 
   const titles = {
     contracts: '契約台帳',
@@ -331,6 +334,47 @@
     return u.pathname + u.search;
   }
 
+  function structureDirectName(root) {
+    return String(root?.direct_group_name || '').trim() || '直下';
+  }
+
+  function structureCategories(nodes) {
+    const list = Array.isArray(nodes) ? nodes : [];
+    const root = list.find((n) => n.kind === 'company');
+    const regions = list.filter((n) => n.kind === 'region');
+    const directSites = root ? list.filter((n) => n.parent_id === root.id && n.kind === 'site') : [];
+    const cats = [];
+    if (root && directSites.length) {
+      cats.push({ key: '__direct__', name: structureDirectName(root) });
+    }
+    regions.forEach((region) => {
+      cats.push({ key: String(region.id), name: region.name || '' });
+    });
+    return cats;
+  }
+
+  function structureEntriesForCustomer(customerId) {
+    return (catalog.common_contracts || []).filter((entry) =>
+      Number(entry.customer_id) === Number(customerId) && entry.contract && entry.contract.active !== false
+    );
+  }
+
+  function structureDepsHtml(entries) {
+    if (!entries.length) return '';
+    const byDep = new Map();
+    entries.forEach((entry) => {
+      const key = String(entry.department_id || entry.department || '');
+      if (!byDep.has(key)) byDep.set(key, { name: entry.department || '', contracts: [] });
+      byDep.get(key).contracts.push(entry);
+    });
+    return `<ul class="rental-structure-deps">${[...byDep.values()].map((dep) =>
+      `<li class="rental-structure-dep"><span class="kind">部署</span><strong>${esc(dep.name)}</strong>`
+      + `<ul class="rental-structure-contracts">${dep.contracts.map((entry) =>
+        `<li class="rental-structure-contract">${esc(entry.contract?.name || '')}</li>`
+      ).join('')}</ul></li>`
+    ).join('')}</ul>`;
+  }
+
   function structureHtml(nodes) {
     const list = Array.isArray(nodes) ? nodes : [];
     const sites = list.filter((n) => n.kind === 'site');
@@ -338,25 +382,108 @@
     const root = list.find((n) => n.kind === 'company');
     const regions = list.filter((n) => n.kind === 'region');
     const childSites = (parentId) => list.filter((n) => n.parent_id === parentId && n.kind === 'site');
+    const entries = structureEntriesForCustomer(selectedCustomerId);
+    const forNode = (nodeId) => entries.filter((entry) => String(entry.node_id || '') === String(nodeId || ''));
     const siteItem = (n) => {
       const type = String(n.site_type || '').trim();
-      return `<li class="rental-structure-site"><span class="kind">拠点</span><strong>${esc(n.name || '')}</strong>${type ? `<small>${esc(type)}</small>` : ''}</li>`;
+      return `<li class="rental-structure-site"><span class="kind">拠点</span><strong>${esc(n.name || '')}</strong>`
+        + `${type ? `<small>${esc(type)}</small>` : ''}${structureDepsHtml(forNode(n.id))}</li>`;
     };
-    const siteGrid = (items) => `<ul class="rental-structure-sites">${items.map(siteItem).join('')}</ul>`;
+    const siteGrid = (items) => items.length
+      ? `<ul class="rental-structure-sites">${items.map(siteItem).join('')}</ul>`
+      : '';
     const categoryHead = (name) => `<div class="rental-structure-group-head"><span class="kind">カテゴリ</span><strong>${esc(name)}</strong></div>`;
-    const directName = String(root?.direct_group_name || '').trim() || '直下';
-    const directSites = root ? childSites(root.id) : [];
+    const categoryBlock = (name, siteItems, scopeEntries) =>
+      `<section class="rental-structure-group">${categoryHead(name)}${siteGrid(siteItems)}${structureDepsHtml(scopeEntries)}</section>`;
+    const cats = structureCategories(list);
+    const showAll = structureView === 'all' || cats.length <= 1;
+    let selectedKey = structureCategoryKey;
+    if (!showAll) {
+      if (!selectedKey || !cats.some((c) => c.key === selectedKey)) selectedKey = cats[0]?.key || null;
+      structureCategoryKey = selectedKey;
+    }
     const groups = [];
-    if (root && directSites.length) {
-      groups.push(`<section class="rental-structure-group">${categoryHead(directName)}${siteGrid(directSites)}</section>`);
+    const commonEntries = forNode('');
+    if (showAll && commonEntries.length) {
+      groups.push(
+        `<section class="rental-structure-group rental-structure-common">`
+        + `<div class="rental-structure-group-head"><span class="kind">顧客共通</span><strong>顧客共通</strong></div>`
+        + `${structureDepsHtml(commonEntries)}</section>`
+      );
+    }
+    const includeDirect = showAll || selectedKey === '__direct__';
+    const directSites = root ? childSites(root.id) : [];
+    if (includeDirect && root && directSites.length) {
+      groups.push(categoryBlock(structureDirectName(root), directSites, []));
     }
     regions.forEach((region) => {
-      groups.push(`<section class="rental-structure-group">${categoryHead(region.name || '')}${siteGrid(childSites(region.id))}</section>`);
+      if (!showAll && selectedKey !== String(region.id)) return;
+      groups.push(categoryBlock(region.name || '', childSites(region.id), forNode(region.id)));
     });
     const rootHtml = root
       ? `<div class="rental-structure-root"><span class="kind">顧客・会社</span><strong>${esc(root.name || '')}</strong></div>`
       : '';
     return `${rootHtml}<div class="rental-structure-groups">${groups.join('')}</div>`;
+  }
+
+  function resetStructureViewState() {
+    structureCache = null;
+    structureView = 'category';
+    structureCategoryKey = null;
+    const pop = $('#structure-category-pop');
+    if (pop) pop.hidden = true;
+  }
+
+  function syncStructureViewBar() {
+    const bar = $('#structure-view-bar');
+    const wrap = $('#structure-category-wrap');
+    const btn = $('#structure-category-btn');
+    if (!bar) return;
+    const nodes = structureCache?.customerId === selectedCustomerId ? (structureCache.nodes || []) : [];
+    const cats = structureCategories(nodes);
+    const showControls = structureVisible() && structureCache?.customerId === selectedCustomerId && cats.length > 1;
+    bar.hidden = !showControls;
+    if (!showControls) {
+      if (wrap) wrap.hidden = true;
+      return;
+    }
+    document.querySelectorAll('[data-structure-view]').forEach((el) => {
+      const on = el.dataset.structureView === structureView;
+      el.setAttribute('aria-pressed', on ? 'true' : 'false');
+      el.classList.toggle('active', on);
+    });
+    const showPick = structureView === 'category';
+    if (wrap) wrap.hidden = !showPick;
+    if (showPick && btn) {
+      if (!structureCategoryKey || !cats.some((c) => c.key === structureCategoryKey)) {
+        structureCategoryKey = cats[0].key;
+      }
+      const current = cats.find((c) => c.key === structureCategoryKey) || cats[0];
+      btn.textContent = current.name;
+    }
+  }
+
+  function paintStructure() {
+    const body = $('#structure-body');
+    if (!body || !structureVisible()) return;
+    if (!structureCache || structureCache.customerId !== selectedCustomerId) return;
+    body.innerHTML = structureHtml(structureCache.nodes || []);
+    syncStructureViewBar();
+  }
+
+  function renderStructureCategoryOptions() {
+    const box = $('#structure-category-options');
+    const input = $('#structure-category-search');
+    if (!box || !structureCache) return;
+    const term = normalize(input?.value || '');
+    const cats = structureCategories(structureCache.nodes || []).filter((c) =>
+      !term || normalize(c.name).includes(term)
+    );
+    box.innerHTML = cats.length
+      ? cats.map((c) =>
+        `<div role="option" data-structure-category="${esc(c.key)}" aria-selected="${c.key === structureCategoryKey}">${esc(c.name)}</div>`
+      ).join('')
+      : '<div class="customer-no-match" role="status">一致するカテゴリがありません</div>';
   }
 
   function structureVisible() {
@@ -370,6 +497,14 @@
     const show = structureVisible();
     panel.hidden = !show;
     if (show && link) link.href = organizationUrl();
+    if (!show) {
+      const bar = $('#structure-view-bar');
+      if (bar) bar.hidden = true;
+      const pop = $('#structure-category-pop');
+      if (pop) pop.hidden = true;
+    } else {
+      syncStructureViewBar();
+    }
   }
 
   function structureBodyIsLoading() {
@@ -415,20 +550,29 @@
     const requestCustomer = customerId != null ? Number(customerId) : null;
     if (!requestCustomer || !structureVisible() || selectedCustomerId !== requestCustomer) return;
     body.innerHTML = '<p class="muted">読み込み中…</p>';
+    const bar = $('#structure-view-bar');
+    if (bar) bar.hidden = true;
     try {
       const data = await api('/api/rental/organization?customer_id=' + encodeURIComponent(requestCustomer));
       if (!shouldApplyStructure(current, requestCustomer)) {
         recoverStructureIfStuck();
         return;
       }
-      body.innerHTML = structureHtml(data.nodes || []);
+      structureCache = { customerId: requestCustomer, nodes: data.nodes || [] };
+      if (!structureCategoryKey) {
+        const cats = structureCategories(structureCache.nodes);
+        structureCategoryKey = cats[0]?.key || null;
+      }
+      paintStructure();
     } catch (e) {
       if (!shouldApplyStructure(current, requestCustomer)) {
         recoverStructureIfStuck();
         return;
       }
+      structureCache = null;
       body.innerHTML = `<div class="rental-structure-empty"><p>${esc(e.message || '構成図を読めませんでした。')}</p>`
         + '<button type="button" data-structure-reload>再読み込み</button></div>';
+      if (bar) bar.hidden = true;
     }
   }
 
@@ -642,9 +786,11 @@
       editor = null;
       if ($('#editor').open) $('#editor').close();
     }
+    const customerChanged = selectedCustomerId !== customer.id;
     selectedCustomerId = customer.id;
     tab = normalizeTab(nextTab);
     resetWorkspaceQueryState();
+    if (customerChanged) resetStructureViewState();
     showBootError('');
     syncUrl(historyMode);
     syncWorkspaceChrome();
@@ -662,6 +808,7 @@
     selectedCustomerId = null;
     tab = 'home';
     resetWorkspaceQueryState();
+    resetStructureViewState();
     $('#pick-search').value = '';
     $('#pick-customer-select').value = '';
     $('#pick-show-unset').checked = false;
@@ -698,6 +845,7 @@
       selectedCustomerId = null;
       tab = 'home';
       resetWorkspaceQueryState();
+      resetStructureViewState();
       showBootError('');
       syncWorkspaceChrome();
       refresh();
@@ -707,6 +855,7 @@
       selectedCustomerId = null;
       tab = 'home';
       resetWorkspaceQueryState();
+      resetStructureViewState();
       showBootError('指定された顧客を開けません。一覧から選び直してください。');
       syncWorkspaceChrome();
       refresh();
@@ -718,9 +867,11 @@
       editor = null;
       if ($('#editor').open) $('#editor').close();
     }
+    const customerChanged = selectedCustomerId !== customerId;
     selectedCustomerId = customerId;
     tab = nextTab;
     resetWorkspaceQueryState();
+    if (customerChanged) resetStructureViewState();
     showBootError('');
     syncWorkspaceChrome();
     refresh();
@@ -2110,6 +2261,48 @@
     if (!e.target?.closest?.('[data-structure-reload]')) return;
     if (!structureVisible()) return;
     renderStructure(ticket, selectedCustomerId);
+  });
+
+  document.querySelectorAll('[data-structure-view]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.structureView === 'all' ? 'all' : 'category';
+      if (structureView === next) return;
+      structureView = next;
+      paintStructure();
+    });
+  });
+
+  $('#structure-category-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const pop = $('#structure-category-pop');
+    if (!pop) return;
+    const open = pop.hidden;
+    pop.hidden = !open;
+    if (open) {
+      const search = $('#structure-category-search');
+      if (search) search.value = '';
+      renderStructureCategoryOptions();
+      search?.focus();
+    }
+  });
+
+  $('#structure-category-search')?.addEventListener('input', () => renderStructureCategoryOptions());
+
+  $('#structure-category-options')?.addEventListener('click', (e) => {
+    const opt = e.target?.closest?.('[data-structure-category]');
+    if (!opt) return;
+    structureCategoryKey = opt.getAttribute('data-structure-category');
+    const pop = $('#structure-category-pop');
+    if (pop) pop.hidden = true;
+    paintStructure();
+  });
+
+  document.addEventListener('click', (e) => {
+    const wrap = $('#structure-category-wrap');
+    const pop = $('#structure-category-pop');
+    if (!wrap || !pop || pop.hidden) return;
+    if (wrap.contains(e.target)) return;
+    pop.hidden = true;
   });
 
   pickPicker = makePicker(

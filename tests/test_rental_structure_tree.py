@@ -173,7 +173,7 @@ class RentalStructureTreeTest(unittest.TestCase):
         self.assertIn('構成図', html)
         self.assertNotIn('id="structure-diagram"', html)
         self.assertNotIn('/rental/structure-image', html)
-        self.assertIn('20261210_structure_unify', html)
+        self.assertIn('20261210_structure_category', html)
         self.assertIn('structure-diagram-height', html)
         self.assertIn('org-diagram-height.js', html)
         # スライダーは構成図の枠より前
