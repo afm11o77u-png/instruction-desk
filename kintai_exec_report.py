@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from calendar import monthrange
 from datetime import datetime
 from io import BytesIO
@@ -11,6 +12,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 import kintai_bihin
 import kintai_crimp
+import size_sheets
 
 XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
@@ -59,6 +61,88 @@ def _normalize_slots(raw_list, min_slots: int = DEFAULT_SLOTS) -> list[dict]:
     while len(items) < min_slots:
         items.append({'customer': '', 'period': '', 'note': ''})
     return items
+
+
+def _require_ym(value) -> tuple[int, int]:
+    text = str(value or '').strip()
+    matched = re.fullmatch(r'(\d{4})-(\d{2})', text)
+    if not matched:
+        raise ValueError('開始月と終了月は YYYY-MM で指定してください。')
+    year, month = int(matched.group(1)), int(matched.group(2))
+    if not 1 <= month <= 12:
+        raise ValueError('開始月と終了月は YYYY-MM で指定してください。')
+    return year, month
+
+
+def _stamp_month(text: str):
+    matched = re.match(r'(\d{4})-(\d{2})', str(text or '').strip())
+    if not matched:
+        return None
+    year, month = int(matched.group(1)), int(matched.group(2))
+    if not 1 <= month <= 12:
+        return None
+    return year, month
+
+
+def _sheet_customer(sheet_customer, rows) -> str:
+    name = str(sheet_customer or '').strip()
+    if name:
+        return name
+    if not isinstance(rows, list):
+        return ''
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        found = str(row.get('customer') or '').strip()
+        if found:
+            return found
+    return ''
+
+
+def _filled_people(rows) -> int:
+    if not isinstance(rows, list):
+        return 0
+    return sum(1 for row in rows if isinstance(row, dict) and size_sheets._is_filled_row(row))
+
+
+def size_sheet_customers(c, start, end) -> list[dict]:
+    """指定した登録月のサイズ表を、顧客名と人数だけにまとめて返す。サイズ表は変更しない。"""
+    start_ym = _require_ym(start)
+    end_ym = _require_ym(end)
+    if start_ym > end_ym:
+        raise ValueError('開始月は終了月より後にできません。')
+    size_sheets.schema(c)
+    grouped = {}
+    singles = []
+    for row in c.execute(
+        'SELECT id, customer, rows_json, created_at, updated_at FROM size_sheets ORDER BY id'
+    ):
+        created = str(row['created_at'] or '').strip()
+        stamp = created or str(row['updated_at'] or '').strip()
+        month = _stamp_month(stamp)
+        if month is None or month < start_ym or month > end_ym:
+            continue
+        try:
+            parsed = json.loads(row['rows_json'] or '[]')
+        except json.JSONDecodeError:
+            parsed = []
+        customer = _sheet_customer(row['customer'], parsed)
+        people = _filled_people(parsed)
+        item = {'customer': customer, 'people': people, 'stamp': stamp, 'id': int(row['id'])}
+        if not customer:
+            singles.append(item)
+            continue
+        current = grouped.get(customer)
+        if current is None:
+            grouped[customer] = item
+            continue
+        current['people'] += people
+        if (stamp, item['id']) < (current['stamp'], current['id']):
+            current['stamp'] = stamp
+            current['id'] = item['id']
+    ordered = list(grouped.values()) + singles
+    ordered.sort(key=lambda item: (item['stamp'], item['id']))
+    return [{'customer': item['customer'], 'people': item['people']} for item in ordered]
 
 
 def load_contracts(c, year: int, month: int) -> dict:

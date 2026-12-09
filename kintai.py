@@ -4626,6 +4626,12 @@ def handle_get(h, c, path: str):
         q = _query_map(h)
         year = int(q.get('year') or preferred_fiscal_start_year() or DEFAULT_FISCAL_START[0])
         return 200, month_hour_summary(c, year)
+    if path == '/api/kintai/exec-report/size-sheet-customers':
+        q = _query_map(h)
+        try:
+            return 200, kintai_exec_report.size_sheet_customers(c, q.get('from'), q.get('to'))
+        except ValueError as e:
+            return 400, {'error': str(e)}
     if path == '/api/kintai/exec-report':
         q = _query_map(h)
         ym = _parse_ym(q.get('ym'))

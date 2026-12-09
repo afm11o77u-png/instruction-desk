@@ -990,8 +990,55 @@
     $('#kintaiexecstatus').textContent = '読み込んでいます。';
     $('#kintaiexeccrimp').textContent = '';
     const data = await api(`/api/kintai/exec-report?ym=${encodeURIComponent(ym)}`);
-    if (version === execLoadVersion && ym === currentExecYm()) paintExecReport(data);
+    if (version === execLoadVersion && ym === currentExecYm()) {
+      paintExecReport(data);
+      const fromEl = $('#kintaiexecsizefrom');
+      const toEl = $('#kintaiexecsizeto');
+      if (fromEl) fromEl.value = ym;
+      if (toEl) toEl.value = ym;
+    }
     return data;
+  }
+
+  async function importExecSizeSheets() {
+    if (!canKintai()) return;
+    const from = ($('#kintaiexecsizefrom') || {}).value || '';
+    const to = ($('#kintaiexecsizeto') || {}).value || '';
+    const target = ($('#kintaiexecsizetarget') || {}).value === 'new' ? 'new' : 'renewal';
+    const tbodyId = target === 'new' ? 'kintaiexecnewbody' : 'kintaiexecrenbody';
+    const rows = await api(`/api/kintai/exec-report/size-sheet-customers?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+    if (!Array.isArray(rows) || !rows.length) {
+      toast('該当するサイズ表はありません');
+      return;
+    }
+    const list = collectExecSide(tbodyId);
+    const used = new Set(list.map(row => row.customer).filter(Boolean));
+    const filled = new Set();
+    let missed = 0;
+    let placed = 0;
+    for (const row of rows) {
+      const customer = String(row && row.customer || '').trim();
+      if (customer && used.has(customer)) continue;
+      let index = list.findIndex((item, i) => !filled.has(i) && !item.customer);
+      if (index < 0) {
+        if (list.length >= 30) {
+          missed += 1;
+          continue;
+        }
+        index = list.length;
+        list.push({ customer: '', period: '', note: '' });
+      }
+      list[index].customer = customer;
+      list[index].note = `${Number(row && row.people) || 0}名`;
+      filled.add(index);
+      if (customer) used.add(customer);
+      placed += 1;
+    }
+    if (placed) {
+      renderExecContractRows(tbodyId, list, target);
+      execContractsDirty = true;
+    }
+    if (missed) toast(`${missed}件は入りませんでした`);
   }
 
   function addExecContractSlot() {
@@ -1904,6 +1951,8 @@
     });
     const execAdd = $('#kintaiexecaddslot');
     if (execAdd) execAdd.onclick = () => addExecContractSlot();
+    const execSizeImport = $('#kintaiexecsizeimport');
+    if (execSizeImport) execSizeImport.onclick = () => importExecSizeSheets().catch(e => toast(e.message));
     const execSave = $('#kintaiexecsave');
     if (execSave) execSave.onclick = () => saveExecContracts(false).catch(e => toast(e.message));
     const execXlsx = $('#kintaiexecxlsx');
