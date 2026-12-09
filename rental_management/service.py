@@ -243,6 +243,27 @@ def catalog(desk,stock,user,*,can_import=False):
     return data
 
 
+def organization_structure(desk,stock,user,customer_id):
+    """顧客・契約管理の組織構成（会社・カテゴリ・拠点）を読み取り専用で返す。"""
+    import web_request_organizations as org
+    if not can_open(user):raise PermissionError('レンタル管理を開く権限がありません。')
+    if isinstance(customer_id,str) and customer_id.isdigit():customer_id=int(customer_id)
+    data=catalog(desk,stock,user)
+    cid=scope(data,customer_id)
+    nodes=[]
+    for n in org.read(desk)['nodes']:
+        if n.get('customer_id')!=cid:continue
+        nodes.append(dict(
+            id=n['id'],
+            parent_id=n.get('parent_id'),
+            kind=n['kind'],
+            name=n.get('name') or '',
+            site_type=n.get('site_type') or '',
+            direct_group_name=n.get('direct_group_name') or '',
+        ))
+    return dict(customer_id=cid,nodes=nodes)
+
+
 def optional_inseam(value):
     if value in (None,''):return None
     if isinstance(value,bool):raise ValueError('股下を確認してください。')

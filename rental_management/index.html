@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261209_structure_img">
+  <link rel="stylesheet" href="/rental/style.css?v=20261209_structure_tree">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261124_flow">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -40,12 +40,6 @@
 
       <section id="customer-pick">
         <div id="global-summary" class="stats"></div>
-        <section id="structure-diagram" class="structure-diagram" hidden>
-          <h2>構成図</h2>
-          <a id="structure-diagram-link" href="/rental/structure-image" target="_blank" rel="noopener">
-            <img id="structure-diagram-img" alt="構成図">
-          </a>
-        </section>
         <div class="section-title">
           <div>
             <h2>顧客を選ぶ</h2>
@@ -141,6 +135,13 @@
 
         <section id="home">
           <div id="summary" class="stats"></div>
+          <section id="structure-panel" class="rental-structure" hidden>
+            <div class="section-title">
+              <h2>構成図</h2>
+              <a id="structure-open" href="/customer-contracts?page=organization">顧客・契約管理で開く</a>
+            </div>
+            <div id="structure-body" class="rental-structure-frame" aria-live="polite"></div>
+          </section>
           <div class="section-title">
             <h2>この顧客の登録を始める</h2>
             <span class="muted">契約の確認から、着用者への貸与・バーコード発行まで</span>
@@ -314,7 +315,7 @@
 
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261207_idcode2"></script>
-  <script src="/rental/app.js?v=20261209_structure_img"></script>
+  <script src="/rental/app.js?v=20261209_structure_tree"></script>
   <script src="/workspace-switcher.js?v=20261124_flow"></script>
   <script src="/view-as-banner.js"></script>
 </body>

@@ -310,6 +310,68 @@
     return u.pathname + u.search;
   }
 
+  function organizationUrl() {
+    const u = new URL('/customer-contracts', location.origin);
+    u.searchParams.set('page', 'organization');
+    if (cid()) u.searchParams.set('customer_id', cid());
+    const back = new URL('/rental', location.origin);
+    if (cid()) back.searchParams.set('customer_id', cid());
+    back.searchParams.set('tab', 'home');
+    u.searchParams.set('return_to', back.pathname + back.search);
+    return u.pathname + u.search;
+  }
+
+  function structureHtml(nodes) {
+    const list = Array.isArray(nodes) ? nodes : [];
+    const sites = list.filter((n) => n.kind === 'site');
+    if (!sites.length) return '<p class="rental-structure-empty">拠点の登録はありません</p>';
+    const root = list.find((n) => n.kind === 'company');
+    const regions = list.filter((n) => n.kind === 'region');
+    const childSites = (parentId) => list.filter((n) => n.parent_id === parentId && n.kind === 'site');
+    const siteItem = (n) => {
+      const type = String(n.site_type || '').trim();
+      return `<li class="rental-structure-site"><span class="kind">拠点</span><strong>${esc(n.name || '')}</strong>${type ? `<small>${esc(type)}</small>` : ''}</li>`;
+    };
+    const siteGrid = (items) => `<ul class="rental-structure-sites">${items.map(siteItem).join('')}</ul>`;
+    const categoryHead = (name) => `<div class="rental-structure-group-head"><span class="kind">カテゴリ</span><strong>${esc(name)}</strong></div>`;
+    const directName = String(root?.direct_group_name || '').trim() || '直下';
+    const directSites = root ? childSites(root.id) : [];
+    const groups = [];
+    if (root && directSites.length) {
+      groups.push(`<section class="rental-structure-group">${categoryHead(directName)}${siteGrid(directSites)}</section>`);
+    }
+    regions.forEach((region) => {
+      groups.push(`<section class="rental-structure-group">${categoryHead(region.name || '')}${siteGrid(childSites(region.id))}</section>`);
+    });
+    const rootHtml = root
+      ? `<div class="rental-structure-root"><span class="kind">顧客・会社</span><strong>${esc(root.name || '')}</strong></div>`
+      : '';
+    return `${rootHtml}<div class="rental-structure-groups">${groups.join('')}</div>`;
+  }
+
+  async function renderStructure(current) {
+    const panel = $('#structure-panel');
+    const body = $('#structure-body');
+    const link = $('#structure-open');
+    if (!panel || !body) return;
+    if (!selectedCustomerId || tab !== 'home') {
+      panel.hidden = true;
+      body.innerHTML = '';
+      return;
+    }
+    panel.hidden = false;
+    if (link) link.href = organizationUrl();
+    body.innerHTML = '<p class="muted">読み込み中…</p>';
+    try {
+      const data = await api('/api/rental/organization?customer_id=' + encodeURIComponent(selectedCustomerId));
+      if (current != null && current !== ticket) return;
+      body.innerHTML = structureHtml(data.nodes || []);
+    } catch (e) {
+      if (current != null && current !== ticket) return;
+      body.innerHTML = `<p class="rental-structure-empty">${esc(e.message || '構成図を読めませんでした。')}</p>`;
+    }
+  }
+
   function syncSharedContractLink() {
     const link = $('#shared-contracts-open');
     if (!link) return;
@@ -441,12 +503,14 @@
         if (current !== ticket) return;
         renderSummary($('#global-summary'), s);
         renderPickList();
+        await renderStructure(current);
         return;
       }
       if (tab === 'home') {
         const s = await records('summary');
         if (current !== ticket) return;
         renderSummary($('#summary'), s);
+        await renderStructure(current);
         return;
       }
       const entity = ledgerEntity();
@@ -1870,26 +1934,10 @@
     }
   }
 
-  function loadStructureDiagram() {
-    const box = $('#structure-diagram');
-    const img = $('#structure-diagram-img');
-    if (!box || !img) return;
-    box.hidden = true;
-    img.onload = () => { box.hidden = false; };
-    img.onerror = () => {
-      box.hidden = true;
-      img.removeAttribute('src');
-      img.onload = null;
-      img.onerror = null;
-    };
-    img.src = '/rental/structure-image';
-  }
-
   async function loadCatalog() {
     catalog = await api('/api/rental/catalog');
     $('#user-name').textContent = catalog.user?.name || '';
     $('#pick-customer-select').innerHTML = '<option value=""></option>' + options(sortedCustomers());
-    loadStructureDiagram();
     await loadCustomerCounts();
     const q = new URLSearchParams(location.search);
     const requestedCustomer = q.get('customer_id');
