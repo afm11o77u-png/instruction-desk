@@ -89,7 +89,7 @@ class RentalSideMenuTest(unittest.TestCase):
         self.assertIn('id="menu-change-customer"', html)
         self.assertEqual(html.count('data-workspace-switch'), 1)
         self.assertEqual(html.count('業務を切り替える'), 1)
-        self.assertIn('20261209_side_menu', html)
+        self.assertIn('20261209_inuse_card', html)
         self.assertNotIn('<header>', html.split('<main>', 1)[0])
 
 

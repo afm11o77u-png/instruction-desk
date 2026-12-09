@@ -664,6 +664,23 @@ def get(path,data,params):
             counts['loaned']=c.execute("SELECT count(*) FROM loans t WHERE "+where+" AND t.returned_date IS NULL AND t.relation_type='貸与'",args).fetchone()[0]
             counts['assigned']=c.execute("SELECT count(*) FROM loans t WHERE "+where+" AND t.returned_date IS NULL AND t.relation_type='着用登録'",args).fetchone()[0]
             counts['return_pending']=c.execute("SELECT count(*) FROM loans t JOIN wearers w ON w.id=t.wearer_id WHERE "+where+" AND t.returned_date IS NULL AND t.relation_type='貸与' AND w.status='退職'",args).fetchone()[0]
+            by_service={}
+            for row in c.execute(
+                "SELECT COALESCE(ct.service_type,'') AS service_type,count(*) AS n "
+                "FROM loans t LEFT JOIN contracts ct ON ct.id=t.contract_id "
+                "WHERE "+where+" AND t.returned_date IS NULL "
+                "GROUP BY COALESCE(ct.service_type,'')",
+                args,
+            ):
+                by_service[row['service_type'] or '']=int(row['n'])
+            breakdown=[]
+            for service in SERVICES:
+                n=by_service.pop(service,0)
+                if n:breakdown.append(dict(service_type=service,count=n))
+            other=sum(by_service.values())
+            if other:breakdown.append(dict(service_type='その他',count=other))
+            counts['in_use']=counts['loaned']+counts['assigned']
+            counts['in_use_by_service']=breakdown
             unit_sizes=c.execute('SELECT customer_product_id,size FROM units t WHERE '+where,args).fetchall()
             counts['off_master_size']=sum(1 for u in unit_sizes if is_off_master_size(data,u['customer_product_id'],u['size']))
             return counts

@@ -72,6 +72,8 @@ function makeFetch(state) {
             units: customerId ? 3 : 4,
             loaned: customerId ? 1 : 1,
             assigned: 0,
+            in_use: customerId ? 1 : 1,
+            in_use_by_service: customerId ? [{ service_type: 'レンタル', count: 1 }] : [{ service_type: 'レンタル', count: 1 }],
             return_pending: customerId ? 1 : 1,
           }),
         }
@@ -131,6 +133,9 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     assert.strictEqual($('#customer-workspace').hidden, true)
     assert.ok($('#global-summary').textContent.includes('拠点'))
     assert.ok($('#global-summary').textContent.includes('在籍の着用者'))
+    assert.ok($('#global-summary').textContent.includes('使用中'))
+    assert.ok(!$('#global-summary').textContent.includes('貸与中'))
+    assert.ok(!$('#global-summary').textContent.includes('着用登録中'))
     assert.ok(!$('#global-summary').textContent.includes('契約'))
     assert.ok($('#global-summary').querySelectorAll('.stat').length >= 6)
     assert.ok(!$('#tabs'))
