@@ -2170,6 +2170,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             if self.path.startswith('/api/name-source/'):
                 handlers={'/api/name-source/save':name_source.save_cell,'/api/name-source/add':name_source.add_row,
                     '/api/name-source/add-bigname':name_source.add_bigname_row,
+                    '/api/name-source/add-dept-name-pair':name_source.add_dept_name_pair_row,
+                    '/api/name-source/set-layout':name_source.set_layout,
                     '/api/name-source/delete':name_source.delete_row,'/api/name-source/import':name_source.import_excel,
                     '/api/name-source/import-json':name_source.import_json,
                     '/api/name-source/diff':name_source.diff,'/api/name-source/apply':name_source.apply,

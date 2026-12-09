@@ -295,6 +295,117 @@ def add_bigname_row(handler, c, d=None):
     return 200, _row_dict(c.execute('SELECT * FROM name_source_rows WHERE id=?', (row_id,)).fetchone())
 
 
+BIGNAME_FORM_NAME = '大名前ラベル'
+BIGNAME_DIMS = '200×100'
+DEPT_PAIR_FORM_NAME = '部署・氏名2段（左右50×24）'
+DEPT_PAIR_DIMS = '100×24（50×24を左右に2枚）'
+DEPT_PAIR_LINES = '2段（上は部署名と役職、下は氏名）、または1段'
+SWITCHABLE_LAYOUTS = ('BigName', 'DeptNamePair')
+
+
+def _layout_of_spec(spec_value):
+    spec = _load_spec(spec_value)
+    if not isinstance(spec, dict):
+        return ''
+    label = spec.get('label')
+    if not isinstance(label, dict):
+        return ''
+    return _str(label.get('layout'))
+
+
+def _dept_pair_spec(kind_no, layout='DeptNamePair'):
+    return {
+        'label': {'layout': layout, 'renderer': 'catalog'},
+        'app': {'kind': kind_no, 'pending': '', 'hiddenCustomer': False},
+    }
+
+
+def add_dept_name_pair_row(handler, c, d=None):
+    """統合ネームラベルの部署・氏名2段用の行を末尾に1行追加する。既存行は変えない。"""
+    blocked = _owner(handler.user)
+    if blocked:
+        return blocked
+    last = c.execute('SELECT MAX(position) p FROM name_source_rows').fetchone()
+    position = (last['p'] or 0) + 1
+    kind_no = _next_bigname_kind(c)
+    spec = _dept_pair_spec(kind_no, 'DeptNamePair')
+    spec_text = _dump_spec(spec)
+    name_id_val = str(kind_no)
+    now = _now()
+    c.execute(
+        'INSERT INTO name_source_rows(position, kind, customer, form_name, dims, lines, spec, name_id, updated_at, updated_by) '
+        'VALUES(?,?,?,?,?,?,?,?,?,?)',
+        (position, 'row', '', DEPT_PAIR_FORM_NAME, DEPT_PAIR_DIMS, DEPT_PAIR_LINES,
+         spec_text, name_id_val, now, handler.user['name']),
+    )
+    row_id = c.execute('SELECT last_insert_rowid()').fetchone()[0]
+    _history(c, handler.user, '行追加', row_id, None, {'via': 'dept_name_pair'}, spec_text, name_id_val)
+    return 200, _row_dict(c.execute('SELECT * FROM name_source_rows WHERE id=?', (row_id,)).fetchone())
+
+
+def set_layout(handler, c, d):
+    """kind=row の行の label.layout を BigName / DeptNamePair に切り替える。"""
+    blocked = _owner(handler.user)
+    if blocked:
+        return blocked
+    layout = _str((d or {}).get('layout'))
+    if layout not in SWITCHABLE_LAYOUTS:
+        return 400, {'error': '形式が正しくありません。'}
+    try:
+        row_id = int((d or {}).get('id'))
+    except (TypeError, ValueError):
+        return 400, {'error': '行が見つかりません。'}
+    row = c.execute('SELECT * FROM name_source_rows WHERE id=?', (row_id,)).fetchone()
+    if not row:
+        return 404, {'error': '行が見つかりません。'}
+    if row['kind'] != 'row':
+        return 400, {'error': 'この行の形式はここでは変えられません。'}
+    before_layout = _layout_of_spec(row['spec'] if 'spec' in row.keys() else None)
+    if before_layout not in SWITCHABLE_LAYOUTS and before_layout != '':
+        return 400, {'error': 'この行の形式はここでは変えられません。'}
+
+    existing = _load_spec(row['spec'] if 'spec' in row.keys() else None)
+    if existing is None:
+        kind_no = _next_bigname_kind(c)
+        spec = _dept_pair_spec(kind_no, layout)
+    else:
+        spec = json.loads(json.dumps(existing, ensure_ascii=False))
+        label = spec.get('label')
+        if not isinstance(label, dict):
+            spec['label'] = {'layout': layout}
+        else:
+            label = dict(label)
+            label['layout'] = layout
+            spec['label'] = label
+
+    form_name = row['form_name'] or ''
+    dims = row['dims'] or ''
+    if layout == 'DeptNamePair':
+        if form_name in ('', BIGNAME_FORM_NAME):
+            form_name = DEPT_PAIR_FORM_NAME
+        if dims in ('', BIGNAME_DIMS):
+            dims = DEPT_PAIR_DIMS
+    else:
+        if form_name in ('', DEPT_PAIR_FORM_NAME):
+            form_name = BIGNAME_FORM_NAME
+        if dims in ('', DEPT_PAIR_DIMS):
+            dims = BIGNAME_DIMS
+
+    spec_text = _dump_spec(spec)
+    name_id_val = _extract_name_id(spec, 'row')
+    now = _now()
+    c.execute(
+        'UPDATE name_source_rows SET form_name=?, dims=?, spec=?, name_id=?, updated_at=?, updated_by=? WHERE id=?',
+        (form_name, dims, spec_text, name_id_val, now, handler.user['name'], row_id),
+    )
+    _history(
+        c, handler.user, '形式変更', row_id, None,
+        {'before': before_layout, 'after': layout},
+        spec_text, name_id_val,
+    )
+    return 200, _row_dict(c.execute('SELECT * FROM name_source_rows WHERE id=?', (row_id,)).fetchone())
+
+
 def delete_row(handler, c, d):
     blocked = _owner(handler.user)
     if blocked:
