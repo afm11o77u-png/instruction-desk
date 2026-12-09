@@ -57,13 +57,16 @@ function nsPaint(){
  const body=rows.map(r=>{
   let cells='';
   for(const k of keys){
-   if(r.kind==='note'&&NOTE_SPAN.includes(k)){if(k==='placement')cells+=`<td class="nsnote" colspan="${NOTE_SPAN.length}" data-field="placement">${nsEsc(r.placement)}</td>`;continue}
+   if(r.kind==='note'&&NOTE_SPAN.includes(k)){if(k==='placement')cells+=`<td class="nsnote" colspan="${NOTE_SPAN.length}" data-field="note">${nsEsc(nsNoteText(r))}</td>`;continue}
    cells+=`<td data-field="${k}">${nsEsc(r[k])}</td>`;
   }
-  const act=ns.canEdit?`<td class="nsact"><button type="button" data-ns-add title="下に行を追加">＋</button><button type="button" data-ns-del title="行を削除">×</button>${nsLayoutSelect(r)}</td>`:'';
+  const act=ns.canEdit?`<td class="nsact"><button type="button" data-ns-add title="下に行を追加">＋</button><button type="button" data-ns-add-note title="下に補足を追加">補</button><button type="button" data-ns-del title="行を削除">×</button>${nsLayoutSelect(r)}</td>`:'';
   return `<tr data-id="${r.id}" class="${r.kind==='note'?'nsnoterow':''}">${cells}${act}</tr>`;
  }).join('');
  $('#nstable').innerHTML=head+'<tbody>'+body+'</tbody>';
+}
+function nsNoteText(r){
+ return (r&&((r.note||'')||(r.placement||'')))||'';
 }
 function nsRowLayout(r){
  return (r&&r.spec&&r.spec.label&&r.spec.label.layout)||'';
@@ -80,26 +83,31 @@ function nsLayoutSelect(r){
 function nsClick(e){
  const tr=e.target.closest('tr[data-id]');if(!tr)return;
  const id=Number(tr.dataset.id);
+ if(e.target.closest('[data-ns-add-note]'))return nsAddNote(id);
  if(e.target.closest('[data-ns-add]'))return nsAdd(id);
  if(e.target.closest('[data-ns-del]'))return nsDelete(id);
  if(e.target.closest('[data-ns-layout]'))return;
  const td=e.target.closest('td[data-field]');
  if(!td||!ns.canEdit||td.dataset.field==='nameId'||td.querySelector('textarea'))return;
  const row=ns.rows.find(r=>r.id===id);const field=td.dataset.field;const old=row[field]||'';
+ const shown=row.kind==='note'&&field==='note'?nsNoteText(row):old;
  const ta=document.createElement('textarea');ta.value=old;ta.rows=Math.max(2,old.split('\n').length);
  td.textContent='';td.append(ta);ta.focus();
  let done=false;
  const finish=async save=>{
   if(done)return;done=true;
-  if(!save||ta.value===old){td.textContent=old;return}
-  try{const saved=await api('/api/name-source/save',{id,field,value:ta.value});Object.assign(row,saved);td.textContent=saved[field]||''}
-  catch(err){toast(err.message);td.textContent=old}
+  if(!save||ta.value===old){td.textContent=shown;return}
+  try{const saved=await api('/api/name-source/save',{id,field,value:ta.value});Object.assign(row,saved);td.textContent=row.kind==='note'&&field==='note'?nsNoteText(row):(saved[field]||'')}
+  catch(err){toast(err.message);td.textContent=shown}
  };
  ta.onblur=()=>finish(true);
  ta.onkeydown=ev=>{if(ev.key==='Escape'){ev.preventDefault();finish(false)}else if(ev.key==='Enter'&&(ev.ctrlKey||ev.metaKey)){ev.preventDefault();ta.blur()}};
 }
 async function nsAdd(afterId){
  try{const row=await api('/api/name-source/add',afterId?{afterId}:{});await loadNameSource();const tr=document.querySelector(`#nstable tr[data-id="${row.id}"]`);if(tr){tr.scrollIntoView({block:'center'});tr.classList.add('nsnew')}}catch(e){toast(e.message)}
+}
+async function nsAddNote(afterId){
+ try{const row=await api('/api/name-source/add',{afterId,kind:'note'});await loadNameSource();const tr=document.querySelector(`#nstable tr[data-id="${row.id}"]`);if(tr){tr.scrollIntoView({block:'center'});tr.classList.add('nsnew')}}catch(e){toast(e.message)}
 }
 async function nsAddBigname(){
  try{const row=await api('/api/name-source/add-bigname',{});await loadNameSource();const tr=document.querySelector(`#nstable tr[data-id="${row.id}"]`);if(tr){tr.scrollIntoView({block:'center'});tr.classList.add('nsnew')}}catch(e){toast(e.message)}
@@ -115,7 +123,8 @@ async function nsLayoutChange(e){
 }
 async function nsDelete(id){
  const row=ns.rows.find(r=>r.id===id);
- if(!confirm(`この行を削除しますか？\n${row.customer||''} ${row.placement||''}`))return;
+ const detail=row.kind==='note'?nsNoteText(row):(row.placement||'');
+ if(!confirm(`この行を削除しますか？\n${row.customer||''} ${detail}`))return;
  try{await api('/api/name-source/delete',{id});await loadNameSource()}catch(e){toast(e.message)}
 }
 async function nsImport(){
