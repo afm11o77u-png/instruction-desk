@@ -171,9 +171,13 @@ class RentalStructureTreeTest(unittest.TestCase):
         html = body.decode()
         self.assertIn('id="structure-panel"', html)
         self.assertIn('構成図', html)
-        self.assertNotIn('structure-diagram', html)
+        self.assertNotIn('id="structure-diagram"', html)
         self.assertNotIn('/rental/structure-image', html)
-        self.assertIn('20261209_structure_reload', html)
+        self.assertIn('20261209_compact_cards', html)
+        self.assertIn('structure-diagram-height', html)
+        self.assertIn('org-diagram-height.js', html)
+        # スライダーは構成図の枠より前
+        self.assertLess(html.find('structure-diagram-size'), html.find('id="structure-body"'))
 
 
 if __name__ == '__main__':

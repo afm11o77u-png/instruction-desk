@@ -63,6 +63,15 @@ $('#org-staff-mode').onchange=()=>{if($('#org-staff-mode').value==='all')$('#org
 function setStaffChecks(checked){if(!admin()||!Number($('#org-staff').value)||!staffNodes().length)return;$('#org-staff-nodes').querySelectorAll('input').forEach(e=>e.checked=checked);$('#org-staff-mode').value='individual';mark('staff')}
 $('#org-staff-all').onclick=()=>setStaffChecks(true);$('#org-staff-none').onclick=()=>setStaffChecks(false);
 const diagramHeightKey='instruction-desk.org-diagram-height';
+function placeOrgDiagramHeightAbove(){
+  const tree=$('#org-tree'),size=$('.org-diagram-panel .org-diagram-size')||$('.org-diagram-size');
+  if(tree&&size&&typeof InstructionDeskDiagramHeight!=='undefined'&&InstructionDeskDiagramHeight.placeBeforeFrame){
+    InstructionDeskDiagramHeight.placeBeforeFrame(size,tree);
+  }else if(tree&&size&&size.parentNode===tree.parentNode){
+    tree.parentNode.insertBefore(size,tree);
+  }
+}
+placeOrgDiagramHeightAbove();
 function setDiagramHeight(value){const height=Math.max(400,Math.min(1600,Number(value)||800));$('#org-tree').style.height=height+'px';$('#org-diagram-height').value=height;$('#org-diagram-height-value').textContent=height+'px';try{localStorage.setItem(diagramHeightKey,String(height))}catch{}}
 let savedDiagramHeight;try{savedDiagramHeight=localStorage.getItem(diagramHeightKey)}catch{}setDiagramHeight(savedDiagramHeight);
 $('#org-diagram-height').oninput=e=>setDiagramHeight(e.target.value);$('#org-diagram-height').addEventListener('wheel',e=>{if(e.ctrlKey||!e.deltaY)return;e.preventDefault();setDiagramHeight(Number(e.currentTarget.value)+(e.deltaY<0?50:-50))},{passive:false});$('#org-diagram-height-reset').onclick=()=>setDiagramHeight(800);
@@ -286,6 +295,7 @@ function ensureOrgToolbars(){
   }
   syncStaffDiagramButtons();
   bindRubberBand();
+  placeOrgDiagramHeightAbove();
 }
 // 図で選んだ拠点（範囲選択・Ctrl/Shiftクリック）を、社内担当者の担当範囲のチェックに反映する。確定は「担当範囲を一覧に適用」→「変更をまとめて保存」。
 function staffFromDiagram(only){
