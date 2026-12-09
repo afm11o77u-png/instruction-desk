@@ -56,6 +56,18 @@ function makeFetch(state) {
         }),
       }
     }
+    if (u.includes('/api/rental/organization?')) {
+      const q = new URL(u, 'http://local').searchParams
+      const customerId = q.get('customer_id')
+      state.orgCalls.push({ customerId })
+      const nodes = Number(customerId) === 1
+        ? [
+            { id: 'c1', parent_id: null, kind: 'company', name: 'ダミー顧客甲', site_type: '', direct_group_name: '' },
+            { id: 's1', parent_id: 'c1', kind: 'site', name: '本店', site_type: '店舗', direct_group_name: '' },
+          ]
+        : []
+      return { ok: true, json: async () => ({ customer_id: Number(customerId), nodes }) }
+    }
     if (u.includes('/api/rental/records?')) {
       const q = new URL(u, 'http://local').searchParams
       const entity = q.get('entity')
@@ -108,16 +120,40 @@ function makeFetch(state) {
 }
 
 async function boot(search = '/rental', { canWrite = true, customerList = customers } = {}) {
-  const state = { calls: [], recordCalls: [], saves: [], canWrite, customers: customerList }
+  const state = { calls: [], recordCalls: [], orgCalls: [], saves: [], canWrite, customers: customerList }
   const dom = new JSDOM(HTML, { url: 'http://local' + search, runScripts: 'outside-only' })
   const { window } = dom
   window.HTMLDialogElement.prototype.showModal = function showModal() { this.open = true }
   window.HTMLDialogElement.prototype.close = function close() { this.open = false }
   window.confirm = () => true
   window.fetch = makeFetch(state)
-  window.history.replaceState = (a, b, url) => {
+  const stack = [new URL(search, 'http://local').href]
+  let index = 0
+  const applyUrl = (url) => {
     const next = new URL(url, 'http://local')
     dom.reconfigure({ url: next.href })
+  }
+  window.history.replaceState = (a, b, url) => {
+    applyUrl(url)
+    stack[index] = new URL(url, 'http://local').href
+  }
+  window.history.pushState = (a, b, url) => {
+    applyUrl(url)
+    stack.splice(index + 1)
+    stack.push(new URL(url, 'http://local').href)
+    index = stack.length - 1
+  }
+  window.history.back = () => {
+    if (index <= 0) return
+    index -= 1
+    applyUrl(stack[index])
+    window.dispatchEvent(new window.PopStateEvent('popstate', { state: null }))
+  }
+  window.history.forward = () => {
+    if (index >= stack.length - 1) return
+    index += 1
+    applyUrl(stack[index])
+    window.dispatchEvent(new window.PopStateEvent('popstate', { state: null }))
   }
   const script = new window.Function(APP)
   script.call(window)
@@ -261,6 +297,52 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     await settle()
     assert.strictEqual($('#create').hidden, true)
     assert.strictEqual($('#shared-contracts-open').hidden, true)
+  }
+
+  // i: structure loads on deep link home, side-menu return, history, and customer change
+  {
+    const deep = await boot('/rental?customer_id=1&tab=home')
+    await settle()
+    assert.ok(deep.state.orgCalls.some((c) => c.customerId === '1'))
+    assert.ok(!deep.$('#structure-panel').hidden)
+    assert.ok(deep.$('#structure-body').textContent.includes('本店'))
+
+    const nav = await boot('/rental?customer_id=1&tab=uniforms')
+    await settle()
+    const beforeHome = nav.state.orgCalls.length
+    nav.$('.rental-menu [data-tab="home"]').click()
+    await settle()
+    assert.ok(nav.state.orgCalls.slice(beforeHome).some((c) => c.customerId === '1'))
+    assert.ok(!nav.$('#structure-panel').hidden)
+    assert.ok(nav.$('#structure-body').textContent.includes('本店'))
+
+    const hist = await boot('/rental?customer_id=1&tab=home')
+    await settle()
+    hist.$('.rental-menu [data-tab="contracts"]').click()
+    await settle()
+    const beforeBack = hist.state.orgCalls.length
+    hist.window.history.back()
+    await settle()
+    assert.ok(hist.window.location.search.includes('tab=home'))
+    assert.ok(hist.state.orgCalls.slice(beforeBack).some((c) => c.customerId === '1'))
+    assert.ok(hist.$('#structure-body').textContent.includes('本店'))
+
+    const swap = await boot('/rental')
+    await settle()
+    swap.$('#pick-show-unset').checked = true
+    swap.$('#pick-show-unset').dispatchEvent(new swap.document.defaultView.Event('change', { bubbles: true }))
+    await settle()
+    swap.document.querySelector('[data-pick-customer="1"]').click()
+    await settle()
+    assert.ok(swap.$('#structure-body').textContent.includes('本店'))
+    const beforeSwap = swap.state.orgCalls.length
+    swap.$('#change-customer').click()
+    await settle()
+    swap.document.querySelector('[data-pick-customer="3"]').click()
+    await settle()
+    assert.ok(swap.state.orgCalls.slice(beforeSwap).some((c) => c.customerId === '3'))
+    assert.ok(!swap.$('#structure-body').textContent.includes('本店'))
+    assert.ok(swap.$('#structure-body').textContent.includes('拠点の登録はありません'))
   }
 
   console.log('ok')

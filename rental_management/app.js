@@ -282,13 +282,23 @@
     return String(s).normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim();
   }
 
-  function syncUrl() {
+  function syncUrl(mode = 'replace') {
     const url = new URL('/rental', location.origin);
     if (selectedCustomerId) {
       url.searchParams.set('customer_id', String(selectedCustomerId));
       url.searchParams.set('tab', tab);
     }
-    history.replaceState(null, '', url.pathname + url.search);
+    const next = url.pathname + url.search;
+    if (next === location.pathname + location.search) return;
+    if (mode === 'push') history.pushState({ rental: true }, '', next);
+    else history.replaceState({ rental: true }, '', next);
+  }
+
+  function locationIntent() {
+    const q = new URLSearchParams(location.search);
+    const raw = q.get('customer_id');
+    const customerId = raw && /^\d+$/.test(raw) ? Number(raw) : null;
+    return { customerId, tab: normalizeTab(q.get('tab') || 'home') };
   }
 
   function sharedContractUrl(ref = null) {
@@ -349,12 +359,13 @@
     return `${rootHtml}<div class="rental-structure-groups">${groups.join('')}</div>`;
   }
 
-  async function renderStructure(current) {
+  async function renderStructure(current, customerId = selectedCustomerId) {
     const panel = $('#structure-panel');
     const body = $('#structure-body');
     const link = $('#structure-open');
     if (!panel || !body) return;
-    if (!selectedCustomerId || tab !== 'home') {
+    const requestCustomer = customerId != null ? Number(customerId) : null;
+    if (!requestCustomer || tab !== 'home' || selectedCustomerId !== requestCustomer) {
       panel.hidden = true;
       body.innerHTML = '';
       return;
@@ -363,11 +374,13 @@
     if (link) link.href = organizationUrl();
     body.innerHTML = '<p class="muted">読み込み中…</p>';
     try {
-      const data = await api('/api/rental/organization?customer_id=' + encodeURIComponent(selectedCustomerId));
+      const data = await api('/api/rental/organization?customer_id=' + encodeURIComponent(requestCustomer));
       if (current != null && current !== ticket) return;
+      if (selectedCustomerId !== requestCustomer || tab !== 'home') return;
       body.innerHTML = structureHtml(data.nodes || []);
     } catch (e) {
       if (current != null && current !== ticket) return;
+      if (selectedCustomerId !== requestCustomer || tab !== 'home') return;
       body.innerHTML = `<p class="rental-structure-empty">${esc(e.message || '構成図を読めませんでした。')}</p>`;
     }
   }
@@ -506,6 +519,11 @@
 
   async function refresh() {
     const current = ++ticket;
+    const structureCustomer = selectedCustomerId;
+    const structureTab = tab;
+    const structureJob = (structureTab === 'home' && structureCustomer)
+      ? renderStructure(current, structureCustomer)
+      : renderStructure(current, null);
     if (!bootError) clearError();
     try {
       if (!selectedCustomerId) {
@@ -513,14 +531,13 @@
         if (current !== ticket) return;
         renderSummary($('#global-summary'), s);
         renderPickList();
-        await renderStructure(current);
+        await structureJob;
         return;
       }
       if (tab === 'home') {
         const s = await records('summary');
-        if (current !== ticket) return;
-        renderSummary($('#summary'), s);
-        await renderStructure(current);
+        if (current === ticket) renderSummary($('#summary'), s);
+        await structureJob;
         return;
       }
       const entity = ledgerEntity();
@@ -534,12 +551,25 @@
       $('#prev').disabled = page <= 1;
       $('#next').disabled = page * 50 >= total;
       if (tab === 'uniforms') await refreshUniformsExtras(current);
+      await structureJob;
     } catch (e) {
       if (current === ticket) error(e);
+      await structureJob;
     }
   }
 
-  function selectCustomer(id, nextTab = 'home') {
+  function resetWorkspaceQueryState() {
+    selectedWearerId = null;
+    selectedWearer = null;
+    activeLoans = [];
+    unassignedUnits = [];
+    unitPool = [];
+    page = 1;
+    if ($('#search')) $('#search').value = '';
+    if ($('#status')) $('#status').value = '';
+  }
+
+  function selectCustomer(id, nextTab = 'home', { historyMode = 'push' } = {}) {
     const customer = catalog.customers.find((c) => c.id === Number(id));
     if (!customer) return false;
     if (editor?.entity && dirty && !confirmLeaveDirty()) return false;
@@ -550,22 +580,15 @@
     }
     selectedCustomerId = customer.id;
     tab = normalizeTab(nextTab);
-    selectedWearerId = null;
-    selectedWearer = null;
-    activeLoans = [];
-    unassignedUnits = [];
-    unitPool = [];
-    page = 1;
-    $('#search').value = '';
-    $('#status').value = '';
+    resetWorkspaceQueryState();
     showBootError('');
-    syncUrl();
+    syncUrl(historyMode);
     syncWorkspaceChrome();
     refresh();
     return true;
   }
 
-  function clearCustomer() {
+  function clearCustomer({ historyMode = 'push' } = {}) {
     if (editor?.entity && dirty && !confirmLeaveDirty()) return;
     if (editor) {
       dirty = false;
@@ -574,35 +597,67 @@
     }
     selectedCustomerId = null;
     tab = 'home';
-    page = 1;
-    selectedWearerId = null;
-    selectedWearer = null;
-    activeLoans = [];
-    unassignedUnits = [];
-    unitPool = [];
+    resetWorkspaceQueryState();
     $('#pick-search').value = '';
     $('#pick-customer-select').value = '';
     $('#pick-show-unset').checked = false;
     showBootError('');
-    syncUrl();
+    syncUrl(historyMode);
     syncWorkspaceChrome();
     refresh();
   }
 
-  function changeTab(next) {
+  function changeTab(next, { historyMode = 'push' } = {}) {
     if (busy || !selectedCustomerId) return;
     next = normalizeTab(next);
-    if (next === tab) return;
+    if (next === tab) {
+      if (next === 'home') refresh();
+      return;
+    }
     tab = next;
-    page = 1;
-    selectedWearerId = null;
-    selectedWearer = null;
-    activeLoans = [];
-    unassignedUnits = [];
-    unitPool = [];
-    $('#search').value = '';
-    $('#status').value = '';
-    syncUrl();
+    resetWorkspaceQueryState();
+    syncUrl(historyMode);
+    syncWorkspaceChrome();
+    refresh();
+  }
+
+  function applyLocationFromUrl() {
+    if (!catalog?.customers) return;
+    const { customerId, tab: nextTab } = locationIntent();
+    if (!customerId) {
+      if (editor?.entity && dirty && !confirmLeaveDirty()) return;
+      if (editor) {
+        dirty = false;
+        editor = null;
+        if ($('#editor').open) $('#editor').close();
+      }
+      selectedCustomerId = null;
+      tab = 'home';
+      resetWorkspaceQueryState();
+      showBootError('');
+      syncWorkspaceChrome();
+      refresh();
+      return;
+    }
+    if (!catalog.customers.some((c) => c.id === customerId)) {
+      selectedCustomerId = null;
+      tab = 'home';
+      resetWorkspaceQueryState();
+      showBootError('指定された顧客を開けません。一覧から選び直してください。');
+      syncWorkspaceChrome();
+      refresh();
+      return;
+    }
+    if (editor?.entity && dirty && !confirmLeaveDirty()) return;
+    if (editor) {
+      dirty = false;
+      editor = null;
+      if ($('#editor').open) $('#editor').close();
+    }
+    selectedCustomerId = customerId;
+    tab = nextTab;
+    resetWorkspaceQueryState();
+    showBootError('');
     syncWorkspaceChrome();
     refresh();
   }
@@ -1951,17 +2006,15 @@
     $('#user-name').textContent = catalog.user?.name || '';
     $('#pick-customer-select').innerHTML = '<option value=""></option>' + options(sortedCustomers());
     await loadCustomerCounts();
-    const q = new URLSearchParams(location.search);
-    const requestedCustomer = q.get('customer_id');
-    const requestedTab = q.get('tab') || 'home';
-    if (requestedCustomer) {
-      if (catalog.customers.some((x) => String(x.id) === requestedCustomer)) {
-        selectCustomer(Number(requestedCustomer), requestedTab);
+    const { customerId, tab: requestedTab } = locationIntent();
+    if (customerId) {
+      if (catalog.customers.some((x) => x.id === customerId)) {
+        selectCustomer(customerId, requestedTab, { historyMode: 'replace' });
       } else {
         selectedCustomerId = null;
         tab = 'home';
         showBootError('指定された顧客を開けません。一覧から選び直してください。');
-        syncUrl();
+        syncUrl('replace');
         syncWorkspaceChrome();
         await refresh();
       }
@@ -1969,12 +2022,16 @@
       selectedCustomerId = null;
       tab = 'home';
       showBootError('');
-      syncUrl();
+      syncUrl('replace');
       syncWorkspaceChrome();
       await refresh();
     }
     syncSharedContractLink();
   }
+
+  window.addEventListener('popstate', () => {
+    applyLocationFromUrl();
+  });
 
   pickPicker = makePicker(
     $('#pick-search'),
