@@ -50,7 +50,28 @@ function makeFetch(state) {
           handles: [],
           sites: [],
           presets: [],
-          common_contracts: [],
+          common_contracts: state.commonContracts || [
+            {
+              ref: '1:dep-site:k1', customer_id: 1, node_id: 's1', department_id: 'dep-site',
+              department: '本店営業', scope_name: '本店',
+              contract: { id: 'k1', name: '本店レンタル', active: true },
+            },
+            {
+              ref: '1:dep-region:k2', customer_id: 1, node_id: 'r1', department_id: 'dep-region',
+              department: '北海道事務', scope_name: '北海道',
+              contract: { id: 'k2', name: '北海道CL', active: true },
+            },
+            {
+              ref: '1:dep-common:k3', customer_id: 1, node_id: null, department_id: 'dep-common',
+              department: '共通総務', scope_name: '顧客共通',
+              contract: { id: 'k3', name: '全社リース', active: true },
+            },
+            {
+              ref: '1:dep-site:k-off', customer_id: 1, node_id: 's1', department_id: 'dep-site',
+              department: '本店営業', scope_name: '本店',
+              contract: { id: 'k-off', name: '停止契約', active: false },
+            },
+          ],
           sharedContracts: true,
           canWrite: state.canWrite,
           user: { name: 'テスト' },
@@ -67,12 +88,20 @@ function makeFetch(state) {
       if (state.failOrg) {
         return { ok: false, json: async () => ({ error: '構成図の取得に失敗しました' }) }
       }
-      const nodes = Number(customerId) === 1
-        ? [
-            { id: 'c1', parent_id: null, kind: 'company', name: 'ダミー顧客甲', site_type: '', direct_group_name: '' },
-            { id: 's1', parent_id: 'c1', kind: 'site', name: '本店', site_type: '店舗', direct_group_name: '' },
-          ]
-        : []
+      let nodes = []
+      if (Number(customerId) === 1) {
+        nodes = [
+          { id: 'c1', parent_id: null, kind: 'company', name: 'ダミー顧客甲', site_type: '', direct_group_name: '直轄' },
+          { id: 's1', parent_id: 'c1', kind: 'site', name: '本店', site_type: '店舗', direct_group_name: '' },
+          { id: 'r1', parent_id: 'c1', kind: 'region', name: '北海道', site_type: '', direct_group_name: '' },
+          { id: 's2', parent_id: 'r1', kind: 'site', name: '札幌店', site_type: '店舗', direct_group_name: '' },
+        ]
+      } else if (Number(customerId) === 3) {
+        nodes = [
+          { id: 'c3', parent_id: null, kind: 'company', name: 'ダミー顧客丙', site_type: '', direct_group_name: '' },
+          { id: 's3', parent_id: 'c3', kind: 'site', name: '丙本店', site_type: '店舗', direct_group_name: '' },
+        ]
+      }
       return { ok: true, json: async () => ({ customer_id: Number(customerId), nodes }) }
     }
     if (u.includes('/api/rental/records?')) {
@@ -371,8 +400,9 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     swap.document.querySelector('[data-pick-customer="3"]').click()
     await settle()
     assert.ok(swap.state.orgCalls.slice(beforeSwap).some((c) => c.customerId === '3'))
-    assert.ok(!swap.$('#structure-body').textContent.includes('本店'))
-    assert.ok(swap.$('#structure-body').textContent.includes('拠点の登録はありません'))
+    assert.ok(swap.$('#structure-body').textContent.includes('丙本店'))
+    assert.ok(!swap.$('#structure-body').textContent.includes('本店レンタル'))
+    assert.ok(!swap.$('#structure-body').textContent.includes('ダミー顧客甲'))
   }
 
   // j: pageshow(persisted) reloads structure when customer is on home
@@ -486,6 +516,57 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     await settle()
     assert.ok(!fail.$('#structure-panel').hidden)
     assert.ok(String(fail.$('#structure-body').innerHTML || '').trim())
+  }
+
+  // m: 部署・契約の配置とカテゴリ別／全体
+  {
+    const ctx = await boot('/rental?customer_id=1&tab=home')
+    await settle()
+    const body = () => ctx.$('#structure-body').textContent
+    assert.ok(!ctx.$('#structure-view-bar').hidden, 'toggle visible when 2+ categories')
+    assert.strictEqual(ctx.$('[data-structure-view="category"]').getAttribute('aria-pressed'), 'true')
+    assert.ok(body().includes('直轄'))
+    assert.ok(body().includes('本店'))
+    assert.ok(body().includes('本店営業'))
+    assert.ok(body().includes('本店レンタル'))
+    assert.ok(!body().includes('停止契約'))
+    assert.ok(!body().includes('北海道'), 'category mode shows first category only')
+    assert.ok(body().includes('顧客共通'), 'common shown in category view')
+    assert.ok(body().includes('全社リース'))
+    assert.strictEqual((body().match(/顧客共通/g) || []).length, 1, 'common heading once')
+    assert.ok(ctx.$('#structure-category-btn').textContent.includes('直轄'))
+
+    const beforeOrg = ctx.state.orgCalls.length
+    ctx.$('#structure-category-btn').click()
+    await settle()
+    assert.ok(!ctx.$('#structure-category-pop').hidden)
+    ctx.document.querySelector('[data-structure-category="r1"]').click()
+    await settle()
+    assert.strictEqual(ctx.state.orgCalls.length, beforeOrg, 'category switch does not refetch')
+    assert.ok(body().includes('北海道'))
+    assert.ok(body().includes('札幌店'))
+    assert.ok(body().includes('北海道事務'))
+    assert.ok(body().includes('北海道CL'))
+    assert.ok(!body().includes('本店レンタル'))
+    assert.ok(body().includes('顧客共通'), 'common remains after category change')
+    assert.ok(body().includes('全社リース'))
+    assert.strictEqual((body().match(/顧客共通/g) || []).length, 1)
+
+    ctx.$('[data-structure-view="all"]').click()
+    await settle()
+    assert.strictEqual(ctx.state.orgCalls.length, beforeOrg, 'all view does not refetch')
+    assert.ok(body().includes('直轄'))
+    assert.ok(body().includes('北海道'))
+    assert.ok(body().includes('顧客共通'))
+    assert.ok(body().includes('全社リース'))
+    assert.ok(body().includes('本店レンタル'))
+    assert.ok(!body().includes('停止契約'))
+    assert.strictEqual((body().match(/顧客共通/g) || []).length, 1)
+
+    const single = await boot('/rental?customer_id=3&tab=home')
+    await settle()
+    assert.ok(single.$('#structure-view-bar').hidden, 'toggle hidden when <=1 category')
+    assert.ok(single.$('#structure-body').textContent.includes('丙本店'))
   }
 
   console.log('ok')
