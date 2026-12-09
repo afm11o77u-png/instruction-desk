@@ -362,6 +362,32 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     assert.ok(swap.$('#structure-body').textContent.includes('拠点の登録はありません'))
   }
 
+  // j: pageshow(persisted) reloads structure when customer is on home
+  {
+    const ctx = await boot('/rental?customer_id=1&tab=home')
+    await settle()
+    assert.ok(ctx.$('#structure-body').textContent.includes('本店'))
+    const before = ctx.state.orgCalls.length
+    const ev = new ctx.window.Event('pageshow')
+    Object.defineProperty(ev, 'persisted', { value: true })
+    ctx.window.dispatchEvent(ev)
+    await settle()
+    assert.ok(ctx.state.orgCalls.slice(before).some((c) => c.customerId === '1'))
+    assert.ok(!ctx.$('#structure-panel').hidden)
+    assert.ok(ctx.$('#structure-body').textContent.includes('本店'))
+    assert.ok(!/読み込み中/.test(ctx.$('#structure-body').textContent))
+
+    // uniforms のときは読み直さない
+    const uni = await boot('/rental?customer_id=1&tab=uniforms')
+    await settle()
+    const beforeUni = uni.state.orgCalls.length
+    const ev2 = new uni.window.Event('pageshow')
+    Object.defineProperty(ev2, 'persisted', { value: true })
+    uni.window.dispatchEvent(ev2)
+    await settle()
+    assert.strictEqual(uni.state.orgCalls.length, beforeUni)
+  }
+
   console.log('ok')
 })().catch((e) => {
   console.error(e)
