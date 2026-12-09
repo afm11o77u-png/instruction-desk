@@ -321,12 +321,29 @@ def version(row,d):
     if type(d.get('version')) is not int or d['version']!=row['version']:raise ValueError('別の画面で変更されています。再読込してからやり直してください。')
 
 
-def handle(data,cid,hid,size=None):
+def wants_off_master_size(d):
+    return (d or {}).get('allow_off_master_size') in (1,'1',True,'true')
+
+
+def product_sizes(data,customer_product_id):
+    h=next((x for x in data['handles'] if x['id']==customer_product_id),None)
+    p=next((x for x in data['products'] if h and x['id']==h['product_id']),None)
+    return list(p.get('sizes') or []) if p else []
+
+
+def is_off_master_size(data,customer_product_id,size):
+    size=(size or '').strip()
+    if not size:return False
+    return size not in product_sizes(data,customer_product_id)
+
+
+def handle(data,cid,hid,size=None,allow_off_master_size=False):
     hid=integer(hid,'商品')
     h=next((x for x in data['handles'] if x['id']==hid and x['customer_id']==cid),None)
     p=next((x for x in data['products'] if h and x['id']==h['product_id']),None)
     if not h or not p:raise ValueError('この顧客の有効な制服を選択してください。')
-    if size is not None and size not in p['sizes']:raise ValueError('在庫の商品に登録されたサイズを選択してください。')
+    if size is not None and size not in p['sizes'] and not allow_off_master_size:
+        raise ValueError('在庫にないサイズです。登録する場合は『在庫にないサイズで登録する』にチェックしてください。')
     return h,p
 
 
@@ -450,20 +467,24 @@ def save(path,data,user,d):
                 c.execute('DELETE FROM wearer_contracts WHERE wearer_id=?',(ident,))
                 c.executemany('INSERT INTO wearer_contracts VALUES(?,?)',[(ident,k) for k in contract_ids]);snapshot=dict(d,contract_ids=contract_ids,joined_date=joined)
             else:
-                size=text(d.get('size',''),'サイズ',40,True);h,p=handle(data,cid,d.get('customer_product_id'),size);status=d.get('status')
+                size=text(d.get('size',''),'サイズ',40,True)
+                allow_size=wants_off_master_size(d) or (row is not None and row.get('size')==size)
+                h,p=handle(data,cid,d.get('customer_product_id'),size,allow_off_master_size=allow_size);status=d.get('status')
                 ownership=d.get('ownership',row['ownership'] if row else '未確認')
                 if ownership not in OWNERS:raise ValueError('制服の所有区分を確認してください。')
                 if status not in ('待機','修理','廃棄'):raise ValueError('個体の状態を確認してください。')
                 barcode=resolve_unit_barcode(d.get('barcode',''),row) if row else barcode_for_new_unit(c,d.get('barcode',''))
                 extras=unit_extra_fields(d,row)
                 reissuing=bool(row and row.get('relabel_needed') and barcode!=row['barcode'])
-                if row and (row['customer_product_id']!=h['id'] or row['size']!=size or (row['barcode']!=barcode and not reissuing)):
-                    raise ValueError('個体の登録後は、商品・サイズ・バーコードを変更できません。')
+                if row and (row['customer_product_id']!=h['id'] or (row['barcode']!=barcode and not reissuing)):
+                    raise ValueError('個体の登録後は、商品・バーコードを変更できません。')
                 if reissuing:extras['relabel_needed']=0
                 if row and c.execute('SELECT 1 FROM loans WHERE unit_id=? AND returned_date IS NULL',(row['id'],)).fetchone() and status!='待機':raise ValueError('貸与中の個体は、先に返却を記録してください。')
+                size_before=row['size'] if row and row.get('size')!=size else None
                 ident=insert_or_update(c,table,dict(customer_id=cid,asset_code=row['asset_code'] if row else 'PENDING-'+uuid.uuid4().hex,barcode=barcode,customer_product_id=h['id'],product_id=p['id'],size=size,status=status,acquired_date=day(d.get('acquired_date',''),'登録・取得日'),notes=notes,ownership=ownership,**extras),row)
                 if not row:c.execute('UPDATE units SET asset_code=? WHERE id=?',('RU-'+str(ident).zfill(8),ident))
-                snapshot=d
+                snapshot=dict(d,size=size)
+                if size_before:snapshot.update(size_before=size_before,size_after=size)
             emit(c,cid,entity,ident,'変更' if row else '登録',user,snapshot)
             result=dict(ok=True,id=ident)
             if entity=='unit' and not row:
@@ -481,7 +502,7 @@ def loan_action(c,data,user,d,row,action):
         cid=scope(data,d.get('customer_id'))
         wearer=existing(c,'wearers',d.get('wearer_id'),data);contract=existing(c,'contracts',d.get('contract_id'),data)
         if wearer['customer_id']!=cid or contract['customer_id']!=cid:raise ValueError('顧客の異なる制服・着用者・契約を組み合わせることはできません。')
-        size=text(d.get('size',''),'サイズ',40,True);h,p=handle(data,cid,d.get('customer_product_id'),size)
+        size=text(d.get('size',''),'サイズ',40,True);h,p=handle(data,cid,d.get('customer_product_id'),size,allow_off_master_size=wants_off_master_size(d))
         ownership=d.get('ownership','未確認')
         if ownership not in OWNERS:raise ValueError('制服の所有区分を確認してください。')
         notes=text(d.get('notes',''),'備考',2000)
@@ -619,6 +640,8 @@ def get(path,data,params):
             counts['loaned']=c.execute("SELECT count(*) FROM loans t WHERE "+where+" AND t.returned_date IS NULL AND t.relation_type='貸与'",args).fetchone()[0]
             counts['assigned']=c.execute("SELECT count(*) FROM loans t WHERE "+where+" AND t.returned_date IS NULL AND t.relation_type='着用登録'",args).fetchone()[0]
             counts['return_pending']=c.execute("SELECT count(*) FROM loans t JOIN wearers w ON w.id=t.wearer_id WHERE "+where+" AND t.returned_date IS NULL AND t.relation_type='貸与' AND w.status='退職'",args).fetchone()[0]
+            unit_sizes=c.execute('SELECT customer_product_id,size FROM units t WHERE '+where,args).fetchall()
+            counts['off_master_size']=sum(1 for u in unit_sizes if is_off_master_size(data,u['customer_product_id'],u['size']))
             return counts
         if entity=='customer_counts':
             def by_customer(sql,params=()):
@@ -629,6 +652,11 @@ def get(path,data,params):
             loaned=by_customer("SELECT customer_id,count(*) AS n FROM loans t WHERE "+where+" AND returned_date IS NULL AND relation_type='貸与' GROUP BY customer_id",args)
             assigned=by_customer("SELECT customer_id,count(*) AS n FROM loans t WHERE "+where+" AND returned_date IS NULL AND relation_type='着用登録' GROUP BY customer_id",args)
             pending=by_customer("SELECT t.customer_id,count(*) AS n FROM loans t JOIN wearers w ON w.id=t.wearer_id WHERE "+where+" AND t.returned_date IS NULL AND t.relation_type='貸与' AND w.status='退職' GROUP BY t.customer_id",args)
+            off_master={}
+            for u in c.execute('SELECT customer_id,customer_product_id,size FROM units t WHERE '+where,args):
+                if is_off_master_size(data,u['customer_product_id'],u['size']):
+                    cid_u=int(u['customer_id'])
+                    off_master[cid_u]=off_master.get(cid_u,0)+1
             rows=[]
             for cid in allowed:
                 rows.append(dict(
@@ -639,6 +667,7 @@ def get(path,data,params):
                     loaned=loaned.get(cid,0),
                     assigned=assigned.get(cid,0),
                     return_pending=pending.get(cid,0),
+                    off_master_size=off_master.get(cid,0),
                 ))
             return dict(rows=rows)
         table={'contracts':'contracts','wearers':'wearers','units':'units','loans':'loans','events':'events'}.get(entity)

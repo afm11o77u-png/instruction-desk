@@ -54,7 +54,8 @@ class RentalTest(unittest.TestCase):
         with self.assertRaises(ValueError):self.save(dict(row,entity='contract',active=True))
         u=self.unit();row=self.get('units',id=u)['rows'][0]
         with self.assertRaises(ValueError):self.save(dict(row,entity='unit',barcode='CHANGED'))
-        with self.assertRaises(ValueError):self.save(dict(row,entity='unit',size='S'))
+        self.save(dict(row,entity='unit',size='S'))
+        self.assertEqual(self.get('units',id=u)['rows'][0]['size'],'S')
         self.assertEqual(self.get('contracts',id=k)['rows'][0]['version'],2)
     def test_status_period_target_product_and_size(self):
         k=self.contract();w=self.wearer();u=self.unit()
