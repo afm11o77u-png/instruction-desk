@@ -14,6 +14,7 @@ from rental_management import service as rental
 
 EXTERNAL_PREFIX = 'oldmc:'
 KID_PREFIX = 'oldkid:'
+KEEP_OLD_SIZE = '__keep_old__'
 IDCODE_SHEET = 'dbo_M_識別コードマスタ'
 PRODUCT_SHEET = 'dbo_M_商品マスタ'
 REQUIRED_HEADERS = (
@@ -116,16 +117,33 @@ def customer_product_label(data, hid):
     return (p.get('code') or '') + ' / ' + name
 
 
+def clip_size(value):
+    return normalize_text(value)[:40]
+
+
 def resolve_size(product, old_size, size_map_entry):
+    """Return selected token: stock size, KEEP_OLD_SIZE, or ''."""
+    sizes = list((product or {}).get('sizes') or [])
+    if size_map_entry == KEEP_OLD_SIZE:
+        return KEEP_OLD_SIZE if clip_size(old_size) else ''
     if size_map_entry:
-        return size_map_entry
+        if size_map_entry in sizes:
+            return size_map_entry
+        # Distinguishable keep-old stored as sentinel only; stray values fall back to keep-old.
+        return KEEP_OLD_SIZE if clip_size(old_size) or clip_size(size_map_entry) else ''
     old_n = normalize_size(old_size)
     if not old_n:
         return ''
-    for size in product.get('sizes') or []:
+    for size in sizes:
         if normalize_size(size) == old_n:
             return size
-    return ''
+    return KEEP_OLD_SIZE if clip_size(old_size) else ''
+
+
+def unit_size_from_choice(old_size, choice):
+    if choice == KEEP_OLD_SIZE:
+        return clip_size(old_size)
+    return clip_size(choice) if choice else ''
 
 
 def build_plan(path, data, table, product_names, *, product_map=None, size_map=None):
@@ -263,15 +281,17 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
 
             hid = product_map.get(key)
             size = ''
+            size_choice = ''
             if hid:
                 h = next((x for x in data['handles'] if x['id'] == hid and x['customer_id'] == cid), None)
                 p = next((x for x in data['products'] if h and x['id'] == h['product_id']), None)
                 if not h or not p:
                     hid = None
                 else:
-                    size = resolve_size(p, old_size, size_map.get((cid, old_product, old_size)))
-                    if size and size not in (p.get('sizes') or []):
-                        size = ''
+                    size_choice = resolve_size(p, old_size, size_map.get((cid, old_product, old_size)))
+                    size = unit_size_from_choice(old_size, size_choice)
+                    if size_choice:
+                        size_map[(cid, old_product, old_size)] = size_choice
 
             loan_mode = 'active'
             relabel = False
@@ -310,6 +330,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                 row=row_no,
                 kind='new',
                 ready=bool(hid and size),
+                off_master=size_choice == KEEP_OLD_SIZE,
                 payload=dict(
                     customer_id=cid,
                     wearer_id=wearer['id'],
@@ -328,6 +349,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                     returned_date=returned_date,
                     ownership='未確認',
                     notes='',
+                    allow_off_master_size=1 if size_choice == KEEP_OLD_SIZE else 0,
                 ),
                 legacy=legacy_payload,
             ))
@@ -346,13 +368,16 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         for old_size in sorted(info['old_sizes']):
             mapped = size_map.get((cid, code, old_size), '')
             resolved = resolve_size(product, old_size, mapped) if product else ''
+            if resolved:
+                size_map[(cid, code, old_size)] = resolved
             if product and not resolved:
                 unresolved_sizes += 1
+            stock = list(product.get('sizes') or []) if product else []
             size_choices.append(dict(
                 old_size=old_size,
                 size=resolved or '',
-                needs_pick=bool(product and not resolved),
-                options=list(product.get('sizes') or []) if product else [],
+                needs_pick=bool(product and resolved == KEEP_OLD_SIZE),
+                options=stock + ([KEEP_OLD_SIZE] if product else []),
                 rows=sorted(info['size_rows'].get(old_size, [])),
             ))
         product_groups.append(dict(
@@ -377,6 +402,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         skip_conflict=skip_conflict,
         unresolved_products=unresolved_products,
         unresolved_sizes=unresolved_sizes,
+        off_master_size=sum(1 for a in import_actions if a.get('off_master')),
         product_master_names=len(product_names),
     )
     return dict(
@@ -387,6 +413,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         product_groups=product_groups,
         product_map={f'{cid}|{code}': hid for (cid, code), hid in product_map.items() if hid},
         size_map={f'{cid}|{code}|{old}': size for (cid, code, old), size in size_map.items() if size},
+        keep_old_size=KEEP_OLD_SIZE,
         can_apply=(
             unresolved_products == 0
             and unresolved_sizes == 0
@@ -441,7 +468,10 @@ def backup_rental(path, backup_dir):
 def _insert_unit_and_loan(c, data, user, item):
     payload = item['payload']
     cid = payload['customer_id']
-    h, p = rental.handle(data, cid, payload['customer_product_id'], payload['size'])
+    h, p = rental.handle(
+        data, cid, payload['customer_product_id'], payload['size'],
+        allow_off_master_size=bool(payload.get('allow_off_master_size')),
+    )
     now = datetime.now().isoformat(timespec='seconds')
     unit_id = c.execute(
         'INSERT INTO units(customer_id,asset_code,barcode,customer_product_id,product_id,size,status,acquired_date,notes,'

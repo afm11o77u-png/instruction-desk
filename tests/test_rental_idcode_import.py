@@ -197,9 +197,68 @@ class Schema7AndIdcodeTest(unittest.TestCase):
         group = next(g for g in plan['product_groups'] if g['old_product_code'] == 'OP1')
         by_old = {s['old_size']: s for s in group['sizes']}
         self.assertTrue(by_old['LL']['needs_pick'])
+        self.assertEqual(by_old['LL']['size'], idcode.KEEP_OLD_SIZE)
+        self.assertIn(idcode.KEEP_OLD_SIZE, by_old['LL']['options'])
         self.assertEqual(by_old['LL']['rows'], [2, 4, 5])
         self.assertFalse(by_old['M']['needs_pick'])
+        self.assertEqual(by_old['M']['size'], 'M')
         self.assertEqual(by_old['M']['rows'], [3])
+        self.assertEqual(plan['counts']['off_master_size'], 3)
+        self.assertEqual(plan['counts']['unresolved_sizes'], 0)
+        self.assertEqual(plan['counts']['import_new'], 4)
+        self.assertTrue(plan['can_apply'])
+
+    def test_keep_old_size_imports_and_persists(self):
+        rows = [
+            _id_row(MasterCode='KOLD1', KID='K1', 商品コード='OP1', サイズ='LL', 登録年月日='2024-01-01'),
+            _id_row(MasterCode='KOLD2', KID='K1', 商品コード='OP1', サイズ='m', 登録年月日='2024-01-02'),
+        ]
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        plan = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='id.xlsx',
+            product_map={'1|OP1': 10},
+        ))
+        self.assertEqual(plan['size_map'].get('1|OP1|LL'), idcode.KEEP_OLD_SIZE)
+        self.assertEqual(plan['size_map'].get('1|OP1|m'), 'M')
+        self.assertEqual(plan['counts']['off_master_size'], 1)
+        result = idcode.apply(
+            self.path, self.data, self.owner,
+            dict(
+                confirm=True, file=_b64(blob), filename='id.xlsx',
+                file_hash=plan['file_hash'], product_file_hash='',
+                product_map=plan['product_map'], size_map=plan['size_map'],
+                expected=dict(import_new=2, import_update=0, errors=0),
+            ),
+            backup_dir=self.backup,
+        )
+        self.assertEqual(result['saved'], 2)
+        with r.connection(self.path) as c:
+            by_bc = {row['barcode']: dict(row) for row in c.execute('SELECT barcode,size FROM units')}
+            self.assertEqual(by_bc['KOLD1']['size'], 'LL')
+            self.assertEqual(by_bc['KOLD2']['size'], 'M')
+            stored = c.execute(
+                'SELECT size FROM legacy_idcode_size_map WHERE customer_id=1 AND old_product_code=? AND old_size=?',
+                ('OP1', 'LL'),
+            ).fetchone()[0]
+            self.assertEqual(stored, idcode.KEEP_OLD_SIZE)
+        again = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='id.xlsx',
+            product_map={'1|OP1': 10},
+        ))
+        self.assertEqual(again['size_map'].get('1|OP1|LL'), idcode.KEEP_OLD_SIZE)
+        # New barcodes so size choices appear with the saved keep-old selection.
+        rows2 = [
+            _id_row(MasterCode='KOLD3', KID='K1', 商品コード='OP1', サイズ='LL', 登録年月日='2024-02-01'),
+        ]
+        blob2 = _xlsx(rows2, idcode.IDCODE_SHEET, ID_HEADERS)
+        plan2 = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob2), filename='id2.xlsx',
+            product_map={'1|OP1': 10},
+        ))
+        group = next(g for g in plan2['product_groups'] if g['old_product_code'] == 'OP1')
+        by_old = {s['old_size']: s for s in group['sizes']}
+        self.assertEqual(by_old['LL']['size'], idcode.KEEP_OLD_SIZE)
+        self.assertTrue(by_old['LL']['needs_pick'])
 
     def test_product_not_on_wearer_contract_errors_only_that_row(self):
         self.data['products'].append(dict(id=2, code='P2', name='パンツ在庫', color='紺', sizes=['M']))
