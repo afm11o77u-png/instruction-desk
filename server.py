@@ -44,6 +44,7 @@ DATA.mkdir(parents=True, exist_ok=True)
 DB = DATA / 'instructions.sqlite3'
 STOCK_DB = DATA / 'stock.sqlite3'
 RENTAL_DB = DATA / 'rental.sqlite3'
+RENTAL_STRUCTURE_IMAGE = DATA / 'rental_structure.png'
 VIEW_AS_HTML_INJECT = '<link rel="stylesheet" href="/view-as.css"><script src="/view-as-banner.js"></script>'
 REQUEST_WEB_ASSET_VERSION = '20261207_idcode2'
 REQUEST_WEB_VERSIONED_ASSETS = (
@@ -1152,6 +1153,11 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             user=self.session_user(c)
             if not user:return self.reply(401, {'error':'ログインしてからレンタル管理を開いてください。'})
             if not rental_management.can_open(user):return self.reply(403, {'error':'レンタル管理を利用する権限がありません。'})
+            if path == '/rental/structure-image' and not save and not legacy:
+                image = RENTAL_STRUCTURE_IMAGE
+                if not image.is_file():
+                    return self.reply(404, b'', 'image/png', {'Cache-Control': 'no-store'})
+                return self.reply(200, image.read_bytes(), 'image/png', {'Cache-Control': 'no-store'})
             if path in ('/rental','/rental/app.js','/rental/style.css') and not save and not legacy:
                 files={'/rental':('index.html','text/html; charset=utf-8'),'/rental/app.js':('app.js','application/javascript; charset=utf-8'),'/rental/style.css':('style.css','text/css; charset=utf-8')}
                 name,ctype=files[path]
@@ -1432,7 +1438,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             return self.reply(200, certificate.read_bytes(), 'application/x-x509-ca-cert', {
                 'Content-Disposition': 'attachment; filename="instruction-desk-root.cer"',
             })
-        if path in ('/rental','/rental/app.js','/rental/style.css','/api/rental/catalog','/api/rental/records'):return self.serve_rental(path)
+        if path in ('/rental','/rental/app.js','/rental/style.css','/rental/structure-image','/api/rental/catalog','/api/rental/records'):return self.serve_rental(path)
         if path == '/api/contact-note': return self.serve_personal_note(shared=True)
         if path == '/api/personal-formats': return self.serve_personal_formats()
         if path == '/api/personal-note': return self.serve_personal_note()
