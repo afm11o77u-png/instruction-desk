@@ -1,7 +1,9 @@
 body:has(#namesourcedesk:not([hidden])){overflow:hidden}body:has(#namesourcedesk:not([hidden])) main{height:100vh;max-width:none;overflow:hidden;display:flex;flex-direction:column;padding-bottom:16px}body:has(#namesourcedesk:not([hidden])) footer{display:none}
 #namesourcedesk{min-width:0;flex:1;min-height:0;display:flex;flex-direction:column}
 #nsbar{display:flex;gap:8px;align-items:center;margin:0 0 8px}#nsbar input[type=text],#nsq{width:240px}
-#nsbignamebar{margin:0 0 8px}
+#nsbignamebar{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin:0 0 8px}
+#nstable td.nsact .nslayout{display:inline-flex;align-items:center;gap:4px;margin-left:4px;font-size:11px;color:#3d5344}
+#nstable td.nsact .nslayout select{width:auto;padding:0 2px;min-height:0;font-size:11px}
 #nsstatus{margin:0 0 8px;color:#3d5344;font-size:.85rem}
 .nswrap{flex:1;min-height:0;overflow:auto;border:1px solid #d5ead4;border-radius:8px;background:#fff}
 #nstable{border-collapse:collapse;font-size:12.5px;min-width:2400px}
