@@ -913,8 +913,8 @@
   function syncExecSizeSheetMonths(ym) {
     const from = $('#kintaiexecssfrom');
     const to = $('#kintaiexecssto');
-    if (from) from.value = ym || '';
-    if (to) to.value = ym || '';
+    if (from && !from.value) from.value = ym || '';
+    if (to && !to.value) to.value = ym || '';
   }
 
   function paintExecReport(data) {
@@ -1049,7 +1049,10 @@
         otherList.push({ customer: '', period: '', note: '' });
         idx = targetList.length - 1;
       }
-      targetList[idx] = { customer: name, period: '', note: `${people}名` };
+      const row = targetList[idx] || { customer: '', period: '', note: '' };
+      row.customer = name;
+      if (!(row.note || '').trim()) row.note = `${people}名`;
+      targetList[idx] = row;
       if (name) existing.add(name);
     }
     renderExecContractRows('kintaiexecnewbody', newList, 'new');
