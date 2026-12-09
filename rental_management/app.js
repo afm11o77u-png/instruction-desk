@@ -359,6 +359,28 @@
     return `${rootHtml}<div class="rental-structure-groups">${groups.join('')}</div>`;
   }
 
+  function structureBodyIsLoading() {
+    const body = $('#structure-body');
+    return !!(body && /読み込み中/.test(body.textContent || ''));
+  }
+
+  function recoverStructureIfStuck() {
+    const expectedTicket = ticket;
+    const expectedCustomer = selectedCustomerId;
+    queueMicrotask(() => {
+      if (ticket !== expectedTicket) return;
+      if (tab !== 'home' || !selectedCustomerId || selectedCustomerId !== expectedCustomer) return;
+      if (!structureBodyIsLoading()) return;
+      renderStructure(ticket, selectedCustomerId);
+    });
+  }
+
+  function shouldApplyStructure(current, requestCustomer) {
+    if (current != null && current !== ticket) return false;
+    if (!requestCustomer || selectedCustomerId !== requestCustomer || tab !== 'home') return false;
+    return true;
+  }
+
   async function renderStructure(current, customerId = selectedCustomerId) {
     const panel = $('#structure-panel');
     const body = $('#structure-body');
@@ -375,12 +397,16 @@
     body.innerHTML = '<p class="muted">読み込み中…</p>';
     try {
       const data = await api('/api/rental/organization?customer_id=' + encodeURIComponent(requestCustomer));
-      if (current != null && current !== ticket) return;
-      if (selectedCustomerId !== requestCustomer || tab !== 'home') return;
+      if (!shouldApplyStructure(current, requestCustomer)) {
+        recoverStructureIfStuck();
+        return;
+      }
       body.innerHTML = structureHtml(data.nodes || []);
     } catch (e) {
-      if (current != null && current !== ticket) return;
-      if (selectedCustomerId !== requestCustomer || tab !== 'home') return;
+      if (!shouldApplyStructure(current, requestCustomer)) {
+        recoverStructureIfStuck();
+        return;
+      }
       body.innerHTML = `<p class="rental-structure-empty">${esc(e.message || '構成図を読めませんでした。')}</p>`;
     }
   }
@@ -2047,6 +2073,13 @@
 
   window.addEventListener('popstate', () => {
     applyLocationFromUrl();
+  });
+
+  // bfcache から戻ったときは JS が最初から動かないので、概要の構成図・件数を読み直す
+  window.addEventListener('pageshow', (event) => {
+    if (!event.persisted) return;
+    if (!selectedCustomerId || tab !== 'home') return;
+    refresh();
   });
 
   pickPicker = makePicker(
