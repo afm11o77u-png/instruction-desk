@@ -370,11 +370,11 @@
     return `<ul class="rental-structure-deps">${[...byDep.values()].map((dep) => {
       const names = dep.contracts.map((entry) => entry.contract?.name || '').filter(Boolean);
       if (!names.length) return '';
-      const contracts = names.join('・');
-      const title = `${dep.name}：${contracts}`;
+      const title = `${dep.name}：${names.join('・')}`;
       return `<li class="rental-structure-dep" title="${esc(title)}">`
         + `<strong class="rental-structure-dep-name">${esc(dep.name)}</strong>`
-        + `<span class="rental-structure-dep-contracts">${esc(contracts)}</span></li>`;
+        + names.map((name) => `<span class="rental-structure-dep-contract">${esc(name)}</span>`).join('')
+        + `</li>`;
     }).join('')}</ul>`;
   }
 
