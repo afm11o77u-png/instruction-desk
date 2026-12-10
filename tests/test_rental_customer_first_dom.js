@@ -57,6 +57,16 @@ function makeFetch(state) {
               contract: { id: 'k1', name: '本店レンタル', active: true },
             },
             {
+              ref: '1:dep-site:k1b', customer_id: 1, node_id: 's1', department_id: 'dep-site',
+              department: '本店営業', scope_name: '本店',
+              contract: { id: 'k1b', name: '本店リース', active: true },
+            },
+            {
+              ref: '1:dep-site2:k1c', customer_id: 1, node_id: 's1', department_id: 'dep-site2',
+              department: '本店管理', scope_name: '本店',
+              contract: { id: 'k1c', name: '管理CL', active: true },
+            },
+            {
               ref: '1:dep-region:k2', customer_id: 1, node_id: 'r1', department_id: 'dep-region',
               department: '北海道事務', scope_name: '北海道',
               contract: { id: 'k2', name: '北海道CL', active: true },
@@ -527,12 +537,18 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     assert.strictEqual(ctx.$('[data-structure-view="category"]').getAttribute('aria-pressed'), 'true')
     assert.ok(body().includes('直轄'))
     assert.ok(body().includes('本店'))
-    assert.ok(body().includes('本店営業'))
-    assert.ok(body().includes('本店レンタル'))
+    assert.ok(body().includes('本店営業：本店レンタル・本店リース'))
+    assert.ok(body().includes('本店管理：管理CL'))
     assert.ok(!body().includes('停止契約'))
+    const depRows = [...ctx.$('#structure-body').querySelectorAll('.rental-structure-dep')]
+    const sales = depRows.find((el) => (el.getAttribute('title') || '').includes('本店営業：'))
+    assert.ok(sales)
+    assert.strictEqual(sales.getAttribute('title'), '本店営業：本店レンタル・本店リース')
+    assert.ok(depRows.some((el) => (el.getAttribute('title') || '') === '本店管理：管理CL'))
+    assert.ok(!ctx.$('#structure-body').querySelector('.rental-structure-dep .kind'))
     assert.ok(!body().includes('北海道'), 'category mode shows first category only')
     assert.ok(body().includes('顧客共通'), 'common shown in category view')
-    assert.ok(body().includes('全社リース'))
+    assert.ok(body().includes('共通総務：全社リース'))
     assert.strictEqual((body().match(/顧客共通/g) || []).length, 1, 'common heading once')
     assert.ok(ctx.$('#structure-category-btn').textContent.includes('直轄'))
 
