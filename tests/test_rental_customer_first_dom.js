@@ -102,7 +102,7 @@ function makeFetch(state) {
       if (Number(customerId) === 1) {
         nodes = [
           { id: 'c1', parent_id: null, kind: 'company', name: 'ダミー顧客甲', site_type: '', direct_group_name: '直轄' },
-          { id: 's1', parent_id: 'c1', kind: 'site', name: '本店', site_type: '店舗', direct_group_name: '' },
+          { id: 's1', parent_id: 'c1', kind: 'site', name: '本店', site_type: 'その他', direct_group_name: '' },
           { id: 'r1', parent_id: 'c1', kind: 'region', name: '北海道', site_type: '', direct_group_name: '' },
           { id: 's2', parent_id: 'r1', kind: 'site', name: '札幌店', site_type: '店舗', direct_group_name: '' },
         ]
@@ -528,7 +528,7 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     assert.ok(String(fail.$('#structure-body').innerHTML || '').trim())
   }
 
-  // m: 部署・契約の配置とカテゴリ別／全体
+  // m: 部署ボックス・拠点見出しなし・カテゴリ別／全体
   {
     const ctx = await boot('/rental?customer_id=1&tab=home')
     await settle()
@@ -537,18 +537,29 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     assert.strictEqual(ctx.$('[data-structure-view="category"]').getAttribute('aria-pressed'), 'true')
     assert.ok(body().includes('直轄'))
     assert.ok(body().includes('本店'))
-    assert.ok(body().includes('本店営業：本店レンタル・本店リース'))
-    assert.ok(body().includes('本店管理：管理CL'))
     assert.ok(!body().includes('停止契約'))
+    assert.ok(!body().includes('その他'), 'site_type is not shown')
+    assert.ok(![...ctx.$('#structure-body').querySelectorAll('.rental-structure-site')].some((el) =>
+      el.textContent.includes('拠点') || el.querySelector('.kind') || el.querySelector('small')
+    ), 'no 拠点 label or site type under sites')
     const depRows = [...ctx.$('#structure-body').querySelectorAll('.rental-structure-dep')]
-    const sales = depRows.find((el) => (el.getAttribute('title') || '').includes('本店営業：'))
-    assert.ok(sales)
+    assert.ok(depRows.length >= 3, 'one box per department (本店営業/本店管理/共通総務)')
+    const sales = depRows.find((el) => el.querySelector('.rental-structure-dep-name')?.textContent === '本店営業')
+    assert.ok(sales, 'department box for 本店営業')
+    assert.strictEqual(sales.querySelector('.rental-structure-dep-contracts')?.textContent, '本店レンタル・本店リース')
     assert.strictEqual(sales.getAttribute('title'), '本店営業：本店レンタル・本店リース')
-    assert.ok(depRows.some((el) => (el.getAttribute('title') || '') === '本店管理：管理CL'))
+    const manage = depRows.find((el) => el.querySelector('.rental-structure-dep-name')?.textContent === '本店管理')
+    assert.ok(manage)
+    assert.strictEqual(manage.querySelector('.rental-structure-dep-contracts')?.textContent, '管理CL')
+    assert.strictEqual(manage.getAttribute('title'), '本店管理：管理CL')
+    const common = depRows.find((el) => el.querySelector('.rental-structure-dep-name')?.textContent === '共通総務')
+    assert.ok(common)
+    assert.strictEqual(common.querySelector('.rental-structure-dep-contracts')?.textContent, '全社リース')
+    assert.strictEqual(common.getAttribute('title'), '共通総務：全社リース')
     assert.ok(!ctx.$('#structure-body').querySelector('.rental-structure-dep .kind'))
+    assert.ok(!depRows.some((el) => el.textContent.includes('部署')))
     assert.ok(!body().includes('北海道'), 'category mode shows first category only')
     assert.ok(body().includes('顧客共通'), 'common shown in category view')
-    assert.ok(body().includes('共通総務：全社リース'))
     assert.strictEqual((body().match(/顧客共通/g) || []).length, 1, 'common heading once')
     assert.ok(ctx.$('#structure-category-btn').textContent.includes('直轄'))
 
@@ -564,6 +575,7 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     assert.ok(body().includes('北海道事務'))
     assert.ok(body().includes('北海道CL'))
     assert.ok(!body().includes('本店レンタル'))
+    assert.ok(!body().includes('店舗'), 'site_type 店舗 not shown')
     assert.ok(body().includes('顧客共通'), 'common remains after category change')
     assert.ok(body().includes('全社リース'))
     assert.strictEqual((body().match(/顧客共通/g) || []).length, 1)
@@ -577,7 +589,11 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     assert.ok(body().includes('全社リース'))
     assert.ok(body().includes('本店レンタル'))
     assert.ok(!body().includes('停止契約'))
+    assert.ok(!body().includes('その他'))
     assert.strictEqual((body().match(/顧客共通/g) || []).length, 1)
+    const allDeps = [...ctx.$('#structure-body').querySelectorAll('.rental-structure-dep')]
+    assert.ok(allDeps.every((el) => el.matches('li.rental-structure-dep')))
+    assert.ok(allDeps.every((el) => (el.getAttribute('title') || '').includes('：')))
 
     const single = await boot('/rental?customer_id=3&tab=home')
     await settle()

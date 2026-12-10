@@ -370,10 +370,11 @@
     return `<ul class="rental-structure-deps">${[...byDep.values()].map((dep) => {
       const names = dep.contracts.map((entry) => entry.contract?.name || '').filter(Boolean);
       if (!names.length) return '';
-      const line = `${dep.name}：${names.join('・')}`;
-      return `<li class="rental-structure-dep" title="${esc(line)}"><span class="rental-structure-dep-name">${esc(dep.name)}</span>`
-        + `<span class="rental-structure-dep-sep">：</span>`
-        + `<span class="rental-structure-dep-contracts">${esc(names.join('・'))}</span></li>`;
+      const contracts = names.join('・');
+      const title = `${dep.name}：${contracts}`;
+      return `<li class="rental-structure-dep" title="${esc(title)}">`
+        + `<strong class="rental-structure-dep-name">${esc(dep.name)}</strong>`
+        + `<span class="rental-structure-dep-contracts">${esc(contracts)}</span></li>`;
     }).join('')}</ul>`;
   }
 
@@ -386,11 +387,8 @@
     const childSites = (parentId) => list.filter((n) => n.parent_id === parentId && n.kind === 'site');
     const entries = structureEntriesForCustomer(selectedCustomerId);
     const forNode = (nodeId) => entries.filter((entry) => String(entry.node_id || '') === String(nodeId || ''));
-    const siteItem = (n) => {
-      const type = String(n.site_type || '').trim();
-      return `<li class="rental-structure-site"><span class="kind">拠点</span><strong>${esc(n.name || '')}</strong>`
-        + `${type ? `<small>${esc(type)}</small>` : ''}${structureDepsHtml(forNode(n.id))}</li>`;
-    };
+    const siteItem = (n) =>
+      `<li class="rental-structure-site"><strong>${esc(n.name || '')}</strong>${structureDepsHtml(forNode(n.id))}</li>`;
     const siteGrid = (items) => items.length
       ? `<ul class="rental-structure-sites">${items.map(siteItem).join('')}</ul>`
       : '';
