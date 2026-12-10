@@ -572,12 +572,106 @@ function resetLabelTicketForm(){
  labelTicketBarcodeQueue=Promise.resolve();
  const barcode=$('#labelticketbarcode');if(barcode)barcode.value='';
  const status=$('#labelticketbarcodestatus');if(status)status.textContent='';
+ const legacyBarcode=$('#labelticketlegacybarcode');if(legacyBarcode)legacyBarcode.value='';
+ const legacyStatus=$('#labelticketlegacybarcodestatus');if(legacyStatus)legacyStatus.textContent='';
  const repair=document.querySelector('input[name="labelticketkind"][value="repair"]');
  if(repair)repair.checked=true;
  const box=labelTicketPeopleBox();if(box)box.replaceChildren();
  $('#labelticketerror').textContent='';
  addLabelTicketPerson();
  syncLabelTicketKind();
+}
+function normalizeLabelTicketIdentity(value){
+ return String(value||'').normalize('NFKC').trim();
+}
+function findLabelTicketPersonByIdentity(customer,person){
+ const wantCustomer=normalizeLabelTicketIdentity(customer);
+ const wantPerson=normalizeLabelTicketIdentity(person);
+ return labelTicketPersonCards().find(card=>
+  normalizeLabelTicketIdentity(card.querySelector('[data-k="customer"]')?.value)===wantCustomer&&
+  normalizeLabelTicketIdentity(card.querySelector('[data-k="employee"]')?.value)===wantPerson
+ )||null;
+}
+function ensureLabelTicketShortageMode(){
+ if(selectedLabelTicketKind()==='shortage')return;
+ const radio=document.querySelector('input[name="labelticketkind"][value="shortage"]');
+ if(radio)radio.checked=true;
+ syncLabelTicketKind();
+}
+function labelTicketShortageProductKey(name,sku,size){
+ return [name,sku,size].map(normalizeLabelTicketIdentity).join('\0');
+}
+function findLabelTicketMatchingShortageRow(card,item){
+ const want=labelTicketShortageProductKey(item.name,item.sku,item.size);
+ return [...card.querySelectorAll('.tickshortagerow')].find(row=>
+  labelTicketShortageProductKey(
+   row.querySelector('[data-k="name"]')?.value,
+   row.querySelector('[data-k="sku"]')?.value,
+   row.querySelector('[data-k="size"]')?.value
+  )===want
+ )||null;
+}
+function findEmptyLabelTicketShortageRow(card){
+ return [...card.querySelectorAll('.tickshortagerow')].find(row=>{
+  const name=String(row.querySelector('[data-k="name"]')?.value||'').trim();
+  const sku=String(row.querySelector('[data-k="sku"]')?.value||'').trim();
+  const size=String(row.querySelector('[data-k="size"]')?.value||'').trim();
+  return !name&&!sku&&!size;
+ })||null;
+}
+function writeLabelTicketShortageRow(row,data){
+ if(!row)return;
+ const item=data||{};
+ const set=(key,val)=>{const el=row.querySelector('[data-k="'+key+'"]');if(el)el.value=val==null?'':val};
+ set('name',item.name||'');
+ set('sku',item.sku||'');
+ set('size',item.size||'');
+ if(item.qty!=null)set('qty',String(item.qty));
+}
+function bumpLabelTicketShortageQty(row){
+ const el=row?.querySelector('[data-k="qty"]');if(!el)return;
+ const n=Number.parseInt(String(el.value||'').trim(),10);
+ el.value=String((Number.isFinite(n)&&n>0?n:0)+1);
+}
+function applyLabelTicketLegacyProduct(result){
+ const customer=String(result?.customer||'');
+ const person=String(result?.person||'');
+ const item={
+  name:String(result?.itemName||''),
+  sku:String(result?.sku||''),
+  size:String(result?.size||''),
+ };
+ ensureLabelTicketShortageMode();
+ let card=findLabelTicketPersonByIdentity(customer,person);
+ let reused=!!card;
+ if(!card){
+  card=firstEmptyLabelTicketPerson();
+  if(!card){
+   if(labelTicketPersonCards().length>=labelTicketMaxPeople()){
+    return {ok:false,message:`人数がいっぱいです（最大${labelTicketMaxPeople()}人）`};
+   }
+   card=addLabelTicketPerson();
+  }
+  if(!card)return {ok:false,message:`人数がいっぱいです（最大${labelTicketMaxPeople()}人）`};
+  const set=(key,val)=>{const el=card.querySelector(`[data-k="${key}"]`);if(el)el.value=val||''};
+  set('customer',customer);
+  set('employee',person);
+ }
+ ensureLabelTicketShortageRows(card);
+ let row=findLabelTicketMatchingShortageRow(card,item);
+ if(row){
+  bumpLabelTicketShortageQty(row);
+ }else{
+  row=findEmptyLabelTicketShortageRow(card);
+  if(!row){
+   addLabelTicketShortageRow(card);
+   row=card.querySelector('.tickshortagerow:last-child');
+  }
+  writeLabelTicketShortageRow(row,{name:item.name,sku:item.sku,size:item.size,qty:1});
+ }
+ syncLabelTicketPeopleUi();
+ const index=labelTicketPersonCards().indexOf(card)+1;
+ return {ok:true,message:`${index}人目に追加しました。`,card,reused};
 }
 $('#labelticketbarcodeform')?.addEventListener('submit',event=>{
  event.preventDefault();
@@ -626,6 +720,33 @@ $('#labelticketbarcodeform')?.addEventListener('submit',event=>{
    fillLabelTicketPersonFromOrder(card,order);
    const title=card.querySelector('.labelticketperson-title')?.textContent||'';
    status.textContent=title?`${title}に入力しました。`:'入力しました。';
+  }catch(err){
+   if(revision===labelTicketBarcodeRevision)status.textContent=err.message||'照会できませんでした。';
+  }
+ });
+});
+$('#labelticketlegacybarcodeform')?.addEventListener('submit',event=>{
+ event.preventDefault();
+ const input=$('#labelticketlegacybarcode');
+ const status=$('#labelticketlegacybarcodestatus');
+ if(!input||!status)return;
+ const code=normalizeLabelTicketBarcode(input.value);
+ if(!code)return;
+ const revision=labelTicketBarcodeRevision;
+ input.value='';
+ input.focus();
+ labelTicketBarcodeQueue=labelTicketBarcodeQueue.then(async()=>{
+  if(revision!==labelTicketBarcodeRevision)return;
+  status.textContent='旧システムを照会しています…';
+  try{
+   const result=await api('/api/barcode-delivery?product=1&code='+encodeURIComponent(code));
+   if(revision!==labelTicketBarcodeRevision)return;
+   if(!result||!result.ok||!result.found){
+    status.textContent=(result&&result.message)||'バーコードが見つかりません。';
+    return;
+   }
+   const applied=applyLabelTicketLegacyProduct(result);
+   status.textContent=applied.message;
   }catch(err){
    if(revision===labelTicketBarcodeRevision)status.textContent=err.message||'照会できませんでした。';
   }

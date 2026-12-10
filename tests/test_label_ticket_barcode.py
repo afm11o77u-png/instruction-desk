@@ -36,9 +36,14 @@ class LabelTicketBarcodeWiringTest(unittest.TestCase):
         self.assertIn('id="labelticketbarcode"', panel)
         self.assertIn('id="labelticketbarcodestatus"', panel)
         self.assertIn('指示書バーコード', panel)
+        self.assertIn('id="labelticketlegacybarcodeform"', panel)
+        self.assertIn('id="labelticketlegacybarcode"', panel)
+        self.assertIn('id="labelticketlegacybarcodestatus"', panel)
+        self.assertIn('旧システムバーコード', panel)
         self.assertIn('読み込む', panel)
         self.assertLess(panel.index('labelticketkind'), panel.index('labelticketbarcodeform'))
-        self.assertLess(panel.index('labelticketbarcodeform'), panel.index('labelticketpeople'))
+        self.assertLess(panel.index('labelticketbarcodeform'), panel.index('labelticketlegacybarcodeform'))
+        self.assertLess(panel.index('labelticketlegacybarcodeform'), panel.index('labelticketpeople'))
         self.assertNotIn('id="labelbarcodeform"', panel)
         self.assertNotIn('/api/address-labels/barcode', SHEET[SHEET.index('normalizeLabelTicketBarcode') :])
 
@@ -55,6 +60,14 @@ class LabelTicketBarcodeWiringTest(unittest.TestCase):
         print_body = SHEET[print_start:print_end]
         self.assertNotIn('/api/orders', print_body)
 
+    def test_legacy_lookup_uses_barcode_delivery_product(self):
+        start = SHEET.index("$('#labelticketlegacybarcodeform')")
+        end = SHEET.index('function printManualBoxTicket', start)
+        body = SHEET[start:end]
+        self.assertIn("/api/barcode-delivery?product=1&code=", body)
+        self.assertIn('applyLabelTicketLegacyProduct', body)
+        self.assertIn('labelTicketBarcodeQueue', body)
+
     def test_fill_leaves_shortage_qty_empty(self):
         start = SHEET.index('function fillLabelTicketPersonFromOrder')
         end = SHEET.index('function resetLabelTicketForm', start)
@@ -65,13 +78,15 @@ class LabelTicketBarcodeWiringTest(unittest.TestCase):
 
     def test_reset_discards_barcode_queue(self):
         start = SHEET.index('function resetLabelTicketForm')
-        end = SHEET.index("$('#labelticketbarcodeform')", start)
+        end = SHEET.index('function normalizeLabelTicketIdentity', start)
         body = SHEET[start:end]
         self.assertIn('labelTicketBarcodeRevision++', body)
         self.assertIn("labelTicketBarcodeQueue=Promise.resolve()", body)
+        self.assertIn('labelticketlegacybarcode', body)
+        self.assertIn('labelticketlegacybarcodestatus', body)
 
     def test_sheet_cache_busted(self):
-        self.assertIn('src="/sheet.js?v=20261205_ticketbc"', INDEX)
+        self.assertIn('src="/sheet.js?v=20261210_ticket_legacybc"', INDEX)
 
     def test_dom_unit(self):
         _ensure_jsdom()
