@@ -641,7 +641,6 @@ function applyLabelTicketLegacyProduct(result){
   sku:String(result?.sku||''),
   size:String(result?.size||''),
  };
- ensureLabelTicketShortageMode();
  let card=findLabelTicketPersonByIdentity(customer,person);
  let reused=!!card;
  if(!card){
@@ -653,6 +652,10 @@ function applyLabelTicketLegacyProduct(result){
    card=addLabelTicketPerson();
   }
   if(!card)return {ok:false,message:`人数がいっぱいです（最大${labelTicketMaxPeople()}人）`};
+ }
+ // 書き込む枠が決まってから種類を切り替える（入れられないときは変えない）
+ ensureLabelTicketShortageMode();
+ if(!reused){
   const set=(key,val)=>{const el=card.querySelector(`[data-k="${key}"]`);if(el)el.value=val||''};
   set('customer',customer);
   set('employee',person);

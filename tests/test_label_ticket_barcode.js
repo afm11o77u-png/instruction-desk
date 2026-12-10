@@ -323,15 +323,17 @@ assert.strictEqual(other.ok, true)
 assert.match(other.message, /人目に追加しました/)
 assert.ok(labelTicketPersonCards().some((c) => c.querySelector('[data-k="employee"]').value === '佐藤次郎'))
 
-// 6人上限（同一人物なし）
+// 6人上限（同一人物なし）: 修理のまま、何も変えない
 document.querySelector('#labelticketpeople').replaceChildren()
 for (let i = 0; i < labelTicketMaxPeople(); i++) {
   const c = addLabelTicketPerson()
   c.querySelector('[data-k="customer"]').value = '顧客' + i
   c.querySelector('[data-k="employee"]').value = '個人' + i
 }
-document.querySelector('input[name="labelticketkind"][value="shortage"]').checked = true
+document.querySelector('input[name="labelticketkind"][value="repair"]').checked = true
 syncLabelTicketKind()
+assert.strictEqual(selectedLabelTicketKind(), 'repair')
+const beforeRows = labelTicketPersonCards().map((c) => readLabelTicketShortages(c))
 const full = applyLabelTicketLegacyProduct({
   ok: true,
   found: true,
@@ -343,7 +345,31 @@ const full = applyLabelTicketLegacyProduct({
 })
 assert.strictEqual(full.ok, false)
 assert.strictEqual(full.message, '人数がいっぱいです（最大6人）')
+assert.strictEqual(selectedLabelTicketKind(), 'repair')
 assert.strictEqual(labelTicketPersonCards().length, 6)
 assert.ok(!labelTicketPersonCards().some((c) => c.querySelector('[data-k="customer"]').value === '新規顧客'))
+assert.deepStrictEqual(
+  labelTicketPersonCards().map((c) => readLabelTicketShortages(c)),
+  beforeRows
+)
+
+// 6人いっぱいでも同じ人がいれば追記し、在庫待ちへ切り替える
+document.querySelector('input[name="labelticketkind"][value="repair"]').checked = true
+syncLabelTicketKind()
+const sameWhenFull = applyLabelTicketLegacyProduct({
+  ok: true,
+  found: true,
+  customer: '顧客0',
+  person: '個人0',
+  itemName: '帽子',
+  sku: 'HT-1',
+  size: 'F',
+})
+assert.strictEqual(sameWhenFull.ok, true)
+assert.strictEqual(sameWhenFull.message, '1人目に追加しました。')
+assert.strictEqual(selectedLabelTicketKind(), 'shortage')
+assert.strictEqual(labelTicketPersonCards().length, 6)
+const person0Rows = readLabelTicketShortages(labelTicketPersonCards()[0])
+assert.ok(person0Rows.some((r) => r.name === '帽子' && r.sku === 'HT-1' && r.size === 'F' && r.qty === '1'))
 
 console.log('ok')
