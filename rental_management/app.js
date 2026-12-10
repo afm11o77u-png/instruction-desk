@@ -367,12 +367,14 @@
       if (!byDep.has(key)) byDep.set(key, { name: entry.department || '', contracts: [] });
       byDep.get(key).contracts.push(entry);
     });
-    return `<ul class="rental-structure-deps">${[...byDep.values()].map((dep) =>
-      `<li class="rental-structure-dep"><span class="kind">部署</span><strong>${esc(dep.name)}</strong>`
-      + `<ul class="rental-structure-contracts">${dep.contracts.map((entry) =>
-        `<li class="rental-structure-contract">${esc(entry.contract?.name || '')}</li>`
-      ).join('')}</ul></li>`
-    ).join('')}</ul>`;
+    return `<ul class="rental-structure-deps">${[...byDep.values()].map((dep) => {
+      const names = dep.contracts.map((entry) => entry.contract?.name || '').filter(Boolean);
+      if (!names.length) return '';
+      const line = `${dep.name}：${names.join('・')}`;
+      return `<li class="rental-structure-dep" title="${esc(line)}"><span class="rental-structure-dep-name">${esc(dep.name)}</span>`
+        + `<span class="rental-structure-dep-sep">：</span>`
+        + `<span class="rental-structure-dep-contracts">${esc(names.join('・'))}</span></li>`;
+    }).join('')}</ul>`;
   }
 
   function structureHtml(nodes) {
