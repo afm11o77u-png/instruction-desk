@@ -546,15 +546,24 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     assert.ok(depRows.length >= 3, 'one box per department (本店営業/本店管理/共通総務)')
     const sales = depRows.find((el) => el.querySelector('.rental-structure-dep-name')?.textContent === '本店営業')
     assert.ok(sales, 'department box for 本店営業')
-    assert.strictEqual(sales.querySelector('.rental-structure-dep-contracts')?.textContent, '本店レンタル・本店リース')
+    const salesContracts = [...sales.querySelectorAll('.rental-structure-dep-contract')].map((el) => el.textContent)
+    assert.deepStrictEqual(salesContracts, ['本店レンタル', '本店リース'], 'one contract per line')
+    assert.ok(!sales.textContent.includes('本店レンタル・本店リース'), 'no joined ・ line in box')
+    assert.ok(!sales.querySelector('.rental-structure-dep-contracts'))
     assert.strictEqual(sales.getAttribute('title'), '本店営業：本店レンタル・本店リース')
     const manage = depRows.find((el) => el.querySelector('.rental-structure-dep-name')?.textContent === '本店管理')
     assert.ok(manage)
-    assert.strictEqual(manage.querySelector('.rental-structure-dep-contracts')?.textContent, '管理CL')
+    assert.deepStrictEqual(
+      [...manage.querySelectorAll('.rental-structure-dep-contract')].map((el) => el.textContent),
+      ['管理CL']
+    )
     assert.strictEqual(manage.getAttribute('title'), '本店管理：管理CL')
     const common = depRows.find((el) => el.querySelector('.rental-structure-dep-name')?.textContent === '共通総務')
     assert.ok(common)
-    assert.strictEqual(common.querySelector('.rental-structure-dep-contracts')?.textContent, '全社リース')
+    assert.deepStrictEqual(
+      [...common.querySelectorAll('.rental-structure-dep-contract')].map((el) => el.textContent),
+      ['全社リース']
+    )
     assert.strictEqual(common.getAttribute('title'), '共通総務：全社リース')
     assert.ok(!ctx.$('#structure-body').querySelector('.rental-structure-dep .kind'))
     assert.ok(!depRows.some((el) => el.textContent.includes('部署')))
