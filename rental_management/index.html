@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261212_idcode_pick_target">
+  <link rel="stylesheet" href="/rental/style.css?v=20261212_rental_reset_btn">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261124_flow">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -115,6 +115,10 @@
             <button id="idcode-import-preview" type="button">プレビュー</button>
           </div>
           <div id="idcode-import-result"></div>
+          <div class="legacy-reset">
+            <p class="muted">検証で着用者の取込と識別コードの取込を最初からやり直すときだけ使います。</p>
+            <button id="wearer-reset-open" class="danger" type="button">着用者・バーコード・貸与を全消去</button>
+          </div>
         </section>
       </section>
 
@@ -330,10 +334,26 @@
     <div id="idcode-product-pick-list"></div>
   </dialog>
 
+  <dialog id="wearer-reset-dialog" aria-labelledby="wearer-reset-title">
+    <div class="dialog-header">
+      <h2 id="wearer-reset-title">着用者・バーコード・貸与を全消去</h2>
+      <button id="wearer-reset-close" type="button">閉じる</button>
+    </div>
+    <div id="wearer-reset-body">
+      <p>消去するのは着用者・個体・貸与です。顧客・契約・対応付け記憶は残します。</p>
+      <label>確認のため「全消去」と入力
+        <input id="wearer-reset-confirm" type="text" autocomplete="off" spellcheck="false" maxlength="20">
+      </label>
+    </div>
+    <div class="dialog-footer">
+      <button id="wearer-reset-run" class="primary" type="button" disabled>実行する</button>
+    </div>
+  </dialog>
+
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261207_idcode2"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
-  <script src="/rental/app.js?v=20261212_idcode_pick_contract_only"></script>
+  <script src="/rental/app.js?v=20261212_rental_reset_btn"></script>
   <script src="/workspace-switcher.js?v=20261124_flow"></script>
   <script src="/view-as-banner.js"></script>
 </body>

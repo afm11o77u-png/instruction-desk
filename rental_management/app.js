@@ -22,6 +22,7 @@
   let idcodeBusy = false;
   let idcodePickTarget = null;
   let idcodePickCustomerId = null;
+  let wearerResetBusy = false;
   let selectedCustomerId = null;
   let customerCounts = new Map();
   let tab = 'home';
@@ -675,6 +676,8 @@
     $('#customer-workspace').hidden = onPick;
     const legacyBox = $('#legacy-import');
     if (legacyBox) legacyBox.hidden = !onPick || !catalog.canImport;
+    const resetOpen = $('#wearer-reset-open');
+    if (resetOpen) resetOpen.hidden = !catalog.canImport;
     const pickBtn = $('#pick-customer');
     const customerNav = $('#customer-nav');
     if (pickBtn) {
@@ -2560,6 +2563,56 @@
       renderIdcodePreview();
     }
   }
+
+  function syncWearerResetRun() {
+    const run = $('#wearer-reset-run');
+    if (!run) return;
+    run.disabled = wearerResetBusy || ($('#wearer-reset-confirm')?.value || '') !== '全消去';
+  }
+
+  async function runWearerReset() {
+    if (wearerResetBusy) return;
+    if (($('#wearer-reset-confirm')?.value || '') !== '全消去') return;
+    wearerResetBusy = true;
+    syncWearerResetRun();
+    try {
+      const result = await api('/api/rental/reset_wearers_units', { confirm: '全消去' });
+      $('#wearer-reset-dialog')?.close();
+      const input = $('#wearer-reset-confirm');
+      if (input) input.value = '';
+      legacyPreview = null;
+      idcodePreview = null;
+      renderLegacyPreview();
+      renderIdcodePreview();
+      const d = result.deleted || {};
+      await loadCustomerCounts();
+      await refresh();
+      notice('着用者' + (d.wearers || 0) + '件、個体' + (d.units || 0) + '件、貸与' + (d.loans || 0) + '件を消去しました。');
+    } catch (e) {
+      notice(e.message || '消去できませんでした。');
+    } finally {
+      wearerResetBusy = false;
+      syncWearerResetRun();
+    }
+  }
+
+  $('#wearer-reset-open')?.addEventListener('click', () => {
+    const input = $('#wearer-reset-confirm');
+    if (input) input.value = '';
+    wearerResetBusy = false;
+    syncWearerResetRun();
+    $('#wearer-reset-dialog')?.showModal();
+    input?.focus();
+  });
+  $('#wearer-reset-close')?.addEventListener('click', () => $('#wearer-reset-dialog')?.close());
+  $('#wearer-reset-confirm')?.addEventListener('input', syncWearerResetRun);
+  $('#wearer-reset-confirm')?.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.isComposing) return;
+    if ($('#wearer-reset-run')?.disabled) return;
+    e.preventDefault();
+    runWearerReset();
+  });
+  $('#wearer-reset-run')?.addEventListener('click', runWearerReset);
 
   $('#idcode-import-file')?.addEventListener('change', () => {
     idcodeFile = $('#idcode-import-file').files?.[0] || null;

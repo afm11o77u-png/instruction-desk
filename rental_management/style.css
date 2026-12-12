@@ -143,3 +143,11 @@ label.off-master-size.checklabel input{width:auto;max-width:none}
 #legacy-customer-pick-list,#idcode-product-pick-list{display:grid;gap:6px;max-height:50vh;overflow:auto}
 #legacy-customer-pick-list button,#idcode-product-pick-list button{text-align:left}
 @media(max-width:760px){.legacy-import-map-row{grid-template-columns:1fr}}
+.legacy-reset{margin-top:1.75rem;padding-top:1.25rem;border-top:1px solid #e3ebe5}
+button.danger{border-color:#b55245;color:#8d2f24}
+button.danger:hover:not(:disabled){background:#fdecea}
+#wearer-reset-body{padding:18px 26px 8px}
+#wearer-reset-body p{margin:0 0 14px}
+#wearer-reset-dialog{max-width:720px}
+#wearer-reset-dialog .dialog-header h2{min-width:0}
+#wearer-reset-dialog .dialog-header button{flex:none;white-space:nowrap}

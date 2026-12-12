@@ -10,7 +10,8 @@ HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_idcode_product_pick.js'
 VERSION = '20261212_idcode_pick_target'
-APP_VERSION = '20261212_idcode_pick_contract_only'
+STYLE_VERSION = '20261212_rental_reset_btn'
+APP_VERSION = '20261212_rental_reset_btn'
 
 
 def _ensure_jsdom() -> None:
@@ -36,7 +37,7 @@ class IdcodeProductPickTargetTest(unittest.TestCase):
     def test_dialog_markup_and_cache_version(self):
         self.assertIn('id="idcode-product-pick-target"', HTML)
         self.assertNotIn('旧商品コードに対応する制服を選びます。', HTML)
-        self.assertIn(f'/rental/style.css?v={VERSION}', HTML)
+        self.assertIn(f'/rental/style.css?v={STYLE_VERSION}', HTML)
         self.assertIn(f'/org-diagram-height.js?v={VERSION}', HTML)
         self.assertIn(f'/rental/app.js?v={APP_VERSION}', HTML)
         self.assertNotIn('20261210_structure_depline', HTML)
