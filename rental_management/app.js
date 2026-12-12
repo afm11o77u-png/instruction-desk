@@ -2442,12 +2442,17 @@
     const handles = (idcodePreview?.handles || []).filter((h) => {
       if (h.customer_id !== idcodePickCustomerId) return false;
       if (!q) return true;
-      const hay = normalizeIdcodeSearch([h.label, h.code, h.name, h.search].filter(Boolean).join(' '));
+      const contracts = Array.isArray(h.contract_names) ? h.contract_names : [];
+      const hay = normalizeIdcodeSearch([h.label, h.code, h.name, h.search, ...contracts].filter(Boolean).join(' '));
       return hay.includes(q);
     });
-    host.innerHTML = handles.map((h) =>
-      `<button type="button" data-idcode-hid="${h.id}">${esc(h.label)}</button>`
-    ).join('') || '<p class="muted">候補がありません。</p>';
+    host.innerHTML = handles.map((h) => {
+      const contracts = Array.isArray(h.contract_names)
+        ? h.contract_names.map((name) => String(name || '').trim()).filter(Boolean)
+        : [];
+      const note = contracts.length ? `<small>${esc('（' + contracts.join('、') + '）')}</small>` : '';
+      return `<button type="button" data-idcode-hid="${h.id}">${esc(h.label)}${note}</button>`;
+    }).join('') || `<p class="muted">${q ? '候補がありません。' : 'この顧客の契約に登録された商品がありません。'}</p>`;
   }
 
   function idcodeProductGroup(mapKey) {
