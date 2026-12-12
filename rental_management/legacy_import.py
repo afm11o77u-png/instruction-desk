@@ -19,8 +19,8 @@ from auth import has_owner_power
 from rental_management import service as rental
 
 MAX_BYTES = 8_000_000
-# 契約マスタ＋顧客マスタ（各8MB）を Base64 で載せた JSON 一式。
-MAX_REQUEST_BYTES = 25_000_000
+# 識別コード＋商品マスタ＋旧契約マスタ（各8MB）を Base64 で載せた JSON 一式。
+MAX_REQUEST_BYTES = 34_000_000
 MAX_ROWS = 20_000
 CONTRACT_SHEET = 'dbo_M_契約マスタ'
 CUSTOMER_SHEET = 'dbo_M_顧客マスタ'
@@ -597,7 +597,6 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
     skip_unmapped = 0
     unknown_types = Counter()
     notes_split = Counter()
-    contract_miss = Counter()
     end_date_ignored = 0
 
     kid_counts = Counter()
@@ -707,24 +706,23 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
             if not employee_code:
                 employee_code_empty += 1
 
-            if not service_code:
-                service_types = ()
-            elif service_code.upper() in SERVICE_MAP:
-                service_types = SERVICE_MAP[service_code.upper()]
-            else:
+            if service_code and service_code.upper() not in SERVICE_MAP:
                 unknown_types[service_code] += 1
-                service_types = ()
 
-            contract_id = None
-            miss = None
-            if service_types:
-                contract_id, miss = match_contract(c, data, target_cid, department, service_types, site_id=site_id, org=org)
-            elif department:
-                miss = 'unknown_type' if service_code else 'no_match'
-            else:
-                miss = 'no_department'
-            if miss:
-                contract_miss[miss] += 1
+            # 新規は契約を付けない。更新時は既にある紐づけだけ残す。
+            kept_contracts = []
+            if existing:
+                linked = [
+                    row[0] for row in c.execute(
+                        'SELECT contract_id FROM wearer_contracts WHERE wearer_id=? ORDER BY contract_id',
+                        (existing['id'],),
+                    )
+                ]
+                primary = existing.get('contract_id')
+                if primary in linked:
+                    kept_contracts = [primary] + [item for item in linked if item != primary]
+                else:
+                    kept_contracts = linked
 
             notes = split_notes(cells.get('特記事項'))
             for key, used in notes['flags'].items():
@@ -750,7 +748,7 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
                 name_color=notes['name_color'],
                 notes=notes['notes'],
                 site_id=site_id,
-                contract_ids=[contract_id] if contract_id else [],
+                contract_ids=kept_contracts,
                 external_key=EXTERNAL_PREFIX + kid,
             )
             if existing:
@@ -841,7 +839,6 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
         old_customers=old_customers,
         site_map={code: dict(customer_id=assignments[code]['customer_id'], site_id=assignments[code]['site_id']) for code in old_codes},
         notes_split=dict(notes_split),
-        contract_miss=dict(contract_miss),
         existing_kid_policy=existing_kid_policy,
         customers=[{'id': x['id'], 'name': x['name'], 'customerCode': x.get('customerCode') or ''} for x in customers],
         sites=site_options,

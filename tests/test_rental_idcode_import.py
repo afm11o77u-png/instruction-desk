@@ -416,6 +416,161 @@ class Schema7AndIdcodeTest(unittest.TestCase):
         self.assertEqual(by_reason['MasterCodeが空です'], 1)
         self.assertGreater(summary[0]['count'], summary[-1]['count'])
 
+    def _contract_file(self, rows):
+        return _xlsx(rows, legacy.CONTRACT_SHEET, ['KID', '契約区分', '削除フラグ'])
+
+    def _add_contract(self, name, service_type, customer_product_id, product_id):
+        now = '2026-01-01T00:00:00'
+        with r.connection(self.path) as c:
+            c.execute(
+                "INSERT INTO contracts(customer_id,name,kind,start_date,end_date,notes,active,source_ref,version,created_at,updated_at,external_key,service_type) "
+                "VALUES(1,?,?,'2026-01-01','','',1,NULL,1,?,?,NULL,?)",
+                (name, 'その他', now, now, service_type),
+            )
+            cid = c.execute('SELECT id FROM contracts WHERE name=?', (name,)).fetchone()[0]
+            c.execute(
+                'INSERT INTO contract_lines(contract_id,customer_product_id,product_id,quantity) VALUES(?,?,?,?)',
+                (cid, customer_product_id, product_id, 1),
+            )
+            c.commit()
+        return cid
+
+    def test_contract_master_imports_matching_contract_without_prior_link(self):
+        self.data['products'].append(dict(id=2, code='P2', name='CL衣', color='', sizes=['M']))
+        self.data['handles'].append(dict(id=20, customer_id=1, product_id=2, embroidery=''))
+        cl = self._add_contract('CL契約', 'クリーニングのみ', 20, 2)
+        lease = self._add_contract('リース契約', 'リース', 10, 1)
+        with r.connection(self.path) as c:
+            c.execute('DELETE FROM wearer_contracts')
+            c.execute('UPDATE wearers SET contract_id=NULL')
+            c.commit()
+        rows = [_id_row(MasterCode='MR1', KID='K1', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01')]
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        contract = self._contract_file([
+            dict(KID='K1', 契約区分='P', 削除フラグ=''),
+            dict(KID='GONE', 契約区分='P', 削除フラグ='1'),
+            dict(KID='LEASED', 契約区分='R', 削除フラグ=''),
+        ])
+        bare = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='id.xlsx',
+            contract_file=_b64(contract), contract_filename='contract.xlsx',
+            product_map={'1|OP1': 10}, size_map={'1|OP1|M': 'M'},
+        ))
+        group = bare['product_groups'][0]
+        self.assertEqual(group['service_label'], 'レンタル')
+        self.assertEqual([e['reason'] for e in bare['errors']], ['着用者に契約が紐づいていません'])
+        by_contract = {h['contract_id']: h for h in bare['handles']}
+        self.assertEqual(by_contract[self.contract_id]['service_label'], 'レンタル')
+        self.assertEqual(by_contract[self.contract_id]['label'], '白衣WEB（契約・レンタル）')
+        self.assertEqual(by_contract[cl]['service_label'], 'CL')
+        self.assertEqual(by_contract[cl]['label'], 'CL衣（CL契約・CL）')
+        self.assertEqual(by_contract[lease]['service_label'], 'リース')
+        mismatch = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='id.xlsx',
+            contract_file=_b64(contract), contract_filename='contract.xlsx',
+            product_map={'1|レンタル|OP1': dict(contract_id=cl, customer_product_id=20)},
+            size_map={'1|OP1|M': 'M'},
+        ))
+        self.assertEqual([e['reason'] for e in mismatch['errors']], ['選んだ契約が区分と一致しません'])
+        self.assertEqual(mismatch['error_summary'][0]['customer_name'], '会社A')
+        self.assertEqual(mismatch['error_summary'][0]['contract_names'], ['CL契約'])
+        plan = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='id.xlsx',
+            contract_file=_b64(contract), contract_filename='contract.xlsx',
+            product_map={'1|レンタル|OP1': dict(contract_id=self.contract_id, customer_product_id=10)},
+            size_map={'1|OP1|M': 'M'},
+        ))
+        self.assertTrue(plan['can_apply'])
+        self.assertEqual(plan['counts']['import_new'], 1)
+        self.assertEqual(plan['product_groups'][0]['selected_label'], '白衣WEB（契約・レンタル）')
+        result = idcode.apply(
+            self.path, self.data, self.owner,
+            dict(
+                confirm=True, file=_b64(blob), filename='id.xlsx',
+                contract_file=_b64(contract), contract_filename='contract.xlsx',
+                file_hash=plan['file_hash'], product_file_hash='', contract_file_hash=plan['contract_file_hash'],
+                product_map=plan['product_map'], size_map=plan['size_map'],
+                expected=dict(import_new=1, import_update=0, errors=0),
+            ),
+            backup_dir=self.backup,
+        )
+        self.assertEqual(result['saved'], 1)
+        with r.connection(self.path) as c:
+            loan = dict(c.execute('SELECT contract_id,relation_type,wearer_id FROM loans').fetchone())
+            self.assertEqual(loan['relation_type'], '貸与')
+            self.assertEqual(loan['contract_id'], self.contract_id)
+            self.assertEqual(loan['wearer_id'], self.wearer_id)
+            links = [row[0] for row in c.execute('SELECT contract_id FROM wearer_contracts WHERE wearer_id=?', (self.wearer_id,))]
+            self.assertEqual(links, [self.contract_id])
+
+    def test_one_wearer_keeps_rental_and_cl_barcodes(self):
+        self.data['products'].append(dict(id=2, code='P2', name='CL衣', color='', sizes=['M']))
+        self.data['handles'].append(dict(id=20, customer_id=1, product_id=2, embroidery=''))
+        cl = self._add_contract('CL契約', 'クリーニングのみ', 20, 2)
+        now = '2026-01-01T00:00:00'
+        with r.connection(self.path) as c:
+            c.execute('DELETE FROM wearer_contracts')
+            c.execute('UPDATE wearers SET contract_id=NULL')
+            # 同じ着用者を、レンタル側KID（external_key）とCL側KID（legacy）の両方から引く。
+            c.execute(
+                'INSERT INTO wearer_legacy(wearer_id,kid,old_customer_code,set_code,move_to,personal_code,created_at,updated_at) '
+                'VALUES(?,?,?,?,?,?,?,?)',
+                (self.wearer_id, 'KO', '', '', '', '', now, now),
+            )
+            c.commit()
+        rows = [
+            _id_row(MasterCode='MR1', KID='K1', 商品コード='OP-R', サイズ='M', 登録年月日='2024-01-01'),
+            _id_row(MasterCode='MC1', KID='KO', 商品コード='OP-C', サイズ='M', 登録年月日='2024-01-02'),
+        ]
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        contract = self._contract_file([
+            dict(KID='K1', 契約区分='P', 削除フラグ=''),
+            dict(KID='KO', 契約区分='O', 削除フラグ=''),
+        ])
+        product_map = {
+            '1|レンタル|OP-R': dict(contract_id=self.contract_id, customer_product_id=10),
+            '1|CL|OP-C': dict(contract_id=cl, customer_product_id=20),
+        }
+        plan = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='id.xlsx',
+            contract_file=_b64(contract), contract_filename='contract.xlsx',
+            product_map=product_map,
+            size_map={'1|OP-R|M': 'M', '1|OP-C|M': 'M'},
+        ))
+        by_code = {g['old_product_code']: g['service_label'] for g in plan['product_groups']}
+        self.assertEqual(by_code, {'OP-C': 'CL', 'OP-R': 'レンタル'})
+        self.assertEqual(plan['counts']['errors'], 0)
+        self.assertEqual(plan['counts']['import_new'], 2)
+        self.assertTrue(plan['can_apply'])
+        idcode.apply(
+            self.path, self.data, self.owner,
+            dict(
+                confirm=True, file=_b64(blob), filename='id.xlsx',
+                contract_file=_b64(contract), contract_filename='contract.xlsx',
+                file_hash=plan['file_hash'], product_file_hash='', contract_file_hash=plan['contract_file_hash'],
+                product_map=plan['product_map'], size_map=plan['size_map'],
+                expected=dict(import_new=2, import_update=0, errors=0),
+            ),
+            backup_dir=self.backup,
+        )
+        wearers = r.get(self.path, self.data, dict(entity='wearers'))['rows']
+        self.assertEqual(len(wearers), 1)
+        self.assertEqual(set(wearers[0]['contract_ids']), {self.contract_id, cl})
+        with r.connection(self.path) as c:
+            loans = {
+                row['barcode']: dict(row)
+                for row in c.execute(
+                    'SELECT u.barcode, l.contract_id, l.relation_type, l.wearer_id '
+                    'FROM loans l JOIN units u ON u.id=l.unit_id'
+                )
+            }
+            self.assertEqual(loans['MR1']['relation_type'], '貸与')
+            self.assertEqual(loans['MR1']['contract_id'], self.contract_id)
+            self.assertEqual(loans['MC1']['relation_type'], '着用登録')
+            self.assertEqual(loans['MC1']['contract_id'], cl)
+            self.assertEqual(loans['MR1']['wearer_id'], self.wearer_id)
+            self.assertEqual(loans['MC1']['wearer_id'], self.wearer_id)
+
     def test_preview_handles_only_products_on_customer_contracts(self):
         self.data['customers'].append(dict(id=2, name='会社B', customerCode='B'))
         self.data['products'].extend([
@@ -459,18 +614,36 @@ class Schema7AndIdcodeTest(unittest.TestCase):
         rows = [_id_row(MasterCode='MX1', KID='K1', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01')]
         blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
         plan = idcode.preview(self.path, self.data, dict(file=_b64(blob), filename='id.xlsx'))
-        self.assertEqual([h['id'] for h in plan['handles']], [10, 30, 40])
-        by_id = {h['id']: h for h in plan['handles']}
-        self.assertEqual(by_id[10]['contract_names'], ['契約'])
-        self.assertEqual(by_id[10]['search'], 'P1 白衣WEB 契約')
-        self.assertEqual(by_id[30]['contract_names'], ['契約', '夏契約'])
-        self.assertEqual(by_id[30]['customer_id'], 1)
-        self.assertEqual(by_id[30]['label'], 'P3 / 帽子在庫')
-        self.assertEqual(by_id[30]['search'], 'P3 帽子在庫 契約 夏契約')
-        self.assertEqual(by_id[40]['contract_names'], ['B契約'])
-        self.assertEqual(by_id[40]['customer_id'], 2)
-        self.assertNotIn(20, by_id)
-        self.assertNotIn(41, by_id)
+        choices = [
+            (h['contract_id'], h['customer_product_id'], h['contract_name'], h['service_label'])
+            for h in plan['handles']
+        ]
+        self.assertEqual(choices, [
+            (self.contract_id, 10, '契約', 'レンタル'),
+            (self.contract_id, 30, '契約', 'レンタル'),
+            (summer, 30, '夏契約', 'レンタル'),
+            (duplicate, 30, '契約', 'レンタル'),
+            (other, 40, 'B契約', 'レンタル'),
+        ])
+        by_pair = {(h['contract_id'], h['customer_product_id']): h for h in plan['handles']}
+        coat = by_pair[(self.contract_id, 10)]
+        self.assertEqual(coat['customer_id'], 1)
+        self.assertEqual(coat['label'], '白衣WEB（契約・レンタル）')
+        self.assertEqual(coat['search'], 'P1 白衣WEB 契約 レンタル')
+        hat = by_pair[(summer, 30)]
+        self.assertEqual(hat['customer_id'], 1)
+        self.assertEqual(hat['label'], '帽子在庫（夏契約・レンタル）')
+        self.assertEqual(hat['search'], 'P3 帽子在庫 夏契約 レンタル')
+        same_name = by_pair[(duplicate, 30)]
+        self.assertEqual(same_name['label'], '帽子在庫（契約・レンタル）')
+        self.assertEqual(same_name['search'], 'P3 帽子在庫 契約 レンタル')
+        branch = by_pair[(other, 40)]
+        self.assertEqual(branch['customer_id'], 2)
+        self.assertEqual(branch['label'], '白衣WEB（B契約・レンタル）')
+        self.assertEqual(branch['search'], 'P1 白衣WEB B契約 レンタル')
+        on_contract = {h['customer_product_id'] for h in plan['handles']}
+        self.assertNotIn(20, on_contract)
+        self.assertNotIn(41, on_contract)
 
 
 class BarcodeLabelExtrasTest(unittest.TestCase):
