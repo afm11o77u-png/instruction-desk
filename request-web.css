@@ -398,15 +398,19 @@ label:has(> #uniform-photo),#photo-preview,#clear-photo{display:none!important}
 .company-cleaning-fees{margin-top:1.25rem}
 .company-cleaning-fee-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .company-cleaning-fee-head h3{margin:.2rem 0}
-.cleaning-fee-import-dialog{width:min(920px,96vw);max-height:88vh;overflow:auto;border:0;border-radius:12px;padding:14px 16px}
-.cleaning-fee-import-dialog::backdrop{background:rgba(20,40,30,.35)}
-.cleaning-fee-import-dialog h2{margin:0 0 6px;font-size:1.05rem}
-.cleaning-fee-import-scroll{max-height:42vh;overflow:auto;margin-top:8px}
-.cleaning-fee-import-table{width:100%;border-collapse:collapse;font-size:12px}
-.cleaning-fee-import-table th,.cleaning-fee-import-table td{border-bottom:1px solid #e1e8df;padding:4px 6px;text-align:left;vertical-align:top}
-.cleaning-fee-import-table select{max-width:11rem}
-.cleaning-fee-import-table small{display:block;color:#607667}
-#cleaning-fee-import-error{color:#a43e31}
+.cleaning-fee-cheatsheet{margin:.35rem 0 .8rem;padding:.45rem .6rem .5rem;border:1px solid #d5e0d6;border-radius:8px;background:#f7faf6}
+.cleaning-fee-cheatsheet-files{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:end}
+.cleaning-fee-cheatsheet-files label,.cleaning-fee-cheatsheet-filter,#cleaning-fee-cheatsheet-code-label{font-size:12px;font-weight:bold}
+.cleaning-fee-cheatsheet-files input,.cleaning-fee-cheatsheet-filter input,#cleaning-fee-cheatsheet-code{display:block;margin-top:2px;font-weight:normal}
+.cleaning-fee-cheatsheet-files button{margin:0}
+.cleaning-fee-cheatsheet-filter{display:block;margin-top:6px;max-width:280px}
+#cleaning-fee-cheatsheet-code-label:not([hidden]){display:block;margin-top:6px;max-width:220px}
+.cleaning-fee-cheatsheet-note{margin:.35rem 0 .2rem;color:#607667}
+.cleaning-fee-cheatsheet-scroll{max-height:220px;overflow:auto;margin-top:4px}
+.cleaning-fee-cheatsheet-table{width:100%;border-collapse:collapse;font-size:12px}
+.cleaning-fee-cheatsheet-table th,.cleaning-fee-cheatsheet-table td{border-bottom:1px solid #e1e8df;padding:3px 6px;text-align:left;vertical-align:top;white-space:nowrap}
+.cleaning-fee-cheatsheet-table td:nth-child(2){white-space:normal}
+#cleaning-fee-cheatsheet-error{color:#a43e31;margin:.25rem 0}
 .cleaning-fee-table,.cleaning-fee-history{width:100%;border-collapse:collapse;margin:.5rem 0 1rem;font-size:.92rem}
 .cleaning-fee-table th,.cleaning-fee-table td,.cleaning-fee-history th,.cleaning-fee-history td{border-bottom:1px solid #ddd;padding:.35rem .45rem;text-align:left;vertical-align:top}
 .uniform-fee-inline{display:block;margin-top:.35rem}

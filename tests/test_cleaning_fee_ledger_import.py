@@ -89,6 +89,47 @@ class LedgerParseTest(unittest.TestCase):
         _blob, ledger = idcode.parse_customer_ledger(raw, 'dbo_M_顧客台帳.xlsx')
         self.assertEqual(set(idcode.fee_price_index(ledger, 'C1')['P1']), {240})
 
+    def test_product_master_tsv_and_cheatsheet_rows(self):
+        text = '商品コード\t商品名\t削除フラグ\nP1\tワイシャツ\t0\nP2\t削除品\t1\n'
+        _blob, info = idcode.parse_product_master(_b64(text), 'dbo_M_商品マスタ.tsv')
+        self.assertEqual(info['names'].get('P1'), 'ワイシャツ')
+        self.assertNotIn('P2', info['names'])
+        self.assertEqual(info['deleted'], 1)
+        sjis = '商品コード\t商品名\nＡ\t作業着\n'
+        _blob, info = idcode.parse_product_master(_b64(sjis, 'cp932'), 'dbo_M_商品マスタ.tsv')
+        self.assertEqual(info['names'].get('A'), '作業着')
+        ledger = self._index(_csv([
+            dict(台帳コード='L10', 顧客コード='C1', 商品コード='10', 単価1='20', 単価2='3', 削除フラグ='0'),
+            dict(台帳コード='L2', 顧客コード='C1', 商品コード='2', 単価1='50', 単価2='1', 削除フラグ='0'),
+            dict(台帳コード='A', 顧客コード='C1', 商品コード='P', 単価1='100', 単価2='40', 削除フラグ='0'),
+            dict(台帳コード='B', 顧客コード='C1', 商品コード='P', 単価1='100', 単価2='55', 削除フラグ='0'),
+            dict(台帳コード='C', 顧客コード='C1', 商品コード='P', 単価1='100', 単価2='', 削除フラグ='0'),
+            dict(台帳コード='D', 顧客コード='C1', 商品コード='P', 単価1='250', 単価2='9', 削除フラグ='0'),
+            dict(台帳コード='E', 顧客コード='C1', 商品コード='P', 単価1='0', 単価2='8', 削除フラグ='0'),
+            dict(台帳コード='F', 顧客コード='C1', 商品コード='P', 単価1='', 単価2='1', 削除フラグ='0'),
+            dict(台帳コード='G', 顧客コード='C1', 商品コード='P', 単価1='999', 単価2='1', 削除フラグ='1'),
+            dict(台帳コード='H', 顧客コード='OTHER', 商品コード='P', 単価1='500', 単価2='1', 削除フラグ='0'),
+            dict(台帳コード='I', 顧客コード='C1', 商品コード='Q', 単価1='1.5', 単価2='1', 削除フラグ='0'),
+        ]))
+        items = idcode.fee_ledger_items(ledger, 'C1', {'names': {'2': 'ズボン', 'P': 'ワイシャツ'}, 'deleted': 0})
+        self.assertEqual([(row['old_product_code'], row['price1']) for row in items], [
+            ('2', 50), ('10', 20), ('P', 100), ('P', 250),
+        ])
+        self.assertEqual(items[0]['old_product_name'], 'ズボン')
+        self.assertEqual(items[0]['price2'], 1)
+        self.assertEqual(items[0]['台帳コード'], 'L2')
+        self.assertEqual(items[2]['old_product_name'], 'ワイシャツ')
+        self.assertEqual(items[2]['price2'], [40, 55])
+        self.assertEqual(items[2]['台帳コード'], 'A（3件）')
+        self.assertEqual(items[3]['price2'], 9)
+        self.assertEqual(items[3]['台帳コード'], 'D')
+        bare = idcode.fee_ledger_items(ledger, 'C1', None)
+        self.assertTrue(all(row['old_product_name'] == '' for row in bare))
+        self.assertEqual(
+            [(row['old_product_code'], row['price1']) for row in bare],
+            [(row['old_product_code'], row['price1']) for row in items],
+        )
+
 
 class CleaningFeeImportPreviewTest(unittest.TestCase):
     def setUp(self):
@@ -252,6 +293,11 @@ class CleaningFeeImportPreviewTest(unittest.TestCase):
             current_fees={'dep1|con-lease|u-10': 180},
         ), self.owner)
         self.assertEqual(chosen['old_customer_code'], 'C2')
+        self.assertEqual(pending['ledger_items'], [])
+        self.assertEqual(
+            [(item['old_product_code'], item['price1'], item['old_product_name']) for item in chosen['ledger_items']],
+            [('OLD-A', 180, '')],
+        )
         row = next(item for item in chosen['rows'] if item['uniform_id'] == 'u-10')
         self.assertEqual(row['status'], 'same')
         self.assertEqual(row['unit_price'], 180)
@@ -273,6 +319,57 @@ class CleaningFeeImportPreviewTest(unittest.TestCase):
         self.assertEqual(target['unit_price'], 777)
         self.assertNotIn('OLD-E', [row['old_product_code'] for row in moved['unmatched_products']])
 
+    def test_ledger_items_names_exclusions_and_no_writes(self):
+        products = '\n'.join([
+            '商品コード,商品名,削除フラグ',
+            'OLD-A,ワイシャツ,0',
+            'OLD-B,ズボン,0',
+            'OLD-D,スカート,0',
+            'OLD-E,貸与品,1',
+            'OLD-Z,未出,0',
+        ]) + '\n'
+        before_changes = self.c.total_changes
+        before_history = [row['id'] for row in fees.list_history(self.c, 1)]
+        before_rental = self.rental.read_bytes()
+        before_stock = self.path.read_bytes()
+        before_maps = self._map_counts()
+        result = w.save(self.c, self.path, self._body(
+            product_file=_b64(products), product_filename='dbo_M_商品マスタ.csv',
+        ), self.owner)
+        pairs = [(item['old_product_code'], item['price1']) for item in result['ledger_items']]
+        self.assertEqual(pairs, [
+            ('OLD-A', 300), ('OLD-B', 300), ('OLD-C', 450),
+            ('OLD-D', 100), ('OLD-D', 250), ('OLD-E', 777),
+        ])
+        by_key = {(item['old_product_code'], item['price1']): item for item in result['ledger_items']}
+        self.assertEqual(by_key[('OLD-A', 300)]['old_product_name'], 'ワイシャツ')
+        self.assertEqual(by_key[('OLD-A', 300)]['price2'], 80)
+        self.assertEqual(by_key[('OLD-A', 300)]['台帳コード'], 'L1')
+        self.assertEqual(by_key[('OLD-B', 300)]['old_product_name'], 'ズボン')
+        self.assertEqual(by_key[('OLD-B', 300)]['price2'], 70)
+        self.assertEqual(by_key[('OLD-C', 450)]['old_product_name'], '')
+        self.assertEqual(by_key[('OLD-C', 450)]['price2'], 90)
+        self.assertEqual(by_key[('OLD-D', 100)]['old_product_name'], 'スカート')
+        self.assertEqual(by_key[('OLD-D', 100)]['price2'], 40)
+        self.assertEqual(by_key[('OLD-D', 250)]['price2'], 55)
+        self.assertEqual(by_key[('OLD-E', 777)]['old_product_name'], '')
+        self.assertNotIn(500, [item['price1'] for item in result['ledger_items']])
+        self.assertNotIn(9999, [item['price1'] for item in result['ledger_items']])
+        bare = w.save(self.c, self.path, self._body(), self.owner)
+        self.assertEqual(
+            [(item['old_product_code'], item['price1'], item['price2']) for item in bare['ledger_items']],
+            [(item['old_product_code'], item['price1'], item['price2']) for item in result['ledger_items']],
+        )
+        self.assertTrue(all(item['old_product_name'] == '' for item in bare['ledger_items']))
+        stored = registry.library(self.c, w.read_config(self.c, 1))['draft']
+        lease = stored['departments'][0]['contracts'][0]['uniforms'][0]
+        self.assertNotIn('cleaning_fee', lease)
+        self.assertEqual([row['id'] for row in fees.list_history(self.c, 1)], before_history)
+        self.assertEqual(self.c.total_changes, before_changes)
+        self.assertEqual(self.rental.read_bytes(), before_rental)
+        self.assertEqual(self.path.read_bytes(), before_stock)
+        self.assertEqual(self._map_counts(), before_maps)
+
     def test_non_admin_is_forbidden(self):
         sales = dict(id=2, role='sales', manage=0, must_change=0, name='担当', login='s@example.test')
         manager = dict(id=2, role='sales', manage=1, must_change=0, name='管理', login='m@example.test')
@@ -285,39 +382,35 @@ class CleaningFeeImportPreviewTest(unittest.TestCase):
         js = (ROOT / 'request-web.js').read_text(encoding='utf-8')
         html = (ROOT / 'request-web.html').read_text(encoding='utf-8')
         server = (ROOT / 'server.py').read_text(encoding='utf-8')
-        self.assertIn('顧客台帳から料金を取り込む', js)
+        self.assertIn('顧客台帳カンペ', js)
+        self.assertIn('cleaning-fee-cheatsheet', js)
+        self.assertIn('一覧を表示', js)
         self.assertIn('cleaning_fees_import_preview', js)
-        self.assertIn('チェックした行を入力欄に反映', js)
-        self.assertIn('importBtn.hidden=!admin', js)
-        self.assertIn('20261212_cleaning_fee_ledger_import', server)
-        self.assertNotIn('cleaning-fee-import-open', html)
-        self.assertNotIn('20261212_cleaning_fee_ledger_import', html)
+        self.assertIn('cheatBtn.hidden=!admin', js)
+        self.assertNotIn('チェックした行を入力欄に反映', js)
+        self.assertNotIn('cleaning-fee-import-dialog', js)
+        self.assertIn('20261213_cleaning_fee_ledger_cheatsheet', server)
+        self.assertNotIn('cleaning-fee-cheatsheet-open', html)
+        self.assertNotIn('20261213_cleaning_fee_ledger_cheatsheet', html)
         subprocess.run(['node', '--check', str(ROOT / 'request-web.js')], check=True)
-        start = js.index('function cleaningFeeImportInitialChecked')
-        end = js.index('function openCleaningFeeImport')
+        start = js.index('function cleaningFeeCheatsheetVisible')
+        end = js.index('function toggleCleaningFeeCheatsheet')
         script = js[start:end] + r'''
-const draft={departments:[{id:'d',contracts:[
-  {id:'lease',service_type:'リース',uniforms:[{id:'u-new'},{id:'u-upd',cleaning_fee:100}]},
-  {id:'rent',service_type:'レンタル',uniforms:[{id:'u-rent',cleaning_fee:999}]}
-]}]};
-if(!cleaningFeeImportInitialChecked('new')) process.exit(2);
-for (const status of ['update','same','conflict','unmatched']) {
-  if (cleaningFeeImportInitialChecked(status)) process.exit(3);
-}
-if (!cleaningFeeImportRowEnabled('update', null)) process.exit(4);
-if (cleaningFeeImportRowEnabled('conflict', '')) process.exit(5);
-if (!cleaningFeeImportRowEnabled('conflict', '250')) process.exit(6);
-if (cleaningFeeImportRowEnabled('unmatched', '10')) process.exit(7);
-const applied = applyCleaningFeePreviewRows(draft, [
-  {department_id:'d', contract_id:'lease', uniform_id:'u-new', unit_price:300},
-  {department_id:'d', contract_id:'lease', uniform_id:'u-upd', unit_price:450},
-  {department_id:'d', contract_id:'rent', uniform_id:'u-rent', unit_price:777}
-]);
-if (applied.join(',') !== 'u-new,u-upd') process.exit(8);
-if (draft.departments[0].contracts[0].uniforms[0].cleaning_fee !== 300) process.exit(9);
-if (draft.departments[0].contracts[0].uniforms[1].cleaning_fee !== 450) process.exit(10);
-if (draft.departments[0].contracts[1].uniforms[0].cleaning_fee !== 999) process.exit(11);
-if (applyCleaningFeePreviewRows(draft, [{department_id:'d', contract_id:'lease', uniform_id:'u-new', unit_price:0}]).length) process.exit(12);
+const items=[
+  {old_product_code:'OLD-A', old_product_name:'ワイシャツ', price1:300, price2:80},
+  {old_product_code:'10', old_product_name:'ズボン', price1:100, price2:[40,55]}
+];
+const all=cleaningFeeCheatsheetVisible(items,'');
+if(all.length!==2) process.exit(2);
+const byCode=cleaningFeeCheatsheetVisible(items,'old-a');
+if(byCode.length!==1||byCode[0].old_product_code!=='OLD-A') process.exit(3);
+const byName=cleaningFeeCheatsheetVisible(items,' ズボン ');
+if(byName.length!==1||byName[0].old_product_code!=='10') process.exit(4);
+if(cleaningFeeCheatsheetVisible(items,'ない').length) process.exit(5);
+if(cleaningFeeCheatsheetPrice2Text('')!=='') process.exit(6);
+if(cleaningFeeCheatsheetPrice2Text(null)!=='') process.exit(7);
+if(cleaningFeeCheatsheetPrice2Text(80)!=='80円') process.exit(8);
+if(cleaningFeeCheatsheetPrice2Text([40,55])!=='40円 / 55円') process.exit(9);
 process.stdout.write('ok');
 '''
         result = subprocess.run(['node', '-e', script], check=True, capture_output=True, text=True)
@@ -361,6 +454,23 @@ class CleaningFeeImportHttpTest(unittest.TestCase):
         payload = json.loads(raw)
         self.assertTrue(payload['needs_customer_code'])
         self.assertEqual(payload['rows'], [])
+        self.assertEqual(payload['ledger_items'], [])
+        named, named_raw = self.http.request(
+            '/api/web-request/settings', 'owner',
+            dict(action='cleaning_fees_import_preview', customer_id=1, old_customer_code='C', file=_b64(_csv([
+                dict(台帳コード='L', 顧客コード='C', 商品コード='P', 単価1='100', 単価2='10', 削除フラグ='0'),
+                dict(台帳コード='Z', 顧客コード='C', 商品コード='P', 単価1='0', 単価2='9', 削除フラグ='0'),
+                dict(台帳コード='D', 顧客コード='C', 商品コード='Q', 単価1='200', 単価2='1', 削除フラグ='1'),
+            ])), filename='dbo_M_顧客台帳.csv', product_file=_b64('商品コード,商品名\nP,作業着\n'), product_filename='dbo_M_商品マスタ.csv'),
+            origin=self.http.url,
+        )
+        self.assertEqual(named, 200, named_raw)
+        item = json.loads(named_raw)['ledger_items']
+        self.assertEqual(len(item), 1)
+        self.assertEqual(item[0]['old_product_code'], 'P')
+        self.assertEqual(item[0]['old_product_name'], '作業着')
+        self.assertEqual(item[0]['price1'], 100)
+        self.assertEqual(item[0]['price2'], 10)
         self.assertEqual(self.http.rental.read_bytes(), before)
 
 
