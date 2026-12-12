@@ -10,8 +10,8 @@ HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_idcode_product_pick.js'
 VERSION = '20261212_idcode_pick_target'
-STYLE_VERSION = '20261212_rental_reset_btn'
-APP_VERSION = '20261212_rental_reset_btn'
+STYLE_VERSION = '20261212_idcode_pick_display'
+APP_VERSION = '20261212_idcode_pick_display'
 
 
 def _ensure_jsdom() -> None:
@@ -49,6 +49,12 @@ class IdcodeProductPickTargetTest(unittest.TestCase):
         self.assertIn('旧契約マスタ（区分 P/R/O 用）', HTML)
         self.assertIn('el.textContent = idcodeProductPickTargetText', APP)
         self.assertNotIn("idcode-product-pick-target').innerHTML", APP)
+        self.assertIn('class="idcode-pick-contract"', APP)
+        self.assertIn('品番・商品名・色・加工・契約名・区分で検索', HTML)
+        self.assertIn('h.color', APP)
+        self.assertIn('h.embroidery', APP)
+        self.assertIn('h.processing', APP)
+        self.assertIn('idcodeMappingLabel', APP)
 
     def test_open_switches_target_text(self):
         _ensure_jsdom()
