@@ -790,3 +790,43 @@ def get(path,data,params):
                     row['contract_display_name']=''
             if entity=='events':row['payload']=json.loads(row['payload']) if ident else None
         return dict(rows=rows,total=total,page=page,pageSize=limit)
+
+
+RESET_CONFIRM='全消去'
+_RESET_DELETE_ORDER=('loans','unit_legacy','units','wearer_contracts','wearer_legacy','wearers')
+_RESET_OPTIONAL_TABLES=frozenset({'unit_legacy','wearer_legacy'})
+_RESET_COUNT_TABLES=('wearers','units','loans')
+
+
+def _reset_table_exists(c,name):
+    return c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(name,)).fetchone() is not None
+
+
+def reset_wearers_units(path,body,*,backup_dir,user,view_as=None):
+    """着用者・個体・貸与と、それらだけの操作履歴を消す。契約と対応付け記憶は残す。"""
+    from rental_management.legacy_import import backup_rental, can_import
+    if not can_import(user, view_as):
+        raise PermissionError('着用者・個体・貸与の全消去は主管理者・管理者が行えます。')
+    if not isinstance(body,dict) or body.get('confirm')!=RESET_CONFIRM:
+        raise ValueError('確認のため「全消去」と入力してください。')
+    backup_path=backup_rental(path, backup_dir, prefix='rental-before-reset-wearers-units')
+    backup_file=Path(backup_path)
+    if not backup_file.is_file():
+        raise ValueError('バックアップを作成できなかったため、消去を中止しました。')
+    deleted={name:0 for name in _RESET_COUNT_TABLES}
+    with connection(path) as c:
+        c.execute('BEGIN IMMEDIATE')
+        try:
+            for name in _RESET_COUNT_TABLES:
+                deleted[name]=c.execute('SELECT COUNT(*) FROM '+name).fetchone()[0]
+            for name in _RESET_DELETE_ORDER:
+                if name in _RESET_OPTIONAL_TABLES and not _reset_table_exists(c,name):
+                    continue
+                c.execute('DELETE FROM '+name)
+            if _reset_table_exists(c,'events'):
+                c.execute("DELETE FROM events WHERE entity IN ('wearer','unit','loan')")
+            c.commit()
+        except Exception:
+            c.rollback()
+            raise
+    return dict(ok=True,deleted=deleted,backup=backup_file.name)

@@ -866,12 +866,18 @@ def preview(path, data, body, *, org):
     return plan
 
 
-def backup_rental(path, backup_dir):
+def backup_rental(path, backup_dir, prefix='rental-before-legacy-import'):
     from migration import _online_backup
+    if not isinstance(prefix, str) or not re.fullmatch(r'[A-Za-z0-9._-]+', prefix):
+        raise ValueError('バックアップ名を確認してください。')
     backup_dir = Path(backup_dir)
     backup_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
-    dest = backup_dir / f'rental-before-legacy-import-{stamp}.sqlite3'
+    dest = backup_dir / f'{prefix}-{stamp}.sqlite3'
+    n = 2
+    while dest.exists():
+        dest = backup_dir / f'{prefix}-{stamp}-{n}.sqlite3'
+        n += 1
     _online_backup(path, dest)
     return str(dest)
 
