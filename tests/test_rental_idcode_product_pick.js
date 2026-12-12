@@ -20,6 +20,7 @@ const groups = [
     old_product_code: 'OLD-01',
     old_product_name: '冬ジャンパー&防寒',
     count: 4,
+    service_label: 'レンタル',
     selected_label: '作業ジャンパー（在庫）',
     sizes: [],
   },
@@ -82,7 +83,16 @@ function previewBody() {
     ],
     product_groups: groups,
     handles: [
-      { id: 11, customer_id: 1, label: '作業ジャンパー', code: 'J-1', name: '作業ジャンパー', search: '' },
+      {
+        id: 11, customer_id: 1, contract_id: 5, customer_product_id: 11,
+        service_type: 'レンタル', service_label: 'レンタル', contract_name: '年間契約<script>',
+        label: '作業ジャンパー', code: 'J-1', name: '作業ジャンパー&防寒', search: '',
+      },
+      {
+        id: 12, customer_id: 1, contract_id: 6, customer_product_id: 12,
+        service_type: 'CL', service_label: 'CL', contract_name: 'CL契約',
+        label: 'クリーニング', code: 'C-1', name: 'クリーニング', search: '',
+      },
       { id: 21, customer_id: 2, label: '夏シャツ', code: 'S-2', name: '夏シャツ', search: '' },
     ],
     can_apply: false,
@@ -90,6 +100,8 @@ function previewBody() {
     file_hash: 'dummy',
   }
 }
+
+const posted = []
 
 function makeFetch() {
   return async (url, opts = {}) => {
@@ -127,6 +139,7 @@ function makeFetch() {
     }
     if (u === '/api/rental/idcode_import_preview') {
       assert.strictEqual(opts.method, 'POST')
+      posted.push(JSON.parse(opts.body))
       return { ok: true, json: async () => previewBody() }
     }
     return { ok: false, json: async () => ({ error: 'unexpected ' + u }) }
@@ -202,12 +215,25 @@ function targetText($) {
   assert.strictEqual(dlg.open, true)
   assert.strictEqual(
     targetText($),
-    '対象：ダミー商事<script> ／ OLD-01 冬ジャンパー&防寒・4件\n現在：作業ジャンパー（在庫）'
+    '対象：ダミー商事<script> ／ OLD-01 冬ジャンパー&防寒・レンタル・4件\n現在：作業ジャンパー（在庫）'
   )
+  const choices = [...dlg.querySelectorAll('[data-idcode-hid]')]
+  assert.strictEqual(choices.length, 1)
+  assert.strictEqual(choices[0].getAttribute('data-idcode-contract'), '5')
+  assert.strictEqual(choices[0].getAttribute('data-idcode-hid'), '11')
+  assert.strictEqual(choices[0].textContent, '作業ジャンパー&防寒（年間契約<script>・レンタル）')
+  assert.strictEqual(choices[0].querySelector('script'), null)
+  assert.ok(choices[0].innerHTML.includes('作業ジャンパー&amp;防寒'))
+  assert.ok(choices[0].innerHTML.includes('年間契約&lt;script&gt;'))
+  assert.ok(!dlg.innerHTML.includes('CL契約'))
   assert.strictEqual(dlg.querySelector('#idcode-product-pick-target script'), null)
   assert.ok(!$('#idcode-product-pick-target').innerHTML.includes('<script>'))
   assert.ok($('#idcode-product-pick-target').innerHTML.includes('&lt;script&gt;'))
   assert.ok($('#idcode-product-pick-target').innerHTML.includes('冬ジャンパー&amp;防寒'))
+  choices[0].click()
+  await settle()
+  const sent = posted[posted.length - 1]
+  assert.deepStrictEqual(sent.product_map['1|レンタル|OLD-01'], { contract_id: 5, customer_product_id: 11 })
 
   $('#idcode-product-pick-close').click()
   assert.strictEqual(dlg.open, false)

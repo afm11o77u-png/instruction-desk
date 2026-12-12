@@ -161,6 +161,8 @@ class LegacyImportTest(unittest.TestCase):
         self.assertGreater(needed, 12_000_000)
         self.assertGreaterEqual(legacy.MAX_REQUEST_BYTES, 24_000_000)
         self.assertGreaterEqual(legacy.MAX_REQUEST_BYTES, needed)
+        three = int(3 * legacy.MAX_BYTES * 4 / 3) + 500_000
+        self.assertGreaterEqual(legacy.MAX_REQUEST_BYTES, three)
         server = (Path(__file__).resolve().parents[1] / 'server.py').read_text(encoding='utf-8')
         self.assertIn('MAX_REQUEST_BYTES', server)
         self.assertIn("<=200000", server)  # /api/rental/save は据え置き
@@ -207,7 +209,7 @@ class LegacyImportTest(unittest.TestCase):
             )
         self.assertEqual(r.get(self.path, self.data, dict(entity='wearers'))['total'], 0)
 
-    def test_import_sets_site_and_scoped_contract(self):
+    def test_import_sets_site_without_auto_contract(self):
         plan, _c, _m, body = self.preview()
         result = legacy.apply(
             self.path, self.data, self.owner,
@@ -224,11 +226,52 @@ class LegacyImportTest(unittest.TestCase):
         self.assertEqual(by_code['1406']['site_id'], 'site-sap')
         self.assertEqual(by_code['1406']['staff_code'], '12345')
         self.assertEqual(by_code['1407']['barcode_color'], '白')
-        # 店舗スコープの契約を優先
+        self.assertEqual(by_code['1406']['contract_ids'], [])
+        self.assertEqual(by_code['1407']['contract_ids'], [])
+        self.assertEqual(by_code['1408']['contract_ids'], [])
+        js = (Path(__file__).resolve().parents[1] / 'rental_management' / 'app.js').read_text(encoding='utf-8')
+        self.assertNotIn('契約未結', js)
+
+    def test_update_keeps_existing_contracts(self):
+        plan, _c, _m, body = self.preview()
+        legacy.apply(
+            self.path, self.data, self.owner,
+            dict(
+                body, confirm=True, file_hash=plan['file_hash'], customer_file_hash=plan['customer_file_hash'],
+                site_map=plan['site_map'], existing_kid_policy='skip',
+                expected=dict(import_new=plan['counts']['import_new'], import_update=0, errors=plan['counts']['errors']),
+            ),
+            backup_dir=self.backup, org=self.org,
+        )
+        wearers = r.get(self.path, self.data, dict(entity='wearers'))['rows']
+        target = next(w for w in wearers if w['employee_code'] == '1406')
         with r.connection(self.path) as c:
             scoped = c.execute("SELECT id FROM contracts WHERE source_ref='scope:site-sap:1:dep1:k3'").fetchone()[0]
-        self.assertEqual(by_code['1406']['contract_ids'], [scoped])
-        self.assertEqual(by_code['1408']['contract_ids'], [])
+            other = c.execute("SELECT id FROM contracts WHERE source_ref='1:dep1:k2'").fetchone()[0]
+            c.execute('INSERT INTO wearer_contracts VALUES(?,?)', (target['id'], scoped))
+            c.execute('INSERT INTO wearer_contracts VALUES(?,?)', (target['id'], other))
+            c.execute('UPDATE wearers SET contract_id=? WHERE id=?', (scoped, target['id']))
+            c.commit()
+        rows = self.sample_contract_rows()
+        rows[0] = dict(rows[0], 部署名='総務部')
+        plan, _c, _m, body = self.preview(contract_rows=rows, existing_kid_policy='update')
+        self.assertEqual(plan['counts']['import_update'], 3)
+        self.assertEqual(plan['counts']['import_new'], 0)
+        legacy.apply(
+            self.path, self.data, self.owner,
+            dict(
+                body, confirm=True, file_hash=plan['file_hash'], customer_file_hash=plan['customer_file_hash'],
+                site_map=plan['site_map'], existing_kid_policy='update',
+                expected=dict(import_new=0, import_update=3, errors=plan['counts']['errors']),
+            ),
+            backup_dir=self.backup, org=self.org,
+        )
+        again = {w['employee_code']: w for w in r.get(self.path, self.data, dict(entity='wearers'))['rows']}
+        self.assertEqual(again['1406']['department'], '総務部')
+        self.assertEqual(set(again['1406']['contract_ids']), {scoped, other})
+        self.assertEqual(again['1406']['contract_id'], scoped)
+        self.assertEqual(again['1407']['contract_ids'], [])
+        self.assertEqual(again['1408']['contract_ids'], [])
 
     def test_ambiguous_store_without_billing_stays_unmapped(self):
         rows = [dict(顧客コード='DUP', 顧客名='札幌店', 請求先コード='', 削除フラグ='')]
