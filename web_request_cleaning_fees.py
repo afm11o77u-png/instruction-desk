@@ -472,6 +472,22 @@ def _parse_import_product_map(raw, allowed):
     return out
 
 
+def _parse_import_product_names(d):
+    """任意の dbo_M_商品マスタ。未指定なら空。読み取りだけで、DBには書かない。"""
+    from rental_management import idcode_import as idcode
+    raw = d.get('product_file')
+    if raw in (None, ''):
+        raw = d.get('product_master')
+    if raw in (None, ''):
+        raw = d.get('product_master_file')
+    if raw in (None, ''):
+        return {}
+    filename = d.get('product_filename') or d.get('product_master_filename') or ''
+    _blob, info = idcode.parse_product_master(raw, filename)
+    names = (info or {}).get('names') if isinstance(info, dict) else None
+    return names or {}
+
+
 def _parse_import_current_fees(raw):
     if raw is None:
         return None
@@ -506,14 +522,17 @@ def _merge_fee_prices(price_index, product_codes):
 
 
 def import_preview(c, stock_path, d, user, rental_path=None):
-    """顧客台帳の単価1を、開いている顧客の料金表行へ突き合わせる。DBには書かない。"""
+    """顧客台帳の 1円以上の単価をカンペとして返す。DBには書かない。
+
+    料金表への突き合わせ（rows）も残す。画面のカンペは ledger_items を見る。
+    """
     from pathlib import Path
     import web_requests as w
     import web_request_department_registry as department_registry
     import web_request_organizations as organizations
     from rental_management import idcode_import as idcode
     if not _fee_admin(user):
-        raise PermissionError('クリーニング料金の取り込みは主管理者・管理者が行ってください。')
+        raise PermissionError('顧客台帳カンペは主管理者・管理者が利用できます。')
     cid = w.number(d.get('customer_id'), '顧客', 1, 2147483647)
     data = w.state(c, stock_path, user)
     if cid not in {row['id'] for row in data['customers']}:
@@ -523,6 +542,7 @@ def import_preview(c, stock_path, d, user, rental_path=None):
     if not raw:
         raise ValueError('顧客台帳のファイルを選んでください。')
     _blob, ledger = idcode.parse_customer_ledger(raw, filename)
+    product_names = _parse_import_product_names(d)
     file_codes = idcode.ledger_customer_codes(ledger)
     if not file_codes:
         raise ValueError('取り込める旧顧客コードがありません。削除された行は対象外です。')
@@ -656,12 +676,13 @@ def import_preview(c, stock_path, d, user, rental_path=None):
                 status_label=FEE_IMPORT_STATUS[status],
                 initial_checked=status == 'new',
             ))
+    ledger_items = idcode.fee_ledger_items(ledger, selected, product_names) if selected else []
     if needs_code:
         message = '旧顧客コードを選んでください。'
-    elif not price_index:
+    elif not ledger_items:
         message = 'この旧顧客コードに、1円以上の単価1がありません。'
     else:
-        message = '旧顧客コード %s の単価1を表示しています。反映は入力欄だけで、保存は「契約・制服の設定を保存」です。' % selected
+        message = '旧顧客コード %s の1円以上の単価です。料金の入力は上の料金表で行います。' % selected
     return dict(
         customer_id=cid,
         needs_customer_code=needs_code,
@@ -670,6 +691,7 @@ def import_preview(c, stock_path, d, user, rental_path=None):
         suggested_customer_codes=hits,
         rows=rows,
         unmatched_products=unmatched_products if selected else [],
+        ledger_items=ledger_items,
         message=message,
         deleted=ledger.get('deleted') or 0,
     )

@@ -193,16 +193,7 @@ def normalize_size(value):
     return ''.join(normalize_text(value).split()).casefold()
 
 
-def parse_product_master(raw, filename=''):
-    if not raw:
-        return None, {}
-    blob, _sheet, table = legacy.read_table(
-        raw, filename,
-        required=PRODUCT_REQUIRED,
-        optional=PRODUCT_OPTIONAL,
-        preferred_sheet=PRODUCT_SHEET,
-        label='旧商品マスタ',
-    )
+def _product_master_index(table):
     names = {}
     deleted = 0
     for _row_no, cells in table:
@@ -213,7 +204,54 @@ def parse_product_master(raw, filename=''):
         if not code:
             continue
         names[code] = normalize_text(legacy.cell_text(cells.get('商品名')))
-    return blob, dict(names=names, deleted=deleted)
+    return dict(names=names, deleted=deleted)
+
+
+def _parse_product_tsv(raw):
+    """商品マスタの TSV。xlsx/CSV は legacy.read_table に任せ、TSV だけここで読む。"""
+    blob = _decode_ledger_blob(raw)
+    text = None
+    for enc in ('utf-8-sig', 'cp932', 'shift_jis'):
+        try:
+            text = blob.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    if text is None:
+        raise ValueError('旧商品マスタを読み取れませんでした。文字コード（UTF-8・CP932・Shift_JIS）を確認してください。')
+    rows = list(csv.reader(io.StringIO(text.lstrip('\ufeff')), delimiter='\t'))
+    if not rows:
+        raise ValueError('旧商品マスタのTSVが空です。')
+    header = legacy._header_map(rows[0])
+    if '商品コード' not in header:
+        raise ValueError('「商品コード」の列がある旧商品マスタを選んでください。')
+    keys = list(PRODUCT_REQUIRED) + list(PRODUCT_OPTIONAL)
+    table = []
+    for n, line in enumerate(rows[1:], start=2):
+        if not any(str(value).strip() for value in line):
+            continue
+        table.append((n, legacy._row_cells(line, header, keys)))
+    if len(table) > legacy.MAX_ROWS:
+        raise ValueError('取り込みは2万行以内のファイルで行ってください。')
+    if not table:
+        raise ValueError('取り込むデータ行がありません。')
+    return blob, table
+
+
+def parse_product_master(raw, filename=''):
+    if not raw:
+        return None, {}
+    if str(filename or '').lower().endswith('.tsv'):
+        blob, table = _parse_product_tsv(raw)
+        return blob, _product_master_index(table)
+    blob, _sheet, table = legacy.read_table(
+        raw, filename,
+        required=PRODUCT_REQUIRED,
+        optional=PRODUCT_OPTIONAL,
+        preferred_sheet=PRODUCT_SHEET,
+        label='旧商品マスタ',
+    )
+    return blob, _product_master_index(table)
 
 
 def load_product_map(c, customer_id=None):
@@ -716,6 +754,107 @@ def fee_price_index(ledger, customer_code):
         bucket = grouped.setdefault(product.casefold(), {'code': product, 'prices': {}})
         bucket['prices'].setdefault(price, set()).add(_fee_factory_price(entry.get('unit_price2')))
     return {bucket['code']: bucket['prices'] for bucket in grouped.values()}
+
+
+def _product_code_sort_key(code):
+    """旧商品コードの自然順。数字部分は数値として比べる。"""
+    parts = re.split(r'(\d+)', normalize_text(code).casefold())
+    key = []
+    for part in parts:
+        if not part:
+            continue
+        if part.isdigit():
+            key.append((0, int(part)))
+        else:
+            key.append((1, part))
+    return tuple(key)
+
+
+def _fee_name_map(product_names):
+    if not isinstance(product_names, dict):
+        return {}
+    nested = product_names.get('names')
+    if isinstance(nested, dict) and 'deleted' in product_names:
+        return nested
+    return product_names
+
+
+def _lookup_product_name(names, code):
+    if not names or not code:
+        return ''
+    if code in names and names[code]:
+        return names[code]
+    folded = code.casefold()
+    for key, value in names.items():
+        if str(key).casefold() == folded and value:
+            return value
+    return ''
+
+
+def _fee_ledger_label(codes):
+    if not codes:
+        return ''
+    if len(codes) == 1:
+        return codes[0]
+    return '%s（%d件）' % (codes[0], len(codes))
+
+
+def fee_ledger_items(ledger, customer_code, product_names=None):
+    """対象顧客の 1円以上の単価1を、カンペ用の行にまとめる。DBには書かない。
+
+    削除行は entries 作成時に除いてある。単価1が空・0円以下・小数・上限超過は出さない。
+    同じ商品コードで 1円以上の単価1が複数あれば、単価ごとに別行にする。
+    単価2は未設定なら空、1件なら整数、複数ならその一覧。台帳コードは代表と件数。
+    並びは旧商品コードの自然順、同じコードは単価1の昇順。
+    """
+    want = normalize_text(customer_code).casefold()
+    names = _fee_name_map(product_names)
+    grouped = {}
+    if not want or not ledger:
+        return []
+    for entry in ledger.get('entries') or ():
+        if (entry.get('customer_code') or '').casefold() != want:
+            continue
+        price = entry.get('unit_price1')
+        if isinstance(price, bool) or not isinstance(price, int) or price < 1 or price > 1_000_000:
+            continue
+        product = entry.get('product_code') or ''
+        if not product:
+            continue
+        key = (product.casefold(), price)
+        bucket = grouped.get(key)
+        if bucket is None:
+            bucket = dict(
+                old_product_code=product,
+                price1=price,
+                factories=[],
+                ledger_codes=[],
+            )
+            grouped[key] = bucket
+        factory = _fee_factory_price(entry.get('unit_price2'))
+        if factory is not None and factory not in bucket['factories']:
+            bucket['factories'].append(factory)
+        ledger_code = entry.get('ledger_code') or ''
+        if ledger_code and ledger_code not in bucket['ledger_codes']:
+            bucket['ledger_codes'].append(ledger_code)
+    items = []
+    for bucket in grouped.values():
+        factories = bucket['factories']
+        if not factories:
+            price2 = ''
+        elif len(factories) == 1:
+            price2 = factories[0]
+        else:
+            price2 = list(factories)
+        items.append(dict(
+            old_product_code=bucket['old_product_code'],
+            old_product_name=_lookup_product_name(names, bucket['old_product_code']),
+            price1=bucket['price1'],
+            price2=price2,
+            台帳コード=_fee_ledger_label(bucket['ledger_codes']),
+        ))
+    items.sort(key=lambda row: (_product_code_sort_key(row['old_product_code']), row['price1']))
+    return items
 
 
 def lookup_ledger_price(ledger, ledger_code, customer_code, product_code):
