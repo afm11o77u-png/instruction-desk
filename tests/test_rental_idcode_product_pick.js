@@ -57,10 +57,29 @@ async function settle() {
 function previewBody() {
   return {
     counts: {
-      rows: 7, import_new: 0, deleted: 0, skip_conflict: 0, errors: 0,
+      rows: 7, import_new: 0, deleted: 0, skip_conflict: 0, errors: 4,
       unresolved_products: 3, unresolved_sizes: 0, off_master_size: 0,
     },
-    errors: [],
+    errors: [
+      { row: 8, reason: '着用者に契約が紐づいていません' },
+      { row: 9, reason: '対応商品が着用者の契約にありません' },
+    ],
+    error_summary: [
+      {
+        reason: '着用者に契約が紐づいていません',
+        customer_name: 'ダミー興業',
+        contract_names: [],
+        product_label: 'OLD-02 夏用シャツ → S-2 / 夏シャツ',
+        count: 1,
+      },
+      {
+        reason: '対応商品が着用者の契約にありません',
+        customer_name: 'ダミー商事<script>',
+        contract_names: ['年間契約', '予備契約'],
+        product_label: 'OLD-01 冬ジャンパー&防寒 → J-1 / 作業ジャンパー',
+        count: 3,
+      },
+    ],
     product_groups: groups,
     handles: [
       { id: 11, customer_id: 1, label: '作業ジャンパー', code: 'J-1', name: '作業ジャンパー', search: '' },
@@ -152,6 +171,31 @@ function targetText($) {
 
   const buttons = [...document.querySelectorAll('[data-idcode-product]')]
   assert.strictEqual(buttons.length, 3)
+
+  const tables = [...document.querySelectorAll('#idcode-import-result table')]
+  assert.strictEqual(tables.length, 2)
+  assert.strictEqual(tables[0].querySelector('th').textContent, '行')
+  const heads = [...tables[1].querySelectorAll('th')].map((th) => th.textContent)
+  assert.deepStrictEqual(heads, ['理由', '顧客', '契約・商品', '件数'])
+  const summary = [...tables[1].querySelectorAll('tbody tr')]
+  assert.strictEqual(summary.length, 2)
+  assert.deepStrictEqual([...summary[0].querySelectorAll('td')].map((td) => td.textContent), [
+    '対応商品が着用者の契約にありません',
+    'ダミー商事<script>',
+    '年間契約、予備契約 / OLD-01 冬ジャンパー&防寒 → J-1 / 作業ジャンパー',
+    '3',
+  ])
+  assert.deepStrictEqual([...summary[1].querySelectorAll('td')].map((td) => td.textContent), [
+    '着用者に契約が紐づいていません',
+    'ダミー興業',
+    'OLD-02 夏用シャツ → S-2 / 夏シャツ',
+    '1',
+  ])
+  assert.strictEqual(tables[1].querySelector('script'), null)
+  assert.ok(tables[1].innerHTML.includes('&lt;script&gt;'))
+  assert.ok(tables[1].innerHTML.includes('冬ジャンパー&amp;防寒'))
+  const detailsHtml = document.querySelector('#idcode-import-result details').innerHTML
+  assert.ok(detailsHtml.indexOf('>行<') < detailsHtml.indexOf('契約・商品'))
 
   buttons[0].click()
   const dlg = $('#idcode-product-pick')

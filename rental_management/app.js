@@ -2363,6 +2363,18 @@
         errors.map((r) => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join('')
       }</tbody></table></div>${overflow ? `<p class="muted">ほかに${overflow}件（総数 ${n.errors || 0}）</p>` : ''}`
       : '<p class="muted">ありません。</p>';
+    const summaryRows = (Array.isArray(p.error_summary) ? p.error_summary.slice() : [])
+      .sort((a, b) => (Number(b && b.count) || 0) - (Number(a && a.count) || 0));
+    const summaryTable = summaryRows.length
+      ? `<div class="legacy-import-scroll"><table class="legacy-import-table"><thead><tr><th>理由</th><th>顧客</th><th>契約・商品</th><th>件数</th></tr></thead><tbody>${
+        summaryRows.map((s) => {
+          const contracts = Array.isArray(s.contract_names) ? s.contract_names.filter(Boolean) : [];
+          const product = String(s.product_label || '').trim();
+          const detail = [contracts.join('、'), product].filter(Boolean).join(' / ');
+          return `<tr><td>${esc(s.reason || '')}</td><td>${esc(s.customer_name || '')}</td><td>${esc(detail)}</td><td>${esc(s.count)}</td></tr>`;
+        }).join('')
+      }</tbody></table></div>`
+      : '';
     const groups = (p.product_groups || []).map((g) => {
       const key = g.customer_id + '|' + g.old_product_code;
       const keepOld = p.keep_old_size || '__keep_old__';
@@ -2393,7 +2405,7 @@
       <p class="legacy-import-summary">総行 ${n.rows || 0} ／ 取込 ${n.import_new || 0} ／ 削除 ${n.deleted || 0} ／ 衝突 ${n.skip_conflict || 0} ／ エラー ${n.errors || 0} ／ 未対応商品 ${n.unresolved_products || 0}・サイズ ${n.unresolved_sizes || 0} ／ 在庫にないサイズで取り込む：${n.off_master_size || 0}枚</p>
       <h3>旧商品コードの対応</h3>
       <div class="legacy-import-map">${groups || '<p class="muted">ありません。</p>'}</div>
-      <details${errors.length ? ' open' : ''}><summary>エラー行（${n.errors || 0}）</summary>${errTable}</details>
+      <details${(errors.length || summaryRows.length) ? ' open' : ''}><summary>エラー行（${n.errors || 0}）</summary>${errTable}${summaryTable}</details>
       <div class="legacy-import-actions">
         <button type="button" class="primary" id="idcode-import-apply" ${p.can_apply && !idcodeBusy ? '' : 'disabled'}>この内容で取り込む</button>
         <button type="button" id="idcode-import-refresh">プレビューを更新</button>

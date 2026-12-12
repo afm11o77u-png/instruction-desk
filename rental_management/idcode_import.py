@@ -117,6 +117,55 @@ def customer_product_label(data, hid):
     return (p.get('code') or '') + ' / ' + name
 
 
+def import_product_label(data, product_names, old_product, hid):
+    """旧商品コード（と旧商品名）と、対応付けた在庫商品を1つの表示にする。"""
+    old_name = (product_names or {}).get(old_product) or '' if old_product else ''
+    old = ' '.join(part for part in (old_product, old_name) if part)
+    selected = customer_product_label(data, hid) if hid else ''
+    if old and selected:
+        return old + ' → ' + selected
+    return old or selected
+
+
+def summarize_errors(errors):
+    """切り詰め前の全エラーを、原因と直す対象が分かる単位で件数降順に集計する。"""
+    buckets = {}
+    for item in errors:
+        reason = item['reason']
+        if reason == '対応商品が着用者の契約にありません':
+            customer_name = item.get('customer_name') or ''
+            contract_names = tuple(item.get('contract_names') or ())
+            product_label = item.get('product_label') or ''
+        elif reason == '着用者に契約が紐づいていません':
+            customer_name = item.get('customer_name') or ''
+            contract_names = tuple()
+            product_label = item.get('product_label') or ''
+        else:
+            customer_name = ''
+            contract_names = tuple()
+            product_label = ''
+        key = (reason, customer_name, contract_names, product_label)
+        buckets[key] = buckets.get(key, 0) + 1
+    summary = [
+        dict(
+            reason=reason,
+            customer_name=customer_name,
+            contract_names=list(contract_names),
+            product_label=product_label,
+            count=count,
+        )
+        for (reason, customer_name, contract_names, product_label), count in buckets.items()
+    ]
+    summary.sort(key=lambda item: (
+        -item['count'],
+        item['reason'],
+        item['customer_name'],
+        item['product_label'],
+        '、'.join(item['contract_names']),
+    ))
+    return summary
+
+
 def clip_size(value):
     return normalize_text(value)[:40]
 
@@ -193,12 +242,19 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         }
         existing_barcodes = {r[0] for r in c.execute('SELECT barcode FROM units')}
         existing_keys = {r[0] for r in c.execute("SELECT external_key FROM units WHERE IFNULL(external_key,'')!=''")}
+        wearer_contract_names = {}
+        for wearer_id, name in c.execute(
+            'SELECT wc.wearer_id, ct.name FROM wearer_contracts wc '
+            'JOIN contracts ct ON ct.id=wc.contract_id ORDER BY wc.wearer_id, ct.id'
+        ):
+            wearer_contract_names.setdefault(wearer_id, []).append(name or '')
         contract_products = {}
-        for wearer_id, contract_id, hid in c.execute(
+        for wearer_id, _contract_id, line_hid in c.execute(
             'SELECT wc.wearer_id,wc.contract_id,cl.customer_product_id '
             'FROM wearer_contracts wc JOIN contract_lines cl ON cl.contract_id=wc.contract_id'
         ):
-            contract_products.setdefault(wearer_id, set()).add(hid)
+            contract_products.setdefault(wearer_id, set()).add(line_hid)
+        customer_names = {cust['id']: cust['name'] for cust in data['customers']}
 
         deleted = 0
         errors = []
@@ -318,8 +374,23 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
 
             if hid and size and loan_mode in ('active', 'closed'):
                 allowed = contract_products.get(wearer['id']) or set()
-                if hid not in allowed:
-                    errors.append(dict(row=row_no, reason='対応商品が着用者の契約にありません'))
+                if wearer['id'] not in wearer_contract_names:
+                    contract_reason = '着用者に契約が紐づいていません'
+                    linked_names = []
+                elif hid not in allowed:
+                    contract_reason = '対応商品が着用者の契約にありません'
+                    linked_names = wearer_contract_names[wearer['id']]
+                else:
+                    contract_reason = ''
+                    linked_names = []
+                if contract_reason:
+                    errors.append(dict(
+                        row=row_no,
+                        reason=contract_reason,
+                        customer_name=customer_names.get(cid, ''),
+                        contract_names=list(linked_names),
+                        product_label=import_product_label(data, product_names, old_product, hid),
+                    ))
                     continue
 
             legacy_payload = {
@@ -382,7 +453,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
             ))
         product_groups.append(dict(
             customer_id=cid,
-            customer_name=next((x['name'] for x in data['customers'] if x['id'] == cid), ''),
+            customer_name=customer_names.get(cid, ''),
             old_product_code=code,
             old_product_name=product_names.get(code) or '',
             count=info['count'],
@@ -407,8 +478,9 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
     )
     return dict(
         actions=import_actions,
-        errors=errors[:200],
+        errors=[dict(row=item['row'], reason=item['reason']) for item in errors[:200]],
         error_overflow=max(0, len(errors) - 200),
+        error_summary=summarize_errors(errors),
         counts=counts,
         product_groups=product_groups,
         product_map={f'{cid}|{code}': hid for (cid, code), hid in product_map.items() if hid},
