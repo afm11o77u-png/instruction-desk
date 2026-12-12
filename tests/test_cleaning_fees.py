@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import sqlite3
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -129,6 +130,23 @@ class SaveConfirmAndAuthTest(unittest.TestCase):
         self.assertEqual(len(hist), 1)
         self.assertIsNone(hist[0]['old_fee'])
         self.assertEqual(hist[0]['new_fee'], 800)
+
+    def test_history_actor_from_sqlite_row(self):
+        conn = sqlite3.connect(':memory:')
+        conn.row_factory = sqlite3.Row
+        self.addCleanup(conn.close)
+        user = conn.execute(
+            "SELECT 1 AS id, '主管理者' AS name, 'o@example.test' AS login"
+        ).fetchone()
+        fees.write_history(self.c, user, 1, [dict(
+            department_id='dep1', department_name='本社',
+            contract_id='con1', contract_name='リース契約',
+            uniform_id='u1', customer_product_id=self.handle['id'],
+            display_name='', product_id=None, old_fee=None, new_fee=100,
+        )], self.data)
+        hist = fees.list_history(self.c, 1)
+        self.assertEqual(hist[0]['actor_id'], 1)
+        self.assertEqual(hist[0]['actor'], '主管理者 (o@example.test)')
 
     def test_version_mismatch(self):
         body = self._next(100, True)

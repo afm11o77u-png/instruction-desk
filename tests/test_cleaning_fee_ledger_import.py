@@ -445,6 +445,36 @@ class CleaningFeeImportPreviewTest(unittest.TestCase):
         preview = w.save(self.c, self.path, self._body(), manager)
         self.assertEqual(preview['old_customer_code'], 'C-OPEN')
 
+    def _login_row(self, **fields):
+        """session_user と同じく、row_factory=sqlite3.Row で取った行。"""
+        conn = sqlite3.connect(':memory:')
+        conn.row_factory = sqlite3.Row
+        columns = ', '.join('? AS %s' % name for name in fields)
+        row = conn.execute('SELECT %s' % columns, tuple(fields.values())).fetchone()
+        self.addCleanup(conn.close)
+        return row
+
+    def test_import_preview_accepts_sqlite_row_user(self):
+        owner = self._login_row(
+            id=1, role='owner', manage=0, must_change=0, name='主管理者', login='o@example.test',
+        )
+        manager = self._login_row(
+            id=2, role='sales', manage=1, must_change=0, name='管理者', login='m@example.test',
+        )
+        sales = self._login_row(
+            id=3, role='sales', manage=0, must_change=0, name='担当', login='s@example.test',
+        )
+        self.assertIsInstance(owner, sqlite3.Row)
+        self.assertIsInstance(manager, sqlite3.Row)
+        self.assertIsInstance(sales, sqlite3.Row)
+        for user in (owner, manager):
+            preview = w.save(self.c, self.path, self._body(), user)
+            self.assertEqual(preview['old_customer_code'], 'C-OPEN')
+            self.assertTrue(preview['ledger_items'])
+        with self.assertRaises(PermissionError) as caught:
+            w.save(self.c, self.path, self._body(), sales)
+        self.assertIn('管理者', str(caught.exception))
+
     def test_preview_rejects_base64_longer_than_15mb(self):
         huge = 'A' * (idcode.master_upload_text_limit() + 1)
         with self.assertRaises(ValueError) as ledger:
