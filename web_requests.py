@@ -317,7 +317,7 @@ def save(c,path,d,user=None):
         if d.get('action')=='bulk_site_trade_slip':
             d=dict(d);d['action']='bulk_site_profile'
         return site_details.handle(c,path,d,user)
-    if d.get('action') in ('cleaning_fees_desk','cleaning_fees_customer','cleaning_fees_history'):
+    if d.get('action') in ('cleaning_fees_desk','cleaning_fees_customer','cleaning_fees_history','cleaning_fees_import_preview'):
         import web_request_cleaning_fees as cleaning_fees
         return cleaning_fees.handle(c,path,d,user)
     if d.get('action') in ('department_assignment_import_preview','department_assignment_import'):

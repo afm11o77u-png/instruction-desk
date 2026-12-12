@@ -369,6 +369,312 @@ def desk_fees(c, path, user, customer_id, node_ids=None):
     )
 
 
+FEE_IMPORT_STATUS = {
+    'new': '新規設定',
+    'update': '変更あり',
+    'same': '同額',
+    'conflict': '複数単価あり',
+    'unmatched': '未一致',
+}
+
+
+def _fee_admin(user):
+    return bool(user) and (user.get('role') == 'owner' or bool(user.get('manage')))
+
+
+def _read_only_maps(rental_path, customer_id):
+    """legacy_import_customer_map と legacy_idcode_product_map を読むだけ。"""
+    import sqlite3
+    from pathlib import Path
+    path = Path(rental_path)
+    if not path.is_file():
+        return [], {}
+    uri = path.resolve().as_uri() + '?mode=ro'
+    try:
+        con = sqlite3.connect(uri, uri=True)
+    except sqlite3.Error:
+        return [], {}
+    try:
+        con.row_factory = sqlite3.Row
+        names = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        codes = []
+        if 'legacy_import_customer_map' in names:
+            for row in con.execute(
+                'SELECT old_code FROM legacy_import_customer_map WHERE customer_id=? ORDER BY old_code',
+                (customer_id,),
+            ):
+                codes.append(row['old_code'] or '')
+        products = {}
+        if 'legacy_idcode_product_map' in names:
+            for row in con.execute(
+                'SELECT old_product_code, customer_product_id FROM legacy_idcode_product_map WHERE customer_id=?',
+                (customer_id,),
+            ):
+                products[row['old_product_code'] or ''] = int(row['customer_product_id'])
+        return codes, products
+    except sqlite3.Error:
+        return [], {}
+    finally:
+        con.close()
+
+
+def _office_code(stock_path, customer_id):
+    import sqlite3
+    from pathlib import Path
+    path = Path(stock_path)
+    if not path.is_file():
+        return ''
+    uri = path.resolve().as_uri() + '?mode=ro'
+    con = sqlite3.connect(uri, uri=True)
+    try:
+        cols = {row[1] for row in con.execute('PRAGMA table_info(customers)')}
+        if 'office_code' not in cols:
+            return ''
+        row = con.execute('SELECT office_code FROM customers WHERE id=?', (customer_id,)).fetchone()
+        return (row[0] or '') if row else ''
+    finally:
+        con.close()
+
+
+def _company_office_code(org, customer_id):
+    for node in (org or {}).get('nodes') or []:
+        if node.get('kind') == 'company' and node.get('customer_id') == customer_id:
+            return node.get('office_code') or ''
+    return ''
+
+
+def _parse_import_product_map(raw, allowed):
+    from rental_management import idcode_import as idcode
+    if raw in (None, '', {}):
+        return {}
+    pairs = []
+    if isinstance(raw, dict):
+        pairs = list(raw.items())
+    elif isinstance(raw, list):
+        for item in raw:
+            if not isinstance(item, dict):
+                raise ValueError('旧商品コードの対応を確認してください。')
+            pairs.append((item.get('old_product_code', item.get('code')), item.get('customer_product_id')))
+    else:
+        raise ValueError('旧商品コードの対応を確認してください。')
+    if len(pairs) > 2000:
+        raise ValueError('旧商品コードの対応を確認してください。')
+    out = {}
+    for code, hid in pairs:
+        text = idcode.normalize_text(code)
+        if not text:
+            raise ValueError('旧商品コードの対応を確認してください。')
+        if isinstance(hid, str) and hid.strip().isdigit():
+            hid = int(hid.strip())
+        if type(hid) is not int or hid not in allowed:
+            raise ValueError('この顧客の契約商品を選んでください。')
+        out[text.casefold()] = hid
+    return out
+
+
+def _parse_import_current_fees(raw):
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or len(raw) > 5000:
+        raise ValueError('現在の料金を確認してください。')
+    out = {}
+    for key, value in raw.items():
+        if not isinstance(key, str) or key.count('|') != 2 or len(key) > 400:
+            raise ValueError('現在の料金を確認してください。')
+        out[key] = normalize_fee(value)
+    return out
+
+
+def _fee_candidates(prices):
+    candidates = []
+    for unit in sorted(prices):
+        factories = sorted({value for value in prices[unit] if isinstance(value, int)})
+        candidates.append(dict(
+            unit_price=int(unit),
+            factory_price=factories[0] if len(factories) == 1 else None,
+            factory_prices=factories,
+        ))
+    return candidates
+
+
+def _merge_fee_prices(price_index, product_codes):
+    merged = {}
+    for code in product_codes:
+        for unit, factories in (price_index.get(code) or {}).items():
+            merged.setdefault(unit, set()).update(factories)
+    return merged
+
+
+def import_preview(c, stock_path, d, user, rental_path=None):
+    """顧客台帳の単価1を、開いている顧客の料金表行へ突き合わせる。DBには書かない。"""
+    from pathlib import Path
+    import web_requests as w
+    import web_request_department_registry as department_registry
+    import web_request_organizations as organizations
+    from rental_management import idcode_import as idcode
+    if not _fee_admin(user):
+        raise PermissionError('クリーニング料金の取り込みは主管理者・管理者が行ってください。')
+    cid = w.number(d.get('customer_id'), '顧客', 1, 2147483647)
+    data = w.state(c, stock_path, user)
+    if cid not in {row['id'] for row in data['customers']}:
+        raise PermissionError('この会社の料金を取り込む権限がありません。')
+    raw = d.get('file') if d.get('file') not in (None, '') else d.get('ledger_file')
+    filename = d.get('filename') or d.get('ledger_filename') or ''
+    if not raw:
+        raise ValueError('顧客台帳のファイルを選んでください。')
+    _blob, ledger = idcode.parse_customer_ledger(raw, filename)
+    file_codes = idcode.ledger_customer_codes(ledger)
+    if not file_codes:
+        raise ValueError('取り込める旧顧客コードがありません。削除された行は対象外です。')
+    if rental_path is None:
+        rental_path = Path(stock_path).parent / 'rental.sqlite3'
+    remembered, stored_products = _read_only_maps(rental_path, cid)
+    org = organizations.read(c)
+    inferred = []
+    for code in list(remembered) + [_office_code(stock_path, cid), _company_office_code(org, cid)]:
+        text = idcode.normalize_text(code)
+        if text and text not in inferred:
+            inferred.append(text)
+    by_fold = {}
+    for code in file_codes:
+        by_fold.setdefault(code.casefold(), code)
+    hits = []
+    for code in inferred:
+        found = by_fold.get(code.casefold())
+        if found and found not in hits:
+            hits.append(found)
+    requested = d.get('old_customer_code')
+    if requested not in (None, ''):
+        found = by_fold.get(idcode.normalize_text(requested).casefold())
+        if not found:
+            raise ValueError('ファイルにその旧顧客コードがありません。')
+        selected = found
+        needs_code = False
+    elif len(hits) == 1:
+        selected = hits[0]
+        needs_code = False
+    else:
+        selected = ''
+        needs_code = True
+    base = w.read_config(c, cid)
+    cfg = department_registry.library(c, base)['draft']
+    current_fees = _parse_import_current_fees(d.get('current_fees'))
+    targets = []
+    allowed_products = set()
+    for dep in cfg.get('departments') or []:
+        for contract in dep.get('contracts') or []:
+            if not eligible(contract.get('service_type')):
+                continue
+            for uniform in contract.get('uniforms') or []:
+                hid = uniform.get('customer_product_id')
+                if type(hid) is int:
+                    allowed_products.add(hid)
+                targets.append((dep, contract, uniform))
+    manual = _parse_import_product_map(d.get('product_map'), allowed_products)
+    auto = {}
+    for code, hid in stored_products.items():
+        text = idcode.normalize_text(code)
+        if not text:
+            continue
+        auto.setdefault(text.casefold(), hid)
+    price_index = idcode.fee_price_index(ledger, selected) if selected else {}
+    by_product = {}
+    used = set()
+    for code, prices in price_index.items():
+        key = code.casefold()
+        hid = manual[key] if key in manual else auto.get(key)
+        if type(hid) is int and hid in allowed_products:
+            by_product.setdefault(hid, []).append(code)
+            used.add(key)
+    unmatched_products = []
+    for code, prices in price_index.items():
+        if code.casefold() in used:
+            continue
+        candidates = _fee_candidates(prices)
+        unmatched_products.append(dict(
+            old_product_code=code,
+            unit_price=candidates[0]['unit_price'] if len(candidates) == 1 else None,
+            factory_price=candidates[0]['factory_price'] if len(candidates) == 1 else None,
+            factory_prices=candidates[0]['factory_prices'] if len(candidates) == 1 else [],
+            candidates=candidates,
+            status='conflict' if len(candidates) > 1 else 'priced',
+        ))
+    unmatched_products.sort(key=lambda row: row['old_product_code'])
+    rows = []
+    if selected:
+        for dep, contract, uniform in targets:
+            hid = uniform.get('customer_product_id')
+            fee_key = '%s|%s|%s' % (dep.get('id') or '', contract.get('id') or '', uniform.get('id') or '')
+            if current_fees is not None and fee_key in current_fees:
+                current = current_fees[fee_key]
+            else:
+                current = uniform['cleaning_fee'] if 'cleaning_fee' in uniform else None
+            linked = by_product.get(hid) or []
+            merged = _merge_fee_prices(price_index, linked)
+            candidates = _fee_candidates(merged)
+            if not candidates:
+                status = 'unmatched'
+                unit_price = None
+                factory_price = None
+                factory_prices = []
+            elif len(candidates) > 1:
+                status = 'conflict'
+                unit_price = None
+                factory_price = None
+                factory_prices = []
+            else:
+                unit_price = candidates[0]['unit_price']
+                factory_price = candidates[0]['factory_price']
+                factory_prices = candidates[0]['factory_prices']
+                if current is None:
+                    status = 'new'
+                elif current == unit_price:
+                    status = 'same'
+                else:
+                    status = 'update'
+            rows.append(dict(
+                department_id=dep.get('id') or '',
+                department_name=dep.get('name') or '',
+                contract_id=contract.get('id') or '',
+                contract_name=contract.get('name') or '',
+                service_type=contract.get('service_type') or '',
+                uniform_id=uniform.get('id') or '',
+                customer_product_id=hid if type(hid) is int else None,
+                product_label=product_label(
+                    data, hid if type(hid) is int else None,
+                    uniform.get('display_name') or '', uniform.get('product_id'),
+                ),
+                current_fee=current,
+                current_fee_label=format_fee(current),
+                unit_price=unit_price,
+                factory_price=factory_price,
+                factory_prices=factory_prices,
+                candidates=candidates,
+                old_product_code=linked[0] if len(linked) == 1 else '',
+                old_product_codes=linked,
+                status=status,
+                status_label=FEE_IMPORT_STATUS[status],
+                initial_checked=status == 'new',
+            ))
+    if needs_code:
+        message = '旧顧客コードを選んでください。'
+    elif not price_index:
+        message = 'この旧顧客コードに、1円以上の単価1がありません。'
+    else:
+        message = '旧顧客コード %s の単価1を表示しています。反映は入力欄だけで、保存は「契約・制服の設定を保存」です。' % selected
+    return dict(
+        customer_id=cid,
+        needs_customer_code=needs_code,
+        old_customer_code=selected,
+        old_customer_codes=[dict(code=code) for code in file_codes],
+        suggested_customer_codes=hits,
+        rows=rows,
+        unmatched_products=unmatched_products if selected else [],
+        message=message,
+        deleted=ledger.get('deleted') or 0,
+    )
+
+
 def handle(c, path, d, user):
     """web_requests.save から呼ばれる読み取り系アクション。"""
     action = d.get('action')
@@ -385,6 +691,8 @@ def handle(c, path, d, user):
             preview_customer_id=d.get('preview_customer_id') or d.get('preview_customer'),
             node_id=d.get('node_id') or None,
         )
+    if action == 'cleaning_fees_import_preview':
+        return import_preview(c, path, d, user)
     if action == 'cleaning_fees_history':
         import web_requests as w
         import web_request_organizations as organizations

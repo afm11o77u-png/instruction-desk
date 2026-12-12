@@ -585,7 +585,7 @@ def _decode_ledger_text(blob):
             return blob.decode(enc)
         except UnicodeDecodeError:
             continue
-    raise ValueError('顧客台帳のCSVを読み取れませんでした。文字コード（UTF-8・Shift_JIS）を確認してください。')
+    raise ValueError('顧客台帳のCSVを読み取れませんでした。文字コード（UTF-8・CP932・Shift_JIS）を確認してください。')
 
 
 def _ledger_kind(blob, filename):
@@ -615,11 +615,17 @@ def _ledger_delimited_table(text, delimiter):
 
 
 def _index_ledger(table):
-    """削除フラグ=1 は索引しない。同じキーはファイルの先頭を使う。"""
+    """削除フラグ=1 は索引しない。同じキーの先頭行は識別コード取込用に残す。
+
+    entries は削除行以外をファイル順ですべて持つ。料金取込はここから 1円以上の単価1だけを見る。
+    """
     by_code = {}
     by_pair = {}
+    entries = []
+    deleted = 0
     for _row_no, cells in table:
         if legacy.is_deleted(cells.get('削除フラグ')):
+            deleted += 1
             continue
         entry = dict(
             ledger_code=normalize_text(legacy.cell_text(cells.get('台帳コード'))),
@@ -628,12 +634,13 @@ def _index_ledger(table):
             unit_price1=parse_price(cells.get('単価1')),
             unit_price2=parse_price(cells.get('単価2')),
         )
+        entries.append(entry)
         if entry['ledger_code'] and entry['ledger_code'] not in by_code:
             by_code[entry['ledger_code']] = entry
         pair = (entry['customer_code'], entry['product_code'])
         if pair[0] and pair[1] and pair not in by_pair:
             by_pair[pair] = entry
-    return dict(by_code=by_code, by_pair=by_pair)
+    return dict(by_code=by_code, by_pair=by_pair, entries=entries, deleted=deleted)
 
 
 def parse_customer_ledger(raw, filename=''):
@@ -664,6 +671,51 @@ def parse_customer_ledger(raw, filename=''):
     if not table:
         raise ValueError('顧客台帳に取り込むデータ行がありません。')
     return blob, _index_ledger(table)
+
+
+def ledger_customer_codes(ledger):
+    """削除行を除いた旧顧客コード。ファイルに出た順。"""
+    seen = []
+    found = set()
+    for entry in (ledger or {}).get('entries') or ():
+        code = entry.get('customer_code') or ''
+        if not code or code in found:
+            continue
+        found.add(code)
+        seen.append(code)
+    return seen
+
+
+def _fee_factory_price(value):
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def fee_price_index(ledger, customer_code):
+    """開いている顧客の旧顧客コードについて、1円以上の単価1だけを商品コード別にまとめる。
+
+    0円・空欄・1円未満は入れない。同じ (顧客コード, 商品コード) に異なる 1円以上の単価1が
+    複数あれば、呼び出し側は conflict として候補単価を見せる。識別コード取込の先頭行優先は変えない。
+    戻り値は {商品コード: {単価1: {単価2 or None, ...}}}。
+    """
+    want = normalize_text(customer_code).casefold()
+    grouped = {}
+    if not want or not ledger:
+        return {}
+    for entry in ledger.get('entries') or ():
+        if (entry.get('customer_code') or '').casefold() != want:
+            continue
+        price = entry.get('unit_price1')
+        # クリーニング料金は 1〜1,000,000 円。0円・空欄・小数・上限超過は候補にしない。
+        if isinstance(price, bool) or not isinstance(price, int) or price < 1 or price > 1_000_000:
+            continue
+        product = entry.get('product_code') or ''
+        if not product:
+            continue
+        bucket = grouped.setdefault(product.casefold(), {'code': product, 'prices': {}})
+        bucket['prices'].setdefault(price, set()).add(_fee_factory_price(entry.get('unit_price2')))
+    return {bucket['code']: bucket['prices'] for bucket in grouped.values()}
 
 
 def lookup_ledger_price(ledger, ledger_code, customer_code, product_code):
