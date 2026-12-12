@@ -10,8 +10,8 @@ HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_idcode_product_pick.js'
 VERSION = '20261212_idcode_pick_target'
-STYLE_VERSION = '20261212_idcode_pick_unique'
-APP_VERSION = '20261212_idcode_pick_unique'
+STYLE_VERSION = '20261212_idcode_detail_ledger'
+APP_VERSION = '20261212_idcode_detail_ledger'
 
 
 def _ensure_jsdom() -> None:
@@ -43,9 +43,14 @@ class IdcodeProductPickTargetTest(unittest.TestCase):
         self.assertNotIn('20261210_structure_depline', HTML)
         product_at = HTML.index('id="idcode-product-file"')
         contract_at = HTML.index('id="idcode-contract-file"')
+        ledger_at = HTML.index('id="idcode-ledger-file"')
         preview_at = HTML.index('id="idcode-import-preview"')
         self.assertLess(product_at, contract_at)
-        self.assertLess(contract_at, preview_at)
+        self.assertLess(contract_at, ledger_at)
+        self.assertLess(ledger_at, preview_at)
+        self.assertIn('顧客台帳（任意・単価確認用）', HTML)
+        self.assertIn('id="idcode-detail"', HTML)
+        self.assertIn('id="idcode-detail-note"', HTML)
         self.assertIn('旧契約マスタ（区分 P/R/O 用）', HTML)
         self.assertIn('el.textContent = idcodeProductPickTargetText', APP)
         self.assertNotIn("idcode-product-pick-target').innerHTML", APP)
