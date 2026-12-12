@@ -133,6 +133,13 @@ class Schema7AndIdcodeTest(unittest.TestCase):
         self.assertEqual(plan['counts']['deleted'], 1)
         self.assertGreaterEqual(plan['counts']['errors'], 3)  # missing kid + 2 dups
         self.assertEqual(plan['counts']['import_new'], 5)
+        by_reason = {item['reason']: item for item in plan['error_summary']}
+        self.assertEqual(by_reason['KIDに対応する着用者がありません']['count'], 1)
+        self.assertEqual(by_reason['KIDに対応する着用者がありません']['customer_name'], '')
+        self.assertEqual(by_reason['KIDに対応する着用者がありません']['contract_names'], [])
+        self.assertEqual(by_reason['KIDに対応する着用者がありません']['product_label'], '')
+        self.assertEqual(by_reason['ファイル内でMasterCodeが重複しています']['count'], 2)
+        self.assertEqual(sum(item['count'] for item in plan['error_summary']), plan['counts']['errors'])
         self.assertTrue(plan['can_apply'])
         result = idcode.apply(
             self.path, self.data, self.owner,
@@ -263,6 +270,16 @@ class Schema7AndIdcodeTest(unittest.TestCase):
     def test_product_not_on_wearer_contract_errors_only_that_row(self):
         self.data['products'].append(dict(id=2, code='P2', name='パンツ在庫', color='紺', sizes=['M']))
         self.data['handles'].append(dict(id=20, customer_id=1, product_id=2, embroidery=''))
+        now = '2026-01-01T00:00:00'
+        with r.connection(self.path) as c:
+            c.execute(
+                "INSERT INTO contracts(customer_id,name,kind,start_date,end_date,notes,active,source_ref,version,created_at,updated_at,external_key,service_type) "
+                "VALUES(1,'夏契約','個人レンタル','2026-01-01','','',1,NULL,1,?,?,NULL,'レンタル')",
+                (now, now),
+            )
+            extra = c.execute("SELECT id FROM contracts WHERE name='夏契約'").fetchone()[0]
+            c.execute('INSERT INTO wearer_contracts VALUES(?,?)', (self.wearer_id, extra))
+            c.commit()
         rows = [
             _id_row(MasterCode='OK1', KID='K1', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01'),
             _id_row(MasterCode='BAD1', KID='K1', 商品コード='OP2', サイズ='M', 登録年月日='2024-01-02'),
@@ -274,7 +291,16 @@ class Schema7AndIdcodeTest(unittest.TestCase):
             size_map={'1|OP1|M': 'M', '1|OP2|M': 'M'},
         ))
         reasons = [e['reason'] for e in plan['errors']]
-        self.assertTrue(any('契約にありません' in x for x in reasons))
+        self.assertEqual(reasons, ['対応商品が着用者の契約にありません'])
+        self.assertNotIn('customer_name', plan['errors'][0])
+        summary = plan['error_summary']
+        self.assertEqual(len(summary), 1)
+        self.assertEqual(summary[0]['reason'], '対応商品が着用者の契約にありません')
+        self.assertEqual(summary[0]['customer_name'], '会社A')
+        self.assertEqual(summary[0]['contract_names'], ['契約', '夏契約'])
+        self.assertEqual(summary[0]['product_label'], 'OP2 → P2 / パンツ在庫')
+        self.assertEqual(summary[0]['count'], 1)
+        self.assertEqual(sum(item['count'] for item in summary), plan['counts']['errors'])
         self.assertEqual(plan['counts']['import_new'], 1)
         self.assertEqual(plan['counts']['errors'], 1)
         result = idcode.apply(
@@ -292,6 +318,103 @@ class Schema7AndIdcodeTest(unittest.TestCase):
             barcodes = {row[0] for row in c.execute('SELECT barcode FROM units')}
             self.assertIn('OK1', barcodes)
             self.assertNotIn('BAD1', barcodes)
+
+    def test_error_summary_when_wearer_has_no_contract(self):
+        self.data['customers'].append(dict(id=2, name='会社B', customerCode='B'))
+        self.data['handles'].append(dict(id=30, customer_id=2, product_id=1, embroidery=''))
+        now = '2026-01-01T00:00:00'
+        with r.connection(self.path) as c:
+            c.execute(
+                "INSERT INTO wearers(customer_id,employee_code,name,status,version,created_at,updated_at,external_key) "
+                "VALUES(1,'E2','佐藤','在籍',1,?,?,?)",
+                (now, now, 'oldkid:K2'),
+            )
+            c.execute(
+                "INSERT INTO wearers(customer_id,employee_code,name,status,version,created_at,updated_at,external_key) "
+                "VALUES(2,'E9','鈴木','在籍',1,?,?,?)",
+                (now, now, 'oldkid:K9'),
+            )
+            c.execute(
+                "INSERT INTO contracts(customer_id,name,kind,start_date,end_date,notes,active,source_ref,version,created_at,updated_at,external_key,service_type) "
+                "VALUES(1,'空契約','個人レンタル','2026-01-01','','',1,NULL,1,?,?,NULL,'レンタル')",
+                (now, now),
+            )
+            empty_contract = c.execute("SELECT id FROM contracts WHERE name='空契約'").fetchone()[0]
+            c.execute(
+                "INSERT INTO wearers(customer_id,employee_code,name,status,version,created_at,updated_at,external_key) "
+                "VALUES(1,'E3','空井','在籍',1,?,?,?)",
+                (now, now, 'oldkid:K3'),
+            )
+            empty_wearer = c.execute("SELECT id FROM wearers WHERE external_key='oldkid:K3'").fetchone()[0]
+            c.execute('INSERT INTO wearer_contracts VALUES(?,?)', (empty_wearer, empty_contract))
+            c.commit()
+        rows = [
+            _id_row(MasterCode='NC1', KID='K2', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01'),
+            _id_row(MasterCode='NC2', KID='K2', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-02'),
+            _id_row(MasterCode='NB1', KID='K9', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-03'),
+            _id_row(MasterCode='EL1', KID='K3', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-04'),
+            _id_row(MasterCode='NOKID', KID='', 商品コード='OP1', サイズ='M'),
+            _id_row(MasterCode='BADFLAG', KID='K1', 商品コード='OP1', サイズ='M', 返却フラグ='9'),
+        ]
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        plan = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='id.xlsx',
+            product_map={'1|OP1': 10, '2|OP1': 30},
+            size_map={'1|OP1|M': 'M', '2|OP1|M': 'M'},
+        ))
+        self.assertEqual(plan['counts']['errors'], 6)
+        self.assertEqual(plan['counts']['import_new'], 0)
+        reasons = [e['reason'] for e in plan['errors']]
+        self.assertEqual(reasons.count('着用者に契約が紐づいていません'), 3)
+        self.assertIn('対応商品が着用者の契約にありません', reasons)
+        summary = plan['error_summary']
+        self.assertEqual([item['count'] for item in summary], sorted((item['count'] for item in summary), reverse=True))
+        self.assertEqual(sum(item['count'] for item in summary), plan['counts']['errors'])
+        missing = [
+            item for item in summary
+            if item['reason'] == '着用者に契約が紐づいていません'
+        ]
+        by_customer = {item['customer_name']: item for item in missing}
+        self.assertEqual(set(by_customer), {'会社A', '会社B'})
+        self.assertEqual(by_customer['会社A']['count'], 2)
+        self.assertEqual(by_customer['会社A']['contract_names'], [])
+        self.assertEqual(by_customer['会社A']['product_label'], 'OP1 → P1 / 白衣WEB')
+        self.assertEqual(by_customer['会社B']['count'], 1)
+        self.assertEqual(by_customer['会社B']['product_label'], 'OP1 → P1 / 白衣WEB')
+        empty_lines = next(
+            item for item in summary
+            if item['reason'] == '対応商品が着用者の契約にありません'
+        )
+        self.assertEqual(empty_lines['customer_name'], '会社A')
+        self.assertEqual(empty_lines['contract_names'], ['空契約'])
+        self.assertEqual(empty_lines['product_label'], 'OP1 → P1 / 白衣WEB')
+        self.assertEqual(empty_lines['count'], 1)
+        for reason in ('KIDが空です', '返却フラグの値が解釈できません'):
+            item = next(row for row in summary if row['reason'] == reason)
+            self.assertEqual(item['count'], 1)
+            self.assertEqual(item['customer_name'], '')
+            self.assertEqual(item['contract_names'], [])
+            self.assertEqual(item['product_label'], '')
+
+    def test_error_summary_totals_match_when_errors_exceed_preview_cap(self):
+        rows = [_id_row(MasterCode='', KID='K1', 商品コード='OP1', サイズ='M')]
+        rows += [
+            _id_row(MasterCode=f'M{i:04d}', KID='NOBODY', 商品コード='OP1', サイズ='M')
+            for i in range(205)
+        ]
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        plan = idcode.preview(self.path, self.data, dict(file=_b64(blob), filename='id.xlsx'))
+        self.assertEqual(plan['counts']['errors'], 206)
+        self.assertEqual(len(plan['errors']), 200)
+        self.assertEqual(plan['error_overflow'], 6)
+        self.assertEqual(set(plan['errors'][0]), {'row', 'reason'})
+        summary = plan['error_summary']
+        self.assertEqual(sum(item['count'] for item in summary), plan['counts']['errors'])
+        self.assertEqual([item['count'] for item in summary], sorted((item['count'] for item in summary), reverse=True))
+        by_reason = {item['reason']: item['count'] for item in summary}
+        self.assertEqual(by_reason['KIDに対応する着用者がありません'], 205)
+        self.assertEqual(by_reason['MasterCodeが空です'], 1)
+        self.assertGreater(summary[0]['count'], summary[-1]['count'])
 
 
 class BarcodeLabelExtrasTest(unittest.TestCase):
