@@ -19,6 +19,8 @@
   let idcodeRaw = '';
   let idcodeProductFile = null;
   let idcodeProductRaw = '';
+  let idcodeContractFile = null;
+  let idcodeContractRaw = '';
   let idcodeBusy = false;
   let idcodePickTarget = null;
   let idcodePickCustomerId = null;
@@ -2046,7 +2048,6 @@
       </div>`;
     }).join('');
     const unknown = (p.unknown_service_types || []).map((x) => `${esc(x.value)}（${x.count}）`).join('、') || 'なし';
-    const miss = p.contract_miss || {};
     const notes = p.notes_split || {};
     const errors = (p.errors || []).map((e) => [e.row + '行目', e.reason]);
     const errOverflow = p.error_overflow || Math.max(0, (n.errors || 0) - errors.length);
@@ -2076,7 +2077,6 @@
       <div class="legacy-import-map">${mapRows || '<p class="muted">ありません。</p>'}</div>
       <p class="muted">不明な契約区分: ${unknown}</p>
       <p class="muted">特記の振り分け: 社員番号 ${notes.staff_code || 0}・バーコード色 ${notes.barcode_color || 0}・ネーム色 ${notes.name_color || 0}・特記残 ${notes.notes || 0}</p>
-      <p class="muted">契約未結: 部署なし ${miss.no_department || 0}・不一致 ${miss.no_match || 0}・複数 ${miss.ambiguous || 0}・区分不明 ${miss.unknown_type || 0}</p>
       <p class="muted">管理番号なし ${n.employee_code_empty || 0}</p>
       <details><summary>取り出す管理番号（${(n.import_new || 0) + (n.import_update || 0)}）</summary>${codeTable}</details>
       <details${errors.length ? ' open' : ''}><summary>エラー行（${n.errors || 0}）</summary>${errTable}</details>
@@ -2376,7 +2376,8 @@
       }</tbody></table></div>`
       : '';
     const groups = (p.product_groups || []).map((g) => {
-      const key = g.customer_id + '|' + g.old_product_code;
+      const key = idcodeGroupKey(g);
+      const sizeKey = g.customer_id + '|' + g.old_product_code;
       const keepOld = p.keep_old_size || '__keep_old__';
       const sizes = (g.sizes || []).map((s) => {
         if (!s.needs_pick) return `<div class="muted">${esc(s.old_size || '(空)')} → ${esc(s.size || '')}</div>`;
@@ -2386,7 +2387,7 @@
           ? `<small class="muted">元の行：${esc(shown.join(', '))}${rows.length > 10 ? `ほか${rows.length - 10}件` : ''}</small>`
           : '';
         return `<div><label>${esc(s.old_size || '(空)')}
-          <select data-idcode-size="${esc(key)}|${esc(s.old_size)}">
+          <select data-idcode-size="${esc(sizeKey)}|${esc(s.old_size)}">
             <option value="">サイズを選ぶ</option>
             ${(s.options || []).map((o) => {
               const label = o === keepOld ? '旧サイズのまま（在庫にないサイズ）' : o;
@@ -2394,8 +2395,9 @@
             }).join('')}
           </select></label>${rowNote}</div>`;
       }).join('');
+      const kind = String(g.service_label || '').trim();
       return `<div class="legacy-import-map-row">
-        <div><strong>${esc(g.customer_name)}</strong><small>${esc(g.old_product_code)} ${esc(g.old_product_name || '')}・${g.count}件</small></div>
+        <div><strong>${esc(g.customer_name)}</strong><small>${esc(g.old_product_code)} ${esc(g.old_product_name || '')}${kind ? '・' + esc(kind) : ''}・${g.count}件</small></div>
         <div>${esc(g.selected_label || '未選択')}</div>
         <button type="button" data-idcode-product="${esc(key)}" data-idcode-cid="${g.customer_id}">商品を選ぶ</button>
         <div class="wide">${sizes}</div>
@@ -2425,8 +2427,10 @@
     $('#idcode-import-refresh')?.addEventListener('click', () => runIdcodePreview(true));
     $('#idcode-import-clear')?.addEventListener('click', () => {
       idcodePreview = null; idcodeFile = null; idcodeRaw = ''; idcodeProductFile = null; idcodeProductRaw = '';
+      idcodeContractFile = null; idcodeContractRaw = '';
       const a = $('#idcode-import-file'); if (a) a.value = '';
       const b = $('#idcode-product-file'); if (b) b.value = '';
+      const c = $('#idcode-contract-file'); if (c) c.value = '';
       renderIdcodePreview();
     });
   }
@@ -2439,27 +2443,39 @@
     const host = $('#idcode-product-pick-list');
     if (!host || idcodePickCustomerId == null) return;
     const q = normalizeIdcodeSearch($('#idcode-product-pick-search')?.value || '');
+    const group = idcodeProductGroup(idcodePickTarget);
+    const service = String(group?.service_label || '');
     const handles = (idcodePreview?.handles || []).filter((h) => {
       if (h.customer_id !== idcodePickCustomerId) return false;
+      if (service && String(h.service_label || '') !== service) return false;
       if (!q) return true;
-      const contracts = Array.isArray(h.contract_names) ? h.contract_names : [];
-      const hay = normalizeIdcodeSearch([h.label, h.code, h.name, h.search, ...contracts].filter(Boolean).join(' '));
+      const hay = normalizeIdcodeSearch([h.label, h.code, h.name, h.search, h.contract_name, h.service_label, h.service_type].filter(Boolean).join(' '));
       return hay.includes(q);
     });
-    host.innerHTML = handles.map((h) => {
-      const contracts = Array.isArray(h.contract_names)
-        ? h.contract_names.map((name) => String(name || '').trim()).filter(Boolean)
-        : [];
-      const note = contracts.length ? `<small>${esc('（' + contracts.join('、') + '）')}</small>` : '';
-      return `<button type="button" data-idcode-hid="${h.id}">${esc(h.label)}${note}</button>`;
-    }).join('') || `<p class="muted">${q ? '候補がありません。' : 'この顧客の契約に登録された商品がありません。'}</p>`;
+    host.innerHTML = handles.map((h) =>
+      `<button type="button" data-idcode-contract="${esc(h.contract_id)}" data-idcode-hid="${esc(h.customer_product_id ?? h.id)}">${esc(idcodeChoiceText(h))}</button>`
+    ).join('') || `<p class="muted">${q ? '候補がありません。' : 'この顧客の契約に登録された商品がありません。'}</p>`;
+  }
+
+  function idcodeGroupKey(g) {
+    const service = String(g?.service_label || '');
+    const code = String(g?.old_product_code ?? '');
+    return service
+      ? String(g.customer_id) + '|' + service + '|' + code
+      : String(g.customer_id) + '|' + code;
+  }
+
+  function idcodeChoiceText(h) {
+    const product = String(h?.name || '').trim();
+    const contract = String(h?.contract_name || '').trim();
+    const kind = String(h?.service_label || h?.service_type || '').trim();
+    if (product && contract) return product + '（' + contract + '・' + kind + '）';
+    return String(h?.label || product || '');
   }
 
   function idcodeProductGroup(mapKey) {
     const key = String(mapKey ?? '');
-    return (idcodePreview?.product_groups || []).find((g) =>
-      String(g.customer_id) + '|' + String(g.old_product_code ?? '') === key
-    ) || null;
+    return (idcodePreview?.product_groups || []).find((g) => idcodeGroupKey(g) === key) || null;
   }
 
   function idcodeProductPickTargetText(g) {
@@ -2467,8 +2483,9 @@
     const code = String(g.old_product_code ?? '');
     const productName = String(g.old_product_name ?? '').trim();
     const codePart = productName ? code + ' ' + productName : code;
+    const kind = String(g.service_label || '').trim();
     const count = Number(g.count);
-    const lines = ['対象：' + (g.customer_name ?? '') + ' ／ ' + codePart + '・' + (Number.isFinite(count) ? count : 0) + '件'];
+    const lines = ['対象：' + (g.customer_name ?? '') + ' ／ ' + codePart + (kind ? '・' + kind : '') + '・' + (Number.isFinite(count) ? count : 0) + '件'];
     const selected = String(g.selected_label ?? '').trim();
     if (selected) lines.push('現在：' + selected);
     return lines.join('\n');
@@ -2507,11 +2524,14 @@
       idcodeBusy = true;
       if (idcodeFile) idcodeRaw = await fileToB64(idcodeFile);
       if (idcodeProductFile) idcodeProductRaw = await fileToB64(idcodeProductFile);
+      if (idcodeContractFile) idcodeContractRaw = await fileToB64(idcodeContractFile);
       const body = {
         file: idcodeRaw || idcodePreview?._raw,
         filename: idcodeFile?.name || idcodePreview?._name || 'idcode.xlsx',
         product_file: idcodeProductRaw || idcodePreview?._productRaw || '',
         product_filename: idcodeProductFile?.name || idcodePreview?._productName || '',
+        contract_file: idcodeContractRaw || idcodePreview?._contractRaw || '',
+        contract_filename: idcodeContractFile?.name || idcodePreview?._contractName || '',
       };
       if (reuseMap && idcodePreview) {
         body.product_map = idcodePreview.product_map || {};
@@ -2522,6 +2542,8 @@
       idcodePreview._name = body.filename;
       idcodePreview._productRaw = body.product_file;
       idcodePreview._productName = body.product_filename;
+      idcodePreview._contractRaw = body.contract_file;
+      idcodePreview._contractName = body.contract_filename;
       renderIdcodePreview();
     } catch (err) {
       idcodePreview = null;
@@ -2543,8 +2565,11 @@
         filename: idcodePreview._name,
         product_file: idcodePreview._productRaw || '',
         product_filename: idcodePreview._productName || '',
+        contract_file: idcodePreview._contractRaw || '',
+        contract_filename: idcodePreview._contractName || '',
         file_hash: idcodePreview.file_hash,
         product_file_hash: idcodePreview.product_file_hash || '',
+        contract_file_hash: idcodePreview.contract_file_hash || '',
         product_map: idcodePreview.product_map || {},
         size_map: idcodePreview.size_map || {},
         expected: { import_new: n.import_new || 0, import_update: 0, errors: n.errors || 0 }
@@ -2569,6 +2594,10 @@
     idcodeProductFile = $('#idcode-product-file').files?.[0] || null;
     idcodeProductRaw = ''; idcodePreview = null; renderIdcodePreview();
   });
+  $('#idcode-contract-file')?.addEventListener('change', () => {
+    idcodeContractFile = $('#idcode-contract-file').files?.[0] || null;
+    idcodeContractRaw = ''; idcodePreview = null; renderIdcodePreview();
+  });
   $('#idcode-import-preview')?.addEventListener('click', () => runIdcodePreview(false));
   $('#idcode-product-pick')?.addEventListener('close', () => {
     const el = $('#idcode-product-pick-target');
@@ -2585,7 +2614,13 @@
     if (!btn || !idcodePickTarget || !idcodePreview) return;
     if (!$('#idcode-product-pick')?.open) return;
     idcodePreview.product_map = idcodePreview.product_map || {};
-    idcodePreview.product_map[idcodePickTarget] = Number(btn.getAttribute('data-idcode-hid'));
+    const contractId = Number(btn.getAttribute('data-idcode-contract'));
+    const productId = Number(btn.getAttribute('data-idcode-hid'));
+    if (contractId && productId) {
+      idcodePreview.product_map[idcodePickTarget] = { contract_id: contractId, customer_product_id: productId };
+    } else if (productId) {
+      idcodePreview.product_map[idcodePickTarget] = productId;
+    }
     idcodePickTarget = null;
     idcodePickCustomerId = null;
     $('#idcode-product-pick')?.close();

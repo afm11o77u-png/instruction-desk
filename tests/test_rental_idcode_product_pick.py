@@ -10,7 +10,7 @@ HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_idcode_product_pick.js'
 VERSION = '20261212_idcode_pick_target'
-APP_VERSION = '20261212_idcode_pick_contract_only'
+APP_VERSION = '20261212_idcode_contract_choice'
 
 
 def _ensure_jsdom() -> None:
@@ -40,6 +40,12 @@ class IdcodeProductPickTargetTest(unittest.TestCase):
         self.assertIn(f'/org-diagram-height.js?v={VERSION}', HTML)
         self.assertIn(f'/rental/app.js?v={APP_VERSION}', HTML)
         self.assertNotIn('20261210_structure_depline', HTML)
+        product_at = HTML.index('id="idcode-product-file"')
+        contract_at = HTML.index('id="idcode-contract-file"')
+        preview_at = HTML.index('id="idcode-import-preview"')
+        self.assertLess(product_at, contract_at)
+        self.assertLess(contract_at, preview_at)
+        self.assertIn('旧契約マスタ（区分 P/R/O 用）', HTML)
         self.assertIn('el.textContent = idcodeProductPickTargetText', APP)
         self.assertNotIn("idcode-product-pick-target').innerHTML", APP)
 
