@@ -34,12 +34,15 @@ SERVICE_LABELS = frozenset({'レンタル', 'リース', 'CL'})
 CODE_TO_LABEL = {'P': 'レンタル', 'R': 'リース', 'O': 'CL'}
 CONTRACT_REQUIRED = ('KID', '契約区分')
 CONTRACT_OPTIONAL = ('削除フラグ',)
+NOT_ON_CUSTOMER_CONTRACT = 'この顧客の契約に登録された商品ではありません'
 CONTRACT_MISS_REASONS = (
     '対応商品が着用者の契約にありません',
     '着用者に契約が紐づいていません',
     '選んだ契約にこの商品がありません',
     '選んだ契約が区分と一致しません',
+    NOT_ON_CUSTOMER_CONTRACT,
 )
+SERVICE_TYPE_ORDER = ('レンタル', 'リース', 'CL')
 
 
 def service_label_of(service_type):
@@ -325,9 +328,10 @@ def unit_size_from_choice(old_size, choice):
 
 
 def _wearers_by_kid(c):
+    columns = 'id,customer_id,external_key,status,site_id,department'
     found = {}
     for row in c.execute(
-        "SELECT id,customer_id,external_key,status FROM wearers WHERE IFNULL(external_key,'')!=''"
+        f"SELECT {columns} FROM wearers WHERE IFNULL(external_key,'')!=''"
     ):
         found[row['external_key']] = dict(row)
     for kid, wearer_id in c.execute(
@@ -337,7 +341,7 @@ def _wearers_by_kid(c):
         if key in found:
             continue
         row = c.execute(
-            'SELECT id,customer_id,external_key,status FROM wearers WHERE id=?',
+            f'SELECT {columns} FROM wearers WHERE id=?',
             (wearer_id,),
         ).fetchone()
         if row:
@@ -376,59 +380,49 @@ def _choice_product_text(fields):
     )
 
 
-def _choice_label_from_fields(fields, contract_name, kind):
-    product = _choice_product_text(fields)
-    tail = '・'.join(part for part in (_clean_choice(contract_name), _clean_choice(kind)) if part)
-    if product and tail:
-        return f'{product}（{tail}）'
-    return product or tail
-
-
-def _choice_label(data, contract, hid):
+def _product_choice_text(data, hid):
     handle = next((x for x in data['handles'] if x['id'] == hid), None)
     fields = _choice_fields(data, handle)
-    if not fields['name']:
+    if handle and not fields['name']:
         fields['name'] = '商品 #' + str(hid)
-    kind = service_label_of(contract.get('service_type'))
-    return _choice_label_from_fields(fields, contract.get('name') or '', kind)
+    return _choice_product_text(fields) or ('商品 #' + str(hid))
 
 
 def load_contract_choices(c, data):
-    choices = []
+    """有効契約の顧客商品を、拠点・契約が違っても1件にまとめる。"""
     rows = c.execute(
-        'SELECT cl.contract_id, cl.customer_product_id, ct.customer_id, ct.name AS contract_name, '
-        'ct.service_type FROM contract_lines cl '
-        'JOIN contracts ct ON ct.id=cl.contract_id WHERE ct.active=1 '
-        'ORDER BY ct.name, ct.id, cl.customer_product_id'
+        'SELECT cl.customer_product_id, ct.customer_id, ct.service_type FROM contract_lines cl '
+        'JOIN contracts ct ON ct.id=cl.contract_id WHERE ct.active=1'
     ).fetchall()
+    labels_of = {}
     for row in rows:
         hid = int(row['customer_product_id'])
+        key = (int(row['customer_id']), hid)
+        label = service_label_of(row['service_type'])
+        bucket = labels_of.setdefault(key, set())
+        if label:
+            bucket.add(label)
+    choices = []
+    for (customer_id, hid), labels in labels_of.items():
         handle = next(
-            (x for x in data['handles'] if x['id'] == hid and x['customer_id'] == row['customer_id']),
+            (x for x in data['handles'] if x['id'] == hid and x['customer_id'] == customer_id),
             None,
         )
         if not handle:
             continue
         fields = _choice_fields(data, handle)
-        kind = service_label_of(row['service_type'])
-        contract_name = row['contract_name'] or ''
-        label = _choice_label_from_fields(fields, contract_name, kind)
+        service_types = [label for label in SERVICE_TYPE_ORDER if label in labels]
+        text = _choice_product_text(fields) or ('商品 #' + str(hid))
         search = ' '.join(
-            part for part in (
-                fields['code'], fields['name'], fields['color'], fields['embroidery'],
-                contract_name, kind,
-            ) if part
+            part for part in (fields['code'], fields['name'], fields['color'], fields['embroidery']) if part
         )
         choices.append(dict(
             id=hid,
-            customer_id=row['customer_id'],
-            contract_id=int(row['contract_id']),
+            customer_id=customer_id,
             customer_product_id=hid,
             product_id=handle['product_id'],
-            service_type=row['service_type'] or '',
-            service_label=kind,
-            contract_name=contract_name,
-            label=label,
+            service_types=service_types,
+            label=text,
             code=fields['code'],
             name=fields['name'],
             color=fields['color'],
@@ -437,12 +431,77 @@ def load_contract_choices(c, data):
             sizes=list((fields['product'] or {}).get('sizes') or []),
         ))
     choices.sort(key=lambda h: (
-        h['contract_name'], h['contract_id'], h['code'], h['name'], h['customer_product_id'],
+        h['code'], h['name'], h['color'], h['embroidery'], h['customer_product_id'],
     ))
     return choices
 
 
-def build_plan(path, data, table, product_names, *, product_map=None, size_map=None, kid_types=None):
+def _service_types_for_label(label):
+    if label == 'レンタル':
+        return ('レンタル',)
+    if label == 'リース':
+        return ('リース',)
+    if label == 'CL':
+        return ('CL', 'クリーニングのみ')
+    return ()
+
+
+def _contract_has_product(c, contract_id, customer_product_id):
+    return c.execute(
+        'SELECT 1 FROM contract_lines cl JOIN contracts ct ON ct.id=cl.contract_id '
+        'WHERE cl.contract_id=? AND cl.customer_product_id=? AND ct.active=1',
+        (int(contract_id), int(customer_product_id)),
+    ).fetchone() is not None
+
+
+def _candidate_contract_ids(c, customer_id, customer_product_id, service_label):
+    rows = c.execute(
+        'SELECT ct.id, ct.service_type FROM contract_lines cl '
+        'JOIN contracts ct ON ct.id=cl.contract_id '
+        'WHERE ct.customer_id=? AND ct.active=1 AND cl.customer_product_id=? '
+        'ORDER BY ct.id',
+        (int(customer_id), int(customer_product_id)),
+    ).fetchall()
+    found = []
+    seen = set()
+    for row in rows:
+        cid = int(row['id'])
+        if cid in seen:
+            continue
+        if service_label and not service_matches(service_label, row['service_type']):
+            continue
+        seen.add(cid)
+        found.append(cid)
+    return found
+
+
+def resolve_contract_id(c, data, wearer, customer_id, service_label, customer_product_id, linked_ids, org):
+    """選ばれた顧客商品に対し、貸与に使う有効契約を決める。無ければ None。"""
+    types = _service_types_for_label(service_label)
+    if types:
+        matched, _reason = legacy.match_contract(
+            c, data, customer_id,
+            (wearer or {}).get('department') or '',
+            types,
+            site_id=(wearer or {}).get('site_id') or None,
+            org=org,
+        )
+        if matched and _contract_has_product(c, matched, customer_product_id):
+            return int(matched)
+    ids = _candidate_contract_ids(c, customer_id, customer_product_id, service_label)
+    if not ids:
+        return None
+    if len(ids) == 1:
+        return ids[0]
+    linked = [cid for cid in ids if cid in (linked_ids or set())]
+    if len(linked) == 1:
+        return linked[0]
+    if len(linked) > 1:
+        return min(linked)
+    return min(ids)
+
+
+def build_plan(path, data, table, product_names, *, product_map=None, size_map=None, kid_types=None, org=None):
     kid_types = kid_types or {}
     product_map = normalize_product_map(product_map)
     normalized_size = {}
@@ -468,20 +527,6 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
     with rental.connection(path) as c:
         stored_products = load_product_map(c)
         stored_sizes = load_size_map(c)
-        contracts_by_id = {
-            int(row['id']): dict(
-                id=int(row['id']),
-                customer_id=int(row['customer_id']),
-                name=row['name'] or '',
-                service_type=row['service_type'] or '',
-                active=int(row['active']),
-            )
-            for row in c.execute('SELECT id,customer_id,name,service_type,active FROM contracts')
-        }
-        line_pairs = {
-            (int(row['contract_id']), int(row['customer_product_id']))
-            for row in c.execute('SELECT contract_id,customer_product_id FROM contract_lines')
-        }
         for (cid, code), hid in stored_products.items():
             product_map.setdefault((cid, '', code), (None, int(hid)))
         for key, value in stored_sizes.items():
@@ -490,18 +535,9 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         wearers_by_kid = _wearers_by_kid(c)
         existing_barcodes = {r[0] for r in c.execute('SELECT barcode FROM units')}
         existing_keys = {r[0] for r in c.execute("SELECT external_key FROM units WHERE IFNULL(external_key,'')!=''")}
-        wearer_contract_names = {}
-        for wearer_id, name in c.execute(
-            'SELECT wc.wearer_id, ct.name FROM wearer_contracts wc '
-            'JOIN contracts ct ON ct.id=wc.contract_id ORDER BY wc.wearer_id, ct.id'
-        ):
-            wearer_contract_names.setdefault(wearer_id, []).append(name or '')
-        contract_products = {}
-        for wearer_id, _contract_id, line_hid in c.execute(
-            'SELECT wc.wearer_id,wc.contract_id,cl.customer_product_id '
-            'FROM wearer_contracts wc JOIN contract_lines cl ON cl.contract_id=wc.contract_id'
-        ):
-            contract_products.setdefault(wearer_id, set()).add(line_hid)
+        wearer_links = {}
+        for wearer_id, contract_id in c.execute('SELECT wearer_id, contract_id FROM wearer_contracts'):
+            wearer_links.setdefault(wearer_id, set()).add(int(contract_id))
         customer_names = {cust['id']: cust['name'] for cust in data['customers']}
 
         deleted = 0
@@ -585,7 +621,6 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
             groups[key]['size_rows'].setdefault(old_size, []).append(row_no)
 
             choice = lookup_choice(product_map, cid, service, old_product)
-            contract_id = choice[0] if choice else None
             hid = choice[1] if choice else None
             size = ''
             size_choice = ''
@@ -594,7 +629,6 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                 p = next((x for x in data['products'] if h and x['id'] == h['product_id']), None)
                 if not h or not p:
                     hid = None
-                    contract_id = None
                 else:
                     size_choice = resolve_size(p, old_size, size_map.get((cid, old_product, old_size)))
                     size = unit_size_from_choice(old_size, size_choice)
@@ -624,38 +658,19 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                 errors.append(dict(row=row_no, reason='返却フラグの値が解釈できません'))
                 continue
 
+            contract_id = None
             if hid and size and loan_mode in ('active', 'closed'):
-                contract = contracts_by_id.get(contract_id) if contract_id else None
-                if contract_id:
-                    if (
-                        not contract or contract['customer_id'] != cid or not contract['active']
-                        or (contract_id, hid) not in line_pairs
-                    ):
-                        contract_reason = '選んだ契約にこの商品がありません'
-                        linked_names = [contract['name']] if contract and contract['customer_id'] == cid else []
-                    elif not service_matches(service, contract['service_type']):
-                        contract_reason = '選んだ契約が区分と一致しません'
-                        linked_names = [contract['name']]
-                    else:
-                        contract_reason = ''
-                        linked_names = []
-                else:
-                    allowed = contract_products.get(wearer['id']) or set()
-                    if wearer['id'] not in wearer_contract_names:
-                        contract_reason = '着用者に契約が紐づいていません'
-                        linked_names = []
-                    elif hid not in allowed:
-                        contract_reason = '対応商品が着用者の契約にありません'
-                        linked_names = wearer_contract_names[wearer['id']]
-                    else:
-                        contract_reason = ''
-                        linked_names = []
-                if contract_reason:
+                contract_id = resolve_contract_id(
+                    c, data, wearer, cid, service, hid,
+                    wearer_links.get(wearer['id'], set()),
+                    org,
+                )
+                if contract_id is None:
                     errors.append(dict(
                         row=row_no,
-                        reason=contract_reason,
+                        reason=NOT_ON_CUSTOMER_CONTRACT,
                         customer_name=customer_names.get(cid, ''),
-                        contract_names=list(linked_names),
+                        contract_names=[],
                         product_label=import_product_label(data, product_names, old_product, hid),
                     ))
                     continue
@@ -698,17 +713,13 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
     unresolved_sizes = 0
     for (cid, service, code), info in sorted(groups.items(), key=lambda x: (x[0][0], x[0][1], x[0][2])):
         choice = lookup_choice(product_map, cid, service, code)
-        contract_id = choice[0] if choice else None
         hid = choice[1] if choice else None
         handle = next((x for x in data['handles'] if x['id'] == hid and x['customer_id'] == cid), None) if hid else None
         product = next((x for x in data['products'] if handle and x['id'] == handle['product_id']), None)
-        contract = contracts_by_id.get(contract_id) if contract_id else None
         size_choices = []
         if not handle or not product:
             unresolved_products += 1
             hid = None
-            contract_id = None
-            contract = None
         for old_size in sorted(info['old_sizes']):
             mapped = size_map.get((cid, code, old_size), '')
             resolved = resolve_size(product, old_size, mapped) if product else ''
@@ -724,10 +735,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                 options=stock + ([KEEP_OLD_SIZE] if product else []),
                 rows=sorted(info['size_rows'].get(old_size, [])),
             ))
-        if hid and contract:
-            selected = _choice_label(data, contract, hid)
-        else:
-            selected = customer_product_label(data, hid) if hid else ''
+        selected = _product_choice_text(data, hid) if hid else ''
         product_groups.append(dict(
             customer_id=cid,
             customer_name=customer_names.get(cid, ''),
@@ -736,7 +744,6 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
             old_product_name=product_names.get(code) or '',
             count=info['count'],
             customer_product_id=hid,
-            contract_id=contract_id,
             selected_label=selected,
             sizes=size_choices,
         ))
@@ -763,9 +770,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         counts=counts,
         product_groups=product_groups,
         product_map={
-            product_map_key(cid, service, code): (
-                dict(contract_id=choice[0], customer_product_id=choice[1]) if choice[0] else choice[1]
-            )
+            product_map_key(cid, service, code): choice[1]
             for (cid, service, code), choice in product_map.items() if choice and choice[1]
         },
         size_map={f'{cid}|{code}|{old}': size for (cid, code, old), size in size_map.items() if size},
@@ -778,7 +783,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
     )
 
 
-def preview(path, data, body):
+def preview(path, data, body, *, org=None):
     blob, _sheet, table = legacy.read_table(
         body.get('file'), body.get('filename', ''),
         required=REQUIRED_HEADERS, optional=(), preferred_sheet=IDCODE_SHEET, label='識別コードマスタ',
@@ -791,6 +796,7 @@ def preview(path, data, body):
         product_map=body.get('product_map'),
         size_map=body.get('size_map'),
         kid_types=kid_types,
+        org=org,
     )
     plan.pop('actions', None)
     plan['file_hash'] = legacy.file_hash(blob)
@@ -841,29 +847,17 @@ def _insert_unit_and_loan(c, data, user, item):
 
     wearer = rental.existing(c, 'wearers', payload['wearer_id'], data)
     chosen = payload.get('contract_id')
-    if chosen:
-        contract_id = int(chosen)
-        contract = rental.existing(c, 'contracts', contract_id, data)
-        if contract['customer_id'] != cid:
-            raise ValueError('同じ顧客の契約を選択してください。')
-        if not c.execute(
-            'SELECT 1 FROM contract_lines WHERE contract_id=? AND customer_product_id=?',
-            (contract_id, h['id']),
-        ).fetchone():
-            raise ValueError('選んだ契約にこの商品がありません')
-    else:
-        links = [r[0] for r in c.execute('SELECT contract_id FROM wearer_contracts WHERE wearer_id=?', (wearer['id'],))]
-        contract_id = None
-        for kid in links:
-            if c.execute(
-                'SELECT 1 FROM contract_lines WHERE contract_id=? AND customer_product_id=?',
-                (kid, h['id']),
-            ).fetchone():
-                contract_id = kid
-                break
-        if contract_id is None:
-            raise ValueError('対応商品が着用者の契約にありません')
-        contract = rental.existing(c, 'contracts', contract_id, data)
+    if not chosen:
+        raise ValueError(NOT_ON_CUSTOMER_CONTRACT)
+    contract_id = int(chosen)
+    contract = rental.existing(c, 'contracts', contract_id, data)
+    if contract['customer_id'] != cid or not contract.get('active', 1):
+        raise ValueError(NOT_ON_CUSTOMER_CONTRACT)
+    if not c.execute(
+        'SELECT 1 FROM contract_lines WHERE contract_id=? AND customer_product_id=?',
+        (contract_id, h['id']),
+    ).fetchone():
+        raise ValueError(NOT_ON_CUSTOMER_CONTRACT)
     relation = '着用登録' if contract['service_type'] in ('CL', 'クリーニングのみ') else '貸与'
     snapshot = dict(unit=dict(c.execute('SELECT * FROM units WHERE id=?', (unit_id,)).fetchone()), wearer=wearer, contract=contract)
     returned = payload.get('returned_date') or None
@@ -891,7 +885,7 @@ def _insert_unit_and_loan(c, data, user, item):
     return unit_id
 
 
-def apply(path, data, user, body, *, backup_dir):
+def apply(path, data, user, body, *, backup_dir, org=None):
     if body.get('confirm') is not True:
         raise ValueError('プレビューを確認してから取り込んでください。')
     blob, _sheet, table = legacy.read_table(
@@ -913,6 +907,7 @@ def apply(path, data, user, body, *, backup_dir):
     plan = build_plan(
         path, data, table, names,
         product_map=body.get('product_map'), size_map=body.get('size_map'), kid_types=kid_types,
+        org=org,
     )
     if plan['counts']['unresolved_products'] or plan['counts']['unresolved_sizes']:
         raise ValueError('商品またはサイズの対応が未設定です。')

@@ -2442,6 +2442,14 @@
     return String(value || '').normalize('NFKC').toLowerCase().replace(/\s+/g, '');
   }
 
+  function idcodeServiceTypes(h) {
+    if (Array.isArray(h?.service_types)) {
+      return h.service_types.map((item) => String(item || '').trim()).filter(Boolean);
+    }
+    const one = String(h?.service_label || h?.service_type || '').trim();
+    return one ? [one] : [];
+  }
+
   function renderIdcodeProductPickList() {
     const host = $('#idcode-product-pick-list');
     if (!host || idcodePickCustomerId == null) return;
@@ -2450,11 +2458,10 @@
     const service = String(group?.service_label || '');
     const handles = (idcodePreview?.handles || []).filter((h) => {
       if (h.customer_id !== idcodePickCustomerId) return false;
-      if (service && String(h.service_label || '') !== service) return false;
+      if (service && !idcodeServiceTypes(h).includes(service)) return false;
       if (!q) return true;
       const hay = normalizeIdcodeSearch([
-        h.label, h.code, h.name, h.color, h.embroidery, h.processing,
-        h.search, h.contract_name, h.service_label, h.service_type,
+        h.code, h.name, h.color, h.embroidery, h.processing, h.label, h.search,
       ].filter((part) => part != null && String(part).trim() !== '').join(' '));
       return hay.includes(q);
     }).sort(compareIdcodeChoices);
@@ -2462,25 +2469,9 @@
       host.innerHTML = `<p class="muted">${q ? '候補がありません。' : 'この顧客の契約に登録された商品がありません。'}</p>`;
       return;
     }
-    const buckets = [];
-    const seen = new Map();
-    for (const h of handles) {
-      const key = String(h.customer_id ?? '') + '\0' + String(h.contract_id ?? '');
-      let bucket = seen.get(key);
-      if (!bucket) {
-        bucket = { heading: idcodeContractHeading(h), items: [] };
-        seen.set(key, bucket);
-        buckets.push(bucket);
-      }
-      bucket.items.push(h);
-    }
-    host.innerHTML = buckets.map((bucket) => {
-      const buttons = bucket.items.map((h) =>
-        `<button type="button" data-idcode-contract="${esc(h.contract_id)}" data-idcode-hid="${esc(h.customer_product_id ?? h.id)}">${esc(idcodeChoiceText(h))}</button>`
-      ).join('');
-      const heading = bucket.heading ? `<p class="idcode-pick-contract">${esc(bucket.heading)}</p>` : '';
-      return heading + buttons;
-    }).join('');
+    host.innerHTML = handles.map((h) =>
+      `<button type="button" data-idcode-hid="${esc(h.customer_product_id ?? h.id)}">${esc(idcodeChoiceText(h))}</button>`
+    ).join('');
   }
 
   function idcodeGroupKey(g) {
@@ -2494,11 +2485,12 @@
   function compareIdcodeChoices(a, b) {
     const text = (v) => String(v || '');
     const num = (v) => Number(v) || 0;
+    const processing = (h) => text(h.embroidery ?? h.processing);
     const keys = [
-      [text(a.contract_name), text(b.contract_name)],
-      [num(a.contract_id), num(b.contract_id)],
       [text(a.code), text(b.code)],
       [text(a.name), text(b.name)],
+      [text(a.color), text(b.color)],
+      [processing(a), processing(b)],
       [num(a.customer_product_id ?? a.id), num(b.customer_product_id ?? b.id)],
     ];
     for (const [left, right] of keys) {
@@ -2523,33 +2515,15 @@
     return String(h?.label || h?.name || '').trim();
   }
 
-  function idcodeContractHeading(h) {
-    const name = String(h?.contract_name || '').trim();
-    const kind = String(h?.service_label || h?.service_type || '').trim();
-    if (name && kind) return name + '（' + kind + '）';
-    return name || kind;
-  }
-
-  function idcodeMappingText(h) {
-    const product = idcodeChoiceText(h);
-    const contract = String(h?.contract_name || '').trim();
-    const kind = String(h?.service_label || h?.service_type || '').trim();
-    const tail = [contract, kind].filter(Boolean).join('・');
-    if (product && tail) return product + '（' + tail + '）';
-    return product || String(h?.label || '').trim();
-  }
-
   function idcodeMappingLabel(g) {
     const hid = Number(g?.customer_product_id);
-    const contractId = Number(g?.contract_id);
-    if (hid && contractId) {
+    if (hid) {
       const found = (idcodePreview?.handles || []).find((h) =>
         Number(h.customer_id) === Number(g.customer_id)
-        && Number(h.contract_id) === contractId
         && Number(h.customer_product_id ?? h.id) === hid
       );
       if (found) {
-        const text = idcodeMappingText(found);
+        const text = idcodeChoiceText(found);
         if (text) return text;
       }
     }
@@ -2747,13 +2721,8 @@
     if (!btn || !idcodePickTarget || !idcodePreview) return;
     if (!$('#idcode-product-pick')?.open) return;
     idcodePreview.product_map = idcodePreview.product_map || {};
-    const contractId = Number(btn.getAttribute('data-idcode-contract'));
     const productId = Number(btn.getAttribute('data-idcode-hid'));
-    if (contractId && productId) {
-      idcodePreview.product_map[idcodePickTarget] = { contract_id: contractId, customer_product_id: productId };
-    } else if (productId) {
-      idcodePreview.product_map[idcodePickTarget] = productId;
-    }
+    if (productId) idcodePreview.product_map[idcodePickTarget] = productId;
     idcodePickTarget = null;
     idcodePickCustomerId = null;
     $('#idcode-product-pick')?.close();
