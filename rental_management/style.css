@@ -133,7 +133,7 @@ label.off-master-size.checklabel input{width:auto;max-width:none}
 .legacy-import-table{width:100%;font-size:13px}
 .legacy-import-table th,.legacy-import-table td{padding:8px 10px;white-space:normal}
 #legacy-customer-pick,#idcode-product-pick{width:min(520px,calc(100vw - 32px))}
-#idcode-product-pick{padding:16px}
+#idcode-product-pick{width:min(640px,calc(100vw - 32px));padding:16px}
 #idcode-product-pick .customer-list-header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
 #idcode-product-pick .customer-list-header>div{min-width:0}
 #idcode-product-pick .customer-list-header h2{margin:0}
@@ -142,6 +142,9 @@ label.off-master-size.checklabel input{width:auto;max-width:none}
 #legacy-customer-pick .customer-list-tools,#idcode-product-pick .customer-list-tools{margin-bottom:12px}
 #legacy-customer-pick-list,#idcode-product-pick-list{display:grid;gap:6px;max-height:50vh;overflow:auto}
 #legacy-customer-pick-list button,#idcode-product-pick-list button{text-align:left}
+#idcode-product-pick-list .idcode-pick-contract{margin:12px 0 0;padding:8px 2px 0;border-top:1px solid #e3ebe5;font-size:13px;font-weight:700;line-height:1.4}
+#idcode-product-pick-list .idcode-pick-contract:first-child{margin-top:0;padding-top:0;border-top:0}
+#idcode-product-pick-list button{line-height:1.45;white-space:normal;overflow-wrap:anywhere}
 @media(max-width:760px){.legacy-import-map-row{grid-template-columns:1fr}}
 .legacy-reset{margin-top:1.75rem;padding-top:1.25rem;border-top:1px solid #e3ebe5}
 button.danger{border-color:#b55245;color:#8d2f24}

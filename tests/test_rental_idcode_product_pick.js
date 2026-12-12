@@ -22,6 +22,8 @@ const groups = [
     count: 4,
     service_label: 'レンタル',
     selected_label: '作業ジャンパー（在庫）',
+    contract_id: 5,
+    customer_product_id: 11,
     sizes: [],
   },
   {
@@ -86,27 +88,32 @@ function previewBody() {
       {
         id: 11, customer_id: 1, contract_id: 5, customer_product_id: 11,
         service_type: 'レンタル', service_label: 'レンタル', contract_name: '年間契約<script>',
-        label: '作業ジャンパー', code: 'J-1', name: '作業ジャンパー&防寒', search: '',
+        label: '作業ジャンパー', code: 'J-1', name: '作業ジャンパー&防寒',
+        color: '紺', embroidery: 'ネーム&刺繍', search: '',
       },
       {
         id: 13, customer_id: 1, contract_id: 7, customer_product_id: 13,
         service_type: 'レンタル', service_label: 'レンタル', contract_name: '予備&契約',
-        label: '作業ジャンパー', code: 'J-1', name: '作業ジャンパー', search: '',
+        label: '作業ジャンパー', code: 'J-1', name: '作業ジャンパー',
+        color: '', embroidery: '', search: '',
       },
       {
         id: 12, customer_id: 1, contract_id: 6, customer_product_id: 12,
         service_type: 'CL', service_label: 'CL', contract_name: 'CL契約',
-        label: 'クリーニング', code: 'C-1', name: 'クリーニング', search: '',
+        label: 'クリーニング', code: 'C-1', name: 'クリーニング',
+        color: '白', embroidery: 'プレス', search: '',
       },
       {
         id: 14, customer_id: 1, contract_id: 8, customer_product_id: 14,
         service_type: 'レンタル', service_label: 'レンタル', contract_name: 'スポット契約',
-        label: '夏シャツ', code: 'S-2', name: '夏シャツ', search: '',
+        label: '夏シャツ', code: 'S-2', name: '夏シャツ',
+        color: '', embroidery: 'プリント', search: '',
       },
       {
         id: 21, customer_id: 2, contract_id: 9, customer_product_id: 21,
         service_type: 'レンタル', service_label: 'レンタル', contract_name: '乙契約',
-        label: '夏シャツ', code: 'S-2', name: '夏シャツ', search: '',
+        label: '夏シャツ', code: 'S-2', name: '夏シャツ',
+        color: '水色', embroidery: '', processing: '', search: '',
       },
     ],
     can_apply: false,
@@ -224,6 +231,16 @@ function targetText($) {
   const detailsHtml = document.querySelector('#idcode-import-result details').innerHTML
   assert.ok(detailsHtml.indexOf('>行<') < detailsHtml.indexOf('契約・商品'))
 
+  const mapRows = () => [...document.querySelectorAll('.legacy-import-map-row')]
+  assert.strictEqual(
+    mapRows()[0].children[1].textContent,
+    'J-1 ／ 作業ジャンパー&防寒 ／ 紺 ／ ネーム&刺繍（年間契約<script>・レンタル）'
+  )
+  assert.ok(mapRows()[0].children[1].innerHTML.includes('ネーム&amp;刺繍'))
+  assert.ok(mapRows()[0].children[1].innerHTML.includes('年間契約&lt;script&gt;'))
+  assert.strictEqual(mapRows()[0].children[1].querySelector('script'), null)
+  assert.strictEqual(mapRows()[1].children[1].textContent, '未選択')
+
   buttons[0].click()
   const dlg = $('#idcode-product-pick')
   assert.strictEqual(dlg.open, true)
@@ -232,16 +249,23 @@ function targetText($) {
     '対象：ダミー商事<script> ／ OLD-01 冬ジャンパー&防寒・レンタル・4件\n現在：作業ジャンパー（在庫）'
   )
   const pickButtons = () => [...dlg.querySelectorAll('[data-idcode-hid]')]
+  const headings = () => [...dlg.querySelectorAll('.idcode-pick-contract')].map((el) => el.textContent)
   assert.strictEqual(pickButtons().length, 3)
-  assert.strictEqual(pickButtons()[0].getAttribute('data-idcode-contract'), '5')
-  assert.strictEqual(pickButtons()[0].getAttribute('data-idcode-hid'), '11')
-  assert.strictEqual(pickButtons()[0].textContent, '作業ジャンパー&防寒（年間契約<script>・レンタル）')
-  assert.strictEqual(pickButtons()[1].textContent, '作業ジャンパー（予備&契約・レンタル）')
-  assert.strictEqual(pickButtons()[2].textContent, '夏シャツ（スポット契約・レンタル）')
-  assert.strictEqual(pickButtons()[0].querySelector('script'), null)
-  assert.ok(pickButtons()[0].innerHTML.includes('作業ジャンパー&amp;防寒'))
-  assert.ok(pickButtons()[0].innerHTML.includes('年間契約&lt;script&gt;'))
-  assert.ok(pickButtons()[1].innerHTML.includes('予備&amp;契約'))
+  assert.deepStrictEqual(headings(), ['スポット契約（レンタル）', '予備&契約（レンタル）', '年間契約<script>（レンタル）'])
+  assert.deepStrictEqual(pickButtons().map((btn) => btn.getAttribute('data-idcode-contract')), ['8', '7', '5'])
+  assert.deepStrictEqual(pickButtons().map((btn) => btn.getAttribute('data-idcode-hid')), ['14', '13', '11'])
+  assert.strictEqual(pickButtons()[0].textContent, 'S-2 ／ 夏シャツ ／ プリント')
+  assert.ok(!pickButtons()[0].textContent.includes('／ ／'))
+  assert.strictEqual(pickButtons()[1].textContent, 'J-1 ／ 作業ジャンパー')
+  assert.ok(!pickButtons()[1].textContent.includes('／ ／'))
+  assert.ok(!pickButtons()[1].textContent.endsWith('／'))
+  assert.strictEqual(pickButtons()[2].textContent, 'J-1 ／ 作業ジャンパー&防寒 ／ 紺 ／ ネーム&刺繍')
+  assert.strictEqual(pickButtons()[2].querySelector('script'), null)
+  assert.ok(pickButtons()[2].innerHTML.includes('作業ジャンパー&amp;防寒'))
+  assert.ok(pickButtons()[2].innerHTML.includes('ネーム&amp;刺繍'))
+  assert.ok(headings()[2].includes('年間契約<script>'))
+  assert.ok(dlg.querySelectorAll('.idcode-pick-contract')[1].innerHTML.includes('予備&amp;契約'))
+  assert.ok(dlg.innerHTML.includes('年間契約&lt;script&gt;'))
   assert.ok(!dlg.innerHTML.includes('CL契約'))
   assert.strictEqual(dlg.querySelector('#idcode-product-pick-target script'), null)
   assert.ok(!$('#idcode-product-pick-target').innerHTML.includes('<script>'))
@@ -263,9 +287,28 @@ function targetText($) {
   assert.strictEqual($('#idcode-product-pick-list').textContent, '候補がありません。')
   assert.ok(!$('#idcode-product-pick-list').textContent.includes('この顧客の契約に登録された商品がありません。'))
 
+  search.value = 'J-1'
+  search.dispatchEvent(new window.Event('input', { bubbles: true }))
+  assert.deepStrictEqual(pickButtons().map((btn) => btn.getAttribute('data-idcode-hid')), ['13', '11'])
+  assert.deepStrictEqual(headings(), ['予備&契約（レンタル）', '年間契約<script>（レンタル）'])
+  search.value = '紺'
+  search.dispatchEvent(new window.Event('input', { bubbles: true }))
+  assert.deepStrictEqual(pickButtons().map((btn) => btn.getAttribute('data-idcode-hid')), ['11'])
+  assert.deepStrictEqual(headings(), ['年間契約<script>（レンタル）'])
+  search.value = 'ネーム'
+  search.dispatchEvent(new window.Event('input', { bubbles: true }))
+  assert.deepStrictEqual(pickButtons().map((btn) => btn.getAttribute('data-idcode-hid')), ['11'])
+  search.value = 'プリント'
+  search.dispatchEvent(new window.Event('input', { bubbles: true }))
+  assert.deepStrictEqual(pickButtons().map((btn) => btn.getAttribute('data-idcode-hid')), ['14'])
+  assert.strictEqual(pickButtons()[0].textContent, 'S-2 ／ 夏シャツ ／ プリント')
+  search.value = 'S-2'
+  search.dispatchEvent(new window.Event('input', { bubbles: true }))
+  assert.deepStrictEqual(pickButtons().map((btn) => btn.getAttribute('data-idcode-hid')), ['14'])
+
   search.value = ''
   search.dispatchEvent(new window.Event('input', { bubbles: true }))
-  pickButtons()[0].click()
+  pickButtons().find((btn) => btn.getAttribute('data-idcode-contract') === '5').click()
   await settle()
   const sent = posted[posted.length - 1]
   assert.deepStrictEqual(sent.product_map['1|レンタル|OLD-01'], { contract_id: 5, customer_product_id: 11 })
@@ -278,9 +321,20 @@ function targetText($) {
   assert.strictEqual(dlg.open, true)
   assert.strictEqual(targetText($), '対象：ダミー興業 ／ OLD-02 夏用シャツ・2件')
   assert.strictEqual(pickButtons().length, 1)
+  assert.deepStrictEqual(headings(), ['乙契約（レンタル）'])
   assert.strictEqual(pickButtons()[0].getAttribute('data-idcode-contract'), '9')
   assert.strictEqual(pickButtons()[0].getAttribute('data-idcode-hid'), '21')
-  assert.strictEqual(pickButtons()[0].textContent, '夏シャツ（乙契約・レンタル）')
+  assert.strictEqual(pickButtons()[0].textContent, 'S-2 ／ 夏シャツ ／ 水色')
+  assert.ok(!pickButtons()[0].textContent.includes('／ ／'))
+  search.value = '水色'
+  search.dispatchEvent(new window.Event('input', { bubbles: true }))
+  assert.deepStrictEqual(pickButtons().map((btn) => btn.getAttribute('data-idcode-hid')), ['21'])
+  search.value = '裾上げ'
+  search.dispatchEvent(new window.Event('input', { bubbles: true }))
+  assert.strictEqual(pickButtons().length, 0)
+  assert.strictEqual($('#idcode-product-pick-list').textContent, '候補がありません。')
+  search.value = ''
+  search.dispatchEvent(new window.Event('input', { bubbles: true }))
   assert.ok(!targetText($).includes('OLD-01'))
   assert.ok(!targetText($).includes('ダミー商事'))
   assert.ok(!targetText($).includes('現在：'))

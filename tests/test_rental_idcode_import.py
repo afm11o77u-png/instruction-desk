@@ -461,9 +461,12 @@ class Schema7AndIdcodeTest(unittest.TestCase):
         self.assertEqual([e['reason'] for e in bare['errors']], ['着用者に契約が紐づいていません'])
         by_contract = {h['contract_id']: h for h in bare['handles']}
         self.assertEqual(by_contract[self.contract_id]['service_label'], 'レンタル')
-        self.assertEqual(by_contract[self.contract_id]['label'], '白衣WEB（契約・レンタル）')
+        self.assertEqual(by_contract[self.contract_id]['label'], 'P1 ／ 白衣WEB ／ 白（契約・レンタル）')
         self.assertEqual(by_contract[cl]['service_label'], 'CL')
-        self.assertEqual(by_contract[cl]['label'], 'CL衣（CL契約・CL）')
+        self.assertEqual(by_contract[cl]['color'], '')
+        self.assertEqual(by_contract[cl]['embroidery'], '')
+        self.assertEqual(by_contract[cl]['label'], 'P2 ／ CL衣（CL契約・CL）')
+        self.assertNotIn('／ ／', by_contract[cl]['label'])
         self.assertEqual(by_contract[lease]['service_label'], 'リース')
         mismatch = idcode.preview(self.path, self.data, dict(
             file=_b64(blob), filename='id.xlsx',
@@ -482,7 +485,7 @@ class Schema7AndIdcodeTest(unittest.TestCase):
         ))
         self.assertTrue(plan['can_apply'])
         self.assertEqual(plan['counts']['import_new'], 1)
-        self.assertEqual(plan['product_groups'][0]['selected_label'], '白衣WEB（契約・レンタル）')
+        self.assertEqual(plan['product_groups'][0]['selected_label'], 'P1 ／ 白衣WEB ／ 白（契約・レンタル）')
         result = idcode.apply(
             self.path, self.data, self.owner,
             dict(
@@ -579,7 +582,7 @@ class Schema7AndIdcodeTest(unittest.TestCase):
         ])
         self.data['handles'].extend([
             dict(id=20, customer_id=1, product_id=2, embroidery=''),
-            dict(id=30, customer_id=1, product_id=3, embroidery=''),
+            dict(id=30, customer_id=1, product_id=3, embroidery='ネーム'),
             dict(id=40, customer_id=2, product_id=1, embroidery=''),
             dict(id=41, customer_id=2, product_id=2, embroidery=''),
         ])
@@ -619,28 +622,38 @@ class Schema7AndIdcodeTest(unittest.TestCase):
             for h in plan['handles']
         ]
         self.assertEqual(choices, [
+            (other, 40, 'B契約', 'レンタル'),
+            (summer, 30, '夏契約', 'レンタル'),
             (self.contract_id, 10, '契約', 'レンタル'),
             (self.contract_id, 30, '契約', 'レンタル'),
-            (summer, 30, '夏契約', 'レンタル'),
             (duplicate, 30, '契約', 'レンタル'),
-            (other, 40, 'B契約', 'レンタル'),
         ])
         by_pair = {(h['contract_id'], h['customer_product_id']): h for h in plan['handles']}
         coat = by_pair[(self.contract_id, 10)]
         self.assertEqual(coat['customer_id'], 1)
-        self.assertEqual(coat['label'], '白衣WEB（契約・レンタル）')
-        self.assertEqual(coat['search'], 'P1 白衣WEB 契約 レンタル')
+        self.assertEqual(coat['code'], 'P1')
+        self.assertEqual(coat['name'], '白衣WEB')
+        self.assertEqual(coat['color'], '白')
+        self.assertEqual(coat['embroidery'], '')
+        self.assertEqual(coat['label'], 'P1 ／ 白衣WEB ／ 白（契約・レンタル）')
+        self.assertEqual(coat['search'], 'P1 白衣WEB 白 契約 レンタル')
         hat = by_pair[(summer, 30)]
         self.assertEqual(hat['customer_id'], 1)
-        self.assertEqual(hat['label'], '帽子在庫（夏契約・レンタル）')
-        self.assertEqual(hat['search'], 'P3 帽子在庫 夏契約 レンタル')
+        self.assertEqual(hat['code'], 'P3')
+        self.assertEqual(hat['color'], '黒')
+        self.assertEqual(hat['embroidery'], 'ネーム')
+        self.assertEqual(hat['label'], 'P3 ／ 帽子在庫 ／ 黒 ／ ネーム（夏契約・レンタル）')
+        self.assertEqual(hat['search'], 'P3 帽子在庫 黒 ネーム 夏契約 レンタル')
         same_name = by_pair[(duplicate, 30)]
-        self.assertEqual(same_name['label'], '帽子在庫（契約・レンタル）')
-        self.assertEqual(same_name['search'], 'P3 帽子在庫 契約 レンタル')
+        self.assertEqual(same_name['label'], 'P3 ／ 帽子在庫 ／ 黒 ／ ネーム（契約・レンタル）')
+        self.assertEqual(same_name['search'], 'P3 帽子在庫 黒 ネーム 契約 レンタル')
+        self.assertLess(plan['handles'].index(by_pair[(self.contract_id, 30)]), plan['handles'].index(same_name))
         branch = by_pair[(other, 40)]
         self.assertEqual(branch['customer_id'], 2)
-        self.assertEqual(branch['label'], '白衣WEB（B契約・レンタル）')
-        self.assertEqual(branch['search'], 'P1 白衣WEB B契約 レンタル')
+        self.assertEqual(branch['color'], '白')
+        self.assertEqual(branch['embroidery'], '')
+        self.assertEqual(branch['label'], 'P1 ／ 白衣WEB ／ 白（B契約・レンタル）')
+        self.assertEqual(branch['search'], 'P1 白衣WEB 白 B契約 レンタル')
         on_contract = {h['customer_product_id'] for h in plan['handles']}
         self.assertNotIn(20, on_contract)
         self.assertNotIn(41, on_contract)

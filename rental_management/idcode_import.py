@@ -345,17 +345,52 @@ def _wearers_by_kid(c):
     return found
 
 
+def _clean_choice(value):
+    return str(value or '').strip()
+
+
+def _choice_fields(data, handle):
+    """品番・商品名・色・加工。色は products.color、加工は customer_products.embroidery。空は空文字。"""
+    product = None
+    if handle:
+        product = next((x for x in data['products'] if x['id'] == handle['product_id']), None)
+    web = ''
+    if handle:
+        web = (data.get('productDisplay') or {}).get(str(handle['product_id']), {}).get('display_name') or ''
+    stock_name = (product or {}).get('name') or ''
+    name = product_display.resolve_name('', web, stock_name) if (product or web or stock_name) else ''
+    if handle and not name:
+        name = '商品 #' + str(handle['id'])
+    return dict(
+        code=_clean_choice((product or {}).get('code')),
+        name=_clean_choice(name),
+        color=_clean_choice((product or {}).get('color')),
+        embroidery=_clean_choice((handle or {}).get('embroidery')),
+        product=product,
+    )
+
+
+def _choice_product_text(fields):
+    return ' ／ '.join(
+        part for part in (fields['code'], fields['name'], fields['color'], fields['embroidery']) if part
+    )
+
+
+def _choice_label_from_fields(fields, contract_name, kind):
+    product = _choice_product_text(fields)
+    tail = '・'.join(part for part in (_clean_choice(contract_name), _clean_choice(kind)) if part)
+    if product and tail:
+        return f'{product}（{tail}）'
+    return product or tail
+
+
 def _choice_label(data, contract, hid):
-    name = ''
-    h = next((x for x in data['handles'] if x['id'] == hid), None)
-    p = next((x for x in data['products'] if h and x['id'] == h['product_id']), None)
-    if p:
-        web = (data.get('productDisplay') or {}).get(str(p['id']), {}).get('display_name') or ''
-        name = product_display.resolve_name('', web, p.get('name') or '')
-    if not name:
-        name = '商品 #' + str(hid)
+    handle = next((x for x in data['handles'] if x['id'] == hid), None)
+    fields = _choice_fields(data, handle)
+    if not fields['name']:
+        fields['name'] = '商品 #' + str(hid)
     kind = service_label_of(contract.get('service_type'))
-    return f"{name}（{contract.get('name') or ''}・{kind}）"
+    return _choice_label_from_fields(fields, contract.get('name') or '', kind)
 
 
 def load_contract_choices(c, data):
@@ -364,7 +399,7 @@ def load_contract_choices(c, data):
         'SELECT cl.contract_id, cl.customer_product_id, ct.customer_id, ct.name AS contract_name, '
         'ct.service_type FROM contract_lines cl '
         'JOIN contracts ct ON ct.id=cl.contract_id WHERE ct.active=1 '
-        'ORDER BY ct.customer_id, ct.id, cl.customer_product_id'
+        'ORDER BY ct.name, ct.id, cl.customer_product_id'
     ).fetchall()
     for row in rows:
         hid = int(row['customer_product_id'])
@@ -374,12 +409,16 @@ def load_contract_choices(c, data):
         )
         if not handle:
             continue
-        product = next((x for x in data['products'] if x['id'] == handle['product_id']), None)
-        web = (data.get('productDisplay') or {}).get(str(handle['product_id']), {}).get('display_name') or ''
-        name = product_display.resolve_name('', web, (product or {}).get('name') or '')
+        fields = _choice_fields(data, handle)
         kind = service_label_of(row['service_type'])
         contract_name = row['contract_name'] or ''
-        code = (product or {}).get('code') or ''
+        label = _choice_label_from_fields(fields, contract_name, kind)
+        search = ' '.join(
+            part for part in (
+                fields['code'], fields['name'], fields['color'], fields['embroidery'],
+                contract_name, kind,
+            ) if part
+        )
         choices.append(dict(
             id=hid,
             customer_id=row['customer_id'],
@@ -389,12 +428,17 @@ def load_contract_choices(c, data):
             service_type=row['service_type'] or '',
             service_label=kind,
             contract_name=contract_name,
-            label=f'{name}（{contract_name}・{kind}）',
-            code=code,
-            name=name,
-            search=f'{code} {name} {contract_name} {kind}'.strip(),
-            sizes=list((product or {}).get('sizes') or []),
+            label=label,
+            code=fields['code'],
+            name=fields['name'],
+            color=fields['color'],
+            embroidery=fields['embroidery'],
+            search=search,
+            sizes=list((fields['product'] or {}).get('sizes') or []),
         ))
+    choices.sort(key=lambda h: (
+        h['contract_name'], h['contract_id'], h['code'], h['name'], h['customer_product_id'],
+    ))
     return choices
 
 
