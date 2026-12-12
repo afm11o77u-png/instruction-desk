@@ -349,7 +349,7 @@ class ResetWearersUnitsUiTest(unittest.TestCase):
         self.assertIn('消去するのは着用者・個体・貸与です。顧客・契約・対応付け記憶は残します。', dialog)
         self.assertIn('id="wearer-reset-confirm"', dialog)
         self.assertIn('disabled', dialog)
-        self.assertIn("/rental/app.js?v=20261212_idcode_pick_display", html)
+        self.assertIn("/rental/app.js?v=20261212_idcode_pick_unique", html)
         self.assertIn("!== '全消去'", app)
         self.assertIn('/api/rental/reset_wearers_units', app)
 
