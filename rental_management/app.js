@@ -2454,7 +2454,7 @@
     });
     host.innerHTML = handles.map((h) =>
       `<button type="button" data-idcode-contract="${esc(h.contract_id)}" data-idcode-hid="${esc(h.customer_product_id ?? h.id)}">${esc(idcodeChoiceText(h))}</button>`
-    ).join('') || '<p class="muted">候補がありません。</p>';
+    ).join('') || `<p class="muted">${q ? '候補がありません。' : 'この顧客の契約に登録された商品がありません。'}</p>`;
   }
 
   function idcodeGroupKey(g) {
