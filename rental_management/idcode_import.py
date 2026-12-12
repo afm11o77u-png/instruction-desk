@@ -494,6 +494,22 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
     )
 
 
+def load_contracted_product_names(c):
+    """顧客の契約明細に載っている在庫商品と、その契約名（先に出た順・同名は1回）。"""
+    names = {}
+    rows = c.execute(
+        'SELECT ct.customer_id, cl.customer_product_id, ct.name '
+        'FROM contracts ct JOIN contract_lines cl ON cl.contract_id=ct.id '
+        'ORDER BY ct.id, cl.id'
+    )
+    for customer_id, hid, name in rows:
+        bucket = names.setdefault((customer_id, hid), [])
+        label = (name or '').strip()
+        if label and label not in bucket:
+            bucket.append(label)
+    return names
+
+
 def preview(path, data, body):
     blob, _sheet, table = legacy.read_table(
         body.get('file'), body.get('filename', ''),
@@ -510,8 +526,13 @@ def preview(path, data, body):
     plan['file_hash'] = legacy.file_hash(blob)
     plan['product_file_hash'] = legacy.file_hash(product_blob) if product_blob else ''
     plan['max_bytes'] = legacy.MAX_BYTES
+    with rental.connection(path) as c:
+        contracted = load_contracted_product_names(c)
     plan['handles'] = []
     for h in data['handles']:
+        contract_names = contracted.get((h['customer_id'], h['id']))
+        if contract_names is None:
+            continue
         p = next((x for x in data['products'] if x['id'] == h['product_id']), None)
         web = (data.get('productDisplay') or {}).get(str(h['product_id']), {}).get('display_name') or ''
         name = product_display.resolve_name('', web, (p or {}).get('name') or '')
@@ -521,7 +542,8 @@ def preview(path, data, body):
             label=customer_product_label(data, h['id']),
             code=code,
             name=name,
-            search=f'{code} {name}'.strip(),
+            contract_names=list(contract_names),
+            search=' '.join(part for part in (code, name, *contract_names) if part).strip(),
             sizes=list((p or {}).get('sizes') or []),
         ))
     return plan

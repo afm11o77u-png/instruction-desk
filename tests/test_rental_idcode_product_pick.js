@@ -82,8 +82,33 @@ function previewBody() {
     ],
     product_groups: groups,
     handles: [
-      { id: 11, customer_id: 1, label: '作業ジャンパー', code: 'J-1', name: '作業ジャンパー', search: '' },
-      { id: 21, customer_id: 2, label: '夏シャツ', code: 'S-2', name: '夏シャツ', search: '' },
+      {
+        id: 11,
+        customer_id: 1,
+        label: '作業ジャンパー<script>',
+        code: 'J-1',
+        name: '作業ジャンパー',
+        search: 'J-1 作業ジャンパー',
+        contract_names: ['年間<script>契約', '予備&契約'],
+      },
+      {
+        id: 12,
+        customer_id: 1,
+        label: '夏シャツ',
+        code: 'S-2',
+        name: '夏シャツ',
+        search: 'S-2 夏シャツ',
+        contract_names: ['スポット契約'],
+      },
+      {
+        id: 21,
+        customer_id: 2,
+        label: '夏シャツ',
+        code: 'S-2',
+        name: '夏シャツ',
+        search: '',
+        contract_names: ['乙契約'],
+      },
     ],
     can_apply: false,
     keep_old_size: '__keep_old__',
@@ -209,6 +234,28 @@ function targetText($) {
   assert.ok($('#idcode-product-pick-target').innerHTML.includes('&lt;script&gt;'))
   assert.ok($('#idcode-product-pick-target').innerHTML.includes('冬ジャンパー&amp;防寒'))
 
+  const pickButtons = () => [...$('#idcode-product-pick-list').querySelectorAll('button')]
+  assert.strictEqual(pickButtons().length, 2)
+  assert.strictEqual(pickButtons()[0].textContent, '作業ジャンパー<script>（年間<script>契約、予備&契約）')
+  assert.strictEqual(pickButtons()[1].textContent, '夏シャツ（スポット契約）')
+  assert.strictEqual(pickButtons()[0].querySelector('script'), null)
+  assert.ok(pickButtons()[0].innerHTML.includes('作業ジャンパー&lt;script&gt;'))
+  assert.ok(pickButtons()[0].innerHTML.includes('年間&lt;script&gt;契約'))
+  assert.ok(pickButtons()[0].innerHTML.includes('予備&amp;契約'))
+
+  const search = $('#idcode-product-pick-search')
+  search.value = '予備'
+  search.dispatchEvent(new window.Event('input', { bubbles: true }))
+  assert.strictEqual(pickButtons().map((btn) => btn.getAttribute('data-idcode-hid')), ['11'])
+  search.value = 'スポット'
+  search.dispatchEvent(new window.Event('input', { bubbles: true }))
+  assert.strictEqual(pickButtons().map((btn) => btn.getAttribute('data-idcode-hid')), ['12'])
+  search.value = 'zzzz'
+  search.dispatchEvent(new window.Event('input', { bubbles: true }))
+  assert.strictEqual(pickButtons().length, 0)
+  assert.strictEqual($('#idcode-product-pick-list').textContent, '候補がありません。')
+  assert.ok(!$('#idcode-product-pick-list').textContent.includes('この顧客の契約に登録された商品がありません。'))
+
   $('#idcode-product-pick-close').click()
   assert.strictEqual(dlg.open, false)
   assert.strictEqual(targetText($), '')
@@ -216,6 +263,8 @@ function targetText($) {
   buttons[1].click()
   assert.strictEqual(dlg.open, true)
   assert.strictEqual(targetText($), '対象：ダミー興業 ／ OLD-02 夏用シャツ・2件')
+  assert.strictEqual(pickButtons().length, 1)
+  assert.strictEqual(pickButtons()[0].textContent, '夏シャツ（乙契約）')
   assert.ok(!targetText($).includes('OLD-01'))
   assert.ok(!targetText($).includes('ダミー商事'))
   assert.ok(!targetText($).includes('現在：'))
@@ -224,6 +273,10 @@ function targetText($) {
   buttons[2].click()
   assert.strictEqual(targetText($), '対象：ダミー運輸 ／ OLD-03・1件')
   assert.ok(!targetText($).includes('現在：'))
+  assert.strictEqual($('#idcode-product-pick-list').textContent, 'この顧客の契約に登録された商品がありません。')
+  search.value = '夏'
+  search.dispatchEvent(new window.Event('input', { bubbles: true }))
+  assert.strictEqual($('#idcode-product-pick-list').textContent, '候補がありません。')
 
   $('#idcode-product-pick-close').click()
   assert.strictEqual(targetText($), '')

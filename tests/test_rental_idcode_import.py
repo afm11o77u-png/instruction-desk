@@ -416,6 +416,62 @@ class Schema7AndIdcodeTest(unittest.TestCase):
         self.assertEqual(by_reason['MasterCodeが空です'], 1)
         self.assertGreater(summary[0]['count'], summary[-1]['count'])
 
+    def test_preview_handles_only_products_on_customer_contracts(self):
+        self.data['customers'].append(dict(id=2, name='会社B', customerCode='B'))
+        self.data['products'].extend([
+            dict(id=2, code='P2', name='パンツ在庫', color='紺', sizes=['M']),
+            dict(id=3, code='P3', name='帽子在庫', color='黒', sizes=['F']),
+        ])
+        self.data['handles'].extend([
+            dict(id=20, customer_id=1, product_id=2, embroidery=''),
+            dict(id=30, customer_id=1, product_id=3, embroidery=''),
+            dict(id=40, customer_id=2, product_id=1, embroidery=''),
+            dict(id=41, customer_id=2, product_id=2, embroidery=''),
+        ])
+        now = '2026-01-01T00:00:00'
+        with r.connection(self.path) as c:
+            c.execute(
+                "INSERT INTO contracts(customer_id,name,kind,start_date,end_date,notes,active,source_ref,version,created_at,updated_at,external_key,service_type) "
+                "VALUES(1,'夏契約','個人レンタル','2026-01-01','','',1,NULL,1,?,?,NULL,'レンタル')",
+                (now, now),
+            )
+            summer = c.execute("SELECT id FROM contracts WHERE name='夏契約'").fetchone()[0]
+            c.execute(
+                "INSERT INTO contracts(customer_id,name,kind,start_date,end_date,notes,active,source_ref,version,created_at,updated_at,external_key,service_type) "
+                "VALUES(1,'契約','個人レンタル','2026-01-01','','',1,NULL,1,?,?,NULL,'レンタル')",
+                (now, now),
+            )
+            duplicate = c.execute(
+                "SELECT id FROM contracts WHERE name='契約' AND id!=?",
+                (self.contract_id,),
+            ).fetchone()[0]
+            c.execute(
+                "INSERT INTO contracts(customer_id,name,kind,start_date,end_date,notes,active,source_ref,version,created_at,updated_at,external_key,service_type) "
+                "VALUES(2,'B契約','個人レンタル','2026-01-01','','',1,NULL,1,?,?,NULL,'レンタル')",
+                (now, now),
+            )
+            other = c.execute("SELECT id FROM contracts WHERE name='B契約'").fetchone()[0]
+            c.execute('INSERT INTO contract_lines(contract_id,customer_product_id,product_id,quantity) VALUES(?,?,?,?)', (self.contract_id, 30, 3, 1))
+            c.execute('INSERT INTO contract_lines(contract_id,customer_product_id,product_id,quantity) VALUES(?,?,?,?)', (summer, 30, 3, 1))
+            c.execute('INSERT INTO contract_lines(contract_id,customer_product_id,product_id,quantity) VALUES(?,?,?,?)', (duplicate, 30, 3, 1))
+            c.execute('INSERT INTO contract_lines(contract_id,customer_product_id,product_id,quantity) VALUES(?,?,?,?)', (other, 40, 1, 1))
+            c.commit()
+        rows = [_id_row(MasterCode='MX1', KID='K1', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01')]
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        plan = idcode.preview(self.path, self.data, dict(file=_b64(blob), filename='id.xlsx'))
+        self.assertEqual([h['id'] for h in plan['handles']], [10, 30, 40])
+        by_id = {h['id']: h for h in plan['handles']}
+        self.assertEqual(by_id[10]['contract_names'], ['契約'])
+        self.assertEqual(by_id[10]['search'], 'P1 白衣WEB 契約')
+        self.assertEqual(by_id[30]['contract_names'], ['契約', '夏契約'])
+        self.assertEqual(by_id[30]['customer_id'], 1)
+        self.assertEqual(by_id[30]['label'], 'P3 / 帽子在庫')
+        self.assertEqual(by_id[30]['search'], 'P3 帽子在庫 契約 夏契約')
+        self.assertEqual(by_id[40]['contract_names'], ['B契約'])
+        self.assertEqual(by_id[40]['customer_id'], 2)
+        self.assertNotIn(20, by_id)
+        self.assertNotIn(41, by_id)
+
 
 class BarcodeLabelExtrasTest(unittest.TestCase):
     def test_wrap_and_inseam_in_js_and_layout(self):
