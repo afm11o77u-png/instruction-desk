@@ -128,6 +128,7 @@ function previewBody() {
 }
 
 const posted = []
+let previewSource = previewBody
 
 function makeFetch() {
   return async (url, opts = {}) => {
@@ -166,7 +167,7 @@ function makeFetch() {
     if (u === '/api/rental/idcode_import_preview') {
       assert.strictEqual(opts.method, 'POST')
       posted.push(JSON.parse(opts.body))
-      return { ok: true, json: async () => previewBody() }
+      return { ok: true, json: async () => previewSource() }
     }
     return { ok: false, json: async () => ({ error: 'unexpected ' + u }) }
   }
@@ -210,6 +211,8 @@ function targetText($) {
 
   const buttons = [...document.querySelectorAll('[data-idcode-product]')]
   assert.strictEqual(buttons.length, 3)
+  assert.strictEqual(document.querySelectorAll('[data-idcode-detail]').length, 3)
+  assert.strictEqual(document.querySelector('.idcode-price'), null)
 
   const tables = [...document.querySelectorAll('#idcode-import-result table')]
   assert.strictEqual(tables.length, 2)
@@ -359,6 +362,143 @@ function targetText($) {
   $('#idcode-product-pick-close').click()
   assert.strictEqual(dlg.open, false)
   assert.strictEqual(targetText($), '')
+
+  const lines = []
+  for (let i = 0; i < 200; i++) {
+    const unmatched = i === 4
+    const blank = i === 5
+    lines.push({
+      department: i === 0 ? '営業<script>' : '部署' + i,
+      wearer_name: i === 0 ? '山田&田' : '名' + i,
+      employee_code: 'E' + i,
+      kid: 'K' + i,
+      master_code: 'MC' + String(i + 1).padStart(4, '0'),
+      size: 'L',
+      ledger_code: 'LD' + i,
+      unit_price1: unmatched || blank ? null : (i === 3 ? 0 : 240),
+      unit_price2: unmatched || blank ? null : (i === 3 ? 0 : 100),
+      ledger_matched: !unmatched,
+    })
+  }
+  const detailGroup = {
+    customer_id: 1,
+    customer_name: 'ダミー商事',
+    old_product_code: 'OLD-01',
+    old_product_name: '冬ジャンパー',
+    count: 201,
+    service_label: 'レンタル',
+    selected_label: '作業ジャンパー（在庫）',
+    customer_product_id: 11,
+    sizes: [],
+    lines,
+    unit_price1_summary: '0円 / 240円 / 空 / 未一致',
+    unit_price2_summary: '0円 / 100円 / 空',
+  }
+  const detailHandle = {
+    id: 11, customer_id: 1, customer_product_id: 11,
+    service_types: ['レンタル'],
+    label: 'J-1 ／ 作業ジャンパー',
+    code: 'J-1', name: '作業ジャンパー',
+    color: '', embroidery: '', search: 'J-1 作業ジャンパー',
+  }
+  function detailPreview(ledgerLoaded) {
+    return {
+      counts: {
+        rows: 201, import_new: 201, deleted: 0, skip_conflict: 0, errors: 0,
+        unresolved_products: 0, unresolved_sizes: 0, off_master_size: 0,
+      },
+      errors: [],
+      error_summary: [],
+      product_groups: [{
+        ...detailGroup,
+        count: ledgerLoaded ? 201 : 200,
+      }],
+      handles: [detailHandle],
+      can_apply: true,
+      keep_old_size: '__keep_old__',
+      file_hash: 'dummy',
+      ledger_loaded: ledgerLoaded,
+      ledger_file_hash: ledgerLoaded ? 'ledger-hash' : '',
+    }
+  }
+
+  const ledgerFile = new window.File(['ledger'], 'ledger.csv')
+  ledgerFile.arrayBuffer = async () => new TextEncoder().encode('台帳').buffer
+  const ledgerInput = $('#idcode-ledger-file')
+  Object.defineProperty(ledgerInput, 'files', { configurable: true, value: [ledgerFile] })
+  ledgerInput.dispatchEvent(new window.Event('change', { bubbles: true }))
+  previewSource = () => detailPreview(true)
+  $('#idcode-import-preview').click()
+  await settle()
+  assert.strictEqual($('#error').textContent, '', $('#error').textContent)
+  const sentLedger = posted[posted.length - 1]
+  assert.strictEqual(sentLedger.ledger_filename, 'ledger.csv')
+  assert.ok(sentLedger.ledger_file.length > 0)
+
+  const price = document.querySelector('.idcode-price')
+  assert.ok(price)
+  assert.ok(price.textContent.includes('顧客単価 0円 / 240円 / 空 / 未一致'))
+  assert.ok(price.querySelector('.muted').textContent.includes('工場単価 0円 / 100円 / 空'))
+  assert.strictEqual(price.querySelector('script'), null)
+  const detailRow = document.querySelector('.legacy-import-map-row')
+  assert.ok(detailRow.children[0].textContent.includes('顧客単価'))
+  assert.ok(!detailRow.children[1].textContent.includes('顧客単価'))
+  assert.ok(detailRow.children[1].textContent.includes('作業ジャンパー'))
+  assert.strictEqual(detailRow.querySelector('[data-idcode-product]').textContent, '商品を選ぶ')
+
+  detailRow.querySelector('[data-idcode-detail]').click()
+  const detailDlg = $('#idcode-detail')
+  assert.strictEqual(detailDlg.open, true)
+  assert.ok($('#idcode-detail-target').textContent.includes('OLD-01'))
+  assert.ok($('#idcode-detail-target').textContent.includes('201件'))
+  assert.strictEqual($('#idcode-detail-note').hidden, false)
+  assert.strictEqual($('#idcode-detail-note').textContent, '全201件中200件を表示')
+  const head = [...detailDlg.querySelectorAll('th')].map((th) => th.textContent)
+  assert.deepStrictEqual(head, ['部署', '着用者', 'KID', 'バーコード', 'サイズ', '台帳コード', '顧客単価', '工場単価'])
+  const bodyRows = [...detailDlg.querySelectorAll('tbody tr')]
+  assert.strictEqual(bodyRows.length, 200)
+  const firstCells = [...bodyRows[0].querySelectorAll('td')].map((td) => td.textContent)
+  assert.deepStrictEqual(firstCells, ['営業<script>', 'E0／山田&田', 'K0', 'MC0001', 'L', 'LD0', '240円', '100円'])
+  assert.strictEqual(bodyRows[0].querySelector('script'), null)
+  assert.ok(bodyRows[0].innerHTML.includes('営業&lt;script&gt;'))
+  assert.ok(bodyRows[0].innerHTML.includes('山田&amp;田'))
+  const zeroCells = [...bodyRows[3].querySelectorAll('td')].map((td) => td.textContent)
+  assert.strictEqual(zeroCells[6], '0円')
+  assert.strictEqual(zeroCells[7], '0円')
+  const missCells = [...bodyRows[4].querySelectorAll('td')].map((td) => td.textContent)
+  assert.strictEqual(missCells[6], '未一致')
+  assert.strictEqual(missCells[7], '未一致')
+  const blankCells = [...bodyRows[5].querySelectorAll('td')].map((td) => td.textContent)
+  assert.strictEqual(blankCells[6], '空')
+  assert.strictEqual(blankCells[7], '空')
+  assert.strictEqual(bodyRows[199].querySelector('td:nth-child(4)').textContent, 'MC0200')
+
+  $('#idcode-detail-close').click()
+  assert.strictEqual(detailDlg.open, false)
+
+  detailRow.querySelector('[data-idcode-product]').click()
+  assert.strictEqual($('#idcode-product-pick').open, true)
+  assert.ok(targetText($).includes('OLD-01'))
+  $('#idcode-product-pick-close').click()
+  assert.strictEqual($('#idcode-product-pick').open, false)
+
+  previewSource = () => detailPreview(false)
+  $('#idcode-import-preview').click()
+  await settle()
+  assert.strictEqual(document.querySelector('.idcode-price'), null)
+  document.querySelector('[data-idcode-detail]').click()
+  assert.strictEqual($('#idcode-detail').open, true)
+  assert.strictEqual($('#idcode-detail-note').hidden, true)
+  assert.strictEqual($('#idcode-detail-note').textContent, '')
+  const plainHead = [...$('#idcode-detail').querySelectorAll('th')].map((th) => th.textContent)
+  assert.deepStrictEqual(plainHead, ['部署', '着用者', 'KID', 'バーコード', 'サイズ', '台帳コード'])
+  assert.strictEqual($('#idcode-detail').querySelectorAll('tbody tr').length, 200)
+  $('#idcode-detail-close').click()
+
+  $('#idcode-import-clear').click()
+  assert.strictEqual($('#idcode-import-result').textContent, '')
+  assert.strictEqual($('#idcode-ledger-file').value, '')
+  assert.strictEqual($('#idcode-detail').open, false)
 
   console.log('ok')
 })().catch((err) => {

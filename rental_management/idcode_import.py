@@ -1,7 +1,11 @@
 """旧識別コードマスタから制服個体（units）を取り込む。"""
 from __future__ import annotations
 
+import base64
+import csv
+import io
 import json
+import math
 import re
 import unicodedata
 from collections import Counter
@@ -43,6 +47,13 @@ CONTRACT_MISS_REASONS = (
     NOT_ON_CUSTOMER_CONTRACT,
 )
 SERVICE_TYPE_ORDER = ('レンタル', 'リース', 'CL')
+LEDGER_SHEET = 'dbo_M_顧客台帳'
+LEDGER_REQUIRED = ('台帳コード', '顧客コード', '商品コード', '単価1', '単価2', '削除フラグ')
+DETAIL_LIMIT = 200
+PRICE_UNMATCHED = '未一致'
+PRICE_BLANK = '空'
+# 識別コード・商品マスタ・旧契約マスタ・顧客台帳（各8MB）を Base64 で載せた JSON。
+MAX_REQUEST_BYTES = max(legacy.MAX_REQUEST_BYTES, int(4 * legacy.MAX_BYTES * 4 / 3) + 500_000)
 
 
 def service_label_of(service_type):
@@ -328,7 +339,7 @@ def unit_size_from_choice(old_size, choice):
 
 
 def _wearers_by_kid(c):
-    columns = 'id,customer_id,external_key,status,site_id,department'
+    columns = 'id,customer_id,external_key,status,site_id,department,name,employee_code'
     found = {}
     for row in c.execute(
         f"SELECT {columns} FROM wearers WHERE IFNULL(external_key,'')!=''"
@@ -501,7 +512,198 @@ def resolve_contract_id(c, data, wearer, customer_id, service_label, customer_pr
     return min(ids)
 
 
-def build_plan(path, data, table, product_names, *, product_map=None, size_map=None, kid_types=None, org=None):
+def parse_price(value):
+    """単価セルを数値にする。0 は有効。空や解釈できない値は None。"""
+    text = normalize_text(legacy.cell_text(value))
+    if not text:
+        return None
+    text = text.replace(',', '').replace('円', '').replace('¥', '').replace('￥', '').strip()
+    if not text or text in ('-', '―', '－'):
+        return None
+    try:
+        number = float(text)
+    except ValueError:
+        return None
+    if not math.isfinite(number):
+        return None
+    if number.is_integer():
+        return int(number)
+    return number
+
+
+def format_yen(value):
+    if isinstance(value, float):
+        if value.is_integer():
+            value = int(value)
+        else:
+            text = format(value, 'f').rstrip('0').rstrip('.')
+            return text + '円'
+    return str(int(value)) + '円'
+
+
+def summarize_prices(lines, field):
+    """ユニークな単価を安い順に並べ、未一致・空欄があればその後に付ける。"""
+    numbers = []
+    seen = set()
+    blank = False
+    unmatched = False
+    for line in lines:
+        if not line.get('ledger_matched'):
+            unmatched = True
+            continue
+        value = line.get(field)
+        if value is None:
+            blank = True
+            continue
+        if value not in seen:
+            seen.add(value)
+            numbers.append(value)
+    numbers.sort()
+    parts = [format_yen(number) for number in numbers]
+    if blank:
+        parts.append(PRICE_BLANK)
+    if unmatched:
+        parts.append(PRICE_UNMATCHED)
+    return ' / '.join(parts)
+
+
+def _decode_ledger_blob(raw):
+    try:
+        if not isinstance(raw, str) or len(raw) > 11_000_000:
+            raise ValueError()
+        blob = base64.b64decode(raw, validate=True)
+        if len(blob) > legacy.MAX_BYTES:
+            raise ValueError()
+    except Exception as error:
+        raise ValueError('ファイルを読み取れませんでした。形式・容量（8MB以下）を確認してください。') from error
+    return blob
+
+
+def _decode_ledger_text(blob):
+    for enc in ('utf-8-sig', 'cp932', 'shift_jis'):
+        try:
+            return blob.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    raise ValueError('顧客台帳のCSVを読み取れませんでした。文字コード（UTF-8・Shift_JIS）を確認してください。')
+
+
+def _ledger_kind(blob, filename):
+    name = str(filename or '').lower()
+    if blob[:2] == b'PK' or name.endswith('.xlsx'):
+        return 'xlsx'
+    if name.endswith('.tsv'):
+        return 'tsv'
+    if name.endswith('.csv') or b',' in blob[:400] or b'\t' in blob[:400]:
+        return 'csv'
+    raise ValueError('Excel（.xlsx）、CSV、またはTSVを選んでください。')
+
+
+def _ledger_delimited_table(text, delimiter):
+    rows = list(csv.reader(io.StringIO(text.lstrip('\ufeff')), delimiter=delimiter))
+    if not rows:
+        raise ValueError('顧客台帳のCSVが空です。')
+    header = legacy._header_map(rows[0])
+    if not all(key in header for key in LEDGER_REQUIRED):
+        raise ValueError('「' + '」「'.join(LEDGER_REQUIRED) + '」の列がある顧客台帳を選んでください。')
+    table = []
+    for n, line in enumerate(rows[1:], start=2):
+        if not any(str(value).strip() for value in line):
+            continue
+        table.append((n, legacy._row_cells(line, header, LEDGER_REQUIRED)))
+    return table
+
+
+def _index_ledger(table):
+    """削除フラグ=1 は索引しない。同じキーはファイルの先頭を使う。"""
+    by_code = {}
+    by_pair = {}
+    for _row_no, cells in table:
+        if legacy.is_deleted(cells.get('削除フラグ')):
+            continue
+        entry = dict(
+            ledger_code=normalize_text(legacy.cell_text(cells.get('台帳コード'))),
+            customer_code=normalize_text(legacy.cell_text(cells.get('顧客コード'))),
+            product_code=normalize_text(legacy.cell_text(cells.get('商品コード'))),
+            unit_price1=parse_price(cells.get('単価1')),
+            unit_price2=parse_price(cells.get('単価2')),
+        )
+        if entry['ledger_code'] and entry['ledger_code'] not in by_code:
+            by_code[entry['ledger_code']] = entry
+        pair = (entry['customer_code'], entry['product_code'])
+        if pair[0] and pair[1] and pair not in by_pair:
+            by_pair[pair] = entry
+    return dict(by_code=by_code, by_pair=by_pair)
+
+
+def parse_customer_ledger(raw, filename=''):
+    """顧客台帳。未指定なら (None, None)。指定時は削除行を除いた索引を返す。"""
+    if not raw:
+        return None, None
+    blob = _decode_ledger_blob(raw)
+    kind = _ledger_kind(blob, filename)
+    try:
+        if kind == 'xlsx':
+            _sheet, table = legacy._xlsx_table(
+                blob, LEDGER_REQUIRED, (), LEDGER_SHEET, '顧客台帳',
+            )
+        else:
+            text = _decode_ledger_text(blob)
+            if kind == 'tsv':
+                delimiter = '\t'
+            else:
+                header = text.lstrip('\ufeff').splitlines()[0] if text else ''
+                delimiter = '\t' if header.count('\t') > header.count(',') else ','
+            table = _ledger_delimited_table(text, delimiter)
+    except ValueError:
+        raise
+    except Exception as error:
+        raise ValueError('顧客台帳を読み取れませんでした。形式・容量を確認してください。') from error
+    if len(table) > legacy.MAX_ROWS:
+        raise ValueError('取り込みは2万行以内のファイルで行ってください。')
+    if not table:
+        raise ValueError('顧客台帳に取り込むデータ行がありません。')
+    return blob, _index_ledger(table)
+
+
+def lookup_ledger_price(ledger, ledger_code, customer_code, product_code):
+    """台帳コード優先。(顧客コード, 商品コード) は見つからないときのフォールバック。"""
+    if not ledger:
+        return None
+    code = normalize_text(ledger_code)
+    if code:
+        found = ledger['by_code'].get(code)
+        if found:
+            return found
+    pair = (normalize_text(customer_code), normalize_text(product_code))
+    if pair[0] and pair[1]:
+        return ledger['by_pair'].get(pair)
+    return None
+
+
+def _detail_line(wearer, kid, master, old_size, cells, ledger):
+    id_ledger = normalize_text(legacy.cell_text(cells.get('台帳コード')))
+    customer_code = normalize_text(legacy.cell_text(cells.get('顧客コード')))
+    product_code = normalize_text(legacy.cell_text(cells.get('商品コード')))
+    matched = None
+    if ledger is not None:
+        matched = lookup_ledger_price(ledger, id_ledger, customer_code, product_code)
+    shown_ledger = id_ledger or ((matched or {}).get('ledger_code') or '')
+    return dict(
+        department=(wearer or {}).get('department') or '',
+        wearer_name=(wearer or {}).get('name') or '',
+        employee_code=(wearer or {}).get('employee_code') or '',
+        kid=kid,
+        master_code=master,
+        size=old_size,
+        ledger_code=shown_ledger,
+        unit_price1=matched.get('unit_price1') if matched else None,
+        unit_price2=matched.get('unit_price2') if matched else None,
+        ledger_matched=matched is not None,
+    )
+
+
+def build_plan(path, data, table, product_names, *, product_map=None, size_map=None, kid_types=None, org=None, ledger=None):
     kid_types = kid_types or {}
     product_map = normalize_product_map(product_map)
     normalized_size = {}
@@ -614,11 +816,12 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
             cid = wearer['customer_id']
             service = kid_service_label(kid_types, kid)
             key = (cid, service, old_product)
-            groups.setdefault(key, dict(count=0, old_sizes=set(), rows=[], size_rows={}))
+            groups.setdefault(key, dict(count=0, old_sizes=set(), rows=[], size_rows={}, lines=[]))
             groups[key]['count'] += 1
             groups[key]['old_sizes'].add(old_size)
             groups[key]['rows'].append(row_no)
             groups[key]['size_rows'].setdefault(old_size, []).append(row_no)
+            groups[key]['lines'].append(_detail_line(wearer, kid, master, old_size, cells, ledger))
 
             choice = lookup_choice(product_map, cid, service, old_product)
             hid = choice[1] if choice else None
@@ -736,7 +939,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                 rows=sorted(info['size_rows'].get(old_size, [])),
             ))
         selected = _product_choice_text(data, hid) if hid else ''
-        product_groups.append(dict(
+        group = dict(
             customer_id=cid,
             customer_name=customer_names.get(cid, ''),
             service_label=service,
@@ -746,7 +949,12 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
             customer_product_id=hid,
             selected_label=selected,
             sizes=size_choices,
-        ))
+            lines=info['lines'][:DETAIL_LIMIT],
+        )
+        if ledger is not None:
+            group['unit_price1_summary'] = summarize_prices(info['lines'], 'unit_price1')
+            group['unit_price2_summary'] = summarize_prices(info['lines'], 'unit_price2')
+        product_groups.append(group)
 
     error_rows = {e['row'] for e in errors}
     import_actions = [a for a in actions if a['ready'] and a['row'] not in error_rows]
@@ -775,6 +983,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         },
         size_map={f'{cid}|{code}|{old}': size for (cid, code, old), size in size_map.items() if size},
         keep_old_size=KEEP_OLD_SIZE,
+        ledger_loaded=ledger is not None,
         can_apply=(
             unresolved_products == 0
             and unresolved_sizes == 0
@@ -790,6 +999,7 @@ def preview(path, data, body, *, org=None):
     )
     product_blob, product_info = parse_product_master(body.get('product_file'), body.get('product_filename', ''))
     contract_blob, kid_types = parse_contract_types(body.get('contract_file'), body.get('contract_filename', ''))
+    ledger_blob, ledger_index = parse_customer_ledger(body.get('ledger_file'), body.get('ledger_filename', ''))
     names = (product_info or {}).get('names') or {}
     plan = build_plan(
         path, data, table, names,
@@ -797,11 +1007,13 @@ def preview(path, data, body, *, org=None):
         size_map=body.get('size_map'),
         kid_types=kid_types,
         org=org,
+        ledger=ledger_index,
     )
     plan.pop('actions', None)
     plan['file_hash'] = legacy.file_hash(blob)
     plan['product_file_hash'] = legacy.file_hash(product_blob) if product_blob else ''
     plan['contract_file_hash'] = legacy.file_hash(contract_blob) if contract_blob else ''
+    plan['ledger_file_hash'] = legacy.file_hash(ledger_blob) if ledger_blob else ''
     plan['max_bytes'] = legacy.MAX_BYTES
     with rental.connection(path) as c:
         plan['handles'] = load_contract_choices(c, data)

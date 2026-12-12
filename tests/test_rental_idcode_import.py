@@ -40,6 +40,31 @@ def _id_row(**kw):
     return base
 
 
+LEDGER_HEADERS = ['台帳コード', '顧客コード', '商品コード', '単価1', '単価2', '削除フラグ']
+
+
+def _ledger_row(**kw):
+    base = {h: '' for h in LEDGER_HEADERS}
+    base.update(kw)
+    return base
+
+
+def _ledger_csv(rows, encoding='utf-8', delimiter=',', bom=False):
+    buf = io.StringIO()
+    writer = csv.writer(buf, delimiter=delimiter, lineterminator='\n')
+    writer.writerow(LEDGER_HEADERS)
+    for row in rows:
+        writer.writerow([row.get(h, '') for h in LEDGER_HEADERS])
+    text = buf.getvalue()
+    if bom:
+        return text.encode('utf-8-sig')
+    return text.encode(encoding)
+
+
+def _ledger_b64(rows, **kwargs):
+    return _b64(_ledger_csv(rows, **kwargs))
+
+
 class Schema7AndIdcodeTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -845,6 +870,191 @@ class Schema7AndIdcodeTest(unittest.TestCase):
                 ('MG1',),
             ).fetchone()[0]
         self.assertEqual(remembered_contract, site_a)
+
+    def _set_department(self):
+        with r.connection(self.path) as c:
+            c.execute("UPDATE wearers SET department=? WHERE id=?", ('第一営業', self.wearer_id))
+            c.commit()
+
+    def _preview_id(self, rows, ledger_rows=None, filename='ledger.csv', encoding='utf-8', delimiter=',', bom=False):
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        body = dict(
+            file=_b64(blob), filename='id.xlsx',
+            product_map={'1|OP-MIX': 10, '1|OP-ZERO': 10, '1|OP-ONE': 10, '1|OP1': 10},
+            size_map={
+                '1|OP-MIX|M': 'M', '1|OP-ZERO|M': 'M', '1|OP-ONE|M': 'M', '1|OP1|M': 'M',
+            },
+        )
+        if ledger_rows is not None:
+            raw = _ledger_csv(ledger_rows, encoding=encoding, delimiter=delimiter, bom=bom)
+            body['ledger_file'] = _b64(raw)
+            body['ledger_filename'] = filename
+        return idcode.preview(self.path, self.data, body), blob
+
+    def test_ledger_price_match_summaries_do_not_change_import(self):
+        self._set_department()
+        rows = [
+            _id_row(MasterCode='M1', KID='K1', 商品コード='OP-MIX', サイズ='M', 台帳コード='LD-ZERO', 顧客コード='C1', 登録年月日='2024-01-01'),
+            _id_row(MasterCode='M2', KID='K1', 商品コード='OP-MIX', サイズ='M', 台帳コード='NO-SUCH', 顧客コード='C1', 登録年月日='2024-01-01'),
+            _id_row(MasterCode='M3', KID='K1', 商品コード='OP-MIX', サイズ='M', 台帳コード='', 顧客コード='C1', 登録年月日='2024-01-01'),
+            _id_row(MasterCode='M4', KID='K1', 商品コード='OP-MIX', サイズ='M', 台帳コード='LD-GONE', 顧客コード='NOPE', 登録年月日='2024-01-01'),
+            _id_row(MasterCode='M7', KID='K1', 商品コード='OP-MIX', サイズ='M', 台帳コード='LD-BLANK', 顧客コード='Q', 登録年月日='2024-01-01'),
+            _id_row(MasterCode='M5', KID='K1', 商品コード='OP-ZERO', サイズ='M', 台帳コード='', 顧客コード='C0', 登録年月日='2024-01-01'),
+            _id_row(MasterCode='M6', KID='K1', 商品コード='OP-ONE', サイズ='M', 台帳コード='LD-ONE', 顧客コード='X', 登録年月日='2024-01-01'),
+        ]
+        ledger_rows = [
+            _ledger_row(台帳コード='LD-BAD', 顧客コード='C1', 商品コード='OP-MIX', 単価1='888', 単価2='888', 削除フラグ='1'),
+            _ledger_row(台帳コード='LD-GONE', 顧客コード='NOPE', 商品コード='OP-MIX', 単価1='999', 単価2='999', 削除フラグ='1'),
+            _ledger_row(台帳コード='LD-ZERO', 顧客コード='Z', 商品コード='Z', 単価1='0', 単価2='0', 削除フラグ='0'),
+            _ledger_row(台帳コード='LD-PAID', 顧客コード='C1', 商品コード='OP-MIX', 単価1='240', 単価2='110', 削除フラグ='0'),
+            _ledger_row(台帳コード='LD-BLANK', 顧客コード='Q', 商品コード='Q', 単価1='', 単価2='5', 削除フラグ='0'),
+            _ledger_row(台帳コード='LD-Z', 顧客コード='C0', 商品コード='OP-ZERO', 単価1='0', 単価2='0.0', 削除フラグ='0'),
+            _ledger_row(台帳コード='LD-ONE', 顧客コード='X', 商品コード='OP-ONE', 単価1='２４０', 単価2='15', 削除フラグ='0'),
+        ]
+        bare, _bare_blob = self._preview_id(rows)
+        plan, blob = self._preview_id(rows, ledger_rows, bom=True)
+        self.assertFalse(bare['ledger_loaded'])
+        self.assertEqual(bare['ledger_file_hash'], '')
+        self.assertTrue(plan['ledger_loaded'])
+        self.assertTrue(plan['ledger_file_hash'])
+        self.assertEqual(bare['counts']['import_new'], plan['counts']['import_new'])
+        self.assertEqual(bare['counts']['errors'], plan['counts']['errors'])
+        self.assertEqual(bare['can_apply'], plan['can_apply'])
+        self.assertTrue(plan['can_apply'])
+        bare_group = next(g for g in bare['product_groups'] if g['old_product_code'] == 'OP-MIX')
+        self.assertNotIn('unit_price1_summary', bare_group)
+        self.assertEqual(bare_group['lines'][0]['department'], '第一営業')
+        self.assertEqual(bare_group['lines'][0]['wearer_name'], '山田')
+        self.assertEqual(bare_group['lines'][0]['employee_code'], 'E1')
+        self.assertIsNone(bare_group['lines'][0]['unit_price1'])
+        self.assertFalse(bare_group['lines'][0]['ledger_matched'])
+
+        mix = next(g for g in plan['product_groups'] if g['old_product_code'] == 'OP-MIX')
+        by_master = {line['master_code']: line for line in mix['lines']}
+        self.assertEqual(mix['count'], 5)
+        self.assertEqual(by_master['M1']['unit_price1'], 0)
+        self.assertEqual(by_master['M1']['unit_price2'], 0)
+        self.assertTrue(by_master['M1']['ledger_matched'])
+        self.assertEqual(by_master['M1']['ledger_code'], 'LD-ZERO')
+        self.assertEqual(by_master['M1']['kid'], 'K1')
+        self.assertEqual(by_master['M1']['size'], 'M')
+        self.assertEqual(by_master['M2']['unit_price1'], 240)
+        self.assertEqual(by_master['M2']['unit_price2'], 110)
+        self.assertEqual(by_master['M2']['ledger_code'], 'NO-SUCH')
+        self.assertEqual(by_master['M3']['unit_price1'], 240)
+        self.assertEqual(by_master['M3']['ledger_code'], 'LD-PAID')
+        self.assertFalse(by_master['M4']['ledger_matched'])
+        self.assertIsNone(by_master['M4']['unit_price1'])
+        self.assertIsNone(by_master['M4']['unit_price2'])
+        self.assertEqual(by_master['M4']['ledger_code'], 'LD-GONE')
+        self.assertTrue(by_master['M7']['ledger_matched'])
+        self.assertIsNone(by_master['M7']['unit_price1'])
+        self.assertEqual(by_master['M7']['unit_price2'], 5)
+        self.assertEqual(mix['unit_price1_summary'], '0円 / 240円 / 空 / 未一致')
+        self.assertEqual(mix['unit_price2_summary'], '0円 / 5円 / 110円 / 未一致')
+        zero = next(g for g in plan['product_groups'] if g['old_product_code'] == 'OP-ZERO')
+        one = next(g for g in plan['product_groups'] if g['old_product_code'] == 'OP-ONE')
+        self.assertEqual(zero['unit_price1_summary'], '0円')
+        self.assertEqual(zero['unit_price2_summary'], '0円')
+        self.assertEqual(one['unit_price1_summary'], '240円')
+        self.assertEqual(one['unit_price2_summary'], '15円')
+        self.assertEqual(one['lines'][0]['unit_price1'], 240)
+        seen = []
+        for group in plan['product_groups']:
+            seen.extend((group['unit_price1_summary'], group['unit_price2_summary']))
+            for line in group['lines']:
+                seen.extend((line['unit_price1'], line['unit_price2']))
+        self.assertNotIn(888, seen)
+        self.assertNotIn(999, seen)
+        self.assertNotIn('888円', seen)
+        self.assertNotIn('999円', seen)
+
+        result = idcode.apply(
+            self.path, self.data, self.owner,
+            dict(
+                confirm=True, file=_b64(blob), filename='id.xlsx',
+                ledger_file=_ledger_b64(ledger_rows, bom=True),
+                ledger_filename='ledger.csv',
+                file_hash=plan['file_hash'], product_file_hash='',
+                product_map=plan['product_map'], size_map=plan['size_map'],
+                expected=dict(import_new=plan['counts']['import_new'], import_update=0, errors=plan['counts']['errors']),
+            ),
+            backup_dir=self.backup,
+        )
+        self.assertEqual(result['saved'], plan['counts']['import_new'])
+
+    def test_ledger_cp932_shift_jis_and_tsv(self):
+        rows = [_id_row(MasterCode='MC1', KID='K1', 商品コード='OP1', サイズ='M', 顧客コード='C1', 登録年月日='2024-01-01')]
+        ledger_rows = [_ledger_row(台帳コード='L1', 顧客コード='C1', 商品コード='OP1', 単価1='240', 単価2='15', 削除フラグ='0')]
+        cases = (
+            ('cp932', 'ledger.csv', ','),
+            ('shift_jis', 'ledger.csv', ','),
+            ('utf-8', 'ledger.tsv', '\t'),
+        )
+        for encoding, filename, delimiter in cases:
+            plan, _blob = self._preview_id(
+                rows, ledger_rows, filename=filename, encoding=encoding, delimiter=delimiter,
+            )
+            group = plan['product_groups'][0]
+            self.assertEqual(group['unit_price1_summary'], '240円', encoding)
+            self.assertEqual(group['unit_price2_summary'], '15円', encoding)
+            self.assertEqual(group['lines'][0]['unit_price1'], 240)
+            self.assertTrue(group['lines'][0]['ledger_matched'])
+
+    def test_ledger_missing_columns_are_rejected(self):
+        rows = [_id_row(MasterCode='MC1', KID='K1', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01')]
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        bad = '台帳コード,顧客コード\nA,B\n'.encode('utf-8')
+        with self.assertRaises(ValueError) as ctx:
+            idcode.preview(self.path, self.data, dict(
+                file=_b64(blob), filename='id.xlsx',
+                ledger_file=_b64(bad), ledger_filename='bad.csv',
+            ))
+        self.assertIn('単価1', str(ctx.exception))
+
+    def test_group_lines_capped_at_200_and_summary_uses_all_rows(self):
+        self._set_department()
+        self.assertEqual(idcode.DETAIL_LIMIT, 200)
+        rows = []
+        ledger_rows = []
+        for i in range(1, 202):
+            code = f'L{i:04d}'
+            rows.append(_id_row(
+                MasterCode=f'MC{i:04d}', KID='K1', 商品コード='OP1', サイズ='M',
+                台帳コード=code, 登録年月日='2024-01-01',
+            ))
+            ledger_rows.append(_ledger_row(
+                台帳コード=code, 顧客コード='C', 商品コード='OP1',
+                単価1='240' if i == 201 else '0',
+                単価2='50' if i == 201 else '0',
+                削除フラグ='0',
+            ))
+        bare, _blob = self._preview_id(rows)
+        plan, _blob = self._preview_id(rows, ledger_rows)
+        self.assertEqual(bare['counts']['import_new'], 201)
+        self.assertEqual(plan['counts']['import_new'], 201)
+        self.assertEqual(plan['counts']['errors'], bare['counts']['errors'])
+        self.assertTrue(plan['can_apply'])
+        group = plan['product_groups'][0]
+        self.assertEqual(group['count'], 201)
+        self.assertEqual(len(group['lines']), 200)
+        self.assertEqual(group['lines'][0]['master_code'], 'MC0001')
+        self.assertEqual(group['lines'][0]['department'], '第一営業')
+        self.assertEqual(group['lines'][0]['wearer_name'], '山田')
+        self.assertEqual(group['lines'][0]['employee_code'], 'E1')
+        self.assertEqual(group['lines'][-1]['master_code'], 'MC0200')
+        self.assertNotIn('MC0201', [line['master_code'] for line in group['lines']])
+        self.assertTrue(all(line['unit_price1'] == 0 for line in group['lines']))
+        self.assertEqual(group['unit_price1_summary'], '0円 / 240円')
+        self.assertEqual(group['unit_price2_summary'], '0円 / 50円')
+
+    def test_idcode_request_fits_optional_ledger(self):
+        four = int(4 * legacy.MAX_BYTES * 4 / 3) + 500_000
+        self.assertGreaterEqual(idcode.MAX_REQUEST_BYTES, four)
+        self.assertGreater(idcode.MAX_REQUEST_BYTES, legacy.MAX_REQUEST_BYTES)
+        server = (Path(__file__).resolve().parents[1] / 'server.py').read_text(encoding='utf-8')
+        self.assertIn('rental_idcode.MAX_REQUEST_BYTES', server)
+        self.assertIn("path in ('/api/rental/idcode_import_preview','/api/rental/idcode_import')", server)
 
 
 class BarcodeLabelExtrasTest(unittest.TestCase):

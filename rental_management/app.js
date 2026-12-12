@@ -21,6 +21,8 @@
   let idcodeProductRaw = '';
   let idcodeContractFile = null;
   let idcodeContractRaw = '';
+  let idcodeLedgerFile = null;
+  let idcodeLedgerRaw = '';
   let idcodeBusy = false;
   let idcodePickTarget = null;
   let idcodePickCustomerId = null;
@@ -2353,9 +2355,96 @@
     runLegacyPreview(true);
   });
 
+  function idcodeYen(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return '';
+    if (Number.isInteger(n)) return n + '円';
+    return String(n) + '円';
+  }
+
+  function idcodeLinePrice(line, field) {
+    if (!line || !line.ledger_matched) return '未一致';
+    const value = line[field];
+    if (value == null || value === '') return '空';
+    return idcodeYen(value);
+  }
+
+  function idcodeWearerText(line) {
+    const code = String(line?.employee_code || '').trim();
+    const name = String(line?.wearer_name || '').trim();
+    if (code && name) return code + '／' + name;
+    return code || name;
+  }
+
+  function idcodePriceSummaryHtml(g) {
+    if (!idcodePreview?.ledger_loaded) return '';
+    const primary = String(g?.unit_price1_summary || '');
+    const extra = String(g?.unit_price2_summary || '');
+    if (!primary && !extra) return '';
+    const factory = extra ? `<span class="muted">工場単価 ${esc(extra)}</span>` : '';
+    return `<div class="idcode-price">顧客単価 ${esc(primary)}${factory}</div>`;
+  }
+
+  function idcodeDetailTargetText(g) {
+    const code = String(g.old_product_code ?? '');
+    const productName = String(g.old_product_name ?? '').trim();
+    const codePart = productName ? code + ' ' + productName : code;
+    const kind = String(g.service_label || '').trim();
+    const count = Number(g.count);
+    return (g.customer_name ?? '') + ' ／ ' + codePart + (kind ? '・' + kind : '') + '・' + (Number.isFinite(count) ? count : 0) + '件';
+  }
+
+  function idcodeDetailTable(lines) {
+    const ledger = !!idcodePreview?.ledger_loaded;
+    const heads = ['部署', '着用者', 'KID', 'バーコード', 'サイズ', '台帳コード'];
+    if (ledger) heads.push('顧客単価', '工場単価');
+    if (!lines.length) return '<p class="muted">ありません。</p>';
+    const body = lines.map((line) => {
+      const cells = [
+        line.department,
+        idcodeWearerText(line),
+        line.kid,
+        line.master_code,
+        line.size,
+        line.ledger_code,
+      ];
+      if (ledger) cells.push(idcodeLinePrice(line, 'unit_price1'), idcodeLinePrice(line, 'unit_price2'));
+      return '<tr>' + cells.map((cell) => `<td>${esc(cell)}</td>`).join('') + '</tr>';
+    }).join('');
+    return `<table class="legacy-import-table"><thead><tr>${
+      heads.map((head) => `<th>${esc(head)}</th>`).join('')
+    }</tr></thead><tbody>${body}</tbody></table>`;
+  }
+
+  function openIdcodeDetail(mapKey) {
+    const g = idcodeProductGroup(mapKey);
+    const dlg = $('#idcode-detail');
+    if (!dlg || !g) return;
+    const target = $('#idcode-detail-target');
+    if (target) target.textContent = idcodeDetailTargetText(g);
+    const lines = Array.isArray(g.lines) ? g.lines : [];
+    const count = Number(g.count);
+    const total = Number.isFinite(count) ? count : lines.length;
+    const note = $('#idcode-detail-note');
+    if (note) {
+      if (total > lines.length) {
+        note.hidden = false;
+        note.textContent = `全${total}件中${lines.length}件を表示`;
+      } else {
+        note.hidden = true;
+        note.textContent = '';
+      }
+    }
+    const body = $('#idcode-detail-body');
+    if (body) body.innerHTML = idcodeDetailTable(lines);
+    if (!dlg.open) dlg.showModal();
+  }
+
   function renderIdcodePreview() {
     const out = $('#idcode-import-result');
     if (!out) return;
+    const detail = $('#idcode-detail');
+    if (detail?.open) detail.close();
     if (!idcodePreview) { out.innerHTML = ''; return; }
     const p = idcodePreview;
     const n = p.counts || {};
@@ -2400,9 +2489,12 @@
       }).join('');
       const kind = String(g.service_label || '').trim();
       return `<div class="legacy-import-map-row">
-        <div><strong>${esc(g.customer_name)}</strong><small>${esc(g.old_product_code)} ${esc(g.old_product_name || '')}${kind ? '・' + esc(kind) : ''}・${g.count}件</small></div>
+        <div><strong>${esc(g.customer_name)}</strong><small>${esc(g.old_product_code)} ${esc(g.old_product_name || '')}${kind ? '・' + esc(kind) : ''}・${g.count}件</small>${idcodePriceSummaryHtml(g)}</div>
         <div>${esc(idcodeMappingLabel(g))}</div>
-        <button type="button" data-idcode-product="${esc(key)}" data-idcode-cid="${g.customer_id}">商品を選ぶ</button>
+        <div class="idcode-map-actions">
+          <button type="button" data-idcode-product="${esc(key)}" data-idcode-cid="${g.customer_id}">商品を選ぶ</button>
+          <button type="button" data-idcode-detail="${esc(key)}">内訳</button>
+        </div>
         <div class="wide">${sizes}</div>
       </div>`;
     }).join('');
@@ -2419,6 +2511,9 @@
     out.querySelectorAll('[data-idcode-product]').forEach((btn) => {
       btn.addEventListener('click', () => openIdcodeProductPick(btn.getAttribute('data-idcode-product'), Number(btn.getAttribute('data-idcode-cid'))));
     });
+    out.querySelectorAll('[data-idcode-detail]').forEach((btn) => {
+      btn.addEventListener('click', () => openIdcodeDetail(btn.getAttribute('data-idcode-detail')));
+    });
     out.querySelectorAll('[data-idcode-size]').forEach((sel) => {
       sel.addEventListener('change', () => {
         idcodePreview.size_map = idcodePreview.size_map || {};
@@ -2430,10 +2525,11 @@
     $('#idcode-import-refresh')?.addEventListener('click', () => runIdcodePreview(true));
     $('#idcode-import-clear')?.addEventListener('click', () => {
       idcodePreview = null; idcodeFile = null; idcodeRaw = ''; idcodeProductFile = null; idcodeProductRaw = '';
-      idcodeContractFile = null; idcodeContractRaw = '';
+      idcodeContractFile = null; idcodeContractRaw = ''; idcodeLedgerFile = null; idcodeLedgerRaw = '';
       const a = $('#idcode-import-file'); if (a) a.value = '';
       const b = $('#idcode-product-file'); if (b) b.value = '';
       const c = $('#idcode-contract-file'); if (c) c.value = '';
+      const d = $('#idcode-ledger-file'); if (d) d.value = '';
       renderIdcodePreview();
     });
   }
@@ -2582,6 +2678,7 @@
       if (idcodeFile) idcodeRaw = await fileToB64(idcodeFile);
       if (idcodeProductFile) idcodeProductRaw = await fileToB64(idcodeProductFile);
       if (idcodeContractFile) idcodeContractRaw = await fileToB64(idcodeContractFile);
+      if (idcodeLedgerFile) idcodeLedgerRaw = await fileToB64(idcodeLedgerFile);
       const body = {
         file: idcodeRaw || idcodePreview?._raw,
         filename: idcodeFile?.name || idcodePreview?._name || 'idcode.xlsx',
@@ -2589,6 +2686,8 @@
         product_filename: idcodeProductFile?.name || idcodePreview?._productName || '',
         contract_file: idcodeContractRaw || idcodePreview?._contractRaw || '',
         contract_filename: idcodeContractFile?.name || idcodePreview?._contractName || '',
+        ledger_file: idcodeLedgerRaw || idcodePreview?._ledgerRaw || '',
+        ledger_filename: idcodeLedgerFile?.name || idcodePreview?._ledgerName || '',
       };
       if (reuseMap && idcodePreview) {
         body.product_map = idcodePreview.product_map || {};
@@ -2601,6 +2700,8 @@
       idcodePreview._productName = body.product_filename;
       idcodePreview._contractRaw = body.contract_file;
       idcodePreview._contractName = body.contract_filename;
+      idcodePreview._ledgerRaw = body.ledger_file;
+      idcodePreview._ledgerName = body.ledger_filename;
       renderIdcodePreview();
     } catch (err) {
       idcodePreview = null;
@@ -2705,6 +2806,11 @@
     idcodeContractFile = $('#idcode-contract-file').files?.[0] || null;
     idcodeContractRaw = ''; idcodePreview = null; renderIdcodePreview();
   });
+  $('#idcode-ledger-file')?.addEventListener('change', () => {
+    idcodeLedgerFile = $('#idcode-ledger-file').files?.[0] || null;
+    idcodeLedgerRaw = ''; idcodePreview = null; renderIdcodePreview();
+  });
+  $('#idcode-detail-close')?.addEventListener('click', () => $('#idcode-detail')?.close());
   $('#idcode-import-preview')?.addEventListener('click', () => runIdcodePreview(false));
   $('#idcode-product-pick')?.addEventListener('close', () => {
     const el = $('#idcode-product-pick-target');

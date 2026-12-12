@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261212_idcode_pick_unique">
+  <link rel="stylesheet" href="/rental/style.css?v=20261212_idcode_detail_ledger">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261124_flow">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -114,6 +114,9 @@
             </label>
             <label>旧契約マスタ（区分 P/R/O 用）
               <input id="idcode-contract-file" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv">
+            </label>
+            <label>顧客台帳（任意・単価確認用）
+              <input id="idcode-ledger-file" type="file" accept=".xlsx,.csv,.tsv,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
             </label>
             <button id="idcode-import-preview" type="button">プレビュー</button>
           </div>
@@ -337,6 +340,18 @@
     <div id="idcode-product-pick-list"></div>
   </dialog>
 
+  <dialog id="idcode-detail" aria-labelledby="idcode-detail-title">
+    <div class="customer-list-header">
+      <div>
+        <h2 id="idcode-detail-title">内訳</h2>
+        <p id="idcode-detail-target" class="muted"></p>
+      </div>
+      <button id="idcode-detail-close" type="button">閉じる</button>
+    </div>
+    <p id="idcode-detail-note" class="muted" hidden></p>
+    <div id="idcode-detail-body"></div>
+  </dialog>
+
   <dialog id="wearer-reset-dialog" aria-labelledby="wearer-reset-title">
     <div class="dialog-header">
       <h2 id="wearer-reset-title">着用者・バーコード・貸与を全消去</h2>
@@ -356,7 +371,7 @@
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261207_idcode2"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
-  <script src="/rental/app.js?v=20261212_idcode_pick_unique"></script>
+  <script src="/rental/app.js?v=20261212_idcode_detail_ledger"></script>
   <script src="/workspace-switcher.js?v=20261124_flow"></script>
   <script src="/view-as-banner.js"></script>
 </body>
