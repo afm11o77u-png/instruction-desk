@@ -178,11 +178,21 @@ def product_label(data, customer_product_id, display_name='', product_id=None):
     return base
 
 
+def _user_fields(user):
+    """ログイン中の利用者は sqlite3.Row。Row には .get がないので辞書に揃える。"""
+    if not user:
+        return None
+    if isinstance(user, dict):
+        return user
+    return dict(user)
+
+
 def write_history(c, user, customer_id, changes, data):
-    actor_id = user.get('id') if user else None
-    if user:
-        name = user.get('name') or user.get('login') or '利用者'
-        login = user.get('login') or ''
+    fields = _user_fields(user)
+    actor_id = fields.get('id') if fields else None
+    if fields:
+        name = fields.get('name') or fields.get('login') or '利用者'
+        login = fields.get('login') or ''
         actor = '%s (%s)' % (name, login) if login else str(name)
     else:
         actor = 'システム'
@@ -379,7 +389,8 @@ FEE_IMPORT_STATUS = {
 
 
 def _fee_admin(user):
-    return bool(user) and (user.get('role') == 'owner' or bool(user.get('manage')))
+    fields = _user_fields(user)
+    return bool(fields) and (fields.get('role') == 'owner' or bool(fields.get('manage')))
 
 
 def _read_only_maps(rental_path, customer_id):
