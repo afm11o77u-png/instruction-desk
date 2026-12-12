@@ -204,6 +204,9 @@ def _backup_before_soft_delete_migrate(c):
     db_path = Path(DATA_DIR) / 'instructions.sqlite3'
     if not db_path.is_file():
         return None
+    # schema() は起動時の書き込みトランザクションの中で呼ばれる。
+    # その接続のまま backup() すると自分のロックを待ち続け、ポートを開かない。
+    c.commit()
     stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
     backup_dir = Path(DATA_DIR) / 'backups' / f'pre-name-soft-delete-{stamp}'
     backup_dir.mkdir(parents=True, exist_ok=True)

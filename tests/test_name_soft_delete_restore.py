@@ -1,6 +1,7 @@
 """ネーム情報の利用者論理削除・復元（大元／子情報）。retired（カタログ退役）とは別。"""
 import json
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -96,6 +97,40 @@ class NameSoftDeleteRestoreTest(unittest.TestCase):
     def tearDown(self):
         self.c.close()
         self.tmp.cleanup()
+
+    def test_soft_delete_backup_finishes_inside_startup_transaction(self):
+        """起動中の未コミット書き込みがあっても、論理削除カラム追加の退避は戻る。"""
+        script = r'''
+import sqlite3, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import names
+root = Path(sys.argv[2])
+db = root / "instructions.sqlite3"
+c = sqlite3.connect(db)
+c.row_factory = sqlite3.Row
+names.DATA_DIR = None
+names.schema(c)
+c.execute("ALTER TABLE name_customers DROP COLUMN deleted_at")
+c.execute("INSERT INTO name_customers (source_key, source_index, source_name) VALUES ('k', 1, 'dummy')")
+names.bind(root)
+names._ensure_soft_delete_columns(c)
+cols = {r["name"] for r in c.execute("PRAGMA table_info(name_customers)")}
+assert "deleted_at" in cols
+assert list((root / "backups").glob("pre-name-soft-delete-*"))
+print("ok")
+'''
+        folder = Path(self.tmp.name) / 'startup-backup'
+        folder.mkdir()
+        proc = subprocess.run(
+            [sys.executable, '-c', script, str(ROOT), str(folder)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn('ok', proc.stdout)
 
     def test_schema_adds_soft_delete_columns_keeps_retired(self):
         cust = {r['name'] for r in self.c.execute('PRAGMA table_info(name_customers)')}
