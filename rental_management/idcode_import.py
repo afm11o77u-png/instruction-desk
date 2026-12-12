@@ -54,6 +54,12 @@ PRICE_UNMATCHED = '未一致'
 PRICE_BLANK = '空'
 # 識別コード・商品マスタ・旧契約マスタ・顧客台帳（各8MB）を Base64 で載せた JSON。
 MAX_REQUEST_BYTES = max(legacy.MAX_REQUEST_BYTES, int(4 * legacy.MAX_BYTES * 4 / 3) + 500_000)
+# 顧客台帳カンペの dbo_M_顧客台帳 / dbo_M_商品マスタ。大きめの実ファイルが通るよう 15MB まで。
+MASTER_FILE_MAX_BYTES = 15_000_000
+
+
+def master_upload_text_limit():
+    return legacy.upload_text_limit(MASTER_FILE_MAX_BYTES)
 
 
 def service_label_of(service_type):
@@ -209,7 +215,7 @@ def _product_master_index(table):
 
 def _parse_product_tsv(raw):
     """商品マスタの TSV。xlsx/CSV は legacy.read_table に任せ、TSV だけここで読む。"""
-    blob = _decode_ledger_blob(raw)
+    blob = _decode_ledger_blob(raw, '商品マスタ')
     text = None
     for enc in ('utf-8-sig', 'cp932', 'shift_jis'):
         try:
@@ -250,6 +256,8 @@ def parse_product_master(raw, filename=''):
         optional=PRODUCT_OPTIONAL,
         preferred_sheet=PRODUCT_SHEET,
         label='旧商品マスタ',
+        max_bytes=MASTER_FILE_MAX_BYTES,
+        size_label='商品マスタ',
     )
     return blob, _product_master_index(table)
 
@@ -605,16 +613,8 @@ def summarize_prices(lines, field):
     return ' / '.join(parts)
 
 
-def _decode_ledger_blob(raw):
-    try:
-        if not isinstance(raw, str) or len(raw) > 11_000_000:
-            raise ValueError()
-        blob = base64.b64decode(raw, validate=True)
-        if len(blob) > legacy.MAX_BYTES:
-            raise ValueError()
-    except Exception as error:
-        raise ValueError('ファイルを読み取れませんでした。形式・容量（8MB以下）を確認してください。') from error
-    return blob
+def _decode_ledger_blob(raw, label='顧客台帳'):
+    return legacy.decode_capped_upload(raw, MASTER_FILE_MAX_BYTES, label)
 
 
 def _decode_ledger_text(blob):

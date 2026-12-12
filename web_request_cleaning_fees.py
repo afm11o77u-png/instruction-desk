@@ -472,6 +472,14 @@ def _parse_import_product_map(raw, allowed):
     return out
 
 
+def _reject_oversized_master_file(raw, label):
+    """顧客台帳・商品マスタの Base64 が 15MB 相当を超えたら、解析前に返す。"""
+    from rental_management import idcode_import as idcode
+    if isinstance(raw, str) and len(raw) > idcode.master_upload_text_limit():
+        mb = idcode.MASTER_FILE_MAX_BYTES // 1_000_000
+        raise ValueError('%sは%dMB以下のファイルを選んでください。' % (label, mb))
+
+
 def _parse_import_product_names(d):
     """任意の dbo_M_商品マスタ。未指定なら空。読み取りだけで、DBには書かない。"""
     from rental_management import idcode_import as idcode
@@ -482,6 +490,7 @@ def _parse_import_product_names(d):
         raw = d.get('product_master_file')
     if raw in (None, ''):
         return {}
+    _reject_oversized_master_file(raw, '商品マスタ')
     filename = d.get('product_filename') or d.get('product_master_filename') or ''
     _blob, info = idcode.parse_product_master(raw, filename)
     names = (info or {}).get('names') if isinstance(info, dict) else None
@@ -541,6 +550,7 @@ def import_preview(c, stock_path, d, user, rental_path=None):
     filename = d.get('filename') or d.get('ledger_filename') or ''
     if not raw:
         raise ValueError('顧客台帳のファイルを選んでください。')
+    _reject_oversized_master_file(raw, '顧客台帳')
     _blob, ledger = idcode.parse_customer_ledger(raw, filename)
     product_names = _parse_import_product_names(d)
     file_codes = idcode.ledger_customer_codes(ledger)

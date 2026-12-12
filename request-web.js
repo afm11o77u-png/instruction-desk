@@ -492,6 +492,16 @@ function cleaningFeeCheatsheetPrice2Text(value){
   return String(value);
 }
 function cleaningFeeLedgerStamp(file){return file?`${file.name}:${file.size}:${file.lastModified}`:''}
+function cleaningFeeUploadLimitError(file, label){
+  if(file&&file.size>15000000)return label+'は15MB以下のファイルを選んでください。';
+  return '';
+}
+async function encodeCleaningFeeFile(file){
+  const bytes=new Uint8Array(await file.arrayBuffer());
+  let raw='';
+  for(let i=0;i<bytes.length;i+=32768)raw+=String.fromCharCode(...bytes.subarray(i,i+32768));
+  return btoa(raw);
+}
 function toggleCleaningFeeCheatsheet(){
   if(!data.isAdmin)return notify('顧客台帳カンペは管理者が利用できます。');
   if(!draft||!cid())return notify('先に顧客を選択してください。');
@@ -521,10 +531,12 @@ async function loadCleaningFeeCheatsheet(){
   if(!cid())throw Error('先に顧客を選択してください。');
   const ledgerFile=$('#cleaning-fee-ledger-file')?.files?.[0];
   const productFile=$('#cleaning-fee-product-file')?.files?.[0];
+  const tooBig=[cleaningFeeUploadLimitError(ledgerFile,'dbo_M_顧客台帳'),cleaningFeeUploadLimitError(productFile,'dbo_M_商品マスタ')].filter(Boolean);
+  if(tooBig.length)throw Error(tooBig.join(' '));
   if(ledgerFile){
     const stamp=cleaningFeeLedgerStamp(ledgerFile);
     if(stamp!==cleaningFeeCheatsheet.fileStamp)cleaningFeeCheatsheet.code='';
-    cleaningFeeCheatsheet.encoded=await encodeExcel(ledgerFile);
+    cleaningFeeCheatsheet.encoded=await encodeCleaningFeeFile(ledgerFile);
     cleaningFeeCheatsheet.filename=ledgerFile.name||'dbo_M_顧客台帳.csv';
     cleaningFeeCheatsheet.fileStamp=stamp;
   }else{
@@ -534,11 +546,17 @@ async function loadCleaningFeeCheatsheet(){
   if(!cleaningFeeCheatsheet.encoded)throw Error('dbo_M_顧客台帳のファイルを選択してください。');
   const payload={action:'cleaning_fees_import_preview',customer_id:cid(),file:cleaningFeeCheatsheet.encoded,filename:cleaningFeeCheatsheet.filename};
   if(productFile){
-    payload.product_file=await encodeExcel(productFile);
+    payload.product_file=await encodeCleaningFeeFile(productFile);
     payload.product_filename=productFile.name||'dbo_M_商品マスタ.csv';
   }
   if(cleaningFeeCheatsheet.code)payload.old_customer_code=cleaningFeeCheatsheet.code;
-  const result=await api(payload);
+  let result;
+  try{result=await api(payload)}
+  catch(e){
+    const msg=String(e&&e.message||'');
+    if(msg==='Failed to fetch'||msg==='NetworkError when attempting to fetch resource.')throw Error('送信できませんでした。顧客台帳と商品マスタは、それぞれ15MB以下にしてください。');
+    throw e;
+  }
   cleaningFeeCheatsheet.customerId=cid();
   renderCleaningFeeCheatsheet(result);
 }

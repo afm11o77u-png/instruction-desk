@@ -9,6 +9,9 @@ import subprocess
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 import test_web_request_settings as fixture
 import web_request_cleaning_fees as fees
@@ -29,6 +32,25 @@ def _csv(rows):
     for row in rows:
         lines.append(','.join(str(row.get(name, '')) for name in LEDGER_HEADER.split(',')))
     return '\n'.join(lines) + '\n'
+
+
+def _repeat_until(header, line, min_bytes, limit=19_000):
+    """1セルは csv の既定上限より短く、行数は取込上限より少なくしてファイル全体を大きくする。"""
+    size = len(line.encode('utf-8'))
+    count = max(1, (min_bytes + size - 1) // size)
+    if count > limit:
+        raise AssertionError('1行が短すぎて、行数上限の中で必要な容量に届きません。')
+    return header + (line * count)
+
+
+def _padded_ledger(min_bytes):
+    line = 'L,C,P,100,10,0,' + ('x' * 2000) + '\n'
+    return _repeat_until(LEDGER_HEADER + ',余白\n', line, min_bytes)
+
+
+def _padded_product(min_bytes):
+    line = 'P,作業着,' + ('x' * 2000) + '\n'
+    return _repeat_until('商品コード,商品名,余白\n', line, min_bytes)
 
 
 def _uniform(hid, product_id, **extra):
@@ -129,6 +151,51 @@ class LedgerParseTest(unittest.TestCase):
             [(row['old_product_code'], row['price1']) for row in bare],
             [(row['old_product_code'], row['price1']) for row in items],
         )
+
+    def test_accepts_csv_larger_than_old_8mb_file_cap(self):
+        text = _padded_ledger(9_000_000)
+        encoded = _b64(text)
+        self.assertGreater(len(text.encode('utf-8')), 8_000_000)
+        self.assertGreater(len(encoded), 11_000_000)
+        self.assertLess(len(text.encode('utf-8')), idcode.MASTER_FILE_MAX_BYTES)
+        _blob, ledger = idcode.parse_customer_ledger(encoded, 'dbo_M_顧客台帳.csv')
+        items = idcode.fee_ledger_items(ledger, 'C', None)
+        self.assertEqual([(row['old_product_code'], row['price1'], row['price2']) for row in items], [('P', 100, 10)])
+        product = _padded_product(9_000_000)
+        _blob, info = idcode.parse_product_master(_b64(product), 'dbo_M_商品マスタ.csv')
+        self.assertEqual(info['names'].get('P'), '作業着')
+        _blob, info = idcode.parse_product_master(_b64(product.replace(',', '\t')), 'dbo_M_商品マスタ.tsv')
+        self.assertEqual(info['names'].get('P'), '作業着')
+
+    def test_rejects_file_over_15mb_with_japanese_message(self):
+        raw = base64.b64encode(b'x' * (idcode.MASTER_FILE_MAX_BYTES + 1)).decode('ascii')
+        self.assertLessEqual(len(raw), idcode.master_upload_text_limit())
+        cases = (
+            (idcode.parse_customer_ledger, 'dbo_M_顧客台帳.csv', '顧客台帳'),
+            (idcode.parse_product_master, 'dbo_M_商品マスタ.csv', '商品マスタ'),
+            (idcode.parse_product_master, 'dbo_M_商品マスタ.tsv', '商品マスタ'),
+        )
+        for parse, filename, label in cases:
+            with self.assertRaises(ValueError) as ctx:
+                parse(raw, filename)
+            self.assertIn(label, str(ctx.exception))
+            self.assertIn('15MB', str(ctx.exception))
+        with self.assertRaises(ValueError) as broken:
+            idcode.parse_customer_ledger('!!!', 'dbo_M_顧客台帳.csv')
+        self.assertIn('形式', str(broken.exception))
+        self.assertNotIn('15MB', str(broken.exception))
+
+    def test_request_limit_fits_two_15mb_files(self):
+        import server
+        from rental_management import legacy_import as legacy
+        limit = server.web_request_body_limit()
+        two = int(2 * idcode.MASTER_FILE_MAX_BYTES * 4 / 3) + 500_000
+        self.assertEqual(legacy.MAX_BYTES, 8_000_000)
+        self.assertEqual(idcode.MASTER_FILE_MAX_BYTES, 15_000_000)
+        self.assertGreaterEqual(limit, 45_000_000)
+        self.assertGreaterEqual(limit, idcode.MAX_REQUEST_BYTES)
+        self.assertGreaterEqual(limit, two)
+        self.assertGreater(two, 12_000_000)
 
 
 class CleaningFeeImportPreviewTest(unittest.TestCase):
@@ -378,6 +445,19 @@ class CleaningFeeImportPreviewTest(unittest.TestCase):
         preview = w.save(self.c, self.path, self._body(), manager)
         self.assertEqual(preview['old_customer_code'], 'C-OPEN')
 
+    def test_preview_rejects_base64_longer_than_15mb(self):
+        huge = 'A' * (idcode.master_upload_text_limit() + 1)
+        with self.assertRaises(ValueError) as ledger:
+            w.save(self.c, self.path, self._body(file=huge), self.owner)
+        self.assertEqual(str(ledger.exception), '顧客台帳は15MB以下のファイルを選んでください。')
+        with self.assertRaises(ValueError) as product:
+            w.save(
+                self.c, self.path,
+                self._body(product_file=huge, product_filename='dbo_M_商品マスタ.csv'),
+                self.owner,
+            )
+        self.assertEqual(str(product.exception), '商品マスタは15MB以下のファイルを選んでください。')
+
     def test_screen_hooks_and_syntax(self):
         js = (ROOT / 'request-web.js').read_text(encoding='utf-8')
         html = (ROOT / 'request-web.html').read_text(encoding='utf-8')
@@ -389,9 +469,22 @@ class CleaningFeeImportPreviewTest(unittest.TestCase):
         self.assertIn('cheatBtn.hidden=!admin', js)
         self.assertNotIn('チェックした行を入力欄に反映', js)
         self.assertNotIn('cleaning-fee-import-dialog', js)
-        self.assertIn('20261213_cleaning_fee_ledger_cheatsheet', server)
+        self.assertIn('cleaningFeeUploadLimitError', js)
+        self.assertIn('encodeCleaningFeeFile', js)
+        self.assertIn("cleaningFeeUploadLimitError(ledgerFile,'dbo_M_顧客台帳')", js)
+        self.assertIn('15MB以下のファイルを選んでください', js)
+        self.assertIn('送信できませんでした。顧客台帳と商品マスタは、それぞれ15MB以下にしてください。', js)
+        self.assertNotIn('encodeExcel(ledgerFile)', js)
+        self.assertNotIn('encodeExcel(productFile)', js)
+        self.assertIn('20261213_cleaning_fee_upload_limit', server)
+        self.assertIn('def web_request_body_limit()', server)
+        self.assertIn('max(45_000_000, rental_idcode.MAX_REQUEST_BYTES)', server)
+        settings = server[server.index("if route == '/api/web-request/settings':"):server.index("if route=='/api/name-labels/exe':")]
+        self.assertIn('web_request_body_limit()', settings)
+        self.assertNotIn('12000000', settings)
+        self.assertIn('送信内容が大きすぎます。顧客台帳と商品マスタは、それぞれ15MB以下のファイルを選んでください。', settings)
         self.assertNotIn('cleaning-fee-cheatsheet-open', html)
-        self.assertNotIn('20261213_cleaning_fee_ledger_cheatsheet', html)
+        self.assertNotIn('20261213_cleaning_fee_upload_limit', html)
         subprocess.run(['node', '--check', str(ROOT / 'request-web.js')], check=True)
         start = js.index('function cleaningFeeCheatsheetVisible')
         end = js.index('function toggleCleaningFeeCheatsheet')
@@ -411,6 +504,10 @@ if(cleaningFeeCheatsheetPrice2Text('')!=='') process.exit(6);
 if(cleaningFeeCheatsheetPrice2Text(null)!=='') process.exit(7);
 if(cleaningFeeCheatsheetPrice2Text(80)!=='80円') process.exit(8);
 if(cleaningFeeCheatsheetPrice2Text([40,55])!=='40円 / 55円') process.exit(9);
+if(cleaningFeeUploadLimitError({size:15000000},'dbo_M_顧客台帳')!=='') process.exit(10);
+if(cleaningFeeUploadLimitError({size:15000001},'dbo_M_顧客台帳')!=='dbo_M_顧客台帳は15MB以下のファイルを選んでください。') process.exit(11);
+if(cleaningFeeUploadLimitError({size:16000000},'dbo_M_商品マスタ')!=='dbo_M_商品マスタは15MB以下のファイルを選んでください。') process.exit(12);
+if(cleaningFeeUploadLimitError(null,'dbo_M_顧客台帳')!=='') process.exit(13);
 process.stdout.write('ok');
 '''
         result = subprocess.run(['node', '-e', script], check=True, capture_output=True, text=True)
@@ -472,6 +569,50 @@ class CleaningFeeImportHttpTest(unittest.TestCase):
         self.assertEqual(item[0]['price1'], 100)
         self.assertEqual(item[0]['price2'], 10)
         self.assertEqual(self.http.rental.read_bytes(), before)
+
+    def _post(self, body, timeout=60):
+        data = json.dumps(body).encode()
+        headers = {
+            'X-Test-Role': 'owner',
+            'X-Desk-Request': '1',
+            'Origin': self.http.url,
+            'Content-Type': 'application/json',
+        }
+        req = Request(self.http.url + '/api/web-request/settings', data=data, headers=headers)
+        try:
+            with urlopen(req, timeout=timeout) as response:
+                return response.status, response.read(), len(data)
+        except HTTPError as error:
+            return error.code, error.read(), len(data)
+
+    def test_accepts_payload_over_old_12mb_limit(self):
+        import server
+        text = _padded_ledger(9_000_000)
+        code, raw, size = self._post(dict(
+            action='cleaning_fees_import_preview', customer_id=1, old_customer_code='C',
+            file=_b64(text), filename='dbo_M_顧客台帳.csv',
+        ))
+        self.assertGreater(size, 12_000_000)
+        self.assertLess(size, server.web_request_body_limit())
+        self.assertEqual(code, 200, raw[:300])
+        item = json.loads(raw)['ledger_items']
+        self.assertEqual(len(item), 1)
+        self.assertEqual(item[0]['old_product_code'], 'P')
+        self.assertEqual(item[0]['price1'], 100)
+
+    def test_body_over_limit_returns_japanese_error(self):
+        import server
+        with patch.object(server, 'web_request_body_limit', lambda: 100):
+            code, raw, size = self._post(dict(
+                action='cleaning_fees_import_preview', customer_id=1,
+                file=_b64(_csv([
+                    dict(台帳コード='L', 顧客コード='C', 商品コード='P', 単価1='100', 単価2='10', 削除フラグ='0'),
+                ])),
+                filename='dbo_M_顧客台帳.csv',
+            ))
+        self.assertGreater(size, 100)
+        self.assertEqual(code, 400, raw)
+        self.assertIn('それぞれ15MB以下', json.loads(raw)['error'])
 
 
 if __name__ == '__main__':
