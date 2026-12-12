@@ -2438,6 +2438,31 @@
     ).join('') || '<p class="muted">候補がありません。</p>';
   }
 
+  function idcodeProductGroup(mapKey) {
+    const key = String(mapKey ?? '');
+    return (idcodePreview?.product_groups || []).find((g) =>
+      String(g.customer_id) + '|' + String(g.old_product_code ?? '') === key
+    ) || null;
+  }
+
+  function idcodeProductPickTargetText(g) {
+    if (!g) return '';
+    const code = String(g.old_product_code ?? '');
+    const productName = String(g.old_product_name ?? '').trim();
+    const codePart = productName ? code + ' ' + productName : code;
+    const count = Number(g.count);
+    const lines = ['対象：' + (g.customer_name ?? '') + ' ／ ' + codePart + '・' + (Number.isFinite(count) ? count : 0) + '件'];
+    const selected = String(g.selected_label ?? '').trim();
+    if (selected) lines.push('現在：' + selected);
+    return lines.join('\n');
+  }
+
+  function showIdcodeProductPickTarget(mapKey) {
+    const el = $('#idcode-product-pick-target');
+    if (!el) return;
+    el.textContent = idcodeProductPickTargetText(idcodeProductGroup(mapKey));
+  }
+
   function openIdcodeProductPick(mapKey, customerId) {
     idcodePickTarget = mapKey;
     idcodePickCustomerId = customerId;
@@ -2445,8 +2470,9 @@
     if (!dlg) return;
     const search = $('#idcode-product-pick-search');
     if (search) search.value = '';
+    showIdcodeProductPickTarget(mapKey);
     renderIdcodeProductPickList();
-    dlg.showModal();
+    if (!dlg.open) dlg.showModal();
   }
 
   async function fileToB64(file) {
@@ -2527,6 +2553,10 @@
     idcodeProductRaw = ''; idcodePreview = null; renderIdcodePreview();
   });
   $('#idcode-import-preview')?.addEventListener('click', () => runIdcodePreview(false));
+  $('#idcode-product-pick')?.addEventListener('close', () => {
+    const el = $('#idcode-product-pick-target');
+    if (el) el.textContent = '';
+  });
   $('#idcode-product-pick-close')?.addEventListener('click', () => {
     idcodePickTarget = null;
     idcodePickCustomerId = null;
