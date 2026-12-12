@@ -246,10 +246,10 @@ function targetText($) {
   const search = $('#idcode-product-pick-search')
   search.value = '予備'
   search.dispatchEvent(new window.Event('input', { bubbles: true }))
-  assert.strictEqual(pickButtons().map((btn) => btn.getAttribute('data-idcode-hid')), ['11'])
+  assert.deepStrictEqual(pickButtons().map((btn) => btn.getAttribute('data-idcode-hid')), ['11'])
   search.value = 'スポット'
   search.dispatchEvent(new window.Event('input', { bubbles: true }))
-  assert.strictEqual(pickButtons().map((btn) => btn.getAttribute('data-idcode-hid')), ['12'])
+  assert.deepStrictEqual(pickButtons().map((btn) => btn.getAttribute('data-idcode-hid')), ['12'])
   search.value = 'zzzz'
   search.dispatchEvent(new window.Event('input', { bubbles: true }))
   assert.strictEqual(pickButtons().length, 0)
