@@ -210,7 +210,7 @@ class SourceHooksTest(unittest.TestCase):
         self.assertIn('nav-cleaning-fees', html)
         self.assertIn('cleaningfeesdesk', html)
         self.assertIn('cleaning_fees_desk', desk)
-        self.assertIn('20261209_diagram_height', server)
+        self.assertIn('20261212_remove_web_gender', server)
         self.assertNotIn('cleaning_fee', (ROOT / 'request-web.html').read_text(encoding='utf-8'))
 
 

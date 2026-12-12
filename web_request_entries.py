@@ -7,7 +7,7 @@ links から orders を引けば作業状況を出せるようにしてある。
 import json
 from datetime import datetime
 
-GENDERS = ('', '男性', '女性')  # 着用者の性別：新規は必須、それ以外は任意（以前の依頼は空欄）
+GENDERS = ('', '男性', '女性')  # 着用者の性別：空も可（過去データ互換）。不正な値は拒否する
 STATUSES = ('受付待ち', '受付済み', '差し戻し', '取消済み')
 ITEM_KEYS = ('id', 'name', 'stock_name', 'code', 'color', 'size', 'old_size', 'qty', 'customer_product_id', 'product_id', 'embroidery',
              'default_qty', 'hem_processing', 'processing_days', 'hem_length', 'manual', 'note', 'maker', 'processing')
@@ -100,7 +100,6 @@ def create(c, path, user, d):
         clean.append(y)
     gender = d.get('wearerGender') or ''
     if gender not in GENDERS: raise ValueError('着用者の性別を確認してください。')
-    if _text(d.get('requestType'), 40) == '新規' and not gender: raise ValueError('新規のご依頼は、着用者の性別を選んでください。')
     now = datetime.now()
     seq = c.execute("SELECT COUNT(*) FROM web_request_entries WHERE id LIKE ?", ('WR-' + now.strftime('%Y%m%d') + '-%',)).fetchone()[0] + 1
     rid = 'WR-%s-%03d' % (now.strftime('%Y%m%d'), seq)

@@ -39,11 +39,19 @@ class EntriesTest(unittest.TestCase):
 
     def test_wearer_gender(self):
         self.assertEqual(e.create(self.c, self.path, self.owner, self.req())['wearerGender'], '女性')
-        for bad in (dict(wearerGender=''), dict(wearerGender='不明')):  # 新規は必須・値は男性/女性のみ
-            with self.assertRaises(ValueError): e.create(self.c, self.path, self.owner, self.req(**bad))
-        self.assertEqual(e.create(self.c, self.path, self.owner, self.req(requestType='サイズ交換', wearerGender=''))['wearerGender'], '')  # ほかは任意
+        # 新規でも性別空・未指定は保存できる
+        self.assertEqual(e.create(self.c, self.path, self.owner, self.req(wearerGender=''))['wearerGender'], '')
+        self.assertEqual(e.create(self.c, self.path, self.owner, self.req(wearerGender=None))['wearerGender'], '')
+        with self.assertRaises(ValueError):  # 不正な値は拒否
+            e.create(self.c, self.path, self.owner, self.req(wearerGender='不明'))
+        self.assertEqual(e.create(self.c, self.path, self.owner, self.req(requestType='サイズ交換', wearerGender=''))['wearerGender'], '')
         js = (ROOT / 'request-web.js').read_text(encoding='utf-8'); cp = (ROOT / 'contract-products.js').read_text(encoding='utf-8')
-        self.assertIn("wearerGender:wearerGender()", js); self.assertIn("r.wearerGender||'—'", js); self.assertIn("sex:r.wearerGender||''", cp)
+        self.assertIn("wearerGender:''", js)
+        self.assertNotIn('ensureWearerGender', js)
+        self.assertNotIn('input[name="wearer-gender"]', js)
+        self.assertNotIn('新規のご依頼は、着用者の性別', js)
+        self.assertNotIn("r.wearerGender||'—'", js)
+        self.assertIn("sex:r.wearerGender||''", cp)
         self.assertIn("u.searchParams.delete('web_request')", cp); self.assertIn('.then(dropParams)', cp); self.assertIn("NO_PROCESSING.has(x.embroidery||'')", cp)  # 再読み込みで再度開かない・加工未整理は備考に出さない
 
     def test_return_requires_reason(self):

@@ -91,7 +91,7 @@
         </div>
         <p class="web-req-meta">${esc(r.organizationPath || [r.customerName, r.nodeName].filter(Boolean).join(' / '))} ${esc(r.requesterName || '')}<br>
           ${esc(r.contract || '')} / ${esc(r.requestType || '')}<br>
-          ${esc(r.department || '')} · ${esc(r.wearer || '')} 様（性別：${esc(r.wearerGender || '—')}） / 希望日 ${esc(r.delivery || '')}
+          ${esc(r.department || '')} · ${esc(r.wearer || '')} 様${r.wearerGender ? `（性別：${esc(r.wearerGender)}）` : ''} / 希望日 ${esc(r.delivery || '')}
         </p>
         <ul class="web-req-items">${(r.items || []).map((x) => `<li>${itemLine(x)}</li>`).join('')}</ul>
         ${r.returnOld ? `<p class="web-req-notes">旧品回収：${esc(r.returnOld)}</p>` : ''}
