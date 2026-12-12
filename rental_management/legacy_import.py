@@ -61,15 +61,40 @@ def _decode_csv(blob):
     raise ValueError('CSVを読み取れませんでした。文字コード（UTF-8・Shift_JIS）を確認してください。')
 
 
-def decode_upload(raw, filename=''):
+def upload_text_limit(max_bytes):
+    return (int(max_bytes) * 4 // 3) + 8
+
+
+def decode_capped_upload(raw, max_bytes, label):
+    """Base64 の1ファイル。上限超過は容量、それ以外の失敗は形式として分ける。"""
+    limit = int(max_bytes)
+    text_limit = upload_text_limit(limit)
+    mb = limit // 1_000_000
+    if not isinstance(raw, str):
+        raise ValueError('%sを読み取れませんでした。形式を確認してください。' % label)
+    if len(raw) > text_limit:
+        raise ValueError('%sは%dMB以下のファイルを選んでください。' % (label, mb))
     try:
-        if not isinstance(raw, str) or len(raw) > 11_000_000:
-            raise ValueError()
         blob = base64.b64decode(raw, validate=True)
-        if len(blob) > MAX_BYTES:
-            raise ValueError()
     except Exception as error:
-        raise ValueError('ファイルを読み取れませんでした。形式・容量（8MB以下）を確認してください。') from error
+        raise ValueError('%sを読み取れませんでした。形式を確認してください。' % label) from error
+    if len(blob) > limit:
+        raise ValueError('%sは%dMB以下のファイルを選んでください。' % (label, mb))
+    return blob
+
+
+def decode_upload(raw, filename='', *, max_bytes=None, size_label=None):
+    if max_bytes is None:
+        try:
+            if not isinstance(raw, str) or len(raw) > 11_000_000:
+                raise ValueError()
+            blob = base64.b64decode(raw, validate=True)
+            if len(blob) > MAX_BYTES:
+                raise ValueError()
+        except Exception as error:
+            raise ValueError('ファイルを読み取れませんでした。形式・容量（8MB以下）を確認してください。') from error
+    else:
+        blob = decode_capped_upload(raw, max_bytes, size_label or 'ファイル')
     name = str(filename or '').lower()
     if blob[:2] == b'PK':
         kind = 'xlsx'
@@ -294,8 +319,8 @@ def _csv_table(blob, required, optional, label):
     return 'csv', table
 
 
-def read_table(raw, filename='', *, required=REQUIRED_HEADERS, optional=OPTIONAL_HEADERS, preferred_sheet=CONTRACT_SHEET, label='Excel'):
-    blob, kind = decode_upload(raw, filename)
+def read_table(raw, filename='', *, required=REQUIRED_HEADERS, optional=OPTIONAL_HEADERS, preferred_sheet=CONTRACT_SHEET, label='Excel', max_bytes=None, size_label=None):
+    blob, kind = decode_upload(raw, filename, max_bytes=max_bytes, size_label=size_label)
     try:
         sheet, table = (
             _xlsx_table(blob, required, optional, preferred_sheet, label)

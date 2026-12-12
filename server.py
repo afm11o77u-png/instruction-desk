@@ -45,7 +45,7 @@ DB = DATA / 'instructions.sqlite3'
 STOCK_DB = DATA / 'stock.sqlite3'
 RENTAL_DB = DATA / 'rental.sqlite3'
 VIEW_AS_HTML_INJECT = '<link rel="stylesheet" href="/view-as.css"><script src="/view-as-banner.js"></script>'
-REQUEST_WEB_ASSET_VERSION = '20261213_cleaning_fee_ledger_cheatsheet'
+REQUEST_WEB_ASSET_VERSION = '20261213_cleaning_fee_upload_limit'
 REQUEST_WEB_VERSIONED_ASSETS = (
     'request-web.css',
     'request-web.js',
@@ -85,6 +85,14 @@ def inject_request_web_asset_versions(html_bytes):
             text,
         )
     return text.encode('utf-8')
+
+
+def web_request_body_limit():
+    """顧客台帳と商品マスタ（各15MB）を Base64 で2つ送っても収まる上限。"""
+    from rental_management import idcode_import as rental_idcode
+    return max(45_000_000, rental_idcode.MAX_REQUEST_BYTES)
+
+
 def _stock_root():
     # Prefer nested stock-desk inside this repo; keep legacy paths as transition fallbacks.
     nested = ROOT / 'stock-desk'
@@ -1921,7 +1929,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     return self.reply(403, {'error':'主管理者・管理者・担当者だけが利用できます。'})
                 try:
                     n = int(self.headers.get('Content-Length') or 0)
-                    if n < 1 or n > 12000000: raise ValueError('送信内容を確認してください。')
+                    if n < 1 or n > web_request_body_limit(): raise ValueError('送信内容が大きすぎます。顧客台帳と商品マスタは、それぞれ15MB以下のファイルを選んでください。')
                     d = json.loads(self.rfile.read(n))
                     if not isinstance(d, dict): raise ValueError('送信内容を確認してください。')
                     return self.reply(200, web_requests.save(c, STOCK_DB, d, u))
