@@ -32,30 +32,16 @@ html,body{height:100%}
 .customer-banner{display:flex;justify-content:space-between;gap:20px;align-items:end;background:#fff;border:1px solid #dce6df;border-radius:12px;padding:22px 24px;margin:8px 0 18px}
 .customer-banner h2{margin:0 0 4px}
 .customer-banner-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-.pick-toolbar{display:flex;gap:14px;align-items:end;flex-wrap:wrap;margin:0 0 18px;background:#fff;border:1px solid #dce6df;border-radius:12px;padding:16px 18px}
-.pick-toolbar .pick-search{flex:1;min-width:220px}
-.pick-toolbar .customer-combo{position:relative;min-width:0}
-.pick-toolbar [role=combobox]{width:100%}
-.pick-toolbar [role=listbox]{position:absolute;top:calc(100% + 4px);left:0;right:0;max-height:280px;overflow:auto;z-index:25;background:white;border:1px solid #aecbb8;border-radius:8px;box-shadow:0 5px 16px #14372320}
-.pick-toolbar [role=option]{padding:10px 12px;cursor:pointer;overflow-wrap:anywhere}
-.pick-toolbar [role=option]:hover,.pick-toolbar .highlighted{background:#e7f1e9}
-.pick-toggle{flex-direction:row;align-items:center;gap:8px;font-size:13px;white-space:nowrap}
-.pick-toggle input{width:auto}
-#pick-list-open{white-space:nowrap}
-#pick-rows tr.pick-row{cursor:pointer}
-#pick-rows tr.pick-row:hover{background:#f3f8f4}
 .badge.alert-badge{background:#f7ecda;color:#8a5a1d}
 .editor-customer-locked{margin-bottom:8px}
 .editor-customer-locked small{display:block;margin-top:6px}
-#customer-pick[hidden],#customer-workspace[hidden],#home[hidden],#ledger[hidden]{display:none!important}
+#customer-workspace[hidden],#home[hidden],#ledger[hidden]{display:none!important}
 .stats{grid-template-columns:repeat(3,minmax(0,1fr))}
 @media(max-width:1100px){.stats{grid-template-columns:repeat(3,minmax(0,1fr))}.customer-banner{align-items:start;flex-direction:column}}
 @media(max-width:760px){
   .rental-side-nav{margin-bottom:12px}
   .rental-side-nav button,.rental-side-nav a{padding:10px 12px}
   #menu-customer-name{grid-column:1/-1}
-  .pick-toolbar{align-items:stretch}
-  .pick-toolbar .pick-search,#pick-list-open,.pick-toggle{width:100%}
   .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
   .customer-banner-actions{width:100%}
 }
@@ -98,11 +84,13 @@ label.off-master-size.checklabel input{width:auto;max-width:none}
 .rental-structure-dep-contract{display:block;font-size:11px;line-height:1.3;color:#1e4937;margin:3px 0 0;padding:2px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;background:#e7f3ea;border:1px solid #b7d4c2;border-radius:999px;cursor:pointer}
 .rental-structure-dep-contract:hover,.rental-structure-dep-contract:focus{background:#d7eadf;border-color:#287050;color:#183c2c;outline:2px solid #287050;outline-offset:1px}
 .rental-structure-dep-contract.is-selected,.rental-structure-dep-contract.is-selected:hover,.rental-structure-dep-contract.is-selected:focus{background:#1e4937;color:#fff;border-color:#1e4937;font-weight:700;outline-color:#93c4a3}
-#menu-customer-name{margin:0 0 12px;padding:10px 12px 10px 14px;background:#fff;border-left:4px solid #93c4a3;border-radius:8px;color:#1e4937;font-weight:700;font-size:15px;line-height:1.4;overflow-wrap:anywhere;cursor:default}
+#menu-customer-name{margin:0 0 12px;padding:10px 12px 10px 14px;background:#fff;border:0;border-left:4px solid #93c4a3;border-radius:8px;color:#1e4937;font-weight:700;font-size:15px;line-height:1.4;overflow-wrap:anywhere;cursor:pointer;text-align:left}
 #menu-customer-name::before{content:'選択中の顧客';display:block;margin-bottom:2px;font-size:10px;font-weight:600;letter-spacing:.06em;color:#5d7a68}
-#menu-customer-name:hover{background:#fff;color:#1e4937}
-#pick-rows tr.pick-row-current{background:#e5f3ea;box-shadow:inset 3px 0 #287050}
-#pick-rows tr.pick-row-current:hover{background:#d7eadf}
+#menu-customer-name:hover,#menu-customer-name:focus{background:#f3faf6;color:#143728;outline:2px solid #93c4a3;outline-offset:2px}
+.menu-customer-hint{margin-left:8px;font-size:11px;font-weight:600;letter-spacing:.04em;color:#5d7a68}
+.customer-empty{background:#fff;border:1px solid #dce6df;border-radius:12px;padding:28px 24px;margin:8px 0 18px}
+.customer-empty h2{margin:0 0 8px}
+.customer-empty p{margin:0 0 14px}
 .structure-contract-hint{margin:8px 0 0;font-size:12px;line-height:1.4;color:#5a6f61}
 #structure-unlisted-contracts{margin-top:10px}
 #structure-unlisted-contracts[hidden]{display:none!important}

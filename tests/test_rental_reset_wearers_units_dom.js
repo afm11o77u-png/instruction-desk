@@ -106,6 +106,9 @@ function typeConfirm($, value) {
   }
   {
     const { $, state } = await boot(true)
+    assert.strictEqual($('#legacy-import').hidden, true)
+    assert.strictEqual($('#menu-legacy-import').hidden, false)
+    $('#menu-legacy-import').click()
     assert.strictEqual($('#legacy-import').hidden, false)
     assert.strictEqual($('#wearer-reset-open').hidden, false)
     const line = $('#wearer-reset-dialog p').textContent
@@ -127,7 +130,6 @@ function typeConfirm($, value) {
     assert.ok($('#notice').textContent.includes('着用者2件'))
     assert.ok($('#notice').textContent.includes('個体1件'))
     assert.ok($('#notice').textContent.includes('貸与1件'))
-    assert.ok(state.records.filter((entity) => entity === 'summary').length >= 2)
   }
   console.log('ok')
 })().catch((error) => {

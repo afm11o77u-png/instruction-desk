@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261213_contracts_in_overview">
+  <link rel="stylesheet" href="/rental/style.css?v=20261213_customer_popup">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261213_ws_registry">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -21,12 +21,13 @@
         <span id="user-name" class="menu-user"></span>
       </div>
       <nav class="rental-side-nav" aria-label="ユニフォーム管理メニュー">
-        <button id="pick-customer" type="button">顧客を選ぶ</button>
-        <div id="customer-nav" hidden>
-          <p id="menu-customer-name"></p>
+        <button type="button" id="menu-customer-name" aria-haspopup="dialog" aria-controls="customer-list">
+          <span id="menu-customer-value">未選択（クリックして選択）</span>
+          <span id="menu-customer-hint" class="menu-customer-hint" hidden>変更</span>
+        </button>
+        <div id="customer-nav">
           <a data-tab="home" href="/rental">概要</a>
           <a data-tab="uniforms" href="/rental/uniforms">着用者・制服</a>
-          <button id="menu-change-customer" type="button">顧客を変える</button>
         </div>
         <a id="menu-legacy-import" href="#legacy-import" hidden>データ取込</a>
       </nav>
@@ -43,47 +44,7 @@
       <div class="foundation-note">顧客・商品は現在の在庫管理から参照します。ここでの個体登録・貸与・返却だけでは、在庫数量は変わりません。</div>
       <div id="error" role="alert" hidden></div>
 
-      <section id="customer-pick">
-        <div id="global-summary" class="stats"></div>
-        <div class="section-title">
-          <div>
-            <h2>顧客を選ぶ</h2>
-            <p class="muted">台帳に登録がある顧客を表示します。</p>
-          </div>
-          <button id="refresh" type="button">再読込</button>
-        </div>
-        <div class="pick-toolbar">
-          <label class="pick-search">顧客を検索
-            <div class="customer-combo">
-              <input id="pick-search" type="search" placeholder="顧客名・フリガナで検索" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="pick-options">
-              <div id="pick-options" role="listbox" aria-label="顧客の候補" hidden></div>
-            </div>
-          </label>
-          <button id="pick-list-open" type="button" title="右クリックでも一覧を開けます">一覧</button>
-          <select id="pick-customer-select" hidden aria-hidden="true"></select>
-          <label class="pick-toggle"><input id="pick-show-unset" type="checkbox">登録のない顧客も表示</label>
-          <span id="pick-count" class="muted" role="status"></span>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>顧客名</th>
-                <th>契約</th>
-                <th>着用者数</th>
-                <th>制服個体数</th>
-                <th>貸与・着用中</th>
-                <th>退職者の返却待ち</th>
-              </tr>
-            </thead>
-            <tbody id="pick-rows"></tbody>
-          </table>
-        </div>
-        <p id="pick-empty" class="empty" hidden>
-          表示できる顧客がありません。<a href="/customer-contracts">顧客・契約管理</a>で契約や台帳を登録してください。
-        </p>
-
-        <section id="legacy-import" class="legacy-import" hidden>
+      <section id="legacy-import" class="legacy-import" hidden>
           <div class="section-title">
             <div>
               <h2>旧データ取り込み</h2>
@@ -127,9 +88,14 @@
             <button id="wearer-reset-open" class="danger" type="button">着用者・バーコード・貸与を全消去</button>
           </div>
         </section>
-      </section>
 
       <section id="customer-workspace" hidden>
+        <div id="customer-empty" class="customer-empty">
+          <h2>顧客を選択してください</h2>
+          <p class="muted">左メニューの「選択中の顧客」か、下のボタンから選べます。</p>
+          <button id="workspace-pick-customer" type="button">顧客を選ぶ</button>
+        </div>
+        <div id="customer-selected" hidden>
         <div class="customer-banner">
           <div>
             <p class="eyebrow">SELECTED CUSTOMER</p>
@@ -137,7 +103,6 @@
             <p id="customer-trades" class="muted" hidden></p>
           </div>
           <div class="customer-banner-actions">
-            <button id="change-customer" type="button">顧客を変える</button>
             <a id="shared-contracts-open" class="button" href="/customer-contracts" hidden>顧客・契約管理で開く</a>
           </div>
         </div>
@@ -243,6 +208,7 @@
             <span id="print-labels-hint" class="muted"></span>
           </div>
         </section>
+        </div>
       </section>
 
       <footer>ユニフォーム専用台帳 · 顧客・商品・在庫行の既存データはそのまま使います</footer>
@@ -352,7 +318,7 @@
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261207_idcode2"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
-  <script src="/rental/app.js?v=20261213_smooth_page_switch"></script>
+  <script src="/rental/app.js?v=20261213_customer_popup"></script>
   <script src="/workspace-switcher.js?v=20261213_ws_registry"></script>
   <script src="/view-as-banner.js"></script>
 </body>

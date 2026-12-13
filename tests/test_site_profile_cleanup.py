@@ -221,7 +221,9 @@ class SourceHooksTest(unittest.TestCase):
         self.assertNotIn('20261213_cleaning_fee_upload_limit', html)
         self.assertIn('wearer_site_id', (ROOT / 'rental_management/service.py').read_text(encoding='utf-8'))
         self.assertIn('resolveUnitBarcodeLayout', rental)
-        self.assertIn('登録のない顧客も表示', (ROOT / 'rental_management/index.html').read_text(encoding='utf-8'))
+        rental_html = (ROOT / 'rental_management/index.html').read_text(encoding='utf-8')
+        self.assertNotIn('pick-show-unset', rental_html)
+        self.assertIn('id="customer-list"', rental_html)
 
 
 if __name__ == '__main__':

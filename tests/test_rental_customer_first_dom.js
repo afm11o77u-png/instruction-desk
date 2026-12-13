@@ -1,7 +1,7 @@
 'use strict'
 /**
  * ユニフォーム管理・顧客選択起点の DOM テスト（jsdom）。
- * a〜h: 選択画面／一覧フィルタ／顧客オープン／URL／権限。契約タブはなく、?tab=contracts は概要へ戻す
+ * a〜h: 未選択の案内／顧客ポップアップ／顧客オープン／URL／権限。契約タブはなく、?tab=contracts は概要へ戻す
  */
 const assert = require('assert')
 const fs = require('fs')
@@ -35,6 +35,10 @@ async function settle() {
     await sleep(10)
     await new Promise((r) => setImmediate(r))
   }
+}
+
+function activeMenu(document) {
+  return [...document.querySelectorAll('.rental-side-nav .active')].map((el) => el.id || el.dataset.tab)
 }
 
 function makeFetch(state) {
@@ -182,7 +186,10 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
   const dom = new JSDOM(HTML, { url: 'http://local' + search, runScripts: 'outside-only' })
   const { window } = dom
   window.HTMLDialogElement.prototype.showModal = function showModal() { this.open = true }
-  window.HTMLDialogElement.prototype.close = function close() { this.open = false }
+  window.HTMLDialogElement.prototype.close = function close() {
+    this.open = false
+    this.dispatchEvent(new window.Event('close'))
+  }
   window.confirm = () => true
   window.fetch = makeFetch(state)
   if (lastCustomer !== undefined) {
@@ -227,28 +234,28 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
 }
 
 ;(async () => {
-  // a: no customer_id → pick screen, no tabs workspace, global summary
+  // a: no customer_id → empty prompt and the customer popup, no full-screen picker
   {
     const { $, document } = await boot('/rental')
-    assert.strictEqual($('#customer-pick').hidden, false)
-    assert.strictEqual($('#customer-workspace').hidden, true)
-    assert.ok($('#global-summary').textContent.includes('拠点'))
-    assert.ok($('#global-summary').textContent.includes('在籍の着用者'))
-    assert.ok($('#global-summary').textContent.includes('使用中'))
-    assert.ok(!$('#global-summary').textContent.includes('貸与中'))
-    assert.ok(!$('#global-summary').textContent.includes('着用登録中'))
-    assert.ok(!$('#global-summary').textContent.includes('契約'))
-    assert.ok($('#global-summary').querySelectorAll('.stat').length >= 6)
-    const inUse = [...$('#global-summary').querySelectorAll('.stat')].find((el) => el.textContent.includes('使用中'))
-    assert.ok(inUse)
-    const main = inUse.querySelector('.stat-main')
-    assert.ok(main)
-    assert.ok(main.querySelector('strong'))
-    assert.ok(main.querySelector('.stat-breakdown'))
-    assert.ok(main.querySelector('strong').compareDocumentPosition(main.querySelector('.stat-breakdown')) & 4)
+    assert.strictEqual($('#customer-pick'), null)
+    assert.strictEqual($('#pick-customer'), null)
+    assert.strictEqual($('#change-customer'), null)
+    assert.strictEqual($('#menu-change-customer'), null)
+    assert.strictEqual($('#customer-workspace').hidden, false)
+    assert.strictEqual($('#customer-empty').hidden, false)
+    assert.ok($('#customer-empty').textContent.includes('顧客を選択してください'))
+    assert.strictEqual($('#workspace-pick-customer').textContent, '顧客を選ぶ')
+    assert.strictEqual($('#customer-selected').hidden, true)
+    assert.strictEqual($('#customer-list').open, true)
+    assert.ok($('#customer-list-search'))
+    assert.ok($('#customer-list-index'))
+    assert.ok($('#customer-list-grid'))
+    assert.strictEqual($('#menu-customer-name').tagName, 'BUTTON')
+    assert.strictEqual($('#menu-customer-value').textContent, '未選択（クリックして選択）')
+    assert.strictEqual($('#menu-customer-hint').hidden, true)
     assert.ok(!$('#tabs'))
-    assert.ok($('#pick-customer'))
-    assert.ok($('#customer-nav').hidden)
+    assert.ok(!$('#customer-nav').hidden)
+    assert.deepStrictEqual(activeMenu(document), ['home'])
     assert.strictEqual($('.rental-menu [data-tab="home"]').getAttribute('href'), '/rental')
     assert.strictEqual($('.rental-menu [data-tab="contracts"]'), null)
     assert.strictEqual($('.rental-menu [data-tab="uniforms"]').getAttribute('href'), '/rental/uniforms')
@@ -256,39 +263,49 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     assert.ok(!document.body.textContent.includes('この顧客の登録を始める'))
     assert.ok(!document.body.textContent.includes('この土台でできること'))
     assert.strictEqual(document.querySelectorAll('[data-workspace-switch]').length, 1)
+
+    $('#customer-list-close').click()
+    assert.strictEqual($('#customer-list').open, false)
+    $('#workspace-pick-customer').click()
+    assert.strictEqual($('#customer-list').open, true)
+    const dlg = $('#customer-list')
+    dlg.dispatchEvent(new document.defaultView.MouseEvent('click', { bubbles: true, clientX: 8, clientY: 8 }))
+    assert.strictEqual(dlg.open, false)
+    $('#menu-customer-name').click()
+    assert.strictEqual(dlg.open, true)
+    dlg.dispatchEvent(new document.defaultView.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    assert.strictEqual(dlg.open, false)
   }
 
-  // b: default filter + toggle + search
+  // b: the popup lists every customer and filters from its search box
   {
     const { $, document } = await boot('/rental')
-    let rows = [...document.querySelectorAll('#pick-rows tr')]
-    const ids = rows.map((r) => Number(r.dataset.pickCustomer)).sort()
-    // 甲(counts) and 丙(contracts>0); 乙 has neither
-    assert.deepStrictEqual(ids, [1, 3])
-    $('#pick-show-unset').checked = true
-    $('#pick-show-unset').dispatchEvent(new document.defaultView.Event('change', { bubbles: true }))
-    await settle()
-    rows = [...document.querySelectorAll('#pick-rows tr')]
-    assert.deepStrictEqual(rows.map((r) => Number(r.dataset.pickCustomer)).sort(), [1, 2, 3])
-    $('#pick-search').value = '丙'
-    $('#pick-search').dispatchEvent(new document.defaultView.Event('input', { bubbles: true }))
-    await settle()
-    rows = [...document.querySelectorAll('#pick-rows tr')]
-    assert.deepStrictEqual(rows.map((r) => Number(r.dataset.pickCustomer)), [3])
+    const ids = () => [...document.querySelectorAll('[data-list-customer]')].map((el) => Number(el.dataset.listCustomer)).sort((a, b) => a - b)
+    assert.deepStrictEqual(ids(), [1, 2, 3])
+    $('#customer-list-search').value = '丙'
+    $('#customer-list-search').dispatchEvent(new document.defaultView.Event('input', { bubbles: true }))
+    assert.deepStrictEqual(ids(), [3])
+    $('#customer-list-search').value = ''
+    $('#customer-list-search').dispatchEvent(new document.defaultView.Event('input', { bubbles: true }))
+    assert.deepStrictEqual(ids(), [1, 2, 3])
   }
 
-  // c: click row opens customer, tabs show, URL + subsequent APIs have customer_id
+  // c: choosing a customer in the popup closes it and opens that customer's overview
   {
     const ctx = await boot('/rental')
     const { $, document, state, window } = ctx
-    document.querySelector('[data-pick-customer="1"]').click()
+    assert.strictEqual($('#customer-list').open, true)
+    document.querySelector('[data-list-customer="1"]').click()
     await settle()
-    assert.strictEqual($('#customer-pick').hidden, true)
+    assert.strictEqual($('#customer-list').open, false)
     assert.strictEqual($('#customer-workspace').hidden, false)
+    assert.strictEqual($('#customer-empty').hidden, true)
     assert.ok($('#customer-name').textContent.includes('ダミー顧客甲'))
     assert.ok($('#customer-trades').hidden)
-    assert.ok($('#pick-customer').hidden)
+    assert.strictEqual($('#menu-customer-value').textContent, 'ダミー顧客甲')
+    assert.strictEqual($('#menu-customer-hint').hidden, false)
     assert.ok(!$('#customer-nav').hidden)
+    assert.deepStrictEqual(activeMenu(document), ['home'])
     assert.ok($('.rental-menu [data-tab="home"]').classList.contains('active'))
     assert.ok(window.location.search.includes('customer_id=1'))
     assert.ok(window.location.search.includes('tab=home'))
@@ -312,11 +329,16 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     assert.strictEqual(ignored.$('#home').hidden, false)
 
     const bad = await boot('/rental/uniforms?customer_id=999')
-    assert.strictEqual(bad.$('#customer-pick').hidden, false)
-    assert.strictEqual(bad.$('#customer-workspace').hidden, true)
+    assert.strictEqual(bad.$('#customer-workspace').hidden, false)
+    assert.strictEqual(bad.$('#customer-empty').hidden, false)
+    assert.ok(bad.$('#customer-empty').textContent.includes('顧客を選択してください'))
     assert.ok(bad.$('#error').textContent.includes('顧客'))
+    assert.strictEqual(bad.$('#customer-list').open, true)
+    assert.strictEqual(bad.$('#menu-customer-value').textContent, '未選択（クリックして選択）')
     assert.strictEqual(bad.window.location.pathname, '/rental/uniforms')
     assert.strictEqual(bad.$('#home').hidden, true)
+    assert.ok(!bad.$('#customer-nav').hidden)
+    assert.deepStrictEqual(activeMenu(bad.document), ['uniforms'])
   }
 
   // e: editor customer locked; save payload customer_id matches
@@ -360,14 +382,20 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     assert.ok($('#shared-contracts-open').href.includes('/customer-contracts'))
   }
 
-  // g: change customer returns to pick
+  // g: the selected-customer card opens the popup without leaving the workspace
   {
     const { $ } = await boot('/rental?customer_id=1&tab=home')
     await settle()
-    $('#change-customer').click()
+    assert.strictEqual($('#customer-list').open, false)
+    $('#menu-customer-name').click()
     await settle()
-    assert.strictEqual($('#customer-pick').hidden, false)
-    assert.strictEqual($('#customer-workspace').hidden, true)
+    assert.strictEqual($('#customer-list').open, true)
+    assert.strictEqual($('#customer-workspace').hidden, false)
+    assert.strictEqual($('#customer-empty').hidden, true)
+    assert.strictEqual($('#menu-customer-value').textContent, 'ダミー顧客甲')
+    $('#customer-list-close').click()
+    assert.strictEqual($('#customer-list').open, false)
+    assert.ok($('#customer-name').textContent.includes('ダミー顧客甲'))
   }
 
   // h: canWrite false → no create / return actions
@@ -397,32 +425,35 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
 
     const hist = await boot('/rental?customer_id=1&tab=home')
     await settle()
-    hist.$('#change-customer').click()
+    hist.$('#menu-customer-name').click()
+    hist.document.querySelector('[data-list-customer="3"]').click()
     await settle()
+    assert.ok(hist.$('#structure-body').textContent.includes('丙本店'))
     const beforeBack = hist.state.orgCalls.length
     hist.window.history.back()
     await settle()
+    assert.ok(hist.window.location.search.includes('customer_id=1'))
     assert.ok(hist.window.location.search.includes('tab=home'))
     assert.ok(hist.state.orgCalls.slice(beforeBack).some((c) => c.customerId === '1'))
     assert.ok(hist.$('#structure-body').textContent.includes('本店'))
+    assert.strictEqual(hist.$('#menu-customer-value').textContent, 'ダミー顧客甲')
 
     const swap = await boot('/rental')
     await settle()
-    swap.$('#pick-show-unset').checked = true
-    swap.$('#pick-show-unset').dispatchEvent(new swap.document.defaultView.Event('change', { bubbles: true }))
-    await settle()
-    swap.document.querySelector('[data-pick-customer="1"]').click()
+    assert.strictEqual(swap.$('#customer-list').open, true)
+    swap.document.querySelector('[data-list-customer="1"]').click()
     await settle()
     assert.ok(swap.$('#structure-body').textContent.includes('本店'))
     const beforeSwap = swap.state.orgCalls.length
-    swap.$('#change-customer').click()
+    swap.$('#menu-customer-name').click()
+    swap.document.querySelector('[data-list-customer="3"]').click()
     await settle()
-    swap.document.querySelector('[data-pick-customer="3"]').click()
-    await settle()
+    assert.strictEqual(swap.$('#customer-list').open, false)
     assert.ok(swap.state.orgCalls.slice(beforeSwap).some((c) => c.customerId === '3'))
     assert.ok(swap.$('#structure-body').textContent.includes('丙本店'))
     assert.ok(!swap.$('#structure-body').textContent.includes('本店レンタル'))
     assert.ok(!swap.$('#structure-body').textContent.includes('ダミー顧客甲'))
+    assert.strictEqual(swap.$('#menu-customer-value').textContent, 'ダミー顧客丙')
   }
 
   // j: pageshow(persisted) reloads structure when customer is on home
@@ -470,14 +501,11 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
   {
     const pick = await boot('/rental', { blockOrg: true })
     await settle()
-    assert.ok(pick.$('#structure-panel').hidden, 'pick screen: panel hidden')
-    pick.$('#pick-show-unset').checked = true
-    pick.$('#pick-show-unset').dispatchEvent(new pick.document.defaultView.Event('change', { bubbles: true }))
+    assert.ok(pick.$('#structure-panel').hidden, 'no customer: panel hidden')
+    pick.document.querySelector('[data-list-customer="1"]').click()
     await settle()
-    pick.document.querySelector('[data-pick-customer="1"]').click()
-    await settle()
-    assert.ok(!pick.$('#structure-panel').hidden, 'pick select: panel visible')
-    assert.ok(String(pick.$('#structure-body').innerHTML || '').trim(), 'pick select: body not empty')
+    assert.ok(!pick.$('#structure-panel').hidden, 'popup select: panel visible')
+    assert.ok(String(pick.$('#structure-body').innerHTML || '').trim(), 'popup select: body not empty')
     pick.state.releaseOrg()
     await settle()
     assert.ok(pick.$('#structure-body').textContent.includes('本店'))
@@ -486,9 +514,9 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
   {
     const hist = await boot('/rental?customer_id=1&tab=home')
     await settle()
-    hist.$('#change-customer').click()
+    hist.$('.rental-menu [data-tab="uniforms"]').click()
     await settle()
-    assert.ok(hist.$('#structure-panel').hidden, 'pick: panel hidden')
+    assert.ok(hist.$('#structure-panel').hidden, 'uniforms: panel hidden')
     hist.state.blockOrg = true
     hist.window.history.back()
     await settle()
@@ -526,13 +554,15 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     await settle()
     assert.ok(fail.$('#structure-body').textContent.includes('本店'))
 
-    fail.$('#change-customer').click()
+    fail.$('.rental-menu [data-tab="uniforms"]').click()
     await settle()
     assert.ok(fail.$('#structure-panel').hidden)
+    assert.deepStrictEqual(activeMenu(fail.document), ['uniforms'])
     fail.$('.rental-menu [data-tab="home"]').click()
     await settle()
     assert.ok(!fail.$('#structure-panel').hidden)
     assert.ok(String(fail.$('#structure-body').innerHTML || '').trim())
+    assert.deepStrictEqual(activeMenu(fail.document), ['home'])
   }
 
   // m: 部署ボックス・拠点見出しなし・初期は全体、カテゴリ別へ切り替え
@@ -663,19 +693,21 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     await settle()
     assert.strictEqual(ok.window.location.pathname, '/rental/uniforms')
 
-    ok.$('#change-customer').click()
+    ok.$('#menu-customer-name').click()
     await settle()
+    assert.strictEqual(ok.$('#customer-list').open, true)
     assert.strictEqual(ok.window.location.pathname, '/rental/uniforms')
     assert.ok(ok.window.location.search.includes('customer_id=1'))
-    assert.ok(ok.window.location.search.includes('view=pick'))
+    assert.ok(!ok.window.location.search.includes('view=pick'))
     assert.ok(!ok.window.location.search.includes('tab='))
-    assert.strictEqual(ok.$('#customer-pick').hidden, false)
-    assert.strictEqual(ok.$('#customer-workspace').hidden, true)
+    assert.strictEqual(ok.$('#customer-workspace').hidden, false)
     assert.strictEqual(ok.$('#home').hidden, true)
     assert.strictEqual(ok.$('#legacy-import').hidden, true)
     assert.strictEqual(ok.$('#customer-nav').hidden, false)
-    ok.document.querySelector('[data-pick-customer="3"]').click()
+    assert.deepStrictEqual(activeMenu(ok.document), ['uniforms'])
+    ok.document.querySelector('[data-list-customer="3"]').click()
     await settle()
+    assert.strictEqual(ok.$('#customer-list').open, false)
     assert.strictEqual(ok.window.location.pathname, '/rental/uniforms')
     assert.ok(ok.window.location.search.includes('customer_id=3'))
     assert.ok(!ok.window.location.search.includes('view=pick'))
@@ -762,64 +794,78 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     assert.strictEqual(ctx.$('#legacy-import').hidden, true)
     assert.strictEqual(ctx.$('#customer-nav').hidden, false)
     const before = ctx.state.scrolls.length
+    assert.deepStrictEqual(activeMenu(ctx.document), ['home'])
     menu.click()
     await settle()
-    assert.strictEqual(ctx.$('#customer-pick').hidden, false)
     assert.strictEqual(ctx.$('#legacy-import').hidden, false)
     assert.strictEqual(ctx.$('#customer-workspace').hidden, true)
     assert.strictEqual(ctx.$('#customer-nav').hidden, false)
-    assert.strictEqual(ctx.$('#menu-customer-name').textContent, 'ダミー顧客甲')
+    assert.strictEqual(ctx.$('#menu-customer-value').textContent, 'ダミー顧客甲')
     assert.ok(ctx.window.location.search.includes('customer_id=1'))
-    assert.ok(ctx.window.location.search.includes('view=pick'))
+    assert.ok(!ctx.window.location.search.includes('view=pick'))
     assert.strictEqual(ctx.window.location.hash, '#legacy-import')
     assert.strictEqual(ctx.$('.rental-menu [data-tab="home"]').getAttribute('href'), '/rental?customer_id=1&tab=home')
+    assert.deepStrictEqual(activeMenu(ctx.document), ['menu-legacy-import'])
     assert.ok(ctx.state.scrolls.slice(before).some((s) => s.id === 'legacy-import' && s.block === 'nearest'))
     ctx.$('.rental-menu [data-tab="home"]').click()
     await settle()
     assert.strictEqual(ctx.$('#customer-workspace').hidden, false)
-    assert.strictEqual(ctx.$('#customer-pick').hidden, true)
     assert.strictEqual(ctx.$('#legacy-import').hidden, true)
     assert.ok(!ctx.window.location.search.includes('view=pick'))
     assert.ok(ctx.window.location.search.includes('customer_id=1'))
     assert.ok(ctx.window.location.search.includes('tab=home'))
     assert.ok(ctx.$('#customer-name').textContent.includes('ダミー顧客甲'))
     assert.strictEqual(ctx.window.location.hash, '')
+    assert.deepStrictEqual(activeMenu(ctx.document), ['home'])
 
     const pick = await boot('/rental', { canImport: true })
     await settle()
     assert.strictEqual(pick.$('#menu-legacy-import').hidden, false)
-    assert.strictEqual(pick.$('#legacy-import').hidden, false)
+    assert.strictEqual(pick.$('#legacy-import').hidden, true)
+    assert.strictEqual(pick.$('#customer-list').open, true)
     const pickBefore = pick.state.scrolls.length
     pick.$('#menu-legacy-import').click()
     await settle()
+    assert.strictEqual(pick.$('#customer-list').open, false)
     assert.strictEqual(pick.window.location.hash, '#legacy-import')
+    assert.strictEqual(pick.$('#legacy-import').hidden, false)
+    assert.deepStrictEqual(activeMenu(pick.document), ['menu-legacy-import'])
     assert.ok(pick.state.scrolls.slice(pickBefore).some((s) => s.id === 'legacy-import' && s.block === 'nearest'))
 
     const landed = await boot('/rental?customer_id=1&view=pick#legacy-import', { canImport: true })
     await settle()
     assert.strictEqual(landed.$('#legacy-import').hidden, false)
+    assert.strictEqual(landed.$('#customer-list').open, false)
     assert.strictEqual(landed.$('#customer-nav').hidden, false)
-    assert.strictEqual(landed.$('#menu-customer-name').textContent, 'ダミー顧客甲')
-    assert.ok(landed.window.location.hash === '#legacy-import')
+    assert.strictEqual(landed.$('#menu-customer-value').textContent, 'ダミー顧客甲')
+    assert.strictEqual(landed.window.location.hash, '#legacy-import')
     assert.ok(landed.window.location.search.includes('customer_id=1'))
-    assert.ok(landed.window.location.search.includes('view=pick'))
+    assert.ok(!landed.window.location.search.includes('view=pick'))
     assert.strictEqual(landed.$('.rental-menu [data-tab="home"]').getAttribute('href'), '/rental?customer_id=1&tab=home')
+    assert.deepStrictEqual(activeMenu(landed.document), ['menu-legacy-import'])
     assert.ok(landed.state.scrolls.some((s) => s.id === 'legacy-import' && s.block === 'nearest'))
 
     const uniforms = await boot('/rental/uniforms?customer_id=1', { canImport: true })
     await settle()
     const link = uniforms.$('#menu-legacy-import')
     assert.strictEqual(link.hidden, false)
-    assert.strictEqual(link.getAttribute('href'), '/rental?customer_id=1&view=pick#legacy-import')
+    assert.strictEqual(link.getAttribute('href'), '#legacy-import')
     assert.strictEqual(uniforms.$('#legacy-import').hidden, true)
+    assert.deepStrictEqual(activeMenu(uniforms.document), ['uniforms'])
     const jump = new uniforms.window.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
-    try {
-      link.dispatchEvent(jump)
-    } catch (err) {
-      if (!/navigation|Not implemented/i.test(String(err && err.message || err))) throw err
-    }
-    assert.strictEqual(jump.defaultPrevented, false)
+    link.dispatchEvent(jump)
+    await settle()
+    assert.strictEqual(jump.defaultPrevented, true)
     assert.strictEqual(uniforms.window.location.pathname, '/rental/uniforms')
+    assert.strictEqual(uniforms.window.location.hash, '#legacy-import')
+    assert.strictEqual(uniforms.$('#legacy-import').hidden, false)
+    assert.deepStrictEqual(activeMenu(uniforms.document), ['menu-legacy-import'])
+    uniforms.$('.rental-menu [data-tab="uniforms"]').click()
+    await settle()
+    assert.strictEqual(uniforms.$('#legacy-import').hidden, true)
+    assert.strictEqual(uniforms.$('#ledger').hidden, false)
+    assert.deepStrictEqual(activeMenu(uniforms.document), ['uniforms'])
+    assert.strictEqual(uniforms.window.location.hash, '')
 
     const uniformsDenied = await boot('/rental/uniforms?customer_id=1', { canImport: false })
     await settle()
@@ -827,10 +873,9 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
 
     const uniformsBare = await boot('/rental/uniforms', { canImport: true })
     await settle()
-    assert.strictEqual(
-      uniformsBare.$('#menu-legacy-import').getAttribute('href'),
-      '/rental?view=pick#legacy-import'
-    )
+    assert.strictEqual(uniformsBare.$('#menu-legacy-import').getAttribute('href'), '#legacy-import')
+    assert.strictEqual(uniformsBare.$('#customer-list').open, true)
+    assert.strictEqual(uniformsBare.$('#menu-customer-value').textContent, '未選択（クリックして選択）')
   }
 
   // q: 概要と着用者・制服は通常クリックで画面内切替。修飾キーと中クリックはページ遷移のまま
