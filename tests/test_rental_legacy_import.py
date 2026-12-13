@@ -836,8 +836,8 @@ class LegacyImportTest(unittest.TestCase):
         self.assertIn('value="customer_name"', html)
         self.assertIn('部署名から取り込む', html)
         self.assertIn('顧客名から部署名を取り込む', html)
-        self.assertIn('/rental/app.js?v=20261214_legacy_dept_source', html)
-        self.assertIn('/rental/style.css?v=20261214_legacy_dept_source', html)
+        self.assertIn('/rental/app.js?v=20261214_legacy_dept_import', html)
+        self.assertIn('/rental/style.css?v=20261214_legacy_dept_import', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertIn('department_source: legacyDepartmentSource()', app)
         self.assertIn('部署：', app)
@@ -957,6 +957,37 @@ class LegacyImportHTTPTest(unittest.TestCase):
         )
         self.assertEqual(code, 400, body)
         self.assertIn('部署の取り込み元', body.get('error', ''))
+
+    def test_department_import_forbidden_and_contract_only(self):
+        code, body = self.request('/api/rental/legacy_department_import_preview', 'sales', {})
+        self.assertEqual(code, 403, body)
+        self.assertIn('旧データ', body.get('error', ''))
+        code, body = self.request('/api/rental/legacy_department_import', 'sales', dict(confirm=True))
+        self.assertEqual(code, 403, body)
+        blob = _xlsx([dict(顧客コード='C1', 部署名='営業部')], headers=['顧客コード', '部署名'])
+        code, body = self.request(
+            '/api/rental/legacy_department_import_preview', 'owner',
+            dict(file=_b64(blob), filename='contract.xlsx'),
+        )
+        self.assertEqual(code, 400, body)
+        self.assertIn('顧客マスタ', body.get('error', ''))
+        code, body = self.request(
+            '/api/rental/legacy_department_import', 'owner',
+            dict(file=_b64(blob), filename='contract.xlsx', confirm=True),
+        )
+        self.assertEqual(code, 400, body)
+        self.assertIn('顧客マスタ', body.get('error', ''))
+
+    def test_department_import_customer_only_route(self):
+        blob = _cust([dict(顧客コード='C1', 顧客名='札幌店 営業部', 請求先コード='', 削除フラグ='')])
+        code, body = self.request(
+            '/api/rental/legacy_department_import_preview', 'owner',
+            dict(customer_file=_b64(blob), customer_filename='customer.xlsx'),
+        )
+        self.assertEqual(code, 200, body)
+        self.assertEqual(body.get('department_source'), 'customer_name')
+        self.assertIn('customer_file_hash', body)
+        self.assertIn('versions', body)
 
     def test_asset_version_marker(self):
         html = (Path(__file__).resolve().parents[1] / 'rental_management/index.html').read_text(encoding='utf-8')
