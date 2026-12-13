@@ -32,10 +32,9 @@
   let idcodePickCustomerId = null;
   let wearerResetBusy = false;
   let selectedCustomerId = null;
-  let pickerOpen = false;
+  let importOpen = false;
   let structureContractRef = null;
   const LAST_CUSTOMER_KEY = 'instruction-desk.rental.last-customer-id';
-  let customerCounts = new Map();
   let tab = defaultTab();
   let page = 1;
   let total = 0;
@@ -54,13 +53,11 @@
   let lookupTicket = 0;
   let lookupTimer;
   let searchTimer;
-  let pickPicker = null;
   let customerListTarget = null;
   let bootError = '';
   let structureCache = null;
   let structureView = 'all';
   let structureCategoryKey = null;
-  let pendingLegacyHash = false;
 
   const titles = {
     contracts: '契約台帳',
@@ -91,7 +88,7 @@
   };
   const cid = () => selectedCustomerId;
   const selectedCustomer = () => catalog.customers.find((c) => c.id === selectedCustomerId) || null;
-  const isPicking = () => pickerOpen || !selectedCustomerId;
+  const showImport = () => importOpen && !!catalog.canImport;
 
   function readLastCustomerId() {
     try {
@@ -329,15 +326,9 @@
     const url = new URL(pageMode === 'uniforms' ? '/rental/uniforms' : '/rental', location.origin);
     if (selectedCustomerId) {
       url.searchParams.set('customer_id', String(selectedCustomerId));
-      if (pageMode === 'uniforms') {
-        if (isPicking()) url.searchParams.set('view', 'pick');
-      } else {
-        url.searchParams.set('tab', tab);
-        if (isPicking()) url.searchParams.set('view', 'pick');
-      }
+      if (pageMode !== 'uniforms') url.searchParams.set('tab', tab);
     }
-    const keepHash = (pendingLegacyHash || location.hash === '#legacy-import') && isPicking() && pageMode !== 'uniforms';
-    const next = url.pathname + url.search + (keepHash ? '#legacy-import' : '');
+    const next = url.pathname + url.search + (showImport() ? '#legacy-import' : '');
     const current = location.pathname + location.search + location.hash;
     if (next === current) return;
     if (mode === 'push') history.pushState({ rental: true }, '', next);
@@ -348,9 +339,9 @@
     const q = new URLSearchParams(location.search);
     const raw = q.get('customer_id');
     const customerId = raw && /^\d+$/.test(raw) ? Number(raw) : null;
-    const picking = q.get('view') === 'pick';
-    if (pageMode === 'uniforms') return { customerId, tab: 'uniforms', picking };
-    return { customerId, tab: normalizeTab(q.get('tab') || defaultTab()), picking };
+    const importing = location.hash === '#legacy-import';
+    if (pageMode === 'uniforms') return { customerId, tab: 'uniforms', importing };
+    return { customerId, tab: normalizeTab(q.get('tab') || defaultTab()), importing };
   }
 
   function findContractEntry(ref) {
@@ -794,7 +785,7 @@
   }
 
   function structureVisible() {
-    return !!(selectedCustomerId && tab === 'home' && !isPicking());
+    return !!(selectedCustomerId && tab === 'home' && !showImport());
   }
 
   function syncStructurePanel() {
@@ -849,7 +840,7 @@
 
   function shouldApplyStructure(current, requestCustomer) {
     if (current != null && current !== ticket) return false;
-    if (!requestCustomer || selectedCustomerId !== requestCustomer || tab !== 'home' || isPicking()) return false;
+    if (!requestCustomer || selectedCustomerId !== requestCustomer || tab !== 'home' || showImport()) return false;
     return true;
   }
 
@@ -951,50 +942,6 @@
     });
   }
 
-  function countsFor(customerId) {
-    return customerCounts.get(customerId) || {
-      contracts: 0, wearers: 0, units: 0, loaned: 0, assigned: 0, return_pending: 0, off_master_size: 0
-    };
-  }
-
-  function pickVisibleCustomers() {
-    const showUnset = $('#pick-show-unset').checked;
-    const term = normalize($('#pick-search').value.trim());
-    return sortedCustomers().filter((c) => {
-      const counts = countsFor(c.id);
-      const hasActivity = counts.contracts > 0
-        || counts.wearers > 0
-        || counts.units > 0
-        || counts.loaned > 0
-        || counts.assigned > 0
-        || counts.return_pending > 0
-        || counts.off_master_size > 0;
-      if (!showUnset && !hasActivity) return false;
-      if (!term) return true;
-      return normalize(c.name + ' ' + (c.kana || '')).includes(term);
-    });
-  }
-
-  function renderPickList() {
-    const list = pickVisibleCustomers();
-    $('#pick-count').textContent = list.length + '件 / 全' + catalog.customers.length + '件';
-    $('#pick-empty').hidden = list.length > 0;
-    $('#pick-rows').innerHTML = list.map((c) => {
-      const counts = countsFor(c.id);
-      const active = counts.loaned + counts.assigned;
-      const pending = counts.return_pending;
-      const current = c.id === selectedCustomerId;
-      return `<tr class="pick-row${current ? ' pick-row-current' : ''}" data-pick-customer="${c.id}"${current ? ' aria-current="true"' : ''}>
-        <td class="wrap"><strong>${esc(c.name)}</strong>${c.kana ? `<small>${esc(c.kana)}</small>` : ''}</td>
-        <td>${counts.contracts.toLocaleString()}</td>
-        <td>${counts.wearers.toLocaleString()}</td>
-        <td>${counts.units.toLocaleString()}</td>
-        <td>${active.toLocaleString()}</td>
-        <td>${pending ? `<span class="badge alert-badge">${pending.toLocaleString()}</span>` : '0'}</td>
-      </tr>`;
-    }).join('');
-  }
-
   function syncNavLinks() {
     const id = selectedCustomerId;
     const home = document.querySelector('.rental-menu [data-tab="home"]');
@@ -1006,34 +953,43 @@
   }
 
   function legacyImportHref() {
-    if (pageMode === 'uniforms') {
-      return selectedCustomerId
-        ? `/rental?customer_id=${selectedCustomerId}&view=pick#legacy-import`
-        : '/rental?view=pick#legacy-import';
-    }
     return '#legacy-import';
   }
 
   function scrollLegacyImportIntoView() {
-    if (location.hash !== '#legacy-import' || pageMode === 'uniforms') return;
+    if (!showImport()) return;
     const box = $('#legacy-import');
     if (!box || box.hidden) return;
     if (typeof box.scrollIntoView === 'function') box.scrollIntoView({ block: 'nearest' });
   }
 
   function openLegacyImport() {
-    if (!catalog.canImport || pageMode === 'uniforms') return;
-    pendingLegacyHash = true;
-    try {
-      if (!isPicking()) {
-        if (openCustomerPicker() === false) return;
-      } else {
-        syncUrl('replace');
-      }
-    } finally {
-      pendingLegacyHash = false;
-    }
+    if (!catalog.canImport) return;
+    importOpen = true;
+    syncUrl('push');
+    syncWorkspaceChrome();
     scrollLegacyImportIntoView();
+  }
+
+  function syncMenuCustomerButton() {
+    const btn = $('#menu-customer-name');
+    if (!btn) return;
+    const value = $('#menu-customer-value');
+    const hint = $('#menu-customer-hint');
+    const customer = selectedCustomer();
+    if (value) value.textContent = customer ? customer.name : '未選択（クリックして選択）';
+    if (hint) hint.hidden = !customer;
+    const dlg = $('#customer-list');
+    btn.setAttribute('aria-expanded', dlg && dlg.open ? 'true' : 'false');
+    btn.setAttribute('aria-label', customer
+      ? '選択中の顧客 ' + customer.name + '。クリックして変更'
+      : '選択中の顧客 未選択。クリックして選択');
+  }
+
+  function closeCustomerList() {
+    const dlg = $('#customer-list');
+    if (dlg?.open) dlg.close();
+    syncMenuCustomerButton();
   }
 
   const overviewIdentity = {
@@ -1057,32 +1013,36 @@
   }
 
   function syncWorkspaceChrome() {
-    const onPick = isPicking();
+    const hasCustomer = !!selectedCustomerId;
+    const importing = showImport();
     const uniformsPage = pageMode === 'uniforms';
-    $('#customer-pick').hidden = !onPick;
-    $('#customer-workspace').hidden = onPick;
+    const workspace = $('#customer-workspace');
+    if (workspace) workspace.hidden = importing;
+    const empty = $('#customer-empty');
+    if (empty) empty.hidden = hasCustomer;
+    const selectedBox = $('#customer-selected');
+    if (selectedBox) selectedBox.hidden = !hasCustomer;
     const legacyBox = $('#legacy-import');
-    if (legacyBox) legacyBox.hidden = uniformsPage || !onPick || !catalog.canImport;
+    if (legacyBox) legacyBox.hidden = !importing;
     const legacyMenu = $('#menu-legacy-import');
-    if (legacyMenu) legacyMenu.hidden = !catalog.canImport;
+    if (legacyMenu) {
+      legacyMenu.hidden = !catalog.canImport;
+      legacyMenu.classList.toggle('active', importing);
+      if (importing) legacyMenu.setAttribute('aria-current', 'page');
+      else legacyMenu.removeAttribute('aria-current');
+    }
     const resetOpen = $('#wearer-reset-open');
     if (resetOpen) resetOpen.hidden = !catalog.canImport;
-    const pickBtn = $('#pick-customer');
     const customerNav = $('#customer-nav');
-    if (pickBtn) {
-      pickBtn.hidden = !onPick;
-      pickBtn.classList.toggle('active', onPick);
-      if (onPick) pickBtn.setAttribute('aria-current', 'page');
-      else pickBtn.removeAttribute('aria-current');
-    }
-    if (customerNav) customerNav.hidden = !selectedCustomerId;
-    const customer = selectedCustomer();
-    const menuName = $('#menu-customer-name');
-    if (menuName) menuName.textContent = customer ? customer.name : '';
-    if (customer) {
-      $('#customer-name').textContent = customer.name;
-      const tradesEl = $('#customer-trades');
-      if (tradesEl) { tradesEl.hidden = true; tradesEl.textContent = ''; }
+    if (customerNav) customerNav.hidden = false;
+    syncMenuCustomerButton();
+    if (hasCustomer) {
+      const customer = selectedCustomer();
+      if (customer) {
+        $('#customer-name').textContent = customer.name;
+        const tradesEl = $('#customer-trades');
+        if (tradesEl) { tradesEl.hidden = true; tradesEl.textContent = ''; }
+      }
     }
     syncSharedContractLink();
     if (uniformsPage) {
@@ -1092,14 +1052,16 @@
     syncNavLinks();
     syncPageIdentity();
     document.querySelectorAll('.rental-menu [data-tab]').forEach((b) => {
-      const active = uniformsPage ? b.dataset.tab === 'uniforms' : !onPick && b.dataset.tab === tab;
+      const active = !importing && (uniformsPage ? b.dataset.tab === 'uniforms' : b.dataset.tab === tab);
       b.classList.toggle('active', active);
       if (active) b.setAttribute('aria-current', 'page');
       else b.removeAttribute('aria-current');
     });
-    $('#home').hidden = uniformsPage || tab !== 'home';
-    $('#ledger').hidden = uniformsPage ? onPick : tab === 'home';
-    if (tab !== 'home') {
+    const showHome = hasCustomer && !uniformsPage && tab === 'home';
+    const showLedger = hasCustomer && (uniformsPage || tab !== 'home');
+    $('#home').hidden = !showHome;
+    $('#ledger').hidden = !showLedger;
+    if (showLedger) {
       $('#ledger-title').textContent = titles[tab];
       $('#ledger-description').textContent = descriptions[tab];
       $('#create').textContent = tab === 'uniforms' ? '着用者を登録' : titles[tab].replace('台帳', '') + 'を登録';
@@ -1118,11 +1080,6 @@
     syncUnitsPrintBar();
   }
 
-  async function loadCustomerCounts() {
-    const result = await api('/api/rental/records?entity=customer_counts');
-    customerCounts = new Map((result.rows || []).map((r) => [r.customer_id, r]));
-  }
-
   async function refresh() {
     const current = ++ticket;
     const structureJob = structureVisible()
@@ -1130,11 +1087,7 @@
       : Promise.resolve();
     if (!bootError) clearError();
     try {
-      if (isPicking()) {
-        const s = await records('summary', { customer_id: '' });
-        if (current !== ticket) return;
-        renderSummary($('#global-summary'), s);
-        renderPickList();
+      if (!selectedCustomerId) {
         await structureJob;
         return;
       }
@@ -1176,7 +1129,7 @@
     if ($('#status')) $('#status').value = '';
   }
 
-  function selectCustomer(id, nextTab = defaultTab(), { historyMode = 'push' } = {}) {
+  function selectCustomer(id, nextTab = defaultTab(), { historyMode = 'push', keepImport = false } = {}) {
     const customer = catalog.customers.find((c) => c.id === Number(id));
     if (!customer) return false;
     if (editor?.entity && dirty && !confirmLeaveDirty()) return false;
@@ -1187,7 +1140,7 @@
     }
     const customerChanged = selectedCustomerId !== customer.id;
     selectedCustomerId = customer.id;
-    pickerOpen = false;
+    if (!keepImport) importOpen = false;
     tab = normalizeTab(nextTab);
     resetWorkspaceQueryState();
     if (customerChanged) {
@@ -1202,60 +1155,15 @@
     return true;
   }
 
-  function openCustomerPicker({ historyMode = 'push' } = {}) {
-    if (editor?.entity && dirty && !confirmLeaveDirty()) return false;
-    if (editor) {
-      dirty = false;
-      editor = null;
-      if ($('#editor').open) $('#editor').close();
-    }
-    if (!selectedCustomerId) {
-      pickerOpen = false;
-      showBootError('');
-      syncUrl(historyMode);
-      syncWorkspaceChrome();
-      refresh();
-      return true;
-    }
-    pickerOpen = true;
-    showBootError('');
-    syncUrl(historyMode);
-    syncWorkspaceChrome();
-    refresh();
-    return true;
-  }
-
-  function clearCustomer({ historyMode = 'push' } = {}) {
-    if (editor?.entity && dirty && !confirmLeaveDirty()) return;
-    if (editor) {
-      dirty = false;
-      editor = null;
-      if ($('#editor').open) $('#editor').close();
-    }
-    selectedCustomerId = null;
-    pickerOpen = false;
-    tab = defaultTab();
-    resetWorkspaceQueryState();
-    resetStructureViewState();
-    closeStructureContract();
-    $('#pick-search').value = '';
-    $('#pick-customer-select').value = '';
-    $('#pick-show-unset').checked = false;
-    showBootError('');
-    syncUrl(historyMode);
-    syncWorkspaceChrome();
-    refresh();
-  }
-
   function changeTab(next, { historyMode = 'push' } = {}) {
     if (busy || !selectedCustomerId) return;
     next = normalizeTab(next);
-    const closingPicker = isPicking();
-    if (next === tab && !closingPicker) {
+    const closingImport = showImport();
+    if (next === tab && !closingImport) {
       if (next === 'home') refresh();
       return;
     }
-    pickerOpen = false;
+    importOpen = false;
     const tabChanged = next !== tab;
     tab = next;
     if (tabChanged) resetWorkspaceQueryState();
@@ -1269,7 +1177,7 @@
     const modeChanged = pageMode !== next;
     pageMode = next;
     tab = defaultTab();
-    if (pickerOpen && selectedCustomerId) pickerOpen = false;
+    importOpen = false;
     if (modeChanged) resetWorkspaceQueryState();
     paintCachedStructure();
     syncUrl('push');
@@ -1280,7 +1188,8 @@
   function applyLocationFromUrl() {
     pageMode = pageModeFromLocation();
     if (!catalog?.customers) return;
-    const { customerId, tab: nextTab, picking } = locationIntent();
+    const { customerId, tab: nextTab, importing } = locationIntent();
+    const nextImport = importing && !!catalog.canImport;
     if (!customerId) {
       if (editor?.entity && dirty && !confirmLeaveDirty()) return;
       if (editor) {
@@ -1289,7 +1198,7 @@
         if ($('#editor').open) $('#editor').close();
       }
       selectedCustomerId = null;
-      pickerOpen = false;
+      importOpen = nextImport;
       tab = defaultTab();
       resetWorkspaceQueryState();
       resetStructureViewState();
@@ -1301,7 +1210,7 @@
     }
     if (!catalog.customers.some((c) => c.id === customerId)) {
       selectedCustomerId = null;
-      pickerOpen = false;
+      importOpen = nextImport;
       tab = defaultTab();
       resetWorkspaceQueryState();
       resetStructureViewState();
@@ -1319,7 +1228,7 @@
     }
     const customerChanged = selectedCustomerId !== customerId;
     selectedCustomerId = customerId;
-    pickerOpen = !!picking;
+    importOpen = nextImport;
     tab = nextTab;
     resetWorkspaceQueryState();
     if (customerChanged) {
@@ -2178,96 +2087,6 @@
     );
   }
 
-  function makePicker(input, box, select, wrapper, button, onChoose) {
-    let matches = [];
-    let cursor = -1;
-    const close = () => {
-      box.hidden = true;
-      input.setAttribute('aria-expanded', 'false');
-      input.removeAttribute('aria-activedescendant');
-      cursor = -1;
-    };
-    const sync = () => {
-      input.value = catalog.customers.find((c) => String(c.id) === select.value)?.name || '';
-      close();
-    };
-    const choose = (id) => {
-      select.value = String(id);
-      sync();
-      onChoose();
-    };
-    const candidates = (all = false) => {
-      matches = sortedCustomers().filter((c) =>
-        all || normalize(c.name + ' ' + (c.kana || '')).includes(normalize(input.value.trim()))
-      );
-      cursor = -1;
-      box.innerHTML = matches.length
-        ? matches.map((c, i) =>
-          `<div id="${box.id}-${i}" role="option" aria-selected="${String(c.id) === select.value}" data-customer-id="${c.id}">${esc(c.name)}</div>`
-        ).join('')
-        : '<div class="customer-no-match" role="status">一致する顧客がありません</div>';
-      box.hidden = false;
-      input.setAttribute('aria-expanded', 'true');
-    };
-    const target = { selectedId: () => Number(select.value) || null, select: choose, close, sync };
-    input.addEventListener('focus', () => {
-      if (input.disabled) return;
-      candidates(true);
-      input.select();
-    });
-    input.addEventListener('input', (e) => {
-      if (!e.isComposing) {
-        candidates();
-        renderPickList();
-      }
-    });
-    input.addEventListener('compositionend', () => {
-      candidates();
-      renderPickList();
-    });
-    input.addEventListener('blur', () => {
-      // Keep typed search for the pick table; only close the dropdown.
-      close();
-    });
-    input.addEventListener('keydown', (e) => {
-      if (e.isComposing) return;
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        close();
-      }
-      if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
-        e.preventDefault();
-        if (box.hidden) candidates(true);
-        if (!matches.length) return;
-        cursor = Math.max(0, Math.min(matches.length - 1, cursor + (e.key === 'ArrowDown' ? 1 : -1)));
-        box.querySelectorAll('[role=option]').forEach((el, i) => el.classList.toggle('highlighted', i === cursor));
-        const el = document.getElementById(box.id + '-' + cursor);
-        input.setAttribute('aria-activedescendant', el.id);
-        el.scrollIntoView({ block: 'nearest' });
-      }
-      if (e.key === 'Enter' && !box.hidden) {
-        e.preventDefault();
-        if (cursor >= 0) choose(matches[cursor].id);
-        else if (matches.length === 1) choose(matches[0].id);
-      }
-    });
-    box.addEventListener('pointerdown', (e) => {
-      const el = e.target.closest('[data-customer-id]');
-      if (el) {
-        e.preventDefault();
-        choose(Number(el.dataset.customerId));
-      }
-    });
-    wrapper.addEventListener('contextmenu', (e) => {
-      if (input.disabled) return;
-      e.preventDefault();
-      openCustomerList(target);
-    });
-    button.onclick = () => openCustomerList(target);
-    return target;
-  }
-
   function renderCustomerList() {
     const term = normalize($('#customer-list-search').value.trim());
     const list = sortedCustomers().filter((c) => normalize(c.name + ' ' + (c.kana || '')).includes(term));
@@ -2295,17 +2114,25 @@
     $('#customer-list-grid').scrollTop = 0;
   }
 
-  function openCustomerList(target) {
-    if (busy) return;
-    customerListTarget = target;
-    target.close?.();
-    $('#customer-list-search').value = '';
+  function openCustomerSwitchList() {
+    if (busy) return false;
+    const dlg = $('#customer-list');
+    if (!dlg) return false;
+    customerListTarget = {
+      selectedId: () => selectedCustomerId,
+      select: (id) => selectCustomer(id),
+      close() {}
+    };
+    const search = $('#customer-list-search');
+    if (search) search.value = '';
     renderCustomerList();
-    $('#customer-list').showModal();
-    $('#customer-list-search').focus();
+    if (!dlg.open) dlg.showModal();
+    search?.focus();
+    syncMenuCustomerButton();
+    return true;
   }
 
-  $('#customer-list-close').onclick = () => $('#customer-list').close();
+  $('#customer-list-close').onclick = () => closeCustomerList();
   $('#customer-list-search').addEventListener('input', (e) => {
     if (!e.isComposing) renderCustomerList();
   });
@@ -2313,8 +2140,9 @@
   $('#customer-list-grid').onclick = (e) => {
     const b = e.target.closest('[data-list-customer]');
     if (!b) return;
-    customerListTarget?.select(Number(b.dataset.listCustomer));
-    $('#customer-list').close();
+    const selected = customerListTarget?.select(Number(b.dataset.listCustomer));
+    if (selected === false) return;
+    closeCustomerList();
   };
   $('#customer-list-index').onclick = (e) => {
     const b = e.target.closest('[data-customer-group]');
@@ -2329,6 +2157,23 @@
   $('#customer-list').addEventListener('close', () => {
     customerListTarget?.close?.();
     customerListTarget = null;
+    syncMenuCustomerButton();
+  });
+  $('#customer-list').addEventListener('click', (e) => {
+    if (e.target !== $('#customer-list')) return;
+    const rect = e.target.getBoundingClientRect();
+    const outside = e.clientX < rect.left || e.clientX > rect.right
+      || e.clientY < rect.top || e.clientY > rect.bottom;
+    if (outside) closeCustomerList();
+  });
+  $('#customer-list').addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    closeCustomerList();
+  });
+  $('#customer-list').addEventListener('cancel', (e) => {
+    e.preventDefault();
+    closeCustomerList();
   });
 
   document.addEventListener('click', (e) => {
@@ -2336,7 +2181,6 @@
     if (!b) return;
     if (b.dataset.tab) changeTab(b.dataset.tab);
     if (b.dataset.detail) openDetail(Number(b.dataset.detail), ledgerEntity());
-    if (b.dataset.pickCustomer) selectCustomer(Number(b.dataset.pickCustomer));
     if (b.dataset.selectWearer) {
       selectedWearerId = Number(b.dataset.selectWearer);
       refresh();
@@ -2369,13 +2213,9 @@
   $('#create').onclick = () => {
     openEditor(single[tab] || 'wearer');
   };
-  $('#refresh').onclick = () => loadCatalog().catch(error);
-  $('#pick-customer').onclick = () => openCustomerPicker();
-  $('#change-customer').onclick = () => openCustomerPicker();
-  const menuChange = $('#menu-change-customer');
-  if (menuChange) menuChange.onclick = () => openCustomerPicker();
+  $('#menu-customer-name')?.addEventListener('click', () => openCustomerSwitchList());
+  $('#workspace-pick-customer')?.addEventListener('click', () => openCustomerSwitchList());
   $('#menu-legacy-import')?.addEventListener('click', (e) => {
-    if (pageMode === 'uniforms') return;
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
     openLegacyImport();
@@ -2387,11 +2227,6 @@
       switchPageMode(link.dataset.tab === 'uniforms' ? 'uniforms' : 'overview');
     });
   });
-  $('#pick-show-unset').onchange = () => renderPickList();
-  $('#pick-search').addEventListener('input', (e) => {
-    if (!e.isComposing) renderPickList();
-  });
-  $('#pick-search').addEventListener('compositionend', renderPickList);
   $('#search').oninput = (e) => {
     if (e.isComposing) return;
     clearTimeout(searchTimer);
@@ -2676,7 +2511,6 @@
       });
       clearLegacyFiles();
       renderLegacyPreview();
-      await loadCustomerCounts();
       await refresh();
       notice('着用者を' + (result.saved || 0) + '件取り込みました。');
     } catch (e) {
@@ -2690,58 +2524,44 @@
   async function loadCatalog() {
     catalog = await api('/api/rental/catalog');
     $('#user-name').textContent = catalog.user?.name || '';
-    $('#pick-customer-select').innerHTML = '<option value=""></option>' + options(sortedCustomers());
-    await loadCustomerCounts();
-    const { customerId, tab: requestedTab, picking } = locationIntent();
+    const { customerId, tab: requestedTab, importing } = locationIntent();
+    const wantImport = importing && !!catalog.canImport;
+    let promptCustomer = false;
     if (customerId) {
       if (catalog.customers.some((x) => x.id === customerId)) {
-        if (picking) {
-          selectedCustomerId = customerId;
-          tab = requestedTab;
-          pickerOpen = true;
-          writeLastCustomerId(customerId);
-          showBootError('');
-          syncUrl('replace');
-          syncWorkspaceChrome();
-          await refresh();
-        } else {
-          selectCustomer(customerId, requestedTab, { historyMode: 'replace' });
-        }
+        importOpen = wantImport;
+        selectCustomer(customerId, requestedTab, { historyMode: 'replace', keepImport: wantImport });
       } else {
         selectedCustomerId = null;
-        pickerOpen = false;
+        importOpen = wantImport;
         tab = defaultTab();
         showBootError('指定された顧客を開けません。一覧から選び直してください。');
         syncUrl('replace');
         syncWorkspaceChrome();
         await refresh();
+        promptCustomer = true;
       }
-    } else if (!picking) {
+    } else {
       const saved = readLastCustomerId();
       if (saved && catalog.customers.some((x) => x.id === saved)) {
-        selectCustomer(saved, defaultTab(), { historyMode: 'replace' });
+        importOpen = wantImport;
+        selectCustomer(saved, defaultTab(), { historyMode: 'replace', keepImport: wantImport });
       } else {
         if (saved) clearLastCustomerId();
         selectedCustomerId = null;
-        pickerOpen = false;
+        importOpen = wantImport;
         tab = defaultTab();
         showBootError('');
         syncUrl('replace');
         syncWorkspaceChrome();
         await refresh();
+        promptCustomer = true;
       }
-    } else {
-      selectedCustomerId = null;
-      pickerOpen = true;
-      tab = defaultTab();
-      showBootError('');
-      syncUrl('replace');
-      syncWorkspaceChrome();
-      await refresh();
     }
     syncSharedContractLink();
     ensureStructureVisibleAndLoaded();
     scrollLegacyImportIntoView();
+    if (promptCustomer) openCustomerSwitchList();
   }
 
   window.addEventListener('popstate', () => {
@@ -2827,18 +2647,6 @@
     if (wrap.contains(e.target)) return;
     pop.hidden = true;
   });
-
-  pickPicker = makePicker(
-    $('#pick-search'),
-    $('#pick-options'),
-    $('#pick-customer-select'),
-    $('.pick-toolbar'),
-    $('#pick-list-open'),
-    () => {
-      const id = Number($('#pick-customer-select').value);
-      if (id) selectCustomer(id);
-    }
-  );
 
   $('#legacy-import-file')?.addEventListener('change', () => {
     legacyFile = $('#legacy-import-file').files?.[0] || null;
@@ -3319,7 +3127,6 @@
       renderLegacyPreview();
       renderIdcodePreview();
       const d = result.deleted || {};
-      await loadCustomerCounts();
       await refresh();
       notice('着用者' + (d.wearers || 0) + '件、個体' + (d.units || 0) + '件、貸与' + (d.loans || 0) + '件を消去しました。');
     } catch (e) {
