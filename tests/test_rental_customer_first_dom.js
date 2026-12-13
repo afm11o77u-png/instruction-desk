@@ -826,6 +826,7 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     const pickBefore = pick.state.scrolls.length
     pick.$('#menu-legacy-import').click()
     await settle()
+    assert.strictEqual(pick.$('#customer-list').open, false)
     assert.strictEqual(pick.window.location.hash, '#legacy-import')
     assert.strictEqual(pick.$('#legacy-import').hidden, false)
     assert.deepStrictEqual(activeMenu(pick.document), ['menu-legacy-import'])

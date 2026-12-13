@@ -965,6 +965,7 @@
 
   function openLegacyImport() {
     if (!catalog.canImport) return;
+    closeCustomerList();
     importOpen = true;
     syncUrl('push');
     syncWorkspaceChrome();
