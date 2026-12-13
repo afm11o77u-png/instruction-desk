@@ -805,16 +805,28 @@ def _fee_ledger_label(codes):
     return '%s（%d件）' % (codes[0], len(codes))
 
 
-def fee_ledger_items(ledger, customer_code, product_names=None, *, all_codes=False):
+def _location_label(location_names, code):
+    if not isinstance(location_names, dict):
+        return ''
+    value = location_names.get(normalize_text(code).casefold())
+    if value is None:
+        return ''
+    return normalize_text(value)
+
+
+def fee_ledger_items(ledger, customer_code, product_names=None, *, all_codes=False, location_names=None):
     """1円以上の単価1をカンペ用の行にまとめる。DBには書かない。
 
-    customer_code を指定したときはその顧客だけ。all_codes が真のときは
-    ファイル内の全顧客コードを返す。各行に old_customer_code を付ける。
+    customer_code を指定したときはその顧客だけ。各行に old_customer_code を付ける。
+    all_codes が真のときは (旧商品コード, 単価1) ごとに1行へまとめる。
+    locations はその行に1円以上がある顧客コードの自然順・重複なし。
+    name は location_names（顧客コードの casefold → 名称）にあれば入れる。
     削除行は entries 作成時に除いてある。顧客コード・商品コードの空欄、
     単価1が空・0円以下・小数・上限超過は出さない。
-    同じ顧客・商品コードで 1円以上の単価1が複数あれば、単価ごとに別行にする。
+    同じ商品コードで単価1が違えば単価1の昇順で別行にする。
     単価2は未設定なら空、1件なら整数、複数ならその一覧。台帳コードは代表と件数。
-    並びは顧客コード、旧商品コードの自然順。同じコードは単価1の昇順。
+    個別指定の並びは顧客コード、旧商品コードの自然順、同じコードは単価1の昇順。
+    全件の並びは旧商品コードの自然順、同じコードは単価1の昇順。
     """
     want = normalize_text(customer_code).casefold()
     names = _fee_name_map(product_names)
@@ -833,7 +845,10 @@ def fee_ledger_items(ledger, customer_code, product_names=None, *, all_codes=Fal
         product = entry.get('product_code') or ''
         if not product:
             continue
-        key = (customer.casefold(), product.casefold(), price)
+        if all_codes:
+            key = (product.casefold(), price)
+        else:
+            key = (customer.casefold(), product.casefold(), price)
         bucket = grouped.get(key)
         if bucket is None:
             bucket = dict(
@@ -842,8 +857,14 @@ def fee_ledger_items(ledger, customer_code, product_names=None, *, all_codes=Fal
                 price1=price,
                 factories=[],
                 ledger_codes=[],
+                customers=[],
+                customer_seen=set(),
             )
             grouped[key] = bucket
+        folded = customer.casefold()
+        if folded not in bucket['customer_seen']:
+            bucket['customer_seen'].add(folded)
+            bucket['customers'].append(customer)
         factory = _fee_factory_price(entry.get('unit_price2'))
         if factory is not None and factory not in bucket['factories']:
             bucket['factories'].append(factory)
@@ -859,19 +880,29 @@ def fee_ledger_items(ledger, customer_code, product_names=None, *, all_codes=Fal
             price2 = factories[0]
         else:
             price2 = list(factories)
-        items.append(dict(
-            old_customer_code=bucket['old_customer_code'],
+        row = dict(
             old_product_code=bucket['old_product_code'],
             old_product_name=_lookup_product_name(names, bucket['old_product_code']),
             price1=bucket['price1'],
             price2=price2,
             台帳コード=_fee_ledger_label(bucket['ledger_codes']),
+        )
+        if all_codes:
+            row['locations'] = [
+                dict(code=code, name=_location_label(location_names, code))
+                for code in sorted(bucket['customers'], key=_product_code_sort_key)
+            ]
+        else:
+            row['old_customer_code'] = bucket['old_customer_code']
+        items.append(row)
+    if all_codes:
+        items.sort(key=lambda row: (_product_code_sort_key(row['old_product_code']), row['price1']))
+    else:
+        items.sort(key=lambda row: (
+            _product_code_sort_key(row['old_customer_code']),
+            _product_code_sort_key(row['old_product_code']),
+            row['price1'],
         ))
-    items.sort(key=lambda row: (
-        _product_code_sort_key(row['old_customer_code']),
-        _product_code_sort_key(row['old_product_code']),
-        row['price1'],
-    ))
     return items
 
 

@@ -413,7 +413,15 @@ label:has(> #uniform-photo),#photo-preview,#clear-photo{display:none!important}
 .cleaning-fee-cheatsheet-scroll{flex:1 1 auto;min-height:0;overflow:auto;padding:0 8px 8px}
 .cleaning-fee-cheatsheet-table{width:100%;border-collapse:collapse;font-size:12px}
 .cleaning-fee-cheatsheet-table th,.cleaning-fee-cheatsheet-table td{border-bottom:1px solid #e1e8df;padding:3px 6px;text-align:left;vertical-align:top;white-space:nowrap}
-.cleaning-fee-cheatsheet-table td:nth-child(3){white-space:normal}
+.cleaning-fee-cheatsheet-table td:nth-child(2){white-space:normal}
+.cleaning-fee-cheatsheet-table td:nth-child(5){text-align:right}
+.cleaning-fee-cheatsheet-table td:nth-child(5) button{margin:0;padding:2px 8px;font-size:12px}
+.cleaning-fee-cheatsheet-location-row td{white-space:normal;background:#f6faf5}
+.cleaning-fee-cheatsheet-location-panel{padding:4px 2px 6px}
+.cleaning-fee-cheatsheet-location-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
+.cleaning-fee-cheatsheet-location-head button{margin:0;padding:2px 8px;font-size:12px}
+.cleaning-fee-cheatsheet-location-panel ul{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 10px}
+.cleaning-fee-cheatsheet-location-panel li{display:flex;gap:6px}
 #cleaning-fee-cheatsheet-error{color:#a43e31;margin:.25rem 0}
 .cleaning-fee-table,.cleaning-fee-history{width:100%;border-collapse:collapse;margin:.5rem 0 1rem;font-size:.92rem}
 .cleaning-fee-table th,.cleaning-fee-table td,.cleaning-fee-history th,.cleaning-fee-history td{border-bottom:1px solid #ddd;padding:.35rem .45rem;text-align:left;vertical-align:top}

@@ -541,6 +541,121 @@ def _merge_fee_prices(price_index, product_codes):
     return merged
 
 
+def location_name_index(customers, maps, nodes):
+    """旧顧客コードの表示名。DBは触らない。
+
+    あとから入れた方が優先される。顧客の事業所コード、会社の事業所コード、
+    拠点の事業所コード、旧顧客コード対応（拠点があればその名前、なければ顧客名）。
+    キーは顧客コードの casefold。
+    """
+    from rental_management import idcode_import as idcode
+    by_customer = {}
+    names = {}
+
+    def remember(code, name):
+        key = idcode.normalize_text(code).casefold()
+        label = idcode.normalize_text(name)
+        if key and label:
+            names[key] = label
+
+    for row in customers or []:
+        if not isinstance(row, dict):
+            continue
+        cid = row.get('id')
+        if type(cid) is not int:
+            continue
+        by_customer[cid] = row.get('name') or ''
+        remember(row.get('office_code'), row.get('name'))
+    nodes_by_id = {}
+    for node in nodes or []:
+        if not isinstance(node, dict):
+            continue
+        nid = node.get('id') or ''
+        if nid:
+            nodes_by_id[nid] = node
+        if node.get('kind') == 'company':
+            remember(node.get('office_code'), node.get('name'))
+    for node in nodes or []:
+        if isinstance(node, dict) and node.get('kind') == 'site':
+            remember(node.get('office_code'), node.get('name'))
+    for row in maps or []:
+        if not isinstance(row, dict):
+            continue
+        site = nodes_by_id.get(row.get('site_id') or '')
+        if site and (site.get('name') or ''):
+            remember(row.get('old_code'), site.get('name'))
+            continue
+        cid = row.get('customer_id')
+        if type(cid) is int and cid in by_customer:
+            remember(row.get('old_code'), by_customer[cid])
+    return names
+
+
+def _read_customer_labels(stock_path):
+    """顧客名と事業所コードを読むだけ。"""
+    import sqlite3
+    from pathlib import Path
+    path = Path(stock_path)
+    if not path.is_file():
+        return []
+    uri = path.resolve().as_uri() + '?mode=ro'
+    try:
+        con = sqlite3.connect(uri, uri=True)
+    except sqlite3.Error:
+        return []
+    try:
+        cols = {row[1] for row in con.execute('PRAGMA table_info(customers)')}
+        if 'name' not in cols:
+            return []
+        office = 'office_code' if 'office_code' in cols else "''"
+        rows = []
+        for row in con.execute('SELECT id, name, %s AS office_code FROM customers' % office):
+            rows.append(dict(id=row[0], name=row[1] or '', office_code=row[2] or ''))
+        return rows
+    except sqlite3.Error:
+        return []
+    finally:
+        con.close()
+
+
+def _read_legacy_customer_map(rental_path):
+    """legacy_import_customer_map を全件読むだけ。"""
+    import sqlite3
+    from pathlib import Path
+    path = Path(rental_path)
+    if not path.is_file():
+        return []
+    uri = path.resolve().as_uri() + '?mode=ro'
+    try:
+        con = sqlite3.connect(uri, uri=True)
+    except sqlite3.Error:
+        return []
+    try:
+        names = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if 'legacy_import_customer_map' not in names:
+            return []
+        cols = {row[1] for row in con.execute('PRAGMA table_info(legacy_import_customer_map)')}
+        site = 'site_id' if 'site_id' in cols else "''"
+        rows = []
+        for row in con.execute(
+            'SELECT old_code, customer_id, %s AS site_id FROM legacy_import_customer_map' % site
+        ):
+            rows.append(dict(old_code=row[0] or '', customer_id=row[1], site_id=row[2] or ''))
+        return rows
+    except sqlite3.Error:
+        return []
+    finally:
+        con.close()
+
+
+def _location_names(stock_path, rental_path, org):
+    return location_name_index(
+        _read_customer_labels(stock_path),
+        _read_legacy_customer_map(rental_path),
+        (org or {}).get('nodes') or [],
+    )
+
+
 def _preview_wants_all_codes(d):
     """全顧客のカンペ一覧。旧顧客コードを指定した呼び出しは従来の1件に留める。"""
     if d.get('old_customer_code') not in (None, ''):
@@ -558,7 +673,8 @@ def import_preview(c, stock_path, d, user, rental_path=None):
 
     料金表への突き合わせ（rows）も残す。画面のカンペは ledger_items を見る。
     all_codes が真で旧顧客コード未指定のときは、削除行・空欄・0円以下を除いた
-    全顧客コードの1円以上を ledger_items にまとめる。各要素に old_customer_code を付ける。
+    1円以上を (旧商品コード, 単価1) ごとに1行へまとめる。locations に登録先の
+    顧客コードと、対応表・事業所コードから分かった名称を入れる。
     """
     from pathlib import Path
     import web_requests as w
@@ -713,7 +829,10 @@ def import_preview(c, stock_path, d, user, rental_path=None):
             ))
     wants_all = _preview_wants_all_codes(d)
     if wants_all:
-        ledger_items = idcode.fee_ledger_items(ledger, '', product_names, all_codes=True)
+        ledger_items = idcode.fee_ledger_items(
+            ledger, '', product_names, all_codes=True,
+            location_names=_location_names(stock_path, rental_path, org),
+        )
     elif selected:
         ledger_items = idcode.fee_ledger_items(ledger, selected, product_names)
     else:

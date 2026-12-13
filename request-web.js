@@ -474,16 +474,51 @@ function renderCompanyFeeTable(){syncCleaningFeeCheatsheetVisibility();const hos
  if(admin){box.querySelectorAll('input[data-fee-key]').forEach(input=>{input.onchange=()=>{const [depId,conId,uid]=input.dataset.feeKey.split('|');const dep=draft.departments.find(d=>d.id===depId);const k=dep?.contracts.find(x=>x.id===conId);const u=k?.uniforms.find(x=>x.id===uid);if(!u)return;try{const fee=parseFeeInput(input.value);if(fee==null)delete u.cleaning_fee;else u.cleaning_fee=fee;touch();renderAssignments()}catch(e){notify(e.message);input.value='cleaning_fee' in u&&u.cleaning_fee!=null?String(u.cleaning_fee):''}}})}
  loadFeeHistory()}
 
-let cleaningFeeCheatsheet={encoded:'',filename:'',items:[],loaded:false};
+let cleaningFeeCheatsheet={encoded:'',filename:'',items:[],loaded:false,openKey:''};
 function cleaningFeeCheatsheetVisible(items, term){
   const q=String(term??'').normalize('NFKC').trim().toLowerCase();
   if(!q)return items||[];
   return (items||[]).filter(item=>{
-    const customer=String(item.old_customer_code||'').normalize('NFKC').toLowerCase();
     const code=String(item.old_product_code||'').normalize('NFKC').toLowerCase();
     const name=String(item.old_product_name||'').normalize('NFKC').toLowerCase();
-    return customer.includes(q)||code.includes(q)||name.includes(q);
+    if(code.includes(q)||name.includes(q))return true;
+    return cleaningFeeCheatsheetLocations(item).some(loc=>{
+      return loc.code.normalize('NFKC').toLowerCase().includes(q)||loc.name.normalize('NFKC').toLowerCase().includes(q);
+    });
   });
+}
+function cleaningFeeCheatsheetLocations(item){
+  const rows=[];
+  const seen=new Set();
+  const add=(code,name)=>{
+    const c=String(code??'').normalize('NFKC').trim();
+    if(!c)return;
+    const key=c.toLowerCase();
+    if(seen.has(key))return;
+    seen.add(key);
+    rows.push({code:c, name:String(name??'').normalize('NFKC').trim()});
+  };
+  const listed=item&&Array.isArray(item.locations)?item.locations:[];
+  if(listed.length){
+    for(const loc of listed){
+      if(loc&&typeof loc==='object')add(loc.code, loc.name);
+      else add(loc, '');
+    }
+  }else if(item){
+    add(item.old_customer_code, '');
+  }
+  return rows;
+}
+function cleaningFeeCheatsheetLocationButton(item){
+  return '確認 ('+cleaningFeeCheatsheetLocations(item).length+')';
+}
+function cleaningFeeCheatsheetRowKey(item){
+  return String(item&&item.old_product_code||'')+'\n'+String(item&&item.price1);
+}
+function cleaningFeeCheatsheetLocationPanel(item){
+  const rows=cleaningFeeCheatsheetLocations(item);
+  const list=rows.length?rows.map(loc=>'<li><span>'+esc(loc.code)+'</span>'+(loc.name?'<span>'+esc(loc.name)+'</span>':'')+'</li>').join(''):'<li>登録先はありません。</li>';
+  return '<div class="cleaning-fee-cheatsheet-location-panel"><div class="cleaning-fee-cheatsheet-location-head"><span>登録先</span><button type="button" data-cheatsheet-locations-close>閉じる</button></div><ul>'+list+'</ul></div>';
 }
 function cleaningFeeCheatsheetPrice2Text(value){
   if(value==null||value==='')return '';
@@ -515,7 +550,26 @@ function cleaningFeeCheatsheetMarkup(){
     +'<div id="cleaning-fee-cheatsheet-body" class="cleaning-fee-cheatsheet-scroll"></div>';
 }
 function cleaningFeeCheatsheetHeadHtml(){
-  return '<tr><th>顧客コード</th><th>商品コード</th><th>商品名</th><th>単価1</th><th>単価2</th></tr>';
+  return '<tr><th>商品コード</th><th>商品名</th><th>単価1</th><th>単価2</th><th>登録先</th></tr>';
+}
+function onCleaningFeeCheatsheetLocations(e){
+  const close=e.target.closest('[data-cheatsheet-locations-close]');
+  const openBtn=close?null:e.target.closest('[data-cheatsheet-locations]');
+  if(!close&&!openBtn)return;
+  e.preventDefault();
+  e.stopPropagation();
+  if(close){
+    cleaningFeeCheatsheet.openKey='';
+    renderCleaningFeeCheatsheetRows();
+    return;
+  }
+  const term=$('#cleaning-fee-cheatsheet-filter')?.value||'';
+  const shown=cleaningFeeCheatsheetVisible(cleaningFeeCheatsheet.items, term);
+  const item=shown[Number(openBtn.dataset.cheatsheetLocations)];
+  if(!item)return;
+  const key=cleaningFeeCheatsheetRowKey(item);
+  cleaningFeeCheatsheet.openKey=cleaningFeeCheatsheet.openKey===key?'':key;
+  renderCleaningFeeCheatsheetRows();
 }
 function cleaningFeeUploadLimitError(file, label){
   if(file&&file.size>15000000)return label+'は15MB以下のファイルを選んでください。';
@@ -585,6 +639,9 @@ function bindCleaningFeeCheatsheet(panel){
   panel.dataset.bound='1';
   panel.addEventListener('input',e=>e.stopPropagation());
   panel.addEventListener('change',e=>e.stopPropagation());
+  panel.addEventListener('click',e=>e.stopPropagation());
+  const list=$('#cleaning-fee-cheatsheet-body');
+  if(list)list.addEventListener('click', onCleaningFeeCheatsheetLocations);
   $('#cleaning-fee-cheatsheet-show').onclick=()=>{loadCleaningFeeCheatsheet().catch(e=>{$('#cleaning-fee-cheatsheet-error').textContent=e.message})};
   $('#cleaning-fee-cheatsheet-close').onclick=()=>{panel.hidden=true};
   $('#cleaning-fee-cheatsheet-filter').oninput=e=>{e.stopPropagation();renderCleaningFeeCheatsheetRows()};
@@ -623,6 +680,7 @@ function renderCleaningFeeCheatsheet(result){
   if(err)err.textContent='';
   cleaningFeeCheatsheet.items=result.ledger_items||[];
   cleaningFeeCheatsheet.loaded=true;
+  cleaningFeeCheatsheet.openKey='';
   const panel=$('#cleaning-fee-cheatsheet');
   if(panel&&cleaningFeeCheatsheetAllowed(mode, data&&data.isAdmin))panel.hidden=false;
   renderCleaningFeeCheatsheetRows();
@@ -636,7 +694,13 @@ function renderCleaningFeeCheatsheetRows(){
   const items=cleaningFeeCheatsheetVisible(all, term);
   if(count)count.textContent=cleaningFeeCheatsheet.loaded?cleaningFeeCheatsheetCountLabel(items.length, all.length, term):'';
   if(!all.length){body.innerHTML='';return}
-  body.innerHTML='<table class="cleaning-fee-cheatsheet-table"><thead>'+cleaningFeeCheatsheetHeadHtml()+'</thead><tbody>'+items.map(item=>`<tr><td>${esc(item.old_customer_code||'')}</td><td>${esc(item.old_product_code||'')}</td><td>${esc(item.old_product_name||'')}</td><td>${esc(formatCleaningFee(item.price1))}</td><td>${esc(cleaningFeeCheatsheetPrice2Text(item.price2))}</td></tr>`).join('')+'</tbody></table>';
+  const openKey=cleaningFeeCheatsheet.openKey||'';
+  body.innerHTML='<table class="cleaning-fee-cheatsheet-table"><thead>'+cleaningFeeCheatsheetHeadHtml()+'</thead><tbody>'+items.map((item,index)=>{
+    const open=openKey&&openKey===cleaningFeeCheatsheetRowKey(item);
+    const button='<button type="button" data-cheatsheet-locations="'+index+'">'+esc(cleaningFeeCheatsheetLocationButton(item))+'</button>';
+    const detail=open?'<tr class="cleaning-fee-cheatsheet-location-row"><td colspan="5">'+cleaningFeeCheatsheetLocationPanel(item)+'</td></tr>':'';
+    return '<tr><td>'+esc(item.old_product_code||'')+'</td><td>'+esc(item.old_product_name||'')+'</td><td>'+esc(formatCleaningFee(item.price1))+'</td><td>'+esc(cleaningFeeCheatsheetPrice2Text(item.price2))+'</td><td>'+button+'</td></tr>'+detail;
+  }).join('')+'</tbody></table>';
 }
 
 function ensureContractColorFields(){

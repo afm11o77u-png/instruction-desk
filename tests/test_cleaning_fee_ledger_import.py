@@ -171,36 +171,45 @@ class LedgerParseTest(unittest.TestCase):
             dict(台帳コード='9', 顧客コード='C10', 商品コード='B', 単価1='30', 単価2='4', 削除フラグ='0'),
             dict(台帳コード='10', 顧客コード='C2', 商品コード='10', 単価1='8', 単価2='', 削除フラグ='0'),
             dict(台帳コード='11', 顧客コード='C2', 商品コード='Q', 単価1='1.5', 単価2='1', 削除フラグ='0'),
+            dict(台帳コード='12', 顧客コード='C3', 商品コード='B', 単価1='0', 単価2='1', 削除フラグ='0'),
+            dict(台帳コード='13', 顧客コード='C3', 商品コード='B', 単価1='30', 単価2='1', 削除フラグ='1'),
+            dict(台帳コード='14', 顧客コード='C2', 商品コード='B', 単価1='30', 単価2='9', 削除フラグ='0'),
+            dict(台帳コード='15', 顧客コード='c2', 商品コード='B', 単価1='30', 単価2='8', 削除フラグ='0'),
         ])
         ledger = self._index(text)
-        self.assertEqual(ledger['deleted'], 1)
+        self.assertEqual(ledger['deleted'], 2)
         self.assertEqual(idcode.fee_ledger_items(ledger, '', None), [])
         items = idcode.fee_ledger_items(
-            ledger, '', {'names': {'A': 'ワイシャツ', 'B': 'ズボン'}, 'deleted': 0}, all_codes=True,
+            ledger, '', {'names': {'A': 'ワイシャツ', 'B': 'ズボン'}, 'deleted': 0},
+            all_codes=True, location_names={'c2': '二番'},
         )
         self.assertEqual(
-            [(row['old_customer_code'], row['old_product_code'], row['price1'], row['price2'], row['old_product_name']) for row in items],
+            [(row['old_product_code'], row['price1'], row['price2'], row['old_product_name'],
+              tuple((loc['code'], loc['name']) for loc in row['locations'])) for row in items],
             [
-                ('C2', '10', 8, '', ''),
-                ('C2', 'A', 5, 1, 'ワイシャツ'),
-                ('C2', 'A', 20, 2, 'ワイシャツ'),
-                ('C10', 'B', 30, [3, 4], 'ズボン'),
+                ('10', 8, '', '', (('C2', '二番'),)),
+                ('A', 5, 1, 'ワイシャツ', (('C2', '二番'),)),
+                ('A', 20, 2, 'ワイシャツ', (('C2', '二番'),)),
+                ('B', 30, [3, 4, 9, 8], 'ズボン', (('C2', '二番'), ('C10', ''))),
             ],
         )
-        self.assertEqual(items[3]['台帳コード'], '1（2件）')
+        self.assertEqual(items[3]['台帳コード'], '1（4件）')
+        self.assertNotIn('C3', [loc['code'] for row in items for loc in row['locations']])
         self.assertNotIn(99, [row['price1'] for row in items])
         self.assertNotIn(0, [row['price1'] for row in items])
+        self.assertNotIn('old_customer_code', items[0])
         one = idcode.fee_ledger_items(ledger, 'C2', None)
         self.assertEqual(
             [(row['old_customer_code'], row['old_product_code'], row['price1']) for row in one],
-            [('C2', '10', 8), ('C2', 'A', 5), ('C2', 'A', 20)],
+            [('C2', '10', 8), ('C2', 'A', 5), ('C2', 'A', 20), ('C2', 'B', 30)],
         )
+        self.assertTrue(all('locations' not in row for row in one))
         alias = '台帳コード,顧客コード,商品コード,単価_1,単価_2,削除フラグ\nL1,C2,P,10,1,0\nL2,C10,P,20,2,0\nL3,C2,P,0,9,0\n'
         _blob, alias_ledger = idcode.parse_customer_ledger(_b64(alias), 'dbo_M_顧客台帳.csv')
         alias_items = idcode.fee_ledger_items(alias_ledger, '', None, all_codes=True)
         self.assertEqual(
-            [(row['old_customer_code'], row['old_product_code'], row['price1'], row['price2']) for row in alias_items],
-            [('C2', 'P', 10, 1), ('C10', 'P', 20, 2)],
+            [(row['old_product_code'], row['price1'], row['price2'], tuple(loc['code'] for loc in row['locations'])) for row in alias_items],
+            [('P', 10, 1, ('C2',)), ('P', 20, 2, ('C10',))],
         )
 
     def test_product_master_tsv_and_cheatsheet_rows(self):
@@ -562,7 +571,34 @@ class CleaningFeeImportPreviewTest(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), before_stock)
         self.assertEqual(self._map_counts(), before_maps)
 
+    def test_location_names_prefer_map_then_office_code(self):
+        names = fees.location_name_index(
+            [
+                dict(id=1, name='顧客A', office_code='OFF-A'),
+                dict(id=2, name='顧客B', office_code='C10'),
+                dict(id=True, name='無視', office_code='NO'),
+            ],
+            [
+                dict(old_code='C-OPEN', customer_id=1, site_id='site-1'),
+                dict(old_code='MAP-ONLY', customer_id=2, site_id=''),
+            ],
+            [
+                dict(id='site-1', kind='site', name='札幌店', office_code='C2'),
+                dict(id='co', kind='company', name='本社', office_code='HQ'),
+            ],
+        )
+        self.assertEqual(names['c-open'], '札幌店')
+        self.assertEqual(names['map-only'], '顧客B')
+        self.assertEqual(names['c2'], '札幌店')
+        self.assertEqual(names['c10'], '顧客B')
+        self.assertEqual(names['hq'], '本社')
+        self.assertEqual(names['off-a'], '顧客A')
+        self.assertNotIn('no', names)
+
     def test_all_codes_preview_lists_every_customer_without_writes(self):
+        with closing(sqlite3.connect(self.path)) as stock:
+            stock.execute("UPDATE customers SET office_code='OTHER' WHERE id=2")
+            stock.commit()
         before_changes = self.c.total_changes
         before_history = [row['id'] for row in fees.list_history(self.c, 1)]
         before_rental = self.rental.read_bytes()
@@ -573,15 +609,18 @@ class CleaningFeeImportPreviewTest(unittest.TestCase):
         self.assertEqual(result['old_customer_code'], 'C-OPEN')
         self.assertTrue(result['rows'])
         self.assertNotIn(500, [row.get('unit_price') for row in result['rows']])
-        pairs = [(item['old_customer_code'], item['old_product_code'], item['price1']) for item in result['ledger_items']]
+        pairs = [
+            (item['old_product_code'], item['price1'], tuple((loc['code'], loc['name']) for loc in item['locations']))
+            for item in result['ledger_items']
+        ]
         self.assertEqual(pairs, [
-            ('C-OPEN', 'OLD-A', 300),
-            ('C-OPEN', 'OLD-B', 300),
-            ('C-OPEN', 'OLD-C', 450),
-            ('C-OPEN', 'OLD-D', 100),
-            ('C-OPEN', 'OLD-D', 250),
-            ('C-OPEN', 'OLD-E', 777),
-            ('OTHER', 'OLD-A', 500),
+            ('OLD-A', 300, (('C-OPEN', '顧客A'),)),
+            ('OLD-A', 500, (('OTHER', '顧客B'),)),
+            ('OLD-B', 300, (('C-OPEN', '顧客A'),)),
+            ('OLD-C', 450, (('C-OPEN', '顧客A'),)),
+            ('OLD-D', 100, (('C-OPEN', '顧客A'),)),
+            ('OLD-D', 250, (('C-OPEN', '顧客A'),)),
+            ('OLD-E', 777, (('C-OPEN', '顧客A'),)),
         ])
         self.assertNotIn(0, [item['price1'] for item in result['ledger_items']])
         self.assertNotIn(9999, [item['price1'] for item in result['ledger_items']])
@@ -604,9 +643,10 @@ class CleaningFeeImportPreviewTest(unittest.TestCase):
         self.assertEqual(pending['rows'], [])
         self.assertEqual(pending['message'], '')
         self.assertEqual(
-            [(item['old_customer_code'], item['old_product_code'], item['price1']) for item in pending['ledger_items']],
-            [('C1', 'OLD-B', 300), ('C2', 'OLD-A', 180)],
+            [(item['old_product_code'], item['price1'], [loc['code'] for loc in item['locations']]) for item in pending['ledger_items']],
+            [('OLD-A', 180, ['C2']), ('OLD-B', 300, ['C1'])],
         )
+        self.assertTrue(all(loc['name'] == '' for item in pending['ledger_items'] for loc in item['locations']))
         self.assertEqual([row['id'] for row in fees.list_history(self.c, 1)], before_history)
         self.assertEqual(self.c.total_changes, before_changes)
         self.assertEqual(self.rental.read_bytes(), before_rental)
@@ -729,7 +769,11 @@ process.stdout.write('ok');
         self.assertIn('function bindCleaningFeeCheatsheetDrag', js)
         self.assertIn('document.body.append(panel)', js)
         self.assertIn('if(!cleaningFeeCheatsheetAffectsFeeDraft(e.target))return', js)
-        self.assertIn('<th>顧客コード</th><th>商品コード</th><th>商品名</th><th>単価1</th><th>単価2</th>', js)
+        self.assertIn('<th>商品コード</th><th>商品名</th><th>単価1</th><th>単価2</th><th>登録先</th>', js)
+        self.assertIn('data-cheatsheet-locations', js)
+        handler = js[js.index('function onCleaningFeeCheatsheetLocations'):js.index('function toggleCleaningFeeCheatsheet')]
+        self.assertNotIn('touch(', handler)
+        self.assertNotIn('pendingEditors', handler)
         table = js[js.index('function renderCompanyFeeTable'):js.index('let cleaningFeeCheatsheet')]
         self.assertNotIn('cleaningFeeCheatsheet.items', table)
         self.assertIn('syncCleaningFeeCheatsheetVisibility()', table)
@@ -781,7 +825,20 @@ if(touched!==1||!pending.has('fee-form')) process.exit(16);
 const html=cleaningFeeCheatsheetMarkup();
 if(html.indexOf('閉じる')<0||html.indexOf('一覧を表示')<0||html.indexOf('cleaning-fee-cheatsheet-filter')<0) process.exit(17);
 if(html.indexOf('<select')>=0||html.indexOf('旧顧客コード')>=0) process.exit(18);
-if(cleaningFeeCheatsheetHeadHtml()!=='<tr><th>顧客コード</th><th>商品コード</th><th>商品名</th><th>単価1</th><th>単価2</th></tr>') process.exit(19);
+if(cleaningFeeCheatsheetHeadHtml()!=='<tr><th>商品コード</th><th>商品名</th><th>単価1</th><th>単価2</th><th>登録先</th></tr>') process.exit(19);
+const grouped=[
+  {old_product_code:'A', old_product_name:'ワイシャツ', price1:5, price2:1, locations:[{code:'C2', name:'二番'},{code:'C10', name:''}]},
+  {old_product_code:'A', old_product_name:'ワイシャツ', price1:20, price2:2, locations:[{code:'C2', name:'二番'}]},
+  {old_product_code:'B', old_product_name:'ズボン', price1:30, price2:3, locations:[{code:'C10', name:'十番'}]}
+];
+const byCust=cleaningFeeCheatsheetVisible(grouped,'c10');
+if(byCust.length!==2||byCust.some(row=>row.old_product_code==='A'&&row.price1===20)) process.exit(20);
+const byLocName=cleaningFeeCheatsheetVisible(grouped,'二番');
+if(byLocName.length!==2||byLocName[0].price1!==5||byLocName[1].price1!==20) process.exit(21);
+if(cleaningFeeCheatsheetLocationButton(grouped[0])!=='確認 (2)') process.exit(22);
+if(cleaningFeeCheatsheetLocationButton(grouped[2])!=='確認 (1)') process.exit(23);
+if(cleaningFeeCheatsheetVisible(grouped,'十番').length!==1) process.exit(24);
+if(cleaningFeeCheatsheetVisible(grouped,'ワイ').length!==2) process.exit(25);
 process.stdout.write('ok');
 '''
         result = subprocess.run(['node', '-e', script], check=True, capture_output=True, text=True)
