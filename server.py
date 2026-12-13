@@ -1202,6 +1202,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     body=json.loads(self.rfile.read(length))
                     if not isinstance(body,dict):raise ValueError('送信する内容を確認してください。')
                     import web_request_organizations as rental_orgs
+                    from rental_management import legacy_department_import as rental_dept
                     org=rental_orgs.read(c)
                     if path=='/api/rental/legacy_import_preview':
                         rental_legacy.attach_department_libraries(data, c)
@@ -1209,6 +1210,12 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     if path=='/api/rental/legacy_import':
                         rental_legacy.attach_department_libraries(data, c)
                         return self.reply(200,rental_legacy.apply(RENTAL_DB,data,real,body,backup_dir=ROOT/'data'/'backups',org=org))
+                    if path=='/api/rental/legacy_department_import_preview':
+                        rental_legacy.attach_department_libraries(data, c)
+                        return self.reply(200,rental_dept.preview(c,RENTAL_DB,data,body,org=org))
+                    if path=='/api/rental/legacy_department_import':
+                        rental_legacy.attach_department_libraries(data, c)
+                        return self.reply(200,rental_dept.apply(c,RENTAL_DB,data,real,body,org=org))
                     if path=='/api/rental/idcode_import_preview':
                         return self.reply(200,rental_idcode.preview(RENTAL_DB,data,body,org=org))
                     return self.reply(200,rental_idcode.apply(RENTAL_DB,data,real,body,backup_dir=ROOT/'data'/'backups',org=org))
@@ -1866,7 +1873,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if migration.is_busy() and not route.startswith('/api/migration/'):
             return self.reply(503, {'error':'移行処理の実行中です。完了するまで操作を待ってください。'})
         if route == '/api/rental/save':return self.serve_rental(route,save=True)
-        if route in ('/api/rental/legacy_import_preview','/api/rental/legacy_import','/api/rental/idcode_import_preview','/api/rental/idcode_import'):return self.serve_rental(route,legacy=True)
+        if route in ('/api/rental/legacy_import_preview','/api/rental/legacy_import','/api/rental/legacy_department_import_preview','/api/rental/legacy_department_import','/api/rental/idcode_import_preview','/api/rental/idcode_import'):return self.serve_rental(route,legacy=True)
         if route == '/api/rental/reset_wearers_units':return self.serve_rental(route, reset=True)
         if route == '/api/contact-note': return self.serve_personal_note(save=True, shared=True)
         if route == '/api/personal-formats': return self.serve_personal_formats(save=True)
