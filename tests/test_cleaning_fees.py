@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import sqlite3
+import subprocess
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -230,6 +231,47 @@ class SourceHooksTest(unittest.TestCase):
         self.assertIn('cleaning_fees_desk', desk)
         self.assertIn('20261213_cleaning_fee_upload_limit', server)
         self.assertNotIn('cleaning_fee', (ROOT / 'request-web.html').read_text(encoding='utf-8'))
+
+
+class FeeHistoryPopupTest(unittest.TestCase):
+    def test_history_opens_from_button_not_under_the_table(self):
+        js = (ROOT / 'request-web.js').read_text(encoding='utf-8')
+        css = (ROOT / 'request-web.css').read_text(encoding='utf-8')
+        head = js[js.index('company-cleaning-fee-head'):js.index('company-cleaning-fee-table')]
+        self.assertIn('id="cleaning-fee-history-open" hidden>料金変更履歴</button>', head)
+        self.assertLess(head.index('cleaning-fee-history-open'), head.index('cleaning-fee-cheatsheet-open'))
+        self.assertNotIn('id="company-cleaning-fee-history"', js)
+        self.assertNotIn('loadFeeHistory', js)
+        block = js[js.index('function canViewCleaningFeeHistory'):js.index('function renderCompanyFeeTable')]
+        self.assertIn('document.body.append(box)', block)
+        self.assertIn('料金の変更履歴', block)
+        self.assertIn('id="cleaning-fee-history-close"', block)
+        self.assertIn("e.key==='Escape'", block)
+        self.assertIn('e.target===box', block)
+        self.assertIn("action:'cleaning_fees_history'", block)
+        self.assertIn('まだ変更履歴はありません。', block)
+        self.assertNotIn('touch(', block)
+        self.assertNotIn('pendingEditors', block)
+        table = js[js.index('function renderCompanyFeeTable'):js.index('let cleaningFeeCheatsheet')]
+        self.assertIn('syncCleaningFeeHistoryDialog()', table)
+        self.assertIn('historyBtn.hidden=!canViewCleaningFeeHistory()', table)
+        self.assertIn('openCleaningFeeHistory()', table)
+        self.assertNotIn('openCleaningFeeHistory', table.replace('openCleaningFeeHistory()', '', 1))
+        self.assertNotIn('company-cleaning-fee-history', table)
+        tab = js[js.index('function tab('):js.index("window.addEventListener('popstate'")]
+        self.assertIn('syncCleaningFeeHistoryDialog()', tab)
+        customer = js[js.index("$('#customer').onchange"):js.index('let draftCustomer')]
+        self.assertIn('syncCleaningFeeHistoryDialog()', customer)
+        self.assertIn('#cleaning-fee-history-dialog', js[js.index('function cleaningFeeCheatsheetAffectsFeeDraft'):js.index('function cleaningFeeCheatsheetAllowed')])
+        self.assertIn('.company-cleaning-fee-actions{display:flex', css)
+        self.assertIn('.cleaning-fee-history-dialog{width:min(920px,94vw)', css)
+        self.assertIn('.cleaning-fee-history-head{display:flex', css)
+        subprocess.run(['node', '--check', str(ROOT / 'request-web.js')], check=True)
+        result = subprocess.run(
+            ['node', str(ROOT / 'tests' / 'test_cleaning_fee_history_popup.js')],
+            cwd=ROOT, check=True, capture_output=True, text=True,
+        )
+        self.assertEqual(result.stdout.strip(), 'ok')
 
 
 if __name__ == '__main__':
