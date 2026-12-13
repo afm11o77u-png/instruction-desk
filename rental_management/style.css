@@ -96,6 +96,22 @@ label.off-master-size.checklabel input{width:auto;max-width:none}
 .rental-structure-dep{margin:0;padding:4px 6px;background:#f3f8f4;border:1px solid #d5e5da;border-radius:5px;min-width:0;overflow:hidden}
 .rental-structure-dep-name{display:block;font-size:12px;line-height:1.3;color:#253e35;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .rental-structure-dep-contract{display:block;font-size:11px;line-height:1.3;color:#526e5b;margin:0;padding:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.rental-structure-dep-contract[role=button]{cursor:pointer}
+.rental-structure-dep-contract[role=button]:hover,.rental-structure-dep-contract[role=button]:focus{color:#1e4937;text-decoration:underline;outline:2px solid #287050;outline-offset:1px}
+#menu-customer-name{margin:0 4px 4px;padding:8px 12px;font-weight:700;font-size:13px;line-height:1.4;color:#f4faf6;overflow-wrap:anywhere}
+#pick-rows tr.pick-row-current{background:#e5f3ea;box-shadow:inset 3px 0 #287050}
+#pick-rows tr.pick-row-current:hover{background:#d7eadf}
+#structure-contract-detail{margin-top:12px}
+.structure-contract-card{background:#fff;border:1px solid #dce6df;border-radius:10px;padding:14px 16px}
+.uniform-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;margin-top:8px}
+.uniform-card{display:grid;grid-template-columns:72px minmax(0,1fr);gap:10px;align-items:start;background:#f7faf7;border:1px solid #dce6df;border-radius:8px;padding:10px}
+.uniform-thumb,.uniform-thumb-empty{width:72px;height:72px;min-width:72px;min-height:72px;border-radius:6px;background:#eef4ef;border:1px solid #d5e5da;display:flex;align-items:center;justify-content:center;overflow:hidden;color:#6e8177;font-size:11px;text-align:center;line-height:1.3}
+.uniform-thumb img,.uniform-thumb-img{width:72px;height:72px;object-fit:cover;display:block}
+.uniform-card dl{margin:0}
+.uniform-card dl div{margin:0 0 2px}
+.uniform-card dt{display:inline;font-size:11px;color:#6b8375}
+.uniform-card dt::after{content:' '}
+.uniform-card dd{display:inline;margin:0;font-size:13px}
 .rental-structure-common .rental-structure-group-head{border-bottom-color:#c4d8cb}
 .rental-structure .org-diagram-size>label{display:block;flex:0 0 auto;margin:0;white-space:nowrap;font-size:13px}
 

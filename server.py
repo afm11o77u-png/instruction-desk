@@ -1469,7 +1469,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if re.fullmatch(r'/api/web-request/product-photo/\d+', path):
             with connect() as c:
                 u = self.session_user(c)
-                if not web_requests.can_open(u):
+                if not (web_requests.can_open(u) or rental_management.can_open(u)):
                     return self.reply(403, {'error':'主管理者・管理者・担当者だけが利用できます。'})
                 found = web_request_product_display.photo(c, int(path.rsplit('/',1)[1]))
             if not found: return self.reply(404, {'error':'写真がありません。'})

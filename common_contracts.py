@@ -32,6 +32,172 @@ def records(c, customer_ids):
     return result
 
 
+def _uses_department_library(c, customer_id):
+    return bool(
+        c.execute("SELECT 1 FROM sqlite_master WHERE name='web_request_department_library'").fetchone()
+        and c.execute('SELECT 1 FROM web_request_department_library WHERE customer_id=?', (customer_id,)).fetchone()
+    )
+
+
+def _shared_contract(contract):
+    """契約の比較・表示用。写真・説明・継承元（_source）は拠点差にしない。"""
+    if not isinstance(contract, dict):
+        return {}
+    shared = {key: copy.deepcopy(value) for key, value in contract.items() if key not in ('uniforms', '_source')}
+    uniforms = []
+    for uniform in contract.get('uniforms') or []:
+        if not isinstance(uniform, dict):
+            continue
+        uniforms.append({key: value for key, value in uniform.items() if key not in ('photo', 'description', '_source')})
+    shared['uniforms'] = uniforms
+    return shared
+
+
+def _contract_map(cfg):
+    found = {}
+    for dep in (cfg or {}).get('departments') or []:
+        if not isinstance(dep, dict) or not dep.get('id'):
+            continue
+        for contract in dep.get('contracts') or []:
+            if not isinstance(contract, dict) or not contract.get('id'):
+                continue
+            found[(dep['id'], contract['id'])] = (dep.get('name') or '', _shared_contract(contract))
+    return found
+
+
+def _contract_fingerprint(contract):
+    return json.dumps(contract, ensure_ascii=False, sort_keys=True, default=str)
+
+
+def _master_ref(customer_id, department_id, contract_key, node_id=None):
+    ref = f"{customer_id}:{department_id}:{contract_key}"
+    if node_id:
+        ref = f"scope:{node_id}:" + ref
+    return ref
+
+
+def _master_row(customer_id, department_id, department, contract_key, contract, *, node_id, scope_name, origin, applies):
+    ref = _master_ref(customer_id, department_id, contract_key, node_id)
+    return dict(
+        ref=ref, source_ref=ref, customer_id=customer_id, node_id=node_id,
+        department_id=department_id, department=department, contract_key=contract_key,
+        scope_name=scope_name, origin=origin, applies=list(applies), contract=contract,
+    )
+
+
+def master_records(c, customer_ids):
+    """会社の元契約へ、内容が同じ拠点を適用先として畳む。
+
+    内容が違う拠点と、会社版がなく拠点にだけある契約は origin='site_custom' の別行。
+    ライブラリにあって、どの拠点にも割り当てていない契約も会社版として残す。
+    """
+    import web_requests as web
+    import web_request_inheritance as inheritance
+    import web_request_organizations as organizations
+    import web_request_department_registry as registry
+    org = organizations.read(c)
+    result = []
+    for cid in customer_ids:
+        base = web.read_config(c, cid)
+        nodes = [n for n in org['nodes'] if n.get('customer_id') == cid]
+        sites = [n for n in nodes if n.get('kind') == 'site']
+        library_on = _uses_department_library(c, cid)
+        if library_on:
+            source_cfg = registry.library(c, base)['draft']
+        else:
+            source_cfg = base['draft']
+        company_map = _contract_map(source_cfg)
+        site_maps = []
+        for site in sites:
+            if library_on:
+                cfg = registry.configuration(c, base, org, site)
+            else:
+                cfg = inheritance.resolve(c, base, org, site['id'])[0]
+            site_maps.append((site, _contract_map(cfg)))
+        extras = []
+        if not library_on:
+            for node in nodes:
+                if node.get('kind') in ('site', 'company'):
+                    continue
+                if inheritance.record(c, node['id'])['draft']['mode'] != 'custom':
+                    continue
+                for key, (dep_name, shared) in _contract_map(inheritance.resolve(c, base, org, node['id'])[0]).items():
+                    extras.append((node, key, dep_name, shared))
+        ordered = []
+        seen = set()
+        for dep in (source_cfg or {}).get('departments') or []:
+            if not isinstance(dep, dict):
+                continue
+            for contract in dep.get('contracts') or []:
+                if not isinstance(contract, dict) or not dep.get('id') or not contract.get('id'):
+                    continue
+                key = (dep['id'], contract['id'])
+                if key not in seen:
+                    seen.add(key)
+                    ordered.append(key)
+        for _site, mapping in site_maps:
+            for key in mapping:
+                if key not in seen:
+                    seen.add(key)
+                    ordered.append(key)
+        for _node, key, _dep_name, _shared in extras:
+            if key not in seen:
+                seen.add(key)
+                ordered.append(key)
+        represented = set()
+        for _site, mapping in site_maps:
+            represented.update(mapping)
+        for key in ordered:
+            dep_id, contract_key = key
+            company = company_map.get(key)
+            if company:
+                dep_name, shared = company
+                fingerprint = _contract_fingerprint(shared)
+                applies = []
+                customs = []
+                for site, mapping in site_maps:
+                    found = mapping.get(key)
+                    if not found:
+                        continue
+                    if _contract_fingerprint(found[1]) == fingerprint:
+                        applies.append(dict(node_id=site['id'], name=site.get('name') or ''))
+                    else:
+                        customs.append((site, found))
+                result.append(_master_row(
+                    cid, dep_id, dep_name, contract_key, shared,
+                    node_id=None, scope_name='顧客共通', origin='company', applies=applies,
+                ))
+                for site, found in customs:
+                    result.append(_master_row(
+                        cid, dep_id, found[0] or dep_name, contract_key, found[1],
+                        node_id=site['id'], scope_name=site.get('name') or '',
+                        origin='site_custom', applies=[dict(node_id=site['id'], name=site.get('name') or '')],
+                    ))
+            else:
+                for site, mapping in site_maps:
+                    found = mapping.get(key)
+                    if not found:
+                        continue
+                    result.append(_master_row(
+                        cid, dep_id, found[0], contract_key, found[1],
+                        node_id=site['id'], scope_name=site.get('name') or '',
+                        origin='site_custom', applies=[dict(node_id=site['id'], name=site.get('name') or '')],
+                    ))
+        for node, key, dep_name, shared in extras:
+            if key in represented:
+                continue
+            company = company_map.get(key)
+            if company and _contract_fingerprint(company[1]) == _contract_fingerprint(shared):
+                continue
+            dep_id, contract_key = key
+            result.append(_master_row(
+                cid, dep_id, dep_name, contract_key, shared,
+                node_id=node['id'], scope_name=node.get('name') or '',
+                origin='site_custom', applies=[],
+            ))
+    return result
+
+
 def migrate(c, rental_path):
     """Idempotently preserve independent rental contracts in shared drafts, never publish."""
     import web_requests as web

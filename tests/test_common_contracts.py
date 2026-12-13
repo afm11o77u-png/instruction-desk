@@ -154,5 +154,110 @@ class CommonContractsTest(unittest.TestCase):
             left = [row[0] for row in c.execute('SELECT item_key FROM contract_custom_lines ORDER BY item_key')]
         self.assertEqual(left, ['cl:apron'])
 
+    def save_org(self, nodes):
+        import web_request_organizations as org
+        current = org.read(self.f.c)
+        org.save(self.f.c, dict(nodes=nodes, customer_scopes=[], staff_scopes=[]), current['version'], {1, 2}, {1, 2, 3}, self.user)
+
+    def test_master_records_fold_company_and_keep_site_custom(self):
+        import web_request_inheritance as inheritance
+        self.f.save()
+        self.save_org([
+            dict(id='company', kind='company', name='顧客', parent_id=None, customer_id=1),
+            dict(id='category', kind='region', name='直属', parent_id='company', customer_id=1),
+            dict(id='sapporo', kind='site', name='札幌店', parent_id='category', customer_id=1, site_type='店舗'),
+            dict(id='hakodate', kind='site', name='函館店', parent_id='category', customer_id=1, site_type='店舗'),
+        ])
+        parent = web.read_config(self.f.c, 1)['draft']
+        changed = copy.deepcopy(parent)
+        changed['departments'][0]['contracts'][0]['uniforms'][0]['default_qty'] = 8
+        changed['departments'][0]['contracts'].append(dict(
+            id='k-site', name='拠点だけ', kind='その他', active=True, service_type='CL',
+            uniforms=[dict(id='u-site', customer_product_id=None, display_name='拠点エプロン', description='', default_qty=None, sort_order=0, photo='', active=True, _source='札幌店')],
+        ))
+        payload = dict(mode='custom', patch=inheritance.difference(parent, changed))
+        self.f.c.execute("INSERT INTO web_request_scope_settings VALUES(?,?,1,?,NULL,'draft')", ('sapporo', 1, json.dumps(payload)))
+        self.f.c.commit()
+        masters = shared.master_records(self.f.c, {1})
+        company = next(row for row in masters if row['origin'] == 'company' and row['contract_key'] == 'k1')
+        self.assertEqual([item['node_id'] for item in company['applies']], ['hakodate'])
+        self.assertEqual(company['contract']['uniforms'][0]['default_qty'], 3)
+        self.assertNotIn('_source', company['contract']['uniforms'][0])
+        custom = next(row for row in masters if row['origin'] == 'site_custom' and row['contract_key'] == 'k1')
+        self.assertEqual(custom['node_id'], 'sapporo')
+        self.assertEqual(custom['contract']['uniforms'][0]['default_qty'], 8)
+        self.assertEqual(custom['applies'], [dict(node_id='sapporo', name='札幌店')])
+        only = next(row for row in masters if row['contract_key'] == 'k-site')
+        self.assertEqual(only['origin'], 'site_custom')
+        self.assertEqual(only['node_id'], 'sapporo')
+        self.assertEqual(only['contract']['uniforms'][0]['display_name'], '拠点エプロン')
+        self.assertFalse(any(row['node_id'] == 'hakodate' for row in masters))
+        data = self.data()
+        with rental.connection(self.path) as c:
+            self.assertEqual(c.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0], '7')
+        plain = rental.get(self.path, data, dict(entity='contracts', customer_id=1))
+        self.assertTrue(plain['rows'])
+        self.assertTrue(all(isinstance(row['id'], int) for row in plain['rows']))
+        master_page = rental.get(self.path, data, dict(entity='contracts', view='master', customer_id=1, q='拠点だけ'))
+        self.assertEqual(master_page['pageSize'], 50)
+        self.assertEqual([row['contract_key'] for row in master_page['rows']], ['k-site'])
+        self.assertIsNone(master_page['rows'][0]['contract']['uniforms'][0]['product_id'])
+        stock = rental.get(self.path, data, dict(entity='contracts', view='master', customer_id=1, q='通常契約'))
+        linked = next(row for row in stock['rows'] if row['origin'] == 'company')
+        self.assertEqual(linked['contract']['uniforms'][0]['product_id'], 1)
+        self.assertEqual(rental.get(self.path, data, dict(entity='contracts', view='master', customer_id=1, q='存在しない'))['total'], 0)
+        stopped = rental.get(self.path, data, dict(entity='contracts', view='master', customer_id=1, status='停止'))
+        self.assertEqual(stopped['total'], 0)
+        page2 = rental.get(self.path, data, dict(entity='contracts', view='master', customer_id=1, page=2))
+        self.assertEqual(page2['rows'], [])
+        self.assertGreater(page2['total'], 0)
+        self.assertEqual(page2['page'], 2)
+
+    def test_master_records_include_unassigned_library_contracts(self):
+        cfg = copy.deepcopy(self.f.cfg)
+        cfg['departments'].append(dict(
+            id='dep-free', name='未割当部署',
+            contracts=[dict(
+                id='k-free', name='未割当契約', kind='その他', active=False, service_type='レンタル', default_qty=1,
+                uniforms=[dict(id='u-free', customer_product_id=10, display_name='予備白衣', description='', default_qty=1, sort_order=0, photo='', active=True)],
+            )],
+        ))
+        self.f.save(cfg)
+        self.save_org([
+            dict(id='company', kind='company', name='顧客', parent_id=None, customer_id=1),
+            dict(id='category', kind='region', name='直属', parent_id='company', customer_id=1),
+            dict(id='sapporo', kind='site', name='札幌店', parent_id='category', customer_id=1, site_type='店舗'),
+            dict(id='hakodate', kind='site', name='函館店', parent_id='category', customer_id=1, site_type='店舗'),
+        ])
+        web.save(self.f.c, self.f.path, dict(action='department_library', customer_id=1, version=0, config=cfg), self.user)
+        web.save(self.f.c, self.f.path, dict(
+            action='assign_department', customer_id=1, department_id='dep1', operation='add',
+            library_version=1, targets=[dict(node_id='sapporo', version=0)],
+        ), self.user)
+        recorded = {row['contract_key'] for row in shared.records(self.f.c, {1})}
+        self.assertIn('k1', recorded)
+        self.assertNotIn('k-free', recorded)
+        masters = shared.master_records(self.f.c, {1})
+        company = next(row for row in masters if row['contract_key'] == 'k1')
+        self.assertEqual(company['origin'], 'company')
+        self.assertEqual(company['applies'], [dict(node_id='sapporo', name='札幌店')])
+        self.assertFalse(any(row['origin'] == 'site_custom' and row['contract_key'] == 'k1' for row in masters))
+        free = next(row for row in masters if row['contract_key'] == 'k-free')
+        self.assertEqual(free['origin'], 'company')
+        self.assertEqual(free['applies'], [])
+        self.assertEqual(free['department'], '未割当部署')
+        data = rental.catalog(self.f.c, self.f.path, self.user)
+        shared.synchronize(self.path, data)
+        active = rental.get(self.path, data, dict(entity='contracts', view='master', customer_id=1, status='有効'))
+        self.assertEqual([row['contract_key'] for row in active['rows']], ['k1'])
+        self.assertEqual(active['rows'][0]['contract']['uniforms'][0]['product_id'], 1)
+        stopped = rental.get(self.path, data, dict(entity='contracts', view='master', customer_id=1, status='停止'))
+        self.assertEqual([row['contract_key'] for row in stopped['rows']], ['k-free'])
+        plain = rental.get(self.path, data, dict(entity='contracts', customer_id=1))
+        self.assertTrue(all(isinstance(row['id'], int) for row in plain['rows']))
+        self.assertFalse(any('未割当契約' in row['name'] for row in plain['rows']))
+        with rental.connection(self.path) as c:
+            self.assertEqual(c.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0], '7')
+
 
 if __name__ == '__main__': unittest.main()
