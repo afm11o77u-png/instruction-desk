@@ -475,6 +475,9 @@ function renderCompanyFeeTable(){syncCleaningFeeCheatsheetVisibility();const hos
  loadFeeHistory()}
 
 let cleaningFeeCheatsheet={encoded:'',filename:'',items:[],loaded:false,openKey:''};
+let cleaningFeeCheatsheetWindow=null;
+let cleaningFeeCheatsheetOpening=false;
+let cleaningFeeCheatsheetRestoreHidden=false;
 function cleaningFeeCheatsheetVisible(items, term){
   const q=String(term??'').normalize('NFKC').trim().toLowerCase();
   if(!q)return items||[];
@@ -542,7 +545,7 @@ function cleaningFeeCheatsheetAllowed(pageMode, isAdmin){
   return pageMode==='settings'&&!!isAdmin;
 }
 function cleaningFeeCheatsheetMarkup(){
-  return '<div class="cleaning-fee-cheatsheet-bar"><span>顧客台帳カンペ</span><button type="button" id="cleaning-fee-cheatsheet-close">閉じる</button></div>'
+  return '<div class="cleaning-fee-cheatsheet-bar"><span>顧客台帳カンペ</span><span class="cleaning-fee-cheatsheet-bar-actions"><button type="button" id="cleaning-fee-cheatsheet-popout">別ウィンドウ</button><button type="button" id="cleaning-fee-cheatsheet-close">閉じる</button></span></div>'
     +'<div class="cleaning-fee-cheatsheet-tools"><div class="cleaning-fee-cheatsheet-files"><label>dbo_M_顧客台帳<input id="cleaning-fee-ledger-file" type="file" accept=".xlsx,.csv,.tsv,text/csv,text/tab-separated-values"></label><label>dbo_M_商品マスタ（任意）<input id="cleaning-fee-product-file" type="file" accept=".xlsx,.csv,.tsv,text/csv,text/tab-separated-values"></label><button type="button" id="cleaning-fee-cheatsheet-show">一覧を表示</button></div>'
     +'<label class="cleaning-fee-cheatsheet-filter">検索<input id="cleaning-fee-cheatsheet-filter" type="search" placeholder="顧客コード・商品コード・商品名" autocomplete="off"></label>'
     +'<p id="cleaning-fee-cheatsheet-count" class="cleaning-fee-cheatsheet-count"></p>'
@@ -558,12 +561,13 @@ function onCleaningFeeCheatsheetLocations(e){
   if(!close&&!openBtn)return;
   e.preventDefault();
   e.stopPropagation();
+  const panel=e.currentTarget.closest('#cleaning-fee-cheatsheet')||cleaningFeeCheatsheetPanel();
   if(close){
     cleaningFeeCheatsheet.openKey='';
     renderCleaningFeeCheatsheetRows();
     return;
   }
-  const term=$('#cleaning-fee-cheatsheet-filter')?.value||'';
+  const term=panel?.querySelector('#cleaning-fee-cheatsheet-filter')?.value||'';
   const shown=cleaningFeeCheatsheetVisible(cleaningFeeCheatsheet.items, term);
   const item=shown[Number(openBtn.dataset.cheatsheetLocations)];
   if(!item)return;
@@ -585,17 +589,162 @@ function toggleCleaningFeeCheatsheet(){
   if(!data.isAdmin)return notify('顧客台帳カンペは管理者が利用できます。');
   if(mode!=='settings')return;
   if(!draft||!cid())return notify('先に顧客を選択してください。');
+  if(cleaningFeeCheatsheetExternalAlive()){
+    try{cleaningFeeCheatsheetWindow.focus()}catch(e){}
+    return;
+  }
   const panel=ensureCleaningFeeCheatsheet();
   panel.hidden=!panel.hidden;
   if(!panel.hidden)renderCleaningFeeCheatsheetRows();
 }
+function cleaningFeeCheatsheetExternalAlive(){
+  const win=cleaningFeeCheatsheetWindow;
+  return !!(win&&win.closed!==true);
+}
+function cleaningFeeCheatsheetPanel(){
+  if(cleaningFeeCheatsheetExternalAlive()){
+    try{
+      const moved=cleaningFeeCheatsheetWindow.document.getElementById('cleaning-fee-cheatsheet');
+      if(moved)return moved;
+    }catch(e){}
+  }
+  return document.getElementById('cleaning-fee-cheatsheet');
+}
+function cleaningFeeCheatsheetHostCss(){
+  return 'html.cleaning-fee-cheatsheet-host,html.cleaning-fee-cheatsheet-host body{margin:0;height:100%;background:#fff}'
+    +'html.cleaning-fee-cheatsheet-host .cleaning-fee-cheatsheet{position:static;inset:auto;width:100%;height:100%;min-width:0;min-height:0;max-width:none;max-height:none;margin:0;border:0;border-radius:0;box-shadow:none;resize:none}'
+    +'html.cleaning-fee-cheatsheet-host .cleaning-fee-cheatsheet-bar{cursor:default}';
+}
+function applyCleaningFeeCheatsheetStyles(doc){
+  const root=doc&&doc.documentElement;
+  if(!root||root.dataset.cheatsheetStyled==='1')return;
+  const head=doc.head;
+  if(!head)return;
+  document.querySelectorAll('link[rel="stylesheet"]').forEach(node=>{
+    const link=doc.createElement('link');
+    link.rel='stylesheet';
+    link.href=node.href||node.getAttribute('href')||'';
+    if(link.href)head.appendChild(link);
+  });
+  const chunks=[];
+  document.querySelectorAll('style').forEach(node=>{if(node.textContent)chunks.push(node.textContent)});
+  try{
+    for(const sheet of document.styleSheets){
+      let text='';
+      try{text=[...sheet.cssRules].map(rule=>rule.cssText).join('\n')}catch(e){text=''}
+      if(text)chunks.push(text);
+      else if(sheet.href){
+        const link=doc.createElement('link');
+        link.rel='stylesheet';
+        link.href=sheet.href;
+        head.appendChild(link);
+      }
+    }
+  }catch(e){}
+  const style=doc.createElement('style');
+  style.setAttribute('data-cheatsheet-styles','1');
+  style.textContent=chunks.join('\n')+'\n'+cleaningFeeCheatsheetHostCss();
+  head.appendChild(style);
+  root.classList.add('cleaning-fee-cheatsheet-host');
+  root.dataset.cheatsheetStyled='1';
+}
+function prepareCleaningFeeCheatsheetDocument(win){
+  const doc=win&&win.document;
+  if(!doc)return null;
+  if(!doc.body){
+    doc.open();
+    doc.write('<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>顧客台帳カンペ</title></head><body></body></html>');
+    doc.close();
+  }
+  try{doc.title='顧客台帳カンペ'}catch(e){}
+  applyCleaningFeeCheatsheetStyles(doc);
+  return doc;
+}
+function restoreCleaningFeeCheatsheetPanel(){
+  const win=cleaningFeeCheatsheetWindow;
+  const hideOnRestore=cleaningFeeCheatsheetRestoreHidden;
+  cleaningFeeCheatsheetWindow=null;
+  cleaningFeeCheatsheetRestoreHidden=false;
+  let panel=null;
+  if(win){
+    try{panel=win.document&&win.document.getElementById('cleaning-fee-cheatsheet')}catch(e){panel=null}
+  }
+  if(!panel){
+    try{panel=document.getElementById('cleaning-fee-cheatsheet')}catch(e){panel=null}
+  }
+  if(panel&&panel.ownerDocument!==document){
+    try{document.body.append(panel)}catch(e){}
+  }
+  if(!panel)return null;
+  if(!cleaningFeeCheatsheetAllowed(mode, data&&data.isAdmin)||hideOnRestore)panel.hidden=true;
+  else panel.hidden=false;
+  return panel;
+}
+function closeCleaningFeeCheatsheetWindow(){
+  const win=cleaningFeeCheatsheetWindow;
+  if(!win)return;
+  if(win.closed!==true){
+    try{win.close()}catch(e){}
+  }
+  if(cleaningFeeCheatsheetWindow===win)restoreCleaningFeeCheatsheetPanel();
+}
+function mountCleaningFeeCheatsheetWindow(win, panel){
+  cleaningFeeCheatsheetWindow=win;
+  prepareCleaningFeeCheatsheetDocument(win);
+  panel.hidden=false;
+  const err=panel.querySelector('#cleaning-fee-cheatsheet-error');
+  if(err)err.textContent='';
+  win.document.body.append(panel);
+  const onGone=()=>{
+    if(cleaningFeeCheatsheetWindow!==win)return;
+    restoreCleaningFeeCheatsheetPanel();
+  };
+  win.addEventListener('pagehide', onGone);
+  win.addEventListener('unload', onGone);
+  try{win.focus()}catch(e){}
+}
+function cleaningFeeCheatsheetPopoutError(panel){
+  const err=panel&&panel.querySelector('#cleaning-fee-cheatsheet-error');
+  if(err)err.textContent='別ウィンドウを開けませんでした。ブラウザのポップアップブロックを解除してから、もう一度「別ウィンドウ」を押してください。';
+  if(panel)panel.hidden=false;
+}
+async function openCleaningFeeCheatsheetWindow(){
+  if(cleaningFeeCheatsheetExternalAlive()){
+    try{cleaningFeeCheatsheetWindow.focus()}catch(e){}
+    return cleaningFeeCheatsheetWindow;
+  }
+  if(cleaningFeeCheatsheetOpening)return null;
+  const panel=ensureCleaningFeeCheatsheet();
+  if(!panel)return null;
+  panel.hidden=false;
+  cleaningFeeCheatsheetOpening=true;
+  try{
+    let win=null;
+    if(window.documentPictureInPicture && typeof window.documentPictureInPicture.requestWindow === 'function'){
+      try{win=await window.documentPictureInPicture.requestWindow({width:760,height:560})}catch(e){win=null}
+    }
+    if(!win||win.closed===true){
+      try{win=window.open('', 'cleaning-fee-cheatsheet', 'popup=yes,width=760,height=560,resizable=yes,scrollbars=yes')}catch(e){win=null}
+    }
+    if(!win||win.closed===true){
+      cleaningFeeCheatsheetPopoutError(panel);
+      return null;
+    }
+    mountCleaningFeeCheatsheetWindow(win, panel);
+    return win;
+  }finally{
+    cleaningFeeCheatsheetOpening=false;
+  }
+}
 function syncCleaningFeeCheatsheetVisibility(){
-  const panel=$('#cleaning-fee-cheatsheet');
+  if(!cleaningFeeCheatsheetAllowed(mode, data&&data.isAdmin))closeCleaningFeeCheatsheetWindow();
+  const panel=cleaningFeeCheatsheetPanel();
   if(!panel)return;
   if(!cleaningFeeCheatsheetAllowed(mode, data&&data.isAdmin))panel.hidden=true;
 }
 function ensureCleaningFeeCheatsheet(){
-  let panel=$('#cleaning-fee-cheatsheet');
+  bindCleaningFeeCheatsheetPageLifecycle();
+  let panel=cleaningFeeCheatsheetPanel();
   if(panel)return panel;
   panel=document.createElement('section');
   panel.id='cleaning-fee-cheatsheet';
@@ -606,6 +755,11 @@ function ensureCleaningFeeCheatsheet(){
   document.body.append(panel);
   bindCleaningFeeCheatsheet(panel);
   return panel;
+}
+function bindCleaningFeeCheatsheetPageLifecycle(){
+  if(bindCleaningFeeCheatsheetPageLifecycle.done)return;
+  bindCleaningFeeCheatsheetPageLifecycle.done=true;
+  window.addEventListener('pagehide',()=>{closeCleaningFeeCheatsheetWindow()});
 }
 function bindCleaningFeeCheatsheetDrag(panel){
   const bar=panel.querySelector('.cleaning-fee-cheatsheet-bar');
@@ -621,8 +775,9 @@ function bindCleaningFeeCheatsheetDrag(panel){
   });
   bar.addEventListener('pointermove',e=>{
     if(!drag||e.pointerId!==drag.id)return;
-    const maxL=Math.max(0,window.innerWidth-panel.offsetWidth);
-    const maxT=Math.max(0,window.innerHeight-Math.min(panel.offsetHeight,48));
+    const view=panel.ownerDocument.defaultView||window;
+    const maxL=Math.max(0,view.innerWidth-panel.offsetWidth);
+    const maxT=Math.max(0,view.innerHeight-Math.min(panel.offsetHeight,48));
     const left=Math.min(Math.max(0,e.clientX-drag.dx),maxL);
     const top=Math.min(Math.max(0,e.clientY-drag.dy),maxT);
     panel.style.left=left+'px';
@@ -640,20 +795,33 @@ function bindCleaningFeeCheatsheet(panel){
   panel.addEventListener('input',e=>e.stopPropagation());
   panel.addEventListener('change',e=>e.stopPropagation());
   panel.addEventListener('click',e=>e.stopPropagation());
-  const list=$('#cleaning-fee-cheatsheet-body');
+  const list=panel.querySelector('#cleaning-fee-cheatsheet-body');
   if(list)list.addEventListener('click', onCleaningFeeCheatsheetLocations);
-  $('#cleaning-fee-cheatsheet-show').onclick=()=>{loadCleaningFeeCheatsheet().catch(e=>{$('#cleaning-fee-cheatsheet-error').textContent=e.message})};
-  $('#cleaning-fee-cheatsheet-close').onclick=()=>{panel.hidden=true};
-  $('#cleaning-fee-cheatsheet-filter').oninput=e=>{e.stopPropagation();renderCleaningFeeCheatsheetRows()};
+  const show=panel.querySelector('#cleaning-fee-cheatsheet-show');
+  if(show)show.onclick=()=>loadCleaningFeeCheatsheet().catch(e=>{const err=panel.querySelector('#cleaning-fee-cheatsheet-error');if(err)err.textContent=e.message});
+  const close=panel.querySelector('#cleaning-fee-cheatsheet-close');
+  if(close)close.onclick=()=>{
+    if(cleaningFeeCheatsheetExternalAlive()){
+      cleaningFeeCheatsheetRestoreHidden=true;
+      closeCleaningFeeCheatsheetWindow();
+    }
+    const back=cleaningFeeCheatsheetPanel()||panel;
+    if(back)back.hidden=true;
+  };
+  const filter=panel.querySelector('#cleaning-fee-cheatsheet-filter');
+  if(filter)filter.oninput=e=>{e.stopPropagation();renderCleaningFeeCheatsheetRows()};
+  const popout=panel.querySelector('#cleaning-fee-cheatsheet-popout');
+  if(popout)popout.onclick=()=>openCleaningFeeCheatsheetWindow();
   bindCleaningFeeCheatsheetDrag(panel);
 }
 async function loadCleaningFeeCheatsheet(){
-  const err=$('#cleaning-fee-cheatsheet-error');
+  const panel=cleaningFeeCheatsheetPanel();
+  const err=panel?panel.querySelector('#cleaning-fee-cheatsheet-error'):null;
   if(err)err.textContent='';
   if(!data.isAdmin)throw Error('顧客台帳カンペは管理者が利用できます。');
   if(!cid())throw Error('先に顧客を選択してください。');
-  const ledgerFile=$('#cleaning-fee-ledger-file')?.files?.[0];
-  const productFile=$('#cleaning-fee-product-file')?.files?.[0];
+  const ledgerFile=panel?.querySelector('#cleaning-fee-ledger-file')?.files?.[0];
+  const productFile=panel?.querySelector('#cleaning-fee-product-file')?.files?.[0];
   const tooBig=[cleaningFeeUploadLimitError(ledgerFile,'dbo_M_顧客台帳'),cleaningFeeUploadLimitError(productFile,'dbo_M_商品マスタ')].filter(Boolean);
   if(tooBig.length)throw Error(tooBig.join(' '));
   if(ledgerFile){
@@ -676,20 +844,22 @@ async function loadCleaningFeeCheatsheet(){
   renderCleaningFeeCheatsheet(result);
 }
 function renderCleaningFeeCheatsheet(result){
-  const err=$('#cleaning-fee-cheatsheet-error');
+  const panel=cleaningFeeCheatsheetPanel();
+  const err=panel?panel.querySelector('#cleaning-fee-cheatsheet-error'):null;
   if(err)err.textContent='';
   cleaningFeeCheatsheet.items=result.ledger_items||[];
   cleaningFeeCheatsheet.loaded=true;
   cleaningFeeCheatsheet.openKey='';
-  const panel=$('#cleaning-fee-cheatsheet');
   if(panel&&cleaningFeeCheatsheetAllowed(mode, data&&data.isAdmin))panel.hidden=false;
   renderCleaningFeeCheatsheetRows();
 }
 function renderCleaningFeeCheatsheetRows(){
-  const body=$('#cleaning-fee-cheatsheet-body');
-  const count=$('#cleaning-fee-cheatsheet-count');
+  const panel=cleaningFeeCheatsheetPanel();
+  if(!panel)return;
+  const body=panel.querySelector('#cleaning-fee-cheatsheet-body');
+  const count=panel.querySelector('#cleaning-fee-cheatsheet-count');
   if(!body)return;
-  const term=$('#cleaning-fee-cheatsheet-filter')?.value||'';
+  const term=panel.querySelector('#cleaning-fee-cheatsheet-filter')?.value||'';
   const all=cleaningFeeCheatsheet.items||[];
   const items=cleaningFeeCheatsheetVisible(all, term);
   if(count)count.textContent=cleaningFeeCheatsheet.loaded?cleaningFeeCheatsheetCountLabel(items.length, all.length, term):'';
