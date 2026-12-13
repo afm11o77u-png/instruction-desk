@@ -55,8 +55,9 @@
   let customerListTarget = null;
   let bootError = '';
   let structureCache = null;
-  let structureView = 'category';
+  let structureView = 'all';
   let structureCategoryKey = null;
+  let pendingLegacyHash = false;
 
   const titles = {
     contracts: '契約台帳',
@@ -332,8 +333,10 @@
         if (isPicking()) url.searchParams.set('view', 'pick');
       }
     }
-    const next = url.pathname + url.search;
-    if (next === location.pathname + location.search) return;
+    const keepHash = (pendingLegacyHash || location.hash === '#legacy-import') && isPicking() && PAGE_MODE !== 'uniforms';
+    const next = url.pathname + url.search + (keepHash ? '#legacy-import' : '');
+    const current = location.pathname + location.search + location.hash;
+    if (next === current) return;
     if (mode === 'push') history.pushState({ rental: true }, '', next);
     else history.replaceState({ rental: true }, '', next);
   }
@@ -426,9 +429,10 @@
       const title = `${dep.name}：${names.join('・')}`;
       return `<li class="rental-structure-dep" title="${esc(title)}">`
         + `<strong class="rental-structure-dep-name">${esc(dep.name)}</strong>`
-        + contracts.map((entry) =>
-          `<span class="rental-structure-dep-contract" data-structure-ref="${esc(entry.ref)}" role="button" tabindex="0">${esc(entry.contract.name)}</span>`
-        ).join('')
+        + contracts.map((entry) => {
+          const selected = structureContractRef === entry.ref ? ' is-selected' : '';
+          return `<span class="rental-structure-dep-contract${selected}" data-structure-ref="${esc(entry.ref)}" role="button" tabindex="0">${esc(entry.contract.name)}</span>`;
+        }).join('')
         + `</li>`;
     }).join('')}</ul>`;
   }
@@ -518,12 +522,20 @@
     return facts(items);
   }
 
+  function syncStructureContractSelection() {
+    document.querySelectorAll('.rental-structure-dep-contract').forEach((el) => {
+      el.classList.toggle('is-selected', !!structureContractRef && el.getAttribute('data-structure-ref') === structureContractRef);
+    });
+  }
+
   function closeStructureContract() {
     structureContractRef = null;
     const box = $('#structure-contract-detail');
-    if (!box) return;
-    box.hidden = true;
-    box.innerHTML = '';
+    if (box) {
+      box.hidden = true;
+      box.innerHTML = '';
+    }
+    syncStructureContractSelection();
   }
 
   function renderStructureContractDetail() {
@@ -532,6 +544,7 @@
     if (!structureVisible() || !structureContractRef) {
       box.hidden = true;
       box.innerHTML = '';
+      syncStructureContractSelection();
       return;
     }
     const entry = (catalog.common_contracts || []).find((x) =>
@@ -541,12 +554,15 @@
       box.hidden = true;
       box.innerHTML = '';
       structureContractRef = null;
+      syncStructureContractSelection();
       return;
     }
     box.hidden = false;
     box.innerHTML = `<article class="structure-contract-card">${contractSummaryHtml(entry.contract)}`
       + `<h3>対象制服</h3>${uniformCardsHtml(entry.contract)}</article>`;
     bindUniformPhotoErrors(box);
+    syncStructureContractSelection();
+    if (typeof box.scrollIntoView === 'function') box.scrollIntoView({ block: 'nearest' });
   }
 
   function toggleStructureContract(ref) {
@@ -609,7 +625,7 @@
 
   function resetStructureViewState() {
     structureCache = null;
-    structureView = 'category';
+    structureView = 'all';
     structureCategoryKey = null;
     const pop = $('#structure-category-pop');
     if (pop) pop.hidden = true;
@@ -860,6 +876,39 @@
     if (home) home.setAttribute('href', id ? `/rental?customer_id=${id}&tab=home` : '/rental');
     if (contracts) contracts.setAttribute('href', id ? `/rental?customer_id=${id}&tab=contracts` : '/rental?tab=contracts');
     if (uniforms) uniforms.setAttribute('href', id ? `/rental/uniforms?customer_id=${id}` : '/rental/uniforms');
+    const legacy = $('#menu-legacy-import');
+    if (legacy) legacy.setAttribute('href', legacyImportHref());
+  }
+
+  function legacyImportHref() {
+    if (PAGE_MODE === 'uniforms') {
+      return selectedCustomerId
+        ? `/rental?customer_id=${selectedCustomerId}&view=pick#legacy-import`
+        : '/rental?view=pick#legacy-import';
+    }
+    return '#legacy-import';
+  }
+
+  function scrollLegacyImportIntoView() {
+    if (location.hash !== '#legacy-import' || PAGE_MODE === 'uniforms') return;
+    const box = $('#legacy-import');
+    if (!box || box.hidden) return;
+    if (typeof box.scrollIntoView === 'function') box.scrollIntoView({ block: 'nearest' });
+  }
+
+  function openLegacyImport() {
+    if (!catalog.canImport || PAGE_MODE === 'uniforms') return;
+    pendingLegacyHash = true;
+    try {
+      if (!isPicking()) {
+        if (openCustomerPicker() === false) return;
+      } else {
+        syncUrl('replace');
+      }
+    } finally {
+      pendingLegacyHash = false;
+    }
+    scrollLegacyImportIntoView();
   }
 
   function syncPageIdentity() {
@@ -878,6 +927,8 @@
     $('#customer-workspace').hidden = onPick;
     const legacyBox = $('#legacy-import');
     if (legacyBox) legacyBox.hidden = uniformsPage || !onPick || !catalog.canImport;
+    const legacyMenu = $('#menu-legacy-import');
+    if (legacyMenu) legacyMenu.hidden = !catalog.canImport;
     const resetOpen = $('#wearer-reset-open');
     if (resetOpen) resetOpen.hidden = !catalog.canImport;
     const pickBtn = $('#pick-customer');
@@ -1019,7 +1070,7 @@
   }
 
   function openCustomerPicker({ historyMode = 'push' } = {}) {
-    if (editor?.entity && dirty && !confirmLeaveDirty()) return;
+    if (editor?.entity && dirty && !confirmLeaveDirty()) return false;
     if (editor) {
       dirty = false;
       editor = null;
@@ -1031,13 +1082,14 @@
       syncUrl(historyMode);
       syncWorkspaceChrome();
       refresh();
-      return;
+      return true;
     }
     pickerOpen = true;
     showBootError('');
     syncUrl(historyMode);
     syncWorkspaceChrome();
     refresh();
+    return true;
   }
 
   function clearCustomer({ historyMode = 'push' } = {}) {
@@ -2239,6 +2291,12 @@
   $('#change-customer').onclick = () => openCustomerPicker();
   const menuChange = $('#menu-change-customer');
   if (menuChange) menuChange.onclick = () => openCustomerPicker();
+  $('#menu-legacy-import')?.addEventListener('click', (e) => {
+    if (PAGE_MODE === 'uniforms') return;
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    openLegacyImport();
+  });
   document.querySelectorAll('.rental-menu a[data-tab]').forEach((link) => {
     link.addEventListener('click', (e) => {
       if (PAGE_MODE !== 'overview') return;
@@ -2603,6 +2661,7 @@
     }
     syncSharedContractLink();
     ensureStructureVisibleAndLoaded();
+    scrollLegacyImportIntoView();
   }
 
   window.addEventListener('popstate', () => {

@@ -210,13 +210,16 @@ async function boot(search = '/rental', { canWrite = true, lastCustomer = undefi
       lines: [],
     },
   ]
-  const state = { calls: [], recordCalls: [], canWrite, customers, masters }
+  const state = { calls: [], recordCalls: [], canWrite, customers, masters, scrolls: [] }
   const dom = new JSDOM(HTML, { url: 'http://local' + search, runScripts: 'outside-only' })
   const { window } = dom
   window.HTMLDialogElement.prototype.showModal = function showModal() { this.open = true }
   window.HTMLDialogElement.prototype.close = function close() { this.open = false }
   window.confirm = () => true
   window.fetch = makeFetch(state)
+  window.HTMLElement.prototype.scrollIntoView = function scrollIntoView(opts) {
+    state.scrolls.push({ id: this.id, block: opts && opts.block })
+  }
   if (lastCustomer !== undefined) {
     window.localStorage.setItem('instruction-desk.rental.last-customer-id', String(lastCustomer))
   }
@@ -266,8 +269,12 @@ function cardText(card, label) {
     assert.strictEqual(rental.getAttribute('role'), 'button')
     assert.strictEqual(rental.getAttribute('tabindex'), '0')
     assert.strictEqual(rental.textContent, '本店レンタル')
+    assert.ok(!rental.classList.contains('is-selected'))
+    const beforeScroll = ctx.state.scrolls.length
     rental.click()
     await settle()
+    assert.ok(rental.classList.contains('is-selected'))
+    assert.ok(ctx.state.scrolls.slice(beforeScroll).some((s) => s.id === 'structure-contract-detail' && s.block === 'nearest'))
     const detail = $('#structure-contract-detail')
     assert.strictEqual(detail.hidden, false)
     assert.ok(detail.textContent.includes('本店レンタル'))
@@ -300,6 +307,7 @@ function cardText(card, label) {
     rental.dispatchEvent(new ctx.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     await settle()
     assert.strictEqual($('#structure-contract-detail').hidden, true)
+    assert.ok(!rental.classList.contains('is-selected'))
     rental.click()
     await settle()
     assert.strictEqual($('#structure-contract-detail').hidden, false)

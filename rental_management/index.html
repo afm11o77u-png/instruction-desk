@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261213_uniforms_page">
+  <link rel="stylesheet" href="/rental/style.css?v=20261213_structure_import">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261213_ws_registry">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -29,6 +29,7 @@
           <a data-tab="uniforms" href="/rental/uniforms">着用者・制服</a>
           <button id="menu-change-customer" type="button">顧客を変える</button>
         </div>
+        <a id="menu-legacy-import" href="#legacy-import" hidden>データ取込</a>
       </nav>
     </aside>
 
@@ -164,11 +165,12 @@
                 </div>
               </div>
               <div class="structure-view-toggle" role="group" aria-label="構成図の表示">
-                <button type="button" data-structure-view="category" aria-pressed="true">カテゴリ別</button>
-                <button type="button" data-structure-view="all" aria-pressed="false">全体</button>
+                <button type="button" data-structure-view="category" aria-pressed="false">カテゴリ別</button>
+                <button type="button" data-structure-view="all" aria-pressed="true">全体</button>
               </div>
             </div>
             <div id="structure-body" class="rental-structure-frame" aria-live="polite"></div>
+            <p class="structure-contract-hint">契約名をクリックすると下に詳細が表示されます</p>
             <div id="structure-contract-detail" hidden></div>
           </section>
         </section>
@@ -350,7 +352,7 @@
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261207_idcode2"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
-  <script src="/rental/app.js?v=20261213_uniforms_page"></script>
+  <script src="/rental/app.js?v=20261213_structure_import"></script>
   <script src="/workspace-switcher.js?v=20261213_ws_registry"></script>
   <script src="/view-as-banner.js"></script>
 </body>

@@ -53,6 +53,7 @@ html,body{height:100%}
 @media(max-width:760px){
   .rental-side-nav{margin-bottom:12px}
   .rental-side-nav button,.rental-side-nav a{padding:10px 12px}
+  #menu-customer-name{grid-column:1/-1}
   .pick-toolbar{align-items:stretch}
   .pick-toolbar .pick-search,#pick-list-open,.pick-toggle{width:100%}
   .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -94,12 +95,15 @@ label.off-master-size.checklabel input{width:auto;max-width:none}
 .rental-structure-deps{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:4px;min-width:0}
 .rental-structure-dep{margin:0;padding:4px 6px;background:#f3f8f4;border:1px solid #d5e5da;border-radius:5px;min-width:0;overflow:hidden}
 .rental-structure-dep-name{display:block;font-size:12px;line-height:1.3;color:#253e35;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-.rental-structure-dep-contract{display:block;font-size:11px;line-height:1.3;color:#526e5b;margin:0;padding:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-.rental-structure-dep-contract[role=button]{cursor:pointer}
-.rental-structure-dep-contract[role=button]:hover,.rental-structure-dep-contract[role=button]:focus{color:#1e4937;text-decoration:underline;outline:2px solid #287050;outline-offset:1px}
-#menu-customer-name{margin:0 4px 4px;padding:8px 12px;font-weight:700;font-size:13px;line-height:1.4;color:#f4faf6;overflow-wrap:anywhere}
+.rental-structure-dep-contract{display:block;font-size:11px;line-height:1.3;color:#1e4937;margin:3px 0 0;padding:2px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;background:#e7f3ea;border:1px solid #b7d4c2;border-radius:999px;cursor:pointer}
+.rental-structure-dep-contract:hover,.rental-structure-dep-contract:focus{background:#d7eadf;border-color:#287050;color:#183c2c;outline:2px solid #287050;outline-offset:1px}
+.rental-structure-dep-contract.is-selected,.rental-structure-dep-contract.is-selected:hover,.rental-structure-dep-contract.is-selected:focus{background:#1e4937;color:#fff;border-color:#1e4937;font-weight:700;outline-color:#93c4a3}
+#menu-customer-name{margin:0 0 12px;padding:10px 12px 10px 14px;background:#fff;border-left:4px solid #93c4a3;border-radius:8px;color:#1e4937;font-weight:700;font-size:15px;line-height:1.4;overflow-wrap:anywhere;cursor:default}
+#menu-customer-name::before{content:'選択中の顧客';display:block;margin-bottom:2px;font-size:10px;font-weight:600;letter-spacing:.06em;color:#5d7a68}
+#menu-customer-name:hover{background:#fff;color:#1e4937}
 #pick-rows tr.pick-row-current{background:#e5f3ea;box-shadow:inset 3px 0 #287050}
 #pick-rows tr.pick-row-current:hover{background:#d7eadf}
+.structure-contract-hint{margin:8px 0 0;font-size:12px;line-height:1.4;color:#5a6f61}
 #structure-contract-detail{margin-top:12px}
 .structure-contract-card{background:#fff;border:1px solid #dce6df;border-radius:10px;padding:14px 16px}
 .uniform-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;margin-top:8px}
