@@ -103,12 +103,35 @@ def parse_product_key(key):
     return (cid, '', rest)
 
 
+def _optional_contract_id(value):
+    if value in (None, '') or isinstance(value, bool):
+        return None
+    try:
+        contract = int(value)
+    except (TypeError, ValueError):
+        return None
+    if contract <= 0:
+        return None
+    return contract
+
+
 def parse_choice(value):
-    """(contract_id or None, customer_product_id)。旧形式の商品IDだけも受け付ける。"""
+    """(contract_id or None, customer_product_id または 'cl:...' )。旧形式の商品IDだけも受け付ける。"""
     if isinstance(value, bool) or value is None:
         return None
     if isinstance(value, dict):
+        custom = value.get('custom_item_key')
+        if rental.is_custom_item_key(custom):
+            contract = _optional_contract_id(value.get('contract_id'))
+            if value.get('contract_id') not in (None, '') and contract is None:
+                return None
+            return (contract, custom)
         hid = value.get('customer_product_id', value.get('id'))
+        if rental.is_custom_item_key(hid):
+            contract = _optional_contract_id(value.get('contract_id'))
+            if value.get('contract_id') not in (None, '') and contract is None:
+                return None
+            return (contract, hid)
         contract_id = value.get('contract_id')
         if isinstance(hid, bool) or hid in (None, ''):
             return None
@@ -126,11 +149,17 @@ def parse_choice(value):
         return (None, value) if value > 0 else None
     if isinstance(value, str):
         text = value.strip()
+        if rental.is_custom_item_key(text):
+            return (None, text)
         if text.isdigit():
             number = int(text)
             return (None, number) if number > 0 else None
         if '|' in text:
             left, right = text.split('|', 1)
+            if rental.is_custom_item_key(right):
+                if left.isdigit() and int(left) > 0:
+                    return (int(left), right)
+                return None
             if left.isdigit() and right.isdigit():
                 contract, hid = int(left), int(right)
                 if contract > 0 and hid > 0:
@@ -268,14 +297,26 @@ def parse_product_master(raw, filename=''):
 
 
 def load_product_map(c, customer_id=None):
+    columns = {row[1] for row in c.execute('PRAGMA table_info(legacy_idcode_product_map)')}
+    custom_col = 'custom_item_key' in columns
+    fields = 'customer_id,old_product_code,customer_product_id' + (',custom_item_key' if custom_col else '')
     if customer_id is None:
-        rows = c.execute('SELECT customer_id,old_product_code,customer_product_id FROM legacy_idcode_product_map').fetchall()
+        rows = c.execute(f'SELECT {fields} FROM legacy_idcode_product_map').fetchall()
     else:
         rows = c.execute(
-            'SELECT customer_id,old_product_code,customer_product_id FROM legacy_idcode_product_map WHERE customer_id=?',
+            f'SELECT {fields} FROM legacy_idcode_product_map WHERE customer_id=?',
             (customer_id,),
         ).fetchall()
-    return {(r['customer_id'], r['old_product_code']): r['customer_product_id'] for r in rows}
+    result = {}
+    for row in rows:
+        custom = (row['custom_item_key'] or '') if custom_col else ''
+        if rental.is_custom_item_key(custom):
+            result[(row['customer_id'], row['old_product_code'])] = custom
+            continue
+        hid = int(row['customer_product_id'] or 0)
+        if hid > 0:
+            result[(row['customer_id'], row['old_product_code'])] = hid
+    return result
 
 
 def load_size_map(c):
@@ -287,14 +328,38 @@ def load_size_map(c):
 
 def save_maps(c, product_map, size_map):
     now = datetime.now().isoformat(timespec='seconds')
+    columns = {row[1] for row in c.execute('PRAGMA table_info(legacy_idcode_product_map)')}
+    has_custom = 'custom_item_key' in columns
     for (cid, code), hid in product_map.items():
         if hid is None:
             continue
-        c.execute(
-            'INSERT INTO legacy_idcode_product_map(customer_id,old_product_code,customer_product_id,updated_at) VALUES(?,?,?,?) '
-            'ON CONFLICT(customer_id,old_product_code) DO UPDATE SET customer_product_id=excluded.customer_product_id,updated_at=excluded.updated_at',
-            (cid, code, int(hid), now),
-        )
+        if rental.is_custom_item_key(hid):
+            if not has_custom:
+                continue
+            c.execute(
+                'INSERT INTO legacy_idcode_product_map(customer_id,old_product_code,customer_product_id,custom_item_key,updated_at) VALUES(?,?,?,?,?) '
+                'ON CONFLICT(customer_id,old_product_code) DO UPDATE SET customer_product_id=excluded.customer_product_id,custom_item_key=excluded.custom_item_key,updated_at=excluded.updated_at',
+                (cid, code, 0, hid, now),
+            )
+            continue
+        try:
+            number = int(hid)
+        except (TypeError, ValueError):
+            continue
+        if number <= 0:
+            continue
+        if has_custom:
+            c.execute(
+                'INSERT INTO legacy_idcode_product_map(customer_id,old_product_code,customer_product_id,custom_item_key,updated_at) VALUES(?,?,?,?,?) '
+                'ON CONFLICT(customer_id,old_product_code) DO UPDATE SET customer_product_id=excluded.customer_product_id,custom_item_key=excluded.custom_item_key,updated_at=excluded.updated_at',
+                (cid, code, number, '', now),
+            )
+        else:
+            c.execute(
+                'INSERT INTO legacy_idcode_product_map(customer_id,old_product_code,customer_product_id,updated_at) VALUES(?,?,?,?) '
+                'ON CONFLICT(customer_id,old_product_code) DO UPDATE SET customer_product_id=excluded.customer_product_id,updated_at=excluded.updated_at',
+                (cid, code, number, now),
+            )
     for (cid, code, old_size), size in size_map.items():
         if not size:
             continue
@@ -315,11 +380,14 @@ def customer_product_label(data, hid):
     return (p.get('code') or '') + ' / ' + name
 
 
-def import_product_label(data, product_names, old_product, hid):
-    """旧商品コード（と旧商品名）と、対応付けた在庫商品を1つの表示にする。"""
+def import_product_label(data, product_names, old_product, hid, custom_name=''):
+    """旧商品コード（と旧商品名）と、対応付けた在庫商品またはCL品目を1つの表示にする。"""
     old_name = (product_names or {}).get(old_product) or '' if old_product else ''
     old = ' '.join(part for part in (old_product, old_name) if part)
-    selected = customer_product_label(data, hid) if hid else ''
+    if rental.is_custom_item_key(hid):
+        selected = (custom_name or '').strip() or hid
+    else:
+        selected = customer_product_label(data, hid) if isinstance(hid, int) and hid > 0 else ''
     if old and selected:
         return old + ' → ' + selected
     return old or selected
@@ -491,9 +559,51 @@ def load_contract_choices(c, data):
             embroidery=fields['embroidery'],
             search=search,
             sizes=list((fields['product'] or {}).get('sizes') or []),
+            is_custom=False,
+            custom_item_key='',
+            display_name='',
+        ))
+    custom_rows = c.execute(
+        'SELECT ccl.item_key, ccl.display_name, ct.customer_id, ct.service_type '
+        'FROM contract_custom_lines ccl JOIN contracts ct ON ct.id=ccl.contract_id WHERE ct.active=1'
+    ).fetchall()
+    custom_labels = {}
+    custom_names = {}
+    for row in custom_rows:
+        item_key = row['item_key']
+        if not rental.is_custom_item_key(item_key):
+            continue
+        key = (int(row['customer_id']), item_key)
+        label = service_label_of(row['service_type'])
+        bucket = custom_labels.setdefault(key, set())
+        if label:
+            bucket.add(label)
+        custom_names.setdefault(key, row['display_name'])
+    for (customer_id, item_key), labels in custom_labels.items():
+        display_name = custom_names.get((customer_id, item_key)) or ''
+        service_types = [label for label in SERVICE_TYPE_ORDER if label in labels]
+        choices.append(dict(
+            id=item_key,
+            customer_id=customer_id,
+            customer_product_id=0,
+            product_id=0,
+            service_types=service_types,
+            label=display_name,
+            code='',
+            name=display_name,
+            color='',
+            embroidery='',
+            search=display_name,
+            sizes=[],
+            is_custom=True,
+            custom_item_key=item_key,
+            display_name=display_name,
         ))
     choices.sort(key=lambda h: (
-        h['code'], h['name'], h['color'], h['embroidery'], h['customer_product_id'],
+        1 if h.get('is_custom') else 0,
+        h['code'], h['name'], h['color'], h['embroidery'],
+        h.get('custom_item_key') or '',
+        int(h['customer_product_id'] or 0),
     ))
     return choices
 
@@ -509,6 +619,12 @@ def _service_types_for_label(label):
 
 
 def _contract_has_product(c, contract_id, customer_product_id):
+    if rental.is_custom_item_key(customer_product_id):
+        return c.execute(
+            'SELECT 1 FROM contract_custom_lines cl JOIN contracts ct ON ct.id=cl.contract_id '
+            'WHERE cl.contract_id=? AND cl.item_key=? AND ct.active=1',
+            (int(contract_id), customer_product_id),
+        ).fetchone() is not None
     return c.execute(
         'SELECT 1 FROM contract_lines cl JOIN contracts ct ON ct.id=cl.contract_id '
         'WHERE cl.contract_id=? AND cl.customer_product_id=? AND ct.active=1',
@@ -517,13 +633,22 @@ def _contract_has_product(c, contract_id, customer_product_id):
 
 
 def _candidate_contract_ids(c, customer_id, customer_product_id, service_label):
-    rows = c.execute(
-        'SELECT ct.id, ct.service_type FROM contract_lines cl '
-        'JOIN contracts ct ON ct.id=cl.contract_id '
-        'WHERE ct.customer_id=? AND ct.active=1 AND cl.customer_product_id=? '
-        'ORDER BY ct.id',
-        (int(customer_id), int(customer_product_id)),
-    ).fetchall()
+    if rental.is_custom_item_key(customer_product_id):
+        rows = c.execute(
+            'SELECT ct.id, ct.service_type FROM contract_custom_lines cl '
+            'JOIN contracts ct ON ct.id=cl.contract_id '
+            'WHERE ct.customer_id=? AND ct.active=1 AND cl.item_key=? '
+            'ORDER BY ct.id',
+            (int(customer_id), customer_product_id),
+        ).fetchall()
+    else:
+        rows = c.execute(
+            'SELECT ct.id, ct.service_type FROM contract_lines cl '
+            'JOIN contracts ct ON ct.id=cl.contract_id '
+            'WHERE ct.customer_id=? AND ct.active=1 AND cl.customer_product_id=? '
+            'ORDER BY ct.id',
+            (int(customer_id), int(customer_product_id)),
+        ).fetchall()
     found = []
     seen = set()
     for row in rows:
@@ -969,8 +1094,16 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
     with rental.connection(path) as c:
         stored_products = load_product_map(c)
         stored_sizes = load_size_map(c)
+        custom_names = {}
+        for row in c.execute(
+            'SELECT ct.customer_id, cl.item_key, cl.display_name '
+            'FROM contract_custom_lines cl JOIN contracts ct ON ct.id=cl.contract_id '
+            'WHERE ct.active=1 ORDER BY cl.id'
+        ):
+            custom_names.setdefault((int(row['customer_id']), row['item_key']), row['display_name'])
         for (cid, code), hid in stored_products.items():
-            product_map.setdefault((cid, '', code), (None, int(hid)))
+            if rental.is_custom_item_key(hid) or (isinstance(hid, int) and hid > 0):
+                product_map.setdefault((cid, '', code), (None, hid))
         for key, value in stored_sizes.items():
             size_map.setdefault(key, value)
 
@@ -1064,10 +1197,18 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
             groups[key]['lines'].append(_detail_line(wearer, kid, master, old_size, cells, ledger))
 
             choice = lookup_choice(product_map, cid, service, old_product)
-            hid = choice[1] if choice else None
+            ref = choice[1] if choice else None
+            custom_key = ref if rental.is_custom_item_key(ref) else ''
+            hid = ref if isinstance(ref, int) and ref > 0 else None
             size = ''
             size_choice = ''
-            if hid:
+            custom_name = custom_names.get((cid, custom_key), '') if custom_key else ''
+            if custom_key:
+                if not custom_name:
+                    custom_key = ''
+                else:
+                    size = clip_size(old_size)
+            elif hid:
                 h = next((x for x in data['handles'] if x['id'] == hid and x['customer_id'] == cid), None)
                 p = next((x for x in data['products'] if h and x['id'] == h['product_id']), None)
                 if not h or not p:
@@ -1102,9 +1243,11 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                 continue
 
             contract_id = None
-            if hid and size and loan_mode in ('active', 'closed'):
+            product_ref = custom_key or hid
+            size_ready = bool(custom_key) or bool(size)
+            if product_ref and size_ready and loan_mode in ('active', 'closed'):
                 contract_id = resolve_contract_id(
-                    c, data, wearer, cid, service, hid,
+                    c, data, wearer, cid, service, product_ref,
                     wearer_links.get(wearer['id'], set()),
                     org,
                 )
@@ -1114,7 +1257,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                         reason=NOT_ON_CUSTOMER_CONTRACT,
                         customer_name=customer_names.get(cid, ''),
                         contract_names=[],
-                        product_label=import_product_label(data, product_names, old_product, hid),
+                        product_label=import_product_label(data, product_names, old_product, product_ref, custom_name),
                     ))
                     continue
 
@@ -1125,14 +1268,16 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
             actions.append(dict(
                 row=row_no,
                 kind='new',
-                ready=bool(hid and size),
-                off_master=size_choice == KEEP_OLD_SIZE,
+                ready=bool(custom_key) or bool(hid and size),
+                off_master=False if custom_key else size_choice == KEEP_OLD_SIZE,
                 payload=dict(
                     customer_id=cid,
                     wearer_id=wearer['id'],
                     barcode=master,
                     external_key=external_key,
-                    customer_product_id=hid,
+                    customer_product_id=0 if custom_key else hid,
+                    custom_item_key=custom_key,
+                    custom_item_name=custom_name if custom_key else '',
                     size=size,
                     branch_no=branch,
                     inseam_cm=inseam_cm,
@@ -1145,7 +1290,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                     returned_date=returned_date,
                     ownership='未確認',
                     notes='',
-                    allow_off_master_size=1 if size_choice == KEEP_OLD_SIZE else 0,
+                    allow_off_master_size=0 if custom_key else (1 if size_choice == KEEP_OLD_SIZE else 0),
                     contract_id=contract_id,
                 ),
                 legacy=legacy_payload,
@@ -1156,29 +1301,46 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
     unresolved_sizes = 0
     for (cid, service, code), info in sorted(groups.items(), key=lambda x: (x[0][0], x[0][1], x[0][2])):
         choice = lookup_choice(product_map, cid, service, code)
-        hid = choice[1] if choice else None
-        handle = next((x for x in data['handles'] if x['id'] == hid and x['customer_id'] == cid), None) if hid else None
-        product = next((x for x in data['products'] if handle and x['id'] == handle['product_id']), None)
-        size_choices = []
-        if not handle or not product:
+        ref = choice[1] if choice else None
+        custom_key = ref if rental.is_custom_item_key(ref) else ''
+        custom_name = custom_names.get((cid, custom_key), '') if custom_key else ''
+        if custom_key and not custom_name:
+            custom_key = ''
             unresolved_products += 1
-            hid = None
-        for old_size in sorted(info['old_sizes']):
-            mapped = size_map.get((cid, code, old_size), '')
-            resolved = resolve_size(product, old_size, mapped) if product else ''
-            if resolved:
-                size_map[(cid, code, old_size)] = resolved
-            if product and not resolved:
-                unresolved_sizes += 1
-            stock = list(product.get('sizes') or []) if product else []
-            size_choices.append(dict(
-                old_size=old_size,
-                size=resolved or '',
-                needs_pick=bool(product and resolved == KEEP_OLD_SIZE),
-                options=stock + ([KEEP_OLD_SIZE] if product else []),
-                rows=sorted(info['size_rows'].get(old_size, [])),
-            ))
-        selected = _product_choice_text(data, hid) if hid else ''
+        hid = ref if isinstance(ref, int) and ref > 0 else None
+        size_choices = []
+        if custom_key:
+            for old_size in sorted(info['old_sizes']):
+                size_choices.append(dict(
+                    old_size=old_size,
+                    size=clip_size(old_size),
+                    needs_pick=False,
+                    options=[],
+                    rows=sorted(info['size_rows'].get(old_size, [])),
+                ))
+            selected = custom_name
+        else:
+            handle = next((x for x in data['handles'] if x['id'] == hid and x['customer_id'] == cid), None) if hid else None
+            product = next((x for x in data['products'] if handle and x['id'] == handle['product_id']), None)
+            if not handle or not product:
+                unresolved_products += 1
+                hid = None
+            for old_size in sorted(info['old_sizes']):
+                mapped = size_map.get((cid, code, old_size), '')
+                resolved = resolve_size(product, old_size, mapped) if product else ''
+                if resolved:
+                    size_map[(cid, code, old_size)] = resolved
+                if product and not resolved:
+                    unresolved_sizes += 1
+                stock = list(product.get('sizes') or []) if product else []
+                size_choices.append(dict(
+                    old_size=old_size,
+                    size=resolved or '',
+                    needs_pick=bool(product and resolved == KEEP_OLD_SIZE),
+                    options=stock + ([KEEP_OLD_SIZE] if product else []),
+                    rows=sorted(info['size_rows'].get(old_size, [])),
+                ))
+            selected = _product_choice_text(data, hid) if hid else ''
         group = dict(
             customer_id=cid,
             customer_name=customer_names.get(cid, ''),
@@ -1187,6 +1349,8 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
             old_product_name=product_names.get(code) or '',
             count=info['count'],
             customer_product_id=hid,
+            custom_item_key=custom_key,
+            is_custom=bool(custom_key),
             selected_label=selected,
             sizes=size_choices,
             lines=info['lines'][:DETAIL_LIMIT],
@@ -1273,20 +1437,36 @@ def backup_rental(path, backup_dir):
 def _insert_unit_and_loan(c, data, user, item):
     payload = item['payload']
     cid = payload['customer_id']
-    h, p = rental.handle(
-        data, cid, payload['customer_product_id'], payload['size'],
-        allow_off_master_size=bool(payload.get('allow_off_master_size')),
-    )
+    custom_key = payload.get('custom_item_key') or ''
+    if rental.is_custom_item_key(custom_key):
+        custom_name = str(payload.get('custom_item_name') or '').strip()
+        if not custom_name:
+            raise ValueError(NOT_ON_CUSTOMER_CONTRACT)
+        size = clip_size(payload.get('size') or '')
+        customer_product_id = 0
+        product_id = 0
+    else:
+        h, p = rental.handle(
+            data, cid, payload['customer_product_id'], payload['size'],
+            allow_off_master_size=bool(payload.get('allow_off_master_size')),
+        )
+        custom_key = ''
+        custom_name = ''
+        size = payload['size']
+        customer_product_id = h['id']
+        product_id = p['id']
     now = datetime.now().isoformat(timespec='seconds')
     unit_id = c.execute(
         'INSERT INTO units(customer_id,asset_code,barcode,customer_product_id,product_id,size,status,acquired_date,notes,'
-        'version,created_at,updated_at,external_key,ownership,inseam_cm,wash_count,branch_no,relabel_needed) '
-        'VALUES(?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,?,?)',
+        'version,created_at,updated_at,external_key,ownership,inseam_cm,wash_count,branch_no,relabel_needed,'
+        'custom_item_key,custom_item_name) '
+        'VALUES(?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?)',
         (
-            cid, 'PENDING', payload['barcode'], h['id'], p['id'], payload['size'], payload['status'],
+            cid, 'PENDING', payload['barcode'], customer_product_id, product_id, size, payload['status'],
             payload.get('acquired_date') or '', payload.get('notes') or '', now, now, payload['external_key'],
             payload.get('ownership') or '未確認', payload.get('inseam_cm'), int(payload.get('wash_count') or 0),
             payload.get('branch_no') or '', int(bool(payload.get('relabel_needed'))),
+            custom_key, custom_name,
         ),
     ).lastrowid
     asset = 'RU-' + str(unit_id).zfill(8)
@@ -1305,9 +1485,12 @@ def _insert_unit_and_loan(c, data, user, item):
     contract = rental.existing(c, 'contracts', contract_id, data)
     if contract['customer_id'] != cid or not contract.get('active', 1):
         raise ValueError(NOT_ON_CUSTOMER_CONTRACT)
-    if not c.execute(
+    if rental.is_custom_item_key(custom_key):
+        if not _contract_has_product(c, contract_id, custom_key):
+            raise ValueError(NOT_ON_CUSTOMER_CONTRACT)
+    elif not c.execute(
         'SELECT 1 FROM contract_lines WHERE contract_id=? AND customer_product_id=?',
-        (contract_id, h['id']),
+        (contract_id, customer_product_id),
     ).fetchone():
         raise ValueError(NOT_ON_CUSTOMER_CONTRACT)
     relation = '着用登録' if contract['service_type'] in ('CL', 'クリーニングのみ') else '貸与'
