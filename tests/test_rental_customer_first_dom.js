@@ -653,12 +653,14 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     assert.strictEqual(ok.$('.rental-menu [data-tab="contracts"]'), null)
     assert.strictEqual(ok.$('.rental-menu [data-tab="uniforms"]').getAttribute('href'), '/rental/uniforms?customer_id=1')
     const homeClick = new ok.window.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
-    try {
-      ok.$('.rental-menu [data-tab="home"]').dispatchEvent(homeClick)
-    } catch (err) {
-      if (!/navigation|Not implemented/i.test(String(err && err.message || err))) throw err
-    }
-    assert.strictEqual(homeClick.defaultPrevented, false)
+    ok.$('.rental-menu [data-tab="home"]').dispatchEvent(homeClick)
+    await settle()
+    assert.strictEqual(homeClick.defaultPrevented, true)
+    assert.strictEqual(ok.window.location.pathname, '/rental')
+    assert.strictEqual(ok.document.title, 'ユニフォーム管理 | 指示書デスク')
+    assert.strictEqual(ok.$('h1').textContent, 'ユニフォーム管理')
+    ok.$('.rental-menu [data-tab="uniforms"]').click()
+    await settle()
     assert.strictEqual(ok.window.location.pathname, '/rental/uniforms')
 
     ok.$('#change-customer').click()
@@ -829,6 +831,132 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
       uniformsBare.$('#menu-legacy-import').getAttribute('href'),
       '/rental?view=pick#legacy-import'
     )
+  }
+
+  // q: 概要と着用者・制服は通常クリックで画面内切替。修飾キーと中クリックはページ遷移のまま
+  {
+    const ctx = await boot('/rental?customer_id=1&tab=home')
+    await settle()
+    const overviewTitle = ctx.document.title
+    const overviewHeading = ctx.$('h1').textContent
+    const overviewLead = ctx.$('.page-title > div > p:not(.eyebrow)').textContent
+    assert.strictEqual(overviewTitle, 'ユニフォーム管理 | 指示書デスク')
+    assert.strictEqual(overviewHeading, 'ユニフォーム管理')
+    assert.ok(ctx.$('#structure-body').textContent.includes('本店'))
+    assert.strictEqual(ctx.$('#home').hidden, false)
+    assert.strictEqual(ctx.$('#ledger').hidden, true)
+
+    const toUniforms = new ctx.window.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
+    ctx.$('.rental-menu [data-tab="uniforms"]').dispatchEvent(toUniforms)
+    await settle()
+    assert.strictEqual(toUniforms.defaultPrevented, true)
+    assert.strictEqual(ctx.window.location.pathname, '/rental/uniforms')
+    assert.ok(ctx.window.location.search.includes('customer_id=1'))
+    assert.ok(!ctx.window.location.search.includes('tab='))
+    assert.strictEqual(ctx.$('#ledger').hidden, false)
+    assert.strictEqual(ctx.$('#home').hidden, true)
+    assert.strictEqual(ctx.document.title, '着用者・制服 | 指示書デスク')
+    assert.strictEqual(ctx.$('h1').textContent, '着用者・制服')
+    assert.ok(ctx.$('.page-title > div > p:not(.eyebrow)').textContent.includes('使っている制服'))
+    assert.ok(ctx.$('.rental-menu [data-tab="uniforms"]').classList.contains('active'))
+
+    const backHome = new ctx.window.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
+    ctx.state.blockOrg = true
+    const orgBefore = ctx.state.orgCalls.length
+    ctx.$('.rental-menu [data-tab="home"]').dispatchEvent(backHome)
+    await settle()
+    assert.strictEqual(backHome.defaultPrevented, true)
+    assert.strictEqual(ctx.window.location.pathname, '/rental')
+    assert.ok(ctx.window.location.search.includes('customer_id=1'))
+    assert.ok(ctx.window.location.search.includes('tab=home'))
+    assert.strictEqual(ctx.document.title, overviewTitle)
+    assert.strictEqual(ctx.$('h1').textContent, overviewHeading)
+    assert.strictEqual(ctx.$('.page-title > div > p:not(.eyebrow)').textContent, overviewLead)
+    assert.strictEqual(ctx.$('#home').hidden, false)
+    assert.strictEqual(ctx.$('#ledger').hidden, true)
+    assert.ok(ctx.$('#structure-body').textContent.includes('本店'))
+    assert.ok(!/読み込み中/.test(ctx.$('#structure-body').textContent), 'cached structure stays visible')
+    assert.ok(ctx.state.orgCalls.length > orgBefore, 'structure refetches behind the cache')
+    ctx.state.releaseOrg()
+    await settle()
+    assert.ok(ctx.$('#structure-body').textContent.includes('本店'))
+    assert.ok(!/読み込み中/.test(ctx.$('#structure-body').textContent))
+
+    ctx.window.history.back()
+    await settle()
+    assert.strictEqual(ctx.window.location.pathname, '/rental/uniforms')
+    assert.strictEqual(ctx.$('#ledger').hidden, false)
+    assert.strictEqual(ctx.$('#home').hidden, true)
+    assert.strictEqual(ctx.document.title, '着用者・制服 | 指示書デスク')
+    assert.strictEqual(ctx.$('h1').textContent, '着用者・制服')
+
+    ctx.window.history.back()
+    await settle()
+    assert.strictEqual(ctx.window.location.pathname, '/rental')
+    assert.ok(ctx.window.location.search.includes('tab=home'))
+    assert.strictEqual(ctx.document.title, overviewTitle)
+    assert.strictEqual(ctx.$('h1').textContent, overviewHeading)
+    assert.strictEqual(ctx.$('.page-title > div > p:not(.eyebrow)').textContent, overviewLead)
+    assert.strictEqual(ctx.$('#home').hidden, false)
+    assert.strictEqual(ctx.$('#ledger').hidden, true)
+
+    ctx.window.history.forward()
+    await settle()
+    assert.strictEqual(ctx.window.location.pathname, '/rental/uniforms')
+    assert.strictEqual(ctx.document.title, '着用者・制服 | 指示書デスク')
+    assert.strictEqual(ctx.$('#home').hidden, true)
+
+    const ctrl = new ctx.window.MouseEvent('click', {
+      bubbles: true, cancelable: true, button: 0, ctrlKey: true,
+    })
+    try {
+      ctx.$('.rental-menu [data-tab="home"]').dispatchEvent(ctrl)
+    } catch (err) {
+      if (!/navigation|Not implemented/i.test(String(err && err.message || err))) throw err
+    }
+    assert.strictEqual(ctrl.defaultPrevented, false)
+    assert.strictEqual(ctx.window.location.pathname, '/rental/uniforms')
+
+    const middle = new ctx.window.MouseEvent('click', { bubbles: true, cancelable: true, button: 1 })
+    try {
+      ctx.$('.rental-menu [data-tab="home"]').dispatchEvent(middle)
+    } catch (err) {
+      if (!/navigation|Not implemented/i.test(String(err && err.message || err))) throw err
+    }
+    assert.strictEqual(middle.defaultPrevented, false)
+    assert.strictEqual(ctx.window.location.pathname, '/rental/uniforms')
+
+    const meta = new ctx.window.MouseEvent('click', {
+      bubbles: true, cancelable: true, button: 0, metaKey: true,
+    })
+    try {
+      ctx.$('.rental-menu [data-tab="uniforms"]').dispatchEvent(meta)
+    } catch (err) {
+      if (!/navigation|Not implemented/i.test(String(err && err.message || err))) throw err
+    }
+    assert.strictEqual(meta.defaultPrevented, false)
+
+    ctx.window.history.back()
+    await settle()
+    assert.strictEqual(ctx.window.location.pathname, '/rental')
+    const ctrlUniforms = new ctx.window.MouseEvent('click', {
+      bubbles: true, cancelable: true, button: 0, ctrlKey: true,
+    })
+    try {
+      ctx.$('.rental-menu [data-tab="uniforms"]').dispatchEvent(ctrlUniforms)
+    } catch (err) {
+      if (!/navigation|Not implemented/i.test(String(err && err.message || err))) throw err
+    }
+    assert.strictEqual(ctrlUniforms.defaultPrevented, false)
+    assert.strictEqual(ctx.window.location.pathname, '/rental')
+    const middleUniforms = new ctx.window.MouseEvent('click', { bubbles: true, cancelable: true, button: 1 })
+    try {
+      ctx.$('.rental-menu [data-tab="uniforms"]').dispatchEvent(middleUniforms)
+    } catch (err) {
+      if (!/navigation|Not implemented/i.test(String(err && err.message || err))) throw err
+    }
+    assert.strictEqual(middleUniforms.defaultPrevented, false)
+    assert.strictEqual(ctx.window.location.pathname, '/rental')
   }
 
   console.log('ok')
