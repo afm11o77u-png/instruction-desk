@@ -541,10 +541,24 @@ def _merge_fee_prices(price_index, product_codes):
     return merged
 
 
+def _preview_wants_all_codes(d):
+    """全顧客のカンペ一覧。旧顧客コードを指定した呼び出しは従来の1件に留める。"""
+    if d.get('old_customer_code') not in (None, ''):
+        return False
+    value = d.get('all_codes')
+    if value is True or value == 1:
+        return True
+    if isinstance(value, str) and value.strip().lower() in ('1', 'true', 'yes'):
+        return True
+    return False
+
+
 def import_preview(c, stock_path, d, user, rental_path=None):
     """顧客台帳の 1円以上の単価をカンペとして返す。DBには書かない。
 
     料金表への突き合わせ（rows）も残す。画面のカンペは ledger_items を見る。
+    all_codes が真で旧顧客コード未指定のときは、削除行・空欄・0円以下を除いた
+    全顧客コードの1円以上を ledger_items にまとめる。各要素に old_customer_code を付ける。
     """
     from pathlib import Path
     import web_requests as w
@@ -697,8 +711,16 @@ def import_preview(c, stock_path, d, user, rental_path=None):
                 status_label=FEE_IMPORT_STATUS[status],
                 initial_checked=status == 'new',
             ))
-    ledger_items = idcode.fee_ledger_items(ledger, selected, product_names) if selected else []
-    if needs_code:
+    wants_all = _preview_wants_all_codes(d)
+    if wants_all:
+        ledger_items = idcode.fee_ledger_items(ledger, '', product_names, all_codes=True)
+    elif selected:
+        ledger_items = idcode.fee_ledger_items(ledger, selected, product_names)
+    else:
+        ledger_items = []
+    if wants_all:
+        message = '' if ledger_items else '1円以上の単価1がありません。'
+    elif needs_code:
         message = '旧顧客コードを選んでください。'
     elif not ledger_items:
         message = 'この旧顧客コードに、1円以上の単価1がありません。'

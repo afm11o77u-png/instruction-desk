@@ -107,7 +107,7 @@ $('#desk-customer-pick').onclick=()=>openCustomerList({selectedId:commonCustomer
 document.addEventListener('click',e=>{const button=e.target.closest('[data-common-destination]');if(button)goToCustomerService(button.dataset.commonDestination)});
 
 const pageNames={'customer-data':'顧客・契約のデータ管理',customers:'顧客一覧',order:'制服を依頼する',history:'依頼履歴',setup:'顧客・契約管理',organization:'顧客の組織構成・社内担当',settings:'部署・契約・制服',details:'拠点の詳細','web-settings':'WEB依頼'};
-function tab(id,updateHistory=true){if(id==='staff'){if(!leave())return false;location.href='/?module=desk&view=web-requests';return false;}const requestedSetup=id==='setup';if(requestedSetup)id='organization';if(id!==mode&&window.CustomerData&&!window.CustomerData.canLeave())return false;if(id!==mode&&window.SiteDetails&&!window.SiteDetails.canLeave())return false;if(['customer-data','customers','setup','settings','organization','details','web-settings'].includes(id)&&!sharedPage&&!isCustomerFacingPreview()){if(!leave())return false;const u=new URL(sharedSettingsUrl(),location.origin);u.searchParams.set('page',id);if(id==='web-settings')u.searchParams.delete('return_to');location.href=u.pathname+u.search;return false;}if(sharedPage&&!isCustomerFacingPreview()&&['order','history'].includes(id)){if(window.WebRequestOrganization&&!window.WebRequestOrganization.canLeave())return false;if(!leave())return false;const u=new URL('/request-web',location.origin);u.searchParams.set('page',id);const customer=mode==='organization'?Number($('#org-root-customer').value)||cid():cid();if(customer)u.searchParams.set('customer_id',customer);location.href=u.pathname+u.search;return false;}if(!Object.hasOwn(pageNames,id))id='order';if(isCustomerFacingPreview()&&['customer-data','customers','setup','settings','organization','details','web-settings'].includes(id))return false;if(id!==mode){if(window.WebRequestOrganization&&!window.WebRequestOrganization.canLeave())return false;if(!leave())return false;if(sharedPage&&mode==='organization'&&Number($('#org-root-customer').value))chooseCustomer(Number($('#org-root-customer').value));if(sharedPage&&id==='organization')$('#org-root-customer').value=String(cid()||'');if(sharedPage&&id==='web-settings'&&cid()&&!Number($('#org-root-customer').value))$('#org-root-customer').value=String(cid());mode=id;scopeOptions();draft=profile()?clone(profile().draft):null;document.querySelector('.hero').hidden=id!=='order';document.querySelector('.context p').textContent=id==='settings'?'設定する顧客・部署・契約を選んでください。':'選択した部署・契約の反映済み制服を表示します。';renderDepartments()}['order','history','customer-data','customers','setup','settings','organization','details','web-settings'].forEach(x=>$('#'+x)&&($('#'+x).hidden=x!==id));document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===id));$('.context').hidden=sharedPage||!['order','settings'].includes(id);syncOrderLayout();document.body.dataset.requestPage=id;document.title=pageNames[id]+(sharedPage?' | 指示書デスク':' | WEB依頼');window.WebRequestOrganization?.configurePanel(id);if(['organization','web-settings'].includes(id))window.WebRequestOrganization?.render();renderRecords();syncSharedLink();if(id==='customers')window.CustomerDirectory?.render();if(id==='customer-data')window.CustomerData?.render();if(id==='details')window.SiteDetails?.render();if(updateHistory||requestedSetup){const url=new URL(location.href);if(url.searchParams.get('page')!==id){url.searchParams.set('page',id);(requestedSetup||!updateHistory?history.replaceState:history.pushState).call(history,{page:id},'',url)}}return true}
+function tab(id,updateHistory=true){if(id==='staff'){if(!leave())return false;location.href='/?module=desk&view=web-requests';return false;}const requestedSetup=id==='setup';if(requestedSetup)id='organization';if(id!==mode&&window.CustomerData&&!window.CustomerData.canLeave())return false;if(id!==mode&&window.SiteDetails&&!window.SiteDetails.canLeave())return false;if(['customer-data','customers','setup','settings','organization','details','web-settings'].includes(id)&&!sharedPage&&!isCustomerFacingPreview()){if(!leave())return false;const u=new URL(sharedSettingsUrl(),location.origin);u.searchParams.set('page',id);if(id==='web-settings')u.searchParams.delete('return_to');location.href=u.pathname+u.search;return false;}if(sharedPage&&!isCustomerFacingPreview()&&['order','history'].includes(id)){if(window.WebRequestOrganization&&!window.WebRequestOrganization.canLeave())return false;if(!leave())return false;const u=new URL('/request-web',location.origin);u.searchParams.set('page',id);const customer=mode==='organization'?Number($('#org-root-customer').value)||cid():cid();if(customer)u.searchParams.set('customer_id',customer);location.href=u.pathname+u.search;return false;}if(!Object.hasOwn(pageNames,id))id='order';if(isCustomerFacingPreview()&&['customer-data','customers','setup','settings','organization','details','web-settings'].includes(id))return false;if(id!==mode){if(window.WebRequestOrganization&&!window.WebRequestOrganization.canLeave())return false;if(!leave())return false;if(sharedPage&&mode==='organization'&&Number($('#org-root-customer').value))chooseCustomer(Number($('#org-root-customer').value));if(sharedPage&&id==='organization')$('#org-root-customer').value=String(cid()||'');if(sharedPage&&id==='web-settings'&&cid()&&!Number($('#org-root-customer').value))$('#org-root-customer').value=String(cid());mode=id;scopeOptions();draft=profile()?clone(profile().draft):null;document.querySelector('.hero').hidden=id!=='order';document.querySelector('.context p').textContent=id==='settings'?'設定する顧客・部署・契約を選んでください。':'選択した部署・契約の反映済み制服を表示します。';renderDepartments()}['order','history','customer-data','customers','setup','settings','organization','details','web-settings'].forEach(x=>$('#'+x)&&($('#'+x).hidden=x!==id));document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===id));$('.context').hidden=sharedPage||!['order','settings'].includes(id);syncOrderLayout();document.body.dataset.requestPage=id;document.title=pageNames[id]+(sharedPage?' | 指示書デスク':' | WEB依頼');window.WebRequestOrganization?.configurePanel(id);if(['organization','web-settings'].includes(id))window.WebRequestOrganization?.render();renderRecords();syncSharedLink();if(id==='customers')window.CustomerDirectory?.render();if(id==='customer-data')window.CustomerData?.render();if(id==='details')window.SiteDetails?.render();if(updateHistory||requestedSetup){const url=new URL(location.href);if(url.searchParams.get('page')!==id){url.searchParams.set('page',id);(requestedSetup||!updateHistory?history.replaceState:history.pushState).call(history,{page:id},'',url)}}syncCleaningFeeCheatsheetVisibility();return true}
 window.addEventListener('popstate',()=>{const id=new URLSearchParams(location.search).get('page')||'order';if(!tab(id,false)){const url=new URL(location.href);url.searchParams.set('page',mode);history.pushState({page:mode},'',url)}});
 
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.tab)tab(b.dataset.tab);if(b.dataset.add){if(data.previewCanRequest===false)return notify('この利用者は閲覧のみです。');const p=products.find(x=>x.id===b.dataset.add),size=document.querySelector(`[data-size="${p.id}"]`).value,oldSize=isSizeExchange()?(document.querySelector(`[data-old-size="${p.id}"]`)?.value||''):'',qty=Number(document.querySelector(`[data-qty="${p.id}"]`).value);if(!Number.isInteger(qty)||qty<1||qty>99)return notify('数量は1〜99で入力してください。');const old=cart.find(x=>x.id===p.id&&x.size===size&&(x.old_size||'')===oldSize);if(old&&old.qty+qty>99)return notify('同じ商品の数量は99点までです。');if(old)old.qty+=qty;else cart.push({id:p.id,name:p.name,stock_name:p.stock_name||p.name,code:p.code||'',color:p.color,size,old_size:oldSize,qty,customer_product_id:p.customer_product_id,product_id:p.product_id,embroidery:p.embroidery,default_qty:p.contract_qty,hem_processing:!!p.hem_processing,processing_days:p.hem_processing?Number(p.processing_days)||0:0});renderCart();notify('ご依頼内容に追加しました。')}if(b.dataset.remove!==undefined){cart.splice(Number(b.dataset.remove),1);renderCart()}});
@@ -459,8 +459,8 @@ function renderAssignments(){$('#contract-product-bulk>p').textContent=orderQuan
 $('#customer').onchange=()=>{const next=$('#customer').value;if(!leave()){$('#customer').value=String(draftCustomer);syncCustomerSearch();return}draftCustomer=Number(next);scopeOptions();draft=profile()?clone(profile().draft):null;syncCustomerSearch();renderDepartments();syncSharedLink()};let draftCustomer=null;
 $('#request-type').onchange=renderContracts;
 function discardEditor(){if(pendingEditors.size&&!confirm('入力中の部署・契約・制服をまだ追加／変更していません。入力欄の変更を破棄しますか？'))return false;pendingEditors.clear();return true}$('#department').onchange=()=>{if(mode==='settings'){if(!discardEditor()){$('#department').value=shownDepartment;return}capture()}renderContracts()};$('#contract').onchange=()=>{if(mode==='settings'){if(!discardEditor()){$('#contract').value=shownContract;return}capture()}changeContract()};
-$('#settings').addEventListener('input',e=>{if(e.target.closest('#cleaning-fee-cheatsheet'))return;if(!['setting-search','uniform-photo'].includes(e.target.id)){touch();const form=e.target.closest('form');if(form)pendingEditors.add(form.id)}});
-$('#settings').addEventListener('change',e=>{if(['primary-staff','backup-staff','default-delivery','default-receive','default-note'].includes(e.target.id)||e.target.closest('#request-types'))capture()});
+$('#settings').addEventListener('input',e=>{if(!cleaningFeeCheatsheetAffectsFeeDraft(e.target))return;if(!['setting-search','uniform-photo'].includes(e.target.id)){touch();const form=e.target.closest('form');if(form)pendingEditors.add(form.id)}});
+$('#settings').addEventListener('change',e=>{if(!cleaningFeeCheatsheetAffectsFeeDraft(e.target))return;if(['primary-staff','backup-staff','default-delivery','default-receive','default-note'].includes(e.target.id)||e.target.closest('#request-types'))capture()});
 $('#dept-form').onsubmit=e=>{e.preventDefault();capture();if(!draft)return;const name=$('#dept-name').value.trim();if(!name)return;const existing=draft.departments.find(x=>departmentNameKey(x.name)===departmentNameKey(name));if(existing){pendingEditors.delete('dept-form');$('#department').value=existing.id;renderContracts();notify('この部署はすでに追加されています。追加済みの部署を選択しました。');return}const d={id:uid(),name,contracts:[]};draft.departments.push(d);touch();renderDepartments();$('#department').value=d.id;renderContracts();$('#dept-form').reset();$('#dept-name').focus()};
 $('#rename-dept').onclick=()=>{if(!dep())return notify('部署を選んでください。');capture();const name=$('#dept-name').value.trim();if(!name)return notify('部署名を入力してください。');if(draft.departments.some(x=>x.id!==dep().id&&departmentNameKey(x.name)===departmentNameKey(name)))return notify('同じ名前の部署がすでにあります。別の部署名を入力してください。');dep().name=name;touch();renderDepartments()};
 function savedContract(){return !!contract()&&!!profile()?.draft?.departments.some(d=>d.contracts.some(k=>k.id===contract().id))}
@@ -468,21 +468,21 @@ function parseFeeInput(raw){const s=String(raw??'').trim();if(!s)return null;if(
 function setUniformFee(uniformId,raw){const k=contract();if(!k||!feeEligible(k))return;const u=k.uniforms.find(x=>x.id===uniformId);if(!u)return;const fee=parseFeeInput(raw);if(fee==null)delete u.cleaning_fee;else u.cleaning_fee=fee;touch();renderCompanyFeeTable()}
 function feeSnapshot(cfg){const out={};(cfg?.departments||[]).forEach(d=>(d.contracts||[]).forEach(k=>{if(!feeEligible(k))return;(k.uniforms||[]).forEach(u=>{out[d.id+'|'+k.id+'|'+u.id]='cleaning_fee' in u?u.cleaning_fee:null})}));return out}
 function feeDiffLines(before,after){const keys=new Set([...Object.keys(before||{}),...Object.keys(after||{})]);const lines=[];const meta={};(draft?.departments||[]).forEach(d=>(d.contracts||[]).forEach(k=>{if(!feeEligible(k))return;(k.uniforms||[]).forEach(u=>{const key=d.id+'|'+k.id+'|'+u.id;const h=data.handles.find(x=>x.id===u.customer_product_id),p=data.products.find(x=>x.id===h?.product_id);meta[key]={dept:d.name,contract:k.name,product:u.display_name||p?.name||'商品',service:k.service_type}})}));for(const key of keys){if(!(key in (after||{})))continue;const a=after[key],b=key in (before||{})?before[key]:null;if(a===b)continue;const m=meta[key]||{dept:'',contract:'',product:key};lines.push(`${m.dept} / ${m.contract} / ${m.product}：${formatCleaningFee(b)} → ${formatCleaningFee(a)}`)}return lines}
-function ensureCompanyFeeTable(){let host=$('#company-cleaning-fees');if(host)return host;const settings=$('#settings');if(!settings)return null;host=document.createElement('section');host.id='company-cleaning-fees';host.className='company-cleaning-fees request-record';host.hidden=true;host.innerHTML='<div class="company-cleaning-fee-head"><h3>クリーニング料金表</h3><button type="button" id="cleaning-fee-cheatsheet-open" hidden>顧客台帳カンペ</button></div><p class="small">リース・CL・クリーニングのみの契約商品の料金です。編集は管理者だけできます。保存は「契約・制服の設定を保存」で確定します。</p><div id="company-cleaning-fee-table"></div><section id="cleaning-fee-cheatsheet" class="cleaning-fee-cheatsheet" hidden><div class="cleaning-fee-cheatsheet-files"><label>dbo_M_顧客台帳<input id="cleaning-fee-ledger-file" type="file" accept=".xlsx,.csv,.tsv,text/csv,text/tab-separated-values"></label><label>dbo_M_商品マスタ（任意）<input id="cleaning-fee-product-file" type="file" accept=".xlsx,.csv,.tsv,text/csv,text/tab-separated-values"></label><button type="button" id="cleaning-fee-cheatsheet-show">一覧を表示</button></div><label id="cleaning-fee-cheatsheet-code-label" hidden>旧顧客コード<select id="cleaning-fee-cheatsheet-code"></select></label><label class="cleaning-fee-cheatsheet-filter">絞り込み<input id="cleaning-fee-cheatsheet-filter" type="search" placeholder="旧商品コード・商品名" autocomplete="off"></label><p id="cleaning-fee-cheatsheet-error" class="small"></p><p class="small cleaning-fee-cheatsheet-note">0円・空欄・削除行は除いています。</p><div id="cleaning-fee-cheatsheet-body"></div></section><div id="company-cleaning-fee-history"></div>';const grid=settings.querySelector('.settings-grid')||settings;grid.append(host);return host}
+function ensureCompanyFeeTable(){let host=$('#company-cleaning-fees');if(host)return host;const settings=$('#settings');if(!settings)return null;host=document.createElement('section');host.id='company-cleaning-fees';host.className='company-cleaning-fees request-record';host.hidden=true;host.innerHTML='<div class="company-cleaning-fee-head"><h3>クリーニング料金表</h3><button type="button" id="cleaning-fee-cheatsheet-open" hidden>顧客台帳カンペ</button></div><p class="small">リース・CL・クリーニングのみの契約商品の料金です。編集は管理者だけできます。保存は「契約・制服の設定を保存」で確定します。</p><div id="company-cleaning-fee-table"></div><div id="company-cleaning-fee-history"></div>';const grid=settings.querySelector('.settings-grid')||settings;grid.append(host);return host}
 async function loadFeeHistory(){const box=$('#company-cleaning-fee-history');if(!box||!cid())return;if(!data.isAdmin&&!(data.user?.role==='sales'||data.user?.role==='owner'||data.user?.manage)){box.innerHTML='';return}try{const r=await api({action:'cleaning_fees_history',customer_id:cid()});const rows=r.history||[];box.innerHTML='<h4>料金の変更履歴</h4>'+(rows.length?'<table class="cleaning-fee-history"><thead><tr><th>日時</th><th>担当</th><th>契約</th><th>商品</th><th>変更</th></tr></thead><tbody>'+rows.map(h=>`<tr><td>${esc(h.at||'')}</td><td>${esc(h.actor||'')}</td><td>${esc(h.department_name||'')} / ${esc(h.contract_name||'')}</td><td>${esc(h.product_label||'')}</td><td>${esc(h.old_fee_label||formatCleaningFee(h.old_fee))} → ${esc(h.new_fee_label||formatCleaningFee(h.new_fee))}</td></tr>`).join('')+'</tbody></table>':'<p class="small">まだ変更履歴はありません。</p>')}catch(e){box.innerHTML='<p class="small">'+esc(e.message)+'</p>'}}
-function renderCompanyFeeTable(){const host=ensureCompanyFeeTable();if(!host)return;const show=sharedPage&&!!cid()&&!!draft;host.hidden=!show;if(!show)return;const admin=!!data.isAdmin;const cheatBtn=$('#cleaning-fee-cheatsheet-open');if(cheatBtn){cheatBtn.hidden=!admin;if(!cheatBtn.dataset.bound){cheatBtn.dataset.bound='1';cheatBtn.onclick=()=>toggleCleaningFeeCheatsheet();bindCleaningFeeCheatsheet()}if(cleaningFeeCheatsheet.customerId!=null&&cleaningFeeCheatsheet.customerId!==cid()){cleaningFeeCheatsheet.customerId=cid();cleaningFeeCheatsheet.code='';cleaningFeeCheatsheet.items=[];cleaningFeeCheatsheet.needsCode=false;cleaningFeeCheatsheet.message='';const cheatBody=$('#cleaning-fee-cheatsheet-body');if(cheatBody)cheatBody.innerHTML='';const codeLabel=$('#cleaning-fee-cheatsheet-code-label');if(codeLabel)codeLabel.hidden=true;const cheatErr=$('#cleaning-fee-cheatsheet-error');if(cheatErr)cheatErr.textContent=''}}const rows=[];(draft.departments||[]).forEach(d=>(d.contracts||[]).forEach(k=>{if(!feeEligible(k))return;(k.uniforms||[]).forEach(u=>{const h=data.handles.find(x=>x.id===u.customer_product_id),p=data.products.find(x=>x.id===h?.product_id);rows.push({d,k,u,label:u.display_name||p?.name||'商品',code:p?.code||''})})}));const box=$('#company-cleaning-fee-table');if(!rows.length){box.innerHTML='<p class="small">対象の契約商品がありません。</p>'}else{box.innerHTML='<table class="cleaning-fee-table"><thead><tr><th>部署</th><th>契約</th><th>取引区分</th><th>商品</th><th>料金（円）</th></tr></thead><tbody>'+rows.map(r=>{const fee='cleaning_fee' in r.u?r.u.cleaning_fee:null;const cell=admin?`<input type="number" min="0" max="1000000" step="1" inputmode="numeric" data-fee-key="${esc(r.d.id)}|${esc(r.k.id)}|${esc(r.u.id)}" value="${fee!=null?esc(String(fee)):''}" placeholder="未設定">`:`${esc(formatCleaningFee(fee))}`;return `<tr><td>${esc(r.d.name)}</td><td>${esc(r.k.name)}</td><td>${esc(r.k.service_type)}</td><td>${esc(r.label)}${r.code?' / '+esc(r.code):''}</td><td>${cell}</td></tr>`}).join('')+'</tbody></table>'}
+function renderCompanyFeeTable(){syncCleaningFeeCheatsheetVisibility();const host=ensureCompanyFeeTable();if(!host)return;const show=sharedPage&&!!cid()&&!!draft;host.hidden=!show;if(!show)return;const admin=!!data.isAdmin;const cheatBtn=$('#cleaning-fee-cheatsheet-open');if(cheatBtn){cheatBtn.hidden=!admin;if(!cheatBtn.dataset.bound){cheatBtn.dataset.bound='1';cheatBtn.onclick=()=>toggleCleaningFeeCheatsheet()}}const rows=[];(draft.departments||[]).forEach(d=>(d.contracts||[]).forEach(k=>{if(!feeEligible(k))return;(k.uniforms||[]).forEach(u=>{const h=data.handles.find(x=>x.id===u.customer_product_id),p=data.products.find(x=>x.id===h?.product_id);rows.push({d,k,u,label:u.display_name||p?.name||'商品',code:p?.code||''})})}));const box=$('#company-cleaning-fee-table');if(!rows.length){box.innerHTML='<p class="small">対象の契約商品がありません。</p>'}else{box.innerHTML='<table class="cleaning-fee-table"><thead><tr><th>部署</th><th>契約</th><th>取引区分</th><th>商品</th><th>料金（円）</th></tr></thead><tbody>'+rows.map(r=>{const fee='cleaning_fee' in r.u?r.u.cleaning_fee:null;const cell=admin?`<input type="number" min="0" max="1000000" step="1" inputmode="numeric" data-fee-key="${esc(r.d.id)}|${esc(r.k.id)}|${esc(r.u.id)}" value="${fee!=null?esc(String(fee)):''}" placeholder="未設定">`:`${esc(formatCleaningFee(fee))}`;return `<tr><td>${esc(r.d.name)}</td><td>${esc(r.k.name)}</td><td>${esc(r.k.service_type)}</td><td>${esc(r.label)}${r.code?' / '+esc(r.code):''}</td><td>${cell}</td></tr>`}).join('')+'</tbody></table>'}
  if(admin){box.querySelectorAll('input[data-fee-key]').forEach(input=>{input.onchange=()=>{const [depId,conId,uid]=input.dataset.feeKey.split('|');const dep=draft.departments.find(d=>d.id===depId);const k=dep?.contracts.find(x=>x.id===conId);const u=k?.uniforms.find(x=>x.id===uid);if(!u)return;try{const fee=parseFeeInput(input.value);if(fee==null)delete u.cleaning_fee;else u.cleaning_fee=fee;touch();renderAssignments()}catch(e){notify(e.message);input.value='cleaning_fee' in u&&u.cleaning_fee!=null?String(u.cleaning_fee):''}}})}
  loadFeeHistory()}
 
-let cleaningFeeCheatsheet={encoded:'',filename:'',code:'',items:[],customerId:null,fileStamp:'',needsCode:false,message:''};
-let cleaningFeeCheatsheetRendering=false;
+let cleaningFeeCheatsheet={encoded:'',filename:'',items:[],loaded:false};
 function cleaningFeeCheatsheetVisible(items, term){
   const q=String(term??'').normalize('NFKC').trim().toLowerCase();
   if(!q)return items||[];
   return (items||[]).filter(item=>{
+    const customer=String(item.old_customer_code||'').normalize('NFKC').toLowerCase();
     const code=String(item.old_product_code||'').normalize('NFKC').toLowerCase();
     const name=String(item.old_product_name||'').normalize('NFKC').toLowerCase();
-    return code.includes(q)||name.includes(q);
+    return customer.includes(q)||code.includes(q)||name.includes(q);
   });
 }
 function cleaningFeeCheatsheetPrice2Text(value){
@@ -491,7 +491,32 @@ function cleaningFeeCheatsheetPrice2Text(value){
   if(typeof value==='number')return Number(value).toLocaleString('ja-JP')+'円';
   return String(value);
 }
-function cleaningFeeLedgerStamp(file){return file?`${file.name}:${file.size}:${file.lastModified}`:''}
+function cleaningFeeCheatsheetCountLabel(shown, total, term){
+  const n=Number(shown)||0, all=Number(total)||0;
+  const q=String(term??'').trim();
+  if(!q||n===all)return all+'件';
+  return n+' / '+all+'件';
+}
+function cleaningFeeCheatsheetAffectsFeeDraft(target){
+  if(!target)return true;
+  if(typeof target.closest==='function'&&target.closest('#cleaning-fee-cheatsheet'))return false;
+  const id=target.id||'';
+  return id!=='cleaning-fee-ledger-file'&&id!=='cleaning-fee-product-file'&&id!=='cleaning-fee-cheatsheet-filter';
+}
+function cleaningFeeCheatsheetAllowed(pageMode, isAdmin){
+  return pageMode==='settings'&&!!isAdmin;
+}
+function cleaningFeeCheatsheetMarkup(){
+  return '<div class="cleaning-fee-cheatsheet-bar"><span>顧客台帳カンペ</span><button type="button" id="cleaning-fee-cheatsheet-close">閉じる</button></div>'
+    +'<div class="cleaning-fee-cheatsheet-tools"><div class="cleaning-fee-cheatsheet-files"><label>dbo_M_顧客台帳<input id="cleaning-fee-ledger-file" type="file" accept=".xlsx,.csv,.tsv,text/csv,text/tab-separated-values"></label><label>dbo_M_商品マスタ（任意）<input id="cleaning-fee-product-file" type="file" accept=".xlsx,.csv,.tsv,text/csv,text/tab-separated-values"></label><button type="button" id="cleaning-fee-cheatsheet-show">一覧を表示</button></div>'
+    +'<label class="cleaning-fee-cheatsheet-filter">検索<input id="cleaning-fee-cheatsheet-filter" type="search" placeholder="顧客コード・商品コード・商品名" autocomplete="off"></label>'
+    +'<p id="cleaning-fee-cheatsheet-count" class="cleaning-fee-cheatsheet-count"></p>'
+    +'<p id="cleaning-fee-cheatsheet-error" class="small"></p></div>'
+    +'<div id="cleaning-fee-cheatsheet-body" class="cleaning-fee-cheatsheet-scroll"></div>';
+}
+function cleaningFeeCheatsheetHeadHtml(){
+  return '<tr><th>顧客コード</th><th>商品コード</th><th>商品名</th><th>単価1</th><th>単価2</th></tr>';
+}
 function cleaningFeeUploadLimitError(file, label){
   if(file&&file.size>15000000)return label+'は15MB以下のファイルを選んでください。';
   return '';
@@ -504,25 +529,66 @@ async function encodeCleaningFeeFile(file){
 }
 function toggleCleaningFeeCheatsheet(){
   if(!data.isAdmin)return notify('顧客台帳カンペは管理者が利用できます。');
+  if(mode!=='settings')return;
   if(!draft||!cid())return notify('先に顧客を選択してください。');
+  const panel=ensureCleaningFeeCheatsheet();
+  panel.hidden=!panel.hidden;
+  if(!panel.hidden)renderCleaningFeeCheatsheetRows();
+}
+function syncCleaningFeeCheatsheetVisibility(){
   const panel=$('#cleaning-fee-cheatsheet');
   if(!panel)return;
-  bindCleaningFeeCheatsheet();
-  panel.hidden=!panel.hidden;
+  if(!cleaningFeeCheatsheetAllowed(mode, data&&data.isAdmin))panel.hidden=true;
 }
-function bindCleaningFeeCheatsheet(){
-  const panel=$('#cleaning-fee-cheatsheet');
+function ensureCleaningFeeCheatsheet(){
+  let panel=$('#cleaning-fee-cheatsheet');
+  if(panel)return panel;
+  panel=document.createElement('section');
+  panel.id='cleaning-fee-cheatsheet';
+  panel.className='cleaning-fee-cheatsheet';
+  panel.hidden=true;
+  panel.setAttribute('aria-label','顧客台帳カンペ');
+  panel.innerHTML=cleaningFeeCheatsheetMarkup();
+  document.body.append(panel);
+  bindCleaningFeeCheatsheet(panel);
+  return panel;
+}
+function bindCleaningFeeCheatsheetDrag(panel){
+  const bar=panel.querySelector('.cleaning-fee-cheatsheet-bar');
+  if(!bar||bar.dataset.dragBound)return;
+  bar.dataset.dragBound='1';
+  let drag=null;
+  bar.addEventListener('pointerdown',e=>{
+    if(e.button!==0||e.target.closest('button,a,input,select,textarea'))return;
+    const rect=panel.getBoundingClientRect();
+    drag={id:e.pointerId,dx:e.clientX-rect.left,dy:e.clientY-rect.top};
+    bar.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  bar.addEventListener('pointermove',e=>{
+    if(!drag||e.pointerId!==drag.id)return;
+    const maxL=Math.max(0,window.innerWidth-panel.offsetWidth);
+    const maxT=Math.max(0,window.innerHeight-Math.min(panel.offsetHeight,48));
+    const left=Math.min(Math.max(0,e.clientX-drag.dx),maxL);
+    const top=Math.min(Math.max(0,e.clientY-drag.dy),maxT);
+    panel.style.left=left+'px';
+    panel.style.top=top+'px';
+    panel.style.right='auto';
+    panel.style.bottom='auto';
+  });
+  const end=e=>{if(drag&&(!e||e.pointerId===drag.id))drag=null};
+  bar.addEventListener('pointerup',end);
+  bar.addEventListener('pointercancel',end);
+}
+function bindCleaningFeeCheatsheet(panel){
   if(!panel||panel.dataset.bound)return;
   panel.dataset.bound='1';
+  panel.addEventListener('input',e=>e.stopPropagation());
+  panel.addEventListener('change',e=>e.stopPropagation());
   $('#cleaning-fee-cheatsheet-show').onclick=()=>{loadCleaningFeeCheatsheet().catch(e=>{$('#cleaning-fee-cheatsheet-error').textContent=e.message})};
-  $('#cleaning-fee-ledger-file').onchange=()=>{cleaningFeeCheatsheet.code=''};
-  $('#cleaning-fee-cheatsheet-code').onchange=()=>{
-    if(cleaningFeeCheatsheetRendering)return;
-    cleaningFeeCheatsheet.code=$('#cleaning-fee-cheatsheet-code').value;
-    if(!cleaningFeeCheatsheet.encoded)return;
-    loadCleaningFeeCheatsheet().catch(e=>{$('#cleaning-fee-cheatsheet-error').textContent=e.message});
-  };
-  $('#cleaning-fee-cheatsheet-filter').oninput=()=>renderCleaningFeeCheatsheetRows();
+  $('#cleaning-fee-cheatsheet-close').onclick=()=>{panel.hidden=true};
+  $('#cleaning-fee-cheatsheet-filter').oninput=e=>{e.stopPropagation();renderCleaningFeeCheatsheetRows()};
+  bindCleaningFeeCheatsheetDrag(panel);
 }
 async function loadCleaningFeeCheatsheet(){
   const err=$('#cleaning-fee-cheatsheet-error');
@@ -534,22 +600,15 @@ async function loadCleaningFeeCheatsheet(){
   const tooBig=[cleaningFeeUploadLimitError(ledgerFile,'dbo_M_顧客台帳'),cleaningFeeUploadLimitError(productFile,'dbo_M_商品マスタ')].filter(Boolean);
   if(tooBig.length)throw Error(tooBig.join(' '));
   if(ledgerFile){
-    const stamp=cleaningFeeLedgerStamp(ledgerFile);
-    if(stamp!==cleaningFeeCheatsheet.fileStamp)cleaningFeeCheatsheet.code='';
     cleaningFeeCheatsheet.encoded=await encodeCleaningFeeFile(ledgerFile);
     cleaningFeeCheatsheet.filename=ledgerFile.name||'dbo_M_顧客台帳.csv';
-    cleaningFeeCheatsheet.fileStamp=stamp;
-  }else{
-    cleaningFeeCheatsheet.encoded='';
-    cleaningFeeCheatsheet.fileStamp='';
   }
   if(!cleaningFeeCheatsheet.encoded)throw Error('dbo_M_顧客台帳のファイルを選択してください。');
-  const payload={action:'cleaning_fees_import_preview',customer_id:cid(),file:cleaningFeeCheatsheet.encoded,filename:cleaningFeeCheatsheet.filename};
+  const payload={action:'cleaning_fees_import_preview',customer_id:cid(),file:cleaningFeeCheatsheet.encoded,filename:cleaningFeeCheatsheet.filename,all_codes:true};
   if(productFile){
     payload.product_file=await encodeCleaningFeeFile(productFile);
     payload.product_filename=productFile.name||'dbo_M_商品マスタ.csv';
   }
-  if(cleaningFeeCheatsheet.code)payload.old_customer_code=cleaningFeeCheatsheet.code;
   let result;
   try{result=await api(payload)}
   catch(e){
@@ -557,44 +616,27 @@ async function loadCleaningFeeCheatsheet(){
     if(msg==='Failed to fetch'||msg==='NetworkError when attempting to fetch resource.')throw Error('送信できませんでした。顧客台帳と商品マスタは、それぞれ15MB以下にしてください。');
     throw e;
   }
-  cleaningFeeCheatsheet.customerId=cid();
   renderCleaningFeeCheatsheet(result);
 }
 function renderCleaningFeeCheatsheet(result){
-  cleaningFeeCheatsheetRendering=true;
-  try{
-    const err=$('#cleaning-fee-cheatsheet-error');
-    if(err)err.textContent='';
-    const label=$('#cleaning-fee-cheatsheet-code-label');
-    const select=$('#cleaning-fee-cheatsheet-code');
-    const codes=result.old_customer_codes||[];
-    if(label)label.hidden=!codes.length;
-    const current=result.old_customer_code||'';
-    if(select){
-      const placeholder=result.needs_customer_code?'<option value="">選択してください</option>':'';
-      select.innerHTML=placeholder+codes.map(c=>`<option value="${esc(c.code)}"${c.code===current?' selected':''}>${esc(c.code)}</option>`).join('');
-    }
-    cleaningFeeCheatsheet.code=current;
-    cleaningFeeCheatsheet.items=result.ledger_items||[];
-    cleaningFeeCheatsheet.needsCode=!!result.needs_customer_code;
-    cleaningFeeCheatsheet.message=result.message||'';
-  }finally{
-    cleaningFeeCheatsheetRendering=false;
-  }
+  const err=$('#cleaning-fee-cheatsheet-error');
+  if(err)err.textContent='';
+  cleaningFeeCheatsheet.items=result.ledger_items||[];
+  cleaningFeeCheatsheet.loaded=true;
+  const panel=$('#cleaning-fee-cheatsheet');
+  if(panel&&cleaningFeeCheatsheetAllowed(mode, data&&data.isAdmin))panel.hidden=false;
   renderCleaningFeeCheatsheetRows();
 }
 function renderCleaningFeeCheatsheetRows(){
   const body=$('#cleaning-fee-cheatsheet-body');
+  const count=$('#cleaning-fee-cheatsheet-count');
   if(!body)return;
   const term=$('#cleaning-fee-cheatsheet-filter')?.value||'';
-  const items=cleaningFeeCheatsheetVisible(cleaningFeeCheatsheet.items, term);
-  if(!cleaningFeeCheatsheet.items.length){
-    const msg=cleaningFeeCheatsheet.needsCode?'旧顧客コードを選んでください。':(cleaningFeeCheatsheet.message||'1円以上の登録がありません。');
-    body.innerHTML='<p class="small">'+esc(msg)+'</p>';
-    return;
-  }
-  if(!items.length){body.innerHTML='<p class="small">該当する商品がありません。</p>';return}
-  body.innerHTML='<div class="cleaning-fee-cheatsheet-scroll"><table class="cleaning-fee-cheatsheet-table"><thead><tr><th>旧商品コード</th><th>商品名</th><th>単価1（顧客単価）</th><th>単価2（工場単価）</th></tr></thead><tbody>'+items.map(item=>`<tr><td>${esc(item.old_product_code||'')}</td><td>${esc(item.old_product_name||'')}</td><td>${esc(formatCleaningFee(item.price1))}</td><td>${esc(cleaningFeeCheatsheetPrice2Text(item.price2))}</td></tr>`).join('')+'</tbody></table></div>';
+  const all=cleaningFeeCheatsheet.items||[];
+  const items=cleaningFeeCheatsheetVisible(all, term);
+  if(count)count.textContent=cleaningFeeCheatsheet.loaded?cleaningFeeCheatsheetCountLabel(items.length, all.length, term):'';
+  if(!all.length){body.innerHTML='';return}
+  body.innerHTML='<table class="cleaning-fee-cheatsheet-table"><thead>'+cleaningFeeCheatsheetHeadHtml()+'</thead><tbody>'+items.map(item=>`<tr><td>${esc(item.old_customer_code||'')}</td><td>${esc(item.old_product_code||'')}</td><td>${esc(item.old_product_name||'')}</td><td>${esc(formatCleaningFee(item.price1))}</td><td>${esc(cleaningFeeCheatsheetPrice2Text(item.price2))}</td></tr>`).join('')+'</tbody></table>';
 }
 
 function ensureContractColorFields(){

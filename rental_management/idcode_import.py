@@ -805,21 +805,27 @@ def _fee_ledger_label(codes):
     return '%s（%d件）' % (codes[0], len(codes))
 
 
-def fee_ledger_items(ledger, customer_code, product_names=None):
-    """対象顧客の 1円以上の単価1を、カンペ用の行にまとめる。DBには書かない。
+def fee_ledger_items(ledger, customer_code, product_names=None, *, all_codes=False):
+    """1円以上の単価1をカンペ用の行にまとめる。DBには書かない。
 
-    削除行は entries 作成時に除いてある。単価1が空・0円以下・小数・上限超過は出さない。
-    同じ商品コードで 1円以上の単価1が複数あれば、単価ごとに別行にする。
+    customer_code を指定したときはその顧客だけ。all_codes が真のときは
+    ファイル内の全顧客コードを返す。各行に old_customer_code を付ける。
+    削除行は entries 作成時に除いてある。顧客コード・商品コードの空欄、
+    単価1が空・0円以下・小数・上限超過は出さない。
+    同じ顧客・商品コードで 1円以上の単価1が複数あれば、単価ごとに別行にする。
     単価2は未設定なら空、1件なら整数、複数ならその一覧。台帳コードは代表と件数。
-    並びは旧商品コードの自然順、同じコードは単価1の昇順。
+    並びは顧客コード、旧商品コードの自然順。同じコードは単価1の昇順。
     """
     want = normalize_text(customer_code).casefold()
     names = _fee_name_map(product_names)
     grouped = {}
-    if not want or not ledger:
+    if not ledger or (not all_codes and not want):
         return []
     for entry in ledger.get('entries') or ():
-        if (entry.get('customer_code') or '').casefold() != want:
+        customer = entry.get('customer_code') or ''
+        if not customer:
+            continue
+        if not all_codes and customer.casefold() != want:
             continue
         price = entry.get('unit_price1')
         if isinstance(price, bool) or not isinstance(price, int) or price < 1 or price > 1_000_000:
@@ -827,10 +833,11 @@ def fee_ledger_items(ledger, customer_code, product_names=None):
         product = entry.get('product_code') or ''
         if not product:
             continue
-        key = (product.casefold(), price)
+        key = (customer.casefold(), product.casefold(), price)
         bucket = grouped.get(key)
         if bucket is None:
             bucket = dict(
+                old_customer_code=customer,
                 old_product_code=product,
                 price1=price,
                 factories=[],
@@ -853,13 +860,18 @@ def fee_ledger_items(ledger, customer_code, product_names=None):
         else:
             price2 = list(factories)
         items.append(dict(
+            old_customer_code=bucket['old_customer_code'],
             old_product_code=bucket['old_product_code'],
             old_product_name=_lookup_product_name(names, bucket['old_product_code']),
             price1=bucket['price1'],
             price2=price2,
             台帳コード=_fee_ledger_label(bucket['ledger_codes']),
         ))
-    items.sort(key=lambda row: (_product_code_sort_key(row['old_product_code']), row['price1']))
+    items.sort(key=lambda row: (
+        _product_code_sort_key(row['old_customer_code']),
+        _product_code_sort_key(row['old_product_code']),
+        row['price1'],
+    ))
     return items
 
 
