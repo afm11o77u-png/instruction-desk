@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261213_contract_master">
+  <link rel="stylesheet" href="/rental/style.css?v=20261213_uniforms_page">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261213_ws_registry">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -24,9 +24,9 @@
         <button id="pick-customer" type="button">顧客を選ぶ</button>
         <div id="customer-nav" hidden>
           <p id="menu-customer-name"></p>
-          <button data-tab="home" type="button">概要</button>
-          <button data-tab="contracts" type="button">契約</button>
-          <button data-tab="uniforms" type="button">着用者・制服</button>
+          <a data-tab="home" href="/rental">概要</a>
+          <a data-tab="contracts" href="/rental?tab=contracts">契約</a>
+          <a data-tab="uniforms" href="/rental/uniforms">着用者・制服</a>
           <button id="menu-change-customer" type="button">顧客を変える</button>
         </div>
       </nav>
@@ -170,29 +170,6 @@
             </div>
             <div id="structure-body" class="rental-structure-frame" aria-live="polite"></div>
             <div id="structure-contract-detail" hidden></div>
-          </section>
-          <div class="section-title">
-            <h2>この顧客の登録を始める</h2>
-            <span class="muted">契約の確認から、着用者への貸与・バーコード発行まで</span>
-          </div>
-          <div class="start-cards start-cards-two">
-            <article>
-              <span class="step">01</span>
-              <h2>契約を確認する</h2>
-              <p>顧客の契約期間と対象商品、制服ごとの貸与枚数を確認します。</p>
-              <button data-tab="contracts" type="button">契約台帳を開く →</button>
-            </article>
-            <article>
-              <span class="step">02</span>
-              <h2>着用者・制服</h2>
-              <p>着用者を登録し、その人から制服の貸与・着用登録とバーコード発行を行います。</p>
-              <button data-tab="uniforms" type="button">着用者・制服を開く →</button>
-            </article>
-          </div>
-          <section class="info-card">
-            <h2>この土台でできること</h2>
-            <p>着用者中心の貸与・着用登録、バーコード発行、返却・解除、ラベル印刷、操作履歴の確認に対応しています。</p>
-            <p class="muted">旧システムのデータ取込、洗濯工程の読み取り、請求計算は今後追加する範囲です。</p>
           </section>
         </section>
 
@@ -373,7 +350,7 @@
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261207_idcode2"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
-  <script src="/rental/app.js?v=20261213_contract_master"></script>
+  <script src="/rental/app.js?v=20261213_uniforms_page"></script>
   <script src="/workspace-switcher.js?v=20261213_ws_registry"></script>
   <script src="/view-as-banner.js"></script>
 </body>

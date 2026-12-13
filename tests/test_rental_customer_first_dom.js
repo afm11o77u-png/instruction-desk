@@ -84,6 +84,7 @@ function makeFetch(state) {
           ],
           sharedContracts: true,
           canWrite: state.canWrite,
+          canImport: !!state.canImport,
           user: { name: 'テスト' },
         }),
       }
@@ -169,9 +170,9 @@ function makeFetch(state) {
   }
 }
 
-async function boot(search = '/rental', { canWrite = true, customerList = customers, blockOrg = false, failOrg = false } = {}) {
+async function boot(search = '/rental', { canWrite = true, canImport = false, customerList = customers, blockOrg = false, failOrg = false, lastCustomer = undefined } = {}) {
   const state = {
-    calls: [], recordCalls: [], orgCalls: [], saves: [], canWrite, customers: customerList,
+    calls: [], recordCalls: [], orgCalls: [], saves: [], canWrite, canImport, customers: customerList,
     blockOrg, failOrg, orgWaiters: [],
   }
   state.releaseOrg = () => {
@@ -184,6 +185,9 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
   window.HTMLDialogElement.prototype.close = function close() { this.open = false }
   window.confirm = () => true
   window.fetch = makeFetch(state)
+  if (lastCustomer !== undefined) {
+    window.localStorage.setItem('instruction-desk.rental.last-customer-id', String(lastCustomer))
+  }
   const stack = [new URL(search, 'http://local').href]
   let index = 0
   const applyUrl = (url) => {
@@ -241,6 +245,12 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     assert.ok(!$('#tabs'))
     assert.ok($('#pick-customer'))
     assert.ok($('#customer-nav').hidden)
+    assert.strictEqual($('.rental-menu [data-tab="home"]').getAttribute('href'), '/rental')
+    assert.strictEqual($('.rental-menu [data-tab="contracts"]').getAttribute('href'), '/rental?tab=contracts')
+    assert.strictEqual($('.rental-menu [data-tab="uniforms"]').getAttribute('href'), '/rental/uniforms')
+    assert.strictEqual(document.querySelector('.start-cards'), null)
+    assert.ok(!document.body.textContent.includes('この顧客の登録を始める'))
+    assert.ok(!document.body.textContent.includes('この土台でできること'))
     assert.strictEqual(document.querySelectorAll('[data-workspace-switch]').length, 1)
   }
 
@@ -278,43 +288,40 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     assert.ok($('.rental-menu [data-tab="home"]').classList.contains('active'))
     assert.ok(window.location.search.includes('customer_id=1'))
     assert.ok(window.location.search.includes('tab=home'))
+    assert.strictEqual(window.location.pathname, '/rental')
+    assert.strictEqual($('.rental-menu [data-tab="home"]').getAttribute('href'), '/rental?customer_id=1&tab=home')
+    assert.strictEqual($('.rental-menu [data-tab="contracts"]').getAttribute('href'), '/rental?customer_id=1&tab=contracts')
+    assert.strictEqual($('.rental-menu [data-tab="uniforms"]').getAttribute('href'), '/rental/uniforms?customer_id=1')
     const before = state.recordCalls.length
-    $('.rental-menu [data-tab="uniforms"]').click()
+    $('.rental-menu [data-tab="contracts"]').click()
     await settle()
     const after = state.recordCalls.slice(before)
-    assert.ok(after.some((c) => c.entity === 'wearers' && c.customerId === '1'))
-    assert.ok(window.location.search.includes('tab=uniforms'))
-    assert.ok($('.rental-menu [data-tab="uniforms"]').classList.contains('active'))
-    assert.strictEqual($('.rental-menu [data-tab="uniforms"]').getAttribute('aria-current'), 'page')
+    assert.ok(after.some((c) => c.entity === 'contracts' && c.customerId === '1'))
+    assert.strictEqual(window.location.pathname, '/rental')
+    assert.ok(window.location.search.includes('tab=contracts'))
+    assert.ok($('.rental-menu [data-tab="contracts"]').classList.contains('active'))
+    assert.strictEqual($('.rental-menu [data-tab="contracts"]').getAttribute('aria-current'), 'page')
   }
 
-  // d: deep link uniforms / legacy wearers; invalid customer → pick + error
+  // d: overview ignores uniforms query (server redirects those); invalid customer stays on the pick list
   {
-    const ok = await boot('/rental?customer_id=1&tab=uniforms')
-    assert.strictEqual(ok.$('#customer-workspace').hidden, false)
-    assert.strictEqual(ok.$('#ledger').hidden, false)
-    assert.strictEqual(ok.$('#home').hidden, true)
-    assert.ok(ok.$('.rental-menu [data-tab="uniforms"]').classList.contains('active'))
-    assert.ok(!ok.$('#tabs'))
+    const ignored = await boot('/rental?customer_id=1&tab=uniforms')
+    assert.ok(ignored.$('.rental-menu [data-tab="home"]').classList.contains('active'))
+    assert.ok(ignored.window.location.search.includes('tab=home'))
+    assert.strictEqual(ignored.window.location.pathname, '/rental')
+    assert.strictEqual(ignored.$('#home').hidden, false)
 
-    const legacy = await boot('/rental?customer_id=1&tab=wearers')
-    assert.ok(legacy.$('.rental-menu [data-tab="uniforms"]').classList.contains('active'))
-    assert.ok(legacy.window.location.search.includes('tab=uniforms'))
-    for (const old of ['units', 'loans']) {
-      const alt = await boot('/rental?customer_id=1&tab=' + old)
-      assert.ok(alt.$('.rental-menu [data-tab="uniforms"]').classList.contains('active'))
-      assert.ok(alt.window.location.search.includes('tab=uniforms'))
-    }
-
-    const bad = await boot('/rental?customer_id=999&tab=uniforms')
+    const bad = await boot('/rental/uniforms?customer_id=999')
     assert.strictEqual(bad.$('#customer-pick').hidden, false)
     assert.strictEqual(bad.$('#customer-workspace').hidden, true)
     assert.ok(bad.$('#error').textContent.includes('顧客'))
+    assert.strictEqual(bad.window.location.pathname, '/rental/uniforms')
+    assert.strictEqual(bad.$('#home').hidden, true)
   }
 
   // e: editor customer locked; save payload customer_id matches
   {
-    const { $, document, state, window } = await boot('/rental?customer_id=1&tab=uniforms')
+    const { $, document, state, window } = await boot('/rental/uniforms?customer_id=1')
     await settle()
     $('#create').click()
     await settle()
@@ -357,7 +364,7 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
 
   // h: canWrite false → no create / return actions
   {
-    const { $, document } = await boot('/rental?customer_id=1&tab=uniforms', { canWrite: false })
+    const { $, document } = await boot('/rental/uniforms?customer_id=1', { canWrite: false })
     await settle()
     assert.strictEqual($('#create').hidden, true)
     assert.strictEqual($('#shared-contracts-open').hidden, true)
@@ -376,14 +383,9 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     assert.ok(size.compareDocumentPosition(body) & 4) // size precedes body
     assert.ok(deep.$('#summary .stat-main .stat-breakdown'))
 
-    const nav = await boot('/rental?customer_id=1&tab=uniforms')
-    await settle()
-    const beforeHome = nav.state.orgCalls.length
-    nav.$('.rental-menu [data-tab="home"]').click()
-    await settle()
-    assert.ok(nav.state.orgCalls.slice(beforeHome).some((c) => c.customerId === '1'))
-    assert.ok(!nav.$('#structure-panel').hidden)
-    assert.ok(nav.$('#structure-body').textContent.includes('本店'))
+    assert.strictEqual(deep.$('.rental-menu [data-tab="home"]').getAttribute('href'), '/rental?customer_id=1&tab=home')
+    assert.strictEqual(deep.$('.rental-menu [data-tab="contracts"]').getAttribute('href'), '/rental?customer_id=1&tab=contracts')
+    assert.strictEqual(deep.$('.rental-menu [data-tab="uniforms"]').getAttribute('href'), '/rental/uniforms?customer_id=1')
 
     const hist = await boot('/rental?customer_id=1&tab=home')
     await settle()
@@ -431,7 +433,7 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     assert.ok(!/読み込み中/.test(ctx.$('#structure-body').textContent))
 
     // uniforms のときは読み直さない
-    const uni = await boot('/rental?customer_id=1&tab=uniforms')
+    const uni = await boot('/rental/uniforms?customer_id=1')
     await settle()
     const beforeUni = uni.state.orgCalls.length
     const ev2 = new uni.window.Event('pageshow')
@@ -517,9 +519,6 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     assert.ok(fail.$('#structure-body').textContent.includes('本店'))
 
     fail.$('.rental-menu [data-tab="contracts"]').click()
-    await settle()
-    assert.ok(fail.$('#structure-panel').hidden)
-    fail.$('.rental-menu [data-tab="uniforms"]').click()
     await settle()
     assert.ok(fail.$('#structure-panel').hidden)
     fail.$('.rental-menu [data-tab="home"]').click()
@@ -608,6 +607,86 @@ async function boot(search = '/rental', { canWrite = true, customerList = custom
     await settle()
     assert.ok(single.$('#structure-view-bar').hidden, 'toggle hidden when <=1 category')
     assert.ok(single.$('#structure-body').textContent.includes('丙本店'))
+  }
+
+  // n: /rental/uniforms is the wearer page, keeps the customer, and restores the last one
+  {
+    const ok = await boot('/rental/uniforms?customer_id=1', { canImport: true })
+    await settle()
+    assert.strictEqual(ok.window.location.pathname, '/rental/uniforms')
+    assert.ok(ok.window.location.search.includes('customer_id=1'))
+    assert.ok(!ok.window.location.search.includes('tab='))
+    assert.ok(!ok.window.location.search.includes('view=pick'))
+    assert.strictEqual(ok.$('#customer-workspace').hidden, false)
+    assert.strictEqual(ok.$('#ledger').hidden, false)
+    assert.strictEqual(ok.$('#uniforms-panel').hidden, false)
+    assert.strictEqual(ok.$('#home').hidden, true)
+    assert.strictEqual(ok.$('#legacy-import').hidden, true)
+    assert.strictEqual(ok.$('#shared-contracts-open').hidden, true)
+    assert.strictEqual(ok.$('#structure-panel').hidden, true)
+    assert.ok(ok.$('.rental-menu [data-tab="uniforms"]').classList.contains('active'))
+    assert.strictEqual(ok.$('.rental-menu [data-tab="uniforms"]').getAttribute('aria-current'), 'page')
+    assert.strictEqual(ok.document.title, '着用者・制服 | 指示書デスク')
+    assert.strictEqual(ok.$('h1').textContent, '着用者・制服')
+    assert.ok(ok.$('.page-title p:not(.eyebrow)').textContent.includes('着用者'))
+    assert.ok(ok.state.recordCalls.some((c) => c.entity === 'wearers' && c.customerId === '1'))
+    assert.strictEqual(ok.$('.rental-menu [data-tab="home"]').getAttribute('href'), '/rental?customer_id=1&tab=home')
+    assert.strictEqual(ok.$('.rental-menu [data-tab="contracts"]').getAttribute('href'), '/rental?customer_id=1&tab=contracts')
+    assert.strictEqual(ok.$('.rental-menu [data-tab="uniforms"]').getAttribute('href'), '/rental/uniforms?customer_id=1')
+    const homeClick = new ok.window.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
+    try {
+      ok.$('.rental-menu [data-tab="home"]').dispatchEvent(homeClick)
+    } catch (err) {
+      if (!/navigation|Not implemented/i.test(String(err && err.message || err))) throw err
+    }
+    assert.strictEqual(homeClick.defaultPrevented, false)
+    assert.strictEqual(ok.window.location.pathname, '/rental/uniforms')
+
+    ok.$('#change-customer').click()
+    await settle()
+    assert.strictEqual(ok.window.location.pathname, '/rental/uniforms')
+    assert.ok(ok.window.location.search.includes('customer_id=1'))
+    assert.ok(ok.window.location.search.includes('view=pick'))
+    assert.ok(!ok.window.location.search.includes('tab='))
+    assert.strictEqual(ok.$('#customer-pick').hidden, false)
+    assert.strictEqual(ok.$('#customer-workspace').hidden, true)
+    assert.strictEqual(ok.$('#home').hidden, true)
+    assert.strictEqual(ok.$('#legacy-import').hidden, true)
+    assert.strictEqual(ok.$('#customer-nav').hidden, false)
+    ok.document.querySelector('[data-pick-customer="3"]').click()
+    await settle()
+    assert.strictEqual(ok.window.location.pathname, '/rental/uniforms')
+    assert.ok(ok.window.location.search.includes('customer_id=3'))
+    assert.ok(!ok.window.location.search.includes('view=pick'))
+    assert.ok(!ok.window.location.search.includes('tab='))
+    assert.strictEqual(ok.$('#ledger').hidden, false)
+    assert.strictEqual(ok.$('#home').hidden, true)
+    assert.strictEqual(ok.$('#uniforms-panel').hidden, false)
+    assert.ok(ok.$('#customer-name').textContent.includes('ダミー顧客丙'))
+    assert.strictEqual(ok.window.localStorage.getItem('instruction-desk.rental.last-customer-id'), '3')
+
+    const restored = await boot('/rental/uniforms', { lastCustomer: 1 })
+    assert.strictEqual(restored.window.location.pathname, '/rental/uniforms')
+    assert.ok(restored.window.location.search.includes('customer_id=1'))
+    assert.ok(!restored.window.location.search.includes('tab='))
+    assert.strictEqual(restored.$('#customer-workspace').hidden, false)
+    assert.strictEqual(restored.$('#ledger').hidden, false)
+    assert.strictEqual(restored.$('#uniforms-panel').hidden, false)
+    assert.strictEqual(restored.$('#home').hidden, true)
+    assert.ok(restored.$('#customer-name').textContent.includes('ダミー顧客甲'))
+    assert.strictEqual(restored.window.localStorage.getItem('instruction-desk.rental.last-customer-id'), '1')
+
+    const plain = await boot('/rental?customer_id=1&tab=contracts')
+    const modified = new plain.window.MouseEvent('click', {
+      bubbles: true, cancelable: true, button: 0, ctrlKey: true,
+    })
+    try {
+      plain.$('.rental-menu [data-tab="home"]').dispatchEvent(modified)
+    } catch (err) {
+      if (!/navigation|Not implemented/i.test(String(err && err.message || err))) throw err
+    }
+    assert.strictEqual(modified.defaultPrevented, false)
+    assert.ok(plain.window.location.search.includes('tab=contracts'))
   }
 
   console.log('ok')
