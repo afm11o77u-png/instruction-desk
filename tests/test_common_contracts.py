@@ -100,5 +100,59 @@ class CommonContractsTest(unittest.TestCase):
         rows = self.rows('contracts')
         self.assertEqual(sorted(k['lines'][0]['quantity'] for k in rows), [3, 8])
 
+    def test_unlinked_cl_items_sync_for_department_and_direct(self):
+        cfg = copy.deepcopy(self.f.cfg)
+        cfg['departments'][0]['contracts'].append(dict(
+            id='k-cl', name='CL契約', kind='その他', active=True, service_type='CL',
+            uniforms=[
+                dict(id='u-stock', customer_product_id=10, display_name='在庫白衣', description='', default_qty=1, sort_order=0, photo='', active=True),
+                dict(id='u-coat', customer_product_id=None, display_name='  白衣  ', description='', sort_order=1, photo='', active=True),
+                dict(id='u-off', customer_product_id=None, display_name='停止品', description='', sort_order=2, photo='', active=False),
+            ],
+        ))
+        cfg['departments'].append(dict(
+            id='dep-none', name='部署なし', no_department=True,
+            contracts=[dict(
+                id='k-direct', name='直接CL', kind='その他', active=True, service_type='クリーニングのみ',
+                uniforms=[dict(id='u-apron', customer_product_id=None, display_name='Apron', description='', sort_order=0, photo='', active=True)],
+            )],
+        ))
+        self.f.save(cfg)
+        by_name = {row['name']: row for row in self.rows('contracts')}
+        dept = by_name['製造 / CL契約']
+        direct = by_name['部署なし / 直接CL']
+        self.assertEqual(
+            [(line.get('custom_item_key'), line['display_name']) for line in dept['lines'] if line.get('custom_item_key')],
+            [('cl:白衣', '白衣')],
+        )
+        self.assertTrue(any(line.get('customer_product_id') == 10 and not line.get('custom_item_key') for line in dept['lines']))
+        self.assertFalse(any(line.get('display_name') == '停止品' for line in dept['lines']))
+        self.assertEqual(
+            [(line.get('custom_item_key'), line['display_name']) for line in direct['lines'] if line.get('custom_item_key')],
+            [('cl:apron', 'Apron')],
+        )
+        with rental.connection(self.path) as c:
+            self.assertEqual(c.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0], '7')
+            stored = [tuple(row) for row in c.execute('SELECT item_key,display_name FROM contract_custom_lines ORDER BY item_key')]
+        self.assertEqual(stored, [('cl:apron', 'Apron'), ('cl:白衣', '白衣')])
+        saved = web.read_config(self.f.c, 1)['draft']
+        for dep in saved['departments']:
+            for contract in dep.get('contracts') or []:
+                if contract.get('id') == 'k-cl':
+                    contract['uniforms'] = [u for u in contract['uniforms'] if u.get('id') != 'u-coat']
+        self.f.save(saved)
+        self.rows('contracts')
+        with rental.connection(self.path) as c:
+            left = [row[0] for row in c.execute('SELECT item_key FROM contract_custom_lines ORDER BY item_key')]
+        self.assertEqual(left, ['cl:apron'])
+        saved = web.read_config(self.f.c, 1)['draft']
+        saved['departments'] = [dep for dep in saved['departments'] if dep.get('id') != 'dep-none']
+        self.f.save(saved)
+        contracts = {row['name']: row for row in self.rows('contracts')}
+        self.assertFalse(contracts['部署なし / 直接CL']['active'])
+        with rental.connection(self.path) as c:
+            left = [row[0] for row in c.execute('SELECT item_key FROM contract_custom_lines ORDER BY item_key')]
+        self.assertEqual(left, ['cl:apron'])
+
 
 if __name__ == '__main__': unittest.main()

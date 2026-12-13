@@ -495,6 +495,71 @@ function targetText($) {
   assert.strictEqual($('#idcode-detail').querySelectorAll('tbody tr').length, 200)
   $('#idcode-detail-close').click()
 
+  previewSource = () => ({
+    counts: {
+      rows: 2, import_new: 2, deleted: 0, skip_conflict: 0, errors: 0,
+      unresolved_products: 0, unresolved_sizes: 0, off_master_size: 0,
+    },
+    errors: [],
+    error_summary: [],
+    product_groups: [{
+      customer_id: 1,
+      customer_name: 'ダミー商事',
+      old_product_code: 'OLD-CL',
+      old_product_name: '名入れタオル',
+      count: 2,
+      service_label: 'CL',
+      selected_label: '白衣',
+      customer_product_id: 0,
+      custom_item_key: 'cl:白衣',
+      is_custom: true,
+      sizes: [
+        { old_size: 'LL', size: 'LL', needs_pick: true, options: ['L', '__keep_old__'], rows: [2] },
+        { old_size: '', size: '', needs_pick: true, options: ['__keep_old__'], rows: [3] },
+      ],
+    }],
+    handles: [
+      {
+        id: 12, customer_id: 1, customer_product_id: 12,
+        service_types: ['CL'], is_custom: false,
+        label: 'C-1 ／ クリーニング',
+        code: 'C-1', name: 'クリーニング', color: '', embroidery: '', search: 'C-1 クリーニング',
+      },
+      {
+        id: 'cl:白衣', customer_id: 1, customer_product_id: 0,
+        custom_item_key: 'cl:白衣', is_custom: true, display_name: '白衣',
+        service_types: ['CL'], sizes: [],
+        label: '白衣', code: '', name: '白衣', color: '', embroidery: '', search: '白衣',
+      },
+    ],
+    can_apply: true,
+    keep_old_size: '__keep_old__',
+    file_hash: 'dummy-cl',
+    product_map: { '1|CL|OLD-CL': 'cl:白衣' },
+  })
+  $('#idcode-import-preview').click()
+  await settle()
+  assert.strictEqual($('#error').textContent, '', $('#error').textContent)
+  const customRow = document.querySelector('.legacy-import-map-row')
+  assert.ok(customRow.textContent.includes('CL品目（在庫に紐づかない） ／ 白衣'))
+  assert.ok(customRow.textContent.includes('Excelのサイズをそのまま取り込み（空欄は空のまま）'))
+  assert.strictEqual(customRow.querySelector('select'), null)
+  customRow.querySelector('[data-idcode-product]').click()
+  const customButtons = () => [...$('#idcode-product-pick').querySelectorAll('[data-idcode-hid]')]
+  assert.deepStrictEqual(customButtons().map((btn) => btn.getAttribute('data-idcode-hid')), ['12', 'cl:白衣'])
+  assert.strictEqual(customButtons()[1].textContent, 'CL品目（在庫に紐づかない） ／ 白衣')
+  const customSearch = $('#idcode-product-pick-search')
+  customSearch.value = '在庫に紐づかない'
+  customSearch.dispatchEvent(new window.Event('input', { bubbles: true }))
+  assert.deepStrictEqual(customButtons().map((btn) => btn.getAttribute('data-idcode-hid')), ['cl:白衣'])
+  customSearch.value = ''
+  customSearch.dispatchEvent(new window.Event('input', { bubbles: true }))
+  customButtons().find((btn) => btn.getAttribute('data-idcode-hid') === 'cl:白衣').click()
+  await settle()
+  const customSent = posted[posted.length - 1]
+  assert.strictEqual(customSent.product_map['1|CL|OLD-CL'], 'cl:白衣')
+  assert.strictEqual(typeof customSent.product_map['1|CL|OLD-CL'], 'string')
+
   $('#idcode-import-clear').click()
   assert.strictEqual($('#idcode-import-result').textContent, '')
   assert.strictEqual($('#idcode-ledger-file').value, '')

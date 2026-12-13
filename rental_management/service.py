@@ -9,6 +9,7 @@ import uuid
 KINDS=['個人レンタル','リース','販売','その他']
 SERVICES=['レンタル','リース','CL','クリーニングのみ']
 OWNERS=['自社所有','顧客所有','着用者所有','その他','未確認']
+CUSTOM_ITEM_PREFIX='cl:'
 SCHEMA="""
 CREATE TABLE IF NOT EXISTS rental_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 INSERT OR IGNORE INTO rental_meta VALUES('schema_version','1');
@@ -27,7 +28,22 @@ CREATE INDEX IF NOT EXISTS loans_customer ON loans(customer_id,returned_date,id)
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,entity TEXT NOT NULL,entity_id INTEGER NOT NULL,action TEXT NOT NULL,actor TEXT NOT NULL,at TEXT NOT NULL,payload TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS events_entity ON events(entity,entity_id,id);
 CREATE INDEX IF NOT EXISTS events_customer ON events(customer_id,id);
+CREATE TABLE IF NOT EXISTS contract_custom_lines(id INTEGER PRIMARY KEY,contract_id INTEGER NOT NULL REFERENCES contracts(id) ON DELETE CASCADE,item_key TEXT NOT NULL,display_name TEXT NOT NULL,UNIQUE(contract_id,item_key));
 """
+
+
+def custom_item_key(display_name):
+    """在庫に紐づかないCL品目の識別キー。前後空白を除き、大文字小文字を揃える。"""
+    if not isinstance(display_name,str):return ''
+    name=display_name.strip()
+    if not name:return ''
+    return CUSTOM_ITEM_PREFIX+name.casefold()
+
+
+def is_custom_item_key(value):
+    if not isinstance(value,str) or not value.startswith(CUSTOM_ITEM_PREFIX):return False
+    body=value[len(CUSTOM_ITEM_PREFIX):]
+    return bool(body) and value==custom_item_key(body)
 
 
 def can_open(user):
@@ -107,6 +123,7 @@ def _migrate_schema7_unit_fields(c):
         customer_id INTEGER NOT NULL,
         old_product_code TEXT NOT NULL,
         customer_product_id INTEGER NOT NULL,
+        custom_item_key TEXT NOT NULL DEFAULT '',
         updated_at TEXT NOT NULL,
         PRIMARY KEY(customer_id,old_product_code)
     )""")
@@ -144,7 +161,14 @@ def initialize(path):
                         'barcode_color':"TEXT NOT NULL DEFAULT ''",
                         'name_color':"TEXT NOT NULL DEFAULT ''",
                     },
-                    'units':{'ownership':"TEXT NOT NULL DEFAULT '未確認'"},
+                    'units':{
+                        'ownership':"TEXT NOT NULL DEFAULT '未確認'",
+                        'custom_item_key':"TEXT NOT NULL DEFAULT ''",
+                        'custom_item_name':"TEXT NOT NULL DEFAULT ''",
+                    },
+                    'legacy_idcode_product_map':{
+                        'custom_item_key':"TEXT NOT NULL DEFAULT ''",
+                    },
                     'loans':{'relation_type':"TEXT NOT NULL DEFAULT '貸与'"},
                     'wearers':{
                         'staff_code':"TEXT NOT NULL DEFAULT ''",
@@ -155,6 +179,7 @@ def initialize(path):
                     },
                 }.items():
                     existing_columns={r[1] for r in c.execute('PRAGMA table_info('+table+')')}
+                    if not existing_columns:continue
                     for name,definition in columns.items():
                         if name not in existing_columns:c.execute('ALTER TABLE '+table+' ADD COLUMN '+name+' '+definition)
                 c.execute('CREATE TABLE IF NOT EXISTS wearer_contracts(wearer_id INTEGER NOT NULL REFERENCES wearers(id),contract_id INTEGER NOT NULL REFERENCES contracts(id),PRIMARY KEY(wearer_id,contract_id))')
@@ -190,6 +215,13 @@ def initialize(path):
                 c.execute("CREATE UNIQUE INDEX IF NOT EXISTS wearers_customer_employee_code ON wearers(customer_id, employee_code) WHERE IFNULL(employee_code,'') != ''")
                 if version in ('1','2','3','4','5','6'):
                     _migrate_schema7_unit_fields(c)
+                map_cols={r[1] for r in c.execute('PRAGMA table_info(legacy_idcode_product_map)')}
+                if map_cols and 'custom_item_key' not in map_cols:
+                    c.execute("ALTER TABLE legacy_idcode_product_map ADD COLUMN custom_item_key TEXT NOT NULL DEFAULT ''")
+                unit_cols={r[1] for r in c.execute('PRAGMA table_info(units)')}
+                for name in ('custom_item_key','custom_item_name'):
+                    if name not in unit_cols:
+                        c.execute("ALTER TABLE units ADD COLUMN "+name+" TEXT NOT NULL DEFAULT ''")
                 c.execute("UPDATE rental_meta SET value='7' WHERE key='schema_version'")
                 if fk_off:
                     violations=list(c.execute('PRAGMA foreign_key_check'))
@@ -358,6 +390,11 @@ def is_off_master_size(data,customer_product_id,size):
     return size not in product_sizes(data,customer_product_id)
 
 
+def counts_as_off_master_size(data,row):
+    if (row['custom_item_key'] or '').strip():return False
+    return is_off_master_size(data,row['customer_product_id'],row['size'])
+
+
 def handle(data,cid,hid,size=None,allow_off_master_size=False):
     hid=integer(hid,'商品')
     h=next((x for x in data['handles'] if x['id']==hid and x['customer_id']==cid),None)
@@ -488,21 +525,32 @@ def save(path,data,user,d):
                 c.execute('DELETE FROM wearer_contracts WHERE wearer_id=?',(ident,))
                 c.executemany('INSERT INTO wearer_contracts VALUES(?,?)',[(ident,k) for k in contract_ids]);snapshot=dict(d,contract_ids=contract_ids,joined_date=joined)
             else:
-                size=text(d.get('size',''),'サイズ',40,True)
-                allow_size=wants_off_master_size(d) or (row is not None and row.get('size')==size)
-                h,p=handle(data,cid,d.get('customer_product_id'),size,allow_off_master_size=allow_size);status=d.get('status')
+                custom_key=(row.get('custom_item_key') or '') if row else ''
+                status=d.get('status')
                 ownership=d.get('ownership',row['ownership'] if row else '未確認')
                 if ownership not in OWNERS:raise ValueError('制服の所有区分を確認してください。')
                 if status not in ('待機','修理','廃棄'):raise ValueError('個体の状態を確認してください。')
                 barcode=resolve_unit_barcode(d.get('barcode',''),row) if row else barcode_for_new_unit(c,d.get('barcode',''))
                 extras=unit_extra_fields(d,row)
                 reissuing=bool(row and row.get('relabel_needed') and barcode!=row['barcode'])
-                if row and (row['customer_product_id']!=h['id'] or (row['barcode']!=barcode and not reissuing)):
-                    raise ValueError('個体の登録後は、商品・バーコードを変更できません。')
                 if reissuing:extras['relabel_needed']=0
                 if row and c.execute('SELECT 1 FROM loans WHERE unit_id=? AND returned_date IS NULL',(row['id'],)).fetchone() and status!='待機':raise ValueError('貸与中の個体は、先に返却を記録してください。')
-                size_before=row['size'] if row and row.get('size')!=size else None
-                ident=insert_or_update(c,table,dict(customer_id=cid,asset_code=row['asset_code'] if row else 'PENDING-'+uuid.uuid4().hex,barcode=barcode,customer_product_id=h['id'],product_id=p['id'],size=size,status=status,acquired_date=day(d.get('acquired_date',''),'登録・取得日'),notes=notes,ownership=ownership,**extras),row)
+                if is_custom_item_key(custom_key):
+                    raw_size=d.get('size','')
+                    if raw_size is None:raw_size=''
+                    size=text(raw_size,'サイズ',40,False)
+                    if row and row['barcode']!=barcode and not reissuing:
+                        raise ValueError('個体の登録後は、商品・バーコードを変更できません。')
+                    size_before=row['size'] if row and row.get('size')!=size else None
+                    ident=insert_or_update(c,table,dict(customer_id=cid,asset_code=row['asset_code'],barcode=barcode,customer_product_id=0,product_id=0,custom_item_key=custom_key,custom_item_name=row.get('custom_item_name') or '',size=size,status=status,acquired_date=day(d.get('acquired_date',''),'登録・取得日'),notes=notes,ownership=ownership,**extras),row)
+                else:
+                    size=text(d.get('size',''),'サイズ',40,True)
+                    allow_size=wants_off_master_size(d) or (row is not None and row.get('size')==size)
+                    h,p=handle(data,cid,d.get('customer_product_id'),size,allow_off_master_size=allow_size)
+                    if row and (row['customer_product_id']!=h['id'] or (row['barcode']!=barcode and not reissuing)):
+                        raise ValueError('個体の登録後は、商品・バーコードを変更できません。')
+                    size_before=row['size'] if row and row.get('size')!=size else None
+                    ident=insert_or_update(c,table,dict(customer_id=cid,asset_code=row['asset_code'] if row else 'PENDING-'+uuid.uuid4().hex,barcode=barcode,customer_product_id=h['id'],product_id=p['id'],size=size,status=status,acquired_date=day(d.get('acquired_date',''),'登録・取得日'),notes=notes,ownership=ownership,**extras),row)
                 if not row:c.execute('UPDATE units SET asset_code=? WHERE id=?',('RU-'+str(ident).zfill(8),ident))
                 snapshot=dict(d,size=size)
                 if size_before:snapshot.update(size_before=size_before,size_after=size)
@@ -547,7 +595,10 @@ def loan_action(c,data,user,d,row,action):
         issued=day(d.get('issued_date',today),'開始日',True)
         if wearer['status']!='在籍' or unit['status']!='待機' or not contract['active'] or issued<contract['start_date'] or (contract['end_date'] and issued>contract['end_date']):raise ValueError('着用者・個体の状態と、契約の有効期間を確認してください。')
         if c.execute('SELECT 1 FROM loans WHERE unit_id=? AND returned_date IS NULL',(unit['id'],)).fetchone():raise ValueError('この個体はすでに貸与・着用登録中です。')
-        if not c.execute('SELECT 1 FROM contract_lines WHERE contract_id=? AND customer_product_id=?',(contract['id'],unit['customer_product_id'])).fetchone():raise ValueError('この制服は選択した契約の対象商品にありません。')
+        custom_key=(unit.get('custom_item_key') or '').strip()
+        if is_custom_item_key(custom_key):
+            if not c.execute('SELECT 1 FROM contract_custom_lines WHERE contract_id=? AND item_key=?',(contract['id'],custom_key)).fetchone():raise ValueError('この制服は選択した契約の対象商品にありません。')
+        elif not c.execute('SELECT 1 FROM contract_lines WHERE contract_id=? AND customer_product_id=?',(contract['id'],unit['customer_product_id'])).fetchone():raise ValueError('この制服は選択した契約の対象商品にありません。')
         snapshot=dict(unit=unit,wearer=wearer,contract=contract,lines=[dict(r) for r in c.execute('SELECT * FROM contract_lines WHERE contract_id=?',(contract['id'],))])
         now=datetime.now().isoformat(timespec='seconds')
         ident=c.execute('INSERT INTO loans(customer_id,unit_id,wearer_id,contract_id,issued_date,issued_snapshot,created_at,updated_at,relation_type) VALUES(?,?,?,?,?,?,?,?,?)',(unit['customer_id'],unit['id'],wearer['id'],contract['id'],issued,json.dumps(snapshot,ensure_ascii=False),now,now,relation_type)).lastrowid
@@ -684,8 +735,8 @@ def get(path,data,params):
             if other:breakdown.append(dict(service_type='その他',count=other))
             counts['in_use']=counts['loaned']+counts['assigned']
             counts['in_use_by_service']=breakdown
-            unit_sizes=c.execute('SELECT customer_product_id,size FROM units t WHERE '+where,args).fetchall()
-            counts['off_master_size']=sum(1 for u in unit_sizes if is_off_master_size(data,u['customer_product_id'],u['size']))
+            unit_sizes=c.execute('SELECT customer_product_id,size,custom_item_key FROM units t WHERE '+where,args).fetchall()
+            counts['off_master_size']=sum(1 for u in unit_sizes if counts_as_off_master_size(data,u))
             return counts
         if entity=='customer_counts':
             def by_customer(sql,params=()):
@@ -697,8 +748,8 @@ def get(path,data,params):
             assigned=by_customer("SELECT customer_id,count(*) AS n FROM loans t WHERE "+where+" AND returned_date IS NULL AND relation_type='着用登録' GROUP BY customer_id",args)
             pending=by_customer("SELECT t.customer_id,count(*) AS n FROM loans t JOIN wearers w ON w.id=t.wearer_id WHERE "+where+" AND t.returned_date IS NULL AND t.relation_type='貸与' AND w.status='退職' GROUP BY t.customer_id",args)
             off_master={}
-            for u in c.execute('SELECT customer_id,customer_product_id,size FROM units t WHERE '+where,args):
-                if is_off_master_size(data,u['customer_product_id'],u['size']):
+            for u in c.execute('SELECT customer_id,customer_product_id,size,custom_item_key FROM units t WHERE '+where,args):
+                if counts_as_off_master_size(data,u):
                     cid_u=int(u['customer_id'])
                     off_master[cid_u]=off_master.get(cid_u,0)+1
             rows=[]
@@ -750,7 +801,7 @@ def get(path,data,params):
         joins='';extra=''
         if entity=='units':joins=' LEFT JOIN loans l ON l.unit_id=t.id AND l.returned_date IS NULL LEFT JOIN wearers w ON w.id=l.wearer_id';extra=',l.id AS loan_id,l.wearer_id,l.relation_type,w.name AS wearer_name,w.employee_code AS wearer_employee_code,w.department AS wearer_department,w.site_id AS wearer_site_id,w.name_label AS wearer_name_label'
         if entity=='wearers':extra=',(SELECT count(*) FROM loans l WHERE l.wearer_id=t.id AND l.returned_date IS NULL) AS loan_count'
-        if entity=='loans':joins=' JOIN units u ON u.id=t.unit_id JOIN wearers w ON w.id=t.wearer_id JOIN contracts k ON k.id=t.contract_id';extra=',u.asset_code,u.barcode,u.product_id,u.customer_product_id,u.size,u.inseam_cm,u.wash_count,u.branch_no,u.relabel_needed,w.name AS wearer_name,w.employee_code,w.name_label AS wearer_name_label,k.name AS contract_name'
+        if entity=='loans':joins=' JOIN units u ON u.id=t.unit_id JOIN wearers w ON w.id=t.wearer_id JOIN contracts k ON k.id=t.contract_id';extra=',u.asset_code,u.barcode,u.product_id,u.customer_product_id,u.size,u.inseam_cm,u.wash_count,u.branch_no,u.relabel_needed,u.custom_item_key,u.custom_item_name,w.name AS wearer_name,w.employee_code,w.name_label AS wearer_name_label,k.name AS contract_name'
         rows=[dict(r) for r in c.execute('SELECT t.*'+extra+' FROM '+table+' t'+joins+' WHERE '+where+' ORDER BY t.id DESC LIMIT ? OFFSET ?',(*args,limit,(page-1)*limit))]
         display_by_ref={}
         for entry in data.get('common_contracts') or []:
@@ -775,6 +826,8 @@ def get(path,data,params):
                 ref=row.get('source_ref')
                 for line in row['lines']:
                     line['display_name']=(display_by_ref.get(ref) or {}).get(line['customer_product_id'],'') if ref else ''
+                for item in c.execute('SELECT item_key,display_name FROM contract_custom_lines WHERE contract_id=? ORDER BY id',(row['id'],)):
+                    row['lines'].append(dict(contract_id=row['id'],customer_product_id=0,product_id=0,quantity=None,display_name=item['display_name'],custom_item_key=item['item_key'],custom_item_name=item['display_name']))
             if entity=='contracts' and row['service_type'] in ('CL','クリーニングのみ'):
                 for line in row['lines']:line['quantity']=None
             if entity=='loans':
@@ -789,6 +842,9 @@ def get(path,data,params):
                 else:
                     row['contract_display_name']=''
             if entity=='events':row['payload']=json.loads(row['payload']) if ident else None
+            custom_name=(row.get('custom_item_name') or '').strip()
+            if is_custom_item_key(row.get('custom_item_key') or '') and custom_name:
+                row['contract_display_name']=custom_name
         return dict(rows=rows,total=total,page=page,pageSize=limit)
 
 

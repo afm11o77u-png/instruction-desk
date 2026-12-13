@@ -78,6 +78,37 @@ def migrate(c, rental_path):
         rental.commit()
 
 
+def _positive_product_id(value):
+    if isinstance(value, bool) or value in (None, ''):
+        return None
+    if isinstance(value, int):
+        return value if value > 0 else None
+    if isinstance(value, str) and value.strip().isdigit():
+        number = int(value.strip())
+        return number if number > 0 else None
+    return None
+
+
+def custom_lines_from_uniforms(uniforms):
+    """在庫未紐づけで品目名のある有効行。(item_key, display_name) をキー順で返す。"""
+    from rental_management.service import custom_item_key
+    found = {}
+    for uniform in uniforms or []:
+        if not isinstance(uniform, dict) or not uniform.get('active'):
+            continue
+        if _positive_product_id(uniform.get('customer_product_id')):
+            continue
+        name = uniform.get('display_name')
+        if not isinstance(name, str):
+            continue
+        name = name.strip()
+        key = custom_item_key(name)
+        if not key:
+            continue
+        found.setdefault(key, name)
+    return sorted(found.items())
+
+
 def synchronize(path, data):
     """Refresh rental lookup rows without changing IDs, wearer links or historical snapshots."""
     from rental_management.service import connection
@@ -95,15 +126,28 @@ def synchronize(path, data):
                 values = dict(customer_id=entry['customer_id'], name=name, kind=k['kind'], start_date=k.get('start_date') or '0001-01-01', end_date=k.get('end_date', ''), notes=k.get('notes', ''), active=int(bool(k['active'])), source_ref=ref, external_key='common:'+ref, service_type=k.get('service_type', 'レンタル'), default_ownership=k.get('default_ownership', '自社所有'), barcode_color=k.get('barcode_color', '') or '', name_color=k.get('name_color', '') or '')
                 valid_handles = {h['id']: h for h in data['handles'] if h['customer_id'] == entry['customer_id']}
                 lines = [(u['customer_product_id'], valid_handles[u['customer_product_id']]['product_id'], (u['default_qty'] or 1)) for u in k['uniforms'] if u['active'] and u.get('customer_product_id') in valid_handles]
+                custom = custom_lines_from_uniforms(k.get('uniforms'))
                 if row:
                     ident = row['id']
                     old_lines = [tuple(x) for x in c.execute('SELECT customer_product_id,product_id,quantity FROM contract_lines WHERE contract_id=? ORDER BY customer_product_id', (ident,))]
-                    if all(row[key] == value for key, value in values.items()) and old_lines == sorted(lines): continue
-                    c.execute('UPDATE contracts SET '+','.join(key+'=?' for key in values)+',version=version+1,updated_at=? WHERE id=?', (*values.values(), now, ident))
-                else:
-                    ident = c.execute('INSERT INTO contracts('+','.join(values)+',created_at,updated_at) VALUES('+','.join('?' for _ in values)+',?,?)', (*values.values(), now, now)).lastrowid
+                    old_custom = [tuple(x) for x in c.execute('SELECT item_key,display_name FROM contract_custom_lines WHERE contract_id=? ORDER BY item_key', (ident,))]
+                    fields_same = all(row[key] == value for key, value in values.items())
+                    lines_same = old_lines == sorted(lines)
+                    custom_same = old_custom == custom
+                    if fields_same and lines_same and custom_same: continue
+                    if not (fields_same and lines_same):
+                        c.execute('UPDATE contracts SET '+','.join(key+'=?' for key in values)+',version=version+1,updated_at=? WHERE id=?', (*values.values(), now, ident))
+                    if not lines_same:
+                        c.execute('DELETE FROM contract_lines WHERE contract_id=?', (ident,))
+                        c.executemany('INSERT INTO contract_lines(contract_id,customer_product_id,product_id,quantity) VALUES(?,?,?,?)', [(ident, *line) for line in lines])
+                    if not custom_same:
+                        c.execute('DELETE FROM contract_custom_lines WHERE contract_id=?', (ident,))
+                        c.executemany('INSERT INTO contract_custom_lines(contract_id,item_key,display_name) VALUES(?,?,?)', [(ident, *item) for item in custom])
+                    continue
+                ident = c.execute('INSERT INTO contracts('+','.join(values)+',created_at,updated_at) VALUES('+','.join('?' for _ in values)+',?,?)', (*values.values(), now, now)).lastrowid
                 c.execute('DELETE FROM contract_lines WHERE contract_id=?', (ident,))
                 c.executemany('INSERT INTO contract_lines(contract_id,customer_product_id,product_id,quantity) VALUES(?,?,?,?)', [(ident, *line) for line in lines])
+                c.executemany('INSERT INTO contract_custom_lines(contract_id,item_key,display_name) VALUES(?,?,?)', [(ident, *item) for item in custom])
             allowed = {x['id'] for x in data['customers']}
             for row in c.execute('SELECT id,customer_id,source_ref,active FROM contracts WHERE external_key LIKE ?', ('common:%',)).fetchall():
                 if row['customer_id'] in allowed and row['source_ref'] not in refs and row['active']:

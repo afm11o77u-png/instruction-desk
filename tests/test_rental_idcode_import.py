@@ -871,6 +871,140 @@ class Schema7AndIdcodeTest(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(remembered_contract, site_a)
 
+    def test_custom_cl_item_imports_excel_size_and_survives_edit_and_assign(self):
+        self.assertEqual(idcode.parse_choice('cl:白衣'), (None, 'cl:白衣'))
+        self.assertEqual(idcode.parse_choice({'custom_item_key': 'cl:白衣', 'contract_id': 4}), (4, 'cl:白衣'))
+        self.assertEqual(idcode.parse_choice(10), (None, 10))
+        self.assertIsNone(idcode.parse_choice(0))
+        self.assertIsNone(idcode.parse_choice('cl:'))
+        now = '2026-01-01T00:00:00'
+        with r.connection(self.path) as c:
+            c.execute(
+                "INSERT INTO contracts(customer_id,name,kind,start_date,end_date,notes,active,source_ref,version,created_at,updated_at,external_key,service_type) "
+                "VALUES(1,'CL白衣','その他','2026-01-01','','',1,NULL,1,?,?,NULL,'CL')",
+                (now, now),
+            )
+            cl_id = c.execute("SELECT id FROM contracts WHERE name='CL白衣'").fetchone()[0]
+            c.execute(
+                'INSERT INTO contract_custom_lines(contract_id,item_key,display_name) VALUES(?,?,?)',
+                (cl_id, 'cl:白衣', '白衣'),
+            )
+            c.commit()
+        rows = [
+            _id_row(MasterCode='CL1', KID='K1', 商品コード='OPCL', サイズ='LL', 登録年月日='2026-02-01'),
+            _id_row(MasterCode='CL2', KID='K1', 商品コード='OPCL', サイズ='', 登録年月日='2026-02-02'),
+        ]
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        plan = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='id.xlsx',
+            product_map={'1|OPCL': 'cl:白衣'},
+        ))
+        self.assertEqual(plan['counts']['import_new'], 2)
+        self.assertEqual(plan['counts']['unresolved_products'], 0)
+        self.assertEqual(plan['counts']['unresolved_sizes'], 0)
+        self.assertEqual(plan['counts']['off_master_size'], 0)
+        self.assertEqual(plan['counts']['errors'], 0)
+        self.assertTrue(plan['can_apply'])
+        self.assertEqual(plan['product_map']['1|OPCL'], 'cl:白衣')
+        group = plan['product_groups'][0]
+        self.assertTrue(group['is_custom'])
+        self.assertEqual(group['custom_item_key'], 'cl:白衣')
+        self.assertEqual(group['selected_label'], '白衣')
+        self.assertEqual({item['old_size']: item['size'] for item in group['sizes']}, {'LL': 'LL', '': ''})
+        self.assertTrue(all(item['needs_pick'] is False for item in group['sizes']))
+        custom_handles = [item for item in plan['handles'] if item.get('is_custom')]
+        self.assertEqual(len(custom_handles), 1)
+        self.assertEqual(custom_handles[0]['custom_item_key'], 'cl:白衣')
+        self.assertEqual(custom_handles[0]['display_name'], '白衣')
+        self.assertEqual(custom_handles[0]['sizes'], [])
+        self.assertEqual(custom_handles[0]['customer_product_id'], 0)
+        self.assertIn('CL', custom_handles[0]['service_types'])
+        result = idcode.apply(
+            self.path, self.data, self.owner,
+            dict(
+                confirm=True, file=_b64(blob), filename='id.xlsx',
+                file_hash=plan['file_hash'], product_file_hash='', contract_file_hash='',
+                product_map=plan['product_map'], size_map=plan['size_map'],
+                expected=dict(import_new=2, import_update=0, errors=0),
+            ),
+            backup_dir=self.backup,
+        )
+        self.assertEqual(result['saved'], 2)
+        with r.connection(self.path) as c:
+            self.assertEqual(c.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0], '7')
+            by_bc = {row['barcode']: dict(row) for row in c.execute('SELECT * FROM units')}
+            self.assertEqual(by_bc['CL1']['size'], 'LL')
+            self.assertEqual(by_bc['CL2']['size'], '')
+            for code in ('CL1', 'CL2'):
+                self.assertEqual(by_bc[code]['customer_product_id'], 0)
+                self.assertEqual(by_bc[code]['product_id'], 0)
+                self.assertEqual(by_bc[code]['custom_item_key'], 'cl:白衣')
+                self.assertEqual(by_bc[code]['custom_item_name'], '白衣')
+            mapped = dict(c.execute(
+                'SELECT customer_product_id,custom_item_key FROM legacy_idcode_product_map WHERE old_product_code=?',
+                ('OPCL',),
+            ).fetchone())
+            self.assertEqual(mapped['customer_product_id'], 0)
+            self.assertEqual(mapped['custom_item_key'], 'cl:白衣')
+            relations = {
+                row['barcode']: row['relation_type']
+                for row in c.execute('SELECT u.barcode,l.relation_type FROM loans l JOIN units u ON u.id=l.unit_id')
+            }
+            self.assertEqual(relations['CL1'], '着用登録')
+            self.assertEqual(relations['CL2'], '着用登録')
+        self.assertEqual(r.get(self.path, self.data, dict(entity='summary'))['off_master_size'], 0)
+        contracts = r.get(self.path, self.data, dict(entity='contracts'))['rows']
+        cl = next(row for row in contracts if row['name'] == 'CL白衣')
+        self.assertEqual(cl['lines'][0]['display_name'], '白衣')
+        self.assertEqual(cl['lines'][0]['custom_item_key'], 'cl:白衣')
+        units = r.get(self.path, self.data, dict(entity='units'))['rows']
+        blank = next(row for row in units if row['barcode'] == 'CL2')
+        self.assertEqual(blank['custom_item_name'], '白衣')
+        self.assertEqual(blank['contract_display_name'], '白衣')
+        edited = r.save(self.path, self.data, self.owner, dict(
+            entity='unit', id=blank['id'], version=blank['version'], customer_id=1,
+            barcode=blank['barcode'], size='', status='待機', ownership='顧客所有', notes='',
+        ))
+        self.assertTrue(edited['ok'])
+        blank = r.get(self.path, self.data, dict(entity='units', id=blank['id']))['rows'][0]
+        self.assertEqual(blank['size'], '')
+        self.assertEqual(blank['custom_item_key'], 'cl:白衣')
+        self.assertEqual(blank['ownership'], '顧客所有')
+        renamed = r.save(self.path, self.data, self.owner, dict(
+            entity='unit', id=blank['id'], version=blank['version'], customer_id=1,
+            barcode=blank['barcode'], size='FREE', status='待機', ownership='顧客所有', notes='',
+        ))
+        self.assertTrue(renamed['ok'])
+        loans = r.get(self.path, self.data, dict(entity='loans'))['rows']
+        loan = next(row for row in loans if row['barcode'] == 'CL2')
+        self.assertEqual(loan['custom_item_name'], '白衣')
+        r.save(self.path, self.data, self.owner, dict(
+            entity='loan', action='unassign', id=loan['id'], version=loan['version'],
+            returned_date='2026-03-01', return_notes='',
+        ))
+        again = r.save(self.path, self.data, self.owner, dict(
+            entity='loan', action='assign', unit_id=blank['id'], wearer_id=self.wearer_id,
+            contract_id=cl_id, issued_date='2026-03-02',
+        ))
+        self.assertTrue(again['ok'])
+        active = r.get(self.path, self.data, dict(entity='loans', id=again['id']))['rows'][0]
+        self.assertIsNone(active['returned_date'])
+        self.assertEqual(active['relation_type'], '着用登録')
+        self.assertEqual(active['custom_item_name'], '白衣')
+        self.assertEqual(r.get(self.path, self.data, dict(entity='summary'))['off_master_size'], 0)
+        blob2 = _xlsx([
+            _id_row(MasterCode='CL3', KID='K1', 商品コード='OPCL', サイズ='M', 登録年月日='2026-04-01'),
+        ], idcode.IDCODE_SHEET, ID_HEADERS)
+        restored = idcode.preview(self.path, self.data, dict(file=_b64(blob2), filename='id2.xlsx'))
+        self.assertEqual(restored['product_map'].get('1|OPCL'), 'cl:白衣')
+        self.assertTrue(restored['product_groups'][0]['is_custom'])
+        self.assertEqual(restored['product_groups'][0]['sizes'][0]['size'], 'M')
+        self.assertFalse(restored['product_groups'][0]['sizes'][0]['needs_pick'])
+        self.assertEqual(restored['counts']['off_master_size'], 0)
+        self.assertEqual(restored['counts']['unresolved_sizes'], 0)
+        self.assertEqual(restored['counts']['unresolved_products'], 0)
+        self.assertEqual(restored['counts']['import_new'], 1)
+
     def _set_department(self):
         with r.connection(self.path) as c:
             c.execute("UPDATE wearers SET department=? WHERE id=?", ('第一営業', self.wearer_id))
