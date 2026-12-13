@@ -1001,6 +1001,36 @@ class Schema7AndIdcodeTest(unittest.TestCase):
             self.assertEqual(group['lines'][0]['unit_price1'], 240)
             self.assertTrue(group['lines'][0]['ledger_matched'])
 
+    def test_ledger_underscore_price_columns_csv_tsv_xlsx(self):
+        rows = [_id_row(MasterCode='MC1', KID='K1', 商品コード='OP1', サイズ='M', 顧客コード='C1', 登録年月日='2024-01-01')]
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        headers = ['台帳コード', '顧客コード', '商品コード', '単価_1', '単価_2', '単価_3', '削除フラグ']
+        for kind in ('csv', 'tsv', 'xlsx'):
+            if kind == 'xlsx':
+                ledger = _xlsx(
+                    [dict(台帳コード='L1', 顧客コード='C1', 商品コード='OP1', 単価_1=240, 単価_2=15, 単価_3=9, 削除フラグ=0)],
+                    idcode.LEDGER_SHEET, headers,
+                )
+                filename = 'dbo_M_顧客台帳.xlsx'
+            else:
+                delimiter = '\t' if kind == 'tsv' else ','
+                text = delimiter.join(headers) + '\n' + delimiter.join(['L1', 'C1', 'OP1', '240', '15', '9', '0']) + '\n'
+                ledger = text.encode('utf-8')
+                filename = 'dbo_M_顧客台帳.tsv' if kind == 'tsv' else 'dbo_M_顧客台帳.csv'
+            plan = idcode.preview(self.path, self.data, dict(
+                file=_b64(blob), filename='id.xlsx',
+                ledger_file=_b64(ledger), ledger_filename=filename,
+                product_map={'1|OP1': 10},
+                size_map={'1|OP1|M': 'M'},
+            ))
+            group = plan['product_groups'][0]
+            self.assertEqual(group['unit_price1_summary'], '240円', kind)
+            self.assertEqual(group['unit_price2_summary'], '15円', kind)
+            self.assertEqual(group['lines'][0]['unit_price1'], 240, kind)
+            self.assertEqual(group['lines'][0]['unit_price2'], 15, kind)
+            self.assertTrue(group['lines'][0]['ledger_matched'], kind)
+            self.assertTrue(plan['ledger_loaded'], kind)
+
     def test_ledger_missing_columns_are_rejected(self):
         rows = [_id_row(MasterCode='MC1', KID='K1', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01')]
         blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)

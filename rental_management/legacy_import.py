@@ -253,12 +253,24 @@ def split_notes(raw):
     return dict(staff_code='', barcode_color=barcode_color, name_color=name_color, notes=notes, flags=flags)
 
 
-def _header_map(values):
+def _header_map(values, aliases=None):
+    """見出しを列番号へ。同じ名前は左の列を使う。
+
+    aliases は別名→正規名。正規名の列が既にあるときはそちらを優先し、
+    無いときだけ別名の列を正規名として足す。aliases が空なら従来どおり。
+    """
     mapping = {}
     for idx, value in enumerate(values):
         key = excel.normalized(value)
         if key and key not in mapping:
             mapping[key] = idx
+    if not aliases:
+        return mapping
+    for alias, canonical in aliases.items():
+        alias_key = excel.normalized(alias)
+        canonical_key = excel.normalized(canonical)
+        if canonical_key and alias_key and canonical_key not in mapping and alias_key in mapping:
+            mapping[canonical_key] = mapping[alias_key]
     return mapping
 
 
@@ -270,7 +282,7 @@ def _row_cells(values, header, keys):
     return cells
 
 
-def _xlsx_table(blob, required, optional, preferred_sheet, label):
+def _xlsx_table(blob, required, optional, preferred_sheet, label, header_aliases=None):
     from openpyxl import load_workbook
     keys = list(required) + list(optional)
     wb = load_workbook(io.BytesIO(blob), read_only=True, data_only=True)
@@ -282,7 +294,7 @@ def _xlsx_table(blob, required, optional, preferred_sheet, label):
             rows = list(sheet.iter_rows(values_only=True))
             if not rows:
                 continue
-            header = _header_map(rows[0])
+            header = _header_map(rows[0], header_aliases)
             if not all(k in header for k in required):
                 continue
             table = []
