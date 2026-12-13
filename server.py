@@ -1204,8 +1204,10 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     import web_request_organizations as rental_orgs
                     org=rental_orgs.read(c)
                     if path=='/api/rental/legacy_import_preview':
+                        rental_legacy.attach_department_libraries(data, c)
                         return self.reply(200,rental_legacy.preview(RENTAL_DB,data,body,org=org))
                     if path=='/api/rental/legacy_import':
+                        rental_legacy.attach_department_libraries(data, c)
                         return self.reply(200,rental_legacy.apply(RENTAL_DB,data,real,body,backup_dir=ROOT/'data'/'backups',org=org))
                     if path=='/api/rental/idcode_import_preview':
                         return self.reply(200,rental_idcode.preview(RENTAL_DB,data,body,org=org))

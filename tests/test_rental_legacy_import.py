@@ -644,6 +644,217 @@ class LegacyImportTest(unittest.TestCase):
             mapped = dict(c.execute('SELECT customer_id,site_id FROM legacy_import_customer_map WHERE old_code=?', ('OLD1',)).fetchone())
             self.assertEqual(mapped['site_id'], 'site-hak')
 
+    def _apply_plan(self, plan, body, policy='skip'):
+        return legacy.apply(
+            self.path, self.data, self.owner,
+            dict(
+                body, confirm=True,
+                file_hash=plan['file_hash'], customer_file_hash=plan['customer_file_hash'],
+                site_map=plan['site_map'], existing_kid_policy=policy,
+                department_source=body.get('department_source') or plan.get('department_source') or 'column',
+                expected=dict(
+                    import_new=plan['counts']['import_new'],
+                    import_update=plan['counts']['import_update'],
+                    errors=plan['counts']['errors'],
+                ),
+            ),
+            backup_dir=self.backup, org=self.org,
+        )
+
+    def test_department_source_column_uses_contract_column(self):
+        column = '契約列の部署'
+        contract = [dict(
+            KID='KC1', 顧客コード='OLDH', 契約区分='P', 部署名=column,
+            個人コード='9101山田', 個人名='山田', レンタル開始日='2024-04-01',
+        )]
+        customers = [dict(顧客コード='OLDH', 顧客名='函館店', 請求先コード='', 削除フラグ='')]
+        plan, _c, _m, body = self.preview(contract, customers)
+        self.assertEqual(plan['department_source'], 'column')
+        self.assertEqual(plan['old_customers'][0]['resolved_department'], '')
+        self.assertEqual(plan['site_map']['OLDH']['site_id'], 'site-hak')
+        self._apply_plan(plan, body)
+        wearer = r.get(self.path, self.data, dict(entity='wearers'))['rows'][0]
+        self.assertEqual(wearer['department'], column)
+        self.assertEqual(wearer['site_id'], 'site-hak')
+
+        explicit, _c, _m, explicit_body = self.preview(contract, customers, department_source='column')
+        self.assertEqual(explicit['department_source'], 'column')
+        self.assertEqual(explicit['counts']['skip_existing_kid'], 1)
+
+        named = [dict(contract[0], KID='KC2', 個人コード='9102佐藤', 個人名='佐藤')]
+        split, _c, _m, split_body = self.preview(named, customers, department_source='customer_name')
+        self.assertEqual(split['department_source'], 'customer_name')
+        self.assertEqual(split['old_customers'][0]['resolved_department'], '')
+        self.assertEqual(split['site_map']['OLDH']['site_id'], 'site-hak')
+        self.assertNotIn(column, split['old_customers'][0]['resolved_department'])
+        self._apply_plan(split, split_body)
+        by_code = {w['employee_code']: w for w in r.get(self.path, self.data, dict(entity='wearers'))['rows']}
+        self.assertEqual(by_code['9102']['department'], '')
+        self.assertEqual(by_code['9102']['site_id'], 'site-hak')
+        self.assertEqual(by_code['9101']['department'], column)
+
+    def test_department_source_customer_name_splits_registered_names(self):
+        self.org['nodes'].extend([
+            dict(id='site-asahi', kind='site', name='旭川店', customer_id=1, parent_id='co1', office_code=''),
+            dict(id='site-city', kind='site', name='シティ あばしり店', customer_id=1, parent_id='co1', office_code=''),
+            dict(id='site-kita', kind='site', name='北見店', customer_id=1, parent_id='co1', office_code=''),
+            dict(id='site-obi', kind='site', name='帯広店', customer_id=1, parent_id='co1', office_code=''),
+            dict(id='site-kush', kind='site', name='釧路店', customer_id=1, parent_id='co1', office_code=''),
+            dict(id='site-aba', kind='site', name='網走店', customer_id=1, parent_id='co1', office_code=''),
+        ])
+        self.data['sites'] = [n for n in self.org['nodes'] if n['kind'] == 'site']
+        self.data['departmentLibraries'] = [dict(
+            customer_id=1,
+            draft=dict(departments=[
+                dict(name='営業部'),
+                dict(name='総務部'),
+                dict(name='ベーカリー'),
+                dict(name='ベーカリー２'),
+                dict(name='第１営業'),
+                dict(name='第一営業'),
+            ]),
+        )]
+        column = '契約列の部署'
+        cases = [
+            # 半角スペース。同名の札幌店が2社にあるので請求先で会社Aに寄る。
+            ('SP', '札幌店 営業部', 'COMP-A', 'site-sap', '営業部', 'auto_name'),
+            # 全角スペース
+            ('FW', '函館店　総務部', '', 'site-hak', '総務部', 'auto_name'),
+            # スペースなし・半角カナ。登録表記「ベーカリー」に揃う。
+            ('NS', '旭川店ﾍﾞｰｶﾘｰ', '', 'site-asahi', 'ベーカリー', 'auto_name'),
+            # 登録済みの拠点名（空白を含む）＋部署。半角数字は正式表記の全角数字に揃う。
+            ('RG', 'シティ あばしり店 第1営業', '', 'site-city', '第１営業', 'auto_name'),
+            # スペースなし連結。別の登録部署「第一営業」。
+            ('RC', 'シティあばしり店第一営業', '', 'site-city', '第一営業', 'auto_name'),
+            # 拠点名「北見店」は先頭一致しない。末尾の登録部署で分ける。
+            ('SF', '北見 ベーカリー', '', 'site-kita', 'ベーカリー', 'auto_name'),
+            ('SFC', '北見ベーカリー', '', 'site-kita', 'ベーカリー', 'auto_name'),
+            # 長い登録部署を、短い「ベーカリー」より優先する。
+            ('LONG', '帯広店ベーカリー2', '', 'site-obi', 'ベーカリー２', 'auto_name'),
+            # 登録部署に無い既知の語尾（管理・精肉）。スペースありと連結。
+            ('SUF', '網走店 管理', '', 'site-aba', '管理', 'auto_name'),
+            ('SUFC', '網走店精肉', '', 'site-aba', '精肉', 'auto_name'),
+            # 拠点名が先頭一致せず、登録部署でも語尾でもないときは最後の空白で分ける。
+            ('LAST', '北見 新しい課', '', 'site-kita', '新しい課', 'auto_name'),
+            # 拠点名だけ。契約マスタの部署名列へは戻さない。
+            ('ONLY', '釧路店', '', 'site-kush', '', 'auto_name'),
+            ('CITY', 'シティ　あばしり店', '', 'site-city', '', 'auto_name'),
+            # 営業所コードが先に拠点を決める。顧客名の先頭は拠点名ではない。
+            ('S001', '本社営業部', '', 'site-sap', '営業部', 'auto_code'),
+        ]
+        contract = []
+        customers = []
+        for index, (code, customer_name, billing, _site, _dept, _source) in enumerate(cases, start=1):
+            contract.append(dict(
+                KID=f'KN{index}', 顧客コード=code, 契約区分='P', 部署名=column,
+                個人コード=f'{8000 + index}名', 個人名='名', レンタル開始日='2024-04-01',
+            ))
+            customers.append(dict(顧客コード=code, 顧客名=customer_name, 請求先コード=billing, 削除フラグ=''))
+        with r.connection(self.path) as c:
+            c.execute(
+                "INSERT INTO legacy_import_customer_map(old_code,customer_id,site_id,updated_at) VALUES('MEM',1,'site-kush','2026-01-01')"
+            )
+            c.commit()
+        contract.append(dict(
+            KID='KMEM', 顧客コード='MEM', 契約区分='P', 部署名=column,
+            個人コード='8099名', 個人名='名', レンタル開始日='2024-04-01',
+        ))
+        customers.append(dict(顧客コード='MEM', 顧客名='函館店 総務部', 請求先コード='', 削除フラグ=''))
+        cases.append(('MEM', '函館店 総務部', '', 'site-kush', '総務部', 'memory'))
+
+        plan, _c, _m, body = self.preview(contract, customers, department_source='customer_name')
+        self.assertEqual(plan['department_source'], 'customer_name')
+        self.assertEqual(plan['counts']['import_new'], len(cases))
+        self.assertEqual(plan['counts']['errors'], 0)
+        self.assertEqual(plan['counts']['skip_unmapped_customer'], 0)
+        by_code = {row['old_code']: row for row in plan['old_customers']}
+        for code, _name, _billing, site_id, department, source in cases:
+            row = by_code[code]
+            self.assertEqual(row['site_id'], site_id, code)
+            self.assertEqual(row['resolved_department'], department, code)
+            self.assertEqual(row['source'], source, code)
+            self.assertNotEqual(row['resolved_department'], column)
+        self._apply_plan(plan, body)
+        wearers = {w['employee_code']: w for w in r.get(self.path, self.data, dict(entity='wearers'))['rows']}
+        for index, (code, _name, _billing, site_id, department, _source) in enumerate(cases, start=1):
+            employee = '8099' if code == 'MEM' else str(8000 + index)
+            wearer = wearers[employee]
+            self.assertEqual(wearer['site_id'], site_id, code)
+            self.assertEqual(wearer['department'], department, code)
+            self.assertNotEqual(wearer['department'], column)
+
+        updated = [dict(row, 部署名='更新列') for row in contract]
+        again, _c, _m, again_body = self.preview(
+            updated, customers, department_source='customer_name', existing_kid_policy='update',
+        )
+        self.assertEqual(again['counts']['import_update'], len(cases))
+        self.assertEqual(again['counts']['import_new'], 0)
+        self._apply_plan(again, again_body, policy='update')
+        wearers = {w['employee_code']: w for w in r.get(self.path, self.data, dict(entity='wearers'))['rows']}
+        for index, (code, _name, _billing, site_id, department, _source) in enumerate(cases, start=1):
+            employee = '8099' if code == 'MEM' else str(8000 + index)
+            self.assertEqual(wearers[employee]['department'], department, code)
+            self.assertNotEqual(wearers[employee]['department'], '更新列')
+
+        manual_contract = [dict(
+            KID='KMAN', 顧客コード='MAN', 契約区分='P', 部署名=column,
+            個人コード='8300手', 個人名='手', レンタル開始日='2024-04-01',
+        )]
+        manual_customers = [dict(顧客コード='MAN', 顧客名='倉庫 ベーカリー', 請求先コード='', 削除フラグ='')]
+        manual, _c, _m, manual_body = self.preview(
+            manual_contract, manual_customers, department_source='customer_name',
+            site_map={'MAN': dict(customer_id=1, site_id='site-asahi')},
+        )
+        self.assertEqual(manual['old_customers'][0]['source'], 'manual')
+        self.assertEqual(manual['old_customers'][0]['site_id'], 'site-asahi')
+        self.assertEqual(manual['old_customers'][0]['resolved_department'], 'ベーカリー')
+        self._apply_plan(manual, manual_body)
+        picked = next(w for w in r.get(self.path, self.data, dict(entity='wearers'))['rows'] if w['employee_code'] == '8300')
+        self.assertEqual(picked['site_id'], 'site-asahi')
+        self.assertEqual(picked['department'], 'ベーカリー')
+
+    def test_department_source_rejects_unknown_value(self):
+        with self.assertRaises(ValueError) as preview_error:
+            legacy.preview(self.path, self.data, dict(department_source='branch'), org=self.org)
+        self.assertIn('部署の取り込み元', str(preview_error.exception))
+        with self.assertRaises(ValueError) as apply_error:
+            legacy.apply(
+                self.path, self.data, self.owner,
+                dict(department_source='branch', confirm=True),
+                backup_dir=self.backup, org=self.org,
+            )
+        self.assertIn('部署の取り込み元', str(apply_error.exception))
+
+    def test_department_source_ui_syntax_and_jsdom(self):
+        import py_compile
+        import subprocess
+        root = Path(__file__).resolve().parents[1]
+        py_compile.compile(str(root / 'rental_management' / 'legacy_import.py'), doraise=True)
+        html = (root / 'rental_management' / 'index.html').read_text(encoding='utf-8')
+        app = (root / 'rental_management' / 'app.js').read_text(encoding='utf-8')
+        self.assertIn('name="legacy-department-source" value="column" checked', html)
+        self.assertIn('value="customer_name"', html)
+        self.assertIn('部署名から取り込む', html)
+        self.assertIn('顧客名から部署名を取り込む', html)
+        self.assertIn('/rental/app.js?v=20261214_legacy_dept_source', html)
+        self.assertIn('/rental/style.css?v=20261214_legacy_dept_source', html)
+        self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
+        self.assertIn('department_source: legacyDepartmentSource()', app)
+        self.assertIn('部署：', app)
+        self.assertIn('部署なし', app)
+        check = subprocess.run(['node', '--check', str(root / 'rental_management' / 'app.js')], capture_output=True, text=True)
+        self.assertEqual(check.returncode, 0, check.stderr)
+        probe = subprocess.run(['node', '-e', "require('jsdom')"], cwd=root, capture_output=True, text=True)
+        if probe.returncode != 0:
+            install = subprocess.run(['npm', 'install', '--no-save', 'jsdom@24'], cwd=root, capture_output=True, text=True)
+            self.assertEqual(install.returncode, 0, install.stdout + install.stderr)
+        dom = subprocess.run(
+            ['node', str(root / 'tests' / 'test_rental_legacy_dept_source_dom.js')],
+            cwd=root, capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(dom.returncode, 0, dom.stdout + dom.stderr)
+        self.assertIn('ok', dom.stdout)
+
 
 class LegacyImportHTTPTest(unittest.TestCase):
     def setUp(self):
@@ -736,6 +947,16 @@ class LegacyImportHTTPTest(unittest.TestCase):
         blob = _xlsx([dict(KID='K1', 顧客コード='C001', 契約区分='P', 部署名='x', 個人コード='1A', 個人名='A', レンタル開始日='2024-01-01')])
         code, _ = self.request('/api/rental/legacy_import_preview', 'sales', dict(file=_b64(blob), filename='d.xlsx'))
         self.assertEqual(code, 403)
+
+    def test_invalid_department_source_is_400(self):
+        code, body = self.request('/api/rental/legacy_import_preview', 'owner', dict(department_source='branch'))
+        self.assertEqual(code, 400, body)
+        self.assertIn('部署の取り込み元', body.get('error', ''))
+        code, body = self.request(
+            '/api/rental/legacy_import', 'owner', dict(department_source='branch', confirm=True),
+        )
+        self.assertEqual(code, 400, body)
+        self.assertIn('部署の取り込み元', body.get('error', ''))
 
     def test_asset_version_marker(self):
         html = (Path(__file__).resolve().parents[1] / 'rental_management/index.html').read_text(encoding='utf-8')

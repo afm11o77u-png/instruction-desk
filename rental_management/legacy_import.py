@@ -360,6 +360,308 @@ def store_name_from_customer(customer_name):
     return text
 
 
+DEPARTMENT_SOURCES = ('column', 'customer_name')
+
+
+def department_source_of(body):
+    """部署の取り込み元。未指定は契約マスタの部署名列。"""
+    if not isinstance(body, dict):
+        raise ValueError('部署の取り込み元を確認してください。')
+    source = body.get('department_source')
+    if source in (None, ''):
+        return 'column'
+    if source not in DEPARTMENT_SOURCES:
+        raise ValueError('部署の取り込み元を確認してください。')
+    return source
+
+
+def _compact_key(value):
+    """全角半角・大文字小文字・空白（全角空白を含む）を揃えた比較用のキー。"""
+    text = unicodedata.normalize('NFKC', str(value or ''))
+    return ''.join(ch for ch in text.casefold() if not ch.isspace())
+
+
+def _same_customer(left, right):
+    if left is None or right is None:
+        return False
+    try:
+        return int(left) == int(right)
+    except (TypeError, ValueError):
+        return left == right
+
+
+def _department_names(data, customer_id=None):
+    """その顧客の部署ライブラリ、共通契約、プリセットに登録された部署名。ライブラリを先にして正式表記を優先する。"""
+    found = []
+    seen = set()
+
+    def add(cid, name):
+        if customer_id is not None and cid is not None and not _same_customer(cid, customer_id):
+            return
+        text = str(name or '').strip()
+        key = _compact_key(text)
+        if not key or key in seen:
+            return
+        seen.add(key)
+        found.append(text)
+
+    if not isinstance(data, dict):
+        return found
+    for lib in data.get('departmentLibraries') or []:
+        if not isinstance(lib, dict):
+            continue
+        draft = lib.get('draft') if isinstance(lib.get('draft'), dict) else None
+        if draft is None and isinstance(lib.get('config'), dict):
+            draft = lib['config']
+        if not isinstance(draft, dict):
+            continue
+        for dep in draft.get('departments') or []:
+            if isinstance(dep, dict):
+                add(lib.get('customer_id'), dep.get('name'))
+            elif isinstance(dep, str):
+                add(lib.get('customer_id'), dep)
+    for entry in data.get('common_contracts') or []:
+        if isinstance(entry, dict):
+            add(entry.get('customer_id'), entry.get('department'))
+    for preset in data.get('presets') or []:
+        if isinstance(preset, dict):
+            add(preset.get('customer_id'), preset.get('department'))
+    return found
+
+
+def _site_names(org, customer_id=None):
+    found = []
+    seen = set()
+    for node in (org or {}).get('nodes') or []:
+        if not isinstance(node, dict) or node.get('kind') != 'site':
+            continue
+        if customer_id is not None and not _same_customer(node.get('customer_id'), customer_id):
+            continue
+        name = str(node.get('name') or '').strip()
+        key = _compact_key(name)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        found.append(name)
+    return found
+
+
+def _prefix_remainder(customer_display, site_display):
+    """拠点名が顧客名の先頭なら (残り, 'exact'|'space'|'concat')。違えば None。"""
+    cust = list(customer_display)
+    site_compact = [ch for ch in site_display.casefold() if not ch.isspace()]
+    if not site_compact:
+        return None
+    i = 0
+    k = 0
+    while i < len(cust) and k < len(site_compact):
+        if cust[i].isspace():
+            i += 1
+            continue
+        if cust[i].casefold() != site_compact[k]:
+            return None
+        i += 1
+        k += 1
+    if k < len(site_compact):
+        return None
+    j = i
+    while j < len(cust) and cust[j].isspace():
+        j += 1
+    remainder = ''.join(cust[j:]).strip()
+    if remainder == '':
+        boundary = 'exact'
+    elif j > i:
+        boundary = 'space'
+    else:
+        boundary = 'concat'
+    return remainder, boundary
+
+
+def _cut_suffix(customer_display, dept_name):
+    """部署名が末尾（空白区切りでも連結でも）なら、手前の拠点名部分を返す。全体が部署名なら None。"""
+    dept = excel.normalized(dept_name)
+    dept_compact = [ch for ch in dept.casefold() if not ch.isspace()]
+    if not dept_compact:
+        return None
+    chars = list(customer_display)
+    i = len(chars) - 1
+    k = len(dept_compact) - 1
+    while i >= 0 and k >= 0:
+        if chars[i].isspace():
+            i -= 1
+            continue
+        if chars[i].casefold() != dept_compact[k]:
+            return None
+        i -= 1
+        k -= 1
+    if k >= 0:
+        return None
+    while i >= 0 and chars[i].isspace():
+        i -= 1
+    if i < 0:
+        return None
+    site_part = ''.join(chars[:i + 1]).strip()
+    return site_part or None
+
+
+def _adopt_department(remainder, department_names):
+    """登録済み部署名、なければ既知の部署語尾の正式表記。どちらでもなければ正規化した残り。"""
+    text = excel.normalized(remainder)
+    if not text:
+        return ''
+    key = _compact_key(text)
+    for name in department_names:
+        if _compact_key(name) == key:
+            return str(name).strip()
+    for name in excel.SITE_DEPARTMENT_SUFFIXES:
+        if _compact_key(name) == key:
+            return name
+    return text
+
+
+def _is_known_department(remainder, department_names):
+    key = _compact_key(remainder)
+    if not key:
+        return False
+    if any(_compact_key(name) == key for name in department_names):
+        return True
+    return any(_compact_key(name) == key for name in excel.SITE_DEPARTMENT_SUFFIXES)
+
+
+def _longest_department_suffix(customer_display, department_names):
+    best = None
+    for index, official in enumerate(department_names):
+        site_part = _cut_suffix(customer_display, official)
+        if not site_part:
+            continue
+        rank = len(_compact_key(official))
+        if best is None or rank > best[0] or (rank == best[0] and index < best[1]):
+            best = (rank, index, str(official).strip(), site_part)
+    if not best:
+        return None
+    return best[3], best[2]
+
+
+def _known_suffixes():
+    return sorted(excel.SITE_DEPARTMENT_SUFFIXES, key=lambda name: (-len(_compact_key(name)), name))
+
+
+def _best_site_prefix(customer_display, site_names, department_names):
+    """最も長い登録済み拠点名が先頭に付くとき (正式な拠点名, 残り)。連結は残りが部署名のときだけ。"""
+    best = None
+    for site_name in site_names:
+        site_display = excel.normalized(site_name)
+        cut = _prefix_remainder(customer_display, site_display)
+        if cut is None:
+            continue
+        remainder, boundary = cut
+        if boundary == 'concat' and remainder and not _is_known_department(remainder, department_names):
+            continue
+        rank = len(_compact_key(site_display))
+        if best is None or rank > best[0]:
+            best = (rank, str(site_name).strip(), remainder)
+    if not best:
+        return None
+    return best[1], best[2]
+
+
+def split_customer_name(customer_name, *, site_name=None, department_names=(), site_names=()):
+    """顧客名を拠点名と部署名に分ける。
+
+    拠点が分かっていて拠点名が先頭なら、区切り空白を除いた残りを部署候補にする。
+    先頭が拠点名でないときは、登録済み部署名の末尾最長一致、既知の部署語尾、最後の空白区切りの順。
+    部署が付いていない拠点名だけの行は部署を空にする。契約マスタの部署名列は見ない。
+    戻り値は (拠点の自動判定に使う名前, 部署名)。
+    """
+    customer = excel.normalized(customer_name)
+    if not customer:
+        return '', ''
+    departments = [str(name).strip() for name in (department_names or []) if str(name or '').strip()]
+    sites = [str(name).strip() for name in (site_names or []) if str(name or '').strip()]
+
+    if site_name:
+        cut = _prefix_remainder(customer, excel.normalized(site_name))
+        if cut is not None:
+            remainder, boundary = cut
+            if boundary in ('exact', 'space') or not remainder or _is_known_department(remainder, departments):
+                return str(site_name).strip() or excel.normalized(site_name), _adopt_department(remainder, departments)
+    else:
+        prefixed = _best_site_prefix(customer, sites, departments)
+        if prefixed is not None:
+            official_site, remainder = prefixed
+            return official_site, _adopt_department(remainder, departments)
+
+    hit = _longest_department_suffix(customer, departments)
+    if hit:
+        return hit
+    hit = _longest_department_suffix(customer, _known_suffixes())
+    if hit:
+        site_part, canonical = hit
+        return site_part, _adopt_department(canonical, departments)
+    head, sep, last = customer.rpartition(' ')
+    if sep and head.strip() and last.strip():
+        return head.strip(), _adopt_department(last.strip(), departments)
+    return customer, ''
+
+
+def _resolved_customer_departments(old_codes, assignments, master, org, data):
+    nodes = {
+        n.get('id'): n
+        for n in (org or {}).get('nodes') or []
+        if isinstance(n, dict)
+    }
+    resolved = {}
+    master_by_code = master.get('by_code') if isinstance(master, dict) else {}
+    for code in old_codes:
+        row = (master_by_code or {}).get(code)
+        customer_name = row.get('name') if row else ''
+        assign = assignments.get(code) or {}
+        site = nodes.get(assign.get('site_id'))
+        cid = assign.get('customer_id')
+        known_site = site.get('name') if site and site.get('kind') == 'site' else None
+        _store, dept = split_customer_name(
+            customer_name,
+            site_name=known_site,
+            department_names=_department_names(data, cid),
+            site_names=_site_names(org, None if cid is None else cid),
+        )
+        resolved[code] = dept
+    return resolved
+
+
+def read_department_libraries(desk, customer_ids):
+    """デスクDBの部署ライブラリ。表が無いときは空。"""
+    if desk is None:
+        return []
+    try:
+        exists = desk.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='web_request_department_library'"
+        ).fetchone()
+    except sqlite3.Error:
+        return []
+    if not exists:
+        return []
+    import web_request_department_registry as registry
+    import web_requests
+    libraries = []
+    for cid in customer_ids:
+        base = web_requests.read_config(desk, cid)
+        libraries.append(registry.library(desk, base))
+    return libraries
+
+
+def attach_department_libraries(data, desk):
+    if not isinstance(data, dict) or data.get('departmentLibraries'):
+        return data
+    ids = [
+        customer.get('id')
+        for customer in (data.get('customers') or [])
+        if isinstance(customer, dict) and customer.get('id') is not None
+    ]
+    data['departmentLibraries'] = read_department_libraries(desk, ids)
+    return data
+
+
 def parse_customer_master(raw, filename=''):
     blob, _sheet, table = read_table(
         raw, filename,
@@ -477,7 +779,7 @@ def _billing_company_ids(billing, customers, master_by_code):
     return None
 
 
-def auto_match_site(old_code, master_row, sites, company_of, customers, master_by_code):
+def auto_match_site(old_code, master_row, sites, company_of, customers, master_by_code, *, store_name=None):
     code = _code_key(old_code)
     code_hits = [n for n in sites if code and _code_key(n.get('office_code')) == code]
     if len(code_hits) == 1:
@@ -486,7 +788,7 @@ def auto_match_site(old_code, master_row, sites, company_of, customers, master_b
         return None, 'ambiguous', [n.get('name') or '' for n in code_hits[:5]]
     if not master_row:
         return None, 'no_master', []
-    store = store_name_from_customer(master_row['name'])
+    store = store_name_from_customer(master_row['name']) if store_name is None else store_name
     if not store:
         return None, 'no_name', []
 
@@ -510,7 +812,7 @@ def auto_match_site(old_code, master_row, sites, company_of, customers, master_b
     return None, 'none', similar[:5]
 
 
-def resolve_assignments(old_codes, master, org, customers, remembered, site_map=None):
+def resolve_assignments(old_codes, master, org, customers, remembered, site_map=None, *, department_source='column', data=None):
     sites = [n for n in (org.get('nodes') or []) if n.get('kind') == 'site' and n.get('customer_id') in {c['id'] for c in customers}]
     company_of = _company_of_builder(org)
     master_by_code = master.get('by_code') or {}
@@ -518,6 +820,8 @@ def resolve_assignments(old_codes, master, org, customers, remembered, site_map=
     result = {}
     manual = site_map is not None
     raw_map = site_map if isinstance(site_map, dict) else {}
+    match_departments = _department_names(data, None) if department_source == 'customer_name' else []
+    match_sites = _site_names(org) if department_source == 'customer_name' else []
 
     for code in old_codes:
         master_row = master_by_code.get(code)
@@ -560,7 +864,16 @@ def resolve_assignments(old_codes, master, org, customers, remembered, site_map=
             result[code] = entry
             continue
 
-        node, source, similar = auto_match_site(code, master_row, sites, company_of, customers, master_by_code)
+        store_name = None
+        if department_source == 'customer_name' and master_row:
+            store_name, _dept = split_customer_name(
+                master_row['name'],
+                department_names=match_departments,
+                site_names=match_sites,
+            )
+        node, source, similar = auto_match_site(
+            code, master_row, sites, company_of, customers, master_by_code, store_name=store_name,
+        )
         entry['similar'] = similar
         if node:
             entry.update(customer_id=node['customer_id'], site_id=node['id'], source=source)
@@ -611,9 +924,11 @@ def match_contract(c, data, customer_id, department, service_types, site_id=None
     return None, 'ambiguous'
 
 
-def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_policy='skip'):
+def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_policy='skip', department_source='column'):
     if existing_kid_policy not in ('skip', 'update'):
         raise ValueError('既存KIDの扱いを確認してください。')
+    if department_source not in DEPARTMENT_SOURCES:
+        raise ValueError('部署の取り込み元を確認してください。')
     customers = data.get('customers') or []
     remembered = remembered_map(path)
     old_codes = []
@@ -624,7 +939,14 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
             seen_codes.add(code)
             old_codes.append(code)
 
-    assignments, sites = resolve_assignments(old_codes, master, org, customers, remembered, site_map=site_map)
+    assignments, sites = resolve_assignments(
+        old_codes, master, org, customers, remembered, site_map=site_map,
+        department_source=department_source, data=data,
+    )
+    resolved_departments = (
+        _resolved_customer_departments(old_codes, assignments, master, org, data)
+        if department_source == 'customer_name' else {}
+    )
     customer_map = {code: (assignments[code]['customer_id'] if assignments[code].get('site_id') else None) for code in old_codes}
 
     errors = []
@@ -669,7 +991,10 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
             old_code = cell_text(cells.get('顧客コード'))
             personal = cell_text(cells.get('個人コード'))
             name = cell_text(cells.get('個人名'))
-            department = cell_text(cells.get('部署名'))
+            if department_source == 'customer_name':
+                department = resolved_departments.get(old_code, '')
+            else:
+                department = cell_text(cells.get('部署名'))
             service_code = cell_text(cells.get('契約区分'))
             set_code = cell_text(cells.get('セットコード'))
             move_to = cell_text(cells.get('移動先'))
@@ -834,6 +1159,7 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
             site_id=a.get('site_id'),
             source=a.get('source') or 'none',
             similar=a.get('similar') or [],
+            resolved_department=resolved_departments.get(code, '') if department_source == 'customer_name' else '',
         ))
 
     site_options = [
@@ -879,6 +1205,7 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
         existing_kid_policy=existing_kid_policy,
         customers=[{'id': x['id'], 'name': x['name'], 'customerCode': x.get('customerCode') or ''} for x in customers],
         sites=site_options,
+        department_source=department_source,
     )
 
 
@@ -888,6 +1215,7 @@ def _require_customer_file(body):
 
 
 def preview(path, data, body, *, org):
+    source = department_source_of(body)
     _require_customer_file(body)
     blob, _sheet, table = read_table(body.get('file'), body.get('filename', ''))
     customer_blob, master = parse_customer_master(body.get('customer_file'), body.get('customer_filename', ''))
@@ -895,6 +1223,7 @@ def preview(path, data, body, *, org):
         path, data, table, master, org,
         site_map=body.get('site_map'),
         existing_kid_policy=body.get('existing_kid_policy') or 'skip',
+        department_source=source,
     )
     plan.pop('actions', None)
     plan['file_hash'] = file_hash(blob)
@@ -920,6 +1249,7 @@ def backup_rental(path, backup_dir, prefix='rental-before-legacy-import'):
 
 
 def apply(path, data, user, body, *, backup_dir, org):
+    source = department_source_of(body)
     if body.get('confirm') is not True:
         raise ValueError('プレビューを確認してから取り込んでください。')
     _require_customer_file(body)
@@ -932,7 +1262,10 @@ def apply(path, data, user, body, *, backup_dir, org):
     if not isinstance(body.get('customer_file_hash'), str) or body.get('customer_file_hash') != customer_digest:
         raise ValueError('顧客マスタがプレビュー時と違います。もう一度プレビューしてください。')
     policy = body.get('existing_kid_policy') or 'skip'
-    plan = build_plan(path, data, table, master, org, site_map=body.get('site_map'), existing_kid_policy=policy)
+    plan = build_plan(
+        path, data, table, master, org,
+        site_map=body.get('site_map'), existing_kid_policy=policy, department_source=source,
+    )
     expected = body.get('expected') or {}
     for key in ('import_new', 'import_update', 'errors'):
         if expected.get(key) != plan['counts'].get(key):
