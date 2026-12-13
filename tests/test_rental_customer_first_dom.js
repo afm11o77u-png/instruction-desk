@@ -188,6 +188,10 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
   if (lastCustomer !== undefined) {
     window.localStorage.setItem('instruction-desk.rental.last-customer-id', String(lastCustomer))
   }
+  state.scrolls = []
+  window.HTMLElement.prototype.scrollIntoView = function scrollIntoView(opts) {
+    state.scrolls.push({ id: this.id, block: opts && opts.block })
+  }
   const stack = [new URL(search, 'http://local').href]
   let index = 0
   const applyUrl = (url) => {
@@ -527,13 +531,24 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     assert.ok(String(fail.$('#structure-body').innerHTML || '').trim())
   }
 
-  // m: 部署ボックス・拠点見出しなし・カテゴリ別／全体
+  // m: 部署ボックス・拠点見出しなし・初期は全体、カテゴリ別へ切り替え
   {
     const ctx = await boot('/rental?customer_id=1&tab=home')
     await settle()
     const body = () => ctx.$('#structure-body').textContent
     assert.ok(!ctx.$('#structure-view-bar').hidden, 'toggle visible when 2+ categories')
+    assert.strictEqual(ctx.$('[data-structure-view="all"]').getAttribute('aria-pressed'), 'true')
+    assert.strictEqual(ctx.$('[data-structure-view="category"]').getAttribute('aria-pressed'), 'false')
+    assert.ok(body().includes('直轄'))
+    assert.ok(body().includes('北海道'), 'all view shows every category')
+    assert.ok(body().includes('札幌店'))
+    assert.ok(body().includes('本店レンタル'))
+    assert.ok(body().includes('顧客共通'))
+    assert.ok(!body().includes('停止契約'))
+    ctx.$('[data-structure-view="category"]').click()
+    await settle()
     assert.strictEqual(ctx.$('[data-structure-view="category"]').getAttribute('aria-pressed'), 'true')
+    assert.strictEqual(ctx.$('[data-structure-view="all"]').getAttribute('aria-pressed'), 'false')
     assert.ok(body().includes('直轄'))
     assert.ok(body().includes('本店'))
     assert.ok(!body().includes('停止契約'))
@@ -687,6 +702,125 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     }
     assert.strictEqual(modified.defaultPrevented, false)
     assert.ok(plain.window.location.search.includes('tab=contracts'))
+  }
+
+  // o: 構成図は全体が初期表示。契約名クリックで選択中になり、詳細が開いて見える位置へ動く
+  {
+    const ctx = await boot('/rental?customer_id=1&tab=home')
+    await settle()
+    assert.strictEqual(ctx.$('[data-structure-view="all"]').getAttribute('aria-pressed'), 'true')
+    assert.ok(ctx.$('#structure-body').textContent.includes('北海道'))
+    assert.ok(ctx.$('#structure-body').textContent.includes('直轄'))
+    assert.ok(ctx.document.body.textContent.includes('契約名をクリックすると下に詳細が表示されます'))
+    const rental = ctx.document.querySelector('[data-structure-ref="1:dep-site:k1"]')
+    const common = ctx.document.querySelector('[data-structure-ref="1:dep-common:k3"]')
+    assert.strictEqual(rental.textContent, '本店レンタル')
+    assert.strictEqual(common.textContent, '全社リース')
+    assert.ok(!rental.classList.contains('is-selected'))
+    const before = ctx.state.scrolls.length
+    rental.click()
+    await settle()
+    assert.ok(rental.classList.contains('is-selected'))
+    assert.ok(!common.classList.contains('is-selected'))
+    assert.strictEqual(ctx.$('#structure-contract-detail').hidden, false)
+    assert.ok(ctx.$('#structure-contract-detail').textContent.includes('本店レンタル'))
+    assert.ok(ctx.state.scrolls.slice(before).some((s) => s.id === 'structure-contract-detail' && s.block === 'nearest'))
+    common.click()
+    await settle()
+    assert.ok(!rental.classList.contains('is-selected'))
+    assert.ok(common.classList.contains('is-selected'))
+    assert.ok(ctx.$('#structure-contract-detail').textContent.includes('全社リース'))
+    common.click()
+    await settle()
+    assert.strictEqual(ctx.$('#structure-contract-detail').hidden, true)
+    assert.ok(!common.classList.contains('is-selected'))
+  }
+
+  // p: データ取込は canImport のときだけ出て、顧客を保持したまま取り込み欄を開く
+  {
+    const denied = await boot('/rental?customer_id=1&tab=home', { canImport: false })
+    await settle()
+    assert.strictEqual(denied.$('#menu-legacy-import').hidden, true)
+    assert.strictEqual(denied.$('#legacy-import').hidden, true)
+
+    const ctx = await boot('/rental?customer_id=1&tab=contracts', { canImport: true })
+    await settle()
+    const menu = ctx.$('#menu-legacy-import')
+    assert.strictEqual(menu.hidden, false)
+    assert.strictEqual(menu.textContent, 'データ取込')
+    assert.strictEqual(menu.getAttribute('href'), '#legacy-import')
+    assert.strictEqual(ctx.$('#legacy-import').hidden, true)
+    assert.strictEqual(ctx.$('#customer-nav').hidden, false)
+    const before = ctx.state.scrolls.length
+    menu.click()
+    await settle()
+    assert.strictEqual(ctx.$('#customer-pick').hidden, false)
+    assert.strictEqual(ctx.$('#legacy-import').hidden, false)
+    assert.strictEqual(ctx.$('#customer-workspace').hidden, true)
+    assert.strictEqual(ctx.$('#customer-nav').hidden, false)
+    assert.strictEqual(ctx.$('#menu-customer-name').textContent, 'ダミー顧客甲')
+    assert.ok(ctx.window.location.search.includes('customer_id=1'))
+    assert.ok(ctx.window.location.search.includes('view=pick'))
+    assert.strictEqual(ctx.window.location.hash, '#legacy-import')
+    assert.strictEqual(ctx.$('.rental-menu [data-tab="home"]').getAttribute('href'), '/rental?customer_id=1&tab=home')
+    assert.ok(ctx.state.scrolls.slice(before).some((s) => s.id === 'legacy-import' && s.block === 'nearest'))
+    ctx.$('.rental-menu [data-tab="home"]').click()
+    await settle()
+    assert.strictEqual(ctx.$('#customer-workspace').hidden, false)
+    assert.strictEqual(ctx.$('#customer-pick').hidden, true)
+    assert.strictEqual(ctx.$('#legacy-import').hidden, true)
+    assert.ok(!ctx.window.location.search.includes('view=pick'))
+    assert.ok(ctx.window.location.search.includes('customer_id=1'))
+    assert.ok(ctx.window.location.search.includes('tab=home'))
+    assert.ok(ctx.$('#customer-name').textContent.includes('ダミー顧客甲'))
+    assert.strictEqual(ctx.window.location.hash, '')
+
+    const pick = await boot('/rental', { canImport: true })
+    await settle()
+    assert.strictEqual(pick.$('#menu-legacy-import').hidden, false)
+    assert.strictEqual(pick.$('#legacy-import').hidden, false)
+    const pickBefore = pick.state.scrolls.length
+    pick.$('#menu-legacy-import').click()
+    await settle()
+    assert.strictEqual(pick.window.location.hash, '#legacy-import')
+    assert.ok(pick.state.scrolls.slice(pickBefore).some((s) => s.id === 'legacy-import' && s.block === 'nearest'))
+
+    const landed = await boot('/rental?customer_id=1&view=pick#legacy-import', { canImport: true })
+    await settle()
+    assert.strictEqual(landed.$('#legacy-import').hidden, false)
+    assert.strictEqual(landed.$('#customer-nav').hidden, false)
+    assert.strictEqual(landed.$('#menu-customer-name').textContent, 'ダミー顧客甲')
+    assert.ok(landed.window.location.hash === '#legacy-import')
+    assert.ok(landed.window.location.search.includes('customer_id=1'))
+    assert.ok(landed.window.location.search.includes('view=pick'))
+    assert.strictEqual(landed.$('.rental-menu [data-tab="home"]').getAttribute('href'), '/rental?customer_id=1&tab=home')
+    assert.ok(landed.state.scrolls.some((s) => s.id === 'legacy-import' && s.block === 'nearest'))
+
+    const uniforms = await boot('/rental/uniforms?customer_id=1', { canImport: true })
+    await settle()
+    const link = uniforms.$('#menu-legacy-import')
+    assert.strictEqual(link.hidden, false)
+    assert.strictEqual(link.getAttribute('href'), '/rental?customer_id=1&view=pick#legacy-import')
+    assert.strictEqual(uniforms.$('#legacy-import').hidden, true)
+    const jump = new uniforms.window.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
+    try {
+      link.dispatchEvent(jump)
+    } catch (err) {
+      if (!/navigation|Not implemented/i.test(String(err && err.message || err))) throw err
+    }
+    assert.strictEqual(jump.defaultPrevented, false)
+    assert.strictEqual(uniforms.window.location.pathname, '/rental/uniforms')
+
+    const uniformsDenied = await boot('/rental/uniforms?customer_id=1', { canImport: false })
+    await settle()
+    assert.strictEqual(uniformsDenied.$('#menu-legacy-import').hidden, true)
+
+    const uniformsBare = await boot('/rental/uniforms', { canImport: true })
+    await settle()
+    assert.strictEqual(
+      uniformsBare.$('#menu-legacy-import').getAttribute('href'),
+      '/rental?view=pick#legacy-import'
+    )
   }
 
   console.log('ok')
