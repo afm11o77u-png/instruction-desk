@@ -158,6 +158,51 @@ class LedgerParseTest(unittest.TestCase):
             idcode.parse_customer_ledger(_b64(missing), 'dbo_M_顧客台帳.csv')
         self.assertIn('単価2', str(ctx.exception))
 
+    def test_all_codes_keeps_positive_prices_and_customer_code(self):
+        text = _csv([
+            dict(台帳コード='1', 顧客コード='C10', 商品コード='B', 単価1='30', 単価2='3', 削除フラグ='0'),
+            dict(台帳コード='2', 顧客コード='C2', 商品コード='A', 単価1='20', 単価2='2', 削除フラグ='0'),
+            dict(台帳コード='3', 顧客コード='C2', 商品コード='A', 単価1='5', 単価2='1', 削除フラグ='0'),
+            dict(台帳コード='4', 顧客コード='C2', 商品コード='A', 単価1='0', 単価2='9', 削除フラグ='0'),
+            dict(台帳コード='5', 顧客コード='C2', 商品コード='A', 単価1='', 単価2='9', 削除フラグ='0'),
+            dict(台帳コード='6', 顧客コード='C2', 商品コード='', 単価1='40', 単価2='1', 削除フラグ='0'),
+            dict(台帳コード='7', 顧客コード='', 商品コード='A', 単価1='40', 単価2='1', 削除フラグ='0'),
+            dict(台帳コード='8', 顧客コード='C2', 商品コード='Z', 単価1='99', 単価2='1', 削除フラグ='1'),
+            dict(台帳コード='9', 顧客コード='C10', 商品コード='B', 単価1='30', 単価2='4', 削除フラグ='0'),
+            dict(台帳コード='10', 顧客コード='C2', 商品コード='10', 単価1='8', 単価2='', 削除フラグ='0'),
+            dict(台帳コード='11', 顧客コード='C2', 商品コード='Q', 単価1='1.5', 単価2='1', 削除フラグ='0'),
+        ])
+        ledger = self._index(text)
+        self.assertEqual(ledger['deleted'], 1)
+        self.assertEqual(idcode.fee_ledger_items(ledger, '', None), [])
+        items = idcode.fee_ledger_items(
+            ledger, '', {'names': {'A': 'ワイシャツ', 'B': 'ズボン'}, 'deleted': 0}, all_codes=True,
+        )
+        self.assertEqual(
+            [(row['old_customer_code'], row['old_product_code'], row['price1'], row['price2'], row['old_product_name']) for row in items],
+            [
+                ('C2', '10', 8, '', ''),
+                ('C2', 'A', 5, 1, 'ワイシャツ'),
+                ('C2', 'A', 20, 2, 'ワイシャツ'),
+                ('C10', 'B', 30, [3, 4], 'ズボン'),
+            ],
+        )
+        self.assertEqual(items[3]['台帳コード'], '1（2件）')
+        self.assertNotIn(99, [row['price1'] for row in items])
+        self.assertNotIn(0, [row['price1'] for row in items])
+        one = idcode.fee_ledger_items(ledger, 'C2', None)
+        self.assertEqual(
+            [(row['old_customer_code'], row['old_product_code'], row['price1']) for row in one],
+            [('C2', '10', 8), ('C2', 'A', 5), ('C2', 'A', 20)],
+        )
+        alias = '台帳コード,顧客コード,商品コード,単価_1,単価_2,削除フラグ\nL1,C2,P,10,1,0\nL2,C10,P,20,2,0\nL3,C2,P,0,9,0\n'
+        _blob, alias_ledger = idcode.parse_customer_ledger(_b64(alias), 'dbo_M_顧客台帳.csv')
+        alias_items = idcode.fee_ledger_items(alias_ledger, '', None, all_codes=True)
+        self.assertEqual(
+            [(row['old_customer_code'], row['old_product_code'], row['price1'], row['price2']) for row in alias_items],
+            [('C2', 'P', 10, 1), ('C10', 'P', 20, 2)],
+        )
+
     def test_product_master_tsv_and_cheatsheet_rows(self):
         text = '商品コード\t商品名\t削除フラグ\nP1\tワイシャツ\t0\nP2\t削除品\t1\n'
         _blob, info = idcode.parse_product_master(_b64(text), 'dbo_M_商品マスタ.tsv')
@@ -517,6 +562,57 @@ class CleaningFeeImportPreviewTest(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), before_stock)
         self.assertEqual(self._map_counts(), before_maps)
 
+    def test_all_codes_preview_lists_every_customer_without_writes(self):
+        before_changes = self.c.total_changes
+        before_history = [row['id'] for row in fees.list_history(self.c, 1)]
+        before_rental = self.rental.read_bytes()
+        before_stock = self.path.read_bytes()
+        before_maps = self._map_counts()
+        result = w.save(self.c, self.path, self._body(all_codes=True), self.owner)
+        self.assertFalse(result['needs_customer_code'])
+        self.assertEqual(result['old_customer_code'], 'C-OPEN')
+        self.assertTrue(result['rows'])
+        self.assertNotIn(500, [row.get('unit_price') for row in result['rows']])
+        pairs = [(item['old_customer_code'], item['old_product_code'], item['price1']) for item in result['ledger_items']]
+        self.assertEqual(pairs, [
+            ('C-OPEN', 'OLD-A', 300),
+            ('C-OPEN', 'OLD-B', 300),
+            ('C-OPEN', 'OLD-C', 450),
+            ('C-OPEN', 'OLD-D', 100),
+            ('C-OPEN', 'OLD-D', 250),
+            ('C-OPEN', 'OLD-E', 777),
+            ('OTHER', 'OLD-A', 500),
+        ])
+        self.assertNotIn(0, [item['price1'] for item in result['ledger_items']])
+        self.assertNotIn(9999, [item['price1'] for item in result['ledger_items']])
+        self.assertNotIn('旧顧客コードを選んでください。', result['message'])
+        chosen = w.save(self.c, self.path, self._body(all_codes=True, old_customer_code='C-OPEN'), self.owner)
+        self.assertTrue(all(item['old_customer_code'] == 'C-OPEN' for item in chosen['ledger_items']))
+        self.assertNotIn(500, [item['price1'] for item in chosen['ledger_items']])
+        ambiguous = _csv([
+            dict(台帳コード='1', 顧客コード='C1', 商品コード='OLD-B', 単価1='300', 単価2='1', 削除フラグ='0'),
+            dict(台帳コード='2', 顧客コード='C2', 商品コード='OLD-A', 単価1='180', 単価2='20', 削除フラグ='0'),
+            dict(台帳コード='3', 顧客コード='C2', 商品コード='OLD-A', 単価1='0', 単価2='9', 削除フラグ='0'),
+            dict(台帳コード='4', 顧客コード='C2', 商品コード='OLD-A', 単価1='', 単価2='8', 削除フラグ='0'),
+            dict(台帳コード='5', 顧客コード='C1', 商品コード='GONE', 単価1='50', 単価2='1', 削除フラグ='1'),
+        ])
+        pending = w.save(self.c, self.path, dict(
+            action='cleaning_fees_import_preview', customer_id=1, all_codes=True,
+            file=_b64(ambiguous), filename='ledger.csv',
+        ), self.owner)
+        self.assertTrue(pending['needs_customer_code'])
+        self.assertEqual(pending['rows'], [])
+        self.assertEqual(pending['message'], '')
+        self.assertEqual(
+            [(item['old_customer_code'], item['old_product_code'], item['price1']) for item in pending['ledger_items']],
+            [('C1', 'OLD-B', 300), ('C2', 'OLD-A', 180)],
+        )
+        self.assertEqual([row['id'] for row in fees.list_history(self.c, 1)], before_history)
+        self.assertEqual(self.c.total_changes, before_changes)
+        self.assertEqual(self.rental.read_bytes(), before_rental)
+        self.assertEqual(self.path.read_bytes(), before_stock)
+        self.assertEqual(self._map_counts(), before_maps)
+
     def test_non_admin_is_forbidden(self):
         sales = dict(id=2, role='sales', manage=0, must_change=0, name='担当', login='s@example.test')
         manager = dict(id=2, role='sales', manage=1, must_change=0, name='管理', login='m@example.test')
@@ -618,6 +714,74 @@ if(cleaningFeeUploadLimitError({size:15000000},'dbo_M_顧客台帳')!=='') proce
 if(cleaningFeeUploadLimitError({size:15000001},'dbo_M_顧客台帳')!=='dbo_M_顧客台帳は15MB以下のファイルを選んでください。') process.exit(11);
 if(cleaningFeeUploadLimitError({size:16000000},'dbo_M_商品マスタ')!=='dbo_M_商品マスタは15MB以下のファイルを選んでください。') process.exit(12);
 if(cleaningFeeUploadLimitError(null,'dbo_M_顧客台帳')!=='') process.exit(13);
+process.stdout.write('ok');
+'''
+        result = subprocess.run(['node', '-e', script], check=True, capture_output=True, text=True)
+        self.assertEqual(result.stdout.strip(), 'ok')
+
+    def test_cheatsheet_popup_lists_all_codes_without_dirtying_fees(self):
+        js = (ROOT / 'request-web.js').read_text(encoding='utf-8')
+        css = (ROOT / 'request-web.css').read_text(encoding='utf-8')
+        self.assertIn('all_codes:true', js)
+        self.assertNotIn('cleaning-fee-cheatsheet-code', js)
+        self.assertNotIn('cleaningFeeCheatsheet.items=[]', js)
+        self.assertNotIn('0円・空欄・削除行は除いています', js)
+        self.assertIn('function bindCleaningFeeCheatsheetDrag', js)
+        self.assertIn('document.body.append(panel)', js)
+        self.assertIn('if(!cleaningFeeCheatsheetAffectsFeeDraft(e.target))return', js)
+        self.assertIn('<th>顧客コード</th><th>商品コード</th><th>商品名</th><th>単価1</th><th>単価2</th>', js)
+        table = js[js.index('function renderCompanyFeeTable'):js.index('let cleaningFeeCheatsheet')]
+        self.assertNotIn('cleaningFeeCheatsheet.items', table)
+        self.assertIn('syncCleaningFeeCheatsheetVisibility()', table)
+        tab = js[js.index('function tab('):js.index("window.addEventListener('popstate'")]
+        self.assertIn('syncCleaningFeeCheatsheetVisibility()', tab)
+        self.assertIn('.cleaning-fee-cheatsheet{position:fixed', css)
+        self.assertIn('resize:both', css)
+        self.assertNotIn('cleaning-fee-cheatsheet-overlay', css)
+        self.assertNotIn('cleaning-fee-cheatsheet-backdrop', css)
+        start = js.index('function cleaningFeeCheatsheetVisible')
+        end = js.index('function toggleCleaningFeeCheatsheet')
+        script = js[start:end] + r'''
+const items=[
+  {old_customer_code:'C10', old_product_code:'B', old_product_name:'ズボン', price1:30, price2:3},
+  {old_customer_code:'C2', old_product_code:'A', old_product_name:'ワイシャツ', price1:5, price2:1}
+];
+const byCustomer=cleaningFeeCheatsheetVisible(items,'c2');
+if(byCustomer.length!==1||byCustomer[0].old_customer_code!=='C2') process.exit(2);
+const byProduct=cleaningFeeCheatsheetVisible(items,'b');
+if(byProduct.length!==1||byProduct[0].old_product_code!=='B') process.exit(3);
+const byName=cleaningFeeCheatsheetVisible(items,'ワイ');
+if(byName.length!==1||byName[0].old_product_name!=='ワイシャツ') process.exit(4);
+if(cleaningFeeCheatsheetVisible(items,'').length!==2) process.exit(5);
+if(cleaningFeeCheatsheetCountLabel(2,2,'')!=='2件') process.exit(6);
+if(cleaningFeeCheatsheetCountLabel(1,2,'c2')!=='1 / 2件') process.exit(7);
+if(cleaningFeeCheatsheetCountLabel(0,2,'ない')!=='0 / 2件') process.exit(8);
+if(!cleaningFeeCheatsheetAllowed('settings', true)) process.exit(9);
+if(cleaningFeeCheatsheetAllowed('organization', true)) process.exit(10);
+if(cleaningFeeCheatsheetAllowed('settings', false)) process.exit(11);
+const inside={id:'cleaning-fee-cheatsheet-filter', closest(sel){return sel==='#cleaning-fee-cheatsheet'?{}:null}};
+const file={id:'cleaning-fee-ledger-file', closest(){return null}};
+const fee={id:'fee', closest(){return null}};
+if(cleaningFeeCheatsheetAffectsFeeDraft(inside)) process.exit(12);
+if(cleaningFeeCheatsheetAffectsFeeDraft(file)) process.exit(13);
+if(!cleaningFeeCheatsheetAffectsFeeDraft(fee)) process.exit(14);
+let touched=0;
+const pending=new Set();
+function onInput(target){
+  if(!cleaningFeeCheatsheetAffectsFeeDraft(target))return;
+  touched++;
+  pending.add('fee-form');
+}
+onInput(inside);
+onInput(file);
+onInput({id:'cleaning-fee-product-file', closest(sel){return sel==='#cleaning-fee-cheatsheet'?{}:null}});
+if(touched||pending.size) process.exit(15);
+onInput(fee);
+if(touched!==1||!pending.has('fee-form')) process.exit(16);
+const html=cleaningFeeCheatsheetMarkup();
+if(html.indexOf('閉じる')<0||html.indexOf('一覧を表示')<0||html.indexOf('cleaning-fee-cheatsheet-filter')<0) process.exit(17);
+if(html.indexOf('<select')>=0||html.indexOf('旧顧客コード')>=0) process.exit(18);
+if(cleaningFeeCheatsheetHeadHtml()!=='<tr><th>顧客コード</th><th>商品コード</th><th>商品名</th><th>単価1</th><th>単価2</th></tr>') process.exit(19);
 process.stdout.write('ok');
 '''
         result = subprocess.run(['node', '-e', script], check=True, capture_output=True, text=True)
