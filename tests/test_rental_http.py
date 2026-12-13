@@ -61,5 +61,24 @@ class RentalHTTPTest(unittest.TestCase):
         self.assertEqual(code,200)
         code,body=self.request('/api/rental/records?entity=units','owner');self.assertEqual(code,200);self.assertEqual(json.loads(body)['total'],1)
         self.assertEqual(before,self.fixture.path.read_bytes())
+    def test_warehouse_can_open_product_photo(self):
+        import web_request_product_display as display
+        desk = sqlite3.connect(self.desk)
+        try:
+            display.schema(desk)
+            desk.execute(
+                "INSERT INTO web_request_product_display(product_id,display_name,photo,photo_type,photo_version) VALUES(1,'',?,'image/jpeg',1)",
+                (b'\xff\xd8\xff\xd9',),
+            )
+            desk.commit()
+        finally:
+            desk.close()
+        self.assertEqual(self.request('/api/web-request/product-photo/1')[0], 403)
+        self.assertEqual(self.request('/api/web-request/product-photo/1', 'floor')[0], 403)
+        code, body = self.request('/api/web-request/product-photo/1', 'warehouse')
+        self.assertEqual(code, 200)
+        self.assertEqual(body, b'\xff\xd8\xff\xd9')
+        self.assertEqual(self.request('/api/web-request/product-photo/1', 'owner')[0], 200)
+        self.assertEqual(self.request('/api/web-request/product-photo/99', 'warehouse')[0], 404)
 
 if __name__=='__main__':unittest.main()

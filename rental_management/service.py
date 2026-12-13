@@ -267,8 +267,10 @@ def catalog(desk,stock,user,*,can_import=False):
             for k in dep['contracts']:
                 if k['active']:
                     presets.append(dict(ref=str(customer['id'])+':'+dep['id']+':'+k['id'],customer_id=customer['id'],name=k['name'],department=dep['name'],kind=k['kind'],lines=[dict(customer_product_id=u['customer_product_id'],quantity=None if k.get('service_type') in ('CL','クリーニングのみ') else u['default_qty'],display_name=u.get('display_name') or '') for u in k['uniforms'] if u['active'] and u['customer_product_id']]))
-    from common_contracts import records
-    data['common_contracts']=records(desk,allowed);data['sharedContracts']=True
+    from common_contracts import master_records, records
+    data['common_contracts']=records(desk,allowed)
+    data['contract_masters']=master_records(desk,allowed)
+    data['sharedContracts']=True
     data['presets']=presets;data['canWrite']=can_write(user);data['canImport']=bool(can_import)
     product_display.schema(desk)
     data['productDisplay']=product_display.read_map(desk,[p['id'] for p in data['products']])
@@ -701,9 +703,86 @@ def import_wearer(path,data,user,d,*,created_at=None,updated_at=None,legacy=None
             c.rollback();raise
 
 
+def _positive_id(value):
+    if isinstance(value,bool) or value in (None,''):return None
+    if isinstance(value,int):return value if value>0 else None
+    if isinstance(value,str) and value.strip().isdigit():
+        number=int(value.strip())
+        return number if number>0 else None
+    return None
+
+
+def _master_contract_page(data,allowed,params):
+    """会社単位の契約台帳。view=master のときだけ使い、contracts テーブルは読まない。"""
+    allowed_set=set(allowed)
+    handle_product={}
+    for handle in data.get('handles') or []:
+        hid=handle.get('id')
+        if isinstance(hid,int):handle_product[hid]=handle.get('product_id')
+    q=str(params.get('q') or '').strip()[:200].casefold()
+    status=str(params.get('status') or '')
+    filtered=[]
+    for master in data.get('contract_masters') or []:
+        if master.get('customer_id') not in allowed_set:continue
+        contract=copy.deepcopy(master.get('contract') or {})
+        uniforms=[]
+        for uniform in contract.get('uniforms') or []:
+            if not isinstance(uniform,dict):continue
+            item=dict(uniform)
+            product_id=_positive_id(item.get('product_id'))
+            if product_id is None:
+                hid=_positive_id(item.get('customer_product_id'))
+                product_id=_positive_id(handle_product.get(hid)) if hid is not None else None
+            item['product_id']=product_id
+            uniforms.append(item)
+        contract['uniforms']=uniforms
+        active=contract.get('active',True) not in (False,0,'0')
+        if status in ('有効','1') and not active:continue
+        if status in ('停止','0') and active:continue
+        if q:
+            hay=' '.join([
+                str(master.get('department') or ''),
+                str(contract.get('name') or ''),
+                str(contract.get('notes') or ''),
+                str(contract.get('service_type') or ''),
+                str(master.get('scope_name') or ''),
+                ' '.join(str((item or {}).get('name') or '') for item in (master.get('applies') or [])),
+            ]).casefold()
+            if q not in hay:continue
+        service=contract.get('service_type') or ''
+        lines=[]
+        for uniform in uniforms:
+            if uniform.get('active') is False:continue
+            quantity=None if service in ('CL','クリーニングのみ') else uniform.get('default_qty')
+            lines.append(dict(
+                customer_product_id=uniform.get('customer_product_id'),
+                product_id=uniform.get('product_id'),
+                quantity=quantity,
+                display_name=uniform.get('display_name') or '',
+                default_qty=uniform.get('default_qty'),
+            ))
+        filtered.append(dict(
+            master,
+            contract=contract,
+            name=contract.get('name') or '',
+            service_type=service,
+            kind=contract.get('kind') or '',
+            start_date=contract.get('start_date') or '0001-01-01',
+            end_date=contract.get('end_date') or '',
+            notes=contract.get('notes') or '',
+            active=active,
+            lines=lines,
+        ))
+    page=max(1,int(params.get('page',1) or 1));limit=50
+    start=(page-1)*limit
+    return dict(rows=filtered[start:start+limit],total=len(filtered),page=page,pageSize=limit)
+
+
 def get(path,data,params):
     entity=params.get('entity','summary');cid=params.get('customer_id');allowed=[x['id'] for x in data['customers']]
     if cid:allowed=[scope(data,int(cid))]
+    if entity=='contracts' and str(params.get('view') or '')=='master':
+        return _master_contract_page(data,allowed,params)
     placeholder=','.join('?' for _ in allowed) or 'NULL'
     where='t.customer_id IN ('+placeholder+')';args=list(allowed)
     with connection(path) as c:

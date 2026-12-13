@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261212_idcode_detail_ledger">
+  <link rel="stylesheet" href="/rental/style.css?v=20261213_contract_master">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261213_ws_registry">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -23,6 +23,7 @@
       <nav class="rental-side-nav" aria-label="ユニフォーム管理メニュー">
         <button id="pick-customer" type="button">顧客を選ぶ</button>
         <div id="customer-nav" hidden>
+          <p id="menu-customer-name"></p>
           <button data-tab="home" type="button">概要</button>
           <button data-tab="contracts" type="button">契約</button>
           <button data-tab="uniforms" type="button">着用者・制服</button>
@@ -168,6 +169,7 @@
               </div>
             </div>
             <div id="structure-body" class="rental-structure-frame" aria-live="polite"></div>
+            <div id="structure-contract-detail" hidden></div>
           </section>
           <div class="section-title">
             <h2>この顧客の登録を始める</h2>
@@ -371,7 +373,7 @@
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261207_idcode2"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
-  <script src="/rental/app.js?v=20261213_cl_custom_item"></script>
+  <script src="/rental/app.js?v=20261213_contract_master"></script>
   <script src="/workspace-switcher.js?v=20261213_ws_registry"></script>
   <script src="/view-as-banner.js"></script>
 </body>
