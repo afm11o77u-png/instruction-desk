@@ -867,7 +867,7 @@ process.stdout.write('ok');
         js = (ROOT / 'request-web.js').read_text(encoding='utf-8')
         css = (ROOT / 'request-web.css').read_text(encoding='utf-8')
         html = (ROOT / 'request-web.html').read_text(encoding='utf-8')
-        section = js[js.index('let cleaningFeeCheatsheet='):js.index('function ensureContractColorFields')]
+        section = js[js.index('let cleaningFeeCheatsheet='):js.index('function saveContract(update)')]
         self.assertIn('id="cleaning-fee-cheatsheet-popout"', section)
         self.assertIn('別ウィンドウ', section)
         self.assertLess(section.index('別ウィンドウ'), section.index('id="cleaning-fee-cheatsheet-close"'))

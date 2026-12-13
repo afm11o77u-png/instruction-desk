@@ -10,7 +10,7 @@ const {JSDOM, VirtualConsole} = require('jsdom');
 
 const js = fs.readFileSync(path.join(__dirname, '..', 'request-web.js'), 'utf8');
 const start = js.indexOf('let cleaningFeeCheatsheet=');
-const end = js.indexOf('function ensureContractColorFields');
+const end = js.indexOf('function saveContract(update)');
 if (start < 0 || end <= start) throw new Error('cheatsheet slice not found');
 const slice = js.slice(start, end);
 
