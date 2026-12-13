@@ -2341,6 +2341,17 @@
     })[source] || '取り込まない';
   }
 
+  function legacyDepartmentSource() {
+    const picked = document.querySelector('input[name="legacy-department-source"]:checked');
+    return picked && picked.value === 'customer_name' ? 'customer_name' : 'column';
+  }
+
+  function setLegacyDepartmentDisabled(disabled) {
+    document.querySelectorAll('input[name="legacy-department-source"]').forEach((el) => {
+      el.disabled = !!disabled;
+    });
+  }
+
   function legacySiteLabel(customerId, siteId) {
     if (customerId == null || !siteId) return '取り込まない';
     const company = (legacyPreview?.customers || catalog.customers || []).find((x) => x.id === customerId);
@@ -2395,9 +2406,13 @@
     const mapRows = (p.old_customers || []).map((row) => {
       const mapped = p.site_map?.[row.old_code] || {};
       const similar = (row.similar || []).slice(0, 3).join('、');
+      const showDept = p.department_source === 'customer_name';
+      const deptLabel = showDept
+        ? (String(row.resolved_department || '').trim() ? ('部署：' + row.resolved_department) : '部署なし')
+        : '';
       return `<div class="legacy-import-map-row">
         <div><strong>${esc(row.old_code)}</strong><small>${esc(row.master_name || '')}・${row.count}行・${esc(legacySourceLabel(row.source))}${similar ? '（参考: ' + esc(similar) + '）' : ''}</small></div>
-        <div>${esc(legacySiteLabel(mapped.customer_id, mapped.site_id))}</div>
+        <div>${esc(legacySiteLabel(mapped.customer_id, mapped.site_id))}${deptLabel ? `<small class="legacy-dept-label">${esc(deptLabel)}</small>` : ''}</div>
         <button type="button" data-legacy-map-open="${esc(row.old_code)}">選ぶ</button>
       </div>`;
     }).join('');
@@ -2507,13 +2522,15 @@
     if (!legacyRaw) return notice('契約マスタを選んでください。');
     if (!legacyCustomerRaw) return notice('顧客マスタを選んでください。');
     legacyBusy = true;
+    setLegacyDepartmentDisabled(true);
     try {
       const body = {
         file: legacyRaw,
         filename: legacyFile?.name || legacyPreview?._name || 'contract.xlsx',
         customer_file: legacyCustomerRaw,
         customer_filename: legacyCustomerFile?.name || legacyPreview?._customerName || 'customer.xlsx',
-        existing_kid_policy: $('#legacy-kid-policy')?.value || legacyPreview?.existing_kid_policy || 'skip'
+        existing_kid_policy: $('#legacy-kid-policy')?.value || legacyPreview?.existing_kid_policy || 'skip',
+        department_source: legacyDepartmentSource()
       };
       if (reuseMap && legacyPreview) body.site_map = currentLegacySiteMap();
       legacyPreview = await api('/api/rental/legacy_import_preview', body);
@@ -2528,6 +2545,7 @@
       notice(e.message);
     } finally {
       legacyBusy = false;
+      setLegacyDepartmentDisabled(false);
       renderLegacyPreview();
     }
   }
@@ -2539,6 +2557,7 @@
     if (!total) return notice('取り込む行がありません。');
     if (!confirm(total + '件の着用者を取り込みます。よろしいですか？')) return;
     legacyBusy = true;
+    setLegacyDepartmentDisabled(true);
     renderLegacyPreview();
     try {
       const result = await api('/api/rental/legacy_import', {
@@ -2551,6 +2570,7 @@
         customer_file_hash: legacyPreview.customer_file_hash,
         site_map: currentLegacySiteMap(),
         existing_kid_policy: $('#legacy-kid-policy')?.value || legacyPreview.existing_kid_policy || 'skip',
+        department_source: legacyDepartmentSource(),
         expected: {
           import_new: n.import_new || 0,
           import_update: n.import_update || 0,
@@ -2565,6 +2585,7 @@
       notice(e.message);
     } finally {
       legacyBusy = false;
+      setLegacyDepartmentDisabled(false);
       renderLegacyPreview();
     }
   }
@@ -2709,6 +2730,13 @@
     renderLegacyPreview();
   });
   $('#legacy-import-preview')?.addEventListener('click', () => runLegacyPreview(false));
+  document.querySelectorAll('input[name="legacy-department-source"]').forEach((el) => {
+    el.addEventListener('change', () => {
+      if (!el.checked || !legacyPreview || legacyBusy) return;
+      // 取り込み元が変わると拠点の自動判定も変わるので、前回の対応表は使わず取り直す。
+      runLegacyPreview(false);
+    });
+  });
   $('#legacy-customer-pick-close')?.addEventListener('click', () => $('#legacy-customer-pick')?.close());
   $('#legacy-customer-pick-search')?.addEventListener('input', renderLegacyCustomerPickList);
   document.addEventListener('click', (e) => {
