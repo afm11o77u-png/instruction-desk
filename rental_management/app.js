@@ -76,7 +76,7 @@
   }
   function normalizeTab(next) {
     if (PAGE_MODE === 'uniforms') return 'uniforms';
-    return next === 'home' || next === 'contracts' ? next : defaultTab();
+    return next === 'home' ? next : defaultTab();
   }
   function ledgerEntity() {
     return tab === 'uniforms' ? 'wearers' : tab;
@@ -414,6 +414,46 @@
     );
   }
 
+  function placedStructureRefs(nodes) {
+    const list = Array.isArray(nodes) ? nodes : [];
+    const sites = list.filter((n) => n.kind === 'site');
+    if (!sites.length) return new Set();
+    const root = list.find((n) => n.kind === 'company');
+    const regions = list.filter((n) => n.kind === 'region');
+    const childSites = (parentId) => list.filter((n) => n.parent_id === parentId && n.kind === 'site');
+    const entries = structureEntriesForCustomer(selectedCustomerId);
+    const forNode = (nodeId) => entries.filter((entry) => String(entry.node_id || '') === String(nodeId || ''));
+    const refs = new Set();
+    const add = (group) => {
+      group.forEach((entry) => {
+        if (entry?.contract?.name && entry.ref) refs.add(entry.ref);
+      });
+    };
+    add(forNode(''));
+    (root ? childSites(root.id) : []).forEach((site) => add(forNode(site.id)));
+    regions.forEach((region) => {
+      add(forNode(region.id));
+      childSites(region.id).forEach((site) => add(forNode(site.id)));
+    });
+    return refs;
+  }
+
+  function appliesLine(applies) {
+    const list = Array.isArray(applies) ? applies : [];
+    if (!list.length) return '未割当';
+    const names = list.map((item) => String(item?.name || '').trim()).filter(Boolean);
+    if (list.length === 1) return names[0] || '1拠点';
+    return list.length + '拠点' + (names.length ? '（' + names.join('、') + '）' : '');
+  }
+
+  function contractMasterForRef(ref) {
+    if (!ref || !selectedCustomerId) return null;
+    return (catalog.contract_masters || []).find((row) =>
+      Number(row.customer_id) === Number(selectedCustomerId)
+      && (row.ref === ref || row.source_ref === ref)
+    ) || null;
+  }
+
   function structureDepsHtml(entries) {
     if (!entries.length) return '';
     const byDep = new Map();
@@ -523,7 +563,7 @@
   }
 
   function syncStructureContractSelection() {
-    document.querySelectorAll('.rental-structure-dep-contract').forEach((el) => {
+    document.querySelectorAll('.rental-structure-dep-contract, .structure-unlisted-contract').forEach((el) => {
       el.classList.toggle('is-selected', !!structureContractRef && el.getAttribute('data-structure-ref') === structureContractRef);
     });
   }
@@ -547,18 +587,33 @@
       syncStructureContractSelection();
       return;
     }
-    const entry = (catalog.common_contracts || []).find((x) =>
-      x.ref === structureContractRef && Number(x.customer_id) === Number(selectedCustomerId)
-    );
-    if (!entry?.contract) {
+    const entry = findContractEntry(structureContractRef);
+    if (!entry?.contract || Number(entry.customer_id) !== Number(selectedCustomerId)) {
       box.hidden = true;
       box.innerHTML = '';
       structureContractRef = null;
       syncStructureContractSelection();
       return;
     }
+    const master = contractMasterForRef(structureContractRef);
+    const extras = [];
+    let flags = '';
+    if (master) {
+      extras.push(['適用先', appliesLine(master.applies)]);
+      if (master.origin === 'site_custom') flags += '<span class="badge">拠点カスタム</span>';
+      const active = master.contract && Object.prototype.hasOwnProperty.call(master.contract, 'active')
+        ? master.contract.active
+        : entry.contract.active;
+      if (active === false) flags += '<span class="badge alert-badge">停止中</span>';
+    }
+    const edit = catalog.canWrite
+      ? `<p class="structure-contract-actions"><a href="${esc(sharedContractUrl(entry.ref))}">顧客・契約管理で変更</a></p>`
+      : '';
     box.hidden = false;
-    box.innerHTML = `<article class="structure-contract-card">${contractSummaryHtml(entry.contract)}`
+    box.innerHTML = `<article class="structure-contract-card">`
+      + (flags ? `<p class="structure-contract-flags">${flags}</p>` : '')
+      + contractSummaryHtml(entry.contract, extras)
+      + edit
       + `<h3>対象制服</h3>${uniformCardsHtml(entry.contract)}</article>`;
     bindUniformPhotoErrors(box);
     syncStructureContractSelection();
@@ -573,6 +628,57 @@
     }
     structureContractRef = ref;
     renderStructureContractDetail();
+  }
+
+  function hideUnlistedContracts() {
+    const box = $('#structure-unlisted-contracts');
+    if (!box) return;
+    box.hidden = true;
+    box.innerHTML = '';
+  }
+
+  function unlistedStatusLabels(row) {
+    const contract = row?.contract || {};
+    const labels = [];
+    if (contract.active === false) labels.push('停止中');
+    const applies = Array.isArray(row?.applies) ? row.applies : [];
+    if (!applies.length) labels.push('未割当');
+    if (!labels.length) labels.push('未配置');
+    return labels;
+  }
+
+  function renderUnlistedContracts() {
+    const box = $('#structure-unlisted-contracts');
+    if (!box) return;
+    if (!structureVisible() || !structureCache || structureCache.customerId !== selectedCustomerId) {
+      hideUnlistedContracts();
+      return;
+    }
+    const placed = placedStructureRefs(structureCache.nodes || []);
+    const rows = (catalog.contract_masters || []).filter((row) => {
+      if (Number(row.customer_id) !== Number(selectedCustomerId)) return false;
+      const ref = row.ref || row.source_ref || '';
+      if (!ref) return false;
+      if (row.ref && placed.has(row.ref)) return false;
+      if (row.source_ref && placed.has(row.source_ref)) return false;
+      return true;
+    });
+    if (!rows.length) {
+      hideUnlistedContracts();
+      return;
+    }
+    box.hidden = false;
+    box.innerHTML = '<h3>構成図に未配置・停止中の契約</h3><div class="structure-unlisted-list">'
+      + rows.map((row) => {
+        const ref = row.ref || row.source_ref || '';
+        const name = row.contract?.name || row.department || ref;
+        const selected = structureContractRef === ref ? ' is-selected' : '';
+        const labels = unlistedStatusLabels(row).map((label) =>
+          `<span class="structure-unlisted-status">${esc(label)}</span>`
+        ).join('');
+        return `<span class="structure-unlisted-contract${selected}" data-structure-ref="${esc(ref)}" role="button" tabindex="0">${esc(name)}${labels}</span>`;
+      }).join('')
+      + '</div>';
   }
 
   function structureHtml(nodes) {
@@ -666,6 +772,7 @@
     if (!structureCache || structureCache.customerId !== selectedCustomerId) return;
     body.innerHTML = structureHtml(structureCache.nodes || []);
     syncStructureViewBar();
+    renderUnlistedContracts();
   }
 
   function renderStructureCategoryOptions() {
@@ -700,6 +807,7 @@
       const pop = $('#structure-category-pop');
       if (pop) pop.hidden = true;
       closeStructureContract();
+      hideUnlistedContracts();
     } else {
       syncStructureViewBar();
     }
@@ -747,6 +855,7 @@
     if (!body) return;
     const requestCustomer = customerId != null ? Number(customerId) : null;
     if (!requestCustomer || !structureVisible() || selectedCustomerId !== requestCustomer) return;
+    hideUnlistedContracts();
     body.innerHTML = '<p class="muted">読み込み中…</p>';
     const bar = $('#structure-view-bar');
     if (bar) bar.hidden = true;
@@ -871,10 +980,8 @@
   function syncNavLinks() {
     const id = selectedCustomerId;
     const home = document.querySelector('.rental-menu [data-tab="home"]');
-    const contracts = document.querySelector('.rental-menu [data-tab="contracts"]');
     const uniforms = document.querySelector('.rental-menu [data-tab="uniforms"]');
     if (home) home.setAttribute('href', id ? `/rental?customer_id=${id}&tab=home` : '/rental');
-    if (contracts) contracts.setAttribute('href', id ? `/rental?customer_id=${id}&tab=contracts` : '/rental?tab=contracts');
     if (uniforms) uniforms.setAttribute('href', id ? `/rental/uniforms?customer_id=${id}` : '/rental/uniforms');
     const legacy = $('#menu-legacy-import');
     if (legacy) legacy.setAttribute('href', legacyImportHref());
@@ -967,10 +1074,8 @@
       $('#ledger-title').textContent = titles[tab];
       $('#ledger-description').textContent = descriptions[tab];
       $('#create').textContent = tab === 'uniforms' ? '着用者を登録' : titles[tab].replace('台帳', '') + 'を登録';
-      // 契約は顧客・契約管理が正本。バナーのリンクで開く（登録ボタンは出さない）。
-      $('#create').hidden = !catalog.canWrite || (tab === 'contracts' && catalog.sharedContracts);
+      $('#create').hidden = !catalog.canWrite;
       const states = {
-        contracts: ['有効', '停止'],
         uniforms: ['在籍', '休止', '退職']
       }[tab] || [];
       const currentStatus = $('#status').value;
@@ -1012,7 +1117,6 @@
       }
       const entity = ledgerEntity();
       const query = { page, q: $('#search').value, status: $('#status').value };
-      if (tab === 'contracts') query.view = 'master';
       const result = await records(entity, query);
       if (current !== ticket) return;
       rows = result.rows;
@@ -1185,51 +1289,21 @@
   }
 
   function renderRows() {
-    const heads = {
-      contracts: ['契約', '取引区分', '期間', '対象制服', '適用先', '状態', ''],
-      uniforms: ['着用者', '顧客・所属', '利用契約', '貸与・着用中', '在籍状態', '']
-    }[tab];
+    const heads = ['着用者', '顧客・所属', '利用契約', '貸与・着用中', '在籍状態', ''];
     $('#head').innerHTML = '<tr>' + heads.map((x) => `<th>${x}</th>`).join('') + '</tr>';
     $('#rows').innerHTML = rows.length
       ? rows.map((r) => {
-        let cells = [];
-        if (tab === 'contracts') {
-          const contract = r.contract || {};
-          const department = r.department || '';
-          const contractName = contract.name || r.name || '';
-          const label = department ? `${department}／${contractName}` : contractName;
-          const badge = r.origin === 'site_custom' ? ' <span class="badge">拠点カスタム</span>' : '';
-          const applies = Array.isArray(r.applies) ? r.applies : [];
-          const applyText = !applies.length
-            ? '未割当'
-            : (applies.length === 1 ? (applies[0].name || '1拠点') : applies.length + '拠点');
-          const uniformCount = Array.isArray(contract.uniforms)
-            ? contract.uniforms.filter((u) => u && u.active !== false).length
-            : (r.lines || []).length;
-          cells = [
-            `<strong>${esc(label)}</strong>${badge}`,
-            esc(contract.service_type || r.service_type || ''),
-            `${(contract.start_date || r.start_date) === '0001-01-01' ? '開始日未設定' : esc(contract.start_date || r.start_date)}<br>〜 ${esc((contract.end_date ?? r.end_date) || '終了日未定')}`,
-            uniformCount + '種類',
-            esc(applyText),
-            contractActive(contract, r) ? '有効' : '停止'
-          ];
-        }
-        if (tab === 'uniforms') {
-          const selected = selectedWearerId === r.id;
-          cells = [
-            `<strong>${esc(r.name)}</strong><small>${r.employee_code ? '管理番号 ' + esc(r.employee_code) : ''}${r.staff_code ? (r.employee_code ? ' / ' : '') + '社員番号 ' + esc(r.staff_code) : ''}</small>`,
-            `${esc(customerName(r.customer_id))}<small>${esc(catalog.sites.find((s) => s.id === r.site_id)?.name || '')} ${esc(r.department)}</small>`,
-            (r.contracts || []).map((k) => esc(k.name) + ' / ' + esc(k.service_type)).join('<br>') || '未設定',
-            r.loan_count + '枚',
-            esc(r.status) + (selected ? '<small>選択中</small>' : '')
-          ];
-        }
-        const action = tab === 'uniforms'
-          ? `<button type="button" data-select-wearer="${r.id}">${selectedWearerId === r.id ? '再表示' : '選択'}</button>`
-            + (catalog.canWrite ? `<button type="button" data-edit-wearer="${r.id}">編集</button>` : '')
-          : `<button type="button" data-detail-ref="${esc(r.ref || r.id)}">詳細</button>`;
-        return '<tr' + (tab === 'uniforms' && selectedWearerId === r.id ? ' class="selected-wearer"' : '') + '>'
+        const selected = selectedWearerId === r.id;
+        const cells = [
+          `<strong>${esc(r.name)}</strong><small>${r.employee_code ? '管理番号 ' + esc(r.employee_code) : ''}${r.staff_code ? (r.employee_code ? ' / ' : '') + '社員番号 ' + esc(r.staff_code) : ''}</small>`,
+          `${esc(customerName(r.customer_id))}<small>${esc(catalog.sites.find((s) => s.id === r.site_id)?.name || '')} ${esc(r.department)}</small>`,
+          (r.contracts || []).map((k) => esc(k.name) + ' / ' + esc(k.service_type)).join('<br>') || '未設定',
+          r.loan_count + '枚',
+          esc(r.status) + (selected ? '<small>選択中</small>' : '')
+        ];
+        const action = `<button type="button" data-select-wearer="${r.id}">${selected ? '再表示' : '選択'}</button>`
+          + (catalog.canWrite ? `<button type="button" data-edit-wearer="${r.id}">編集</button>` : '');
+        return '<tr' + (selected ? ' class="selected-wearer"' : '') + '>'
           + cells.map((x, i) => `<td class="${i < 2 ? 'wrap' : ''}">${x}</td>`).join('')
           + `<td>${action}</td></tr>`;
       }).join('')
@@ -1881,40 +1955,6 @@
     `<div><dt>${label}</dt><dd>${value == null || value === undefined ? '—' : esc(value)}</dd></div>`
   ).join('') + '</dl>';
 
-  function openContractDetail(ref) {
-    const r = rows.find((x) => x.ref === ref || String(x.id) === String(ref));
-    if (!r) {
-      error(Error('対象を確認できません。'));
-      return;
-    }
-    detail = { entity: 'contracts', row: r };
-    const contract = r.contract || {
-      name: r.name,
-      service_type: r.service_type,
-      start_date: r.start_date,
-      end_date: r.end_date,
-      active: r.active,
-      uniforms: (r.lines || []).map((line) => ({
-        customer_product_id: line.customer_product_id,
-        product_id: line.product_id,
-        display_name: line.display_name,
-        default_qty: line.quantity,
-        active: true
-      }))
-    };
-    const applyNames = (r.applies || []).map((a) => a.name).filter(Boolean).join('、') || '未割当';
-    $('#detail-title').textContent = '契約台帳の詳細';
-    $('#detail-body').innerHTML = (catalog.sharedContracts ? '<p class="muted">契約・対象制服・枚数は指示書デスクの共通設定を参照しています。</p>' : '')
-      + contractSummaryHtml(contract, [['適用先', applyNames]])
-      + '<h3>対象制服</h3>'
-      + uniformCardsHtml(contract);
-    bindUniformPhotoErrors($('#detail-body'));
-    $('#detail-actions').innerHTML = catalog.canWrite
-      ? '<button type="button" id="detail-edit">顧客・契約管理で変更</button>'
-      : '';
-    if (!$('#detail').open) $('#detail').showModal();
-  }
-
   async function openDetail(id, entity = ledgerEntity()) {
     try {
       const result = await records(entity, { id });
@@ -2251,8 +2291,7 @@
     const b = e.target.closest('button, tr[data-pick-customer]');
     if (!b) return;
     if (b.dataset.tab) changeTab(b.dataset.tab);
-    if (b.dataset.detailRef) openContractDetail(b.dataset.detailRef);
-    else if (b.dataset.detail) openDetail(Number(b.dataset.detail), ledgerEntity());
+    if (b.dataset.detail) openDetail(Number(b.dataset.detail), ledgerEntity());
     if (b.dataset.pickCustomer) selectCustomer(Number(b.dataset.pickCustomer));
     if (b.dataset.selectWearer) {
       selectedWearerId = Number(b.dataset.selectWearer);
@@ -2300,7 +2339,7 @@
   document.querySelectorAll('.rental-menu a[data-tab]').forEach((link) => {
     link.addEventListener('click', (e) => {
       if (PAGE_MODE !== 'overview') return;
-      if (link.dataset.tab !== 'home' && link.dataset.tab !== 'contracts') return;
+      if (link.dataset.tab !== 'home') return;
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       if (!selectedCustomerId) return;
       e.preventDefault();
@@ -2689,6 +2728,18 @@
   $('#structure-body')?.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' && e.key !== ' ') return;
     const contractEl = e.target?.closest?.('[data-structure-ref]');
+    if (!contractEl) return;
+    e.preventDefault();
+    toggleStructureContract(contractEl.getAttribute('data-structure-ref'));
+  });
+  $('#structure-unlisted-contracts')?.addEventListener('click', (e) => {
+    const contractEl = e.target?.closest?.('.structure-unlisted-contract');
+    if (!contractEl) return;
+    toggleStructureContract(contractEl.getAttribute('data-structure-ref'));
+  });
+  $('#structure-unlisted-contracts')?.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const contractEl = e.target?.closest?.('.structure-unlisted-contract');
     if (!contractEl) return;
     e.preventDefault();
     toggleStructureContract(contractEl.getAttribute('data-structure-ref'));

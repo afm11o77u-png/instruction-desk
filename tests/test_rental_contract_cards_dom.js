@@ -86,45 +86,14 @@ function makeFetch(state) {
           common_contracts: [
             {
               ref: '1:dep1:k-rental', customer_id: 1, node_id: 's1', department_id: 'dep1',
-              department: '本店営業', scope_name: '本店', contract: rentalContract,
+              department: '本店営業', scope_name: '本店', contract_key: 'k-rental', contract: rentalContract,
             },
             {
               ref: '1:dep1:k-cl', customer_id: 1, node_id: 's1', department_id: 'dep1',
-              department: '本店営業', scope_name: '本店', contract: clContract,
+              department: '本店営業', scope_name: '本店', contract_key: 'k-cl', contract: clContract,
             },
           ],
-          contract_masters: [
-            {
-              ref: '1:dep1:k-rental',
-              source_ref: '1:dep1:k-rental',
-              customer_id: 1,
-              node_id: null,
-              department_id: 'dep1',
-              department: '本店営業',
-              contract_key: 'k-rental',
-              scope_name: '顧客共通',
-              origin: 'company',
-              applies: [{ node_id: 's1', name: '本店' }, { node_id: 's9', name: '支店' }],
-              contract: rentalContract,
-            },
-            {
-              ref: 'scope:s2:1:dep1:k-custom',
-              source_ref: 'scope:s2:1:dep1:k-custom',
-              customer_id: 1,
-              node_id: 's2',
-              department_id: 'dep1',
-              department: '本店営業',
-              contract_key: 'k-custom',
-              scope_name: '札幌店',
-              origin: 'site_custom',
-              applies: [{ node_id: 's2', name: '札幌店' }],
-              contract: {
-                id: 'k-custom', name: '札幌特別', service_type: 'リース', kind: 'リース',
-                start_date: '2026-01-01', end_date: '', active: false,
-                uniforms: rentalContract.uniforms,
-              },
-            },
-          ],
+          contract_masters: state.contractMasters || [],
           sharedContracts: true,
           canWrite: state.canWrite,
           user: { name: 'テスト' },
@@ -171,8 +140,8 @@ function makeFetch(state) {
   }
 }
 
-async function boot(search = '/rental', { canWrite = true, lastCustomer = undefined } = {}) {
-  const masters = [
+function defaultContractMasters() {
+  return [
     {
       ref: '1:dep1:k-rental',
       source_ref: '1:dep1:k-rental',
@@ -209,8 +178,73 @@ async function boot(search = '/rental', { canWrite = true, lastCustomer = undefi
       },
       lines: [],
     },
+    {
+      ref: '1:dep1:k-cl',
+      source_ref: '1:dep1:k-cl',
+      customer_id: 1,
+      node_id: null,
+      department_id: 'dep1',
+      department: '本店営業',
+      contract_key: 'k-cl',
+      scope_name: '顧客共通',
+      origin: 'company',
+      applies: [],
+      service_type: 'CL',
+      start_date: '2026-04-01',
+      end_date: '2027-03-31',
+      active: true,
+      contract: clContract,
+      lines: [],
+    },
+    {
+      ref: '1:dep-spare:k-spare',
+      source_ref: '1:dep-spare:k-spare',
+      customer_id: 1,
+      node_id: null,
+      department_id: 'dep-spare',
+      department: '予備',
+      contract_key: 'k-spare',
+      scope_name: '顧客共通',
+      origin: 'company',
+      applies: [],
+      service_type: 'レンタル',
+      start_date: '2026-04-01',
+      end_date: '',
+      active: true,
+      contract: {
+        id: 'k-spare', name: '予備契約', service_type: 'レンタル', kind: '個人レンタル',
+        start_date: '2026-04-01', end_date: '', active: true, uniforms: [],
+      },
+      lines: [],
+    },
+    {
+      ref: '2:dep1:k-float',
+      source_ref: '2:dep1:k-float',
+      customer_id: 2,
+      node_id: null,
+      department_id: 'dep1',
+      department: '本社',
+      contract_key: 'k-float',
+      scope_name: '顧客共通',
+      origin: 'company',
+      applies: [{ node_id: 'ghost', name: '架空店' }],
+      service_type: 'レンタル',
+      start_date: '2026-05-01',
+      end_date: '',
+      active: true,
+      contract: {
+        id: 'k-float', name: '浮き契約', service_type: 'レンタル', kind: '個人レンタル',
+        start_date: '2026-05-01', end_date: '', active: true,
+        uniforms: [{ id: 'u-float', customer_product_id: 10, display_name: '作業白衣', default_qty: 1, active: true }],
+      },
+      lines: [],
+    },
   ]
-  const state = { calls: [], recordCalls: [], canWrite, customers, masters, scrolls: [] }
+}
+
+async function boot(search = '/rental', { canWrite = true, lastCustomer = undefined, contractMasters = undefined } = {}) {
+  const masters = contractMasters || defaultContractMasters()
+  const state = { calls: [], recordCalls: [], canWrite, customers, masters, contractMasters: masters, scrolls: [] }
   const dom = new JSDOM(HTML, { url: 'http://local' + search, runScripts: 'outside-only' })
   const { window } = dom
   window.HTMLDialogElement.prototype.showModal = function showModal() { this.open = true }
@@ -265,7 +299,23 @@ function cardText(card, label) {
     const { $ } = ctx
     const names = [...ctx.document.querySelectorAll('.rental-structure-dep-contract')].map((el) => el.textContent)
     assert.deepStrictEqual(names, ['本店レンタル', 'CL品目'])
-    const rental = ctx.document.querySelector('[data-structure-ref="1:dep1:k-rental"]')
+    const unlisted = $('#structure-unlisted-contracts')
+    assert.ok($('#structure-body').compareDocumentPosition(unlisted) & 4)
+    assert.ok(unlisted.compareDocumentPosition($('#structure-contract-detail')) & 4)
+    assert.strictEqual(unlisted.hidden, false)
+    assert.ok(unlisted.textContent.includes('構成図に未配置・停止中の契約'))
+    assert.strictEqual(unlisted.querySelectorAll('.rental-structure-dep-contract').length, 0)
+    assert.strictEqual(unlisted.querySelector('[data-structure-ref="1:dep1:k-rental"]'), null)
+    assert.strictEqual(unlisted.querySelector('[data-structure-ref="1:dep1:k-cl"]'), null)
+    const stoppedChip = unlisted.querySelector('[data-structure-ref="scope:s2:1:dep1:k-custom"]')
+    const spareChip = unlisted.querySelector('[data-structure-ref="1:dep-spare:k-spare"]')
+    assert.ok(stoppedChip.textContent.includes('札幌特別'))
+    assert.deepStrictEqual([...stoppedChip.querySelectorAll('.structure-unlisted-status')].map((el) => el.textContent), ['停止中'])
+    assert.ok(spareChip.textContent.includes('予備契約'))
+    assert.deepStrictEqual([...spareChip.querySelectorAll('.structure-unlisted-status')].map((el) => el.textContent), ['未割当'])
+    assert.strictEqual(stoppedChip.getAttribute('role'), 'button')
+    assert.strictEqual(stoppedChip.getAttribute('tabindex'), '0')
+    const rental = ctx.document.querySelector('.rental-structure-dep-contract[data-structure-ref="1:dep1:k-rental"]')
     assert.strictEqual(rental.getAttribute('role'), 'button')
     assert.strictEqual(rental.getAttribute('tabindex'), '0')
     assert.strictEqual(rental.textContent, '本店レンタル')
@@ -281,6 +331,12 @@ function cardText(card, label) {
     assert.ok(detail.textContent.includes('レンタル'))
     assert.ok(detail.textContent.includes('開始日未設定'))
     assert.ok(detail.textContent.includes('有効'))
+    assert.strictEqual(cardText(detail, '適用先'), '2拠点（本店、支店）')
+    assert.ok(![...detail.querySelectorAll('.badge')].some((el) => el.textContent === '拠点カスタム' || el.textContent === '停止中'))
+    const rentalEdit = detail.querySelector('a')
+    assert.strictEqual(rentalEdit.textContent, '顧客・契約管理で変更')
+    assert.ok(rentalEdit.getAttribute('href').includes('/customer-contracts'))
+    assert.ok(rentalEdit.getAttribute('href').includes('contract_key=k-rental'))
     const cards = [...detail.querySelectorAll('.uniform-card')]
     assert.strictEqual(cards.length, 3)
     const photo = cards[0].querySelector('img')
@@ -321,6 +377,30 @@ function cardText(card, label) {
     assert.ok($('#structure-contract-detail').textContent.includes('受注時に指定'))
     assert.ok($('#structure-contract-detail').textContent.includes('名入れタオル'))
     assert.ok($('#structure-contract-detail').querySelector('.uniform-thumb-empty'))
+    assert.strictEqual(cardText($('#structure-contract-detail'), '適用先'), '未割当')
+    stoppedChip.click()
+    await settle()
+    assert.ok(stoppedChip.classList.contains('is-selected'))
+    assert.ok(!cl.classList.contains('is-selected'))
+    const stoppedDetail = $('#structure-contract-detail')
+    assert.strictEqual(stoppedDetail.hidden, false)
+    assert.strictEqual(cardText(stoppedDetail, '適用先'), '札幌店')
+    assert.ok([...stoppedDetail.querySelectorAll('.badge')].some((el) => el.textContent === '拠点カスタム'))
+    assert.ok([...stoppedDetail.querySelectorAll('.badge')].some((el) => el.textContent === '停止中'))
+    assert.ok(stoppedDetail.textContent.includes('作業白衣'))
+    assert.ok(stoppedDetail.querySelector('img').getAttribute('src').includes('/api/web-request/product-photo/1?v=4'))
+    const stoppedEdit = stoppedDetail.querySelector('a')
+    assert.strictEqual(stoppedEdit.textContent, '顧客・契約管理で変更')
+    assert.ok(stoppedEdit.getAttribute('href').includes('/customer-contracts'))
+    assert.ok(stoppedEdit.getAttribute('href').includes('contract_key=k-custom'))
+    stoppedChip.dispatchEvent(new ctx.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await settle()
+    assert.strictEqual($('#structure-contract-detail').hidden, true)
+    assert.ok(!stoppedChip.classList.contains('is-selected'))
+    stoppedChip.dispatchEvent(new ctx.window.KeyboardEvent('keydown', { key: ' ', bubbles: true }))
+    await settle()
+    assert.strictEqual($('#structure-contract-detail').hidden, false)
+    assert.ok(stoppedChip.classList.contains('is-selected'))
     $('#change-customer').click()
     await settle()
     assert.strictEqual($('#structure-contract-detail').hidden, true)
@@ -329,6 +409,20 @@ function cardText(card, label) {
     await settle()
     assert.strictEqual($('#structure-contract-detail').hidden, true)
     assert.ok(!$('#structure-contract-detail').textContent.includes('本店レンタル'))
+    const floatBox = $('#structure-unlisted-contracts')
+    assert.strictEqual(floatBox.hidden, false)
+    const floatChip = floatBox.querySelector('[data-structure-ref="2:dep1:k-float"]')
+    assert.ok(floatChip.textContent.includes('浮き契約'))
+    assert.deepStrictEqual([...floatChip.querySelectorAll('.structure-unlisted-status')].map((el) => el.textContent), ['未配置'])
+    assert.strictEqual($('#structure-body').querySelectorAll('.rental-structure-dep-contract').length, 0)
+    assert.ok(!$('#structure-body').textContent.includes('浮き契約'))
+    floatChip.click()
+    await settle()
+    assert.ok(floatChip.classList.contains('is-selected'))
+    assert.strictEqual($('#structure-contract-detail').hidden, false)
+    assert.strictEqual(cardText($('#structure-contract-detail'), '適用先'), '架空店')
+    assert.ok($('#structure-contract-detail').textContent.includes('浮き契約'))
+    assert.ok($('#structure-contract-detail').querySelector('a').getAttribute('href').includes('contract_key=k-float'))
   }
 
   {
@@ -368,21 +462,52 @@ function cardText(card, label) {
   {
     const ctx = await boot('/rental?customer_id=1&tab=contracts')
     await settle()
-    assert.ok(ctx.state.recordCalls.some((call) => call.entity === 'contracts' && call.view === 'master' && call.customerId === '1'))
-    const text = ctx.$('#rows').textContent
-    assert.ok(text.includes('本店営業／本店レンタル'))
-    assert.ok(text.includes('2拠点'))
-    assert.ok(text.includes('拠点カスタム'))
-    assert.ok(text.includes('本店営業／札幌特別'))
-    assert.ok(text.includes('札幌店'))
-    assert.ok(text.includes('停止'))
-    ctx.document.querySelector('[data-detail-ref="1:dep1:k-rental"]').click()
+    assert.ok(!ctx.state.recordCalls.some((call) => call.entity === 'contracts'))
+    assert.ok(ctx.window.location.search.includes('tab=home'))
+    assert.ok(!ctx.window.location.search.includes('tab=contracts'))
+    assert.ok(ctx.$('.rental-menu [data-tab="home"]').classList.contains('active'))
+    assert.strictEqual(ctx.$('.rental-menu [data-tab="contracts"]'), null)
+    assert.strictEqual(ctx.$('#home').hidden, false)
+    assert.strictEqual(ctx.$('#ledger').hidden, true)
+    assert.ok(!ctx.$('#structure-panel').hidden)
+    ctx.document.querySelector('.rental-structure-dep-contract[data-structure-ref="1:dep1:k-rental"]').click()
     await settle()
-    assert.strictEqual(ctx.$('#detail').open, true)
-    assert.ok(ctx.$('#detail-body').textContent.includes('作業白衣'))
-    assert.ok(ctx.$('#detail-body').querySelector('img').getAttribute('src').includes('/api/web-request/product-photo/1?v=4'))
-    assert.ok(ctx.$('#detail-body').querySelector('.uniform-thumb-empty'))
-    assert.strictEqual(ctx.$('#detail-actions').textContent.trim(), '顧客・契約管理で変更')
+    const detail = ctx.$('#structure-contract-detail')
+    assert.strictEqual(detail.hidden, false)
+    assert.strictEqual(cardText(detail, '適用先'), '2拠点（本店、支店）')
+    assert.ok(detail.querySelector('img').getAttribute('src').includes('/api/web-request/product-photo/1?v=4'))
+    assert.ok(detail.querySelector('.uniform-thumb-empty'))
+    assert.strictEqual(detail.querySelector('a').textContent, '顧客・契約管理で変更')
+  }
+
+  {
+    const quiet = await boot('/rental?customer_id=1&tab=home', { canWrite: false })
+    await settle()
+    quiet.document.querySelector('.rental-structure-dep-contract[data-structure-ref="1:dep1:k-rental"]').click()
+    await settle()
+    assert.strictEqual(quiet.$('#structure-contract-detail').querySelector('a'), null)
+    assert.ok(!quiet.$('#structure-contract-detail').textContent.includes('顧客・契約管理で変更'))
+  }
+
+  {
+    const placedOnly = [{
+      ref: '1:dep1:k-rental',
+      source_ref: '1:dep1:k-rental',
+      customer_id: 1,
+      department_id: 'dep1',
+      department: '本店営業',
+      contract_key: 'k-rental',
+      origin: 'company',
+      applies: [],
+      contract: rentalContract,
+    }]
+    const hidden = await boot('/rental?customer_id=1&tab=home', { contractMasters: placedOnly })
+    await settle()
+    assert.strictEqual(hidden.$('#structure-unlisted-contracts').hidden, true)
+    assert.strictEqual(hidden.$('#structure-unlisted-contracts').textContent.trim(), '')
+    hidden.document.querySelector('.rental-structure-dep-contract[data-structure-ref="1:dep1:k-rental"]').click()
+    await settle()
+    assert.strictEqual(cardText(hidden.$('#structure-contract-detail'), '適用先'), '未割当')
   }
 
   {
