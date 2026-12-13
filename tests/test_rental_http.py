@@ -1,3 +1,4 @@
+import http.client
 import json
 import sqlite3
 import threading
@@ -51,6 +52,49 @@ class RentalHTTPTest(unittest.TestCase):
         self.assertEqual(self.request('/customer-contracts','owner')[0],200)
         self.assertEqual(self.request('/customer-contracts','warehouse')[0],403)
         code,body=self.request('/api/rental/catalog','warehouse');self.assertEqual(code,200);self.assertFalse(json.loads(body)['canWrite'])
+    def request_raw(self, path, role=None):
+        conn = http.client.HTTPConnection(self.host, timeout=5)
+        headers = {'X-Test-Role': role} if role else {}
+        conn.request('GET', path, headers=headers)
+        resp = conn.getresponse()
+        status, location, body = resp.status, resp.getheader('Location'), resp.read()
+        conn.close()
+        return status, location, body
+    def test_uniforms_page_auth_and_legacy_tab_redirect(self):
+        for role, status in ((None, 401), ('floor', 403), ('owner', 200), ('warehouse', 200)):
+            code, location, body = self.request_raw('/rental/uniforms', role)
+            self.assertEqual(code, status, role)
+            self.assertIsNone(location)
+            if status == 200:
+                self.assertIn(b'id="customer-nav"', body)
+                self.assertIn(b'data-tab="uniforms"', body)
+        for tab in ('uniforms', 'wearers', 'units', 'loans'):
+            code, location, _ = self.request_raw('/rental?tab=%s&customer_id=1' % tab, None)
+            self.assertEqual(code, 401, tab)
+            self.assertIsNone(location)
+            code, location, _ = self.request_raw('/rental?tab=%s&customer_id=1' % tab, 'floor')
+            self.assertEqual(code, 403, tab)
+            self.assertIsNone(location)
+            code, location, _ = self.request_raw('/rental?customer_id=1&tab=%s&next=https://evil.example' % tab, 'owner')
+            self.assertEqual(code, 302, tab)
+            self.assertEqual(location, '/rental/uniforms?customer_id=1')
+            code, location, _ = self.request_raw('/rental?tab=%s&customer_id=1' % tab, 'warehouse')
+            self.assertEqual(code, 302, tab)
+            self.assertEqual(location, '/rental/uniforms?customer_id=1')
+        code, location, _ = self.request_raw('/rental?tab=uniforms', 'owner')
+        self.assertEqual(code, 302)
+        self.assertEqual(location, '/rental/uniforms')
+        from urllib.parse import quote
+        for raw in ('1abc', '../evil', '1/2', ' 1'):
+            code, location, _ = self.request_raw('/rental?tab=uniforms&customer_id=' + quote(raw, safe=''), 'owner')
+            self.assertEqual(code, 302, raw)
+            self.assertEqual(location, '/rental/uniforms')
+        code, location, _ = self.request_raw('/rental?tab=home&customer_id=1', 'owner')
+        self.assertEqual(code, 200)
+        self.assertIsNone(location)
+        code, location, _ = self.request_raw('/rental?tab=contracts', 'owner')
+        self.assertEqual(code, 200)
+        self.assertIsNone(location)
     def test_post_rejects_readonly_and_missing_csrf_header(self):
         self.assertEqual(self.request('/api/rental/save','warehouse',{})[0],403)
         self.assertEqual(self.request('/api/rental/save','owner',{},desk_header=False)[0],403)

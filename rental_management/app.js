@@ -5,6 +5,7 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   }[c]));
+  const PAGE_MODE = /^\/rental\/uniforms\/?$/.test(location.pathname) ? 'uniforms' : 'overview';
 
   let catalog = { customers: [], products: [], handles: [], sites: [], presets: [], canWrite: false, canImport: false };
   let legacyPreview = null;
@@ -32,7 +33,7 @@
   let structureContractRef = null;
   const LAST_CUSTOMER_KEY = 'instruction-desk.rental.last-customer-id';
   let customerCounts = new Map();
-  let tab = 'home';
+  let tab = defaultTab();
   let page = 1;
   let total = 0;
   let rows = [];
@@ -69,10 +70,12 @@
     contracts: '顧客の契約期間と、制服ごとの貸与枚数を管理します。',
     uniforms: '着用者を選び、使っている制服の確認・貸与・バーコード発行・返却を行います。'
   };
-  const TAB_ALIASES = { wearers: 'uniforms', units: 'uniforms', loans: 'uniforms' };
+  function defaultTab() {
+    return PAGE_MODE === 'uniforms' ? 'uniforms' : 'home';
+  }
   function normalizeTab(next) {
-    const mapped = TAB_ALIASES[next] || next;
-    return ['home', 'contracts', 'uniforms'].includes(mapped) ? mapped : 'home';
+    if (PAGE_MODE === 'uniforms') return 'uniforms';
+    return next === 'home' || next === 'contracts' ? next : defaultTab();
   }
   function ledgerEntity() {
     return tab === 'uniforms' ? 'wearers' : tab;
@@ -319,11 +322,15 @@
   }
 
   function syncUrl(mode = 'replace') {
-    const url = new URL('/rental', location.origin);
+    const url = new URL(PAGE_MODE === 'uniforms' ? '/rental/uniforms' : '/rental', location.origin);
     if (selectedCustomerId) {
       url.searchParams.set('customer_id', String(selectedCustomerId));
-      url.searchParams.set('tab', tab);
-      if (isPicking()) url.searchParams.set('view', 'pick');
+      if (PAGE_MODE === 'uniforms') {
+        if (isPicking()) url.searchParams.set('view', 'pick');
+      } else {
+        url.searchParams.set('tab', tab);
+        if (isPicking()) url.searchParams.set('view', 'pick');
+      }
     }
     const next = url.pathname + url.search;
     if (next === location.pathname + location.search) return;
@@ -335,7 +342,9 @@
     const q = new URLSearchParams(location.search);
     const raw = q.get('customer_id');
     const customerId = raw && /^\d+$/.test(raw) ? Number(raw) : null;
-    return { customerId, tab: normalizeTab(q.get('tab') || 'home'), picking: q.get('view') === 'pick' };
+    const picking = q.get('view') === 'pick';
+    if (PAGE_MODE === 'uniforms') return { customerId, tab: 'uniforms', picking };
+    return { customerId, tab: normalizeTab(q.get('tab') || defaultTab()), picking };
   }
 
   function findContractEntry(ref) {
@@ -752,7 +761,7 @@
   function syncSharedContractLink() {
     const link = $('#shared-contracts-open');
     if (!link) return;
-    link.hidden = !catalog.canWrite || !selectedCustomerId;
+    link.hidden = PAGE_MODE === 'uniforms' || !catalog.canWrite || !selectedCustomerId;
     link.href = sharedContractUrl();
   }
 
@@ -843,12 +852,32 @@
     }).join('');
   }
 
+  function syncNavLinks() {
+    const id = selectedCustomerId;
+    const home = document.querySelector('.rental-menu [data-tab="home"]');
+    const contracts = document.querySelector('.rental-menu [data-tab="contracts"]');
+    const uniforms = document.querySelector('.rental-menu [data-tab="uniforms"]');
+    if (home) home.setAttribute('href', id ? `/rental?customer_id=${id}&tab=home` : '/rental');
+    if (contracts) contracts.setAttribute('href', id ? `/rental?customer_id=${id}&tab=contracts` : '/rental?tab=contracts');
+    if (uniforms) uniforms.setAttribute('href', id ? `/rental/uniforms?customer_id=${id}` : '/rental/uniforms');
+  }
+
+  function syncPageIdentity() {
+    if (PAGE_MODE !== 'uniforms') return;
+    document.title = '着用者・制服 | 指示書デスク';
+    const h1 = document.querySelector('.page-title h1');
+    if (h1) h1.textContent = '着用者・制服';
+    const lead = document.querySelector('.page-title > div > p:not(.eyebrow)');
+    if (lead) lead.textContent = descriptions.uniforms;
+  }
+
   function syncWorkspaceChrome() {
     const onPick = isPicking();
+    const uniformsPage = PAGE_MODE === 'uniforms';
     $('#customer-pick').hidden = !onPick;
     $('#customer-workspace').hidden = onPick;
     const legacyBox = $('#legacy-import');
-    if (legacyBox) legacyBox.hidden = !onPick || !catalog.canImport;
+    if (legacyBox) legacyBox.hidden = uniformsPage || !onPick || !catalog.canImport;
     const resetOpen = $('#wearer-reset-open');
     if (resetOpen) resetOpen.hidden = !catalog.canImport;
     const pickBtn = $('#pick-customer');
@@ -869,14 +898,20 @@
       if (tradesEl) { tradesEl.hidden = true; tradesEl.textContent = ''; }
     }
     syncSharedContractLink();
+    if (uniformsPage) {
+      const shared = $('#shared-contracts-open');
+      if (shared) shared.hidden = true;
+    }
+    syncNavLinks();
+    syncPageIdentity();
     document.querySelectorAll('.rental-menu [data-tab]').forEach((b) => {
-      const active = !onPick && b.dataset.tab === tab;
+      const active = uniformsPage ? b.dataset.tab === 'uniforms' : !onPick && b.dataset.tab === tab;
       b.classList.toggle('active', active);
       if (active) b.setAttribute('aria-current', 'page');
       else b.removeAttribute('aria-current');
     });
-    $('#home').hidden = tab !== 'home';
-    $('#ledger').hidden = tab === 'home';
+    $('#home').hidden = uniformsPage || tab !== 'home';
+    $('#ledger').hidden = uniformsPage ? onPick : tab === 'home';
     if (tab !== 'home') {
       $('#ledger-title').textContent = titles[tab];
       $('#ledger-description').textContent = descriptions[tab];
@@ -957,7 +992,7 @@
     if ($('#status')) $('#status').value = '';
   }
 
-  function selectCustomer(id, nextTab = 'home', { historyMode = 'push' } = {}) {
+  function selectCustomer(id, nextTab = defaultTab(), { historyMode = 'push' } = {}) {
     const customer = catalog.customers.find((c) => c.id === Number(id));
     if (!customer) return false;
     if (editor?.entity && dirty && !confirmLeaveDirty()) return false;
@@ -1014,7 +1049,7 @@
     }
     selectedCustomerId = null;
     pickerOpen = false;
-    tab = 'home';
+    tab = defaultTab();
     resetWorkspaceQueryState();
     resetStructureViewState();
     closeStructureContract();
@@ -1056,7 +1091,7 @@
       }
       selectedCustomerId = null;
       pickerOpen = false;
-      tab = 'home';
+      tab = defaultTab();
       resetWorkspaceQueryState();
       resetStructureViewState();
       closeStructureContract();
@@ -1068,7 +1103,7 @@
     if (!catalog.customers.some((c) => c.id === customerId)) {
       selectedCustomerId = null;
       pickerOpen = false;
-      tab = 'home';
+      tab = defaultTab();
       resetWorkspaceQueryState();
       resetStructureViewState();
       closeStructureContract();
@@ -2204,6 +2239,16 @@
   $('#change-customer').onclick = () => openCustomerPicker();
   const menuChange = $('#menu-change-customer');
   if (menuChange) menuChange.onclick = () => openCustomerPicker();
+  document.querySelectorAll('.rental-menu a[data-tab]').forEach((link) => {
+    link.addEventListener('click', (e) => {
+      if (PAGE_MODE !== 'overview') return;
+      if (link.dataset.tab !== 'home' && link.dataset.tab !== 'contracts') return;
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      if (!selectedCustomerId) return;
+      e.preventDefault();
+      changeTab(link.dataset.tab);
+    });
+  });
   $('#pick-show-unset').onchange = () => renderPickList();
   $('#pick-search').addEventListener('input', (e) => {
     if (!e.isComposing) renderPickList();
@@ -2527,7 +2572,7 @@
       } else {
         selectedCustomerId = null;
         pickerOpen = false;
-        tab = 'home';
+        tab = defaultTab();
         showBootError('指定された顧客を開けません。一覧から選び直してください。');
         syncUrl('replace');
         syncWorkspaceChrome();
@@ -2536,12 +2581,12 @@
     } else if (!picking) {
       const saved = readLastCustomerId();
       if (saved && catalog.customers.some((x) => x.id === saved)) {
-        selectCustomer(saved, 'home', { historyMode: 'replace' });
+        selectCustomer(saved, defaultTab(), { historyMode: 'replace' });
       } else {
         if (saved) clearLastCustomerId();
         selectedCustomerId = null;
         pickerOpen = false;
-        tab = 'home';
+        tab = defaultTab();
         showBootError('');
         syncUrl('replace');
         syncWorkspaceChrome();
@@ -2550,7 +2595,7 @@
     } else {
       selectedCustomerId = null;
       pickerOpen = true;
-      tab = 'home';
+      tab = defaultTab();
       showBootError('');
       syncUrl('replace');
       syncWorkspaceChrome();
