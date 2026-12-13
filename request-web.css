@@ -398,6 +398,12 @@ label:has(> #uniform-photo),#photo-preview,#clear-photo{display:none!important}
 .company-cleaning-fees{margin-top:1.25rem}
 .company-cleaning-fee-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .company-cleaning-fee-head h3{margin:.2rem 0}
+.company-cleaning-fee-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.company-cleaning-fee-actions button{margin:0}
+.cleaning-fee-history-dialog{width:min(920px,94vw);max-width:920px;max-height:86vh;overflow:auto}
+.cleaning-fee-history-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px}
+.cleaning-fee-history-head h2{margin:0;font-size:20px}
+.cleaning-fee-history-head button{margin:0;flex:0 0 auto}
 .cleaning-fee-cheatsheet{position:fixed;z-index:40;top:64px;right:16px;width:min(480px,calc(100vw - 24px));height:min(380px,calc(100vh - 88px));min-width:260px;min-height:180px;max-width:calc(100vw - 8px);max-height:calc(100vh - 8px);margin:0;padding:0;display:flex;flex-direction:column;background:#fff;border:1px solid #b7c8b8;border-radius:10px;box-shadow:0 12px 28px rgba(20,40,24,.18);resize:both;overflow:hidden}
 .cleaning-fee-cheatsheet[hidden]{display:none !important}
 .cleaning-fee-cheatsheet-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:0 0 auto;padding:6px 8px;background:#e7f0e6;cursor:move;user-select:none;touch-action:none}
