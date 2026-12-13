@@ -80,7 +80,7 @@ function $(sel){
 }
 const document = {createElement(){ return makeEl(); }, body:{append(){}}};
 let customerId = 7;
-let mode = 'settings';
+let mode = 'fees';
 let data = {isAdmin:false, user:{role:'viewer', manage:0}};
 let touches = 0;
 const pendingEditors = new Set();
@@ -157,7 +157,7 @@ async function main(){
   app.setMode('order');
   app.setData({isAdmin:true});
   await app.openCleaningFeeHistory();
-  app.setMode('settings');
+  app.setMode('fees');
   app.setCustomer(0);
   await app.openCleaningFeeHistory();
   app.setCustomer(42);
@@ -231,7 +231,7 @@ async function main(){
   assert(app.touches === 0 && app.pendingEditors.size === 0, 'popup still has not called touch');
 
   app.syncCleaningFeeHistoryDialog();
-  assert(box.open, 'same customer on settings stays open');
+  assert(box.open, 'same customer on fees stays open');
   app.setCustomer(99);
   app.syncCleaningFeeHistoryDialog();
   assert(!box.open, 'customer switch closes');
@@ -239,9 +239,9 @@ async function main(){
   await app.openCleaningFeeHistory();
   app.setMode('organization');
   app.syncCleaningFeeHistoryDialog();
-  assert(!box.open, 'leaving settings closes');
+  assert(!box.open, 'leaving fees closes');
 
-  app.setMode('settings');
+  app.setMode('fees');
   app.setData({isAdmin:true, user:{role:'owner'}});
   let release;
   app.setApiResult(new Promise(resolve => { release = resolve; }));

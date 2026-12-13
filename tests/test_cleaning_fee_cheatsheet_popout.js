@@ -45,7 +45,7 @@ const dom = new JSDOM(`<!DOCTYPE html><html><head>
 });
 const {window} = dom;
 
-window.mode = 'settings';
+window.mode = 'fees';
 window.data = {isAdmin: true};
 window.draft = {departments: []};
 window.cid = () => 1;
@@ -244,7 +244,7 @@ window.__popoutResult = (async () => {
   syncCleaningFeeCheatsheetVisibility();
   assert.strictEqual(forMode.closed, true);
   assert.strictEqual(document.getElementById('cleaning-fee-cheatsheet').hidden, true);
-  window.mode = 'settings';
+  window.mode = 'fees';
 
   const forAdmin = await openCleaningFeeCheatsheetWindow();
   window.data.isAdmin = false;
@@ -259,7 +259,7 @@ window.__popoutResult = (async () => {
   assert.strictEqual(forPage.closed, true);
   assert.ok(document.getElementById('cleaning-fee-cheatsheet'));
 
-  window.mode = 'settings';
+  window.mode = 'fees';
   window.data.isAdmin = true;
   const forClose = await openCleaningFeeCheatsheetWindow();
   forClose.document.getElementById('cleaning-fee-cheatsheet').querySelector('#cleaning-fee-cheatsheet-close').click();

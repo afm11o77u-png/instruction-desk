@@ -400,6 +400,22 @@ label:has(> #uniform-photo),#photo-preview,#clear-photo{display:none!important}
 .company-cleaning-fee-head h3{margin:.2rem 0}
 .company-cleaning-fee-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .company-cleaning-fee-actions button{margin:0}
+body.desk-common-page header nav button.contracts-nav-fees{border:1.5px solid #236644;background:#fff;color:#1a5536;font-weight:700;padding:8px 16px;border-radius:9px;margin-left:8px}
+body.desk-common-page header nav button.contracts-nav-fees:hover{background:#e8f4ec}
+body.desk-common-page header nav button.contracts-nav-fees.active{background:#236644;color:#fff}
+.fees-scope-field{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:bold;max-width:280px;margin:.4rem 0}
+.fees-scope-field select{font-weight:normal}
+.cl-direct-items{margin-top:.25rem;padding-top:.75rem;border-top:1px solid #e1e8df}
+.cl-direct-items h4{margin:.2rem 0}
+.cl-direct-form{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:end;margin:.4rem 0}
+.cl-direct-form label{font-size:12px;font-weight:bold}
+.cl-direct-form input{display:block;margin-top:2px;font-weight:normal}
+.cl-direct-form button{margin:0}
+#cl-direct-list{list-style:none;margin:.2rem 0 0;padding:0}
+#cl-direct-list li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid #eee}
+#cl-direct-list button{margin:0;padding:2px 8px}
+.fees-tab-link{margin:.2rem 0 .6rem}
+.fees-tab-link button{margin:0;padding:4px 10px;font-size:12px}
 .cleaning-fee-history-dialog{width:min(920px,94vw);max-width:920px;max-height:86vh;overflow:auto}
 .cleaning-fee-history-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px}
 .cleaning-fee-history-head h2{margin:0;font-size:20px}
@@ -435,5 +451,4 @@ html.cleaning-fee-cheatsheet-host .cleaning-fee-cheatsheet-bar{cursor:default}
 #cleaning-fee-cheatsheet-error{color:#a43e31;margin:.25rem 0}
 .cleaning-fee-table,.cleaning-fee-history{width:100%;border-collapse:collapse;margin:.5rem 0 1rem;font-size:.92rem}
 .cleaning-fee-table th,.cleaning-fee-table td,.cleaning-fee-history th,.cleaning-fee-history td{border-bottom:1px solid #ddd;padding:.35rem .45rem;text-align:left;vertical-align:top}
-.uniform-fee-inline{display:block;margin-top:.35rem}
 .customer-fee-actions{margin:.5rem 0}

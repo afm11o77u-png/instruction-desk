@@ -167,6 +167,19 @@ def state(c,path,user=None,preview_account_id=None,preview_page_id=None,preview_
 def has_library(c,cid):
     return c.execute('SELECT 1 FROM web_request_department_library WHERE customer_id=?',(cid,)).fetchone() is not None
 
+def publish_link_targets(cfg):
+    """公開時に在庫紐づけとサイズを見る制服。在庫未紐づけのCL品目は対象外。"""
+    rows=[]
+    for dep in (cfg or {}).get('departments') or []:
+        for contract in dep.get('contracts') or []:
+            if not contract.get('active'):continue
+            service=contract.get('service_type')
+            for uniform in contract.get('uniforms') or []:
+                if not uniform.get('active'):continue
+                if service in ('CL','クリーニングのみ') and uniform.get('customer_product_id') is None:continue
+                rows.append(uniform)
+    return rows
+
 def offerable(cfg,handles,products,today=None):
     """Keep only what the order screen may offer: active, in-date contracts and linked uniforms with sizes."""
     today=today or datetime.now().strftime('%Y-%m-%d');out=copy.deepcopy(cfg)
@@ -270,20 +283,32 @@ def validate_config(cfg,data,cid):
             contract.update(service_type=service,default_ownership=ownership,start_date=start,end_date=end,notes=text(k.get('notes',''),'契約備考',2000),barcode_color=text(k.get('barcode_color',''),'バーコードの色',40),name_color=text(k.get('name_color',''),'ネームの色',40))
             uniforms=k.get('uniforms',[])
             if not isinstance(uniforms,list) or len(uniforms)>200:raise ValueError('制服数を確認してください。')
-            seen=set()
+            seen=set();unlinked_names=set()
             for u in uniforms:
                 if not isinstance(u,dict):raise ValueError('制服の内容を確認してください。')
                 hid=u.get('customer_product_id')
                 if hid is not None:number(hid,'在庫の制服',1,2147483647)
                 h=handles.get(hid);p=products.get(h['product_id']) if h else None
-                # Legacy unresolved links can remain drafts, but cannot be published.
-                legacy=hid is None and str(u.get('id','')).startswith('legacy-')
-                if not legacy and (not h or not p):raise ValueError('この顧客の在庫に登録された制服を選んでください。')
-                if hid in seen and hid is not None:raise ValueError('同じ契約に同じ制服が重複しています。')
+                # CLは在庫商品に紐づかない品目（品目名＋料金）を持てる。レンタル・リースは在庫が必須。
+                cl_unlinked=hid is None and service in ('CL','クリーニングのみ')
+                if cl_unlinked:
+                    display=text(u.get('display_name',''),'品目名',120,True)
+                    name_key=display.casefold()
+                    if name_key in unlinked_names:raise ValueError('同じ品目名が重複しています。')
+                    unlinked_names.add(name_key)
+                    product_id=None;qty=None
+                else:
+                    # Legacy unresolved links can remain drafts, but cannot be published.
+                    legacy=hid is None and str(u.get('id','')).startswith('legacy-')
+                    if not legacy and (not h or not p):raise ValueError('この顧客の在庫に登録された制服を選んでください。')
+                    if hid in seen and hid is not None:raise ValueError('同じ契約に同じ制服が重複しています。')
+                    display=text(u.get('display_name',''),'表示名',120)
+                    product_id=h['product_id'] if h else u.get('product_id')
+                    qty=None if service in ('CL','クリーニングのみ') else number(u.get('default_qty'),'契約枚数',1,999)
                 seen.add(hid)
                 hem=bool(u.get('hem_processing'));days=number(u.get('processing_days',0),'加工日数',0,365);days=days if hem else 0
                 if hem and days<1:raise ValueError('裾上げ（他）の加工日数を1日以上で入力してください。')
-                uniform_row=dict(id=ident(u),customer_product_id=hid,product_id=h['product_id'] if h else u.get('product_id'),display_name=text(u.get('display_name',''),'表示名',120),description=text(u.get('description',''),'説明',1000),default_qty=None if service in ('CL','クリーニングのみ') else number(u.get('default_qty'),'契約枚数',1,999),sort_order=number(u.get('sort_order',0),'表示順',0,9999),photo=normalize_photo(u.get('photo','')),active=bool(u.get('active')),hem_processing=hem,processing_days=days)
+                uniform_row=dict(id=ident(u),customer_product_id=hid,product_id=product_id,display_name=display,description=text(u.get('description',''),'説明',1000),default_qty=qty,sort_order=number(u.get('sort_order',0),'表示順',0,9999),photo=normalize_photo(u.get('photo','')),active=bool(u.get('active')),hem_processing=hem,processing_days=days)
                 import web_request_cleaning_fees as cleaning_fees
                 cleaning_fees.apply_uniform_fee(uniform_row,u,service)
                 contract['uniforms'].append(uniform_row)
@@ -452,7 +477,7 @@ def save(c,path,d,user=None):
             active=[u for dep in cfg['departments'] for k in dep['contracts'] if k['active'] for u in k['uniforms'] if u['active']]
             pmap={x['id']:x for x in data['products']}
             if not active:raise ValueError('表示する契約と制服を１つ以上登録してください。')
-            if any(not u['customer_product_id'] or not pmap.get(u['product_id'],{}).get('sizes') for u in active):raise ValueError('未紐づけの制服やサイズ未登録の制服を確認してください。')
+            if any(not u['customer_product_id'] or not pmap.get(u['product_id'],{}).get('sizes') for u in publish_link_targets(cfg)):raise ValueError('未紐づけの制服やサイズ未登録の制服を確認してください。')
             publication=dict(config=cfg,published_at=datetime.now().isoformat(timespec='seconds'),version=current['version']+1);status='published'
         elif action=='pause':status='paused'
         c.execute("INSERT INTO web_request_customer_settings(customer_id,version,draft,publication,status) VALUES(?,?,?,?,?) ON CONFLICT(customer_id) DO UPDATE SET version=excluded.version,draft=excluded.draft,publication=excluded.publication,status=excluded.status",(cid,current['version']+1,json.dumps(cfg,ensure_ascii=False),json.dumps(publication,ensure_ascii=False) if publication else None,status))
@@ -488,7 +513,7 @@ def save_scope(c,path,d,user):
             active=[u for dep in checked['departments'] for k in dep['contracts'] if k['active'] for u in k['uniforms'] if u['active']]
             if parent_status!='published' or not active:raise ValueError('親の設定が公開中で、選択できる制服があることを確認してください。')
             products={p['id']:p for p in data['products']}
-            if any(not u['customer_product_id'] or not products.get(u['product_id'],{}).get('sizes') for u in active):raise ValueError('制服の紐づけとサイズを確認してください。')
+            if any(not u['customer_product_id'] or not products.get(u['product_id'],{}).get('sizes') for u in publish_link_targets(checked)):raise ValueError('制服の紐づけとサイズを確認してください。')
             publication=dict(payload,version=old['version']+1);status='published'
         elif action=='pause':status='paused'
         c.execute('INSERT INTO web_request_scope_settings(node_id,customer_id,version,draft,publication,status) VALUES(?,?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET version=excluded.version,draft=excluded.draft,publication=excluded.publication,status=excluded.status',(node_id,cid,old['version']+1,json.dumps(payload,ensure_ascii=False),json.dumps(publication,ensure_ascii=False) if publication else None,status))

@@ -32,6 +32,7 @@ class CustomerContractsNavTest(unittest.TestCase):
         self.assertIn('WEB依頼', nav)
         self.assertIn('④', nav)
         self.assertIn('拠点の詳細', nav)
+        self.assertIn('</span><button type="button" data-tab="fees" class="contracts-nav-fees">料金・CL</button>', nav)
         self.assertNotIn('顧客の設定', nav)
         self.assertNotIn('data-tab="setup"', nav)
         # request-web.html itself is not edited; its WEB依頼用ボタンは残る
@@ -49,7 +50,7 @@ class CustomerContractsNavTest(unittest.TestCase):
     def test_web_settings_stays_on_contracts_and_request_web_redirects(self):
         # /request-web から web-settings は顧客・契約管理へ
         self.assertIn(
-            "['customer-data','customers','setup','settings','organization','details','web-settings'].includes(id)&&!sharedPage",
+            "['customer-data','customers','setup','settings','organization','details','web-settings','fees'].includes(id)&&!sharedPage",
             self.js,
         )
         # 顧客・契約管理から order/history だけ /request-web へ（web-settings は残す）
