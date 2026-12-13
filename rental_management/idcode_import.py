@@ -49,6 +49,11 @@ CONTRACT_MISS_REASONS = (
 SERVICE_TYPE_ORDER = ('レンタル', 'リース', 'CL')
 LEDGER_SHEET = 'dbo_M_顧客台帳'
 LEDGER_REQUIRED = ('台帳コード', '顧客コード', '商品コード', '単価1', '単価2', '削除フラグ')
+# 実ファイルの見出しは 単価_1 / 単価_2。正規名がある列を優先し、無いときだけ別名を使う。
+LEDGER_HEADER_ALIASES = {
+    '単価_1': '単価1',
+    '単価_2': '単価2',
+}
 DETAIL_LIMIT = 200
 PRICE_UNMATCHED = '未一致'
 PRICE_BLANK = '空'
@@ -641,7 +646,7 @@ def _ledger_delimited_table(text, delimiter):
     rows = list(csv.reader(io.StringIO(text.lstrip('\ufeff')), delimiter=delimiter))
     if not rows:
         raise ValueError('顧客台帳のCSVが空です。')
-    header = legacy._header_map(rows[0])
+    header = legacy._header_map(rows[0], LEDGER_HEADER_ALIASES)
     if not all(key in header for key in LEDGER_REQUIRED):
         raise ValueError('「' + '」「'.join(LEDGER_REQUIRED) + '」の列がある顧客台帳を選んでください。')
     table = []
@@ -691,6 +696,7 @@ def parse_customer_ledger(raw, filename=''):
         if kind == 'xlsx':
             _sheet, table = legacy._xlsx_table(
                 blob, LEDGER_REQUIRED, (), LEDGER_SHEET, '顧客台帳',
+                header_aliases=LEDGER_HEADER_ALIASES,
             )
         else:
             text = _decode_ledger_text(blob)

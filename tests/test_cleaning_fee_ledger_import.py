@@ -111,6 +111,53 @@ class LedgerParseTest(unittest.TestCase):
         _blob, ledger = idcode.parse_customer_ledger(raw, 'dbo_M_顧客台帳.xlsx')
         self.assertEqual(set(idcode.fee_price_index(ledger, 'C1')['P1']), {240})
 
+    def _alias_ledger(self, kind, price1='240', price2='15'):
+        """見出しが 単価_1 / 単価_2 のダミー台帳。単価_3 は読まない。"""
+        header = ['台帳コード', '顧客コード', '商品コード', '単価_1', '単価_2', '単価_3', '削除フラグ']
+        row = ['L1', 'C1', 'P1', price1, price2, '9', '0']
+        if kind == 'xlsx':
+            from openpyxl import Workbook
+            book = Workbook()
+            sheet = book.active
+            sheet.title = 'dbo_M_顧客台帳'
+            sheet.append(header)
+            sheet.append(['L1', 'C1', 'P1', int(price1), int(price2), 9, 0])
+            buf = io.BytesIO()
+            book.save(buf)
+            return base64.b64encode(buf.getvalue()).decode('ascii'), 'dbo_M_顧客台帳.xlsx'
+        delimiter = '\t' if kind == 'tsv' else ','
+        text = delimiter.join(header) + '\n' + delimiter.join(row) + '\n'
+        filename = 'dbo_M_顧客台帳.tsv' if kind == 'tsv' else 'dbo_M_顧客台帳.csv'
+        return _b64(text), filename
+
+    def test_underscore_price_columns_feed_cheatsheet(self):
+        for kind in ('csv', 'tsv', 'xlsx'):
+            raw, filename = self._alias_ledger(kind)
+            _blob, ledger = idcode.parse_customer_ledger(raw, filename)
+            items = idcode.fee_ledger_items(ledger, 'C1', {'names': {'P1': 'ワイシャツ'}, 'deleted': 0})
+            self.assertEqual(
+                [(row['old_product_code'], row['old_product_name'], row['price1'], row['price2'], row['台帳コード']) for row in items],
+                [('P1', 'ワイシャツ', 240, 15, 'L1')],
+                kind,
+            )
+            self.assertEqual(set(idcode.fee_price_index(ledger, 'C1')['P1']), {240}, kind)
+
+    def test_canonical_price_columns_win_when_alias_is_also_present(self):
+        both_orders = (
+            '台帳コード,顧客コード,商品コード,単価_1,単価1,単価_2,単価2,削除フラグ\nL1,C1,P1,999,240,888,15,0\n',
+            '台帳コード,顧客コード,商品コード,単価1,単価_1,単価2,単価_2,削除フラグ\nL1,C1,P1,240,999,15,888,0\n',
+            '台帳コード,顧客コード,商品コード,単価1,単価_1,単価2,単価_2,削除フラグ\nL1,C1,P1,,999,,888,0\n',
+        )
+        expected = ((240, 15), (240, 15), (None, None))
+        for text, prices in zip(both_orders, expected):
+            ledger = self._index(text)
+            entry = ledger['by_pair'][('C1', 'P1')]
+            self.assertEqual((entry['unit_price1'], entry['unit_price2']), prices)
+        missing = '台帳コード,顧客コード,商品コード,単価_1,削除フラグ\nL1,C1,P1,240,0\n'
+        with self.assertRaises(ValueError) as ctx:
+            idcode.parse_customer_ledger(_b64(missing), 'dbo_M_顧客台帳.csv')
+        self.assertIn('単価2', str(ctx.exception))
+
     def test_product_master_tsv_and_cheatsheet_rows(self):
         text = '商品コード\t商品名\t削除フラグ\nP1\tワイシャツ\t0\nP2\t削除品\t1\n'
         _blob, info = idcode.parse_product_master(_b64(text), 'dbo_M_商品マスタ.tsv')
@@ -287,6 +334,39 @@ class CleaningFeeImportPreviewTest(unittest.TestCase):
             return customers, products
         finally:
             con.close()
+
+    def test_underscore_price_columns_preview_csv_tsv_xlsx(self):
+        header = ['台帳コード', '顧客コード', '商品コード', '単価_1', '単価_2', '単価_3', '削除フラグ']
+        for kind in ('csv', 'tsv', 'xlsx'):
+            if kind == 'xlsx':
+                from openpyxl import Workbook
+                book = Workbook()
+                sheet = book.active
+                sheet.title = 'dbo_M_顧客台帳'
+                sheet.append(header)
+                sheet.append(['L1', 'C-OPEN', 'OLD-A', 300, 80, 9, 0])
+                buf = io.BytesIO()
+                book.save(buf)
+                raw = base64.b64encode(buf.getvalue()).decode('ascii')
+                filename = 'dbo_M_顧客台帳.xlsx'
+            else:
+                delimiter = '\t' if kind == 'tsv' else ','
+                cells = ['L1', 'C-OPEN', 'OLD-A', '300', '80', '9', '0']
+                text = delimiter.join(header) + '\n' + delimiter.join(cells) + '\n'
+                raw = _b64(text)
+                filename = 'dbo_M_顧客台帳.tsv' if kind == 'tsv' else 'dbo_M_顧客台帳.csv'
+            result = w.save(self.c, self.path, dict(
+                action='cleaning_fees_import_preview', customer_id=1,
+                file=raw, filename=filename,
+            ), self.owner)
+            self.assertEqual(
+                [(item['old_product_code'], item['price1'], item['price2']) for item in result['ledger_items']],
+                [('OLD-A', 300, 80)],
+                kind,
+            )
+            row = next(item for item in result['rows'] if item['uniform_id'] == 'u-10')
+            self.assertEqual(row['unit_price'], 300, kind)
+            self.assertEqual(row['factory_price'], 80, kind)
 
     def test_matches_lease_cl_cleaning_and_skips_rental(self):
         before_changes = self.c.total_changes
