@@ -1,7 +1,7 @@
 'use strict'
 /**
  * ユニフォーム管理・顧客選択起点の DOM テスト（jsdom）。
- * a〜h: 選択画面／一覧フィルタ／顧客オープン／URL／権限／契約リンク
+ * a〜h: 選択画面／一覧フィルタ／顧客オープン／URL／権限。契約タブはなく、?tab=contracts は概要へ戻す
  */
 const assert = require('assert')
 const fs = require('fs')
@@ -250,7 +250,7 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     assert.ok($('#pick-customer'))
     assert.ok($('#customer-nav').hidden)
     assert.strictEqual($('.rental-menu [data-tab="home"]').getAttribute('href'), '/rental')
-    assert.strictEqual($('.rental-menu [data-tab="contracts"]').getAttribute('href'), '/rental?tab=contracts')
+    assert.strictEqual($('.rental-menu [data-tab="contracts"]'), null)
     assert.strictEqual($('.rental-menu [data-tab="uniforms"]').getAttribute('href'), '/rental/uniforms')
     assert.strictEqual(document.querySelector('.start-cards'), null)
     assert.ok(!document.body.textContent.includes('この顧客の登録を始める'))
@@ -294,17 +294,13 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     assert.ok(window.location.search.includes('tab=home'))
     assert.strictEqual(window.location.pathname, '/rental')
     assert.strictEqual($('.rental-menu [data-tab="home"]').getAttribute('href'), '/rental?customer_id=1&tab=home')
-    assert.strictEqual($('.rental-menu [data-tab="contracts"]').getAttribute('href'), '/rental?customer_id=1&tab=contracts')
+    assert.strictEqual($('.rental-menu [data-tab="contracts"]'), null)
     assert.strictEqual($('.rental-menu [data-tab="uniforms"]').getAttribute('href'), '/rental/uniforms?customer_id=1')
-    const before = state.recordCalls.length
-    $('.rental-menu [data-tab="contracts"]').click()
-    await settle()
-    const after = state.recordCalls.slice(before)
-    assert.ok(after.some((c) => c.entity === 'contracts' && c.customerId === '1'))
+    assert.ok(!state.recordCalls.some((c) => c.entity === 'contracts'))
     assert.strictEqual(window.location.pathname, '/rental')
-    assert.ok(window.location.search.includes('tab=contracts'))
-    assert.ok($('.rental-menu [data-tab="contracts"]').classList.contains('active'))
-    assert.strictEqual($('.rental-menu [data-tab="contracts"]').getAttribute('aria-current'), 'page')
+    assert.ok(window.location.search.includes('tab=home'))
+    assert.ok($('.rental-menu [data-tab="home"]').classList.contains('active'))
+    assert.strictEqual($('.rental-menu [data-tab="home"]').getAttribute('aria-current'), 'page')
   }
 
   // d: overview ignores uniforms query (server redirects those); invalid customer stays on the pick list
@@ -347,11 +343,19 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     assert.strictEqual(Number(state.saves[state.saves.length - 1].customer_id), 1)
   }
 
-  // f: contracts tab has no create/register button; has shared contracts link
+  // f: ?tab=contracts falls back to the overview. Shared contracts link stays on the banner.
   {
-    const { $ } = await boot('/rental?customer_id=1&tab=contracts')
+    const ctx = await boot('/rental?customer_id=1&tab=contracts')
+    const { $ } = ctx
     await settle()
-    assert.strictEqual($('#create').hidden, true)
+    assert.ok(ctx.window.location.search.includes('tab=home'))
+    assert.ok(!ctx.window.location.search.includes('tab=contracts'))
+    assert.strictEqual($('.rental-menu [data-tab="contracts"]'), null)
+    assert.ok($('.rental-menu [data-tab="home"]').classList.contains('active'))
+    assert.strictEqual($('#home').hidden, false)
+    assert.strictEqual($('#ledger').hidden, true)
+    assert.ok(!$('#structure-panel').hidden)
+    assert.ok(!ctx.state.recordCalls.some((c) => c.entity === 'contracts'))
     assert.strictEqual($('#shared-contracts-open').hidden, false)
     assert.ok($('#shared-contracts-open').href.includes('/customer-contracts'))
   }
@@ -388,12 +392,12 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     assert.ok(deep.$('#summary .stat-main .stat-breakdown'))
 
     assert.strictEqual(deep.$('.rental-menu [data-tab="home"]').getAttribute('href'), '/rental?customer_id=1&tab=home')
-    assert.strictEqual(deep.$('.rental-menu [data-tab="contracts"]').getAttribute('href'), '/rental?customer_id=1&tab=contracts')
+    assert.strictEqual(deep.$('.rental-menu [data-tab="contracts"]'), null)
     assert.strictEqual(deep.$('.rental-menu [data-tab="uniforms"]').getAttribute('href'), '/rental/uniforms?customer_id=1')
 
     const hist = await boot('/rental?customer_id=1&tab=home')
     await settle()
-    hist.$('.rental-menu [data-tab="contracts"]').click()
+    hist.$('#change-customer').click()
     await settle()
     const beforeBack = hist.state.orgCalls.length
     hist.window.history.back()
@@ -482,9 +486,9 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
   {
     const hist = await boot('/rental?customer_id=1&tab=home')
     await settle()
-    hist.$('.rental-menu [data-tab="contracts"]').click()
+    hist.$('#change-customer').click()
     await settle()
-    assert.ok(hist.$('#structure-panel').hidden, 'contracts: panel hidden')
+    assert.ok(hist.$('#structure-panel').hidden, 'pick: panel hidden')
     hist.state.blockOrg = true
     hist.window.history.back()
     await settle()
@@ -522,7 +526,7 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     await settle()
     assert.ok(fail.$('#structure-body').textContent.includes('本店'))
 
-    fail.$('.rental-menu [data-tab="contracts"]').click()
+    fail.$('#change-customer').click()
     await settle()
     assert.ok(fail.$('#structure-panel').hidden)
     fail.$('.rental-menu [data-tab="home"]').click()
@@ -646,7 +650,7 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     assert.ok(ok.$('.page-title p:not(.eyebrow)').textContent.includes('着用者'))
     assert.ok(ok.state.recordCalls.some((c) => c.entity === 'wearers' && c.customerId === '1'))
     assert.strictEqual(ok.$('.rental-menu [data-tab="home"]').getAttribute('href'), '/rental?customer_id=1&tab=home')
-    assert.strictEqual(ok.$('.rental-menu [data-tab="contracts"]').getAttribute('href'), '/rental?customer_id=1&tab=contracts')
+    assert.strictEqual(ok.$('.rental-menu [data-tab="contracts"]'), null)
     assert.strictEqual(ok.$('.rental-menu [data-tab="uniforms"]').getAttribute('href'), '/rental/uniforms?customer_id=1')
     const homeClick = new ok.window.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
     try {
@@ -701,7 +705,8 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
       if (!/navigation|Not implemented/i.test(String(err && err.message || err))) throw err
     }
     assert.strictEqual(modified.defaultPrevented, false)
-    assert.ok(plain.window.location.search.includes('tab=contracts'))
+    assert.ok(plain.window.location.search.includes('tab=home'))
+    assert.ok(!plain.window.location.search.includes('tab=contracts'))
   }
 
   // o: 構成図は全体が初期表示。契約名クリックで選択中になり、詳細が開いて見える位置へ動く
@@ -745,6 +750,9 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
 
     const ctx = await boot('/rental?customer_id=1&tab=contracts', { canImport: true })
     await settle()
+    assert.ok(ctx.window.location.search.includes('tab=home'))
+    assert.ok(!ctx.window.location.search.includes('tab=contracts'))
+    assert.strictEqual(ctx.$('.rental-menu [data-tab="contracts"]'), null)
     const menu = ctx.$('#menu-legacy-import')
     assert.strictEqual(menu.hidden, false)
     assert.strictEqual(menu.textContent, 'データ取込')
