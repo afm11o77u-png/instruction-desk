@@ -23,6 +23,25 @@ ROOT = Path(__file__).resolve().parents[1]
 LEDGER_HEADER = '台帳コード,顧客コード,商品コード,単価1,単価2,削除フラグ'
 
 
+def _ensure_jsdom() -> None:
+    check = subprocess.run(
+        ['node', '-e', "require('jsdom')"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if check.returncode == 0:
+        return
+    install = subprocess.run(
+        ['npm', 'install', '--no-save', 'jsdom@24'],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if install.returncode != 0:
+        raise RuntimeError('jsdom を入れられませんでした:\n' + install.stdout + install.stderr)
+
+
 def _b64(text, encoding='utf-8'):
     return base64.b64encode(text.encode(encoding)).decode('ascii')
 
@@ -843,6 +862,45 @@ process.stdout.write('ok');
 '''
         result = subprocess.run(['node', '-e', script], check=True, capture_output=True, text=True)
         self.assertEqual(result.stdout.strip(), 'ok')
+
+    def test_cheatsheet_popout_window(self):
+        js = (ROOT / 'request-web.js').read_text(encoding='utf-8')
+        css = (ROOT / 'request-web.css').read_text(encoding='utf-8')
+        html = (ROOT / 'request-web.html').read_text(encoding='utf-8')
+        section = js[js.index('let cleaningFeeCheatsheet='):js.index('function ensureContractColorFields')]
+        self.assertIn('id="cleaning-fee-cheatsheet-popout"', section)
+        self.assertIn('別ウィンドウ', section)
+        self.assertLess(section.index('別ウィンドウ'), section.index('id="cleaning-fee-cheatsheet-close"'))
+        self.assertIn(
+            "window.documentPictureInPicture && typeof window.documentPictureInPicture.requestWindow === 'function'",
+            section,
+        )
+        self.assertIn('requestWindow({width:760,height:560})', section)
+        self.assertIn(
+            "window.open('', 'cleaning-fee-cheatsheet', 'popup=yes,width=760,height=560,resizable=yes,scrollbars=yes')",
+            section,
+        )
+        self.assertIn("win.addEventListener('pagehide'", section)
+        self.assertIn("win.addEventListener('unload'", section)
+        self.assertIn('panel.querySelector', section)
+        self.assertNotIn("$('#cleaning-fee-cheatsheet", section)
+        self.assertNotIn("$('#cleaning-fee-ledger-file'", section)
+        self.assertNotIn("$('#cleaning-fee-product-file'", section)
+        self.assertNotIn('touch(', section)
+        self.assertNotIn('pendingEditors', section)
+        self.assertIn('html.cleaning-fee-cheatsheet-host .cleaning-fee-cheatsheet{position:static', css)
+        self.assertNotIn('cleaning-fee-cheatsheet-overlay', css)
+        self.assertNotIn('cleaning-fee-cheatsheet-backdrop', css)
+        self.assertNotIn('cleaning-fee-cheatsheet-popout', html)
+        _ensure_jsdom()
+        completed = subprocess.run(
+            ['node', str(ROOT / 'tests' / 'test_cleaning_fee_cheatsheet_popout.js')],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        self.assertIn('ok', completed.stdout)
 
 
 class CleaningFeeImportHttpTest(unittest.TestCase):
