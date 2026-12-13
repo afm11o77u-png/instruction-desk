@@ -83,7 +83,7 @@ function makeFetch(state) {
           productDisplay: { 1: { display_name: 'WEB白衣', photo_version: 4 } },
           sites: [],
           presets: [],
-          common_contracts: [
+          common_contracts: state.commonContracts || [
             {
               ref: '1:dep1:k-rental', customer_id: 1, node_id: 's1', department_id: 'dep1',
               department: '本店営業', scope_name: '本店', contract_key: 'k-rental', contract: rentalContract,
@@ -242,9 +242,9 @@ function defaultContractMasters() {
   ]
 }
 
-async function boot(search = '/rental', { canWrite = true, lastCustomer = undefined, contractMasters = undefined } = {}) {
+async function boot(search = '/rental', { canWrite = true, lastCustomer = undefined, contractMasters = undefined, commonContracts = undefined } = {}) {
   const masters = contractMasters || defaultContractMasters()
-  const state = { calls: [], recordCalls: [], canWrite, customers, masters, contractMasters: masters, scrolls: [] }
+  const state = { calls: [], recordCalls: [], canWrite, customers, masters, contractMasters: masters, commonContracts, scrolls: [] }
   const dom = new JSDOM(HTML, { url: 'http://local' + search, runScripts: 'outside-only' })
   const { window } = dom
   window.HTMLDialogElement.prototype.showModal = function showModal() { this.open = true }
@@ -538,6 +538,189 @@ function cardText(card, label) {
     assert.ok(invalid.$('#error').textContent.includes('顧客'))
     assert.ok(!invalid.window.location.search.includes('customer_id=1'))
     assert.strictEqual(invalid.window.localStorage.getItem('instruction-desk.rental.last-customer-id'), '1')
+  }
+
+  {
+    const scopeRental = {
+      ref: 'scope:s1:1:dep1:k-rental',
+      customer_id: 1,
+      node_id: 's1',
+      department_id: 'dep1',
+      department: '本店営業',
+      scope_name: '本店',
+      contract_key: 'k-rental',
+      contract: rentalContract,
+    }
+    const companyRental = {
+      ref: '1:dep1:k-rental',
+      source_ref: '1:dep1:k-rental',
+      customer_id: 1,
+      node_id: null,
+      department_id: 'dep1',
+      department: '本店営業',
+      contract_key: 'k-rental',
+      scope_name: '顧客共通',
+      origin: 'company',
+      applies: [{ node_id: 's1', name: '本店' }],
+      active: true,
+      contract: rentalContract,
+      lines: [],
+    }
+    const placedOnly = await boot('/rental?customer_id=1&tab=home', {
+      contractMasters: [companyRental],
+      commonContracts: [scopeRental],
+    })
+    assert.ok(placedOnly.document.querySelector('.rental-structure-dep-contract[data-structure-ref="scope:s1:1:dep1:k-rental"]'))
+    assert.strictEqual(placedOnly.$('#structure-unlisted-contracts').hidden, true)
+    assert.strictEqual(placedOnly.$('#structure-unlisted-contracts').textContent.trim(), '')
+    assert.strictEqual(placedOnly.$('#structure-unlisted-contracts').querySelector('[data-structure-ref="1:dep1:k-rental"]'), null)
+    placedOnly.document.querySelector('.rental-structure-dep-contract[data-structure-ref="scope:s1:1:dep1:k-rental"]').click()
+    await settle()
+    assert.strictEqual(cardText(placedOnly.$('#structure-contract-detail'), '適用先'), '本店')
+    assert.ok(placedOnly.$('#structure-contract-detail').textContent.includes('本店レンタル'))
+
+    const sales = {
+      ref: '1:dep-sales:k-same',
+      source_ref: '1:dep-sales:k-same',
+      customer_id: 1,
+      node_id: null,
+      department_id: 'dep-sales',
+      department: '営業',
+      contract_key: 'k-same',
+      origin: 'company',
+      applies: [],
+      active: true,
+      contract: {
+        id: 'k-same-sales', name: '共通名契約', service_type: 'レンタル', kind: '個人レンタル',
+        start_date: '2026-04-01', end_date: '', active: true, uniforms: [],
+      },
+      lines: [],
+    }
+    const localContract = {
+      id: 'k-local', name: '配置済みカスタム', service_type: 'レンタル', kind: '個人レンタル',
+      start_date: '2026-04-01', end_date: '', active: true, uniforms: [],
+    }
+    const mixed = await boot('/rental?customer_id=1&tab=home', {
+      contractMasters: [
+        {
+          ref: '1:dep-stop:k-stop',
+          source_ref: '1:dep-stop:k-stop',
+          customer_id: 1,
+          node_id: null,
+          department_id: 'dep-stop',
+          department: '整備',
+          contract_key: 'k-stop',
+          origin: 'company',
+          applies: [{ node_id: 's1', name: '整備棟' }],
+          active: false,
+          contract: {
+            id: 'k-stop', name: '停止契約', service_type: 'レンタル', kind: '個人レンタル',
+            start_date: '2026-01-01', end_date: '', active: false, uniforms: [],
+          },
+          lines: [],
+        },
+        companyRental,
+        sales,
+        Object.assign({}, sales),
+        {
+          ref: '1:dep-admin:k-same',
+          source_ref: '1:dep-admin:k-same',
+          customer_id: 1,
+          node_id: null,
+          department_id: 'dep-admin',
+          department: '総務',
+          contract_key: 'k-same',
+          origin: 'company',
+          applies: [],
+          active: true,
+          contract: {
+            id: 'k-same-admin', name: '共通名契約', service_type: 'レンタル', kind: '個人レンタル',
+            start_date: '2026-04-01', end_date: '', active: true, uniforms: [],
+          },
+          lines: [],
+        },
+        {
+          ref: 'scope:s9:1:dep-field:k-field',
+          source_ref: 'scope:s9:1:dep-field:k-field',
+          customer_id: 1,
+          node_id: 's9',
+          department_id: 'dep-field',
+          department: '現場',
+          contract_key: 'k-field',
+          scope_name: '出張所',
+          origin: 'site_custom',
+          applies: [{ node_id: 's9', name: '出張所' }],
+          active: true,
+          contract: {
+            id: 'k-field', name: '現場特別', service_type: 'レンタル', kind: '個人レンタル',
+            start_date: '2026-04-01', end_date: '', active: true, uniforms: [],
+          },
+          lines: [],
+        },
+        {
+          ref: 'placed-site-custom-alias',
+          source_ref: 'placed-site-custom-alias',
+          customer_id: 1,
+          node_id: 's1',
+          department_id: 'dep-local',
+          department: '本店営業',
+          contract_key: 'k-local',
+          scope_name: '本店',
+          origin: 'site_custom',
+          applies: [{ node_id: 's1', name: '本店' }],
+          active: true,
+          contract: localContract,
+          lines: [],
+        },
+      ],
+      commonContracts: [
+        scopeRental,
+        {
+          ref: 'scope:s1:1:dep-local:k-local',
+          customer_id: 1,
+          node_id: 's1',
+          department_id: 'dep-local',
+          department: '本店営業',
+          contract_key: 'k-local',
+          contract: localContract,
+        },
+      ],
+    })
+    const box = mixed.$('#structure-unlisted-contracts')
+    assert.strictEqual(box.hidden, false)
+    const chips = [...box.querySelectorAll('.structure-unlisted-contract')]
+    const chipLabel = (el) => [...el.childNodes].filter((node) => node.nodeType === 3).map((node) => node.textContent).join('').trim()
+    assert.deepStrictEqual(chips.map((el) => el.getAttribute('data-structure-ref')), [
+      '1:dep-stop:k-stop',
+      '1:dep-sales:k-same',
+      '1:dep-admin:k-same',
+      'scope:s9:1:dep-field:k-field',
+    ])
+    assert.strictEqual(new Set(chips.map((el) => el.getAttribute('data-structure-ref'))).size, chips.length)
+    assert.strictEqual(box.querySelectorAll('[data-structure-ref="1:dep-sales:k-same"]').length, 1)
+    assert.deepStrictEqual(chips.map(chipLabel), [
+      '停止契約（整備）',
+      '共通名契約（営業）',
+      '共通名契約（総務）',
+      '現場特別（現場／出張所）',
+    ])
+    assert.deepStrictEqual(chips.map((el) => [...el.querySelectorAll('.structure-unlisted-status')].map((status) => status.textContent)), [
+      ['停止中'],
+      ['未割当'],
+      ['未割当'],
+      ['未配置'],
+    ])
+    assert.strictEqual(box.querySelector('[data-structure-ref="1:dep1:k-rental"]'), null)
+    assert.strictEqual(box.querySelector('[data-structure-ref="placed-site-custom-alias"]'), null)
+    assert.ok(!box.textContent.includes('本店レンタル'))
+    assert.ok(!box.textContent.includes('配置済みカスタム'))
+    mixed.document.querySelector('.rental-structure-dep-contract[data-structure-ref="scope:s1:1:dep1:k-rental"]').click()
+    await settle()
+    const detail = mixed.$('#structure-contract-detail')
+    assert.strictEqual(detail.hidden, false)
+    assert.strictEqual(cardText(detail, '適用先'), '本店')
+    assert.ok(detail.textContent.includes('本店レンタル'))
+    assert.ok(![...detail.querySelectorAll('.badge')].some((el) => el.textContent === '拠点カスタム'))
   }
 
   console.log('ok')

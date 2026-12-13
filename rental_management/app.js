@@ -408,19 +408,26 @@
     );
   }
 
+  function emptyPlacedStructure() {
+    return { refs: new Set(), companyKeys: new Set(), nodeKeys: new Set() };
+  }
+
   function placedStructureRefs(nodes) {
     const list = Array.isArray(nodes) ? nodes : [];
     const sites = list.filter((n) => n.kind === 'site');
-    if (!sites.length) return new Set();
+    if (!sites.length) return emptyPlacedStructure();
     const root = list.find((n) => n.kind === 'company');
     const regions = list.filter((n) => n.kind === 'region');
     const childSites = (parentId) => list.filter((n) => n.parent_id === parentId && n.kind === 'site');
     const entries = structureEntriesForCustomer(selectedCustomerId);
     const forNode = (nodeId) => entries.filter((entry) => String(entry.node_id || '') === String(nodeId || ''));
-    const refs = new Set();
+    const placed = emptyPlacedStructure();
     const add = (group) => {
       group.forEach((entry) => {
-        if (entry?.contract?.name && entry.ref) refs.add(entry.ref);
+        if (!entry?.contract?.name) return;
+        if (entry.ref) placed.refs.add(entry.ref);
+        placed.companyKeys.add(`${entry.department_id}|${entry.contract_key}`);
+        placed.nodeKeys.add(`${entry.node_id}|${entry.department_id}|${entry.contract_key}`);
       });
     };
     add(forNode(''));
@@ -429,7 +436,7 @@
       add(forNode(region.id));
       childSites(region.id).forEach((site) => add(forNode(site.id)));
     });
-    return refs;
+    return placed;
   }
 
   function appliesLine(applies) {
@@ -442,9 +449,21 @@
 
   function contractMasterForRef(ref) {
     if (!ref || !selectedCustomerId) return null;
-    return (catalog.contract_masters || []).find((row) =>
-      Number(row.customer_id) === Number(selectedCustomerId)
-      && (row.ref === ref || row.source_ref === ref)
+    const masters = catalog.contract_masters || [];
+    const sameCustomer = (row) => Number(row.customer_id) === Number(selectedCustomerId);
+    const exact = masters.find((row) => sameCustomer(row) && (row.ref === ref || row.source_ref === ref));
+    if (exact) return exact;
+    const entry = (catalog.common_contracts || []).find((row) =>
+      sameCustomer(row) && (row.ref === ref || row.source_ref === ref)
+    );
+    if (!entry || entry.department_id == null || entry.department_id === '' || entry.contract_key == null || entry.contract_key === '') {
+      return null;
+    }
+    return masters.find((row) =>
+      sameCustomer(row)
+      && row.origin === 'company'
+      && String(row.department_id) === String(entry.department_id)
+      && String(row.contract_key) === String(entry.contract_key)
     ) || null;
   }
 
@@ -641,6 +660,33 @@
     return labels;
   }
 
+  function unlistedSiteName(row) {
+    if (row?.origin !== 'site_custom') return '';
+    const scope = String(row.scope_name || '').trim();
+    if (scope && scope !== '顧客共通') return scope;
+    const applies = Array.isArray(row.applies) ? row.applies : [];
+    return applies.map((item) => String(item?.name || '').trim()).find(Boolean) || '';
+  }
+
+  function unlistedContractLabel(row) {
+    const ref = row?.ref || row?.source_ref || '';
+    const name = row?.contract?.name || row?.department || ref;
+    const dept = String(row?.department || '').trim();
+    const site = unlistedSiteName(row);
+    if (dept && site) return `${name}（${dept}／${site}）`;
+    if (dept) return `${name}（${dept}）`;
+    if (site) return `${name}（${site}）`;
+    return name;
+  }
+
+  function unlistedRowIsPlaced(row, placed) {
+    if (row.ref && placed.refs.has(row.ref)) return true;
+    if (row.source_ref && placed.refs.has(row.source_ref)) return true;
+    if (row.origin === 'company' && placed.companyKeys.has(`${row.department_id}|${row.contract_key}`)) return true;
+    if (row.origin === 'site_custom' && placed.nodeKeys.has(`${row.node_id}|${row.department_id}|${row.contract_key}`)) return true;
+    return false;
+  }
+
   function renderUnlistedContracts() {
     const box = $('#structure-unlisted-contracts');
     if (!box) return;
@@ -649,12 +695,13 @@
       return;
     }
     const placed = placedStructureRefs(structureCache.nodes || []);
+    const seen = new Set();
     const rows = (catalog.contract_masters || []).filter((row) => {
       if (Number(row.customer_id) !== Number(selectedCustomerId)) return false;
       const ref = row.ref || row.source_ref || '';
-      if (!ref) return false;
-      if (row.ref && placed.has(row.ref)) return false;
-      if (row.source_ref && placed.has(row.source_ref)) return false;
+      if (!ref || seen.has(ref)) return false;
+      if (unlistedRowIsPlaced(row, placed)) return false;
+      seen.add(ref);
       return true;
     });
     if (!rows.length) {
@@ -665,7 +712,7 @@
     box.innerHTML = '<h3>構成図に未配置・停止中の契約</h3><div class="structure-unlisted-list">'
       + rows.map((row) => {
         const ref = row.ref || row.source_ref || '';
-        const name = row.contract?.name || row.department || ref;
+        const name = unlistedContractLabel(row);
         const selected = structureContractRef === ref ? ' is-selected' : '';
         const labels = unlistedStatusLabels(row).map((label) =>
           `<span class="structure-unlisted-status">${esc(label)}</span>`
