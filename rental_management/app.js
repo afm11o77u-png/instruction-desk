@@ -1052,8 +1052,12 @@
     const value = $('#menu-customer-value');
     const hint = $('#menu-customer-hint');
     const customer = selectedCustomer();
-    if (value) value.textContent = customer ? customer.name : '未選択（クリックして選択）';
-    if (hint) hint.hidden = !customer;
+    if (value) value.textContent = customer ? customer.name : '未選択';
+    if (hint) {
+      hint.hidden = false;
+      hint.textContent = customer ? '変更' : '選択';
+    }
+    btn.classList.toggle('is-unselected', !customer);
     const dlg = $('#customer-list');
     btn.setAttribute('aria-expanded', dlg && dlg.open ? 'true' : 'false');
     btn.setAttribute('aria-label', customer
