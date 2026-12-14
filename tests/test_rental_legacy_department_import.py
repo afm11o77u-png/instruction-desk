@@ -13,6 +13,7 @@ import web_request_department_registry as registry
 import web_requests as w
 from rental_management import legacy_department_import as dept
 from rental_management import service as rental
+from rental_management.legacy_import import _compact_key
 
 
 CUST_HEADERS = ['顧客コード', '顧客名', '請求先コード', '削除フラグ']
@@ -346,6 +347,203 @@ class DepartmentImportTest(unittest.TestCase):
         self.assertEqual(self.names(), [])
         self.assertEqual(self.library()['version'], 9)
 
+    def two_site_body(self):
+        return dict(
+            customer_file=_customer_file([
+                dict(顧客コード='A1', 顧客名='札幌店 営業部', 請求先コード='', 削除フラグ=''),
+                dict(顧客コード='A2', 顧客名='函館店 営業部', 請求先コード='', 削除フラグ=''),
+                dict(顧客コード='A3', 顧客名='札幌店 総務', 請求先コード='', 削除フラグ=''),
+                dict(顧客コード='A4', 顧客名='函館店', 請求先コード='', 削除フラグ=''),
+            ]),
+            customer_filename='customer.xlsx',
+        )
+
+    def indexed(self, plan):
+        found = {}
+        for row in plan['site_departments']:
+            for dep in row['departments']:
+                item_key = '%s|%s|%s' % (row['customer_id'], row['site_id'], _compact_key(dep['name']))
+                self.assertEqual(dep.get('item_key'), item_key)
+                found[(row['site_name'], dep['name'])] = dep
+        return found
+
+    def assert_all_two_sites(self, result):
+        self.assertEqual((result['added'], result['assigned']), (2, 3))
+        self.assertEqual(result['counts']['added'], 2)
+        self.assertEqual(result['counts']['assigned'], 3)
+        self.assertEqual(result['counts']['skip_no_department'], 1)
+        saved = {dep['name']: dep['id'] for dep in self.library()['draft']['departments']}
+        self.assertEqual(set(saved), {'営業部', '総務'})
+        _version, sapporo = self.target_ids('site-sap')
+        _version, hakodate = self.target_ids('site-hak')
+        self.assertEqual(set(sapporo), {saved['営業部'], saved['総務']})
+        self.assertEqual(hakodate, [saved['営業部']])
+
+    def test_excluded_rows_are_skipped_and_unused_departments_are_not_created(self):
+        body = self.two_site_body()
+        plan = self.preview(body)
+        keys = self.indexed(plan)
+        self.assertEqual(plan['counts']['added'], 2)
+        self.assertEqual(plan['counts']['assigned'], 3)
+        result = self.apply(dict(body, excluded=[
+            keys[('札幌店', '営業部')]['item_key'],
+            keys[('函館店', '営業部')]['item_key'],
+            keys[('函館店', '営業部')]['item_key'],
+            'not-in-plan',
+        ]), plan)
+        self.assertEqual((result['added'], result['assigned']), (1, 1))
+        self.assertEqual(result['counts']['added'], 1)
+        self.assertEqual(result['counts']['assigned'], 1)
+        self.assertEqual(result['counts']['skip_no_department'], 1)
+        self.assertEqual(self.names(), ['総務'])
+        saved = {dep['name']: dep for dep in self.library()['draft']['departments']}
+        self.assertEqual(saved['総務']['contracts'], [])
+        _version, sapporo = self.target_ids('site-sap')
+        _version, hakodate = self.target_ids('site-hak')
+        self.assertEqual(sapporo, [saved['総務']['id']])
+        self.assertEqual(hakodate, [])
+
+    def test_shared_new_department_stays_when_one_site_remains(self):
+        body = self.two_site_body()
+        plan = self.preview(body)
+        keys = self.indexed(plan)
+        result = self.apply(dict(body, excluded=[keys[('函館店', '営業部')]['item_key'], 'missing']), plan)
+        self.assertEqual((result['added'], result['assigned']), (2, 2))
+        self.assertEqual((result['counts']['added'], result['counts']['assigned']), (2, 2))
+        saved = {dep['name']: dep['id'] for dep in self.library()['draft']['departments']}
+        self.assertEqual(set(saved), {'営業部', '総務'})
+        _version, sapporo = self.target_ids('site-sap')
+        _version, hakodate = self.target_ids('site-hak')
+        self.assertEqual(set(sapporo), {saved['営業部'], saved['総務']})
+        self.assertEqual(hakodate, [])
+
+    def test_excluded_does_not_remove_existing_department_or_assignment(self):
+        cfg = w.default_config()
+        cfg['departments'] = [dict(id='dep-exist', name='製造', contracts=[_contract('残す契約')])]
+        self.desk.execute(
+            'INSERT INTO web_request_department_library(customer_id,version,config) VALUES(1,7,?)',
+            (json.dumps(cfg, ensure_ascii=False),),
+        )
+        self.desk.execute(
+            'INSERT INTO web_request_department_targets(node_id,customer_id,version,department_ids) VALUES(?,?,?,?)',
+            ('site-sap', 1, 3, json.dumps(['dep-exist'])),
+        )
+        self.desk.commit()
+        body = dict(
+            customer_file=_customer_file([
+                dict(顧客コード='P1', 顧客名='札幌店 製 造', 請求先コード='', 削除フラグ=''),
+                dict(顧客コード='P2', 顧客名='札幌店 総務', 請求先コード='', 削除フラグ=''),
+                dict(顧客コード='P3', 顧客名='函館店 製造', 請求先コード='', 削除フラグ=''),
+            ]),
+            customer_filename='customer.xlsx',
+        )
+        plan = self.preview(body)
+        keys = self.indexed(plan)
+        self.assertEqual(keys[('札幌店', '製造')]['status'], '割当済み')
+        self.assertEqual(keys[('函館店', '製造')]['status'], '既存部署を拠点へ割当')
+        result = self.apply(dict(body, excluded=[
+            keys[('函館店', '製造')]['item_key'],
+            keys[('札幌店', '製造')]['item_key'],
+            'nope',
+        ]), plan)
+        self.assertEqual((result['added'], result['assigned']), (1, 1))
+        self.assertEqual((result['counts']['added'], result['counts']['assigned']), (1, 1))
+        saved = self.library()['draft']['departments']
+        by_name = {dep['name']: dep for dep in saved}
+        self.assertEqual([dep['name'] for dep in saved], ['製造', '総務'])
+        self.assertEqual(by_name['製造']['id'], 'dep-exist')
+        self.assertEqual(by_name['製造']['contracts'][0]['name'], '残す契約')
+        self.assertEqual(by_name['製造']['contracts'][0]['default_qty'], 2)
+        self.assertEqual(by_name['総務']['contracts'], [])
+        _version, sapporo = self.target_ids('site-sap')
+        _version, hakodate = self.target_ids('site-hak')
+        self.assertEqual(sapporo[0], 'dep-exist')
+        self.assertEqual(sapporo, ['dep-exist', by_name['総務']['id']])
+        self.assertEqual(hakodate, [])
+
+    def test_excluding_every_row_writes_nothing(self):
+        body = self.two_site_body()
+        plan = self.preview(body)
+        excluded = [dep['item_key'] for row in plan['site_departments'] for dep in row['departments']]
+        excluded.append('unknown')
+        result = self.apply(dict(body, excluded=excluded), plan)
+        self.assertEqual((result['added'], result['assigned']), (0, 0))
+        self.assertEqual((result['counts']['added'], result['counts']['assigned']), (0, 0))
+        self.assertEqual(result['counts']['skip_no_department'], 1)
+        self.assertEqual(self.names(), [])
+        self.assertEqual(self.target_ids('site-sap')[1], [])
+        self.assertEqual(self.target_ids('site-hak')[1], [])
+
+    def test_omitted_and_empty_excluded_import_all_rows(self):
+        body = self.two_site_body()
+        plan = self.preview(body)
+        self.assert_all_two_sites(self.apply(body, plan))
+
+    def test_empty_excluded_imports_all_rows(self):
+        body = self.two_site_body()
+        plan = self.preview(body)
+        self.assert_all_two_sites(self.apply(dict(body, excluded=[]), plan))
+
+    def test_invalid_excluded_is_rejected(self):
+        body = self.two_site_body()
+        samples = (
+            '1|site-sap|営業部',
+            {'1|site-sap|営業部': True},
+            None,
+            1,
+            True,
+            [1],
+            ['ok', None],
+            ['ok', 1],
+            ['k'] * (dept.EXCLUDED_LIMIT + 1),
+        )
+        for bad in samples:
+            with self.subTest(bad=bad if not isinstance(bad, list) else 'list:%s' % len(bad)):
+                with self.assertRaises(ValueError) as ctx:
+                    dept.apply(
+                        self.desk, self.rental, self.data, self.owner,
+                        dict(body, confirm=True, excluded=bad), org=self.org,
+                    )
+                if isinstance(bad, list) and len(bad) > dept.EXCLUDED_LIMIT:
+                    self.assertIn('5000', str(ctx.exception))
+                else:
+                    self.assertIn('外す行', str(ctx.exception))
+        with self.assertRaises(ValueError) as confirm_error:
+            dept.apply(
+                self.desk, self.rental, self.data, self.owner,
+                dict(body, excluded=[]), org=self.org,
+            )
+        self.assertIn('プレビュー', str(confirm_error.exception))
+        self.assertEqual(self.names(), [])
+        plan = self.preview(body)
+        stale = dict(
+            body, confirm=True, customer_file_hash='stale', versions=plan['versions'],
+            site_map=plan['site_map'],
+            excluded=[dep['item_key'] for row in plan['site_departments'] for dep in row['departments']],
+        )
+        with self.assertRaises(ValueError) as hash_error:
+            dept.apply(self.desk, self.rental, self.data, self.owner, stale, org=self.org)
+        self.assertIn('顧客マスタ', str(hash_error.exception))
+        self.assertEqual(self.names(), [])
+        kept = self.apply(dict(body, excluded=['missing'] * dept.EXCLUDED_LIMIT), plan)
+        self.assert_all_two_sites(kept)
+
+    def test_partial_exclusion_still_rejects_stale_version(self):
+        body = self.two_site_body()
+        plan = self.preview(body)
+        keys = self.indexed(plan)
+        cfg = w.default_config()
+        self.desk.execute(
+            'INSERT INTO web_request_department_library(customer_id,version,config) VALUES(1,9,?)',
+            (json.dumps(cfg, ensure_ascii=False),),
+        )
+        self.desk.commit()
+        with self.assertRaises(ValueError) as ctx:
+            self.apply(dict(body, excluded=[keys[('函館店', '営業部')]['item_key']]), plan)
+        self.assertIn('更新', str(ctx.exception))
+        self.assertEqual(self.names(), [])
+        self.assertEqual(self.library()['version'], 9)
+
     def test_ui_syntax_and_jsdom(self):
         import py_compile
         import subprocess
@@ -358,7 +556,7 @@ class DepartmentImportTest(unittest.TestCase):
         self.assertIn('id="legacy-dept-customer-file"', html)
         self.assertIn('id="legacy-dept-contract-file"', html)
         self.assertIn('id="legacy-dept-preview"', html)
-        self.assertIn('/rental/app.js?v=20261214_legacy_dept_import', html)
+        self.assertIn('/rental/app.js?v=20261215_legacy_dept_pick', html)
         self.assertIn('/rental/style.css?v=20261215_customer_picker', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertIn('legacy_department_import_preview', app)
