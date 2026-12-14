@@ -84,12 +84,15 @@ label.off-master-size.checklabel input{width:auto;max-width:none}
 .rental-structure-dep-contract{display:block;font-size:11px;line-height:1.3;color:#1e4937;margin:3px 0 0;padding:2px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;background:#e7f3ea;border:1px solid #b7d4c2;border-radius:999px;cursor:pointer}
 .rental-structure-dep-contract:hover,.rental-structure-dep-contract:focus{background:#d7eadf;border-color:#287050;color:#183c2c;outline:2px solid #287050;outline-offset:1px}
 .rental-structure-dep-contract.is-selected,.rental-structure-dep-contract.is-selected:hover,.rental-structure-dep-contract.is-selected:focus{background:#1e4937;color:#fff;border-color:#1e4937;font-weight:700;outline-color:#93c4a3}
-#menu-customer-name{position:relative;margin:0 0 12px;padding:10px 30px 10px 12px;background:#fff;border:1px solid #cbd9cf;border-radius:8px;color:#1e4937;font-weight:700;font-size:15px;line-height:1.4;overflow-wrap:anywhere;cursor:pointer;text-align:left}
-#menu-customer-name::before{content:'選択中の顧客';display:block;margin-bottom:2px;font-size:10px;font-weight:600;letter-spacing:.06em;color:#5d7a68}
-#menu-customer-name::after{content:'▾';position:absolute;right:10px;top:50%;transform:translateY(-50%);font-size:12px;font-weight:600;line-height:1;color:#5d7a68;pointer-events:none}
-#menu-customer-name:hover,#menu-customer-name:focus{background:#fff;color:#1e4937;border-color:#a7b5ab}
-#menu-customer-name:focus{outline:1px solid #6e8177;outline-offset:1px}
-.menu-customer-hint{display:none}
+#menu-customer-name{position:relative;display:block;width:100%;min-width:0;margin:0 0 16px;padding:10px 12px 12px;background:#1e4937;border:0;border-radius:6px;box-shadow:none;color:#fff;font-weight:700;line-height:1.35;overflow-wrap:anywhere;cursor:pointer;text-align:left}
+#menu-customer-name::before{content:'顧客';display:block;margin:0 56px 8px 0;font-size:11px;font-weight:600;line-height:16px;letter-spacing:.04em;color:rgba(255,255,255,.7)}
+#menu-customer-name::after{content:'';position:absolute;left:0;right:0;top:calc(100% + 14px);height:1px;background:#d5ddd8;pointer-events:none}
+#menu-customer-value{display:block;color:#fff;font-size:16px;font-weight:700;line-height:1.35;overflow-wrap:anywhere}
+#menu-customer-name.is-unselected #menu-customer-value{color:rgba(255,255,255,.55)}
+#menu-customer-name:hover,#menu-customer-name:focus{background:#255a44;color:#fff}
+#menu-customer-name:focus{outline:1px solid rgba(255,255,255,.9);outline-offset:1px}
+.menu-customer-hint{position:absolute;top:10px;right:10px;margin:0;padding:1px 8px;border:1px solid #fff;border-radius:999px;background:transparent;color:#fff;font-size:11px;font-weight:600;line-height:1.45;letter-spacing:.04em;white-space:nowrap;pointer-events:none}
+#menu-customer-name:hover .menu-customer-hint,#menu-customer-name:focus .menu-customer-hint{background:#fff;color:#1e4937;border-color:#fff}
 .customer-empty{background:#fff;border:1px solid #dce6df;border-radius:12px;padding:28px 24px;margin:8px 0 18px}
 .customer-empty h2{margin:0 0 8px}
 .customer-empty p{margin:0 0 14px}

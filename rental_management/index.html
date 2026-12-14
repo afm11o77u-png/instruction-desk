@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261215_customer_picker">
+  <link rel="stylesheet" href="/rental/style.css?v=20261215_customer_band">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261213_ws_registry">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -21,9 +21,9 @@
         <span id="user-name" class="menu-user"></span>
       </div>
       <nav class="rental-side-nav" aria-label="ユニフォーム管理メニュー">
-        <button type="button" id="menu-customer-name" aria-haspopup="dialog" aria-controls="customer-list">
-          <span id="menu-customer-value">未選択（クリックして選択）</span>
-          <span id="menu-customer-hint" class="menu-customer-hint" hidden>変更</span>
+        <button type="button" id="menu-customer-name" class="is-unselected" aria-haspopup="dialog" aria-controls="customer-list">
+          <span id="menu-customer-value">未選択</span>
+          <span id="menu-customer-hint" class="menu-customer-hint">選択</span>
         </button>
         <div id="customer-nav">
           <a data-tab="home" href="/rental">概要</a>
@@ -340,7 +340,7 @@
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261207_idcode2"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
-  <script src="/rental/app.js?v=20261215_legacy_dept_pick"></script>
+  <script src="/rental/app.js?v=20261215_customer_band"></script>
   <script src="/workspace-switcher.js?v=20261213_ws_registry"></script>
   <script src="/view-as-banner.js"></script>
 </body>

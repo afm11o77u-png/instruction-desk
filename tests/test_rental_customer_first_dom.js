@@ -251,8 +251,9 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     assert.ok($('#customer-list-index'))
     assert.ok($('#customer-list-grid'))
     assert.strictEqual($('#menu-customer-name').tagName, 'BUTTON')
-    assert.strictEqual($('#menu-customer-value').textContent, '未選択（クリックして選択）')
-    assert.strictEqual($('#menu-customer-hint').hidden, true)
+    assert.strictEqual($('#menu-customer-value').textContent, '未選択')
+    assert.strictEqual($('#menu-customer-hint').hidden, false)
+    assert.strictEqual($('#menu-customer-hint').textContent, '選択')
     assert.ok(!$('#tabs'))
     assert.ok(!$('#customer-nav').hidden)
     assert.deepStrictEqual(activeMenu(document), ['home'])
@@ -304,6 +305,7 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     assert.ok($('#customer-trades').hidden)
     assert.strictEqual($('#menu-customer-value').textContent, 'ダミー顧客甲')
     assert.strictEqual($('#menu-customer-hint').hidden, false)
+    assert.strictEqual($('#menu-customer-hint').textContent, '変更')
     assert.ok(!$('#customer-nav').hidden)
     assert.deepStrictEqual(activeMenu(document), ['home'])
     assert.ok($('.rental-menu [data-tab="home"]').classList.contains('active'))
@@ -334,7 +336,7 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     assert.ok(bad.$('#customer-empty').textContent.includes('顧客を選択してください'))
     assert.ok(bad.$('#error').textContent.includes('顧客'))
     assert.strictEqual(bad.$('#customer-list').open, true)
-    assert.strictEqual(bad.$('#menu-customer-value').textContent, '未選択（クリックして選択）')
+    assert.strictEqual(bad.$('#menu-customer-value').textContent, '未選択')
     assert.strictEqual(bad.window.location.pathname, '/rental/uniforms')
     assert.strictEqual(bad.$('#home').hidden, true)
     assert.ok(!bad.$('#customer-nav').hidden)
@@ -875,7 +877,7 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     await settle()
     assert.strictEqual(uniformsBare.$('#menu-legacy-import').getAttribute('href'), '#legacy-import')
     assert.strictEqual(uniformsBare.$('#customer-list').open, true)
-    assert.strictEqual(uniformsBare.$('#menu-customer-value').textContent, '未選択（クリックして選択）')
+    assert.strictEqual(uniformsBare.$('#menu-customer-value').textContent, '未選択')
   }
 
   // q: 概要と着用者・制服は通常クリックで画面内切替。修飾キーと中クリックはページ遷移のまま
@@ -1002,6 +1004,36 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     }
     assert.strictEqual(middleUniforms.defaultPrevented, false)
     assert.strictEqual(ctx.window.location.pathname, '/rental')
+  }
+
+  // r: 顧客を選んでいるときは名前と「変更」、未選択のときは「未選択」と「選択」。押すと顧客一覧が開く
+  {
+    const none = await boot('/rental')
+    none.$('#customer-list-close').click()
+    const band = none.$('#menu-customer-name')
+    assert.strictEqual(band.tagName, 'BUTTON')
+    assert.strictEqual(band.getAttribute('aria-haspopup'), 'dialog')
+    assert.strictEqual(band.getAttribute('aria-controls'), 'customer-list')
+    assert.strictEqual(band.getAttribute('aria-expanded'), 'false')
+    assert.strictEqual(none.$('#menu-customer-value').textContent, '未選択')
+    assert.strictEqual(none.$('#menu-customer-hint').textContent, '選択')
+    assert.strictEqual(none.$('#menu-customer-hint').hidden, false)
+    assert.strictEqual(none.$('#customer-list').open, false)
+    band.click()
+    assert.strictEqual(none.$('#customer-list').open, true)
+    assert.strictEqual(band.getAttribute('aria-expanded'), 'true')
+
+    const picked = await boot('/rental?customer_id=1&tab=home')
+    await settle()
+    assert.strictEqual(picked.$('#menu-customer-value').textContent, 'ダミー顧客甲')
+    assert.strictEqual(picked.$('#menu-customer-hint').textContent, '変更')
+    assert.strictEqual(picked.$('#menu-customer-hint').hidden, false)
+    assert.strictEqual(picked.$('#customer-list').open, false)
+    assert.strictEqual(picked.$('#menu-customer-name').getAttribute('aria-expanded'), 'false')
+    assert.ok(picked.$('#menu-customer-name').getAttribute('aria-label').includes('ダミー顧客甲'))
+    picked.$('#menu-customer-name').click()
+    assert.strictEqual(picked.$('#customer-list').open, true)
+    assert.strictEqual(picked.$('#menu-customer-name').getAttribute('aria-expanded'), 'true')
   }
 
   console.log('ok')
