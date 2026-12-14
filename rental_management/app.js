@@ -551,6 +551,25 @@
     });
   }
 
+  function cleaningFeeEligible(serviceType) {
+    const types = catalog.cleaningFeeServiceTypes;
+    return Array.isArray(types) && types.includes(serviceType);
+  }
+
+  function cleaningFeeLabel(uniform) {
+    if (!uniform || !Object.prototype.hasOwnProperty.call(uniform, 'cleaning_fee')) return '未設定';
+    const value = uniform.cleaning_fee;
+    if (typeof value !== 'number' || !Number.isInteger(value)) return '未設定';
+    const sign = value < 0 ? '-' : '';
+    const body = String(Math.abs(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return sign + body + '円';
+  }
+
+  function cleaningFeeRowHtml(contract, uniform) {
+    if (!cleaningFeeEligible(contract?.service_type)) return '';
+    return `<div><dt>クリーニング料金</dt><dd>${esc(cleaningFeeLabel(uniform))}</dd></div>`;
+  }
+
   function uniformCardsHtml(contract) {
     const uniforms = (contract?.uniforms || []).filter((u) => u && u.active !== false);
     if (!uniforms.length) return '<p class="muted">対象制服はありません。</p>';
@@ -566,6 +585,7 @@
         + `<div><dt>色</dt><dd>${esc(color)}</dd></div>`
         + `<div><dt>加工</dt><dd>${esc(embroidery)}</dd></div>`
         + `<div><dt>標準枚数</dt><dd>${esc(uniformQtyLabel(contract, uniform))}</dd></div>`
+        + cleaningFeeRowHtml(contract, uniform)
         + `</dl></article>`;
     }).join('')}</div>`;
   }
