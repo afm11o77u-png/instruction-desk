@@ -528,7 +528,7 @@ function cardText(card, label) {
     assert.ok(missing.$('#customer-empty').textContent.includes('顧客を選択してください'))
     assert.strictEqual(missing.$('#customer-workspace').hidden, false)
     assert.strictEqual(missing.$('#customer-list').open, true)
-    assert.strictEqual(missing.$('#menu-customer-value').textContent, '未選択（クリックして選択）')
+    assert.strictEqual(missing.$('#menu-customer-value').textContent, '未選択')
     assert.strictEqual(missing.window.localStorage.getItem('instruction-desk.rental.last-customer-id'), null)
 
     const invalid = await boot('/rental?customer_id=999&tab=home', { lastCustomer: 1 })
