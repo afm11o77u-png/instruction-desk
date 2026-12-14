@@ -836,7 +836,7 @@ class LegacyImportTest(unittest.TestCase):
         self.assertIn('value="customer_name"', html)
         self.assertIn('部署名から取り込む', html)
         self.assertIn('顧客名から部署名を取り込む', html)
-        self.assertIn('/rental/app.js?v=20261214_legacy_dept_import', html)
+        self.assertIn('/rental/app.js?v=20261215_legacy_dept_pick', html)
         self.assertIn('/rental/style.css?v=20261214_legacy_dept_import', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertIn('department_source: legacyDepartmentSource()', app)
@@ -977,6 +977,31 @@ class LegacyImportHTTPTest(unittest.TestCase):
         )
         self.assertEqual(code, 400, body)
         self.assertIn('顧客マスタ', body.get('error', ''))
+
+    def test_invalid_department_excluded_is_400(self):
+        code, body = self.request(
+            '/api/rental/legacy_department_import', 'owner',
+            dict(confirm=True, excluded='nope'),
+        )
+        self.assertEqual(code, 400, body)
+        self.assertIn('外す行', body.get('error', ''))
+        code, body = self.request(
+            '/api/rental/legacy_department_import', 'owner',
+            dict(confirm=True, excluded=[1, 'x']),
+        )
+        self.assertEqual(code, 400, body)
+        self.assertIn('外す行', body.get('error', ''))
+        code, body = self.request(
+            '/api/rental/legacy_department_import', 'owner',
+            dict(confirm=True, excluded=['k'] * 5001),
+        )
+        self.assertEqual(code, 400, body)
+        self.assertIn('5000', body.get('error', ''))
+        code, body = self.request(
+            '/api/rental/legacy_department_import', 'sales',
+            dict(confirm=True, excluded=['k']),
+        )
+        self.assertEqual(code, 403, body)
 
     def test_department_import_customer_only_route(self):
         blob = _cust([dict(顧客コード='C1', 顧客名='札幌店 営業部', 請求先コード='', 削除フラグ='')])

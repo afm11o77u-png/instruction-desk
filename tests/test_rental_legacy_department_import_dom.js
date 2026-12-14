@@ -25,15 +25,54 @@ async function settle() {
 
 function planFor(body) {
   const source = body.file ? 'column' : 'customer_name'
+  if (source === 'column') {
+    return {
+      department_source: source,
+      site_departments: [{
+        customer_id: 1,
+        customer_name: '会社A',
+        site_id: 'site-sap',
+        site_name: '札幌店',
+        departments: [
+          { name: '製造', status: '新規部署', item_key: '1|site-sap|製造' },
+          { name: '営業', status: '割当済み', item_key: '1|site-sap|営業' },
+          { name: '総務', status: '既存部署を拠点へ割当', item_key: '1|site-sap|総務' },
+        ],
+      }],
+      unmapped: [],
+      counts: { skip_no_department: 0, added: 1, assigned: 2 },
+      customer_file_hash: 'hash-customer',
+      file_hash: 'hash-contract',
+      versions: { 1: { version: 0, organization_version: 2, target_versions: { 'site-sap': 0 } } },
+      site_map: {},
+      customers: [{ id: 1, name: '会社A', customerCode: 'A' }],
+      sites: [{ id: 'site-sap', name: '札幌店', customer_id: 1, office_code: '' }],
+    }
+  }
   return {
     department_source: source,
-    site_departments: [{
-      customer_id: 1,
-      customer_name: '会社A',
-      site_id: 'site-sap',
-      site_name: '札幌店',
-      departments: [{ name: source === 'column' ? '製造' : '営業部', status: '新規部署' }],
-    }],
+    site_departments: [
+      {
+        customer_id: 1,
+        customer_name: '会社A',
+        site_id: 'site-sap',
+        site_name: '札幌店',
+        departments: [
+          { name: '営業部', status: '新規部署', item_key: '1|site-sap|営業部' },
+          { name: '製造', status: '割当済み', item_key: '1|site-sap|製造' },
+        ],
+      },
+      {
+        customer_id: 1,
+        customer_name: '会社A',
+        site_id: 'site-hak',
+        site_name: '函館店',
+        departments: [
+          { name: '営業部', status: '新規部署', item_key: '1|site-hak|営業部' },
+          { name: '総務', status: '既存部署を拠点へ割当', item_key: '1|site-hak|総務' },
+        ],
+      },
+    ],
     unmapped: [{
       old_code: 'OLDX',
       master_name: '未知店',
@@ -41,9 +80,9 @@ function planFor(body) {
       source: 'none',
       similar: [],
     }],
-    counts: { skip_no_department: 1, added: 1, assigned: 1 },
+    counts: { skip_no_department: 1, added: 1, assigned: 3 },
     customer_file_hash: 'hash-customer',
-    file_hash: source === 'column' ? 'hash-contract' : '',
+    file_hash: '',
     versions: { 1: { version: 0, organization_version: 2, target_versions: { 'site-sap': 0 } } },
     site_map: { OLD1: { customer_id: 1, site_id: 'site-sap' }, OLDX: null },
     customers: [{ id: 1, name: '会社A', customerCode: 'A' }],
@@ -143,6 +182,50 @@ function setFile(window, id, name) {
   assert.ok(select)
   assert.ok([...select.options].some((opt) => opt.value === 'site-sap'))
 
+  function deptSummary() {
+    return document.querySelector('#legacy-dept-result .legacy-import-summary').textContent
+  }
+  function deptBox(key) {
+    return [...document.querySelectorAll('#legacy-dept-result input[data-dept-item]')].find((box) => box.value === key) || null
+  }
+  const done = [...document.querySelectorAll('#legacy-dept-result tbody tr')].find((tr) => tr.textContent.includes('割当済み'))
+  assert.ok(done)
+  assert.strictEqual(done.querySelector('input'), null)
+  assert.ok(deptBox('1|site-sap|営業部').checked)
+  assert.ok(deptBox('1|site-hak|営業部').checked)
+  assert.ok(deptBox('1|site-hak|総務').checked)
+  const all = document.getElementById('legacy-dept-check-all')
+  assert.ok(all)
+  assert.strictEqual(all.checked, true)
+  assert.strictEqual(all.indeterminate, false)
+  assert.strictEqual(deptSummary(), '部署なし 1 ／ 新規部署 1 ／ 拠点へ割当 3')
+
+  deptBox('1|site-hak|営業部').click()
+  assert.strictEqual(deptSummary(), '部署なし 1 ／ 新規部署 1 ／ 拠点へ割当 2')
+  assert.strictEqual(all.indeterminate, true)
+  deptBox('1|site-sap|営業部').click()
+  assert.strictEqual(deptSummary(), '部署なし 1 ／ 新規部署 0 ／ 拠点へ割当 1')
+  deptBox('1|site-hak|総務').click()
+  assert.strictEqual(deptSummary(), '部署なし 1 ／ 新規部署 0 ／ 拠点へ割当 0')
+  assert.strictEqual(document.getElementById('legacy-dept-apply').disabled, true)
+  const beforeApply = state.calls.filter((call) => call.url === '/api/rental/legacy_department_import').length
+  document.getElementById('legacy-dept-apply').click()
+  assert.strictEqual(state.calls.filter((call) => call.url === '/api/rental/legacy_department_import').length, beforeApply)
+
+  all.click()
+  assert.strictEqual(document.getElementById('legacy-dept-apply').disabled, false)
+  assert.strictEqual(deptBox('1|site-sap|営業部').checked, true)
+  assert.strictEqual(deptBox('1|site-hak|営業部').checked, true)
+  assert.strictEqual(deptBox('1|site-hak|総務').checked, true)
+  assert.strictEqual(all.checked, true)
+  assert.strictEqual(all.indeterminate, false)
+  assert.strictEqual(deptSummary(), '部署なし 1 ／ 新規部署 1 ／ 拠点へ割当 3')
+  all.click()
+  assert.strictEqual(deptBox('1|site-sap|営業部').checked, false)
+  assert.strictEqual(document.getElementById('legacy-dept-apply').disabled, true)
+  all.click()
+  assert.strictEqual(document.getElementById('legacy-dept-apply').disabled, false)
+
   setFile(window, 'legacy-dept-contract-file', 'contract.xlsx')
   document.getElementById('legacy-dept-preview').click()
   await settle()
@@ -153,11 +236,21 @@ function setFile(window, id, name) {
   const column = document.getElementById('legacy-dept-result').textContent
   assert.ok(column.includes('契約マスタの部署名列から取り込む'))
   assert.ok(column.includes('製造'))
+  const doneColumn = [...document.querySelectorAll('#legacy-dept-result tbody tr')].find((tr) => tr.textContent.includes('割当済み'))
+  assert.ok(doneColumn)
+  assert.strictEqual(doneColumn.querySelector('input'), null)
+  assert.strictEqual(document.querySelector('#legacy-dept-result .legacy-import-summary').textContent, '部署なし 0 ／ 新規部署 1 ／ 拠点へ割当 2')
 
+  let confirmMessage = ''
+  window.confirm = (message) => { confirmMessage = message; return true }
+  deptBox('1|site-sap|総務').click()
+  assert.strictEqual(document.querySelector('#legacy-dept-result .legacy-import-summary').textContent, '部署なし 0 ／ 新規部署 1 ／ 拠点へ割当 1')
   document.getElementById('legacy-dept-apply').click()
   await settle()
   const applied = state.calls.filter((call) => call.url === '/api/rental/legacy_department_import')
   assert.strictEqual(applied.length, 1)
+  assert.strictEqual(confirmMessage, '新規部署1件、拠点への割り当て1件を取り込みます。よろしいですか？')
+  assert.deepStrictEqual(applied[0].body.excluded, ['1|site-sap|総務'])
   assert.strictEqual(applied[0].body.confirm, true)
   assert.strictEqual(applied[0].body.customer_file_hash, 'hash-customer')
   assert.strictEqual(applied[0].body.file_hash, 'hash-contract')

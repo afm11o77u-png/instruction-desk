@@ -34,10 +34,27 @@ CONTRACT_REQUIRED = ('顧客コード', '部署名')
 CONTRACT_OPTIONAL = ('削除フラグ', '退社フラグ')
 NAME_LIMIT = 80
 DEPARTMENT_LIMIT = 100
+EXCLUDED_LIMIT = 5000
 
 
 def _present(value):
     return isinstance(value, str) and bool(value.strip())
+
+
+def _item_key(customer_id, site_id, key):
+    return '%s|%s|%s' % (customer_id, site_id, key)
+
+
+def _excluded_set(body):
+    """外す行。無指定は全件。文字列の配列以外、または上限超過は拒否する。"""
+    if not isinstance(body, dict) or 'excluded' not in body:
+        return set()
+    raw = body.get('excluded')
+    if not isinstance(raw, list) or any(not isinstance(item, str) for item in raw):
+        raise ValueError('外す行の指定を確認してください。')
+    if len(raw) > EXCLUDED_LIMIT:
+        raise ValueError('外す行は5000件までです。')
+    return set(raw)
 
 
 def detect_source(body):
@@ -306,7 +323,11 @@ def _build(desk, rental_path, data, body, org):
             site_name=(nodes.get(item['site_id']) or {}).get('name') or '',
             departments=[],
         ))
-        bucket['departments'].append(dict(name=item['name'], status=item['status']))
+        bucket['departments'].append(dict(
+            name=item['name'],
+            status=item['status'],
+            item_key=_item_key(item['customer_id'], item['site_id'], item['key']),
+        ))
     site_departments = sorted(
         grouped.values(),
         key=lambda row: (row['customer_name'], row['site_name'], row['site_id']),
@@ -379,6 +400,7 @@ def _require_versions(desk, org, versions, customer_ids):
 def apply(desk, rental_path, data, user, body, *, org):
     if not isinstance(body, dict) or body.get('confirm') is not True:
         raise ValueError('プレビューを確認してから取り込んでください。')
+    excluded = _excluded_set(body)
     plan = _build(desk, rental_path, data, body, org)
     if not isinstance(body.get('customer_file_hash'), str) or body.get('customer_file_hash') != plan['customer_file_hash']:
         raise ValueError('顧客マスタがプレビュー時と違います。もう一度プレビューしてください。')
@@ -391,6 +413,8 @@ def apply(desk, rental_path, data, user, body, *, org):
     for item in plan.get('_items') or []:
         if item['status'] == STATUS_DONE:
             continue
+        if _item_key(item['customer_id'], item['site_id'], item['key']) in excluded:
+            continue
         token = (item['customer_id'], item['site_id'], item['key'])
         if token in seen:
             continue
@@ -399,9 +423,11 @@ def apply(desk, rental_path, data, user, body, *, org):
             order.append(item['customer_id'])
         rows_by_customer.setdefault(item['customer_id'], []).append(dict(name=item['name'], node_id=item['site_id']))
     if not rows_by_customer:
-        public = dict(plan)
-        public.pop('_items', None)
-        return dict(ok=True, added=0, assigned=0, counts=plan['counts'], department_source=plan['department_source'])
+        return dict(
+            ok=True, added=0, assigned=0,
+            counts=dict(plan['counts'], added=0, assigned=0),
+            department_source=plan['department_source'],
+        )
     blocks = dict(_require_versions(desk, org, body.get('versions'), order))
     validation = _validation_data(desk, data, org)
     added = 0
