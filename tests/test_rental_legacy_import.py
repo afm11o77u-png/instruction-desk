@@ -836,7 +836,7 @@ class LegacyImportTest(unittest.TestCase):
         self.assertIn('value="customer_name"', html)
         self.assertIn('部署名から取り込む', html)
         self.assertIn('顧客名から部署名を取り込む', html)
-        self.assertIn('/rental/app.js?v=20261215_customer_band', html)
+        self.assertIn('/rental/app.js?v=20261215_structure_cleaning_fee', html)
         self.assertIn('/rental/style.css?v=20261215_customer_band', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertIn('department_source: legacyDepartmentSource()', app)

@@ -244,6 +244,7 @@ def connection(path):
 
 def catalog(desk,stock,user,*,can_import=False):
     import web_requests
+    import web_request_cleaning_fees as cleaning_fees
     import web_request_organizations as org
     import web_request_product_display as product_display
     if not can_open(user):raise PermissionError('レンタル管理を開く権限がありません。')
@@ -272,6 +273,7 @@ def catalog(desk,stock,user,*,can_import=False):
     data['contract_masters']=master_records(desk,allowed)
     data['sharedContracts']=True
     data['presets']=presets;data['canWrite']=can_write(user);data['canImport']=bool(can_import)
+    data['cleaningFeeServiceTypes']=list(cleaning_fees.FEE_SERVICE_TYPES)
     product_display.schema(desk)
     data['productDisplay']=product_display.read_map(desk,[p['id'] for p in data['products']])
     return data
