@@ -10,7 +10,7 @@ import unicodedata
 from datetime import date, timedelta
 from io import StringIO
 
-from kintai_touch_on_time import STAFF
+from kintai_touch_on_time import load_staff
 
 
 def norm(value):
@@ -120,7 +120,7 @@ def period(value):
     return start, end
 
 
-def prepare(payload, _unused_read_grid=None):
+def prepare(payload, c=None):
     people = parse_csv(payload.get('csvData'))
     person = people.get(payload.get('person'))
     if not person:
@@ -145,7 +145,7 @@ def prepare(payload, _unused_read_grid=None):
                 row['note'] = '出退勤なし（休み・未入力の確認）'
             row['note'] = '／'.join(x for x in [source.get('sourceWarning'), row['note']] if x)
         rows.append(row)
-    config = STAFF.get(norm(person['name']))
+    config = load_staff(c).get(norm(person['name']))
     return 200, {'name': person['name'], 'month': payload['month'], 'start': start.isoformat(),
                  'end': end.isoformat(), 'rows': rows,
                  'defaultBreak': config[2] if config else None}

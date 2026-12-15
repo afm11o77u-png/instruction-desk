@@ -4831,7 +4831,7 @@ def handle_post(h, c, path: str, d: dict):
         return kintai_tot_attendance.import_preview(d or {})
     if path == '/api/kintai/tot-attendance/prepare':
         import kintai_tot_attendance
-        return kintai_tot_attendance.prepare(d or {}, read_xlsx_grid)
+        return kintai_tot_attendance.prepare(d or {}, c)
     if path == '/api/kintai/shift/touch-on-time/preview':
         return kintai_touch_on_time.preview(d or {}, c)
     if path == '/api/kintai/shift/touch-on-time/csv':
