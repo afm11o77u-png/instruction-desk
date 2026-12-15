@@ -1,5 +1,7 @@
 import base64
 import csv
+import importlib
+import sqlite3
 import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -8,6 +10,7 @@ from io import StringIO
 
 import kintai
 import kintai_tot_attendance as tot
+import kintai_touch_on_time
 
 
 def encoded(blob):
@@ -23,6 +26,11 @@ def csv_file(rows, encoding='cp932', header=None):
 
 
 class TotAttendanceTest(unittest.TestCase):
+    def empty_conn(self):
+        conn = sqlite3.connect(':memory:')
+        self.addCleanup(conn.close)
+        return conn
+
     def payload(self, **options):
         p = {'csvData': csv_file([
             ['加藤 篤郎', '2026/10/16(金)', '08:54', '70', '17:44', '09:00'],
@@ -43,12 +51,12 @@ class TotAttendanceTest(unittest.TestCase):
         self.assertEqual(days['2026-10-19']['rest'], '0:00')
 
     def test_period_without_workbook(self):
-        _, body = tot.prepare(self.payload())
+        _, body = tot.prepare(self.payload(), self.empty_conn())
         self.assertNotIn('layout', body)
         self.assertEqual(len(body['rows']), 31)
         self.assertEqual(body['rows'][0]['date'], '2026-10-16')
         self.assertEqual(body['rows'][-1]['date'], '2026-11-15')
-        self.assertEqual(body['defaultBreak'], 70)
+        self.assertIsNone(body['defaultBreak'])
         self.assertIn('空欄', body['rows'][1]['note'])
         self.assertIn('ありません', body['rows'][4]['note'])
 
@@ -72,7 +80,7 @@ class TotAttendanceTest(unittest.TestCase):
     def test_multiple_punches_preserved_for_review(self):
         row = ['加藤 篤郎', '2026/10/16(金)', '08:52 17:42', '', '', '9:00']
         p = self.payload(csvData=csv_file([row]))
-        _, result = tot.prepare(p)
+        _, result = tot.prepare(p, self.empty_conn())
         self.assertEqual(result['rows'][0]['start'], '08:52 17:42')
         self.assertIn('原CSV', result['rows'][0]['note'])
 
@@ -84,7 +92,7 @@ class TotAttendanceTest(unittest.TestCase):
 
     def test_empty_days_are_not_classified_as_holidays(self):
         p = self.payload()
-        _, result = tot.prepare(p)
+        _, result = tot.prepare(p, self.empty_conn())
         self.assertEqual([r['date'] for r in result['rows']][0], '2026-10-16')
         self.assertEqual(result['rows'][2]['start'], '')
         self.assertEqual(result['rows'][2]['rest'], '')
@@ -108,10 +116,53 @@ class TotAttendanceTest(unittest.TestCase):
                 raise AssertionError('Conversion must not access database')
         owner = SimpleNamespace(user={'role': 'owner'})
         no_access = SimpleNamespace(user={'role': 'user', 'manage': 0, 'overview': 0, 'mark_kintai': 0})
-        for action in ['parse', 'prepare']:
-            route = '/api/kintai/tot-attendance/' + action
-            self.assertEqual(kintai.handle_post(owner, NoDatabase(), route, self.payload())[0], 200)
-            self.assertEqual(kintai.handle_post(no_access, NoDatabase(), route, self.payload())[0], 403)
+        parse = '/api/kintai/tot-attendance/parse'
+        self.assertEqual(kintai.handle_post(owner, NoDatabase(), parse, self.payload())[0], 200)
+        self.assertEqual(kintai.handle_post(no_access, NoDatabase(), parse, self.payload())[0], 403)
+        prepare = '/api/kintai/tot-attendance/prepare'
+        conn = self.empty_conn()
+        before = conn.total_changes
+        self.assertEqual(kintai.handle_post(owner, conn, prepare, self.payload())[0], 200)
+        self.assertEqual(conn.total_changes, before)
+        self.assertEqual(kintai.handle_post(no_access, conn, prepare, self.payload())[0], 403)
+
+    def test_module_imports(self):
+        mod = importlib.import_module('kintai_tot_attendance')
+        self.assertIs(mod, tot)
+        self.assertTrue(callable(mod.prepare))
+        self.assertTrue(callable(mod.import_preview))
+
+    def test_prepare_default_break_from_staff_db(self):
+        conn = self.empty_conn()
+        kintai_touch_on_time.schema(conn)
+        conn.execute(
+            'INSERT INTO kintai_tot_staff(name, employee_code, end_time, break_minutes, sort_order) '
+            'VALUES(?,?,?,?,?)',
+            ('ダミー太郎', '90000001', '17:40', 45, 1),
+        )
+        rows = [
+            ['ダミー 太郎', '2026/10/16(金)', '09:05', '60', '17:40', '09:00'],
+            ['ダミー 花子', '2026/10/16(金)', '09:00', '0', '15:00', '09:00'],
+        ]
+        registered = {'csvData': csv_file(rows), 'person': 'ダミー太郎', 'month': '2026-11'}
+        with patch('kintai_touch_on_time.sqlite3.connect') as connect:
+            _, body = tot.prepare(registered, conn)
+            connect.assert_not_called()
+        self.assertEqual(body['name'], 'ダミー 太郎')
+        self.assertEqual(body['defaultBreak'], 45)
+        owner = SimpleNamespace(user={'role': 'owner'})
+        status, api_body = kintai.handle_post(
+            owner, conn, '/api/kintai/tot-attendance/prepare', registered)
+        self.assertEqual(status, 200)
+        self.assertEqual(api_body['defaultBreak'], 45)
+
+        missing = {'csvData': csv_file(rows), 'person': 'ダミー花子', 'month': '2026-11'}
+        _, unregistered = tot.prepare(missing, conn)
+        self.assertIsNone(unregistered['defaultBreak'])
+        status, api_missing = kintai.handle_post(
+            owner, conn, '/api/kintai/tot-attendance/prepare', missing)
+        self.assertEqual(status, 200)
+        self.assertIsNone(api_missing['defaultBreak'])
 
 
 if __name__ == '__main__':
