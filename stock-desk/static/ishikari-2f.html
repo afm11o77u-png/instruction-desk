@@ -26,6 +26,8 @@ a{color:#185b3b}header a{padding:7px 12px;border:1px solid #b9d1c3;border-radius
 .cell.dir-l span{transform:rotate(-90deg)}
 .cell.dir-r span{transform:rotate(90deg)}
 .cell.dir-v span{writing-mode:vertical-rl;text-orientation:upright;white-space:pre-line;max-width:none;max-height:100%;min-height:0}
+.cell span.cust{position:absolute;z-index:1;width:max-content;max-width:none;max-height:none;white-space:pre;font-weight:700;line-height:1.18}
+body.editing .cell span.cust{cursor:grab}
 .controls{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:10px}
 input{font:inherit;padding:6px 8px;border:1px solid #a7c1b1;border-radius:5px}
 table{border-collapse:collapse;width:auto}
@@ -82,6 +84,6 @@ body.route-input .map .cell{cursor:crosshair}
 <div class="table-scroll" tabindex="0"><table><thead><tr><th>名称</th><th>棚番号</th><th>名称別の枝番号</th><th>棚全体の枝番号</th><th>ラック</th><th>確認事項</th><th id="items-head-op" hidden>操作</th></tr></thead><tbody id="items"></tbody></table></div>
 <button type="button" id="item-add" hidden>＋ 行を追加</button></section>
 <div id="editbar" hidden><span id="edit-status" role="status"></span><span id="rename-box" hidden><input id="warehouse-name" maxlength="40" aria-label="倉庫の名前"><button type="button" id="warehouse-rename">名前を変更</button></span><label><input type="checkbox" id="link-names" checked> 図と一覧を連動する（名称・棚番号・追加・削除）</label><button type="button" id="edit-cancel">取消（保存済みに戻す）</button><button type="button" id="edit-save" class="primary">保存</button></div>
-<script src="ishikari-2f.js?v=20261216_text_direction"></script>
+<script src="ishikari-2f.js?v=20261216_block_customers"></script>
 <script src="/view-as-banner.js"></script></body>
 </html>

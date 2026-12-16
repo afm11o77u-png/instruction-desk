@@ -28,6 +28,8 @@ NAME_LIMIT = 40
 MAX_BLOCKS = 3000
 MAX_ITEMS = 3000
 MAX_TEXT = 200
+MAX_CUSTOMERS = 30
+CUSTOMER_NAME_LIMIT = 60
 COLOR = re.compile(r'#[0-9A-Fa-f]{6}')
 ITEM_FIELDS = ('name', 'shelf', 'branch', 'all_branch', 'rack', 'note')
 TEXT_DIRS = ('h', 'v', 'l', 'r')  # 横書き / 縦書き（上から下・改行は左列）/ 左に90° / 右に90°
@@ -102,6 +104,63 @@ def _int(value, label, low, high):
     return value
 
 
+def _decimal(value, low, high, places, label):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
+        raise ValueError(label)
+    return round(float(value), places)
+
+
+def _block_customers(block):
+    """顧客が無いブロックは None。あるときは id・name・dir・size・rot・x・y だけに整える。"""
+    if 'customers' not in block or block.get('customers') is None:
+        return None
+    raw = block.get('customers')
+    label = block.get('text', '')
+    if raw == []:
+        return None
+    if not isinstance(raw, list):
+        raise ValueError(f'配置図「{label}」の顧客を読めませんでした。')
+    if len(raw) > MAX_CUSTOMERS:
+        raise ValueError(f'配置図「{label}」の顧客は30件までです。')
+    out, seen = [], set()
+    for i, cust in enumerate(raw, 1):
+        if not isinstance(cust, dict):
+            raise ValueError(f'配置図「{label}」の{i}件目の顧客を確認してください。')
+        cid = cust.get('id')
+        if not isinstance(cid, str) or not cid or len(cid) > 40 or cid in seen:
+            raise ValueError(f'配置図「{label}」の顧客のIDを確認してください。')
+        seen.add(cid)
+        name = cust.get('name')
+        if not isinstance(name, str):
+            raise ValueError(f'配置図「{label}」の顧客名を確認してください。')
+        name = name.strip()
+        if not name or len(name) > CUSTOMER_NAME_LIMIT or '\n' in name or '\r' in name:
+            raise ValueError(f'配置図「{label}」の顧客名を確認してください。')
+        direction = cust.get('dir')
+        if direction not in TEXT_DIRS:
+            raise ValueError(f'配置図「{label}」の顧客の文字の向きを確認してください。')
+        where = f'配置図「{label}」の顧客の位置を確認してください。'
+        out.append(dict(
+            id=cid, name=name, dir=direction,
+            size=_decimal(cust.get('size'), 6, 40, 1, f'配置図「{label}」の顧客の文字の大きさを確認してください。'),
+            rot=_decimal(cust.get('rot'), -180, 180, 1, f'配置図「{label}」の顧客の回転を確認してください。'),
+            x=_decimal(cust.get('x'), 0, 1, 3, where),
+            y=_decimal(cust.get('y'), 0, 1, 3, where)))
+    return out
+
+
+def _excel_block_text(block):
+    """顧客を持つブロックは、ブロック名と顧客名を改行で並べる。位置や向きは Excel では再現しない。"""
+    customers = block.get('customers') if isinstance(block, dict) else None
+    if not isinstance(customers, list) or not customers:
+        return block['text']
+    names = '\n'.join(cust['name'] for cust in customers)
+    text = block.get('text', '')
+    if str('' if text is None else text).strip():
+        return f'{text}\n{names}'
+    return names
+
+
 def validate(data, base=None):
     """画面から届いた内容を確認し、決まった形に整える。おかしな値は保存しない。"""
     if not isinstance(data, dict):
@@ -136,9 +195,14 @@ def validate(data, base=None):
         if not isinstance(border, str) or not re.fullmatch(r't?r?b?l?', border):
             raise ValueError(f'配置図「{b.get("text", "")}」の枠線を確認してください。')
         direction = _checked_dir(b)
-        out_blocks.append(dict(id=bid, r=r, c=col, rs=rs, cs=cs, text=_text(b.get('text'), '配置図の文字'),
-                               size=round(float(size), 1), bg=bg, fg=fg, border=border,
-                               vertical=direction != 'h', dir=direction))
+        text = _text(b.get('text'), '配置図の文字')
+        customers = _block_customers(b)
+        block = dict(id=bid, r=r, c=col, rs=rs, cs=cs, text=text,
+                     size=round(float(size), 1), bg=bg, fg=fg, border=border,
+                     vertical=direction != 'h', dir=direction)
+        if customers:
+            block['customers'] = customers
+        out_blocks.append(block)
     taken = {}
     for blk in out_blocks:
         for r in range(blk['r'], blk['r'] + blk['rs']):
@@ -333,7 +397,7 @@ def build_xlsx(data, use_template=True):
                         left=side if 'l' in b['border'] and col == left else Side(),
                         right=side if 'r' in b['border'] and col == right else Side())
         head = ws.cell(top, left)
-        head.value = b['text']
+        head.value = _excel_block_text(b)
         head.font = Font(name='Meiryo', bold=True, size=round(b['size'] * 0.75 * 2) / 2, color='FF' + b['fg'][1:].upper())
         head.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True,
                                    text_rotation=TEXT_ROTATION[block_dir(b)])
