@@ -1,0 +1,202 @@
+'use strict'
+/**
+ * 倉庫の切り替え（jsdom・ダミー応答のみ。実データは読まない）。
+ */
+const assert = require('assert')
+const fs = require('fs')
+const path = require('path')
+const {JSDOM} = require('jsdom')
+
+const ROOT = path.join(__dirname, '..')
+const HTML = fs.readFileSync(path.join(ROOT, 'stock-desk/static/ishikari-2f.html'), 'utf8')
+const JS = fs.readFileSync(path.join(ROOT, 'stock-desk/static/ishikari-2f.js'), 'utf8')
+
+function block(id, text) {
+  return {id, r: 1, c: 1, rs: 1, cs: 1, text, size: 13.3, bg: '#DCECDF', fg: '#173A30', border: 'trbl', vertical: false}
+}
+function item(id, name) {
+  return {id, name, shelf: '1', branch: '', all_branch: '', rack: '', note: ''}
+}
+function grid(blocks, items, route) {
+  return {columns: [36, 36, 36, 36], rows: [27, 27, 27, 27], blocks, items, route: route || []}
+}
+
+const ishikari = {
+  version: 2,
+  updated_at: '2026-12-16T01:02:03',
+  updated_by: '検証者',
+  can_edit: true,
+  data: grid([block('b1', '石狩ダミー')], [item('s1', '石狩ダミー')], ['b1']),
+}
+const warehouse2 = {
+  version: 0,
+  updated_at: '',
+  updated_by: '',
+  can_edit: true,
+  warehouse: 'warehouse2',
+  name: '倉庫2',
+  data: grid([block('w2b1', '')], [], []),
+}
+
+function answer(url, opts) {
+  const method = (opts && opts.method) || 'GET'
+  const target = String(url)
+  if (method === 'POST') {
+    const body = JSON.parse(opts.body)
+    if (target.includes('warehouse=warehouse2')) {
+      if (body.action === 'rename') {
+        const name = String(body.name || '').trim()
+        if (!name || name.length > 40) return {status: 400, json: {error: '倉庫の名前は1〜40文字で入力してください。'}}
+        warehouse2.name = name
+        return {status: 200, json: Object.assign({}, warehouse2, {name})}
+      }
+      warehouse2.version = body.version + 1
+      warehouse2.data = body.data
+      return {status: 200, json: Object.assign({}, warehouse2)}
+    }
+    ishikari.version = body.version + 1
+    ishikari.data = body.data
+    return {status: 200, json: Object.assign({}, ishikari)}
+  }
+  if (target.includes('warehouse=warehouse2')) return {status: 200, json: warehouse2}
+  return {status: 200, json: ishikari}
+}
+
+async function settle() {
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r))
+}
+
+function mount(search) {
+  const calls = []
+  const confirms = []
+  const alerts = []
+  let confirmYes = true
+  const dom = new JSDOM(HTML, {
+    url: 'http://local/inventory/ishikari-2f.html' + (search || ''),
+    runScripts: 'outside-only',
+  })
+  const {window} = dom
+  if (!window.CSS) window.CSS = {}
+  if (!window.CSS.escape) window.CSS.escape = (value) => String(value).replace(/[^a-zA-Z0-9_-]/g, '\\$&')
+  window.confirm = (message) => { confirms.push(message); return confirmYes }
+  window.alert = (message) => { alerts.push(String(message)) }
+  window.fetch = (url, opts) => {
+    calls.push({url: String(url), opts: opts || {}})
+    const payload = answer(url, opts)
+    return Promise.resolve({
+      ok: payload.status < 300,
+      status: payload.status,
+      json: async () => payload.json,
+    })
+  }
+  window.eval(JS)
+  return {window, calls, confirms, alerts, setConfirm: (value) => { confirmYes = value }}
+}
+
+;(async () => {
+  {
+    const page = mount('')
+    await settle()
+    const doc = page.window.document
+    assert.strictEqual(doc.querySelector('#page-title').textContent, '石狩倉庫2F 棚番号')
+    assert.strictEqual(doc.title, '石狩倉庫2F 棚番号')
+    assert.strictEqual(doc.querySelector('#warehouse').value, 'ishikari-2f')
+    assert.strictEqual(page.calls.length, 1)
+    assert.strictEqual(page.calls[0].url, 'api/ishikari-2f')
+    assert.strictEqual(doc.querySelector('#route-box').hidden, false)
+    assert.strictEqual(doc.querySelector('#xlsx-link').getAttribute('download'), '石狩倉庫2F_棚番号.xlsx')
+    assert.ok(doc.querySelector('#load-note').textContent.includes('版2'))
+    doc.querySelector('#edit-toggle').click()
+    await settle()
+    assert.strictEqual(doc.querySelector('#rename-box').hidden, true)
+    const shelf = doc.querySelector('#items input[data-field="shelf"]')
+    shelf.value = '9'
+    shelf.dispatchEvent(new page.window.Event('change', {bubbles: true}))
+    assert.ok(doc.querySelector('#edit-status').textContent.includes('未保存'))
+    doc.querySelector('#edit-save').click()
+    await settle()
+    const post = page.calls.filter((call) => (call.opts.method || 'GET') === 'POST')
+    assert.strictEqual(post.length, 1)
+    assert.strictEqual(post[0].url, 'api/ishikari-2f')
+    assert.strictEqual(post[0].opts.headers['X-Stock-Request'], '1')
+    assert.strictEqual(JSON.parse(post[0].opts.body).version, 2)
+    assert.ok(!String(post[0].url).includes('warehouse='))
+    const select = doc.querySelector('#warehouse')
+    page.setConfirm(false)
+    const shelfAgain = doc.querySelector('#items input[data-field="shelf"]')
+    shelfAgain.value = '8'
+    shelfAgain.dispatchEvent(new page.window.Event('change', {bubbles: true}))
+    select.value = 'warehouse2'
+    select.dispatchEvent(new page.window.Event('change', {bubbles: true}))
+    await settle()
+    assert.deepStrictEqual(page.confirms, ['保存していない変更があります。倉庫を切り替えますか？'])
+    assert.strictEqual(select.value, 'ishikari-2f')
+    assert.strictEqual(page.calls.filter((call) => call.url.includes('warehouse=warehouse2')).length, 0)
+    page.setConfirm(true)
+    select.value = 'warehouse2'
+    select.dispatchEvent(new page.window.Event('change', {bubbles: true}))
+    await settle()
+    assert.strictEqual(page.confirms.length, 2)
+    assert.strictEqual(doc.querySelector('#page-title').textContent, '倉庫2 棚番号')
+    assert.strictEqual(doc.title, '倉庫2 棚番号')
+    assert.strictEqual(doc.querySelector('#route-box').hidden, true)
+    assert.ok(page.window.location.search.includes('warehouse=warehouse2'))
+    assert.ok(page.calls.some((call) => call.url === 'api/ishikari-2f?warehouse=warehouse2'))
+  }
+  {
+    const page = mount('?warehouse=warehouse2')
+    await settle()
+    const doc = page.window.document
+    assert.strictEqual(page.calls[0].url, 'api/ishikari-2f?warehouse=warehouse2')
+    assert.strictEqual(doc.querySelector('#page-title').textContent, '倉庫2 棚番号')
+    assert.strictEqual(doc.querySelector('#route-box').hidden, true)
+    assert.strictEqual(doc.querySelector('.cell span').textContent, '')
+    doc.querySelector('#edit-toggle').click()
+    await settle()
+    assert.strictEqual(doc.querySelector('#rename-box').hidden, false)
+    const cell = doc.querySelector('.cell')
+    cell.dispatchEvent(new page.window.MouseEvent('pointerdown', {bubbles: true, button: 0, clientX: 2, clientY: 2}))
+    const text = doc.querySelector('#block-fields textarea')
+    assert.ok(text)
+    assert.strictEqual(text.value, '')
+    text.value = 'ダミー区画'
+    text.dispatchEvent(new page.window.Event('change', {bubbles: true}))
+    assert.strictEqual(doc.querySelector('.cell span').textContent, 'ダミー区画')
+    const before = page.calls.length
+    doc.querySelector('#warehouse-name').value = '   '
+    doc.querySelector('#warehouse-rename').click()
+    await settle()
+    assert.strictEqual(page.calls.length, before)
+    assert.ok(page.alerts.some((message) => message.includes('名前')))
+    doc.querySelector('#warehouse-name').value = '北倉庫'
+    doc.querySelector('#warehouse-rename').click()
+    await settle()
+    const rename = page.calls.filter((call) => (call.opts.method || '') === 'POST').pop()
+    assert.strictEqual(rename.url, 'api/ishikari-2f?warehouse=warehouse2')
+    assert.deepStrictEqual(JSON.parse(rename.opts.body), {action: 'rename', name: '北倉庫'})
+    assert.strictEqual(doc.querySelector('#page-title').textContent, '北倉庫 棚番号')
+    assert.strictEqual(doc.title, '北倉庫 棚番号')
+    assert.strictEqual(doc.querySelector('#warehouse option[value="warehouse2"]').textContent, '北倉庫')
+    assert.strictEqual(doc.querySelector('#xlsx-link').getAttribute('download'), '北倉庫_棚番号.xlsx')
+    assert.ok(doc.querySelector('#xlsx-link').getAttribute('href').includes('warehouse=warehouse2'))
+    doc.querySelector('#edit-save').click()
+    await settle()
+    const save = page.calls.filter((call) => (call.opts.method || '') === 'POST').pop()
+    assert.strictEqual(save.url, 'api/ishikari-2f?warehouse=warehouse2')
+    assert.strictEqual(JSON.parse(save.opts.body).data.blocks[0].text, 'ダミー区画')
+  }
+  {
+    const page = mount('?warehouse=no-such')
+    await settle()
+    const doc = page.window.document
+    assert.strictEqual(doc.querySelector('#warehouse').value, 'ishikari-2f')
+    assert.strictEqual(doc.querySelector('#page-title').textContent, '石狩倉庫2F 棚番号')
+    assert.strictEqual(page.calls[0].url, 'api/ishikari-2f')
+    assert.strictEqual(page.window.location.search, '')
+    assert.strictEqual(doc.querySelector('#route-box').hidden, false)
+  }
+  console.log('ok')
+})().catch((err) => {
+  console.error(err)
+  process.exit(1)
+})
