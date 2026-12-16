@@ -234,6 +234,36 @@ class DepartmentImportTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertFalse(dept._is_year_month(text))
 
+    def test_is_numeric_only(self):
+        numeric_only = (
+            '2021,11',
+            '2021, 11',
+            '２０２１，１１',
+            '2021、11',
+            '2022.10',
+            '2021・11',
+            '12-3',
+            '101',
+            '(2021)',
+        )
+        for text in numeric_only:
+            with self.subTest(text=text):
+                self.assertTrue(dept._is_numeric_only(text))
+        others = (
+            '2021,11 営業部',
+            '営業部2021',
+            '第2課',
+            '2F',
+            'A-1',
+            '2022年10月',
+            '-',
+            '・',
+        )
+        for text in others:
+            with self.subTest(text=text):
+                self.assertFalse(dept._is_numeric_only(text))
+        self.assertTrue(dept._is_year_month('2022年10月'))
+
     def test_column_skips_year_month_department(self):
         body = dict(
             customer_file=_customer_file([
@@ -266,6 +296,37 @@ class DepartmentImportTest(unittest.TestCase):
         self.assertEqual(result['counts']['skip_no_department'], 1)
         self.assertEqual(set(self.names()), {'営業', '総務'})
         self.assertNotIn('2022.10', self.names())
+
+    def test_column_skips_numeric_only_department(self):
+        body = dict(
+            customer_file=_customer_file([
+                dict(顧客コード='B1', 顧客名='札幌店', 請求先コード='', 削除フラグ=''),
+            ]),
+            customer_filename='customer.xlsx',
+            file=_contract_file([
+                dict(顧客コード='B1', 部署名='2021,11', 削除フラグ='', 退社フラグ=''),
+                dict(顧客コード='B1', 部署名='営業', 削除フラグ='', 退社フラグ=''),
+            ]),
+            filename='contract.xlsx',
+        )
+        plan = self.preview(body)
+        self.assertEqual(plan['department_source'], 'column')
+        self.assertEqual(plan['counts']['skip_no_department'], 1)
+        listed = {
+            (row['site_name'], dep['name'])
+            for row in plan['site_departments']
+            for dep in row['departments']
+        }
+        self.assertEqual(listed, {('札幌店', '営業')})
+        shown = json.dumps(
+            dict(site_departments=plan['site_departments'], unmapped=plan['unmapped']),
+            ensure_ascii=False,
+        )
+        self.assertNotIn('2021,11', shown)
+        result = self.apply(body, plan)
+        self.assertEqual(result['counts']['skip_no_department'], 1)
+        self.assertEqual(self.names(), ['営業'])
+        self.assertNotIn('2021,11', self.names())
 
     def test_customer_name_skips_year_month_department(self):
         body = dict(

@@ -104,6 +104,14 @@ def _is_year_month(text):
     return 1 <= month <= 12
 
 
+def _is_numeric_only(text):
+    """数字と記号・空白だけか。前後の空白を除き、全角を半角にしてから判定する。数字が無ければ False。"""
+    folded = unicodedata.normalize('NFKC', str(text or '')).strip()
+    if not any('0' <= ch <= '9' for ch in folded):
+        return False
+    return all(unicodedata.category(ch)[0] in 'NPSZ' for ch in folded)
+
+
 def _staff(desk):
     try:
         return [
@@ -219,7 +227,7 @@ def _collect(rental_path, data, body, org, source, master, table, site_map):
         resolved = _resolved_customer_departments(codes, assignments, master, org, data)
         for code in codes:
             department = _checked_name(resolved.get(code) or '')
-            if not department or _is_year_month(department):
+            if not department or _is_year_month(department) or _is_numeric_only(department):
                 skip += 1
                 continue
             pending.append((code, department, assignments.get(code) or {}))
@@ -232,7 +240,7 @@ def _collect(rental_path, data, body, org, source, master, table, site_map):
                 continue
             code = cell_text(cells.get('顧客コード'))
             department = _checked_name(cells.get('部署名'))
-            if not code or not department or _is_year_month(department):
+            if not code or not department or _is_year_month(department) or _is_numeric_only(department):
                 skip += 1
                 continue
             raw_rows.append((code, department))
