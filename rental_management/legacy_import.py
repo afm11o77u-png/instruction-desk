@@ -361,19 +361,134 @@ def store_name_from_customer(customer_name):
     return text
 
 
-DEPARTMENT_SOURCES = ('column', 'customer_name')
+DEPARTMENT_FROM_NAME = '顧客名'
+DEPARTMENT_FROM_COLUMN = '部署名列'
+DEPARTMENT_NAME_LIMIT = 80
+DEPARTMENT_NAMES_LIMIT = 5000
 
 
-def department_source_of(body):
-    """部署の取り込み元。未指定は契約マスタの部署名列。"""
-    if not isinstance(body, dict):
-        raise ValueError('部署の取り込み元を確認してください。')
-    source = body.get('department_source')
-    if source in (None, ''):
-        return 'column'
-    if source not in DEPARTMENT_SOURCES:
-        raise ValueError('部署の取り込み元を確認してください。')
-    return source
+def resolve_department(name_department, column_value, *, reject=None):
+    """顧客コードの部署を1行分決める。
+
+    顧客名から部署が取れていれば、そのコードの全行でそれを使う。取得元は顧客名。
+    取れていなければ、その行の部署名列を使う。取得元は部署名列。列が無いときは column_value を None にする。
+    どちらでも無ければ部署なし。reject が真の名前は見つからなかったとみなす。
+    """
+    name = str(name_department or '').strip()
+    if name and not (reject and reject(name)):
+        return name, DEPARTMENT_FROM_NAME
+    if column_value is None:
+        return '', ''
+    column = str(column_value).strip()
+    if column and not (reject and reject(column)):
+        return column, DEPARTMENT_FROM_COLUMN
+    return '', ''
+
+
+def department_name_key(site_id, original, old_code=''):
+    """入力欄の単位。元の部署名があるときは拠点と元の名前、無いときは拠点と旧顧客コード。"""
+    original_text = excel.normalized(original)
+    if original_text:
+        return str(site_id or ''), '', _compact_key(original_text)
+    return str(site_id or ''), str(old_code or ''), ''
+
+
+def parse_department_names(body):
+    """画面から送られた部署名。未送信は None。形か文字数がおかしければ拒否する。"""
+    if not isinstance(body, dict) or 'department_names' not in body or body.get('department_names') is None:
+        return None
+    raw = body.get('department_names')
+    if not isinstance(raw, list):
+        raise ValueError('部署名の指定を確認してください。')
+    if len(raw) > DEPARTMENT_NAMES_LIMIT:
+        raise ValueError('部署名は5000件までです。')
+    found = {}
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ValueError('部署名の指定を確認してください。')
+        site_id = item.get('site_id')
+        old_code = item.get('old_code')
+        original = item.get('original')
+        name = item.get('name')
+        if not all(isinstance(value, str) for value in (site_id, old_code, original, name)):
+            raise ValueError('部署名の指定を確認してください。')
+        site_id = site_id.strip()
+        old_code = old_code.strip()
+        if not site_id:
+            raise ValueError('部署名の指定を確認してください。')
+        original_text = excel.normalized(original)
+        name_text = excel.normalized(name)
+        if len(original_text) > DEPARTMENT_NAME_LIMIT or len(name_text) > DEPARTMENT_NAME_LIMIT:
+            raise ValueError('部署名は80文字以内にしてください。')
+        if not original_text and not old_code:
+            raise ValueError('部署名の指定を確認してください。')
+        found[department_name_key(site_id, original_text, old_code)] = name_text
+    return found
+
+
+def effective_department_name(site_id, original, old_code, overrides, memory):
+    """入力があればそれを、無ければ記憶、それも無ければ元の部署名を返す。"""
+    raw = str(original or '').strip()
+    key = department_name_key(site_id, raw, old_code)
+    if overrides is not None and key in overrides:
+        return overrides[key]
+    remembered = memory.get(key) if memory else None
+    if remembered is not None:
+        return str(remembered).strip()
+    return raw
+
+
+def department_name_changed(original, name):
+    return _compact_key(original) != _compact_key(name)
+
+
+def remembered_department_names(path):
+    with rental.connection(path) as c:
+        exists = c.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='legacy_import_department_name_map'"
+        ).fetchone()
+        if not exists:
+            return {}
+        return {
+            (row['site_id'], row['old_code'], row['original_key']): row['name']
+            for row in c.execute(
+                'SELECT site_id,old_code,original_key,name FROM legacy_import_department_name_map'
+            )
+        }
+
+
+def save_department_name_map(c, entries):
+    """元の部署名と違うものだけ覚える。元に戻したものは消し、空欄は空文字で覚える。"""
+    now = datetime.now().isoformat(timespec='seconds')
+    c.execute("""CREATE TABLE IF NOT EXISTS legacy_import_department_name_map(
+        site_id TEXT NOT NULL,
+        old_code TEXT NOT NULL DEFAULT '',
+        original_key TEXT NOT NULL DEFAULT '',
+        name TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY(site_id, old_code, original_key)
+    )""")
+    for entry in entries:
+        site_id, old_code, original_key = department_name_key(
+            entry.get('site_id'), entry.get('original'), entry.get('old_code') or '',
+        )
+        if not site_id or (not original_key and not old_code):
+            continue
+        name = excel.normalized(entry.get('name'))
+        if len(name) > DEPARTMENT_NAME_LIMIT:
+            raise ValueError('部署名は80文字以内にしてください。')
+        if not department_name_changed(entry.get('original'), name):
+            c.execute(
+                'DELETE FROM legacy_import_department_name_map WHERE site_id=? AND old_code=? AND original_key=?',
+                (site_id, old_code, original_key),
+            )
+            continue
+        c.execute(
+            'INSERT INTO legacy_import_department_name_map(site_id,old_code,original_key,name,updated_at) '
+            'VALUES(?,?,?,?,?) ON CONFLICT(site_id,old_code,original_key) DO UPDATE SET '
+            'name=excluded.name,updated_at=excluded.updated_at',
+            (site_id, old_code, original_key, name, now),
+        )
 
 
 def _compact_key(value):
@@ -894,7 +1009,7 @@ def auto_match_site(old_code, master_row, sites, company_of, customers, master_b
     return pending
 
 
-def resolve_assignments(old_codes, master, org, customers, remembered, site_map=None, *, department_source='column', data=None):
+def resolve_assignments(old_codes, master, org, customers, remembered, site_map=None, *, data=None):
     sites = [n for n in (org.get('nodes') or []) if n.get('kind') == 'site' and n.get('customer_id') in {c['id'] for c in customers}]
     company_of = _company_of_builder(org)
     master_by_code = master.get('by_code') or {}
@@ -902,8 +1017,8 @@ def resolve_assignments(old_codes, master, org, customers, remembered, site_map=
     result = {}
     manual = site_map is not None
     raw_map = site_map if isinstance(site_map, dict) else {}
-    match_departments = _department_names(data, None) if department_source == 'customer_name' else []
-    match_sites = _site_names(org) if department_source == 'customer_name' else []
+    match_departments = _department_names(data, None)
+    match_sites = _site_names(org)
 
     for code in old_codes:
         master_row = master_by_code.get(code)
@@ -947,12 +1062,15 @@ def resolve_assignments(old_codes, master, org, customers, remembered, site_map=
             continue
 
         store_name = None
-        if department_source == 'customer_name' and master_row:
-            store_name, _dept = split_customer_name(
+        if master_row:
+            # 拠点が決まる前の分け方。部署が取れるコードだけ、分けた店名で比べる。
+            store, dept = split_customer_name(
                 master_row['name'],
                 department_names=match_departments,
                 site_names=match_sites,
             )
+            if dept:
+                store_name = store
         node, source, similar = auto_match_site(
             code, master_row, sites, company_of, customers, master_by_code, store_name=store_name,
         )
@@ -1006,13 +1124,31 @@ def match_contract(c, data, customer_id, department, service_types, site_id=None
     return None, 'ambiguous'
 
 
-def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_policy='skip', department_source='column'):
+def _department_tools():
+    from rental_management import legacy_department_import as department_import
+    return department_import
+
+
+def _canon_department(desk, org, customer_id, site_id, name, states, pending_names):
+    """部署枠の正式表記と状態。80文字を超えるファイル上の名前は枠へ登録しない。"""
+    text = excel.normalized(name)
+    if not text or len(text) > DEPARTMENT_NAME_LIMIT:
+        return '', '', ''
+    if desk is None:
+        # 部署枠を読まないときは、顧客名から揃えた正式表記を崩さない。
+        return str(name or '').strip() or text, '', ''
+    tools = _department_tools()
+    return tools.classify_site_department(
+        desk, org, customer_id, site_id, text, states, pending_names,
+    )
+
+
+def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_policy='skip', department_names=None, desk=None):
     if existing_kid_policy not in ('skip', 'update'):
         raise ValueError('既存KIDの扱いを確認してください。')
-    if department_source not in DEPARTMENT_SOURCES:
-        raise ValueError('部署の取り込み元を確認してください。')
     customers = data.get('customers') or []
     remembered = remembered_map(path)
+    name_memory = remembered_department_names(path)
     old_codes = []
     seen_codes = set()
     for _, cells in table:
@@ -1022,14 +1158,12 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
             old_codes.append(code)
 
     assignments, sites = resolve_assignments(
-        old_codes, master, org, customers, remembered, site_map=site_map,
-        department_source=department_source, data=data,
+        old_codes, master, org, customers, remembered, site_map=site_map, data=data,
     )
-    resolved_departments = (
-        _resolved_customer_departments(old_codes, assignments, master, org, data)
-        if department_source == 'customer_name' else {}
-    )
+    name_departments = _resolved_customer_departments(old_codes, assignments, master, org, data)
     customer_map = {code: (assignments[code]['customer_id'] if assignments[code].get('site_id') else None) for code in old_codes}
+    dept_states = {}
+    dept_pending = {}
 
     errors = []
     actions = []
@@ -1062,6 +1196,9 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
     duplicate_kids = {kid for kid, n in kid_counts.items() if n > 1}
     duplicate_employees = {key for key, rows in employee_rows.items() if len(rows) > 1}
     employee_code_empty = 0
+    code_departments = {}
+    department_register = []
+    register_seen = set()
 
     with rental.connection(path) as c:
         for row_no, cells in table:
@@ -1073,10 +1210,11 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
             old_code = cell_text(cells.get('顧客コード'))
             personal = cell_text(cells.get('個人コード'))
             name = cell_text(cells.get('個人名'))
-            if department_source == 'customer_name':
-                department = resolved_departments.get(old_code, '')
-            else:
-                department = cell_text(cells.get('部署名'))
+            original_department, department_origin = resolve_department(
+                name_departments.get(old_code, ''),
+                cell_text(cells.get('部署名')),
+            )
+            code_departments.setdefault(old_code, []).append((original_department, department_origin))
             service_code = cell_text(cells.get('契約区分'))
             set_code = cell_text(cells.get('セットコード'))
             move_to = cell_text(cells.get('移動先'))
@@ -1125,6 +1263,12 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
             if target_cid is None or not site_id:
                 skip_unmapped += 1
                 continue
+            department = effective_department_name(
+                site_id, original_department, old_code, department_names, name_memory,
+            )
+            department, _dept_key, dept_status = _canon_department(
+                desk, org, target_cid, site_id, department, dept_states, dept_pending,
+            )
             if employee_code and (target_cid, employee_code) in duplicate_employees:
                 errors.append(dict(row=row_no, reason='同じ会社内で管理番号が重複しています'))
                 continue
@@ -1135,6 +1279,13 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
                     errors.append(dict(row=row_no, reason='既存の着用者と顧客が一致しません'))
                     continue
                 if existing_kid_policy == 'skip':
+                    if department and dept_status and dept_status != '割当済み':
+                        token = (target_cid, site_id, _compact_key(department))
+                        if token not in register_seen:
+                            register_seen.add(token)
+                            department_register.append(dict(
+                                customer_id=target_cid, site_id=site_id, name=department,
+                            ))
                     skip_existing += 1
                     continue
             if employee_code:
@@ -1213,6 +1364,13 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
                 created_at=created_at,
                 updated_at=updated_at,
             ))
+            if department and dept_status and dept_status != '割当済み':
+                token = (target_cid, site_id, _compact_key(department))
+                if token not in register_seen:
+                    register_seen.add(token)
+                    department_register.append(dict(
+                        customer_id=target_cid, site_id=site_id, name=department,
+                    ))
 
     source_wearers = Counter()
     source_codes = Counter()
@@ -1231,9 +1389,52 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
         )
         source_wearers[bucket] += count
 
+    nodes = {node.get('id'): node for node in (org.get('nodes') or []) if isinstance(node, dict)}
+    summarized = {}
+    for code in old_codes:
+        assign = assignments.get(code) or {}
+        site_id = assign.get('site_id')
+        customer_id = assign.get('customer_id')
+        mapped = customer_id is not None and bool(site_id)
+        items = []
+        seen_pairs = set()
+        for original, source in code_departments.get(code) or [('', '')]:
+            token = (source, _compact_key(original))
+            if token in seen_pairs:
+                continue
+            seen_pairs.add(token)
+            original_text = str(original or '').strip()
+            if mapped:
+                chosen = effective_department_name(
+                    site_id, original_text, '' if original_text else code,
+                    department_names, name_memory,
+                )
+                chosen, _key, status = _canon_department(
+                    desk, org, customer_id, site_id, chosen, dept_states, dept_pending,
+                )
+            else:
+                chosen = original_text
+                status = ''
+            items.append(dict(original=original_text, name=chosen, source=source, status=status))
+        if not items:
+            items.append(dict(original='', name='', source='', status=''))
+        summarized[code] = items
+
     old_customers = []
     for code in old_codes:
         a = assignments[code]
+        items = summarized[code]
+        names = []
+        for item in items:
+            if item['name'] and item['name'] not in names:
+                names.append(item['name'])
+        origins = [item['source'] for item in items if item['source']]
+        if origins and all(origin == origins[0] for origin in origins):
+            origin = origins[0]
+        elif origins:
+            origin = DEPARTMENT_FROM_COLUMN
+        else:
+            origin = ''
         old_customers.append(dict(
             old_code=code,
             count=sum(1 for _, cells in table if cell_text(cells.get('顧客コード')) == code and not is_deleted(cells.get('削除フラグ'))),
@@ -1242,8 +1443,74 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
             site_id=a.get('site_id'),
             source=a.get('source') or 'none',
             similar=a.get('similar') or [],
-            resolved_department=resolved_departments.get(code, '') if department_source == 'customer_name' else '',
+            resolved_department=names[0] if len(names) == 1 else '',
+            department_origin=origin,
+            departments=[
+                dict(original=item['original'], name=item['name'], source=item['source'])
+                for item in items if item['original'] or item['name'] or item['source']
+            ],
         ))
+
+    grouped = {}
+    name_edits = []
+    for code in old_codes:
+        assign = assignments.get(code) or {}
+        site_id = assign.get('site_id')
+        customer_id = assign.get('customer_id')
+        if customer_id is None or not site_id:
+            continue
+        company = ''
+        for customer in customers:
+            if isinstance(customer, dict) and _same_customer(customer.get('id'), customer_id):
+                company = customer.get('name') or ''
+                break
+        bucket = grouped.setdefault(site_id, dict(
+            customer_id=customer_id,
+            customer_name=company,
+            site_id=site_id,
+            site_name=(nodes.get(site_id) or {}).get('name') or '',
+            rows=[],
+        ))
+        seen_inputs = {department_name_key(site_id, row['original'], row['old_code']) for row in bucket['rows']}
+        for item in summarized[code]:
+            original = item['original']
+            old_code = '' if original else code
+            identity = department_name_key(site_id, original, old_code)
+            if identity in seen_inputs:
+                continue
+            seen_inputs.add(identity)
+            shown = item['name']
+            status = item['status']
+            changed = department_name_changed(original, shown)
+            if not shown:
+                editable = True
+                status = ''
+            elif status == '割当済み' and not changed:
+                editable = False
+            else:
+                editable = True
+            bucket['rows'].append(dict(
+                original=original,
+                name=shown,
+                old_code=old_code,
+                source=item['source'],
+                status=status,
+                editable=editable,
+            ))
+            name_edits.append(dict(
+                site_id=site_id, old_code=old_code, original=original, name=shown,
+            ))
+    department_groups = sorted(
+        grouped.values(),
+        key=lambda row: (row['customer_name'], row['site_name'], row['site_id']),
+    )
+    for group in department_groups:
+        group['rows'].sort(key=lambda row: (row['original'] or row['old_code'], row['name']))
+    versions = {}
+    if desk is not None:
+        versions = _department_tools()._versions_for(
+            desk, org, [customer for customer in customers if isinstance(customer, dict)],
+        )
 
     site_options = [
         dict(id=n['id'], name=n.get('name') or '', customer_id=n['customer_id'], office_code=n.get('office_code') or '')
@@ -1288,7 +1555,10 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
         existing_kid_policy=existing_kid_policy,
         customers=[{'id': x['id'], 'name': x['name'], 'customerCode': x.get('customerCode') or ''} for x in customers],
         sites=site_options,
-        department_source=department_source,
+        department_groups=department_groups,
+        versions=versions,
+        _department_register=department_register,
+        _name_edits=name_edits,
     )
 
 
@@ -1297,8 +1567,15 @@ def _require_customer_file(body):
         raise ValueError('顧客マスタ（Excel／CSV）も選んでください。')
 
 
-def preview(path, data, body, *, org):
-    source = department_source_of(body)
+def _persist_department_names(path, edits):
+    if not edits:
+        return
+    with rental.connection(path) as c:
+        save_department_name_map(c, edits)
+        c.commit()
+
+
+def preview(path, data, body, *, org, desk=None):
     _require_customer_file(body)
     blob, _sheet, table = read_table(body.get('file'), body.get('filename', ''))
     customer_blob, master = parse_customer_master(body.get('customer_file'), body.get('customer_filename', ''))
@@ -1306,9 +1583,12 @@ def preview(path, data, body, *, org):
         path, data, table, master, org,
         site_map=body.get('site_map'),
         existing_kid_policy=body.get('existing_kid_policy') or 'skip',
-        department_source=source,
+        department_names=parse_department_names(body),
+        desk=desk,
     )
     plan.pop('actions', None)
+    plan.pop('_department_register', None)
+    plan.pop('_name_edits', None)
     plan['file_hash'] = file_hash(blob)
     plan['customer_file_hash'] = file_hash(customer_blob)
     plan['max_bytes'] = MAX_BYTES
@@ -1331,8 +1611,7 @@ def backup_rental(path, backup_dir, prefix='rental-before-legacy-import'):
     return str(dest)
 
 
-def apply(path, data, user, body, *, backup_dir, org):
-    source = department_source_of(body)
+def apply(path, data, user, body, *, backup_dir, org, desk=None):
     if body.get('confirm') is not True:
         raise ValueError('プレビューを確認してから取り込んでください。')
     _require_customer_file(body)
@@ -1347,15 +1626,29 @@ def apply(path, data, user, body, *, backup_dir, org):
     policy = body.get('existing_kid_policy') or 'skip'
     plan = build_plan(
         path, data, table, master, org,
-        site_map=body.get('site_map'), existing_kid_policy=policy, department_source=source,
+        site_map=body.get('site_map'), existing_kid_policy=policy,
+        department_names=parse_department_names(body), desk=desk,
     )
     expected = body.get('expected') or {}
     for key in ('import_new', 'import_update', 'errors'):
         if expected.get(key) != plan['counts'].get(key):
             raise ValueError('プレビューと内容が変わりました。もう一度プレビューしてください。')
     actions = plan['actions']
+    register = plan.get('_department_register') or []
+    edits = plan.get('_name_edits') or []
+    prepared = None
+    if desk is not None and register:
+        prepared = _department_tools().prepare_department_registration(
+            desk, data, org, body.get('versions'), register,
+        )
     if not actions:
-        return dict(ok=True, saved=0, counts=plan['counts'], file_hash=digest, customer_file_hash=customer_digest, backup='')
+        if prepared:
+            _department_tools().write_department_registration(desk, data, org, user, prepared)
+        _persist_department_names(path, edits)
+        return dict(
+            ok=True, saved=0, counts=plan['counts'], file_hash=digest,
+            customer_file_hash=customer_digest, backup='', versions=plan.get('versions') or {},
+        )
 
     backup_path = backup_rental(path, backup_dir)
     with rental.connection(path) as c:
@@ -1378,4 +1671,10 @@ def apply(path, data, user, body, *, backup_dir, org):
         except Exception:
             c.rollback()
             raise
-    return dict(ok=True, saved=len(actions), counts=plan['counts'], file_hash=digest, customer_file_hash=customer_digest, backup=backup_path)
+    if prepared:
+        _department_tools().write_department_registration(desk, data, org, user, prepared)
+    _persist_department_names(path, edits)
+    return dict(
+        ok=True, saved=len(actions), counts=plan['counts'], file_hash=digest,
+        customer_file_hash=customer_digest, backup=backup_path, versions=plan.get('versions') or {},
+    )

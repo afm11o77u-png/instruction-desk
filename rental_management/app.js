@@ -2374,15 +2374,33 @@
     })[source] || '取り込まない';
   }
 
-  function legacyDepartmentSource() {
-    const picked = document.querySelector('input[name="legacy-department-source"]:checked');
-    return picked && picked.value === 'customer_name' ? 'customer_name' : 'column';
+  function legacyDepartmentLine(row) {
+    const names = [];
+    const seen = new Set();
+    let origin = '';
+    (row.departments || []).forEach((item) => {
+      const name = String(item?.name || '').trim();
+      if (!name || seen.has(name)) return;
+      seen.add(name);
+      names.push(name);
+      if (!origin && item.source) origin = item.source;
+    });
+    if (!names.length) return '部署なし';
+    return '部署：' + names.join('、') + (origin ? '（' + origin + '）' : '');
   }
 
-  function setLegacyDepartmentDisabled(disabled) {
-    document.querySelectorAll('input[name="legacy-department-source"]').forEach((el) => {
-      el.disabled = !!disabled;
-    });
+  function legacyDepartmentNames(root) {
+    if (!root) return [];
+    return [...root.querySelectorAll('input[data-dept-name]')].map((input) => ({
+      site_id: input.getAttribute('data-site') || '',
+      old_code: input.getAttribute('data-old-code') || '',
+      original: input.getAttribute('data-original') || '',
+      name: input.value || '',
+    }));
+  }
+
+  function legacyDepartmentInput(siteId, dep) {
+    return `<input data-dept-name data-site="${esc(siteId)}" data-old-code="${esc(dep.old_code || '')}" data-original="${esc(dep.original || '')}" value="${esc(dep.name || '')}" maxlength="80" aria-label="部署名">`;
   }
 
   function legacySiteLabel(customerId, siteId) {
@@ -2439,13 +2457,10 @@
     const mapRows = (p.old_customers || []).map((row) => {
       const mapped = p.site_map?.[row.old_code] || {};
       const similar = (row.similar || []).slice(0, 3).join('、');
-      const showDept = p.department_source === 'customer_name';
-      const deptLabel = showDept
-        ? (String(row.resolved_department || '').trim() ? ('部署：' + row.resolved_department) : '部署なし')
-        : '';
+      const deptLabel = legacyDepartmentLine(row);
       return `<div class="legacy-import-map-row">
         <div><strong>${esc(row.old_code)}</strong><small>${esc(row.master_name || '')}・${row.count}行・${esc(legacySourceLabel(row.source))}${similar ? '（参考: ' + esc(similar) + '）' : ''}</small></div>
-        <div>${esc(legacySiteLabel(mapped.customer_id, mapped.site_id))}${deptLabel ? `<small class="legacy-dept-label">${esc(deptLabel)}</small>` : ''}</div>
+        <div>${esc(legacySiteLabel(mapped.customer_id, mapped.site_id))}<small class="legacy-dept-label">${esc(deptLabel)}</small></div>
         <button type="button" data-legacy-map-open="${esc(row.old_code)}">選ぶ</button>
       </div>`;
     }).join('');
@@ -2477,6 +2492,7 @@
       </label>
       <h3>旧顧客コードの行き先</h3>
       <div class="legacy-import-map">${mapRows || '<p class="muted">ありません。</p>'}</div>
+      ${legacyDepartmentGroups(p)}
       <p class="muted">不明な契約区分: ${unknown}</p>
       <p class="muted">特記の振り分け: 社員番号 ${notes.staff_code || 0}・バーコード色 ${notes.barcode_color || 0}・ネーム色 ${notes.name_color || 0}・特記残 ${notes.notes || 0}</p>
       <p class="muted">管理番号なし ${n.employee_code_empty || 0}</p>
@@ -2507,6 +2523,29 @@
       if (cust) cust.value = '';
       renderLegacyPreview();
     });
+  }
+
+  function legacyDepartmentGroups(plan) {
+    const groups = plan?.department_groups || [];
+    if (!groups.length) return '';
+    const blocks = groups.map((group) => {
+      const company = group.customer_name || '';
+      const where = company ? company + ' / ' + (group.site_name || '') : (group.site_name || '');
+      const rows = (group.rows || []).map((dep) => {
+        const field = dep.editable
+          ? legacyDepartmentInput(group.site_id, dep)
+          : `<span>${esc(dep.name || '')}</span>`;
+        const note = !String(dep.original || '').trim() && !String(dep.name || '').trim()
+          ? '部署なし'
+          : [dep.status, dep.source].filter(Boolean).join('・');
+        return `<div class="legacy-import-map-row">
+          <div><strong>${esc(where)}</strong>${note ? `<small class="legacy-dept-label">${esc(note)}</small>` : ''}</div>
+          <div>${field}</div>
+        </div>`;
+      }).join('');
+      return rows;
+    }).join('');
+    return `<h3>部署</h3><div class="legacy-import-map">${blocks}</div>`;
   }
 
   function currentLegacySiteMap() {
@@ -2555,7 +2594,6 @@
     if (!legacyRaw) return notice('契約マスタを選んでください。');
     if (!legacyCustomerRaw) return notice('顧客マスタを選んでください。');
     legacyBusy = true;
-    setLegacyDepartmentDisabled(true);
     try {
       const body = {
         file: legacyRaw,
@@ -2563,9 +2601,11 @@
         customer_file: legacyCustomerRaw,
         customer_filename: legacyCustomerFile?.name || legacyPreview?._customerName || 'customer.xlsx',
         existing_kid_policy: $('#legacy-kid-policy')?.value || legacyPreview?.existing_kid_policy || 'skip',
-        department_source: legacyDepartmentSource()
       };
-      if (reuseMap && legacyPreview) body.site_map = currentLegacySiteMap();
+      if (reuseMap && legacyPreview) {
+        body.site_map = currentLegacySiteMap();
+        body.department_names = legacyDepartmentNames($('#legacy-import-result'));
+      }
       legacyPreview = await api('/api/rental/legacy_import_preview', body);
       legacyPreview._raw = legacyRaw;
       legacyPreview._name = body.filename;
@@ -2578,7 +2618,6 @@
       notice(e.message);
     } finally {
       legacyBusy = false;
-      setLegacyDepartmentDisabled(false);
       renderLegacyPreview();
     }
   }
@@ -2589,8 +2628,8 @@
     const total = (n.import_new || 0) + (n.import_update || 0);
     if (!total) return notice('取り込む行がありません。');
     if (!confirm(total + '件の着用者を取り込みます。よろしいですか？')) return;
+    const departmentNames = legacyDepartmentNames($('#legacy-import-result'));
     legacyBusy = true;
-    setLegacyDepartmentDisabled(true);
     renderLegacyPreview();
     try {
       const result = await api('/api/rental/legacy_import', {
@@ -2602,8 +2641,9 @@
         file_hash: legacyPreview.file_hash,
         customer_file_hash: legacyPreview.customer_file_hash,
         site_map: currentLegacySiteMap(),
+        department_names: departmentNames,
+        versions: legacyPreview.versions || {},
         existing_kid_policy: $('#legacy-kid-policy')?.value || legacyPreview.existing_kid_policy || 'skip',
-        department_source: legacyDepartmentSource(),
         expected: {
           import_new: n.import_new || 0,
           import_update: n.import_update || 0,
@@ -2618,7 +2658,6 @@
       notice(e.message);
     } finally {
       legacyBusy = false;
-      setLegacyDepartmentDisabled(false);
       renderLegacyPreview();
     }
   }
@@ -2750,10 +2789,6 @@
     pop.hidden = true;
   });
 
-  function deptSourceLabel(source) {
-    return source === 'column' ? '契約マスタの部署名列から取り込む' : '顧客名から部署名を取り込む';
-  }
-
   function deptFuzzyNote(match) {
     if (match === 'auto_code_fuzzy') return '（コードほぼ一致）';
     if (match === 'auto_name_fuzzy') return '（名前ほぼ一致）';
@@ -2773,6 +2808,17 @@
     return String(itemKey || '').split('|').slice(2).join('|');
   }
 
+  function missingDepartmentLiveName(row) {
+    const inputs = document.querySelectorAll('#legacy-dept-result input[data-dept-name]');
+    for (const input of inputs) {
+      if ((input.getAttribute('data-original') || '') !== '') continue;
+      if ((input.getAttribute('data-site') || '') !== String(row.site_id || '')) continue;
+      if ((input.getAttribute('data-old-code') || '') !== String(row.old_code || '')) continue;
+      return String(input.value || '').trim();
+    }
+    return String(row.name || '').trim();
+  }
+
   function deptSelectionCounts() {
     const fresh = new Set();
     let assigned = 0;
@@ -2782,6 +2828,13 @@
         assigned += 1;
         if (dep.status === '新規部署') fresh.add(String(site.customer_id) + '\n' + deptKeyFromItem(dep.item_key));
       });
+    });
+    (deptPreview?.missing_departments || []).forEach((row) => {
+      if (row.status === '割当済み') return;
+      const name = missingDepartmentLiveName(row);
+      if (!name) return;
+      assigned += 1;
+      if (row.status !== '既存部署を拠点へ割当') fresh.add(String(row.customer_id) + '\n' + name);
     });
     return { added: fresh.size, assigned };
   }
@@ -2829,10 +2882,15 @@
           ? `<td class="check-cell"><label class="unit-check"><input type="checkbox" data-dept-item value="${esc(dep.item_key)}" ${deptExcluded.has(dep.item_key) ? '' : 'checked'} aria-label="取り込む"></label></td>`
           : '<td></td>';
         const note = deptFuzzyNote(dep.match);
-        const status = note
-          ? `${esc(dep.status)}<small class="legacy-dept-label">${esc(note)}</small>`
-          : esc(dep.status);
-        return `<tr>${cell}<td>${esc(where)}</td><td>${esc(dep.name)}</td><td>${status}</td></tr>`;
+        const statusText = dep.status
+          ? (note ? `${esc(dep.status)}<small class="legacy-dept-label">${esc(note)}</small>` : esc(dep.status))
+          : (note ? `<small class="legacy-dept-label">${esc(note)}</small>` : '');
+        const editable = Object.prototype.hasOwnProperty.call(dep, 'editable') ? !!dep.editable : on;
+        const nameCell = editable
+          ? legacyDepartmentInput(site.site_id, dep)
+          : esc(dep.name);
+        const source = dep.source ? `<small class="legacy-dept-label">${esc(dep.source)}</small>` : '';
+        return `<tr>${cell}<td>${esc(where)}</td><td>${nameCell}${source}</td><td>${statusText}</td></tr>`;
       });
     });
     const allOn = actionable.length > 0 && actionable.every((key) => !deptExcluded.has(key));
@@ -2849,10 +2907,20 @@
         </select>
       </div>`).join('');
     const canApply = (picked.added + picked.assigned) > 0 && !deptBusy;
+    const missing = (p.missing_departments || []).map((row) => {
+      const where = [row.customer_name, row.site_name].filter(Boolean).join(' / ');
+      const field = row.editable === false
+        ? `${esc(row.name || '')}${row.status ? `<small class="legacy-dept-label">${esc(row.status)}</small>` : ''}`
+        : legacyDepartmentInput(row.site_id, row);
+      return `<div class="legacy-import-map-row">
+        <div><strong>${esc(row.old_code)}</strong><small>${esc(where)}${row.master_name ? '・' + esc(row.master_name) : ''}</small></div>
+        <div>${field}</div>
+      </div>`;
+    }).join('');
     out.innerHTML = `
-      <p class="legacy-dept-source-label">${esc(deptSourceLabel(p.department_source))}</p>
       <p class="legacy-import-summary">部署なし ${n.skip_no_department || 0} ／ 新規部署 ${picked.added} ／ 拠点へ割当 ${picked.assigned}</p>
       ${table}
+      ${missing ? `<h3>部署なし</h3><div class="legacy-import-map">${missing}</div>` : ''}
       ${unmapped ? `<h3>拠点未対応</h3><div class="legacy-import-map">${unmapped}</div>` : ''}
       <div class="legacy-import-actions">
         <button type="button" class="primary" id="legacy-dept-apply" ${canApply ? '' : 'disabled'}>確認して部署を取り込む</button>
@@ -2884,6 +2952,9 @@
     });
     document.querySelectorAll('#legacy-dept-result [data-dept-item]').forEach((box) => {
       box.addEventListener('change', paintDeptSelection);
+    });
+    document.querySelectorAll('#legacy-dept-result input[data-dept-name]').forEach((input) => {
+      input.addEventListener('input', paintDeptSelection);
     });
     paintDeptSelection();
   }
@@ -2939,7 +3010,10 @@
         body.file = deptContractRaw;
         body.filename = deptContractFile?.name || deptPreview?._contractName || 'contract.xlsx';
       }
-      if (reuseMap && deptPreview) body.site_map = currentDeptSiteMap();
+      if (reuseMap && deptPreview) {
+        body.site_map = currentDeptSiteMap();
+        body.department_names = legacyDepartmentNames($('#legacy-dept-result'));
+      }
       const next = await api('/api/rental/legacy_department_import_preview', body);
       next._customerRaw = deptCustomerRaw;
       next._customerName = body.customer_filename;
@@ -2965,6 +3039,7 @@
     const total = picked.added + picked.assigned;
     if (!total) return notice('取り込む部署がありません。');
     if (!confirm('新規部署' + picked.added + '件、拠点への割り当て' + picked.assigned + '件を取り込みます。よろしいですか？')) return;
+    const departmentNames = legacyDepartmentNames($('#legacy-dept-result'));
     deptBusy = true;
     renderDeptPreview();
     try {
@@ -2974,10 +3049,11 @@
         confirm: true,
         customer_file_hash: deptPreview.customer_file_hash,
         site_map: currentDeptSiteMap(),
+        department_names: departmentNames,
         versions: deptPreview.versions || {},
         excluded: [...deptExcluded]
       };
-      if (deptPreview.department_source === 'column') {
+      if (deptPreview.file_hash) {
         body.file = deptPreview._contractRaw;
         body.filename = deptPreview._contractName;
         body.file_hash = deptPreview.file_hash;
@@ -3024,13 +3100,6 @@
     renderDeptPreview();
   });
   $('#legacy-dept-preview')?.addEventListener('click', () => runDeptPreview(false));
-  document.querySelectorAll('input[name="legacy-department-source"]').forEach((el) => {
-    el.addEventListener('change', () => {
-      if (!el.checked || !legacyPreview || legacyBusy) return;
-      // 取り込み元が変わると拠点の自動判定も変わるので、前回の対応表は使わず取り直す。
-      runLegacyPreview(false);
-    });
-  });
   $('#legacy-customer-pick-close')?.addEventListener('click', () => $('#legacy-customer-pick')?.close());
   $('#legacy-customer-pick-search')?.addEventListener('input', renderLegacyCustomerPickList);
   document.addEventListener('click', (e) => {

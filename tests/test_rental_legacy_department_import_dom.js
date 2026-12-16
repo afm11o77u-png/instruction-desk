@@ -23,7 +23,38 @@ async function settle() {
   }
 }
 
+function missingOnlyPlan() {
+  return {
+    department_source: 'customer_name',
+    site_departments: [],
+    missing_departments: [
+      {
+        old_code: 'B1', master_name: '札幌店', customer_id: 1, customer_name: '会社A',
+        site_id: 'site-sap', site_name: '札幌店', original: '', name: '',
+        status: '', editable: true,
+      },
+      {
+        old_code: 'B2', master_name: '函館店', customer_id: 1, customer_name: '会社A',
+        site_id: 'site-hak', site_name: '函館店', original: '', name: '製造',
+        status: '割当済み', editable: false,
+      },
+    ],
+    unmapped: [],
+    counts: { skip_no_department: 2, added: 0, assigned: 0 },
+    customer_file_hash: 'hash-customer',
+    file_hash: '',
+    versions: { 1: { version: 0, organization_version: 2, target_versions: { 'site-sap': 0 } } },
+    site_map: { B1: { customer_id: 1, site_id: 'site-sap' }, B2: { customer_id: 1, site_id: 'site-hak' } },
+    customers: [{ id: 1, name: '会社A', customerCode: 'A' }],
+    sites: [
+      { id: 'site-sap', name: '札幌店', customer_id: 1, office_code: '' },
+      { id: 'site-hak', name: '函館店', customer_id: 1, office_code: '' },
+    ],
+  }
+}
+
 function planFor(body) {
+  if (body.customer_filename === 'missing.xlsx') return missingOnlyPlan()
   const source = body.file ? 'column' : 'customer_name'
   if (source === 'column') {
     return {
@@ -34,9 +65,9 @@ function planFor(body) {
         site_id: 'site-sap',
         site_name: '札幌店',
         departments: [
-          { name: '製造', status: '新規部署', item_key: '1|site-sap|製造' },
-          { name: '営業', status: '割当済み', item_key: '1|site-sap|営業' },
-          { name: '総務', status: '既存部署を拠点へ割当', item_key: '1|site-sap|総務' },
+          { name: '製造', original: '製造', source: '部署名列', status: '新規部署', item_key: '1|site-sap|製造', editable: true },
+          { name: '営業', original: '営業', source: '部署名列', status: '割当済み', item_key: '1|site-sap|営業', editable: false },
+          { name: '総務', original: '総務', source: '部署名列', status: '既存部署を拠点へ割当', item_key: '1|site-sap|総務', editable: true },
         ],
       }],
       unmapped: [],
@@ -58,8 +89,8 @@ function planFor(body) {
         site_id: 'site-sap',
         site_name: '札幌店',
         departments: [
-          { name: '営業部', status: '新規部署', item_key: '1|site-sap|営業部', match: 'auto_name' },
-          { name: '製造', status: '割当済み', item_key: '1|site-sap|製造', match: 'auto_code' },
+          { name: '営業部', original: '営業部', source: '顧客名', status: '新規部署', item_key: '1|site-sap|営業部', match: 'auto_name', editable: true },
+          { name: '製造', original: '製造', source: '顧客名', status: '割当済み', item_key: '1|site-sap|製造', match: 'auto_code', editable: false },
         ],
       },
       {
@@ -68,8 +99,8 @@ function planFor(body) {
         site_id: 'site-hak',
         site_name: '函館店',
         departments: [
-          { name: '営業部', status: '新規部署', item_key: '1|site-hak|営業部', match: 'auto_code_fuzzy' },
-          { name: '総務', status: '既存部署を拠点へ割当', item_key: '1|site-hak|総務', match: 'auto_name_fuzzy' },
+          { name: '営業部', original: '営業部', source: '顧客名', status: '新規部署', item_key: '1|site-hak|営業部', match: 'auto_code_fuzzy', editable: true },
+          { name: '総務', original: '総務', source: '顧客名', status: '既存部署を拠点へ割当', item_key: '1|site-hak|総務', match: 'auto_name_fuzzy', editable: true },
         ],
       },
     ],
@@ -173,17 +204,24 @@ function setFile(window, id, name) {
   assert.ok(customerOnly[0].body.customer_file)
   assert.strictEqual(Object.prototype.hasOwnProperty.call(customerOnly[0].body, 'file'), false)
   const result = document.getElementById('legacy-dept-result').textContent
-  assert.ok(result.includes('顧客名から部署名を取り込む'))
-  assert.ok(result.includes('営業部'))
+  assert.strictEqual(result.includes('顧客名から部署名を取り込む'), false)
+  assert.strictEqual(result.includes('契約マスタの部署名列から取り込む'), false)
   assert.ok(result.includes('新規部署'))
   assert.ok(result.includes('札幌店'))
   assert.ok(result.includes('部署なし 1'))
   function deptRow(site, name) {
     return [...document.querySelectorAll('#legacy-dept-result tbody tr')].find((tr) => {
       const cells = [...tr.children]
-      return cells[1].textContent.includes(site) && cells[2].textContent === name
+      const field = cells[2].querySelector('input[data-dept-name]')
+      const label = cells[2].querySelector('small.legacy-dept-label')
+      const shown = field
+        ? field.value
+        : cells[2].textContent.replace(label ? label.textContent : '', '')
+      return cells[1].textContent.includes(site) && shown === name
     })
   }
+  assert.strictEqual(deptRow('札幌店', '営業部').querySelector('td:nth-child(3) small.legacy-dept-label').textContent, '顧客名')
+  assert.strictEqual(deptRow('札幌店', '営業部').querySelector('input[data-dept-name]').value, '営業部')
   assert.strictEqual(deptRow('札幌店', '営業部').textContent.includes('ほぼ一致'), false)
   assert.strictEqual(deptRow('札幌店', '製造').textContent.includes('ほぼ一致'), false)
   assert.ok(deptRow('函館店', '営業部').textContent.includes('（コードほぼ一致）'))
@@ -250,8 +288,9 @@ function setFile(window, id, name) {
   assert.ok(both[1].body.customer_file)
   assert.ok(both[1].body.file)
   const column = document.getElementById('legacy-dept-result').textContent
-  assert.ok(column.includes('契約マスタの部署名列から取り込む'))
-  assert.ok(column.includes('製造'))
+  assert.strictEqual(column.includes('契約マスタの部署名列から取り込む'), false)
+  assert.strictEqual(deptRow('札幌店', '製造').querySelector('td:nth-child(3) small.legacy-dept-label').textContent, '部署名列')
+  assert.strictEqual(deptRow('札幌店', '製造').querySelector('input[data-dept-name]').value, '製造')
   assert.strictEqual(column.includes('ほぼ一致'), false)
   const doneColumn = [...document.querySelectorAll('#legacy-dept-result tbody tr')].find((tr) => tr.textContent.includes('割当済み'))
   assert.ok(doneColumn)
@@ -277,6 +316,46 @@ function setFile(window, id, name) {
   assert.ok(state.calls.filter((call) => call.url.startsWith('/api/rental/catalog')).length >= 2)
   assert.ok(document.getElementById('notice').textContent.includes('1件追加'))
   assert.ok(document.getElementById('notice').textContent.includes('1件割り当て'))
+
+  const missingState = { calls: [] }
+  const missingWindow = await boot(missingState)
+  const missingDocument = missingWindow.document
+  setFile(missingWindow, 'legacy-dept-customer-file', 'missing.xlsx')
+  missingDocument.getElementById('legacy-dept-preview').click()
+  await settle()
+  const applyButton = missingDocument.getElementById('legacy-dept-apply')
+  assert.strictEqual(applyButton.disabled, true)
+  const doneOnly = [...missingDocument.querySelectorAll('#legacy-dept-result .legacy-import-map-row')]
+    .find((row) => row.textContent.includes('B2'))
+  assert.ok(doneOnly)
+  assert.strictEqual(doneOnly.querySelector('input'), null)
+  assert.ok(doneOnly.textContent.includes('製造'))
+  assert.ok(doneOnly.textContent.includes('割当済み'))
+  const nameInput = missingDocument.querySelector('#legacy-dept-result input[data-dept-name]')
+  assert.ok(nameInput)
+  assert.strictEqual(nameInput.getAttribute('data-old-code'), 'B1')
+  nameInput.value = '営業部'
+  nameInput.dispatchEvent(new missingWindow.Event('input', { bubbles: true }))
+  assert.strictEqual(applyButton.disabled, false)
+  assert.strictEqual(
+    missingDocument.querySelector('#legacy-dept-result .legacy-import-summary').textContent,
+    '部署なし 2 ／ 新規部署 1 ／ 拠点へ割当 1',
+  )
+  nameInput.value = ' '
+  nameInput.dispatchEvent(new missingWindow.Event('input', { bubbles: true }))
+  assert.strictEqual(applyButton.disabled, true)
+  nameInput.value = '営業部'
+  nameInput.dispatchEvent(new missingWindow.Event('input', { bubbles: true }))
+  let missingConfirm = ''
+  missingWindow.confirm = (message) => { missingConfirm = message; return true }
+  applyButton.click()
+  await settle()
+  const missingApplied = missingState.calls.filter((call) => call.url === '/api/rental/legacy_department_import')
+  assert.strictEqual(missingApplied.length, 1)
+  assert.strictEqual(missingConfirm, '新規部署1件、拠点への割り当て1件を取り込みます。よろしいですか？')
+  assert.deepStrictEqual(missingApplied[0].body.department_names, [{
+    site_id: 'site-sap', old_code: 'B1', original: '', name: '営業部',
+  }])
   console.log('ok')
 })().catch((error) => {
   console.error(error)

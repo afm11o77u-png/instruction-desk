@@ -205,6 +205,14 @@ def initialize(path):
                 map_cols={r[1] for r in c.execute('PRAGMA table_info(legacy_import_customer_map)')}
                 if 'site_id' not in map_cols:
                     c.execute("ALTER TABLE legacy_import_customer_map ADD COLUMN site_id TEXT NOT NULL DEFAULT ''")
+                c.execute("""CREATE TABLE IF NOT EXISTS legacy_import_department_name_map(
+                    site_id TEXT NOT NULL,
+                    old_code TEXT NOT NULL DEFAULT '',
+                    original_key TEXT NOT NULL DEFAULT '',
+                    name TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY(site_id, old_code, original_key)
+                )""")
                 version=c.execute("SELECT value FROM rental_meta WHERE key='schema_version'").fetchone()[0]
                 if version=='1':
                     c.execute('INSERT OR IGNORE INTO wearer_contracts SELECT id,contract_id FROM wearers WHERE contract_id IS NOT NULL')
