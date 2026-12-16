@@ -86,7 +86,7 @@ class LabelTicketBarcodeWiringTest(unittest.TestCase):
         self.assertIn('labelticketlegacybarcodestatus', body)
 
     def test_sheet_cache_busted(self):
-        self.assertIn('src="/sheet.js?v=20261210_ticket_legacybc"', INDEX)
+        self.assertIn('src="/sheet.js?v=20261216_list_fit"', INDEX)
 
     def test_dom_unit(self):
         _ensure_jsdom()
