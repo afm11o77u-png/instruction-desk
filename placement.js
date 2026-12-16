@@ -219,7 +219,7 @@ function openPlacementPrint(item){
 }
 
 let stockSection='list'
-// 現場３（管理者・閲覧フラグなし）は在庫管理のうち「石狩倉庫2F 棚番号」だけ（サーバー側もほかは断る）
+// 現場３（管理者・閲覧フラグなし）は在庫管理のうち「在庫場所」だけ（サーバー側もほかは断る）
 function stockShelvesOnly(){return currentUser?.role==='floor3'&&!currentUser.manage&&!currentUser.overview}
 function normalizeStockSection(section){
   if(stockShelvesOnly())return 'ishikari-shelves'

@@ -1295,7 +1295,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         shelves_only = stock_shelves_only(u)
         if not shelves_only and not can_open_stock(u): return self.reply(403, {'error':'在庫管理は主管理者と管理者、倉庫担当が使用します。'})
         if shelves_only and path not in STOCK_SHELVES_ONLY_PATHS:
-            return self.reply(403, {'error':'現場３は在庫管理の「石狩倉庫2F 棚番号」だけを見られます。'})
+            return self.reply(403, {'error':'現場３は在庫管理の「在庫場所」だけを見られます。'})
         # overview-only and 倉庫担当 are read-only for stock quantity changes. 現場３（棚番号だけ）も見るだけ。
         can_write = False if shelves_only else stock_can_write(u)
         actor = {'id': u['id'], 'name': u['name'], 'role': u['role'], 'manage': int(bool(_flag(u, 'manage')))}
