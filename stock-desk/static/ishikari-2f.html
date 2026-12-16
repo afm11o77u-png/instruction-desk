@@ -21,7 +21,11 @@ a{color:#185b3b}header a{padding:7px 12px;border:1px solid #b9d1c3;border-radius
 .map{display:grid;width:max-content;padding:12px}
 .cell{display:flex;align-items:center;justify-content:center;text-align:center;min-width:0;min-height:0;overflow:hidden;padding:2px;line-height:1.18}
 .cell span{overflow-wrap:anywhere;white-space:pre-line;max-width:100%}
-.cell.vertical{position:relative}.cell.vertical span{position:absolute;width:max-content;max-width:none;transform:rotate(-90deg);white-space:nowrap}
+.cell.dir-l,.cell.dir-r{position:relative}
+.cell.dir-l span,.cell.dir-r span{position:absolute;width:max-content;max-width:none;white-space:pre-line}
+.cell.dir-l span{transform:rotate(-90deg)}
+.cell.dir-r span{transform:rotate(90deg)}
+.cell.dir-v span{writing-mode:vertical-rl;text-orientation:upright;white-space:pre-line;max-width:none;max-height:100%;min-height:0}
 .controls{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:10px}
 input{font:inherit;padding:6px 8px;border:1px solid #a7c1b1;border-radius:5px}
 table{border-collapse:collapse;width:auto}
@@ -30,11 +34,10 @@ th{background:#e2eee5}
 #items td:first-child{white-space:normal;min-width:8em;max-width:15em}
 [hidden]{display:none!important}
 body.editing{padding-bottom:90px}
-.cell.selected{outline:3px solid #d9822b;outline-offset:-2px;z-index:2}
+.cell.selected{outline:3px solid #d9822b;outline-offset:-2px;z-index:2;position:relative}
 body.editing .cell{cursor:move;touch-action:none;user-select:none}
 body.editing .map{touch-action:none}
 .cell .resize{position:absolute;right:0;bottom:0;width:12px;height:12px;background:#d9822b;cursor:nwse-resize;z-index:3}
-.cell.selected:not(.vertical){position:relative}
 header button,#block-editor button,#editbar button,#directory button{font:inherit;padding:7px 12px;border:1px solid #b9d1c3;border-radius:7px;background:#fff;color:#185b3b;cursor:pointer}
 button.primary{background:#185b3b!important;color:#fff!important;border-color:#185b3b!important}
 button:disabled{opacity:.5;cursor:default}
@@ -45,6 +48,7 @@ button:disabled{opacity:.5;cursor:default}
 .fieldrow label{display:flex;flex-direction:column;font-size:13px;gap:2px}
 .fieldrow label.check{flex-direction:row;align-items:center;gap:4px}
 .fieldrow input[type=number]{width:80px}.fieldrow textarea{font:inherit;width:260px;padding:6px 8px;border:1px solid #a7c1b1;border-radius:5px}
+.fieldrow select{font:inherit;font-size:13px;padding:4px 6px;border:1px solid #a7c1b1;border-radius:5px;background:#fff;color:#203b30}
 .hint{font-size:13px;color:#4d6b5c;margin:4px 0}.hint.warn{color:#a3261b;font-weight:700}
 table.linked{min-width:0;width:auto}table.linked input{width:150px}
 #items input{box-sizing:content-box;padding:4px 6px}
@@ -78,6 +82,6 @@ body.route-input .map .cell{cursor:crosshair}
 <div class="table-scroll" tabindex="0"><table><thead><tr><th>名称</th><th>棚番号</th><th>名称別の枝番号</th><th>棚全体の枝番号</th><th>ラック</th><th>確認事項</th><th id="items-head-op" hidden>操作</th></tr></thead><tbody id="items"></tbody></table></div>
 <button type="button" id="item-add" hidden>＋ 行を追加</button></section>
 <div id="editbar" hidden><span id="edit-status" role="status"></span><span id="rename-box" hidden><input id="warehouse-name" maxlength="40" aria-label="倉庫の名前"><button type="button" id="warehouse-rename">名前を変更</button></span><label><input type="checkbox" id="link-names" checked> 図と一覧を連動する（名称・棚番号・追加・削除）</label><button type="button" id="edit-cancel">取消（保存済みに戻す）</button><button type="button" id="edit-save" class="primary">保存</button></div>
-<script src="ishikari-2f.js?v=20261216_warehouse_switch"></script>
+<script src="ishikari-2f.js?v=20261216_text_direction"></script>
 <script src="/view-as-banner.js"></script></body>
 </html>

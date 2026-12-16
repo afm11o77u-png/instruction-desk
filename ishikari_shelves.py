@@ -30,6 +30,23 @@ MAX_ITEMS = 3000
 MAX_TEXT = 200
 COLOR = re.compile(r'#[0-9A-Fa-f]{6}')
 ITEM_FIELDS = ('name', 'shelf', 'branch', 'all_branch', 'rack', 'note')
+TEXT_DIRS = ('h', 'v', 'l', 'r')  # 横書き / 縦書き（上から下・改行は左列）/ 左に90° / 右に90°
+TEXT_ROTATION = {'h': 0, 'v': 255, 'l': 90, 'r': 180}  # 255 は Excel の縦書き。180 は下向き90°
+
+
+def block_dir(block):
+    """文字の向き。dir が無ければ、以前の vertical が true のとき l、そうでなければ h。"""
+    raw = block.get('dir') if isinstance(block, dict) else None
+    if raw in TEXT_DIRS:
+        return raw
+    return 'l' if isinstance(block, dict) and bool(block.get('vertical')) else 'h'
+
+
+def _checked_dir(block):
+    raw = block.get('dir') if isinstance(block, dict) else None
+    if isinstance(block, dict) and 'dir' in block and raw is not None and raw not in TEXT_DIRS:
+        raise ValueError(f'配置図「{block.get("text", "")}」の文字の向きを確認してください。')
+    return block_dir(block)
 
 
 def seed():
@@ -118,8 +135,10 @@ def validate(data, base=None):
         border = b.get('border', '')
         if not isinstance(border, str) or not re.fullmatch(r't?r?b?l?', border):
             raise ValueError(f'配置図「{b.get("text", "")}」の枠線を確認してください。')
+        direction = _checked_dir(b)
         out_blocks.append(dict(id=bid, r=r, c=col, rs=rs, cs=cs, text=_text(b.get('text'), '配置図の文字'),
-                               size=round(float(size), 1), bg=bg, fg=fg, border=border, vertical=bool(b.get('vertical'))))
+                               size=round(float(size), 1), bg=bg, fg=fg, border=border,
+                               vertical=direction != 'h', dir=direction))
     taken = {}
     for blk in out_blocks:
         for r in range(blk['r'], blk['r'] + blk['rs']):
@@ -317,7 +336,7 @@ def build_xlsx(data, use_template=True):
         head.value = b['text']
         head.font = Font(name='Meiryo', bold=True, size=round(b['size'] * 0.75 * 2) / 2, color='FF' + b['fg'][1:].upper())
         head.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True,
-                                   text_rotation=90 if b['vertical'] else 0)
+                                   text_rotation=TEXT_ROTATION[block_dir(b)])
         if bottom > top or right > left:
             ws.merge_cells(f'{_col(left)}{top}:{_col(right)}{bottom}')
     # 一覧：5行目が見出し、6行目から
