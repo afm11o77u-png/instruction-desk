@@ -200,6 +200,98 @@ class DepartmentImportTest(unittest.TestCase):
         self.assertEqual(set(sapporo), {saved['製造'], saved['営業']})
         self.assertEqual(hakodate, [saved['製造']])
 
+    def test_is_year_month(self):
+        year_months = (
+            '2022.10',
+            '2022.1',
+            '2022/10',
+            '2022-04',
+            '2022年10月',
+            '2022年10',
+            '２０２２．１０',
+            '２０２２／１０',
+            '２０２２－０４',
+            ' 2022.10 ',
+            '　２０２２．１０　',
+        )
+        for text in year_months:
+            with self.subTest(text=text):
+                self.assertTrue(dept._is_year_month(text))
+        others = (
+            '2022.10 営業部',
+            '営業部2022',
+            '第2課',
+            '2022',
+            '13.10',
+            '2022.13',
+            '2022.10.01',
+            '2022.10月',
+            '2022.00',
+            '1899.12',
+            '2100.01',
+        )
+        for text in others:
+            with self.subTest(text=text):
+                self.assertFalse(dept._is_year_month(text))
+
+    def test_column_skips_year_month_department(self):
+        body = dict(
+            customer_file=_customer_file([
+                dict(顧客コード='B1', 顧客名='札幌店', 請求先コード='', 削除フラグ=''),
+                dict(顧客コード='B2', 顧客名='函館店', 請求先コード='', 削除フラグ=''),
+            ]),
+            customer_filename='customer.xlsx',
+            file=_contract_file([
+                dict(顧客コード='B1', 部署名='2022.10', 削除フラグ='', 退社フラグ=''),
+                dict(顧客コード='B1', 部署名='営業', 削除フラグ='', 退社フラグ=''),
+                dict(顧客コード='B2', 部署名='総務', 削除フラグ='', 退社フラグ=''),
+            ]),
+            filename='contract.xlsx',
+        )
+        plan = self.preview(body)
+        self.assertEqual(plan['department_source'], 'column')
+        self.assertEqual(plan['counts']['skip_no_department'], 1)
+        listed = {
+            (row['site_name'], dep['name'])
+            for row in plan['site_departments']
+            for dep in row['departments']
+        }
+        self.assertEqual(listed, {('札幌店', '営業'), ('函館店', '総務')})
+        shown = json.dumps(
+            dict(site_departments=plan['site_departments'], unmapped=plan['unmapped']),
+            ensure_ascii=False,
+        )
+        self.assertNotIn('2022.10', shown)
+        result = self.apply(body, plan)
+        self.assertEqual(result['counts']['skip_no_department'], 1)
+        self.assertEqual(set(self.names()), {'営業', '総務'})
+        self.assertNotIn('2022.10', self.names())
+
+    def test_customer_name_skips_year_month_department(self):
+        body = dict(
+            customer_file=_customer_file([
+                dict(顧客コード='A1', 顧客名='札幌店 2022.10', 請求先コード='', 削除フラグ=''),
+                dict(顧客コード='A2', 顧客名='札幌店 営業部', 請求先コード='', 削除フラグ=''),
+            ]),
+            customer_filename='customer.xlsx',
+        )
+        plan = self.preview(body)
+        self.assertEqual(plan['department_source'], 'customer_name')
+        self.assertEqual(plan['counts']['skip_no_department'], 1)
+        listed = {
+            (row['site_name'], dep['name'])
+            for row in plan['site_departments']
+            for dep in row['departments']
+        }
+        self.assertEqual(listed, {('札幌店', '営業部')})
+        shown = json.dumps(
+            dict(site_departments=plan['site_departments'], unmapped=plan['unmapped']),
+            ensure_ascii=False,
+        )
+        self.assertNotIn('2022.10', shown)
+        result = self.apply(body, plan)
+        self.assertEqual(self.names(), ['営業部'])
+
     def test_contract_file_without_customer_master_is_rejected(self):
         body = dict(file=_contract_file([dict(顧客コード='B1', 部署名='製造', 削除フラグ='', 退社フラグ='')]), filename='c.xlsx')
         with self.assertRaises(ValueError) as preview_error:
