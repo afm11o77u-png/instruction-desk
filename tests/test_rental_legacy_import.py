@@ -1066,12 +1066,13 @@ class LooseSiteMatchTest(unittest.TestCase):
             nodes.append(node)
         return dict(nodes=nodes)
 
-    def match(self, old_code, name, sites, billing=''):
+    def match(self, old_code, name, sites, billing='', *, master=True):
         org = self.org(sites)
         pool = [node for node in org['nodes'] if node['kind'] == 'site']
-        row = dict(name=name, billing=billing)
+        row = dict(name=name, billing=billing) if master else None
         return legacy.auto_match_site(
-            old_code, row, pool, legacy._company_of_builder(org), self.customers(), {old_code: row},
+            old_code, row, pool, legacy._company_of_builder(org), self.customers(),
+            {old_code: row} if row else {},
         )
 
     def test_loose_code_keeps_letters_and_strips_leading_zeros(self):
@@ -1081,6 +1082,7 @@ class LooseSiteMatchTest(unittest.TestCase):
         self.assertEqual(legacy._loose_code('店'), '')
         self.assertEqual(legacy._loose_code('000'), '0')
         self.assertEqual(legacy._loose_code('１２３４店'), '1234')
+        self.assertEqual(legacy._loose_code('1234.0'), '1234')
 
     def test_loose_name_drops_company_marks_and_shop_suffix(self):
         self.assertEqual(legacy._loose_name('株式会社テスト 札幌店'), 'テスト札幌')
@@ -1090,18 +1092,38 @@ class LooseSiteMatchTest(unittest.TestCase):
         self.assertEqual(legacy._loose_name('有明店'), '有明')
         self.assertEqual(legacy._loose_name('店'), '')
 
-    def test_fuzzy_code_matches_one_site_and_stops_when_several_match(self):
+    def test_store_name_wins_over_fuzzy_code(self):
+        node, source, similar = self.match('1234', '札幌店', [
+            dict(id='named', name='札幌店', customer_id=1, office_code=''),
+            dict(id='coded', name='別拠点', customer_id=1, office_code='1234店'),
+        ])
+        self.assertEqual((node['id'], source, similar), ('named', 'auto_name', []))
+        node, source, similar = self.match('1234', '札幌店', [
+            dict(id='named', name='札幌店', customer_id=1, office_code='1234店'),
+            dict(id='other', name='函館店', customer_id=1, office_code='01234'),
+        ])
+        self.assertEqual((node['id'], source, similar), ('named', 'auto_name', []))
+
+    def test_fuzzy_code_runs_only_after_name_misses(self):
         node, source, similar = self.match('1234', '無関係な名前ZZZ', [
             dict(id='s1', name='番号店', customer_id=1, office_code='1234店'),
         ])
         self.assertEqual((node['id'], source, similar), ('s1', 'auto_code_fuzzy', []))
-        node, source, similar = self.match('1234', '札幌店', [
-            dict(id='s1', name='札幌店', customer_id=1, office_code='1234店'),
-            dict(id='s2', name='函館店', customer_id=1, office_code='01234'),
+        node, source, similar = self.match('1234', '無関係な名前ZZZ', [
+            dict(id='s1', name='番号店', customer_id=1, office_code='1234店'),
+            dict(id='s2', name='別の店', customer_id=1, office_code='01234'),
         ])
         self.assertIsNone(node)
         self.assertEqual(source, 'ambiguous')
-        self.assertEqual(similar, ['札幌店', '函館店'])
+        self.assertEqual(similar, ['番号店', '別の店'])
+        node, source, similar = self.match('1234', '', [
+            dict(id='s1', name='番号店', customer_id=1, office_code='1234店'),
+        ], master=False)
+        self.assertEqual((node['id'], source, similar), ('s1', 'auto_code_fuzzy', []))
+        node, source, similar = self.match('9999', '', [
+            dict(id='s1', name='番号店', customer_id=1, office_code='1234店'),
+        ], master=False)
+        self.assertEqual((node, source, similar), (None, 'no_master', []))
 
     def test_exact_code_wins_before_fuzzy(self):
         node, source, similar = self.match('1234', '別名でもよい', [

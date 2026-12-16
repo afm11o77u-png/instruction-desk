@@ -768,8 +768,10 @@ _NAME_RATIO_GAP = 0.10
 
 
 def _loose_code(value):
-    """コードのほぼ一致用。NFKCのあと英数字だけ残し、先頭の0を外す。"""
-    text = unicodedata.normalize('NFKC', str(value or ''))
+    """コードのほぼ一致用。NFKCのあと、数値の末尾 .0 を外し、英数字だけ残して先頭の0を外す。"""
+    text = unicodedata.normalize('NFKC', str(value or '')).strip()
+    if text.endswith('.0'):
+        text = text[:-2]
     text = re.sub(r'[^0-9A-Za-z]', '', text).lower()
     if not text or not text[0].isdigit():
         return text
@@ -823,13 +825,6 @@ def _name_fuzzy_site(store, sites, master_row, customers, master_by_code):
     return None
 
 
-def _none_or_name_fuzzy(store, master_row, sites, customers, master_by_code, similar):
-    hit = _name_fuzzy_site(store, sites, master_row, customers, master_by_code)
-    if hit:
-        return hit, 'auto_name_fuzzy', []
-    return None, 'none', similar[:5]
-
-
 def _billing_company_ids(billing, customers, master_by_code):
     if not billing:
         return None
@@ -856,6 +851,35 @@ def auto_match_site(old_code, master_row, sites, company_of, customers, master_b
         return code_hits[0], 'auto_code', []
     if len(code_hits) > 1:
         return None, 'ambiguous', [n.get('name') or '' for n in code_hits[:5]]
+
+    store = ''
+    if not master_row:
+        pending = (None, 'no_master', [])
+    else:
+        store = store_name_from_customer(master_row['name']) if store_name is None else store_name
+        if not store:
+            pending = (None, 'no_name', [])
+        else:
+            def try_find(pool):
+                return site_name_key.find(store, '', pool, company_of)
+
+            node, how, similar = try_find(sites)
+            if node:
+                return node, 'auto_name', []
+            if how.startswith('同じ名前'):
+                narrowed_ids = _billing_company_ids(master_row.get('billing'), customers, master_by_code)
+                if not narrowed_ids:
+                    return None, 'ambiguous', similar[:5]
+                pool = [n for n in sites if n.get('customer_id') in narrowed_ids]
+                node2, how2, similar2 = try_find(pool)
+                if node2:
+                    return node2, 'auto_name', []
+                if how2.startswith('同じ名前'):
+                    return None, 'ambiguous', similar2[:5]
+                pending = (None, 'none', similar2[:5])
+            else:
+                pending = (None, 'none', similar[:5])
+
     loose = _loose_code(old_code)
     if loose:
         loose_hits = [n for n in sites if _loose_code(n.get('office_code')) == loose]
@@ -863,30 +887,11 @@ def auto_match_site(old_code, master_row, sites, company_of, customers, master_b
             return loose_hits[0], 'auto_code_fuzzy', []
         if len(loose_hits) > 1:
             return None, 'ambiguous', [n.get('name') or '' for n in loose_hits[:5]]
-    if not master_row:
-        return None, 'no_master', []
-    store = store_name_from_customer(master_row['name']) if store_name is None else store_name
-    if not store:
-        return None, 'no_name', []
-
-    def try_find(pool):
-        return site_name_key.find(store, '', pool, company_of)
-
-    node, how, similar = try_find(sites)
-    if node:
-        return node, 'auto_name', []
-    if how.startswith('同じ名前'):
-        narrowed_ids = _billing_company_ids(master_row.get('billing'), customers, master_by_code)
-        if narrowed_ids:
-            pool = [n for n in sites if n.get('customer_id') in narrowed_ids]
-            node2, how2, similar2 = try_find(pool)
-            if node2:
-                return node2, 'auto_name', []
-            if how2.startswith('同じ名前'):
-                return None, 'ambiguous', similar2[:5]
-            return _none_or_name_fuzzy(store, master_row, sites, customers, master_by_code, similar2)
-        return None, 'ambiguous', similar[:5]
-    return _none_or_name_fuzzy(store, master_row, sites, customers, master_by_code, similar)
+    if master_row and store:
+        hit = _name_fuzzy_site(store, sites, master_row, customers, master_by_code)
+        if hit:
+            return hit, 'auto_name_fuzzy', []
+    return pending
 
 
 def resolve_assignments(old_codes, master, org, customers, remembered, site_map=None, *, department_source='column', data=None):
