@@ -322,6 +322,7 @@ def _build(desk, rental_path, data, body, org):
             key=key,
             status=status,
             department_id=existing.get('id') if existing else '',
+            match=assign.get('source') or '',
         ))
         site_map_out[code] = dict(customer_id=customer_id, site_id=site_id)
 
@@ -353,6 +354,7 @@ def _build(desk, rental_path, data, body, org):
             name=item['name'],
             status=item['status'],
             item_key=_item_key(item['customer_id'], item['site_id'], item['key']),
+            match=item.get('match') or '',
         ))
     site_departments = sorted(
         grouped.values(),

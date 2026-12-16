@@ -315,6 +315,31 @@ class LegacyImportTest(unittest.TestCase):
         self.assertEqual(plan['site_map']['S001']['site_id'], 'site-sap')
         self.assertEqual(plan['old_customers'][0]['source'], 'auto_code')
 
+    def test_fuzzy_site_matches_count_as_auto(self):
+        self.org['nodes'].extend([
+            dict(id='site-num', kind='site', name='番号店', customer_id=1, parent_id='co1', office_code='1234店'),
+            dict(id='site-test', kind='site', name='テスト札幌', customer_id=1, parent_id='co1', office_code='ZZ9'),
+        ])
+        customers = [
+            dict(顧客コード='1234', 顧客名='無関係な名前ZZZ', 請求先コード='', 削除フラグ=''),
+            dict(顧客コード='NAME1', 顧客名='株式会社テスト 札幌店', 請求先コード='', 削除フラグ=''),
+        ]
+        contract = [
+            dict(KID='KF1', 顧客コード='1234', 契約区分='P', 部署名='営業部', 個人コード='6001あ', 個人名='あ',
+                 レンタル開始日='2024-04-01'),
+            dict(KID='KF2', 顧客コード='NAME1', 契約区分='P', 部署名='営業部', 個人コード='6002い', 個人名='い',
+                 レンタル開始日='2024-04-01'),
+        ]
+        plan, *_ = self.preview(contract_rows=contract, customer_rows=customers)
+        by_code = {row['old_code']: row for row in plan['old_customers']}
+        self.assertEqual(by_code['1234']['source'], 'auto_code_fuzzy')
+        self.assertEqual(by_code['1234']['site_id'], 'site-num')
+        self.assertEqual(by_code['NAME1']['source'], 'auto_name_fuzzy')
+        self.assertEqual(by_code['NAME1']['site_id'], 'site-test')
+        self.assertEqual(plan['counts']['assign_auto_codes'], 2)
+        self.assertEqual(plan['counts']['assign_auto_wearers'], 2)
+        self.assertEqual(plan['counts']['assign_none_codes'], 0)
+
     def test_customer_master_deleted_not_used(self):
         rows = [
             dict(顧客コード='GONE', 顧客名='札幌', 請求先コード='', 削除フラグ='1'),
@@ -836,7 +861,7 @@ class LegacyImportTest(unittest.TestCase):
         self.assertIn('value="customer_name"', html)
         self.assertIn('部署名から取り込む', html)
         self.assertIn('顧客名から部署名を取り込む', html)
-        self.assertIn('/rental/app.js?v=20261215_structure_cleaning_fee', html)
+        self.assertIn('/rental/app.js?v=20261216_fuzzy_site', html)
         self.assertIn('/rental/style.css?v=20261215_customer_band', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertIn('department_source: legacyDepartmentSource()', app)
@@ -1018,6 +1043,134 @@ class LegacyImportHTTPTest(unittest.TestCase):
         html = (Path(__file__).resolve().parents[1] / 'rental_management/index.html').read_text(encoding='utf-8')
         self.assertIn('20261212_idcode_pick_target', html)
         self.assertIn('legacy-customer-file', html)
+
+
+class LooseSiteMatchTest(unittest.TestCase):
+    def customers(self):
+        return [
+            dict(id=1, name='会社A', customerCode='COMP-A'),
+            dict(id=2, name='会社B', customerCode='COMP-B'),
+        ]
+
+    def org(self, sites):
+        nodes = [
+            dict(id='co1', kind='company', name='会社A', customer_id=1, parent_id=None),
+            dict(id='co2', kind='company', name='会社B', customer_id=2, parent_id=None),
+        ]
+        for site in sites:
+            node = dict(site)
+            node.setdefault('kind', 'site')
+            node.setdefault('customer_id', 1)
+            node.setdefault('parent_id', 'co1' if node['customer_id'] == 1 else 'co2')
+            node.setdefault('office_code', '')
+            nodes.append(node)
+        return dict(nodes=nodes)
+
+    def match(self, old_code, name, sites, billing=''):
+        org = self.org(sites)
+        pool = [node for node in org['nodes'] if node['kind'] == 'site']
+        row = dict(name=name, billing=billing)
+        return legacy.auto_match_site(
+            old_code, row, pool, legacy._company_of_builder(org), self.customers(), {old_code: row},
+        )
+
+    def test_loose_code_keeps_letters_and_strips_leading_zeros(self):
+        self.assertEqual(legacy._loose_code('1234店'), '1234')
+        self.assertEqual(legacy._loose_code('01234'), '1234')
+        self.assertEqual(legacy._loose_code('A-12 支店'), 'a12')
+        self.assertEqual(legacy._loose_code('店'), '')
+        self.assertEqual(legacy._loose_code('000'), '0')
+        self.assertEqual(legacy._loose_code('１２３４店'), '1234')
+
+    def test_loose_name_drops_company_marks_and_shop_suffix(self):
+        self.assertEqual(legacy._loose_name('株式会社テスト 札幌店'), 'テスト札幌')
+        self.assertEqual(legacy._loose_name('テスト札幌'), 'テスト札幌')
+        self.assertEqual(legacy._loose_name('(株)テスト支店'), 'テスト')
+        self.assertEqual(legacy._loose_name('㈱テスト営業所'), 'テスト')
+        self.assertEqual(legacy._loose_name('有明店'), '有明')
+        self.assertEqual(legacy._loose_name('店'), '')
+
+    def test_fuzzy_code_matches_one_site_and_stops_when_several_match(self):
+        node, source, similar = self.match('1234', '無関係な名前ZZZ', [
+            dict(id='s1', name='番号店', customer_id=1, office_code='1234店'),
+        ])
+        self.assertEqual((node['id'], source, similar), ('s1', 'auto_code_fuzzy', []))
+        node, source, similar = self.match('1234', '札幌店', [
+            dict(id='s1', name='札幌店', customer_id=1, office_code='1234店'),
+            dict(id='s2', name='函館店', customer_id=1, office_code='01234'),
+        ])
+        self.assertIsNone(node)
+        self.assertEqual(source, 'ambiguous')
+        self.assertEqual(similar, ['札幌店', '函館店'])
+
+    def test_exact_code_wins_before_fuzzy(self):
+        node, source, similar = self.match('1234', '別名でもよい', [
+            dict(id='exact', name='番号店', customer_id=1, office_code='1234'),
+            dict(id='fuzzy', name='別の店', customer_id=1, office_code='1234店'),
+        ])
+        self.assertEqual((node['id'], source, similar), ('exact', 'auto_code', []))
+
+    def test_fuzzy_name_needs_a_clear_best(self):
+        node, source, _similar = self.match('N1', '株式会社テスト 札幌店', [
+            dict(id='s1', name='テスト札幌', customer_id=1, office_code='X1'),
+            dict(id='far', name='函館店', customer_id=1, office_code='X2'),
+        ])
+        self.assertEqual((node['id'], source), ('s1', 'auto_name_fuzzy'))
+        store = legacy._loose_name('株式会社テスト 札幌店')
+        near = legacy._loose_name('テスト札幌')
+        close = legacy._loose_name('テスト札幌北')
+        import difflib
+        best = difflib.SequenceMatcher(None, store, near).ratio()
+        second = difflib.SequenceMatcher(None, store, close).ratio()
+        self.assertGreaterEqual(best, 0.85)
+        self.assertGreaterEqual(second, 0.85)
+        self.assertLess(best - second, 0.10)
+        node, source, similar = self.match('N1', '株式会社テスト 札幌店', [
+            dict(id='s1', name='テスト札幌', customer_id=1, office_code='X1'),
+            dict(id='s2', name='テスト札幌北', customer_id=1, office_code='X2'),
+        ])
+        self.assertIsNone(node)
+        self.assertEqual(source, 'none')
+        self.assertLessEqual(len(similar), 5)
+
+    def test_fuzzy_name_stays_inside_billing_company(self):
+        node, source, _similar = self.match('N1', '株式会社テスト 札幌店', [
+            dict(id='a', name='テスト札幌', customer_id=1, office_code='X1'),
+            dict(id='b', name='テスト札幌', customer_id=2, office_code='X2'),
+        ], billing='COMP-A')
+        self.assertEqual((node['id'], source), ('a', 'auto_name_fuzzy'))
+
+    def test_short_loose_name_is_not_used(self):
+        sites = [dict(id='s1', name='A店', customer_id=1, office_code='X1')]
+        self.assertIsNone(legacy._name_fuzzy_site('A', sites, dict(name='A', billing=''), self.customers(), {}))
+        self.assertEqual(legacy._loose_name('A'), 'a')
+
+    def test_ambiguous_fuzzy_code_lists_at_most_five(self):
+        sites = [
+            dict(id='s%d' % i, name='店%d' % i, customer_id=1, office_code='1234店')
+            for i in range(6)
+        ]
+        node, source, similar = self.match('1234', '無関係な名前ZZZ', sites)
+        self.assertIsNone(node)
+        self.assertEqual(source, 'ambiguous')
+        self.assertEqual(len(similar), 5)
+
+    def test_memory_and_manual_still_win(self):
+        org = self.org([
+            dict(id='remembered', name='記憶店', customer_id=1, office_code=''),
+            dict(id='fuzzy', name='番号店', customer_id=1, office_code='1234店'),
+        ])
+        master = dict(by_code={'1234': dict(name='無関係な名前ZZZ', billing='')}, conflict_codes=[])
+        remembered = {'1234': dict(customer_id=1, site_id='remembered')}
+        result, _sites = legacy.resolve_assignments(['1234'], master, org, self.customers(), remembered)
+        self.assertEqual(result['1234']['source'], 'memory')
+        self.assertEqual(result['1234']['site_id'], 'remembered')
+        manual, _sites = legacy.resolve_assignments(
+            ['1234'], master, org, self.customers(), {},
+            site_map={'1234': dict(customer_id=1, site_id='remembered')},
+        )
+        self.assertEqual(manual['1234']['source'], 'manual')
+        self.assertEqual(manual['1234']['site_id'], 'remembered')
 
 
 if __name__ == '__main__':

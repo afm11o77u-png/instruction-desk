@@ -697,6 +697,41 @@ class DepartmentImportTest(unittest.TestCase):
         self.assertEqual(self.names(), [])
         self.assertEqual(self.library()['version'], 9)
 
+    def test_fuzzy_match_is_stored_on_department_rows(self):
+        self.org['nodes'].extend([
+            dict(id='site-num', parent_id='co1', kind='site', name='番号店', customer_id=1, office_code='1234店'),
+            dict(id='site-test', parent_id='co1', kind='site', name='テスト札幌', customer_id=1, office_code='ZZ9'),
+        ])
+        body = dict(
+            customer_file=_customer_file([
+                dict(顧客コード='1234', 顧客名='無関係な名前ZZZ', 請求先コード='', 削除フラグ=''),
+                dict(顧客コード='NAME1', 顧客名='株式会社テスト 札幌店', 請求先コード='', 削除フラグ=''),
+                dict(顧客コード='S001', 顧客名='別名でもよい', 請求先コード='', 削除フラグ=''),
+                dict(顧客コード='QQ99', 顧客名='カカカカカ', 請求先コード='', 削除フラグ=''),
+            ]),
+            customer_filename='customer.xlsx',
+            file=_contract_file([
+                dict(顧客コード='1234', 部署名='製造', 削除フラグ='', 退社フラグ=''),
+                dict(顧客コード='NAME1', 部署名='品質', 削除フラグ='', 退社フラグ=''),
+                dict(顧客コード='S001', 部署名='経理', 削除フラグ='', 退社フラグ=''),
+                dict(顧客コード='QQ99', 部署名='庶務', 削除フラグ='', 退社フラグ=''),
+            ]),
+            filename='contract.xlsx',
+        )
+        plan = self.preview(body)
+        found = {
+            (row['site_name'], dep['name']): dep['match']
+            for row in plan['site_departments']
+            for dep in row['departments']
+        }
+        self.assertEqual(found[('番号店', '製造')], 'auto_code_fuzzy')
+        self.assertEqual(found[('テスト札幌', '品質')], 'auto_name_fuzzy')
+        self.assertEqual(found[('札幌店', '経理')], 'auto_code')
+        names = [dep['name'] for row in plan['site_departments'] for dep in row['departments']]
+        self.assertNotIn('庶務', names)
+        self.assertEqual([row['old_code'] for row in plan['unmapped']], ['QQ99'])
+        self.assertEqual(plan['unmapped'][0]['source'], 'none')
+
     def test_ui_syntax_and_jsdom(self):
         import py_compile
         import subprocess
@@ -709,7 +744,7 @@ class DepartmentImportTest(unittest.TestCase):
         self.assertIn('id="legacy-dept-customer-file"', html)
         self.assertIn('id="legacy-dept-contract-file"', html)
         self.assertIn('id="legacy-dept-preview"', html)
-        self.assertIn('/rental/app.js?v=20261215_structure_cleaning_fee', html)
+        self.assertIn('/rental/app.js?v=20261216_fuzzy_site', html)
         self.assertIn('/rental/style.css?v=20261215_customer_band', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertIn('legacy_department_import_preview', app)

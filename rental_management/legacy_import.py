@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import csv
+import difflib
 import hashlib
 import io
 import re
@@ -760,6 +761,75 @@ def _code_key(value):
     return excel.normalized(value).casefold()
 
 
+_LOOSE_NAME_MARKS = ('株式会社', '(株)', '㈱', '有限会社', '(有)')
+_LOOSE_NAME_SUFFIXES = ('支店', '営業所', '店')
+_NAME_RATIO_MIN = 0.85
+_NAME_RATIO_GAP = 0.10
+
+
+def _loose_code(value):
+    """コードのほぼ一致用。NFKCのあと英数字だけ残し、先頭の0を外す。"""
+    text = unicodedata.normalize('NFKC', str(value or ''))
+    text = re.sub(r'[^0-9A-Za-z]', '', text).lower()
+    if not text or not text[0].isdigit():
+        return text
+    return text.lstrip('0') or '0'
+
+
+def _loose_name(value):
+    """店名のほぼ一致用。法人格・空白と記号・末尾の支店/営業所/店を外す。"""
+    text = unicodedata.normalize('NFKC', str(value or ''))
+    for mark in _LOOSE_NAME_MARKS:
+        text = text.replace(mark, '')
+    text = ''.join(ch for ch in text if unicodedata.category(ch)[0] not in ('Z', 'P', 'S'))
+    for mark in ('株式会社', '有限会社'):
+        text = text.replace(mark, '')
+    for suffix in _LOOSE_NAME_SUFFIXES:
+        if text.endswith(suffix):
+            text = text[:-len(suffix)]
+            break
+    return text.lower()
+
+
+def _name_fuzzy_site(store, sites, master_row, customers, master_by_code):
+    """店名のほぼ一致。請求先で会社が1つに絞れるときは、その会社の拠点だけで比べる。"""
+    loose = _loose_name(store)
+    if len(loose) < 2:
+        return None
+    pool = sites
+    narrowed = _billing_company_ids((master_row or {}).get('billing'), customers, master_by_code)
+    if narrowed:
+        pool = [node for node in sites if node.get('customer_id') in narrowed]
+    best = None
+    best_ratio = -1.0
+    second = -1.0
+    for node in pool:
+        key = _loose_name(node.get('name'))
+        if len(key) < 2:
+            continue
+        ratio = difflib.SequenceMatcher(None, loose, key).ratio()
+        if ratio > best_ratio:
+            second = best_ratio
+            best_ratio = ratio
+            best = node
+        elif ratio > second:
+            second = ratio
+    if best is None:
+        return None
+    if second < 0:
+        second = 0.0
+    if best_ratio + 1e-9 >= _NAME_RATIO_MIN and best_ratio - second + 1e-9 >= _NAME_RATIO_GAP:
+        return best
+    return None
+
+
+def _none_or_name_fuzzy(store, master_row, sites, customers, master_by_code, similar):
+    hit = _name_fuzzy_site(store, sites, master_row, customers, master_by_code)
+    if hit:
+        return hit, 'auto_name_fuzzy', []
+    return None, 'none', similar[:5]
+
+
 def _billing_company_ids(billing, customers, master_by_code):
     if not billing:
         return None
@@ -786,6 +856,13 @@ def auto_match_site(old_code, master_row, sites, company_of, customers, master_b
         return code_hits[0], 'auto_code', []
     if len(code_hits) > 1:
         return None, 'ambiguous', [n.get('name') or '' for n in code_hits[:5]]
+    loose = _loose_code(old_code)
+    if loose:
+        loose_hits = [n for n in sites if _loose_code(n.get('office_code')) == loose]
+        if len(loose_hits) == 1:
+            return loose_hits[0], 'auto_code_fuzzy', []
+        if len(loose_hits) > 1:
+            return None, 'ambiguous', [n.get('name') or '' for n in loose_hits[:5]]
     if not master_row:
         return None, 'no_master', []
     store = store_name_from_customer(master_row['name']) if store_name is None else store_name
@@ -807,9 +884,9 @@ def auto_match_site(old_code, master_row, sites, company_of, customers, master_b
                 return node2, 'auto_name', []
             if how2.startswith('同じ名前'):
                 return None, 'ambiguous', similar2[:5]
-            return None, 'none', similar2[:5]
+            return _none_or_name_fuzzy(store, master_row, sites, customers, master_by_code, similar2)
         return None, 'ambiguous', similar[:5]
-    return None, 'none', similar[:5]
+    return _none_or_name_fuzzy(store, master_row, sites, customers, master_by_code, similar)
 
 
 def resolve_assignments(old_codes, master, org, customers, remembered, site_map=None, *, department_source='column', data=None):
@@ -1137,7 +1214,8 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
     for code in old_codes:
         src = assignments[code]['source']
         bucket = {
-            'auto_code': 'auto', 'auto_name': 'auto', 'memory': 'auto',
+            'auto_code': 'auto', 'auto_code_fuzzy': 'auto',
+            'auto_name': 'auto', 'auto_name_fuzzy': 'auto', 'memory': 'auto',
             'manual': 'manual', 'ambiguous': 'ambiguous',
             'none': 'none', 'no_master': 'none', 'no_name': 'none', 'conflict': 'none',
         }.get(src, 'none')

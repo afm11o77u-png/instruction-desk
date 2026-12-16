@@ -2361,7 +2361,9 @@
   function legacySourceLabel(source) {
     return ({
       auto_code: '自動（営業所コード）',
+      auto_code_fuzzy: '自動（コードほぼ一致）',
       auto_name: '自動（店名）',
+      auto_name_fuzzy: '自動（名前ほぼ一致）',
       memory: '前回の対応',
       manual: '手で選択',
       ambiguous: '候補複数',
@@ -2752,6 +2754,12 @@
     return source === 'column' ? '契約マスタの部署名列から取り込む' : '顧客名から部署名を取り込む';
   }
 
+  function deptFuzzyNote(match) {
+    if (match === 'auto_code_fuzzy') return '（コードほぼ一致）';
+    if (match === 'auto_name_fuzzy') return '（名前ほぼ一致）';
+    return '';
+  }
+
   function deptCompanyName(customerId) {
     const company = (deptPreview?.customers || catalog.customers || []).find((x) => x.id === customerId);
     return company?.name || '';
@@ -2820,7 +2828,11 @@
         const cell = on
           ? `<td class="check-cell"><label class="unit-check"><input type="checkbox" data-dept-item value="${esc(dep.item_key)}" ${deptExcluded.has(dep.item_key) ? '' : 'checked'} aria-label="取り込む"></label></td>`
           : '<td></td>';
-        return `<tr>${cell}<td>${esc(where)}</td><td>${esc(dep.name)}</td><td>${esc(dep.status)}</td></tr>`;
+        const note = deptFuzzyNote(dep.match);
+        const status = note
+          ? `${esc(dep.status)}<small class="legacy-dept-label">${esc(note)}</small>`
+          : esc(dep.status);
+        return `<tr>${cell}<td>${esc(where)}</td><td>${esc(dep.name)}</td><td>${status}</td></tr>`;
       });
     });
     const allOn = actionable.length > 0 && actionable.every((key) => !deptExcluded.has(key));
