@@ -58,8 +58,8 @@ function planFor(body) {
         site_id: 'site-sap',
         site_name: '札幌店',
         departments: [
-          { name: '営業部', status: '新規部署', item_key: '1|site-sap|営業部' },
-          { name: '製造', status: '割当済み', item_key: '1|site-sap|製造' },
+          { name: '営業部', status: '新規部署', item_key: '1|site-sap|営業部', match: 'auto_name' },
+          { name: '製造', status: '割当済み', item_key: '1|site-sap|製造', match: 'auto_code' },
         ],
       },
       {
@@ -68,8 +68,8 @@ function planFor(body) {
         site_id: 'site-hak',
         site_name: '函館店',
         departments: [
-          { name: '営業部', status: '新規部署', item_key: '1|site-hak|営業部' },
-          { name: '総務', status: '既存部署を拠点へ割当', item_key: '1|site-hak|総務' },
+          { name: '営業部', status: '新規部署', item_key: '1|site-hak|営業部', match: 'auto_code_fuzzy' },
+          { name: '総務', status: '既存部署を拠点へ割当', item_key: '1|site-hak|総務', match: 'auto_name_fuzzy' },
         ],
       },
     ],
@@ -178,6 +178,22 @@ function setFile(window, id, name) {
   assert.ok(result.includes('新規部署'))
   assert.ok(result.includes('札幌店'))
   assert.ok(result.includes('部署なし 1'))
+  function deptRow(site, name) {
+    return [...document.querySelectorAll('#legacy-dept-result tbody tr')].find((tr) => {
+      const cells = [...tr.children]
+      return cells[1].textContent.includes(site) && cells[2].textContent === name
+    })
+  }
+  assert.strictEqual(deptRow('札幌店', '営業部').textContent.includes('ほぼ一致'), false)
+  assert.strictEqual(deptRow('札幌店', '製造').textContent.includes('ほぼ一致'), false)
+  assert.ok(deptRow('函館店', '営業部').textContent.includes('（コードほぼ一致）'))
+  assert.ok(deptRow('函館店', '総務').textContent.includes('（名前ほぼ一致）'))
+  assert.ok(deptRow('函館店', '総務').querySelector('small.legacy-dept-label'))
+  assert.ok(result.includes('拠点未対応'))
+  assert.deepStrictEqual(
+    [...document.querySelectorAll('#legacy-dept-result .legacy-import-actions button')].map((btn) => btn.textContent),
+    ['確認して部署を取り込む', 'プレビューを更新', 'やめる'],
+  )
   const select = document.querySelector('[data-dept-code="OLDX"]')
   assert.ok(select)
   assert.ok([...select.options].some((opt) => opt.value === 'site-sap'))
@@ -236,6 +252,7 @@ function setFile(window, id, name) {
   const column = document.getElementById('legacy-dept-result').textContent
   assert.ok(column.includes('契約マスタの部署名列から取り込む'))
   assert.ok(column.includes('製造'))
+  assert.strictEqual(column.includes('ほぼ一致'), false)
   const doneColumn = [...document.querySelectorAll('#legacy-dept-result tbody tr')].find((tr) => tr.textContent.includes('割当済み'))
   assert.ok(doneColumn)
   assert.strictEqual(doneColumn.querySelector('input'), null)

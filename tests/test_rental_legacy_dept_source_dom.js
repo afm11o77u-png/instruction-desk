@@ -39,8 +39,30 @@ function planFor(body, department) {
       source: 'auto_name',
       similar: [],
       resolved_department: source === 'customer_name' ? department : '',
+    }, {
+      old_code: 'FZC',
+      count: 1,
+      master_name: '1234店',
+      customer_id: 1,
+      site_id: 'site-sap',
+      source: 'auto_code_fuzzy',
+      similar: [],
+      resolved_department: '',
+    }, {
+      old_code: 'FZN',
+      count: 1,
+      master_name: 'テスト札幌',
+      customer_id: 1,
+      site_id: 'site-sap',
+      source: 'auto_name_fuzzy',
+      similar: [],
+      resolved_department: '',
     }],
-    site_map: { OLD1: { customer_id: 1, site_id: 'site-sap' } },
+    site_map: {
+      OLD1: { customer_id: 1, site_id: 'site-sap' },
+      FZC: { customer_id: 1, site_id: 'site-sap' },
+      FZN: { customer_id: 1, site_id: 'site-sap' },
+    },
     customers: [{ id: 1, name: '会社A', customerCode: 'COMP-A' }],
     sites: [{ id: 'site-sap', name: '札幌店', customer_id: 1, office_code: 'S001' }],
     department_source: source,
@@ -131,6 +153,11 @@ async function boot(state) {
   assert.strictEqual(previews[0].body.department_source, 'column')
   assert.strictEqual($('#legacy-import-result').textContent.includes('部署：'), false)
   assert.strictEqual($('#legacy-import-result').textContent.includes('部署なし'), false)
+  const wearer = $('#legacy-import-result').textContent
+  assert.strictEqual(wearer.includes('自動（営業所コード）'), false)
+  assert.ok(wearer.includes('自動（コードほぼ一致）'))
+  assert.ok(wearer.includes('自動（名前ほぼ一致）'))
+  assert.ok(wearer.includes('自動（店名）'))
 
   radios[1].checked = true
   radios[1].dispatchEvent(new document.defaultView.Event('change'))
