@@ -2,6 +2,8 @@
 
 配置図と一覧は1つのデータ（JSON）で持つ。初期値は ishikari_2f_seed.json（元の静的ページと同じ内容）。
 保存のたびに版を上げ、すべての版を ishikari_shelf_history に残す（前の版へ戻せるように）。
+
+別倉庫（warehouse2）は倉庫キー付きの別テーブルに保存する。石狩倉庫2Fの表・初期値・履歴・Excelテンプレートは変えない。
 """
 import copy
 import io
@@ -17,6 +19,11 @@ ROOT = Path(__file__).resolve().parent
 SEED_PATH = local_assets.path('ishikari_2f_seed.json')
 TEMPLATE_XLSX = local_assets.path('stock-desk/static/ishikari-2f.xlsx')
 EMPTY_GRID = dict(columns=[36] * 56, rows=[27] * 50, blocks=[], items=[])
+ISHIKARI = 'ishikari-2f'
+WAREHOUSE2 = 'warehouse2'
+WAREHOUSE2_DEFAULT_NAME = '倉庫2'
+WAREHOUSE2_SEED_PATH = ROOT / 'warehouse2_seed.json'
+NAME_LIMIT = 40
 
 MAX_BLOCKS = 3000
 MAX_ITEMS = 3000
@@ -29,6 +36,20 @@ def seed():
     if not SEED_PATH.is_file():
         return copy.deepcopy(EMPTY_GRID)
     return json.loads(SEED_PATH.read_text(encoding='utf-8'))
+
+
+def warehouse_param(value):
+    """クエリの warehouse。無し・空・石狩倉庫2F は従来どおり。warehouse2 だけ別倉庫。それ以外は None（404）。"""
+    if value is None or value == '' or value == ISHIKARI:
+        return ISHIKARI
+    if value == WAREHOUSE2:
+        return WAREHOUSE2
+    return None
+
+
+def warehouse2_seed():
+    """新倉庫の初期配置。顧客名は入っていない。方眼は columns 56 × rows 50。"""
+    return json.loads(WAREHOUSE2_SEED_PATH.read_text(encoding='utf-8'))
 
 
 def schema(c):
@@ -158,6 +179,92 @@ class ConflictError(ValueError):
     pass
 
 
+def warehouse_schema(c):
+    """新倉庫だけ。石狩倉庫2Fの ishikari_shelf_layout / history は作らないし触らない。"""
+    c.execute('''CREATE TABLE IF NOT EXISTS shelf_layout_warehouses(
+        warehouse TEXT PRIMARY KEY, version INTEGER NOT NULL, payload TEXT NOT NULL,
+        updated_at TEXT NOT NULL, updated_by TEXT NOT NULL DEFAULT '')''')
+    c.execute('''CREATE TABLE IF NOT EXISTS shelf_layout_warehouse_history(
+        warehouse TEXT NOT NULL, version INTEGER NOT NULL, payload TEXT NOT NULL,
+        saved_at TEXT NOT NULL, saved_by TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY(warehouse, version))''')
+    c.execute('''CREATE TABLE IF NOT EXISTS shelf_layout_warehouse_names(
+        warehouse TEXT PRIMARY KEY, name TEXT NOT NULL,
+        updated_at TEXT NOT NULL, updated_by TEXT NOT NULL DEFAULT '')''')
+
+
+def read_warehouse(c, key):
+    """保存済みがなければ warehouse2 の seed（version 0）。"""
+    if key != WAREHOUSE2:
+        raise ValueError('倉庫が見つかりません。')
+    warehouse_schema(c)
+    row = c.execute(
+        'SELECT version, payload, updated_at, updated_by FROM shelf_layout_warehouses WHERE warehouse=?',
+        (key,)).fetchone()
+    if not row:
+        return dict(version=0, data=warehouse2_seed(), updated_at='', updated_by='')
+    return dict(version=row[0], data=json.loads(row[1]), updated_at=row[2], updated_by=row[3])
+
+
+def warehouse_name(c, key):
+    if key != WAREHOUSE2:
+        return '石狩倉庫2F'
+    warehouse_schema(c)
+    row = c.execute('SELECT name FROM shelf_layout_warehouse_names WHERE warehouse=?', (key,)).fetchone()
+    return row[0] if row else WAREHOUSE2_DEFAULT_NAME
+
+
+def _clean_name(value):
+    if not isinstance(value, str):
+        raise ValueError('倉庫の名前を入力してください。')
+    name = value.strip()
+    if not name or len(name) > NAME_LIMIT:
+        raise ValueError('倉庫の名前は1〜40文字で入力してください。')
+    if any(ord(ch) < 32 for ch in name):
+        raise ValueError('倉庫の名前を確認してください。')
+    return name
+
+
+def rename_warehouse(c, key, name, user_name=''):
+    """新倉庫の表示名だけを変える。配置の版は上げない。石狩倉庫2Fの名前は変えない。"""
+    if key != WAREHOUSE2:
+        raise ValueError('石狩倉庫2Fの名前は変更できません。')
+    clean = _clean_name(name)
+    warehouse_schema(c)
+    now = datetime.now().isoformat(timespec='seconds')
+    c.execute('INSERT OR REPLACE INTO shelf_layout_warehouse_names VALUES(?,?,?,?)',
+              (key, clean, now, user_name or ''))
+    return dict(name=clean, warehouse=key, updated_at=now, updated_by=user_name or '')
+
+
+def save_warehouse(c, data, base_version, user_name='', key=WAREHOUSE2):
+    """新倉庫の保存。版の衝突は倉庫ごと。方眼は warehouse2 の seed を基準にする。"""
+    if key != WAREHOUSE2:
+        raise ValueError('倉庫が見つかりません。')
+    clean = validate(data, warehouse2_seed())
+    warehouse_schema(c)
+    c.execute('BEGIN IMMEDIATE')
+    try:
+        current = read_warehouse(c, key)
+        if base_version != current['version']:
+            raise ConflictError('ほかの画面で先に保存されています。再読み込みしてから編集し直してください。')
+        now = datetime.now().isoformat(timespec='seconds')
+        if current['version'] == 0:
+            c.execute('INSERT OR IGNORE INTO shelf_layout_warehouse_history VALUES(?,?,?,?,?)',
+                      (key, 0, json.dumps(current['data'], ensure_ascii=False), now, '初期値'))
+        version = current['version'] + 1
+        payload = json.dumps(clean, ensure_ascii=False)
+        c.execute('INSERT INTO shelf_layout_warehouse_history VALUES(?,?,?,?,?)',
+                  (key, version, payload, now, user_name or ''))
+        c.execute('INSERT OR REPLACE INTO shelf_layout_warehouses VALUES(?,?,?,?,?)',
+                  (key, version, payload, now, user_name or ''))
+        c.execute('COMMIT')
+    except BaseException:
+        c.execute('ROLLBACK')
+        raise
+    return dict(version=version, data=clean, updated_at=now, updated_by=user_name or '')
+
+
 def _col(n):
     s = ''
     while n:
@@ -166,16 +273,22 @@ def _col(n):
     return s
 
 
-def build_xlsx(data):
-    """元のExcelを型にして、配置図と一覧を保存済みの内容で書き直す。"""
+def build_xlsx(data, use_template=True):
+    """元のExcelを型にして、配置図と一覧を保存済みの内容で書き直す。
+
+    use_template が偽のときはテンプレートを開かず、配置図と一覧の2シートから作る（新倉庫）。
+    """
     import openpyxl
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
-    if TEMPLATE_XLSX.is_file():
+    if use_template and TEMPLATE_XLSX.is_file():
         wb = openpyxl.load_workbook(str(TEMPLATE_XLSX))
     else:
         wb = openpyxl.Workbook()
         wb.create_sheet()
+        if not use_template:
+            wb.worksheets[0].title = '配置図'
+            wb.worksheets[1].title = '一覧'
     ws, lst = wb.worksheets[0], wb.worksheets[1]
     for rng in list(ws.merged_cells.ranges):
         ws.unmerge_cells(str(rng))
@@ -211,6 +324,13 @@ def build_xlsx(data):
     style_row = [copy.copy(lst.cell(6, col)._style) for col in range(1, 7)]
     if lst.max_row >= 6:
         lst.delete_rows(6, lst.max_row - 5)
+    if not use_template:
+        for col, label in enumerate(('名称', '棚番号', '名称別の枝番号', '棚全体の枝番号', 'ラック', '確認事項'), 1):
+            lst.cell(5, col, label)
+        for i, width in enumerate(data['columns'], 1):
+            ws.column_dimensions[_col(i)].width = round(max(width, 12) / 8, 2)
+        for i, height in enumerate(data['rows'], 1):
+            ws.row_dimensions[i].height = height
     for i, it in enumerate(data['items']):
         r = 6 + i
         for col, f in enumerate(ITEM_FIELDS, 1):
