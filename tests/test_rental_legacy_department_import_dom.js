@@ -34,9 +34,9 @@ function planFor(body) {
         site_id: 'site-sap',
         site_name: '札幌店',
         departments: [
-          { name: '製造', status: '新規部署', item_key: '1|site-sap|製造' },
-          { name: '営業', status: '割当済み', item_key: '1|site-sap|営業' },
-          { name: '総務', status: '既存部署を拠点へ割当', item_key: '1|site-sap|総務' },
+          { name: '製造', original: '製造', source: '部署名列', status: '新規部署', item_key: '1|site-sap|製造', editable: true },
+          { name: '営業', original: '営業', source: '部署名列', status: '割当済み', item_key: '1|site-sap|営業', editable: false },
+          { name: '総務', original: '総務', source: '部署名列', status: '既存部署を拠点へ割当', item_key: '1|site-sap|総務', editable: true },
         ],
       }],
       unmapped: [],
@@ -58,8 +58,8 @@ function planFor(body) {
         site_id: 'site-sap',
         site_name: '札幌店',
         departments: [
-          { name: '営業部', status: '新規部署', item_key: '1|site-sap|営業部', match: 'auto_name' },
-          { name: '製造', status: '割当済み', item_key: '1|site-sap|製造', match: 'auto_code' },
+          { name: '営業部', original: '営業部', source: '顧客名', status: '新規部署', item_key: '1|site-sap|営業部', match: 'auto_name', editable: true },
+          { name: '製造', original: '製造', source: '顧客名', status: '割当済み', item_key: '1|site-sap|製造', match: 'auto_code', editable: false },
         ],
       },
       {
@@ -68,8 +68,8 @@ function planFor(body) {
         site_id: 'site-hak',
         site_name: '函館店',
         departments: [
-          { name: '営業部', status: '新規部署', item_key: '1|site-hak|営業部', match: 'auto_code_fuzzy' },
-          { name: '総務', status: '既存部署を拠点へ割当', item_key: '1|site-hak|総務', match: 'auto_name_fuzzy' },
+          { name: '営業部', original: '営業部', source: '顧客名', status: '新規部署', item_key: '1|site-hak|営業部', match: 'auto_code_fuzzy', editable: true },
+          { name: '総務', original: '総務', source: '顧客名', status: '既存部署を拠点へ割当', item_key: '1|site-hak|総務', match: 'auto_name_fuzzy', editable: true },
         ],
       },
     ],
@@ -173,17 +173,24 @@ function setFile(window, id, name) {
   assert.ok(customerOnly[0].body.customer_file)
   assert.strictEqual(Object.prototype.hasOwnProperty.call(customerOnly[0].body, 'file'), false)
   const result = document.getElementById('legacy-dept-result').textContent
-  assert.ok(result.includes('顧客名から部署名を取り込む'))
-  assert.ok(result.includes('営業部'))
+  assert.strictEqual(result.includes('顧客名から部署名を取り込む'), false)
+  assert.strictEqual(result.includes('契約マスタの部署名列から取り込む'), false)
   assert.ok(result.includes('新規部署'))
   assert.ok(result.includes('札幌店'))
   assert.ok(result.includes('部署なし 1'))
   function deptRow(site, name) {
     return [...document.querySelectorAll('#legacy-dept-result tbody tr')].find((tr) => {
       const cells = [...tr.children]
-      return cells[1].textContent.includes(site) && cells[2].textContent === name
+      const field = cells[2].querySelector('input[data-dept-name]')
+      const label = cells[2].querySelector('small.legacy-dept-label')
+      const shown = field
+        ? field.value
+        : cells[2].textContent.replace(label ? label.textContent : '', '')
+      return cells[1].textContent.includes(site) && shown === name
     })
   }
+  assert.strictEqual(deptRow('札幌店', '営業部').querySelector('td:nth-child(3) small.legacy-dept-label').textContent, '顧客名')
+  assert.strictEqual(deptRow('札幌店', '営業部').querySelector('input[data-dept-name]').value, '営業部')
   assert.strictEqual(deptRow('札幌店', '営業部').textContent.includes('ほぼ一致'), false)
   assert.strictEqual(deptRow('札幌店', '製造').textContent.includes('ほぼ一致'), false)
   assert.ok(deptRow('函館店', '営業部').textContent.includes('（コードほぼ一致）'))
@@ -250,8 +257,9 @@ function setFile(window, id, name) {
   assert.ok(both[1].body.customer_file)
   assert.ok(both[1].body.file)
   const column = document.getElementById('legacy-dept-result').textContent
-  assert.ok(column.includes('契約マスタの部署名列から取り込む'))
-  assert.ok(column.includes('製造'))
+  assert.strictEqual(column.includes('契約マスタの部署名列から取り込む'), false)
+  assert.strictEqual(deptRow('札幌店', '製造').querySelector('td:nth-child(3) small.legacy-dept-label').textContent, '部署名列')
+  assert.strictEqual(deptRow('札幌店', '製造').querySelector('input[data-dept-name]').value, '製造')
   assert.strictEqual(column.includes('ほぼ一致'), false)
   const doneColumn = [...document.querySelectorAll('#legacy-dept-result tbody tr')].find((tr) => tr.textContent.includes('割当済み'))
   assert.ok(doneColumn)

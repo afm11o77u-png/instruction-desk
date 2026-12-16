@@ -1,6 +1,6 @@
 'use strict'
 /**
- * 旧データ取り込みの部署の取り込み元（jsdom・ダミー応答のみ）。
+ * 旧データ取り込みの部署表示（jsdom・ダミー応答のみ）。
  */
 const assert = require('assert')
 const fs = require('fs')
@@ -23,11 +23,12 @@ async function settle() {
   }
 }
 
-function planFor(body, department) {
-  const source = body.department_source === 'customer_name' ? 'customer_name' : 'column'
+function planFor(body) {
+  const renamed = (body.department_names || []).find((row) => row && row.original === '営業部')
+  const department = renamed ? renamed.name : '営業部'
   return {
     counts: {
-      rows: 1, import_new: 1, import_update: 0, deleted: 0, errors: 0,
+      rows: 2, import_new: 2, import_update: 0, deleted: 0, errors: 0,
       skip_existing_kid: 0, skip_unmapped_customer: 0, employee_code_empty: 0,
     },
     old_customers: [{
@@ -38,7 +39,20 @@ function planFor(body, department) {
       site_id: 'site-sap',
       source: 'auto_name',
       similar: [],
-      resolved_department: source === 'customer_name' ? department : '',
+      resolved_department: '営業部',
+      department_origin: '顧客名',
+      departments: [{ name: department, source: '顧客名', original: '営業部' }],
+    }, {
+      old_code: 'NONE',
+      count: 1,
+      master_name: '函館店',
+      customer_id: 1,
+      site_id: 'site-hak',
+      source: 'auto_name',
+      similar: [],
+      resolved_department: '',
+      department_origin: '',
+      departments: [],
     }, {
       old_code: 'FZC',
       count: 1,
@@ -48,6 +62,11 @@ function planFor(body, department) {
       source: 'auto_code_fuzzy',
       similar: [],
       resolved_department: '',
+      department_origin: '部署名列',
+      departments: [
+        { name: '製造', source: '部署名列', original: '製造' },
+        { name: '営業', source: '部署名列', original: '営業' },
+      ],
     }, {
       old_code: 'FZN',
       count: 1,
@@ -57,15 +76,35 @@ function planFor(body, department) {
       source: 'auto_name_fuzzy',
       similar: [],
       resolved_department: '',
+      department_origin: '',
+      departments: [],
     }],
     site_map: {
       OLD1: { customer_id: 1, site_id: 'site-sap' },
+      NONE: { customer_id: 1, site_id: 'site-hak' },
       FZC: { customer_id: 1, site_id: 'site-sap' },
       FZN: { customer_id: 1, site_id: 'site-sap' },
     },
     customers: [{ id: 1, name: '会社A', customerCode: 'COMP-A' }],
-    sites: [{ id: 'site-sap', name: '札幌店', customer_id: 1, office_code: 'S001' }],
-    department_source: source,
+    sites: [
+      { id: 'site-sap', name: '札幌店', customer_id: 1, office_code: 'S001' },
+      { id: 'site-hak', name: '函館店', customer_id: 1, office_code: '' },
+    ],
+    department_groups: [{
+      customer_id: 1,
+      customer_name: '会社A',
+      site_id: 'site-sap',
+      site_name: '札幌店',
+      rows: [{
+        original: '営業部',
+        name: department,
+        old_code: '',
+        source: '顧客名',
+        status: '新規部署',
+        editable: true,
+      }],
+    }],
+    versions: { 1: { version: 0, organization_version: 1, target_versions: {} } },
     existing_kid_policy: body.existing_kid_policy || 'skip',
     file_hash: 'hash-contract',
     customer_file_hash: 'hash-customer',
@@ -92,7 +131,7 @@ function makeFetch(state) {
       }
     }
     if (u.includes('/api/rental/legacy_import_preview')) {
-      return { ok: true, json: async () => planFor(body, state.department) }
+      return { ok: true, json: async () => planFor(body) }
     }
     if (u.includes('/api/rental/legacy_import')) {
       return { ok: true, json: async () => ({ ok: true, saved: 1 }) }
@@ -138,53 +177,48 @@ async function boot(state) {
 }
 
 ;(async () => {
-  const state = { calls: [], department: '営業部' }
+  const state = { calls: [] }
   const { document, $ } = await boot(state)
-  const radios = [...document.querySelectorAll('input[name="legacy-department-source"]')]
-  assert.deepStrictEqual(radios.map((el) => el.value), ['column', 'customer_name'])
-  assert.strictEqual(radios[0].checked, true)
-  assert.strictEqual(radios[0].labels[0].textContent.includes('部署名から取り込む'), true)
-  assert.strictEqual(radios[1].labels[0].textContent.includes('顧客名から部署名を取り込む'), true)
+  assert.strictEqual(document.querySelector('input[name="legacy-department-source"]'), null)
+  assert.strictEqual(document.querySelector('.legacy-dept-source'), null)
 
   $('#legacy-import-preview').click()
   await settle()
   const previews = state.calls.filter((call) => call.url.includes('/api/rental/legacy_import_preview'))
   assert.strictEqual(previews.length, 1)
-  assert.strictEqual(previews[0].body.department_source, 'column')
-  assert.strictEqual($('#legacy-import-result').textContent.includes('部署：'), false)
-  assert.strictEqual($('#legacy-import-result').textContent.includes('部署なし'), false)
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(previews[0].body, 'department_source'), false)
   const wearer = $('#legacy-import-result').textContent
+  assert.ok(wearer.includes('部署：営業部（顧客名）'))
+  assert.ok(wearer.includes('部署：製造、営業（部署名列）'))
+  assert.ok(wearer.includes('部署なし'))
   assert.strictEqual(wearer.includes('自動（営業所コード）'), false)
   assert.ok(wearer.includes('自動（コードほぼ一致）'))
   assert.ok(wearer.includes('自動（名前ほぼ一致）'))
   assert.ok(wearer.includes('自動（店名）'))
+  const headings = [...document.querySelectorAll('#legacy-import-result h3')].map((el) => el.textContent)
+  assert.ok(headings.indexOf('旧顧客コードの行き先') < headings.indexOf('部署'))
+  const input = document.querySelector('#legacy-import-result input[data-dept-name]')
+  assert.ok(input)
+  assert.strictEqual(input.value, '営業部')
+  input.value = '営業一課'
 
-  radios[1].checked = true
-  radios[1].dispatchEvent(new document.defaultView.Event('change'))
+  $('#legacy-import-refresh').click()
   await settle()
   const again = state.calls.filter((call) => call.url.includes('/api/rental/legacy_import_preview'))
   assert.strictEqual(again.length, 2)
-  assert.strictEqual(again[1].body.department_source, 'customer_name')
-  assert.strictEqual(Object.prototype.hasOwnProperty.call(again[1].body, 'site_map'), false)
-  assert.strictEqual($('#legacy-import-result').textContent.includes('部署：営業部'), true)
-  assert.strictEqual($('#legacy-import-result').textContent.includes('札幌店'), true)
-
-  state.department = ''
-  radios[0].checked = true
-  radios[0].dispatchEvent(new document.defaultView.Event('change'))
-  await settle()
-  radios[1].checked = true
-  radios[1].dispatchEvent(new document.defaultView.Event('change'))
-  await settle()
-  assert.strictEqual($('#legacy-import-result').textContent.includes('部署なし'), true)
-  assert.strictEqual($('#legacy-import-result').textContent.includes('部署：'), false)
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(again[1].body, 'department_source'), false)
+  assert.ok(again[1].body.site_map)
+  assert.deepStrictEqual(again[1].body.department_names, [{
+    site_id: 'site-sap', old_code: '', original: '営業部', name: '営業一課',
+  }])
 
   $('#legacy-import-apply').click()
   await settle()
   const applied = state.calls.filter((call) => call.url === '/api/rental/legacy_import')
   assert.strictEqual(applied.length, 1)
-  assert.strictEqual(applied[0].body.department_source, 'customer_name')
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(applied[0].body, 'department_source'), false)
   assert.strictEqual(applied[0].body.confirm, true)
+  assert.strictEqual(applied[0].body.department_names[0].name, '営業一課')
   console.log('ok')
 })().catch((error) => {
   console.error(error)
