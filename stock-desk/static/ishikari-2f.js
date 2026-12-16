@@ -8,7 +8,9 @@ function cellStyle(b){
 }
 const nameKey=v=>String(v??'').normalize('NFKC').replace(/\s+/g,'').toLowerCase();
 const searchKey=v=>String(v??'').trim().normalize('NFKC').toLowerCase();
-if(typeof module!=='undefined')module.exports={cellStyle,nameKey};
+const TEXT_DIRS={h:1,v:1,l:1,r:1};
+function textDir(b){const d=b&&b.dir;return TEXT_DIRS[d]?d:(b&&b.vertical?'l':'h')}
+if(typeof module!=='undefined')module.exports={cellStyle,nameKey,textDir};
 if(typeof document!=='undefined')(function(){
 const $=s=>document.querySelector(s);
 const map=$('#map'),tbody=$('#items'),search=$('#search'),count=$('#count'),editBtn=$('#edit-toggle'),editor=$('#block-editor'),bar=$('#editbar'),status=$('#edit-status'),loadNote=$('#load-note');
@@ -49,7 +51,7 @@ function renderMap(){
   map.style.gridTemplateColumns=data.columns.map(w=>w+'px').join(' ');
   map.style.gridTemplateRows=data.rows.map(h=>h+'px').join(' ');
   map.replaceChildren(...data.blocks.map(b=>{
-    const d=el('div',{class:'cell'+(b.vertical?' vertical':'')+(editing&&selected===b.id?' selected':''),'data-id':b.id},el('span',{text:b.text}));
+    const d=el('div',{class:'cell dir-'+textDir(b)+(editing&&selected===b.id?' selected':''),'data-id':b.id},el('span',{text:b.text}));
     d.style.cssText=cellStyle(b);
     if(editing&&selected===b.id)d.append(el('i',{class:'resize','aria-hidden':'true'}));
     d.title=b.text;
@@ -64,12 +66,18 @@ const MIN_FIT=6;
 function fitCell(d){
   const span=d.querySelector('span'),b=block(d.dataset.id);if(!span||!b)return;
   const max=Number(b.size)||12,w=d.clientWidth-4,h=d.clientHeight-4;if(w<=0||h<=0)return;
-  span.style.fontSize='';span.style.width='';span.style.whiteSpace='';
-  const vertical=d.classList.contains('vertical');
-  // 縦書きは回転前の幅＝枠の高さ、回転前の高さ＝枠の幅
-  const room=vertical?[h,w]:[w,h];
-  if(vertical&&span.offsetWidth>room[0]){span.style.width=room[0]+'px';span.style.whiteSpace='pre-line'}
-  const fits=()=>(vertical?span.offsetWidth:span.scrollWidth)<=room[0]+0.5&&span.offsetHeight<=room[1]+0.5;
+  span.style.fontSize='';span.style.width='';span.style.height='';span.style.minHeight='';span.style.whiteSpace='';
+  const dir=textDir(b),rotated=dir==='l'||dir==='r',upright=dir==='v';
+  // h は幅・高さ。l/r は回転前の幅＝枠の高さ、回転前の高さ＝枠の幅。v は行の長さ＝枠の高さ、列の並び＝枠の幅。
+  const line=rotated||upright?h:w,stack=rotated||upright?w:h;
+  const along=()=>rotated?span.offsetWidth:upright?Math.max(span.offsetHeight,span.scrollHeight):span.scrollWidth;
+  const across=()=>rotated?span.offsetHeight:upright?span.scrollWidth:span.offsetHeight;
+  if((rotated||upright)&&along()>line){
+    if(rotated)span.style.width=line+'px';
+    else{span.style.height=line+'px';span.style.minHeight='0'}
+    span.style.whiteSpace='pre-line';
+  }
+  const fits=()=>along()<=line+0.5&&across()<=stack+0.5;
   if(fits())return;
   let lo=MIN_FIT,hi=max;
   for(let i=0;i<8;i++){const mid=(lo+hi)/2;span.style.fontSize=mid+'px';if(fits())lo=mid;else hi=mid}
@@ -136,12 +144,16 @@ function renderEditor(){
   const size=el('input',{type:'number',min:'6',max:'40',step:'0.1'});size.value=b.size;size.onchange=()=>{const v=Number(size.value);if(!(v>=6&&v<=40)){size.value=b.size;return}b.size=Math.round(v*10)/10;markDirty();renderMap()};
   const color=(key,label)=>{const i=el('input',{type:'color'});i.value=b[key];i.onchange=()=>{b[key]=i.value.toUpperCase();markDirty();renderMap()};return field(label,i)};
   const check=(label,get,set)=>{const i=el('input',{type:'checkbox'});i.checked=get();i.onchange=()=>{set(i.checked);markDirty();renderMap()};return el('label',{class:'check'},i,label)};
+  const dirPick=el('select',{'aria-label':'文字の向き'});
+  for(const [value,label] of [['h','横書き'],['v','縦書き'],['l','左に90°回転'],['r','右に90°回転']])dirPick.append(el('option',{value,text:label}));
+  dirPick.value=textDir(b);
+  dirPick.onchange=()=>{b.dir=dirPick.value;b.vertical=b.dir!=='h';markDirty();renderMap()};
   const rows=linkedItems(b);
   const linked=rows.length?el('table',{class:'linked'},el('thead',{},el('tr',{},...['名称','棚番号','名称別の枝番号','棚全体の枝番号'].map(t=>el('th',{text:t})))),el('tbody',{},...rows.map(it=>el('tr',{},el('td',{text:it.name}),...['shelf','branch','all_branch'].map(f=>{const i=el('input',{type:'text',maxlength:'200','aria-label':f});i.value=it[f];i.onchange=()=>{it[f]=i.value.trim();markDirty();renderItems()};return el('td',{},i)})))))
     :el('p',{class:'hint',text:'棚番号一覧に同じ名称の行はありません。一覧の「＋ 行を追加」で追加できます。'});
   box.replaceChildren(
     el('div',{class:'fieldrow'},field('文字',text),num('r','行',nr),num('c','列',nc),num('rs','高さ（マス）',nr),num('cs','幅（マス）',nc),field('文字の大きさ(px)',size),color('bg','背景色'),color('fg','文字色'),
-      check('枠線',()=>!!b.border,v=>b.border=v?'trbl':''),check('縦書き',()=>b.vertical,v=>b.vertical=v)),
+      check('枠線',()=>!!b.border,v=>b.border=v?'trbl':''),field('文字の向き',dirPick)),
     ...(overlapWith(b)?[el('p',{class:'hint warn',text:`「${overlapWith(b).text}」と重なっています。重なったままでは保存できません。`})]:[]),
     el('h3',{text:'棚番号一覧の同じ名称の行'}),linked,...(linkNote?[el('p',{class:'hint link-note',text:linkNote})]:[]));
 }
@@ -150,8 +162,8 @@ function overlapWith(b){return data.blocks.find(o=>o!==b&&o.r<b.r+b.rs&&b.r<o.r+
 function freeSpot(b){const nc=data.columns.length,nr=data.rows.length,cand=[];for(let r=1;r<=nr-b.rs+1;r++)for(let c=1;c<=nc-b.cs+1;c++)cand.push([r,c,Math.abs(r-b.r)*3+Math.abs(c-b.c)]);cand.sort((x,y)=>x[2]-y[2]);for(const [r,c] of cand)if(!data.blocks.some(o=>o.r<r+b.rs&&r<o.r+o.rs&&o.c<c+b.cs&&c<o.c+o.cs))return [r,c];return null}
 function addBlock(){
   const src=selected&&block(selected),nc=data.columns.length,nr=data.rows.length;
-  const b=src?{...clone(src),id:newId('b')}:{id:newId('b'),r:1,c:1,rs:2,cs:4,text:'新しいブロック',size:13.3,bg:'#DCECDF',fg:'#173A30',border:'trbl',vertical:false};
-  if(src){b.c=Math.min(src.c+src.cs,nc-b.cs+1);b.r=Math.min(src.r,nr-b.rs+1)}
+  const b=src?{...clone(src),id:newId('b')}:{id:newId('b'),r:1,c:1,rs:2,cs:4,text:'新しいブロック',size:13.3,bg:'#DCECDF',fg:'#173A30',border:'trbl',vertical:false,dir:'h'};
+  if(src){b.dir=textDir(src);b.vertical=b.dir!=='h';b.c=Math.min(src.c+src.cs,nc-b.cs+1);b.r=Math.min(src.r,nr-b.rs+1)}
   else{const sc=mapScroll,cs=starts(data.columns),rs=starts(data.rows);b.c=Math.min(trackAt(cs,(sc.scrollLeft+sc.clientWidth/2)/mapScale),nc-b.cs+1);b.r=Math.min(trackAt(rs,(sc.scrollTop+Math.min(sc.clientHeight,rs[rs.length-1]*mapScale)/2)/mapScale),nr-b.rs+1)}
   const free=freeSpot(b);if(free){b.r=free[0];b.c=free[1]}
   data.blocks.push(b);selected=b.id;linkNote='';addItemForBlock(b);markDirty();renderMap();renderEditor();
@@ -266,7 +278,7 @@ function itemMismatch(it){const s=shelfForName(it.name);if(s.why==='none')return
 // 一覧の行から図にブロックを作る（棚番号の【N】の右の空きへ）
 function addBlockForItem(it){
   const lab=shelfLabels().find(x=>x.n===String(it.shelf).trim());
-  const b={id:newId('b'),r:1,c:1,rs:2,cs:3,text:it.name,size:13.3,bg:'#DCECDF',fg:'#173A30',border:'trbl',vertical:false};
+  const b={id:newId('b'),r:1,c:1,rs:2,cs:3,text:it.name,size:13.3,bg:'#DCECDF',fg:'#173A30',border:'trbl',vertical:false,dir:'h'};
   if(lab){b.r=lab.b.r;b.rs=lab.b.rs;b.c=Math.min(lab.b.c+1,data.columns.length-b.cs+1)}
   const free=freeSpot(b);if(free){b.r=free[0];b.c=free[1]}
   data.blocks.push(b);selected=b.id;
@@ -318,6 +330,7 @@ $('#edit-save').onclick=async()=>{
   const hit=overlap();if(hit){selected=hit[1].id;renderMap();renderEditor();const m=`配置図の「${hit[0].text}」と「${hit[1].text}」が重なっています。位置か大きさを直してから保存してください。`;status.textContent=m;alert(m);return}
   busy=true;paintBar();status.textContent='保存しています…';
   const keyAtSave=warehouseKey;
+  for(const b of data.blocks){const d=textDir(b);b.dir=d;b.vertical=d!=='h'}
   try{
     const res=await fetch(apiPath(),{method:'POST',headers:{'Content-Type':'application/json','X-Stock-Request':'1'},body:JSON.stringify({version,data})});
     const body=await res.json().catch(()=>({}));
