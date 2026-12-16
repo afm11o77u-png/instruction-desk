@@ -6,7 +6,9 @@
 from __future__ import annotations
 
 import copy
+import re
 import sqlite3
+import unicodedata
 import uuid
 
 import department_excel as excel
@@ -84,6 +86,22 @@ def _checked_name(value):
     if text and len(text) > NAME_LIMIT:
         raise ValueError('部署名は80文字以内にしてください。')
     return text
+
+
+# 1900〜2099年、区切り（. / - 年）、月1〜12。「年」のときだけ末尾の「月」を許す。
+_YEAR_MONTH = re.compile(
+    r'^(?:19|20)\d{2}(?:[./-](?P<num>\d{1,2})|年(?P<kanji>\d{1,2})月?)$'
+)
+
+
+def _is_year_month(text):
+    """年月だけの文字列か。前後の空白を除き、全角数字・全角記号を半角にしてから判定する。"""
+    folded = unicodedata.normalize('NFKC', str(text or '')).strip()
+    match = _YEAR_MONTH.fullmatch(folded)
+    if match is None:
+        return False
+    month = int(match.group('num') or match.group('kanji'))
+    return 1 <= month <= 12
 
 
 def _staff(desk):
@@ -201,7 +219,7 @@ def _collect(rental_path, data, body, org, source, master, table, site_map):
         resolved = _resolved_customer_departments(codes, assignments, master, org, data)
         for code in codes:
             department = _checked_name(resolved.get(code) or '')
-            if not department:
+            if not department or _is_year_month(department):
                 skip += 1
                 continue
             pending.append((code, department, assignments.get(code) or {}))
@@ -214,7 +232,7 @@ def _collect(rental_path, data, body, org, source, master, table, site_map):
                 continue
             code = cell_text(cells.get('顧客コード'))
             department = _checked_name(cells.get('部署名'))
-            if not code or not department:
+            if not code or not department or _is_year_month(department):
                 skip += 1
                 continue
             raw_rows.append((code, department))
