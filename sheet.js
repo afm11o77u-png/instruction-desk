@@ -115,6 +115,31 @@ function openFloorSheetPreview(order){if(!order)return;previewChoice=true;previe
 const importedAddressFields=[['customer','顧客名'],['management','管理番号'],['department','部署名'],['employee','氏名'],['request','受付内容']];
 let importedAddressRows=null;
 
+/* 宛名一括編集の文字欄。14px から始め、scrollWidth が clientWidth を超えるときだけ 1px ずつ下げ、10px で止める。
+   measure(el, size) を渡すと幅の計測だけ差し替えられ、値は変えない。 */
+function fitAddressInputFont(el, measure){
+  const max=14, min=10;
+  if(!el) return max;
+  const read=typeof measure==='function'?measure:(node,size)=>{
+    node.style.fontSize=size+'px';
+    return {scrollWidth:node.scrollWidth, clientWidth:node.clientWidth};
+  };
+  let size=max;
+  for(let step=0; step<=max-min; step++){
+    const box=read(el, size)||{};
+    const scrollWidth=Number(box.scrollWidth)||0;
+    const clientWidth=Number(box.clientWidth)||0;
+    if(scrollWidth<=clientWidth){
+      el.style.fontSize=size+'px';
+      return size;
+    }
+    if(size<=min) break;
+    size-=1;
+  }
+  el.style.fontSize=min+'px';
+  return min;
+}
+
 function resetImportedAddressPreview(){
  importedAddressRows=null;
  const dialog=$('#addressprevieweditor');
@@ -137,7 +162,15 @@ $('#previeweditaddresses').onclick=()=>{
  }).join('');
  $('#addresspreviewerror').textContent='';
  $('#addressprevieweditor').showModal();
+ const fit=()=>$('#addresspreviewrows').querySelectorAll('input[type="text"]').forEach(el=>fitAddressInputFont(el));
+ fit();
+ requestAnimationFrame(fit);
 };
+
+$('#addresspreviewrows').addEventListener('input',event=>{
+ const el=event.target;
+ if(el&&el.matches&&el.matches('input[type="text"]'))fitAddressInputFont(el);
+});
 
 $('#addresspreviewcancel').onclick=()=>$('#addressprevieweditor').close();
 $('#addresspreviewform').onsubmit=event=>{

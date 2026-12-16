@@ -189,7 +189,7 @@ function paintDeskLayout(list){
  const count=$('#count');
  let sw=document.getElementById('desklayoutswitch');
  if(!sw&&count){sw=document.createElement('div');sw.id='desklayoutswitch';sw.className='dv-switch';sw.setAttribute('role','group');sw.setAttribute('aria-label','見せ方');count.insertAdjacentElement('afterend',sw)}
- if(sw){sw.hidden=!screen;sw.innerHTML=screen?DeskViews.switchHtml(layout):'';sw.querySelectorAll('[data-desk-layout]').forEach(b=>b.onclick=()=>{DeskViews.saveLayout(store,screen,b.dataset.deskLayout);render()})}
+ if(sw){const html=screen?DeskViews.switchHtml(layout,screen):'';sw.hidden=!html;sw.innerHTML=html;sw.querySelectorAll('[data-desk-layout]').forEach(b=>b.onclick=()=>{DeskViews.saveLayout(store,screen,b.dataset.deskLayout);render()})}
  let board=document.getElementById('orderlistboard');
  if(!board){board=document.createElement('div');board.id='orderlistboard';board.className='dv-board';stage.appendChild(board)}
  stage.classList.toggle('dv-board-on',layout!=='list');

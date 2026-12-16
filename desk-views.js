@@ -1,4 +1,5 @@
-/* 指示書デスク：一覧／かんばん／カレンダーの表示切り替え（指示書一覧・現場の作業一覧）。
+/* 指示書デスク：一覧／かんばん／カレンダーの表示切り替え。
+   指示書一覧（orders）は一覧固定。現場の作業一覧（floor）だけ切り替える。
    作業状況の変更は、既存の作業状況プルダウンと同じ /api/orders/status-flag を使う（権限・版数チェックはサーバー側で同じ）。 */
 (function (root, factory) {
   const api = factory();
@@ -21,13 +22,15 @@
   }
   function storageKey(screen) { return 'deskLayout:' + screen; }
   function normalizeLayout(value) { return LAYOUTS.some((l) => l.id === value) ? value : 'list'; }
-  function supports(screen) { return SCREENS.includes(screen); }
+  /* 指示書一覧は保存値が kanban／calendar でも一覧。切り替え対象は現場の作業一覧だけ。 */
+  function layoutLocked(screen) { return screen === 'orders'; }
+  function supports(screen) { return SCREENS.includes(screen) && !layoutLocked(screen); }
   function loadLayout(storage, screen) {
-    if (!supports(screen)) return 'list';
+    if (layoutLocked(screen) || !supports(screen)) return 'list';
     try { return normalizeLayout(storage && storage.getItem(storageKey(screen))); } catch (e) { return 'list'; }
   }
   function saveLayout(storage, screen, layout) {
-    if (!supports(screen)) return;
+    if (layoutLocked(screen) || !supports(screen)) return;
     try { if (storage) storage.setItem(storageKey(screen), normalizeLayout(layout)); } catch (e) { /* 保存できなくても表示は切り替える */ }
   }
 
@@ -71,7 +74,8 @@
     return { changed: true, result };
   }
 
-  function switchHtml(current) {
+  function switchHtml(current, screen) {
+    if (screen && !supports(screen)) return '';
     return '<span class="dv-switch-caption">見せ方</span>' + LAYOUTS.map((l) =>
       `<button type="button" class="dv-switch-btn${l.id === current ? ' on' : ''}" data-desk-layout="${l.id}" aria-pressed="${l.id === current}">${l.label}</button>`
     ).join('');

@@ -28,14 +28,31 @@ const owner = { role: 'owner' }
   // API失敗はそのまま投げる（画面側で元に戻してメッセージ表示）
   await assert.rejects(DV.moveStatus(async () => { throw new Error('別の画面で更新されています。') }, order, '発送済', owner, states), /別の画面/)
 
-  // 表示の記憶は画面ごと、未対応の画面・不正値は一覧
+  // 表示の記憶は画面ごと。指示書一覧は kanban／calendar が残っていても一覧。現場は切り替わる
   const mem = {}; const store = { getItem: (k) => mem[k] ?? null, setItem: (k, v) => { mem[k] = v } }
   DV.saveLayout(store, 'floor', 'kanban')
   assert.strictEqual(DV.loadLayout(store, 'floor'), 'kanban')
+  assert.strictEqual(DV.supports('floor'), true)
+  assert.strictEqual(DV.supports('orders'), false)
+  assert.strictEqual(DV.loadLayout(store, 'orders'), 'list')
+  store.setItem('deskLayout:orders', 'kanban')
+  assert.strictEqual(DV.loadLayout(store, 'orders'), 'list')
+  store.setItem('deskLayout:orders', 'calendar')
+  assert.strictEqual(DV.loadLayout(store, 'orders'), 'list')
+  store.setItem('deskLayout:orders', 'list')
+  DV.saveLayout(store, 'orders', 'kanban')
+  assert.strictEqual(store.getItem('deskLayout:orders'), 'list')
   assert.strictEqual(DV.loadLayout(store, 'orders'), 'list')
   store.setItem('deskLayout:orders', 'bogus')
   assert.strictEqual(DV.loadLayout(store, 'orders'), 'list')
   assert.strictEqual(DV.loadLayout(store, 'drafts'), 'list')
+  DV.saveLayout(store, 'floor', 'calendar')
+  assert.strictEqual(DV.loadLayout(store, 'floor'), 'calendar')
+  DV.saveLayout(store, 'floor', 'list')
+  assert.strictEqual(DV.loadLayout(store, 'floor'), 'list')
+  assert.strictEqual(DV.switchHtml('kanban', 'orders'), '')
+  const floorSwitch = DV.switchHtml('kanban', 'floor')
+  assert.ok(floorSwitch.includes('一覧') && floorSwitch.includes('かんばん') && floorSwitch.includes('カレンダー'))
 
   // かんばん：列と期日の強調
   assert.deepStrictEqual(DV.kanbanColumns('orders', ''), ['未着手', '作業中', '発送済'])
