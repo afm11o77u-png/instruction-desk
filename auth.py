@@ -102,7 +102,7 @@ def can_open_stock(user):
 
 
 def stock_shelves_only(user):
-    """現場３は在庫管理のうち「石狩倉庫2F 棚番号」だけを見るだけで入る（ほかの在庫画面・APIは不可）。"""
+    """現場３は在庫管理のうち「在庫場所」だけを見るだけで入る（ほかの在庫画面・APIは不可）。"""
     if not user or user['role'] != 'floor3':
         return False
     return not (_flag(user, 'manage') or _flag(user, 'overview'))
