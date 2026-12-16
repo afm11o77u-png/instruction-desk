@@ -40,19 +40,56 @@ if($('#map-fit'))$('#map-fit').onclick=()=>{mapFitMode=true;applyMapScale()};
 if($('#map-zoom-100'))$('#map-zoom-100').onclick=()=>{mapFitMode=false;mapScale=1;applyMapScale()};
 if($('#map-zoom-out'))$('#map-zoom-out').onclick=()=>{mapFitMode=false;mapScale=Math.max(MAP_SCALE_MIN,Math.round((mapScale-0.1)*10)/10);applyMapScale()};
 if($('#map-zoom-in'))$('#map-zoom-in').onclick=()=>{mapFitMode=false;mapScale=Math.min(MAP_SCALE_MAX,Math.round((mapScale+0.1)*10)/10);applyMapScale()};
-let saved=null,data=null,version=0,canEdit=false,editing=false,dirty=false,selected=null,busy=false;
+let saved=null,data=null,version=0,canEdit=false,editing=false,dirty=false,selected=null,selectedCustomer=null,busy=false;
 const clone=v=>JSON.parse(JSON.stringify(v));
 const newId=p=>p+(crypto.randomUUID?crypto.randomUUID().slice(0,8):Date.now().toString(36)+Math.random().toString(36).slice(2,6));
 function el(tag,attrs={},...kids){const e=document.createElement(tag);for(const [k,v] of Object.entries(attrs)){if(k==='text')e.textContent=v;else if(k==='class')e.className=v;else if(k.startsWith('on'))e[k]=v;else e.setAttribute(k,v)}e.append(...kids);return e}
 function markDirty(){dirty=true;paintBar()}
 function paintBar(){bar.hidden=!editing;status.textContent=dirty?'未保存の変更があります。「保存」で確定します。':'変更はありません。';$('#edit-save').disabled=busy||!dirty;$('#edit-cancel').disabled=busy}
 // ---- 配置図 ----
+function hasCustomers(b){return !!(b&&Array.isArray(b.customers)&&b.customers.length)}
+function custPct(v){return (Math.round(Number(v)*1000)/10)+'%'}
+function custTransform(c){
+  const dir=TEXT_DIRS[c.dir]?c.dir:'h';
+  let t='translate(-50%,-50%)';
+  if(dir==='l')t+=' rotate(-90deg)';
+  else if(dir==='r')t+=' rotate(90deg)';
+  const rot=Number(c.rot)||0;
+  if(rot)t+=' rotate('+rot+'deg)';
+  return t;
+}
+function paintCust(span,b,c){
+  const dir=TEXT_DIRS[c.dir]?c.dir:'h';
+  span.style.position='absolute';
+  span.style.left=custPct(c.x);
+  span.style.top=custPct(c.y);
+  span.style.transform=custTransform(c);
+  span.style.fontSize=Number(c.size).toFixed(1)+'px';
+  span.style.color=b.fg;
+  span.style.fontWeight='700';
+  span.style.whiteSpace='pre';
+  span.style.writingMode=dir==='v'?'vertical-rl':'horizontal-tb';
+  span.style.textOrientation=dir==='v'?'upright':'mixed';
+  span.style.maxWidth='none';
+  span.style.maxHeight='none';
+  span.style.width='max-content';
+  span.style.zIndex='1';
+  span.style.outline=(editing&&selected===b.id&&c.id===selectedCustomer)?'1px solid #185b3b':'';
+}
 function renderMap(){
   map.style.gridTemplateColumns=data.columns.map(w=>w+'px').join(' ');
   map.style.gridTemplateRows=data.rows.map(h=>h+'px').join(' ');
   map.replaceChildren(...data.blocks.map(b=>{
     const d=el('div',{class:'cell dir-'+textDir(b)+(editing&&selected===b.id?' selected':''),'data-id':b.id},el('span',{text:b.text}));
     d.style.cssText=cellStyle(b);
+    if(hasCustomers(b)){
+      d.style.position='relative';
+      for(const c of b.customers){
+        const span=el('span',{class:'cust','data-cid':c.id,text:c.name});
+        paintCust(span,b,c);
+        d.append(span);
+      }
+    }
     if(editing&&selected===b.id)d.append(el('i',{class:'resize','aria-hidden':'true'}));
     d.title=b.text;
     return d;
@@ -90,21 +127,84 @@ let fitQueued=false;if(window.ResizeObserver)new ResizeObserver(()=>{if(fitQueue
 function block(id){return data.blocks.find(b=>b.id===id)}
 function starts(sizes){const out=[12];for(const s of sizes)out.push(out[out.length-1]+s);return out}
 function trackAt(st,x){for(let i=0;i<st.length-1;i++)if(x<st[i+1])return i+1;return st.length-1}
-let drag=null;
+let drag=null,custDrag=null;
+function customerSpan(b,c){return map.querySelector(`.cell[data-id="${CSS.escape(b.id)}"] span.cust[data-cid="${CSS.escape(c.id)}"]`)}
+function highlightCustomer(b,c){
+  const cell=map.querySelector(`.cell[data-id="${CSS.escape(b.id)}"]`);
+  if(cell)for(const s of cell.querySelectorAll('span.cust'))s.style.outline=s.dataset.cid===c.id?'1px solid #185b3b':'';
+  const box=$('#block-fields [data-customer-settings]');
+  if(!box)return;
+  const pick=box.querySelector('[aria-label="設定する顧客"]');
+  if(pick)pick.value=c.id;
+  const dir=box.querySelector('[aria-label="顧客の文字の向き"]');
+  if(dir)dir.value=TEXT_DIRS[c.dir]?c.dir:'h';
+  const size=box.querySelector('[aria-label="文字の大きさ(px)"]');
+  if(size&&document.activeElement!==size)size.value=c.size;
+  const rot=box.querySelector('[aria-label="回転(度)"]');
+  if(rot&&document.activeElement!==rot)rot.value=c.rot;
+}
+function beginCustomerDrag(e,cust){
+  const cell=cust.closest('.cell');
+  const bid=cell&&cell.dataset.id,cid=cust.dataset.cid;
+  const active=document.activeElement;
+  const editingField=!!(active&&active.closest&&active.closest('#block-editor'));
+  if(editingField)active.blur();
+  const b=bid&&block(bid);
+  const c=b&&(b.customers||[]).find(x=>x.id===cid);
+  if(!b||!c)return;
+  const switching=selected!==b.id||selectedCustomer!==c.id;
+  selected=b.id;selectedCustomer=c.id;
+  if(switching||editingField){renderMap();renderEditor()}
+  else highlightCustomer(b,c);
+  const span=customerSpan(b,c),host=span&&span.closest('.cell');
+  if(!span||!host)return;
+  custDrag={b,c,span,host,x:e.clientX,y:e.clientY,ox:Number(c.x),oy:Number(c.y),moved:false};
+  span.setPointerCapture?.(e.pointerId);
+  mapScroll.focus({preventScroll:true});
+}
+function moveCustomer(e){
+  const d=custDrag;if(!d)return;
+  if(!d.span.isConnected){
+    const span=customerSpan(d.b,d.c);
+    if(!span)return;
+    d.span=span;d.host=span.closest('.cell');
+  }
+  const dx=(e.clientX-d.x)/mapScale,dy=(e.clientY-d.y)/mapScale;
+  const rect=d.host.getBoundingClientRect();
+  const w=rect.width/mapScale,h=rect.height/mapScale;
+  if(!(w>0)||!(h>0))return;
+  let x=Math.round((d.ox+dx/w)*1000)/1000,y=Math.round((d.oy+dy/h)*1000)/1000;
+  if(!Number.isFinite(x)||!Number.isFinite(y))return;
+  x=Math.min(1,Math.max(0,x));y=Math.min(1,Math.max(0,y));
+  d.c.x=x;d.c.y=y;
+  if(x!==d.ox||y!==d.oy)d.moved=true;
+  d.span.style.left=custPct(x);d.span.style.top=custPct(y);
+}
+function finishCustomerDrag(){
+  const d=custDrag;if(!d)return;custDrag=null;
+  if(!d.moved||!(d.b.customers||[]).includes(d.c))return;
+  markDirty();
+  const live=customerSpan(d.b,d.c);
+  if(live){live.style.left=custPct(d.c.x);live.style.top=custPct(d.c.y)}
+  else renderMap();
+}
 map.addEventListener('pointerdown',e=>{
   if(!editing||e.button!==0)return;
+  const cust=e.target.closest&&e.target.closest('span.cust');
+  if(cust&&!routeMode){e.preventDefault();e.stopPropagation();beginCustomerDrag(e,cust);return}
   const cell=e.target.closest('.cell');
   if(routeMode){if(cell){e.preventDefault();routeClick(cell)}return}
-  if(!cell){selected=null;renderMap();renderEditor();return}
+  if(!cell){selected=null;selectedCustomer=null;renderMap();renderEditor();return}
   const b=block(cell.dataset.id);if(!b)return;
   e.preventDefault();
   mapScroll.focus({preventScroll:true}); // 矢印キー・Deleteを図で受ける
-  if(selected!==b.id){selected=b.id;renderMap();renderEditor()}
+  if(selected!==b.id){selected=b.id;selectedCustomer=hasCustomers(b)?b.customers[0].id:null;renderMap();renderEditor()}
   const target=map.querySelector(`[data-id="${CSS.escape(b.id)}"]`);
   drag={b,mode:e.target.classList.contains('resize')?'resize':'move',x:e.clientX,y:e.clientY,orig:{r:b.r,c:b.c,rs:b.rs,cs:b.cs},moved:false,target};
   target.setPointerCapture?.(e.pointerId);
 });
 map.addEventListener('pointermove',e=>{
+  if(custDrag){moveCustomer(e);return}
   if(!drag)return;
   const dx=(e.clientX-drag.x)/mapScale,dy=(e.clientY-drag.y)/mapScale;
   if(!drag.moved&&Math.abs(e.clientX-drag.x)+Math.abs(e.clientY-drag.y)<4)return;
@@ -119,7 +219,7 @@ map.addEventListener('pointermove',e=>{
   }
   drag.target.style.gridArea=`${b.r}/${b.c}/span ${b.rs}/span ${b.cs}`;
 });
-function endDrag(){if(!drag)return;const d=drag;drag=null;if(d.moved)fitCell(d.target);if(d.moved&&(d.b.r!==d.orig.r||d.b.c!==d.orig.c||d.b.rs!==d.orig.rs||d.b.cs!==d.orig.cs)){afterPlace(d.b);markDirty();renderEditor()}}
+function endDrag(){if(custDrag){finishCustomerDrag();return}if(!drag)return;const d=drag;drag=null;if(d.moved)fitCell(d.target);if(d.moved&&(d.b.r!==d.orig.r||d.b.c!==d.orig.c||d.b.rs!==d.orig.rs||d.b.cs!==d.orig.cs)){afterPlace(d.b);markDirty();renderEditor()}}
 map.addEventListener('pointerup',endDrag);map.addEventListener('pointercancel',endDrag);
 document.addEventListener('keydown',e=>{
   if(!editing||!selected||e.target.closest('input,textarea,select,button'))return;
@@ -131,6 +231,53 @@ document.addEventListener('keydown',e=>{
 // ---- ブロックの編集欄（配置図の下） ----
 function linkedItems(b){const k=nameKey(b.text);return k?data.items.filter(it=>nameKey(it.name)===k):[]}
 function field(label,input){return el('label',{},label,input)}
+function freshCustomerId(used){let id;do{id=newId('c')}while(used.has(id));used.add(id);return id}
+function applyCustomerText(b,area){
+  const prev=Array.isArray(b.customers)?b.customers:[];
+  const lines=area.value.split('\n').map(s=>s.trim()).filter(s=>s!=='');
+  if(lines.length>30){alert('顧客は1つのブロックに30件までです。');area.value=prev.map(c=>c.name).join('\n');return}
+  if(lines.some(s=>s.length>60)){alert('顧客名は60文字以内で入力してください。');area.value=prev.map(c=>c.name).join('\n');return}
+  const used=new Set(),ids=new Set(prev.map(c=>c.id)),n=lines.length,next=[];
+  for(let k=0;k<n;k++){
+    const name=lines[k],i=prev.findIndex((c,idx)=>!used.has(idx)&&c.name===name);
+    if(i>=0){used.add(i);next.push(prev[i]);continue}
+    next.push({id:freshCustomerId(ids),name,dir:textDir(b),size:b.size,rot:0,x:0.5,y:Math.round((k+1)/(n+1)*1000)/1000});
+  }
+  if(next.length)b.customers=next;else delete b.customers;
+  if(!(b.customers||[]).some(c=>c.id===selectedCustomer))selectedCustomer=(b.customers&&b.customers[0]&&b.customers[0].id)||null;
+  markDirty();renderMap();
+  const note=ensureCustomerItems(b);if(note)linkNote=note;
+  renderEditor();
+}
+function customerFields(b){
+  if(isLabel(b.text))return [];
+  const prev=Array.isArray(b.customers)?b.customers:[];
+  const area=el('textarea',{rows:'3','aria-label':'顧客'});
+  area.value=prev.map(c=>c.name).join('\n');
+  area.onchange=()=>applyCustomerText(b,area);
+  const nodes=[el('div',{class:'fieldrow'},field('顧客',area))];
+  if(!prev.length)return nodes;
+  const cur=prev.find(c=>c.id===selectedCustomer)||prev[0];
+  selectedCustomer=cur.id;
+  const pick=el('select',{'aria-label':'設定する顧客'});
+  for(const c of prev)pick.append(el('option',{value:c.id,text:c.name}));
+  pick.value=cur.id;
+  pick.onchange=()=>{selectedCustomer=pick.value;renderMap();renderEditor()};
+  const dir=el('select',{'aria-label':'顧客の文字の向き'});
+  for(const [value,label] of [['h','横書き'],['v','縦書き'],['l','左に90°回転'],['r','右に90°回転']])dir.append(el('option',{value,text:label}));
+  dir.value=TEXT_DIRS[cur.dir]?cur.dir:'h';
+  dir.onchange=()=>{cur.dir=dir.value;markDirty();renderMap()};
+  const size=el('input',{type:'number',min:'6',max:'40',step:'0.1','aria-label':'文字の大きさ(px)'});
+  size.value=cur.size;
+  size.onchange=()=>{const v=Number(size.value);if(!(v>=6&&v<=40)){size.value=cur.size;return}cur.size=Math.round(v*10)/10;markDirty();renderMap()};
+  const rot=el('input',{type:'number',min:'-180',max:'180',step:'1','aria-label':'回転(度)'});
+  rot.value=cur.rot;
+  rot.onchange=()=>{const v=Number(rot.value);if(!(v>=-180&&v<=180)){rot.value=cur.rot;return}cur.rot=Math.round(v*10)/10;markDirty();renderMap()};
+  const center=el('button',{type:'button',text:'位置を中央に戻す'});
+  center.onclick=()=>{cur.x=0.5;cur.y=0.5;markDirty();renderMap()};
+  nodes.push(el('div',{class:'fieldrow','data-customer-settings':'1'},field('設定する顧客',pick),field('文字の向き',dir),field('文字の大きさ(px)',size),field('回転(度)',rot),center));
+  return nodes;
+}
 function renderEditor(){
   editor.hidden=!editing;
   if(!editing)return;
@@ -155,6 +302,7 @@ function renderEditor(){
     el('div',{class:'fieldrow'},field('文字',text),num('r','行',nr),num('c','列',nc),num('rs','高さ（マス）',nr),num('cs','幅（マス）',nc),field('文字の大きさ(px)',size),color('bg','背景色'),color('fg','文字色'),
       check('枠線',()=>!!b.border,v=>b.border=v?'trbl':''),field('文字の向き',dirPick)),
     ...(overlapWith(b)?[el('p',{class:'hint warn',text:`「${overlapWith(b).text}」と重なっています。重なったままでは保存できません。`})]:[]),
+    ...customerFields(b),
     el('h3',{text:'棚番号一覧の同じ名称の行'}),linked,...(linkNote?[el('p',{class:'hint link-note',text:linkNote})]:[]));
 }
 function overlapWith(b){return data.blocks.find(o=>o!==b&&o.r<b.r+b.rs&&b.r<o.r+o.rs&&o.c<b.c+b.cs&&b.c<o.c+o.cs)}
@@ -165,11 +313,40 @@ function addBlock(){
   const b=src?{...clone(src),id:newId('b')}:{id:newId('b'),r:1,c:1,rs:2,cs:4,text:'新しいブロック',size:13.3,bg:'#DCECDF',fg:'#173A30',border:'trbl',vertical:false,dir:'h'};
   if(src){b.dir=textDir(src);b.vertical=b.dir!=='h';b.c=Math.min(src.c+src.cs,nc-b.cs+1);b.r=Math.min(src.r,nr-b.rs+1)}
   else{const sc=mapScroll,cs=starts(data.columns),rs=starts(data.rows);b.c=Math.min(trackAt(cs,(sc.scrollLeft+sc.clientWidth/2)/mapScale),nc-b.cs+1);b.r=Math.min(trackAt(rs,(sc.scrollTop+Math.min(sc.clientHeight,rs[rs.length-1]*mapScale)/2)/mapScale),nr-b.rs+1)}
+  if(Array.isArray(b.customers)){
+    if(!b.customers.length)delete b.customers;
+    else{const ids=new Set();for(const c of b.customers)c.id=freshCustomerId(ids)}
+  }
   const free=freeSpot(b);if(free){b.r=free[0];b.c=free[1]}
-  data.blocks.push(b);selected=b.id;linkNote='';addItemForBlock(b);markDirty();renderMap();renderEditor();
+  data.blocks.push(b);selected=b.id;selectedCustomer=hasCustomers(b)?b.customers[0].id:null;linkNote='';
+  addItemForBlock(b);
+  const note=ensureCustomerItems(b);if(note)linkNote=linkNote?linkNote+' '+note:note;
+  markDirty();renderMap();renderEditor();
   map.querySelector(`[data-id="${CSS.escape(b.id)}"]`)?.scrollIntoView({block:'nearest',inline:'nearest'});
 }
-function removeBlock(){const b=selected&&block(selected);if(!b)return;if(!confirm(`「${b.text||'（文字なし）'}」のブロックを削除しますか？（保存するまで確定しません）`))return;const rows=linkOn()&&!isLabel(b.text)&&data.blocks.filter(x=>x!==b&&nameKey(x.text)===nameKey(b.text)&&nameKey(b.text)).length===0?linkedItems(b):[];data.blocks=data.blocks.filter(x=>x!==b);linkNote='';if(rows.length&&confirm(`棚番号一覧の「${blockName(b)}」の行（${rows.length}行）も削除しますか？\n（キャンセルすると一覧の行は残します）`)){data.items=data.items.filter(it=>!rows.includes(it));linkNote=`一覧の「${blockName(b)}」の行（${rows.length}行）も削除しました。`;renderItems()}if(Array.isArray(data.route))data.route=data.route.filter(id=>id!==b.id);selected=null;markDirty();renderMap();renderEditor();renderRoute()}
+function customerDeleteRows(b){
+  if(!linkOn()||!hasCustomers(b))return [];
+  const keys=new Set(b.customers.map(c=>nameKey(c.name)).filter(Boolean));
+  if(!keys.size)return [];
+  return data.items.filter(it=>{
+    const k=nameKey(it.name);
+    if(!keys.has(k))return false;
+    if(blocksForName(it.name).some(x=>x!==b))return false;
+    return !data.blocks.some(x=>x!==b&&hasCustomers(x)&&x.customers.some(c=>nameKey(c.name)===k));
+  });
+}
+function removeBlock(){
+  const b=selected&&block(selected);if(!b)return;
+  if(!confirm(`「${b.text||'（文字なし）'}」のブロックを削除しますか？（保存するまで確定しません）`))return;
+  const base=linkOn()&&!isLabel(b.text)&&data.blocks.filter(x=>x!==b&&nameKey(x.text)===nameKey(b.text)&&nameKey(b.text)).length===0?linkedItems(b):[];
+  const rows=base.slice();
+  for(const it of customerDeleteRows(b))if(!rows.includes(it))rows.push(it);
+  data.blocks=data.blocks.filter(x=>x!==b);linkNote='';
+  const label=rows.length===base.length?blockName(b):[...new Set(rows.map(it=>String(it.name||'').replace(/\s*\n\s*/g,'')))].join('・');
+  if(rows.length&&confirm(`棚番号一覧の「${label}」の行（${rows.length}行）も削除しますか？\n（キャンセルすると一覧の行は残します）`)){data.items=data.items.filter(it=>!rows.includes(it));linkNote=`一覧の「${label}」の行（${rows.length}行）も削除しました。`;renderItems()}
+  if(Array.isArray(data.route))data.route=data.route.filter(id=>id!==b.id);
+  selected=null;selectedCustomer=null;markDirty();renderMap();renderEditor();renderRoute();
+}
 $('#block-add').onclick=()=>{selected=null;addBlock()};
 $('#block-copy').onclick=addBlock;
 $('#block-delete').onclick=removeBlock;
@@ -230,7 +407,7 @@ function routeClick(cell){
   setRoute([...ids,id],`${ids.length+1}番目：「${blockText(block(id))}」`);
   const list=$('#route-list');list.scrollTop=list.scrollHeight;
 }
-$('#route-mode').onclick=()=>{routeMode=!routeMode;routeNote='';if(routeMode&&selected){selected=null;renderMap();renderEditor()}renderRoute()};
+$('#route-mode').onclick=()=>{routeMode=!routeMode;routeNote='';if(routeMode&&selected){selected=null;selectedCustomer=null;renderMap();renderEditor()}renderRoute()};
 function undoRoute(){if(!routeUndo.length)return;data.route=routeUndo.pop();routeNote='1つ前に戻しました。';markDirty();renderRoute()}
 $('#route-undo').onclick=undoRoute;
 document.addEventListener('keydown',e=>{if(!editing||!routeMode||!(e.ctrlKey||e.metaKey)||e.shiftKey||e.key.toLowerCase()!=='z'||e.target.closest('input,textarea,select,[contenteditable]'))return;e.preventDefault();undoRoute()});
@@ -264,7 +441,55 @@ function syncShelfFromBlock(b){
   }
   linkNote=notes.join(' ');if(touched)renderItems();
 }
-function afterPlace(b){syncShelfFromBlock(b)}
+function blockShelf(b){
+  const inferred=inferShelf(b);
+  if(inferred!=null)return inferred;
+  if(!nameKey(b.text))return '';
+  const vals=[...new Set(linkedItems(b).map(it=>String(it.shelf??'').trim()).filter(Boolean))];
+  return vals.length===1?vals[0]:'';
+}
+function ensureCustomerItems(b){
+  if(!linkOn()||!hasCustomers(b))return '';
+  const shelf=blockShelf(b),added=[];
+  for(const c of b.customers){
+    if(!nameKey(c.name)||data.items.some(it=>nameKey(it.name)===nameKey(c.name)))continue;
+    data.items.push({id:newId('s'),name:c.name,shelf:shelf||'',branch:'',all_branch:'',rack:'',note:''});
+    added.push(c.name);
+  }
+  if(!added.length)return '';
+  renderItems();
+  const where=shelf?`（棚番号 ${shelf}）`:'（棚番号は図から判定できないため空欄）';
+  return added.map(name=>`一覧に「${name}」の行を追加しました${where}。`).join(' ');
+}
+function syncCustomerShelf(b){
+  if(!linkOn()||!hasCustomers(b))return '';
+  const shelf=blockShelf(b);
+  if(!shelf)return '';
+  const keys=new Set(b.customers.map(c=>nameKey(c.name)).filter(Boolean)),groups=new Map();
+  for(const it of data.items){
+    const k=nameKey(it.name);
+    if(!keys.has(k)||String(it.shelf).trim()===shelf)continue;
+    if(!groups.has(k))groups.set(k,[]);
+    groups.get(k).push(it);
+  }
+  if(!groups.size)return '';
+  const notes=[];
+  for(const group of groups.values()){
+    const label=group[0].name,before=[...new Set(group.map(it=>it.shelf||'空欄'))].join('・');
+    for(const it of group)it.shelf=shelf;
+    notes.push(`「${label}」の棚番号を ${before} → ${shelf} に変えました（一覧${group.length}行）。`);
+  }
+  return notes.join(' ');
+}
+function afterPlace(b){
+  const before=linkNote;
+  syncShelfFromBlock(b);
+  const extra=syncCustomerShelf(b);
+  if(!extra)return;
+  if(linkNote===before)linkNote=extra;
+  else linkNote=linkNote?linkNote+' '+extra:extra;
+  renderItems();
+}
 // ブロックを追加したら：同じ名称の行がなければ一覧に行を足す
 function addItemForBlock(b){
   if(!linkOn()||isLabel(b.text)||!nameKey(b.text)||linkedItems(b).length)return;
@@ -274,7 +499,20 @@ function addItemForBlock(b){
   renderItems();
 }
 // 一覧の行と図のずれ（編集モードの操作列に表示）
-function itemMismatch(it){const s=shelfForName(it.name);if(s.why==='none')return {text:'図にありません',add:true};if(s.shelf!=null&&String(it.shelf).trim()!==s.shelf)return {text:`図では【${s.shelf}】`};if(s.why==='split'&&!s.vals.includes(String(it.shelf).trim()))return {text:`図では${s.vals.map(v=>'【'+v+'】').join('・')}`};return null}
+function itemMismatch(it){
+  const k=nameKey(it.name);
+  const hosts=k?data.blocks.filter(b=>hasCustomers(b)&&b.customers.some(c=>nameKey(c.name)===k)):[];
+  if(hosts.length&&!blocksForName(it.name).length){
+    const row=String(it.shelf).trim();
+    for(const b of hosts){const shelf=blockShelf(b);if(shelf&&shelf!==row)return {text:`図では【${shelf}】`}}
+    return null;
+  }
+  const s=shelfForName(it.name);
+  if(s.why==='none')return {text:'図にありません',add:true};
+  if(s.shelf!=null&&String(it.shelf).trim()!==s.shelf)return {text:`図では【${s.shelf}】`};
+  if(s.why==='split'&&!s.vals.includes(String(it.shelf).trim()))return {text:`図では${s.vals.map(v=>'【'+v+'】').join('・')}`};
+  return null;
+}
 // 一覧の行から図にブロックを作る（棚番号の【N】の右の空きへ）
 function addBlockForItem(it){
   const lab=shelfLabels().find(x=>x.n===String(it.shelf).trim());
@@ -322,9 +560,9 @@ function filter(){
 search.addEventListener('input',filter);
 $('#item-add').onclick=()=>{const it={id:newId('s'),name:'新しい名称',shelf:'',branch:'',all_branch:'',rack:'',note:''};data.items.push(it);search.value='';markDirty();renderItems();tbody.querySelector(`tr[data-id="${CSS.escape(it.id)}"] input`)?.select()};
 // ---- 編集モード・保存・取消 ----
-function setEditing(on){editing=on;document.body.classList.toggle('editing',on);editBtn.textContent=on?'編集モードを終える':'編集モード';if(!on){selected=null;routeMode=false;routeNote='';routeUndo=[]}renderMap();renderItems();renderEditor();renderRoute();paintBar();syncChrome()}
+function setEditing(on){editing=on;document.body.classList.toggle('editing',on);editBtn.textContent=on?'編集モードを終える':'編集モード';if(!on){selected=null;selectedCustomer=null;routeMode=false;routeNote='';routeUndo=[]}renderMap();renderItems();renderEditor();renderRoute();paintBar();syncChrome()}
 editBtn.onclick=()=>{if(editing&&dirty&&!confirm('保存していない変更があります。変更を捨てて編集モードを終えますか？'))return;if(editing&&dirty){data=clone(saved);dirty=false}setEditing(!editing)};
-$('#edit-cancel').onclick=()=>{if(dirty&&!confirm('保存していない変更をすべて取り消して、保存済みの内容に戻しますか？'))return;data=clone(saved);dirty=false;selected=null;routeNote='';routeUndo=[];renderMap();renderItems();renderEditor();renderRoute();paintBar();syncChrome()};
+$('#edit-cancel').onclick=()=>{if(dirty&&!confirm('保存していない変更をすべて取り消して、保存済みの内容に戻しますか？'))return;data=clone(saved);dirty=false;selected=null;selectedCustomer=null;routeNote='';routeUndo=[];renderMap();renderItems();renderEditor();renderRoute();paintBar();syncChrome()};
 $('#edit-save').onclick=async()=>{
   if(busy||!dirty)return;
   const hit=overlap();if(hit){selected=hit[1].id;renderMap();renderEditor();const m=`配置図の「${hit[0].text}」と「${hit[1].text}」が重なっています。位置か大きさを直してから保存してください。`;status.textContent=m;alert(m);return}
@@ -383,7 +621,7 @@ if(warehouseSelect)warehouseSelect.addEventListener('change',()=>{
   const url=new URL(location.href);
   url.searchParams.set('warehouse',warehouseKey);
   history.replaceState(null,'',url);
-  if(editing){editing=false;document.body.classList.remove('editing');editBtn.textContent='編集モード';selected=null;routeMode=false;routeNote='';routeUndo=[]}
+  if(editing){editing=false;document.body.classList.remove('editing');editBtn.textContent='編集モード';selected=null;selectedCustomer=null;routeMode=false;routeNote='';routeUndo=[]}
   dirty=false;paintBar();loadWarehouse();
 });
 const renameBtn=$('#warehouse-rename');
