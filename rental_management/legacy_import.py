@@ -662,24 +662,6 @@ def _known_suffixes():
     return sorted(excel.SITE_DEPARTMENT_SUFFIXES, key=lambda name: (-len(_compact_key(name)), name))
 
 
-_SITE_TAIL_SUFFIXES = ('支店', '営業所', '店')
-
-
-def _site_like_token(token, site_names):
-    """最後の空白が店名らしいときは部署ではなく、拠点名の一部とみなす。
-
-    「株式会社テスト 札幌店」のように店名の途中に空白がある行を、部署付きの顧客名と区別する。
-    登録済みの部署名や既知の部署語尾は、この判定より前に拾う。
-    """
-    text = excel.normalized(token)
-    if not text:
-        return False
-    if any(text.endswith(suffix) for suffix in _SITE_TAIL_SUFFIXES):
-        return True
-    key = _compact_key(text)
-    return any(_compact_key(name) == key for name in site_names)
-
-
 def _best_site_prefix(customer_display, site_names, department_names):
     """最も長い登録済み拠点名が先頭に付くとき (正式な拠点名, 残り)。連結は残りが部署名のときだけ。"""
     best = None
@@ -704,7 +686,6 @@ def split_customer_name(customer_name, *, site_name=None, department_names=(), s
 
     拠点が分かっていて拠点名が先頭なら、区切り空白を除いた残りを部署候補にする。
     先頭が拠点名でないときは、登録済み部署名の末尾最長一致、既知の部署語尾、最後の空白区切りの順。
-    最後の空白が店・支店・営業所、または登録済みの拠点名だけのときは部署にしない。
     部署が付いていない拠点名だけの行は部署を空にする。契約マスタの部署名列は見ない。
     戻り値は (拠点の自動判定に使う名前, 部署名)。
     """
@@ -734,7 +715,7 @@ def split_customer_name(customer_name, *, site_name=None, department_names=(), s
         site_part, canonical = hit
         return site_part, _adopt_department(canonical, departments)
     head, sep, last = customer.rpartition(' ')
-    if sep and head.strip() and last.strip() and not _site_like_token(last.strip(), sites):
+    if sep and head.strip() and last.strip():
         return head.strip(), _adopt_department(last.strip(), departments)
     return customer, ''
 
@@ -1298,6 +1279,13 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
                     errors.append(dict(row=row_no, reason='既存の着用者と顧客が一致しません'))
                     continue
                 if existing_kid_policy == 'skip':
+                    if department and dept_status and dept_status != '割当済み':
+                        token = (target_cid, site_id, _compact_key(department))
+                        if token not in register_seen:
+                            register_seen.add(token)
+                            department_register.append(dict(
+                                customer_id=target_cid, site_id=site_id, name=department,
+                            ))
                     skip_existing += 1
                     continue
             if employee_code:
@@ -1654,6 +1642,8 @@ def apply(path, data, user, body, *, backup_dir, org, desk=None):
             desk, data, org, body.get('versions'), register,
         )
     if not actions:
+        if prepared:
+            _department_tools().write_department_registration(desk, data, org, user, prepared)
         _persist_department_names(path, edits)
         return dict(
             ok=True, saved=0, counts=plan['counts'], file_hash=digest,

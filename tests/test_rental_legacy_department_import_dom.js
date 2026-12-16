@@ -23,7 +23,38 @@ async function settle() {
   }
 }
 
+function missingOnlyPlan() {
+  return {
+    department_source: 'customer_name',
+    site_departments: [],
+    missing_departments: [
+      {
+        old_code: 'B1', master_name: '札幌店', customer_id: 1, customer_name: '会社A',
+        site_id: 'site-sap', site_name: '札幌店', original: '', name: '',
+        status: '', editable: true,
+      },
+      {
+        old_code: 'B2', master_name: '函館店', customer_id: 1, customer_name: '会社A',
+        site_id: 'site-hak', site_name: '函館店', original: '', name: '製造',
+        status: '割当済み', editable: false,
+      },
+    ],
+    unmapped: [],
+    counts: { skip_no_department: 2, added: 0, assigned: 0 },
+    customer_file_hash: 'hash-customer',
+    file_hash: '',
+    versions: { 1: { version: 0, organization_version: 2, target_versions: { 'site-sap': 0 } } },
+    site_map: { B1: { customer_id: 1, site_id: 'site-sap' }, B2: { customer_id: 1, site_id: 'site-hak' } },
+    customers: [{ id: 1, name: '会社A', customerCode: 'A' }],
+    sites: [
+      { id: 'site-sap', name: '札幌店', customer_id: 1, office_code: '' },
+      { id: 'site-hak', name: '函館店', customer_id: 1, office_code: '' },
+    ],
+  }
+}
+
 function planFor(body) {
+  if (body.customer_filename === 'missing.xlsx') return missingOnlyPlan()
   const source = body.file ? 'column' : 'customer_name'
   if (source === 'column') {
     return {
@@ -285,6 +316,46 @@ function setFile(window, id, name) {
   assert.ok(state.calls.filter((call) => call.url.startsWith('/api/rental/catalog')).length >= 2)
   assert.ok(document.getElementById('notice').textContent.includes('1件追加'))
   assert.ok(document.getElementById('notice').textContent.includes('1件割り当て'))
+
+  const missingState = { calls: [] }
+  const missingWindow = await boot(missingState)
+  const missingDocument = missingWindow.document
+  setFile(missingWindow, 'legacy-dept-customer-file', 'missing.xlsx')
+  missingDocument.getElementById('legacy-dept-preview').click()
+  await settle()
+  const applyButton = missingDocument.getElementById('legacy-dept-apply')
+  assert.strictEqual(applyButton.disabled, true)
+  const doneOnly = [...missingDocument.querySelectorAll('#legacy-dept-result .legacy-import-map-row')]
+    .find((row) => row.textContent.includes('B2'))
+  assert.ok(doneOnly)
+  assert.strictEqual(doneOnly.querySelector('input'), null)
+  assert.ok(doneOnly.textContent.includes('製造'))
+  assert.ok(doneOnly.textContent.includes('割当済み'))
+  const nameInput = missingDocument.querySelector('#legacy-dept-result input[data-dept-name]')
+  assert.ok(nameInput)
+  assert.strictEqual(nameInput.getAttribute('data-old-code'), 'B1')
+  nameInput.value = '営業部'
+  nameInput.dispatchEvent(new missingWindow.Event('input', { bubbles: true }))
+  assert.strictEqual(applyButton.disabled, false)
+  assert.strictEqual(
+    missingDocument.querySelector('#legacy-dept-result .legacy-import-summary').textContent,
+    '部署なし 2 ／ 新規部署 1 ／ 拠点へ割当 1',
+  )
+  nameInput.value = ' '
+  nameInput.dispatchEvent(new missingWindow.Event('input', { bubbles: true }))
+  assert.strictEqual(applyButton.disabled, true)
+  nameInput.value = '営業部'
+  nameInput.dispatchEvent(new missingWindow.Event('input', { bubbles: true }))
+  let missingConfirm = ''
+  missingWindow.confirm = (message) => { missingConfirm = message; return true }
+  applyButton.click()
+  await settle()
+  const missingApplied = missingState.calls.filter((call) => call.url === '/api/rental/legacy_department_import')
+  assert.strictEqual(missingApplied.length, 1)
+  assert.strictEqual(missingConfirm, '新規部署1件、拠点への割り当て1件を取り込みます。よろしいですか？')
+  assert.deepStrictEqual(missingApplied[0].body.department_names, [{
+    site_id: 'site-sap', old_code: 'B1', original: '', name: '営業部',
+  }])
   console.log('ok')
 })().catch((error) => {
   console.error(error)

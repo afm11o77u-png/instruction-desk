@@ -2808,6 +2808,17 @@
     return String(itemKey || '').split('|').slice(2).join('|');
   }
 
+  function missingDepartmentLiveName(row) {
+    const inputs = document.querySelectorAll('#legacy-dept-result input[data-dept-name]');
+    for (const input of inputs) {
+      if ((input.getAttribute('data-original') || '') !== '') continue;
+      if ((input.getAttribute('data-site') || '') !== String(row.site_id || '')) continue;
+      if ((input.getAttribute('data-old-code') || '') !== String(row.old_code || '')) continue;
+      return String(input.value || '').trim();
+    }
+    return String(row.name || '').trim();
+  }
+
   function deptSelectionCounts() {
     const fresh = new Set();
     let assigned = 0;
@@ -2817,6 +2828,13 @@
         assigned += 1;
         if (dep.status === '新規部署') fresh.add(String(site.customer_id) + '\n' + deptKeyFromItem(dep.item_key));
       });
+    });
+    (deptPreview?.missing_departments || []).forEach((row) => {
+      if (row.status === '割当済み') return;
+      const name = missingDepartmentLiveName(row);
+      if (!name) return;
+      assigned += 1;
+      if (row.status !== '既存部署を拠点へ割当') fresh.add(String(row.customer_id) + '\n' + name);
     });
     return { added: fresh.size, assigned };
   }
@@ -2891,9 +2909,12 @@
     const canApply = (picked.added + picked.assigned) > 0 && !deptBusy;
     const missing = (p.missing_departments || []).map((row) => {
       const where = [row.customer_name, row.site_name].filter(Boolean).join(' / ');
+      const field = row.editable === false
+        ? `${esc(row.name || '')}${row.status ? `<small class="legacy-dept-label">${esc(row.status)}</small>` : ''}`
+        : legacyDepartmentInput(row.site_id, row);
       return `<div class="legacy-import-map-row">
         <div><strong>${esc(row.old_code)}</strong><small>${esc(where)}${row.master_name ? '・' + esc(row.master_name) : ''}</small></div>
-        <div>${legacyDepartmentInput(row.site_id, row)}</div>
+        <div>${field}</div>
       </div>`;
     }).join('');
     out.innerHTML = `
@@ -2931,6 +2952,9 @@
     });
     document.querySelectorAll('#legacy-dept-result [data-dept-item]').forEach((box) => {
       box.addEventListener('change', paintDeptSelection);
+    });
+    document.querySelectorAll('#legacy-dept-result input[data-dept-name]').forEach((input) => {
+      input.addEventListener('input', paintDeptSelection);
     });
     paintDeptSelection();
   }

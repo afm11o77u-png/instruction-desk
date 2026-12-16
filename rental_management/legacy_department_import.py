@@ -420,11 +420,10 @@ def _build(desk, rental_path, data, body, org):
             shown, _key, status = classify_site_department(
                 desk, org, customer_id, site_id, shown, states, pending_names,
             )
-        changed = department_name_changed('', shown)
         if not shown:
             status = ''
             editable = True
-        elif status == STATUS_DONE and not changed:
+        elif status == STATUS_DONE:
             editable = False
         else:
             editable = True

@@ -446,6 +446,63 @@ class DepartmentImportTest(unittest.TestCase):
         self.assertEqual(again[('札幌店', '品質')], '品質保証')
         self.assertEqual(again[('函館店', '総務')], '')
 
+    def test_missing_only_name_is_registered(self):
+        body = dict(
+            customer_file=_customer_file([
+                dict(顧客コード='B1', 顧客名='札幌店', 請求先コード='', 削除フラグ=''),
+            ]),
+            customer_filename='customer.xlsx',
+        )
+        empty = self.preview(body)
+        self.assertEqual(empty['site_departments'], [])
+        self.assertEqual(len(empty['missing_departments']), 1)
+        self.assertEqual(empty['missing_departments'][0]['name'], '')
+        self.assertTrue(empty['missing_departments'][0]['editable'])
+        edited = [dict(site_id='site-sap', old_code='B1', original='', name='品質')]
+        plan = self.preview(dict(body, department_names=edited))
+        row = plan['missing_departments'][0]
+        self.assertEqual(row['name'], '品質')
+        self.assertEqual(row['status'], '新規部署')
+        self.assertTrue(row['editable'])
+        self.assertEqual(plan['counts']['added'], 1)
+        result = self.apply(dict(body, department_names=edited), plan)
+        self.assertEqual(result['added'], 1)
+        saved = {dep['name']: dep for dep in self.library()['draft']['departments']}
+        self.assertEqual(set(saved), {'品質'})
+        self.assertEqual(saved['品質']['contracts'], [])
+        _version, sapporo = self.target_ids('site-sap')
+        self.assertEqual(sapporo, [saved['品質']['id']])
+
+    def test_missing_name_already_assigned_is_display_only(self):
+        cfg = w.default_config()
+        cfg['departments'] = [dict(id='dep-exist', name='製造', contracts=[_contract('残す契約')])]
+        self.desk.execute(
+            'INSERT INTO web_request_department_library(customer_id,version,config) VALUES(1,4,?)',
+            (json.dumps(cfg, ensure_ascii=False),),
+        )
+        self.desk.execute(
+            'INSERT INTO web_request_department_targets(node_id,customer_id,version,department_ids) VALUES(?,?,?,?)',
+            ('site-sap', 1, 2, json.dumps(['dep-exist'])),
+        )
+        self.desk.commit()
+        body = dict(
+            customer_file=_customer_file([
+                dict(顧客コード='B1', 顧客名='札幌店', 請求先コード='', 削除フラグ=''),
+            ]),
+            customer_filename='customer.xlsx',
+        )
+        edited = [dict(site_id='site-sap', old_code='B1', original='', name='製造')]
+        plan = self.preview(dict(body, department_names=edited))
+        row = plan['missing_departments'][0]
+        self.assertEqual(row['status'], '割当済み')
+        self.assertFalse(row['editable'])
+        self.assertEqual(plan['counts']['added'], 0)
+        self.assertEqual(plan['counts']['assigned'], 0)
+        before = self.names()
+        result = self.apply(dict(body, department_names=edited), plan)
+        self.assertEqual(result['added'], 0)
+        self.assertEqual(self.names(), before)
+
     def test_contract_file_without_customer_master_is_rejected(self):
         body = dict(file=_contract_file([dict(顧客コード='B1', 部署名='製造', 削除フラグ='', 退社フラグ='')]), filename='c.xlsx')
         with self.assertRaises(ValueError) as preview_error:
@@ -798,7 +855,8 @@ class DepartmentImportTest(unittest.TestCase):
         body = dict(
             customer_file=_customer_file([
                 dict(顧客コード='1234', 顧客名='無関係な名前ZZZ', 請求先コード='', 削除フラグ=''),
-                dict(顧客コード='NAME1', 顧客名='株式会社テスト 札幌店', 請求先コード='', 削除フラグ=''),
+                dict(顧客コード='NAME1', 顧客名='株式会社テスト札幌店', 請求先コード='', 削除フラグ=''),
+                dict(顧客コード='SPACED', 顧客名='株式会社テスト 札幌店', 請求先コード='', 削除フラグ=''),
                 dict(顧客コード='S001', 顧客名='別名でもよい', 請求先コード='', 削除フラグ=''),
                 dict(顧客コード='QQ99', 顧客名='カカカカカ', 請求先コード='', 削除フラグ=''),
             ]),
@@ -806,6 +864,7 @@ class DepartmentImportTest(unittest.TestCase):
             file=_contract_file([
                 dict(顧客コード='1234', 部署名='製造', 削除フラグ='', 退社フラグ=''),
                 dict(顧客コード='NAME1', 部署名='品質', 削除フラグ='', 退社フラグ=''),
+                dict(顧客コード='SPACED', 部署名='品質', 削除フラグ='', 退社フラグ=''),
                 dict(顧客コード='S001', 部署名='経理', 削除フラグ='', 退社フラグ=''),
                 dict(顧客コード='QQ99', 部署名='庶務', 削除フラグ='', 退社フラグ=''),
             ]),
@@ -822,8 +881,11 @@ class DepartmentImportTest(unittest.TestCase):
         self.assertEqual(found[('札幌店', '経理')], 'auto_code')
         names = [dep['name'] for row in plan['site_departments'] for dep in row['departments']]
         self.assertNotIn('庶務', names)
-        self.assertEqual([row['old_code'] for row in plan['unmapped']], ['QQ99'])
-        self.assertEqual(plan['unmapped'][0]['source'], 'none')
+        unmapped = {row['old_code']: row for row in plan['unmapped']}
+        self.assertEqual(set(unmapped), {'QQ99', 'SPACED'})
+        self.assertEqual(unmapped['QQ99']['source'], 'none')
+        self.assertEqual(unmapped['SPACED']['department'], '札幌店')
+        self.assertEqual(unmapped['SPACED']['source'], 'none')
 
     def test_ui_syntax_and_jsdom(self):
         import py_compile

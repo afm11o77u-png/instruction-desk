@@ -322,12 +322,15 @@ class LegacyImportTest(unittest.TestCase):
         ])
         customers = [
             dict(顧客コード='1234', 顧客名='無関係な名前ZZZ', 請求先コード='', 削除フラグ=''),
-            dict(顧客コード='NAME1', 顧客名='株式会社テスト 札幌店', 請求先コード='', 削除フラグ=''),
+            dict(顧客コード='NAME1', 顧客名='株式会社テスト札幌店', 請求先コード='', 削除フラグ=''),
+            dict(顧客コード='SPACED', 顧客名='株式会社テスト 札幌店', 請求先コード='', 削除フラグ=''),
         ]
         contract = [
             dict(KID='KF1', 顧客コード='1234', 契約区分='P', 部署名='営業部', 個人コード='6001あ', 個人名='あ',
                  レンタル開始日='2024-04-01'),
             dict(KID='KF2', 顧客コード='NAME1', 契約区分='P', 部署名='営業部', 個人コード='6002い', 個人名='い',
+                 レンタル開始日='2024-04-01'),
+            dict(KID='KF3', 顧客コード='SPACED', 契約区分='P', 部署名='営業部', 個人コード='6003う', 個人名='う',
                  レンタル開始日='2024-04-01'),
         ]
         plan, *_ = self.preview(contract_rows=contract, customer_rows=customers)
@@ -336,9 +339,32 @@ class LegacyImportTest(unittest.TestCase):
         self.assertEqual(by_code['1234']['site_id'], 'site-num')
         self.assertEqual(by_code['NAME1']['source'], 'auto_name_fuzzy')
         self.assertEqual(by_code['NAME1']['site_id'], 'site-test')
+        self.assertEqual(by_code['NAME1']['resolved_department'], '営業部')
+        self.assertEqual(by_code['SPACED']['resolved_department'], '札幌店')
+        self.assertEqual(by_code['SPACED']['department_origin'], '顧客名')
+        self.assertIsNone(by_code['SPACED']['site_id'])
         self.assertEqual(plan['counts']['assign_auto_codes'], 2)
         self.assertEqual(plan['counts']['assign_auto_wearers'], 2)
-        self.assertEqual(plan['counts']['assign_none_codes'], 0)
+        self.assertEqual(plan['counts']['assign_none_codes'], 1)
+
+    def test_last_space_honten_splits_like_main(self):
+        store, department = legacy.split_customer_name('テスト商事 本店')
+        self.assertEqual(store, 'テスト商事')
+        self.assertEqual(department, '本店')
+        self.org['nodes'].append(
+            dict(id='site-shoji', kind='site', name='テスト商事', customer_id=1, parent_id='co1', office_code=''),
+        )
+        customers = [dict(顧客コード='HONTEN', 顧客名='テスト商事 本店', 請求先コード='', 削除フラグ='')]
+        contract = [dict(
+            KID='KH1', 顧客コード='HONTEN', 契約区分='P', 部署名='列の部署',
+            個人コード='6101本', 個人名='本', レンタル開始日='2024-04-01',
+        )]
+        plan, *_ = self.preview(contract, customers)
+        row = plan['old_customers'][0]
+        self.assertEqual(row['site_id'], 'site-shoji')
+        self.assertEqual(row['source'], 'auto_name')
+        self.assertEqual(row['resolved_department'], '本店')
+        self.assertEqual(row['department_origin'], '顧客名')
 
     def test_customer_master_deleted_not_used(self):
         rows = [
@@ -985,6 +1011,78 @@ class LegacyImportTest(unittest.TestCase):
             }
             self.assertEqual(remembered_names[('site-sap', '品質')], '品質保証')
             self.assertEqual(remembered_names[('site-hak', '総務')], '')
+        finally:
+            desk.close()
+
+    def test_skipped_wearers_still_register_department_and_memory(self):
+        import web_requests as w
+        desk = sqlite3.connect(Path(self.temp.name) / 'desk-skip.sqlite3')
+        desk.row_factory = sqlite3.Row
+        try:
+            w.schema(desk)
+            payload = {
+                'nodes': self.org['nodes'],
+                'customer_scopes': [],
+                'staff_scopes': [],
+                'request_pages': [],
+            }
+            desk.execute(
+                'UPDATE web_request_org_settings SET payload=?, version=3 WHERE id=1',
+                (json.dumps(payload, ensure_ascii=False),),
+            )
+            desk.commit()
+            self.org['version'] = 3
+            customers = [dict(顧客コード='OLDH', 顧客名='函館店', 請求先コード='', 削除フラグ='')]
+            contract = [dict(
+                KID='KS1', 顧客コード='OLDH', 契約区分='P', 部署名='品質',
+                個人コード='9401省', 個人名='省', レンタル開始日='2024-04-01',
+            )]
+            cblob = _xlsx(contract)
+            mblob = _cust(customers)
+            body = dict(
+                file=_b64(cblob), filename='contract.xlsx',
+                customer_file=_b64(mblob), customer_filename='customer.xlsx',
+            )
+            first = legacy.preview(self.path, self.data, body, org=self.org)
+            legacy.apply(
+                self.path, self.data, self.owner,
+                dict(
+                    body, confirm=True,
+                    file_hash=first['file_hash'], customer_file_hash=first['customer_file_hash'],
+                    site_map=first['site_map'],
+                    expected=dict(import_new=1, import_update=0, errors=0),
+                ),
+                backup_dir=self.backup, org=self.org,
+            )
+            edited = [dict(site_id='site-hak', old_code='', original='品質', name='品質保証')]
+            again = legacy.preview(
+                self.path, self.data, dict(body, department_names=edited), org=self.org, desk=desk,
+            )
+            self.assertEqual(again['counts']['import_new'], 0)
+            self.assertEqual(again['counts']['skip_existing_kid'], 1)
+            result = legacy.apply(
+                self.path, self.data, self.owner,
+                dict(
+                    body, confirm=True, department_names=edited,
+                    file_hash=again['file_hash'], customer_file_hash=again['customer_file_hash'],
+                    site_map=again['site_map'], versions=again['versions'],
+                    existing_kid_policy='skip',
+                    expected=dict(import_new=0, import_update=0, errors=0),
+                ),
+                backup_dir=self.backup, org=self.org, desk=desk,
+            )
+            self.assertEqual(result['saved'], 0)
+            import web_request_department_registry as registry
+            saved = {dep['name']: dep for dep in registry.library(desk, w.read_config(desk, 1))['draft']['departments']}
+            self.assertEqual(set(saved), {'品質保証'})
+            self.assertEqual(saved['品質保証']['contracts'], [])
+            remembered = legacy.preview(self.path, self.data, body, org=self.org, desk=desk)
+            shown = {
+                (row['site_id'], item['original']): item['name']
+                for row in remembered['department_groups']
+                for item in row['rows']
+            }
+            self.assertEqual(shown[('site-hak', '品質')], '品質保証')
         finally:
             desk.close()
 
