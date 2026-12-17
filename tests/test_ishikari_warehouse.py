@@ -340,7 +340,7 @@ class WarehousePageTest(unittest.TestCase):
     def test_page_switch_markup_and_syntax(self):
         html = (ROOT / 'stock-desk/static/ishikari-2f.html').read_text(encoding='utf-8')
         js = (ROOT / 'stock-desk/static/ishikari-2f.js').read_text(encoding='utf-8')
-        self.assertIn('ishikari-2f.js?v=20261216_block_customers', html)
+        self.assertIn('ishikari-2f.js?v=20261217_customer_list', html)
         self.assertNotIn('20261204_fit', html)
         self.assertIn('<select id="warehouse"', html)
         self.assertIn('>名前を変更<', html)

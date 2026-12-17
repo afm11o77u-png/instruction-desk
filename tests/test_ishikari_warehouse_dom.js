@@ -10,6 +10,45 @@ const {JSDOM} = require('jsdom')
 const ROOT = path.join(__dirname, '..')
 const HTML = fs.readFileSync(path.join(ROOT, 'stock-desk/static/ishikari-2f.html'), 'utf8')
 const JS = fs.readFileSync(path.join(ROOT, 'stock-desk/static/ishikari-2f.js'), 'utf8')
+const {warehouseCustomerRows} = require(path.join(ROOT, 'stock-desk/static/ishikari-2f.js'))
+
+{
+  const sorted = warehouseCustomerRows([
+    {text: '甲', customers: [{name: 'ダミー佐藤'}]},
+    {text: '乙', customers: [{name: 'ダミー②'}]},
+    {text: '丙', customers: [{name: 'ダミーあ'}]},
+    {text: '丁', customers: [{name: 'ダミー3'}]},
+  ])
+  assert.deepStrictEqual(sorted.rows, [
+    {name: 'ダミー②', place: '乙'},
+    {name: 'ダミー3', place: '丁'},
+    {name: 'ダミーあ', place: '丙'},
+    {name: 'ダミー佐藤', place: '甲'},
+  ])
+}
+{
+  const merged = warehouseCustomerRows([
+    {text: '南\n区画', customers: [{name: 'ダミー山田'}, {name: 'ダミー佐藤'}]},
+    {text: '北区画', customers: [{name: 'ダミー山田'}]},
+    {text: '東\r\n区画', customers: [{name: 'ダミーＡ社'}]},
+    {text: '西区画', customers: [{name: 'ダミーa社'}]},
+  ])
+  assert.strictEqual(merged.empty, false)
+  assert.deepStrictEqual(merged.rows, [
+    {name: 'ダミーＡ社', place: '東 区画、西区画'},
+    {name: 'ダミー佐藤', place: '南 区画'},
+    {name: 'ダミー山田', place: '南 区画、北区画'},
+  ])
+}
+{
+  const none = warehouseCustomerRows([
+    {text: '空き区画'},
+    {text: '空配列', customers: []},
+    {text: '空白だけ', customers: [{name: '  '}, {name: ''}]},
+  ])
+  assert.deepStrictEqual(none, {empty: true, rows: [], emptyText: '登録された顧客はありません'})
+  assert.deepStrictEqual(warehouseCustomerRows([]), none)
+}
 
 function block(id, text) {
   return {id, r: 1, c: 1, rs: 1, cs: 1, text, size: 13.3, bg: '#DCECDF', fg: '#173A30', border: 'trbl', vertical: false}
@@ -66,6 +105,11 @@ async function settle() {
   for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r))
 }
 
+function blockSizeInput(doc) {
+  const label = [...doc.querySelectorAll('#block-fields label')].find((node) => node.firstChild && node.firstChild.textContent === '文字の大きさ(px)')
+  return label.querySelector('input')
+}
+
 function mount(search) {
   const calls = []
   const confirms = []
@@ -80,6 +124,7 @@ function mount(search) {
   if (!window.CSS.escape) window.CSS.escape = (value) => String(value).replace(/[^a-zA-Z0-9_-]/g, '\\$&')
   window.confirm = (message) => { confirms.push(message); return confirmYes }
   window.alert = (message) => { alerts.push(String(message)) }
+  window.HTMLElement.prototype.scrollIntoView = function() {}
   window.fetch = (url, opts) => {
     calls.push({url: String(url), opts: opts || {}})
     const payload = answer(url, opts)
@@ -105,6 +150,10 @@ function mount(search) {
     assert.strictEqual(page.calls[0].url, 'api/ishikari-2f')
     assert.strictEqual(doc.querySelector('#route-box').hidden, false)
     assert.strictEqual(doc.querySelector('#xlsx-link').getAttribute('download'), '石狩倉庫2F_棚番号.xlsx')
+    const printBtn = doc.querySelector('#customer-list-print')
+    assert.strictEqual(printBtn.textContent, '顧客一覧を印刷')
+    assert.strictEqual(printBtn.hidden, false)
+    assert.strictEqual(doc.querySelector('nav.actions').lastElementChild, printBtn)
     assert.ok(doc.querySelector('#load-note').textContent.includes('版2'))
     doc.querySelector('#edit-toggle').click()
     await settle()
@@ -194,6 +243,30 @@ function mount(search) {
     assert.strictEqual(page.calls[0].url, 'api/ishikari-2f')
     assert.strictEqual(page.window.location.search, '')
     assert.strictEqual(doc.querySelector('#route-box').hidden, false)
+  }
+  {
+    const page = mount('')
+    await settle()
+    const doc = page.window.document
+    doc.querySelector('#edit-toggle').click()
+    await settle()
+    doc.querySelector('#block-add').click()
+    const fresh = doc.querySelector('.cell.selected')
+    assert.strictEqual(fresh.querySelector('span').textContent, '新しいブロック')
+    assert.strictEqual(Number(blockSizeInput(doc).value), 18)
+    const host = doc.querySelector('.cell[data-id="b1"]')
+    host.dispatchEvent(new page.window.MouseEvent('pointerdown', {bubbles: true, button: 0, clientX: 2, clientY: 2}))
+    const area = doc.querySelector('#block-fields textarea[aria-label="顧客"]')
+    area.value = 'ダミー顧客'
+    area.dispatchEvent(new page.window.Event('change', {bubbles: true}))
+    assert.strictEqual(Number(blockSizeInput(doc).value), 13.3)
+    assert.strictEqual(Number(doc.querySelector('#block-fields input[aria-label="文字の大きさ(px)"]').value), 18)
+    doc.querySelector('#item-add').click()
+    const addFromList = [...doc.querySelectorAll('#items button')].find((b) => b.textContent === '図に追加')
+    assert.ok(addFromList)
+    addFromList.click()
+    assert.strictEqual(doc.querySelector('.cell.selected span').textContent, '新しい名称')
+    assert.strictEqual(Number(blockSizeInput(doc).value), 18)
   }
   console.log('ok')
 })().catch((err) => {

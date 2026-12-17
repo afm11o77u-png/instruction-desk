@@ -119,7 +119,7 @@ function clickCell(page, id) {
   assert.strictEqual(custs[0].style.whiteSpace, 'pre')
   assert.strictEqual(custs[0].style.fontWeight, '700')
   assert.ok(['#173a30', 'rgb(23, 58, 48)'].includes(custs[0].style.color.toLowerCase()), custs[0].style.color)
-  assert.strictEqual(custs[0].style.fontSize, '13.3px')
+  assert.strictEqual(parseFloat(custs[0].style.fontSize), 18)
   assert.strictEqual(custs[0].style.left, '50%')
   assert.strictEqual(custs[0].style.top, '33.3%')
   assert.strictEqual(custs[1].style.top, '66.7%')
@@ -163,7 +163,7 @@ function clickCell(page, id) {
   for (const cust of byId.target.customers) {
     assert.ok(cust.id.length <= 40)
     assert.strictEqual(cust.dir, 'h')
-    assert.strictEqual(cust.size, 13.3)
+    assert.strictEqual(cust.size, 18)
     assert.strictEqual(cust.rot, 0)
     assert.strictEqual(cust.x, 0.5)
   }
