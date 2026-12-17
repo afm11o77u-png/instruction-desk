@@ -46,6 +46,7 @@ let ssKeyBound=false;
 let ssSel=null; // { r1, r2, c1, c2 }
 let ssAnchor=null; // { r, c }
 let ssDrag=null; // { startR, startC, active }
+let ssSort=null; // {key, dir:'asc'|'desc'} 表示だけ。保存しない
 let ssActiveTab='size'; // 'size' | 'sorted' | 'label'
 let ssLblState={
   customer:'',
@@ -77,7 +78,8 @@ function ssCloneSnap(){
       qtys:Array.isArray(r.qtys)?r.qtys.slice():[],
       employeeCode:r.employeeCode||'',
       note:r.note||''
-    }))
+    })),
+    sort:ssSort?{key:ssSort.key,dir:ssSort.dir}:null
   };
 }
 
@@ -94,6 +96,7 @@ function ssClearHistory(){
   ssActiveEditKey=null;
   ssSel=null;
   ssAnchor=null;
+  ssSort=null;
   ssLblState.selectedProds=null;
   if(ssActiveTab==='label'){
     ssRenderLabelProdChecks();
@@ -151,6 +154,7 @@ function ssApplySnap(snap){
   }));
   ssState.dirty=true;
   ssActiveEditKey=null;
+  ssSort=snap.sort?{key:snap.sort.key,dir:snap.sort.dir}:null;
   ssSyncControls();
   ssRenderTable();
   ssUpdateStatus();
@@ -503,7 +507,7 @@ function ssUpdateStatus(){
     }
   }
   if(!ssSel){
-    st.textContent=`入力済み ${filled}名 ／ 表示 ${ssState.rows.length}行 ／ 商品列 ${ssState.products.length}列　（ドラッグ・Shift+クリック・列見出しクリックで範囲選択 ／ Ctrl+Z 戻す）`;
+    st.textContent=`入力済み ${filled}名 ／ 表示 ${ssState.rows.length}行 ／ 商品列 ${ssState.products.length}列　（ドラッグ・Shift+クリック・見出しクリックで並べ替え・▼で列選択 ／ Ctrl+Z 戻す）`;
   }
   const delProd=document.getElementById('ssdelprod');
   if(delProd)delProd.disabled=ssState.products.length<=1;
@@ -548,15 +552,72 @@ function ssSetVal(row,key,val){
   }
 }
 
+function ssCompareNatural(a,b){
+  return String(a).localeCompare(String(b),'ja',{numeric:true,sensitivity:'base'});
+}
+
+function ssCompareColumnValues(a,b,col){
+  if(col.prodIdx==null)return ssCompareNatural(a,b);
+  const ka=ssParseSizeKey(a);
+  const kb=ssParseSizeKey(b);
+  if(ka.group!==kb.group)return ka.group-kb.group;
+  if(ka.group===1||ka.group===2)return ka.rank-kb.rank;
+  return ssCompareNatural(a,b);
+}
+
+function ssRowsSortedBy(rows,col,dir){
+  const indexed=rows.map((row,i)=>({row,i}));
+  indexed.sort((a,b)=>{
+    const fa=ssIsFilled(a.row),fb=ssIsFilled(b.row);
+    if(fa!==fb)return fa?-1:1;
+    if(!fa)return a.i-b.i;
+    const va=ssNormSpace(ssGetVal(a.row,col.key)).trim();
+    const vb=ssNormSpace(ssGetVal(b.row,col.key)).trim();
+    const aEmpty=!va,bEmpty=!vb;
+    if(aEmpty!==bEmpty)return aEmpty?1:-1;
+    if(aEmpty)return a.i-b.i;
+    const cmp=ssCompareColumnValues(va,vb,col);
+    if(cmp===0)return a.i-b.i;
+    return dir==='desc'?-cmp:cmp;
+  });
+  return indexed.map(x=>x.row);
+}
+
+function ssSortMark(key){
+  if(!ssSort||ssSort.key!==key)return '';
+  return ssSort.dir==='asc'?'↑':'↓';
+}
+
+function ssHeaderCell(c,ci){
+  const sel=`<button type="button" class="ss-colbtn" data-sel-col="${ci}" title="この列をまとめて選択">▼</button>`;
+  if(c.prodIdx!=null){
+    const mark=ssSortMark(c.key)||'⇅';
+    const delBtn=ssState.products.length>1?`<button type="button" class="ss-pdel" data-del-prod="${c.prodIdx}" title="この商品列を削除">×</button>`:'';
+    return `<th class="${c.cls}" data-col-idx="${ci}"><div class="ss-phead">${sel}<input type="text" class="ss-pname" data-prod-idx="${c.prodIdx}" value="${ssEsc(c.label)}" maxlength="60" aria-label="商品名"><button type="button" class="ss-sortbtn" data-sort-col="${ci}" title="この列で並べ替え" aria-label="この列で並べ替え">${mark}</button>${delBtn}</div></th>`;
+  }
+  const mark=ssSortMark(c.key);
+  const markHtml=mark?`<span class="ss-sortmark">${mark}</span>`:'';
+  return `<th class="${c.cls}" data-col-idx="${ci}"><div class="ss-phead">${sel}<button type="button" class="ss-sortbtn" data-sort-col="${ci}" title="この列で並べ替え">${ssEsc(c.label)}${markHtml}</button></div></th>`;
+}
+
+function ssSortByColumn(ci){
+  const col=ssCols()[ci];
+  if(!col||!ssState.rows.length)return;
+  const dir=ssSort&&ssSort.key===col.key&&ssSort.dir==='asc'?'desc':'asc';
+  ssActiveEditKey=null;
+  ssPushUndo();
+  ssState.rows=ssRowsSortedBy(ssState.rows,col,dir);
+  ssSort={key:col.key,dir};
+  ssState.dirty=true;
+  ssSel=null;
+  ssAnchor=null;
+  ssRenderTable();
+  ssUpdateStatus();
+}
+
 function ssRenderTable(){
   const cols=ssCols();
-  const thead='<thead><tr><th class="ss-no">#</th>'+cols.map((c,ci)=>{
-    if(c.prodIdx!=null){
-      const delBtn=ssState.products.length>1?`<button type="button" class="ss-pdel" data-del-prod="${c.prodIdx}" title="この商品列を削除">×</button>`:'';
-      return `<th class="${c.cls}" data-col-idx="${ci}"><div class="ss-phead"><button type="button" class="ss-colbtn" data-sel-col="${ci}" title="この列をまとめて選択">▼</button><input type="text" class="ss-pname" data-prod-idx="${c.prodIdx}" value="${ssEsc(c.label)}" maxlength="60" aria-label="商品名">${delBtn}</div></th>`;
-    }
-    return `<th class="${c.cls}" data-col-idx="${ci}" data-sel-col="${ci}" title="クリックでこの列をまとめて選択">${ssEsc(c.label)}</th>`;
-  }).join('')+'</tr></thead>';
+  const thead='<thead><tr><th class="ss-no">#</th>'+cols.map((c,ci)=>ssHeaderCell(c,ci)).join('')+'</tr></thead>';
 
   const tbody='<tbody>'+ssState.rows.map((row,ri)=>{
     const cells=cols.map((c,ci)=>{
@@ -1003,6 +1064,11 @@ function ssOnClick(e){
   if(btn){
     ssSel=null;
     ssRemoveProductAt(Number(btn.dataset.delProd),true);
+    return;
+  }
+  const sortBtn=e.target.closest('[data-sort-col]');
+  if(sortBtn&&!e.target.closest('input.ss-pname')&&!e.target.closest('[data-sel-col]')){
+    ssSortByColumn(Number(sortBtn.dataset.sortCol));
     return;
   }
   const selBtn=e.target.closest('[data-sel-col]');
