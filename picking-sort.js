@@ -220,6 +220,7 @@
                 ${res.ishikari_file ? `<li><strong>石狩倉庫ブック:</strong> ${esc(res.ishikari_file)} (石狩:${iCounts.ishikari||0}件, 工場:${iCounts.factory||0}件, 持ち込み:${iCounts.carry||0}件)</li>` : '<li><strong>石狩倉庫ブック:</strong> 対象データなし</li>'}
                 ${res.report_file ? `<li><strong>報告用リスト:</strong> ${esc(res.report_file)} ${res.resumed_move ? 'は前回保存済み' : 'に追記'} (持ち込み:${rCounts.carry||0}件)</li>` : '<li><strong>報告用リスト:</strong> 対象データなし</li>'}
                 <li><strong>処理済み移動:</strong> ${esc(res.processed_date || '')} のフォルダに ${res.moved_count}件を移動</li>
+                ${res.updated_left_count > 0 ? `<li>仕分け後に更新された指示書が${esc(res.updated_left_count)}件あるため処理中に残しました。次回の仕分けで取り込まれます。</li>` : ''}
                 ${lastAddresses.length > 0 ? `<li><strong>宛名書き:</strong> ${lastAddresses.length}件の宛名データを抽出完了</li>` : ''}
               </ul>
               ${renderRefRepairsBox(res.ref_repairs, false)}
@@ -234,7 +235,12 @@
             `;
           }
           if (previewCount) {
-            previewCount.textContent = res.remaining_count > 0
+            const updatedLeft = Number(res.updated_left_count || 0);
+            previewCount.textContent = res.remaining_count > updatedLeft
+              ? `仕分け完了（実行中に新しく投入された指示書が ${res.remaining_count - updatedLeft} 件残っています）`
+              : updatedLeft > 0
+              ? `仕分け完了（更新された指示書が ${updatedLeft} 件、処理中に残っています）`
+              : res.remaining_count > 0
               ? `仕分け完了（実行中に新しく投入された指示書が ${res.remaining_count} 件残っています）`
               : '仕分け完了（処理中フォルダは空になりました）';
           }
