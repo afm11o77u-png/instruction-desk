@@ -91,8 +91,12 @@ body:has(#sizesheetdesk:not([hidden])) footer{display:none}
 input.ss-pname{width:78px;border:1px solid #b5ccb8;border-radius:4px;padding:2px 4px;font:inherit;font-weight:700;text-align:center;background:#fff;color:#173d27}
 button.ss-colbtn{border:0;background:transparent;color:#2b6b46;cursor:pointer;padding:0 3px;font-size:10px;line-height:1;min-height:0}
 button.ss-colbtn:hover{background:#dcebdd;border-radius:3px}
-#sstable th[data-sel-col]{cursor:pointer;user-select:none}
-#sstable th[data-sel-col]:hover{background:#dcebdd}
+button.ss-sortbtn{border:0;background:transparent;color:inherit;cursor:pointer;font:inherit;padding:0 2px;line-height:1.2;min-height:0;border-radius:3px;white-space:nowrap}
+button.ss-sortbtn:hover{background:#dcebdd}
+#sstable th:not(.ss-p) button.ss-sortbtn{flex:1}
+#sstable th.ss-p button.ss-sortbtn{color:#2b6b46;font-size:12px;padding:0 3px}
+.ss-sortmark{margin-left:2px}
+#sstable thead .ss-colbtn,#sstable thead .ss-sortbtn{user-select:none}
 #sstable th.ss-col-selected{background:#cbe4f6!important;color:#0e3a5c!important}
 #sstable td.ss-cell-selected,#sstable td.ss-cell-selected.ss-comb-cell{background:#e1f1fc!important}
 #sstable td.ss-sel-t{border-top:2px solid #1d6fa5!important}
