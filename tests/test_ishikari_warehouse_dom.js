@@ -10,6 +10,45 @@ const {JSDOM} = require('jsdom')
 const ROOT = path.join(__dirname, '..')
 const HTML = fs.readFileSync(path.join(ROOT, 'stock-desk/static/ishikari-2f.html'), 'utf8')
 const JS = fs.readFileSync(path.join(ROOT, 'stock-desk/static/ishikari-2f.js'), 'utf8')
+const {warehouseCustomerRows} = require(path.join(ROOT, 'stock-desk/static/ishikari-2f.js'))
+
+{
+  const sorted = warehouseCustomerRows([
+    {text: '甲', customers: [{name: 'ダミー佐藤'}]},
+    {text: '乙', customers: [{name: 'ダミー②'}]},
+    {text: '丙', customers: [{name: 'ダミーあ'}]},
+    {text: '丁', customers: [{name: 'ダミー3'}]},
+  ])
+  assert.deepStrictEqual(sorted.rows, [
+    {name: 'ダミー②', place: '乙'},
+    {name: 'ダミー3', place: '丁'},
+    {name: 'ダミーあ', place: '丙'},
+    {name: 'ダミー佐藤', place: '甲'},
+  ])
+}
+{
+  const merged = warehouseCustomerRows([
+    {text: '南\n区画', customers: [{name: 'ダミー山田'}, {name: 'ダミー佐藤'}]},
+    {text: '北区画', customers: [{name: 'ダミー山田'}]},
+    {text: '東\r\n区画', customers: [{name: 'ダミーＡ社'}]},
+    {text: '西区画', customers: [{name: 'ダミーa社'}]},
+  ])
+  assert.strictEqual(merged.empty, false)
+  assert.deepStrictEqual(merged.rows, [
+    {name: 'ダミーＡ社', place: '東 区画、西区画'},
+    {name: 'ダミー佐藤', place: '南 区画'},
+    {name: 'ダミー山田', place: '南 区画、北区画'},
+  ])
+}
+{
+  const none = warehouseCustomerRows([
+    {text: '空き区画'},
+    {text: '空配列', customers: []},
+    {text: '空白だけ', customers: [{name: '  '}, {name: ''}]},
+  ])
+  assert.deepStrictEqual(none, {empty: true, rows: [], emptyText: '登録された顧客はありません'})
+  assert.deepStrictEqual(warehouseCustomerRows([]), none)
+}
 
 function block(id, text) {
   return {id, r: 1, c: 1, rs: 1, cs: 1, text, size: 13.3, bg: '#DCECDF', fg: '#173A30', border: 'trbl', vertical: false}
@@ -105,6 +144,10 @@ function mount(search) {
     assert.strictEqual(page.calls[0].url, 'api/ishikari-2f')
     assert.strictEqual(doc.querySelector('#route-box').hidden, false)
     assert.strictEqual(doc.querySelector('#xlsx-link').getAttribute('download'), '石狩倉庫2F_棚番号.xlsx')
+    const printBtn = doc.querySelector('#customer-list-print')
+    assert.strictEqual(printBtn.textContent, '顧客一覧を印刷')
+    assert.strictEqual(printBtn.hidden, false)
+    assert.strictEqual(doc.querySelector('nav.actions').lastElementChild, printBtn)
     assert.ok(doc.querySelector('#load-note').textContent.includes('版2'))
     doc.querySelector('#edit-toggle').click()
     await settle()
