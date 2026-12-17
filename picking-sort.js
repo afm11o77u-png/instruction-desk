@@ -221,6 +221,7 @@
                 ${res.report_file ? `<li><strong>報告用リスト:</strong> ${esc(res.report_file)} ${res.resumed_move ? 'は前回保存済み' : 'に追記'} (持ち込み:${rCounts.carry||0}件)</li>` : '<li><strong>報告用リスト:</strong> 対象データなし</li>'}
                 <li><strong>処理済み移動:</strong> ${esc(res.processed_date || '')} のフォルダに ${res.moved_count}件を移動</li>
                 ${res.updated_left_count > 0 ? `<li>仕分け後に更新された指示書が${esc(res.updated_left_count)}件あるため処理中に残しました。次回の仕分けで取り込まれます。</li>` : ''}
+                ${res.missing_count > 0 ? `<li>移動元にも移動先にも見つからない指示書が${esc(res.missing_count)}件ありました。</li>` : ''}
                 ${lastAddresses.length > 0 ? `<li><strong>宛名書き:</strong> ${lastAddresses.length}件の宛名データを抽出完了</li>` : ''}
               </ul>
               ${renderRefRepairsBox(res.ref_repairs, false)}

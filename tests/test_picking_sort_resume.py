@@ -164,5 +164,64 @@ class PickingSortResumeTest(unittest.TestCase):
             self.assertNotIn("Excel", text)
 
 
+    def _journal_after_failed_move(self, base, processing, names):
+        import json
+        for name in names:
+            (processing / name).write_bytes(name.encode())
+        real_rename = Path.rename
+        calls = {"n": 0}
+
+        def fail_rename(self, target):
+            calls["n"] += 1
+            if calls["n"] == len(names):
+                raise OSError("locked")
+            return real_rename(self, target)
+
+        with mock.patch.object(Path, "rename", fail_rename):
+            with self.assertRaises(OSError):
+                ps.execute_sort(processed_date="2026-11-26")
+        journal_path = base / ".instruction-desk-pending-sort.json"
+        journal = json.loads(journal_path.read_text(encoding="utf-8"))
+        journal["report_append"] = "done"
+        journal_path.write_text(json.dumps(journal, ensure_ascii=False), encoding="utf-8")
+        return journal_path
+
+    def test_moved_file_updated_or_relocated_does_not_block_resume(self):
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            processing = base / "processing"
+            processed = base / "processed"
+            processing.mkdir()
+            saves = mock.Mock(return_value=(base / "out.xlsx", {"ishikari": 1, "factory": 0, "carry": 0}))
+            report = mock.Mock(return_value=(base / "report.xlsx", {"carry": 0, "factory": 0}))
+            patches = self._patched(base, processing, processed, saves, report)
+            for patch in patches:
+                patch.start()
+            try:
+                journal_path = self._journal_after_failed_move(base, processing, ("a.xlsx", "b.xlsx", "c.xlsx"))
+                day = processed / "2026.11月" / "20261126"
+                day.mkdir(parents=True, exist_ok=True)
+                # a: 移動済みのあと移動先で更新された。b: 移動済みのあと移動先の下のフォルダへ移された。
+                (day / "a.xlsx").write_bytes(b"a-updated-after-move")
+                sub = day / "sub"
+                sub.mkdir()
+                (day / "b.xlsx").rename(sub / "b.xlsx")
+                result = ps.execute_sort()
+            finally:
+                for patch in patches:
+                    patch.stop()
+            self.assertTrue(result["success"])
+            self.assertEqual(result["moved_count"], 2)
+            self.assertEqual(result["missing_count"], 1)
+            self.assertEqual(result["updated_left_count"], 0)
+            self.assertEqual(saves.call_count, 1)
+            self.assertEqual(report.call_count, 1)
+            self.assertFalse(journal_path.exists())
+            self.assertEqual(sorted(p.name for p in day.iterdir()), ["a.xlsx", "c.xlsx", "sub"])
+            self.assertEqual((day / "a.xlsx").read_bytes(), b"a-updated-after-move")
+            self.assertEqual(list(processing.iterdir()), [])
+
+
 if __name__ == "__main__":
     unittest.main()

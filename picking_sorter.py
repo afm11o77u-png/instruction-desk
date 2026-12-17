@@ -1712,6 +1712,7 @@ def _finish_saved_sort(path, journal, addresses=None):
     destination = _processed_destination(date.fromisoformat(result["processed_date"]))
     archived = []
     updated_left = 0
+    missing = 0
     specific = (ERR_MOVE_BUSY, ERR_MOVE_TARGET_EXISTS, ERR_MOVE_MISSING)
     try:
         if journal["moves"]:
@@ -1732,8 +1733,14 @@ def _finish_saved_sort(path, journal, addresses=None):
                     source.rename(target)
                 except PermissionError as exc:
                     raise OSError(ERR_MOVE_BUSY) from exc
-            elif not target.is_file() or _file_stamp(target) != entry["stamp"]:
-                raise OSError(ERR_MOVE_MISSING)
+            elif target.is_file():
+                # 移動後に更新・保存されていても、移動先に同名ファイルがあれば移動済みとして扱う。
+                pass
+            else:
+                # 移動元にも移動先にも無い（移動後に別の場所へ移された・削除された等）。
+                # ほかの移動を止めないよう数えだけして飛ばす。
+                missing += 1
+                continue
             archived.append((entry["source"], target))
     except OSError as exc:
         if str(exc) in specific:
@@ -1752,6 +1759,7 @@ def _finish_saved_sort(path, journal, addresses=None):
     result["moved_count"] = len(archived)
     result["remaining_count"] = len(get_pending_files())
     result["updated_left_count"] = updated_left
+    result["missing_count"] = missing
     result["addresses"] = addresses
     result["resumed_move"] = resumed
     if resumed:
