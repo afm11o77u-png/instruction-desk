@@ -499,7 +499,7 @@ class WarehousePageTest(unittest.TestCase):
     def test_page_switch_markup_and_syntax(self):
         html = (ROOT / 'stock-desk/static/ishikari-2f.html').read_text(encoding='utf-8')
         js = (ROOT / 'stock-desk/static/ishikari-2f.js').read_text(encoding='utf-8')
-        self.assertIn('ishikari-2f.js?v=20261217_print_fit', html)
+        self.assertIn('ishikari-2f.js?v=20261217_print_edit', html)
         self.assertIn('id="customer-list-print"', html)
         self.assertNotIn('print-customers', html)
         self.assertNotIn('print-customers', js)
