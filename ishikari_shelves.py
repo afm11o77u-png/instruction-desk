@@ -3,12 +3,15 @@
 配置図と一覧は1つのデータ（JSON）で持つ。初期値は ishikari_2f_seed.json（元の静的ページと同じ内容）。
 保存のたびに版を上げ、すべての版を ishikari_shelf_history に残す（前の版へ戻せるように）。
 
-別倉庫（warehouse2）は倉庫キー付きの別テーブルに保存する。石狩倉庫2Fの表・初期値・履歴・Excelテンプレートは変えない。
+別倉庫（warehouse2）と、画面から追加した倉庫は倉庫キー付きの別テーブルに保存する。
+石狩倉庫2Fの表・初期値・履歴・Excelテンプレートは変えない。
 """
 import copy
 import io
 import json
 import re
+import secrets
+import string
 from datetime import datetime
 from pathlib import Path
 
@@ -24,6 +27,8 @@ WAREHOUSE2 = 'warehouse2'
 WAREHOUSE2_DEFAULT_NAME = '倉庫2'
 WAREHOUSE2_SEED_PATH = ROOT / 'warehouse2_seed.json'
 NAME_LIMIT = 40
+CUSTOM_KEY = re.compile(r'^wh-[a-z0-9]{8}$')
+_KEY_ALPHABET = string.ascii_lowercase + string.digits
 
 MAX_BLOCKS = 3000
 MAX_ITEMS = 3000
@@ -57,12 +62,14 @@ def seed():
     return json.loads(SEED_PATH.read_text(encoding='utf-8'))
 
 
-def warehouse_param(value):
-    """クエリの warehouse。無し・空・石狩倉庫2F は従来どおり。warehouse2 だけ別倉庫。それ以外は None（404）。"""
+def warehouse_param(value, active_keys=()):
+    """クエリの warehouse。無し・空・石狩倉庫2F は従来どおり。warehouse2 と作成済みのキーだけ別倉庫。それ以外は None（404）。"""
     if value is None or value == '' or value == ISHIKARI:
         return ISHIKARI
     if value == WAREHOUSE2:
         return WAREHOUSE2
+    if isinstance(value, str) and value in set(active_keys or ()):
+        return value
     return None
 
 
@@ -274,27 +281,74 @@ def warehouse_schema(c):
     c.execute('''CREATE TABLE IF NOT EXISTS shelf_layout_warehouse_names(
         warehouse TEXT PRIMARY KEY, name TEXT NOT NULL,
         updated_at TEXT NOT NULL, updated_by TEXT NOT NULL DEFAULT '')''')
+    c.execute('''CREATE TABLE IF NOT EXISTS shelf_layout_warehouse_registry(
+        warehouse TEXT PRIMARY KEY, created_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0)''')
+
+
+def _table_exists(c, name):
+    return c.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+
+def _active_custom(c, key):
+    if not isinstance(key, str) or not CUSTOM_KEY.fullmatch(key):
+        return False
+    if not _table_exists(c, 'shelf_layout_warehouse_registry'):
+        return False
+    row = c.execute(
+        'SELECT deleted FROM shelf_layout_warehouse_registry WHERE warehouse=?', (key,)).fetchone()
+    return bool(row) and not row[0]
+
+
+def active_warehouse_keys(c):
+    """作成済みで、論理削除されていない倉庫キー。表が無ければ空（表は作らない）。"""
+    if not _table_exists(c, 'shelf_layout_warehouse_registry'):
+        return []
+    return [row[0] for row in c.execute(
+        'SELECT warehouse FROM shelf_layout_warehouse_registry WHERE deleted=0 ORDER BY rowid')]
+
+
+def _known_extra(c, key):
+    return key == WAREHOUSE2 or _active_custom(c, key)
 
 
 def read_warehouse(c, key):
-    """保存済みがなければ warehouse2 の seed（version 0）。"""
-    if key != WAREHOUSE2:
+    """保存済みがなければ warehouse2 の seed（version 0）。追加した倉庫は作成時の内容。"""
+    if not _known_extra(c, key):
         raise ValueError('倉庫が見つかりません。')
     warehouse_schema(c)
     row = c.execute(
         'SELECT version, payload, updated_at, updated_by FROM shelf_layout_warehouses WHERE warehouse=?',
         (key,)).fetchone()
     if not row:
-        return dict(version=0, data=warehouse2_seed(), updated_at='', updated_by='')
+        if key == WAREHOUSE2:
+            return dict(version=0, data=warehouse2_seed(), updated_at='', updated_by='')
+        raise ValueError('倉庫が見つかりません。')
     return dict(version=row[0], data=json.loads(row[1]), updated_at=row[2], updated_by=row[3])
 
 
 def warehouse_name(c, key):
-    if key != WAREHOUSE2:
-        return '石狩倉庫2F'
-    warehouse_schema(c)
-    row = c.execute('SELECT name FROM shelf_layout_warehouse_names WHERE warehouse=?', (key,)).fetchone()
-    return row[0] if row else WAREHOUSE2_DEFAULT_NAME
+    if key == WAREHOUSE2 or _active_custom(c, key):
+        if _table_exists(c, 'shelf_layout_warehouse_names'):
+            row = c.execute('SELECT name FROM shelf_layout_warehouse_names WHERE warehouse=?', (key,)).fetchone()
+            if row:
+                return row[0]
+        if key == WAREHOUSE2:
+            return WAREHOUSE2_DEFAULT_NAME
+    return '石狩倉庫2F'
+
+
+def list_warehouses(c):
+    """石狩倉庫2F、倉庫2、追加した倉庫（作成順）。論理削除したものは出さない。表が無ければ作らない。"""
+    names = {}
+    if _table_exists(c, 'shelf_layout_warehouse_names'):
+        names = {row[0]: row[1] for row in c.execute('SELECT warehouse, name FROM shelf_layout_warehouse_names')}
+    custom = [{'key': key, 'name': names.get(key) or key} for key in active_warehouse_keys(c)]
+    return [
+        {'key': ISHIKARI, 'name': '石狩倉庫2F'},
+        {'key': WAREHOUSE2, 'name': names.get(WAREHOUSE2) or WAREHOUSE2_DEFAULT_NAME},
+        *custom,
+    ]
 
 
 def _clean_name(value):
@@ -309,9 +363,11 @@ def _clean_name(value):
 
 
 def rename_warehouse(c, key, name, user_name=''):
-    """新倉庫の表示名だけを変える。配置の版は上げない。石狩倉庫2Fの名前は変えない。"""
-    if key != WAREHOUSE2:
+    """表示名だけを変える。配置の版は上げない。石狩倉庫2Fの名前は変えない。"""
+    if key == ISHIKARI:
         raise ValueError('石狩倉庫2Fの名前は変更できません。')
+    if not _known_extra(c, key):
+        raise ValueError('倉庫が見つかりません。')
     clean = _clean_name(name)
     warehouse_schema(c)
     now = datetime.now().isoformat(timespec='seconds')
@@ -320,11 +376,110 @@ def rename_warehouse(c, key, name, user_name=''):
     return dict(name=clean, warehouse=key, updated_at=now, updated_by=user_name or '')
 
 
-def save_warehouse(c, data, base_version, user_name='', key=WAREHOUSE2):
-    """新倉庫の保存。版の衝突は倉庫ごと。方眼は warehouse2 の seed を基準にする。"""
-    if key != WAREHOUSE2:
+def _fresh_block_id(used):
+    while True:
+        bid = 'b' + secrets.token_hex(4)
+        if bid not in used:
+            used.add(bid)
+            return bid
+
+
+def _empty_layout():
+    """warehouse2 の seed と同じ方眼で、ブロックは無し。"""
+    seed = warehouse2_seed()
+    return dict(columns=list(seed['columns']), rows=list(seed['rows']), blocks=[], items=[], route=[])
+
+
+def _copy_blocks(source):
+    """方眼とブロックの見た目だけコピーする。顧客・棚番号一覧・ルートは空。id は振り直す。"""
+    if not isinstance(source, dict):
+        raise ValueError('コピー元の倉庫を読めませんでした。')
+    used, blocks = set(), []
+    for block in source.get('blocks') or []:
+        if not isinstance(block, dict):
+            raise ValueError('コピー元の配置図を読めませんでした。')
+        direction = block_dir(block)
+        blocks.append(dict(
+            id=_fresh_block_id(used), r=block.get('r'), c=block.get('c'), rs=block.get('rs'), cs=block.get('cs'),
+            text=block.get('text', ''), size=block.get('size'), bg=block.get('bg'), fg=block.get('fg'),
+            border=block.get('border', ''), vertical=direction != 'h', dir=direction))
+    return dict(columns=list(source.get('columns') or []), rows=list(source.get('rows') or []),
+                blocks=blocks, items=[], route=[])
+
+
+def _blank_copy(copy_from):
+    return copy_from is None or copy_from == '' or copy_from == 'empty'
+
+
+def _source_layout(c, copy_from):
+    if _blank_copy(copy_from):
+        return _empty_layout()
+    if not isinstance(copy_from, str):
+        raise ValueError('コピー元の倉庫が見つかりません。')
+    if copy_from == ISHIKARI:
+        return read(c)['data']
+    if copy_from == WAREHOUSE2 or _active_custom(c, copy_from):
+        return read_warehouse(c, copy_from)['data']
+    raise ValueError('コピー元の倉庫が見つかりません。')
+
+
+def _new_warehouse_key(c):
+    for _ in range(20):
+        key = 'wh-' + ''.join(secrets.choice(_KEY_ALPHABET) for _ in range(8))
+        if not c.execute('SELECT 1 FROM shelf_layout_warehouse_registry WHERE warehouse=?', (key,)).fetchone():
+            return key
+    raise ValueError('倉庫を作成できませんでした。もう一度作成してください。')
+
+
+def create_warehouse(c, name, copy_from, user_name=''):
+    """倉庫を追加する。コピーするのは方眼とブロックだけ。版0として保存し、履歴は最初の保存で残す。"""
+    clean = _clean_name(name)
+    source = _source_layout(c, copy_from)
+    data = source if _blank_copy(copy_from) else _copy_blocks(source)
+    data = validate(data, data)
+    warehouse_schema(c)
+    c.execute('BEGIN IMMEDIATE')
+    try:
+        key = _new_warehouse_key(c)
+        now = datetime.now().isoformat(timespec='seconds')
+        payload = json.dumps(data, ensure_ascii=False)
+        c.execute('INSERT INTO shelf_layout_warehouses VALUES(?,?,?,?,?)',
+                  (key, 0, payload, now, user_name or ''))
+        c.execute('INSERT OR REPLACE INTO shelf_layout_warehouse_names VALUES(?,?,?,?)',
+                  (key, clean, now, user_name or ''))
+        c.execute('INSERT INTO shelf_layout_warehouse_registry(warehouse, created_at, deleted) VALUES(?,?,0)',
+                  (key, now))
+        c.execute('COMMIT')
+    except BaseException:
+        c.execute('ROLLBACK')
+        raise
+    return dict(version=0, data=data, updated_at=now, updated_by=user_name or '', warehouse=key, name=clean)
+
+
+def delete_warehouse(c, key):
+    """一覧から外すだけ。配置と履歴は残す。石狩倉庫2Fと倉庫2は削除できない。"""
+    if key == ISHIKARI:
+        raise ValueError('石狩倉庫2Fは削除できません。')
+    if key == WAREHOUSE2:
+        raise ValueError('倉庫2は削除できません。')
+    if not _active_custom(c, key):
         raise ValueError('倉庫が見つかりません。')
-    clean = validate(data, warehouse2_seed())
+    c.execute('UPDATE shelf_layout_warehouse_registry SET deleted=1 WHERE warehouse=?', (key,))
+    return dict(deleted=True, warehouse=key)
+
+
+def _grid_base(c, key):
+    """warehouse2 は seed。追加した倉庫は作成時に保存したその倉庫の方眼。"""
+    if key == WAREHOUSE2:
+        return warehouse2_seed()
+    return read_warehouse(c, key)['data']
+
+
+def save_warehouse(c, data, base_version, user_name='', key=WAREHOUSE2):
+    """新倉庫の保存。版の衝突は倉庫ごと。方眼の基準は倉庫による。"""
+    if not _known_extra(c, key):
+        raise ValueError('倉庫が見つかりません。')
+    clean = validate(data, _grid_base(c, key))
     warehouse_schema(c)
     c.execute('BEGIN IMMEDIATE')
     try:

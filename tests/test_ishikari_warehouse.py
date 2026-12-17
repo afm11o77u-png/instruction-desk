@@ -164,6 +164,81 @@ class WarehouseStoreTest(unittest.TestCase):
         self.assertNotIn('倉庫二ダミー', names)
         self.assertEqual(info['route'], ['b1'])
 
+    def _layout(self, blocks, items=None, route=None):
+        data = m.warehouse2_seed()
+        data['blocks'] = blocks
+        data['items'] = items or []
+        data['route'] = route or []
+        return data
+
+    def test_create_copies_blocks_only_and_empty_uses_warehouse2_grid(self):
+        block = _block('b1', 'ダミー区画', col=2)
+        block.update(rs=2, cs=3, size=14, bg='#FFFFFF', fg='#173A30', border='tbl', vertical=True, dir='l',
+                     customers=[dict(id='c1', name='顧客ダミー', dir='h', size=12, rot=0, x=0.5, y=0.5)])
+        items = [dict(id='s1', name='ダミー名称', shelf='1', branch='', all_branch='', rack='', note='')]
+        saved = m.save(self.c, self._layout([block], items, ['b1']), 0, '検証者')
+        created = m.create_warehouse(self.c, '  ダミー倉庫  ', m.ISHIKARI, '検証者')
+        copied = created['data']['blocks']
+        self.assertEqual(created['name'], 'ダミー倉庫')
+        self.assertRegex(created['warehouse'], r'^wh-[a-z0-9]{8}$')
+        self.assertEqual(created['version'], 0)
+        self.assertEqual(len(copied), 1)
+        self.assertNotEqual(copied[0]['id'], 'b1')
+        self.assertRegex(copied[0]['id'], r'^b[0-9a-f]{8}$')
+        self.assertEqual(
+            (copied[0]['r'], copied[0]['c'], copied[0]['rs'], copied[0]['cs'], copied[0]['text'],
+             copied[0]['size'], copied[0]['bg'], copied[0]['fg'], copied[0]['border'], copied[0]['dir']),
+            (1, 2, 2, 3, 'ダミー区画', 14, '#FFFFFF', '#173A30', 'tbl', 'l'))
+        self.assertNotIn('customers', copied[0])
+        self.assertEqual(created['data']['items'], [])
+        self.assertEqual(created['data']['route'], [])
+        self.assertEqual(created['data']['columns'], saved['data']['columns'])
+        self.assertEqual(m.read(self.c)['data']['blocks'][0]['customers'][0]['name'], '顧客ダミー')
+        self.assertEqual(m.read(self.c)['data']['route'], ['b1'])
+        blank = m.create_warehouse(self.c, '空のダミー', '', '検証者')
+        seed = m.warehouse2_seed()
+        self.assertEqual(blank['data']['blocks'], [])
+        self.assertEqual(blank['data']['items'], [])
+        self.assertEqual(blank['data']['route'], [])
+        self.assertEqual(blank['data']['columns'], seed['columns'])
+        self.assertEqual(blank['data']['rows'], seed['rows'])
+        self.assertNotEqual(blank['warehouse'], created['warehouse'])
+        self.assertEqual([row['key'] for row in m.list_warehouses(self.c)],
+                         [m.ISHIKARI, m.WAREHOUSE2, created['warehouse'], blank['warehouse']])
+        self.assertIsNone(m.warehouse_param('wh-zzzzzzzz'))
+        self.assertEqual(m.warehouse_param(created['warehouse'], m.active_warehouse_keys(self.c)), created['warehouse'])
+        edited = json.loads(json.dumps(blank['data']))
+        edited['blocks'] = [_block('wide', '幅の確認', col=2)]
+        tiny = dict(columns=[36], rows=[27], blocks=[], items=[], route=[])
+        with mock.patch.object(m, 'warehouse2_seed', return_value=tiny):
+            stored = m.save_warehouse(self.c, edited, 0, '検証者', blank['warehouse'])
+            self.assertEqual(len(stored['data']['columns']), len(seed['columns']))
+            self.assertEqual(stored['data']['blocks'][0]['text'], '幅の確認')
+            with self.assertRaises(ValueError):
+                m.save_warehouse(self.c, edited, 0, '検証者')
+        with self.assertRaises(m.ConflictError):
+            m.save_warehouse(self.c, edited, 0, '別の人', blank['warehouse'])
+        self.assertEqual(m.read_warehouse(self.c, blank['warehouse'])['version'], 1)
+        history = [row[0] for row in self.c.execute(
+            'SELECT version FROM shelf_layout_warehouse_history WHERE warehouse=? ORDER BY version',
+            (blank['warehouse'],))]
+        self.assertEqual(history, [0, 1])
+        m.delete_warehouse(self.c, blank['warehouse'])
+        self.assertNotIn(blank['warehouse'], [row['key'] for row in m.list_warehouses(self.c)])
+        self.assertIsNotNone(self.c.execute(
+            'SELECT payload FROM shelf_layout_warehouses WHERE warehouse=?', (blank['warehouse'],)).fetchone())
+        self.assertEqual(self.c.execute(
+            'SELECT COUNT(*) FROM shelf_layout_warehouse_history WHERE warehouse=?',
+            (blank['warehouse'],)).fetchone()[0], 2)
+        with self.assertRaises(ValueError):
+            m.read_warehouse(self.c, blank['warehouse'])
+        self.assertIsNone(m.warehouse_param(blank['warehouse'], m.active_warehouse_keys(self.c)))
+        for key in (m.ISHIKARI, m.WAREHOUSE2):
+            with self.assertRaises(ValueError):
+                m.delete_warehouse(self.c, key)
+        self.assertEqual([row['key'] for row in m.list_warehouses(self.c)][:2], [m.ISHIKARI, m.WAREHOUSE2])
+        self.assertEqual(m.read(self.c)['data']['blocks'][0]['text'], 'ダミー区画')
+
 
 class WarehouseHTTPTest(unittest.TestCase):
     @classmethod
@@ -221,6 +296,7 @@ class WarehouseHTTPTest(unittest.TestCase):
                 for name in (
                     'ishikari_shelf_layout', 'ishikari_shelf_history',
                     'shelf_layout_warehouses', 'shelf_layout_warehouse_history', 'shelf_layout_warehouse_names',
+                    'shelf_layout_warehouse_registry',
                 ):
                     c.execute(f'DROP TABLE IF EXISTS {name}')
 
@@ -335,12 +411,99 @@ class WarehouseHTTPTest(unittest.TestCase):
         self.assertEqual(book.worksheets[0].cell(1, 4).border.top.style, 'thin')
         self.assertNotIn('ISHIKARI_TEMPLATE_MARKER', xlsx.decode('latin1', errors='ignore'))
 
+    def test_added_warehouse_create_conflict_delete_and_unknown_key(self):
+        status, raw, _ = self.request('GET', '/inventory/api/ishikari-2f/warehouses')
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(raw), [
+            {'key': 'ishikari-2f', 'name': '石狩倉庫2F'},
+            {'key': 'warehouse2', 'name': '倉庫2'},
+        ])
+        self.assertNotIn('shelf_layout_warehouses', _tables(self.db))
+        status, raw, _ = self.request('GET', '/inventory/api/ishikari-2f')
+        data = json.loads(raw)['data']
+        data['blocks'] = [_block('b1', 'ダミー区画')]
+        data['blocks'][0]['customers'] = [dict(id='c1', name='顧客ダミー', dir='h', size=12, rot=0, x=0.5, y=0.5)]
+        data['items'] = [dict(id='s1', name='ダミー名称', shelf='1', branch='', all_branch='', rack='', note='')]
+        data['route'] = ['b1']
+        self.assertEqual(self.request('POST', '/inventory/api/ishikari-2f', body={'version': 0, 'data': data})[0], 200)
+        status, raw, _ = self.request('POST', '/inventory/api/ishikari-2f/warehouses', body={
+            'name': 'ダミー倉庫', 'copy_from': 'ishikari-2f'})
+        self.assertEqual(status, 200)
+        created = json.loads(raw)
+        key = created['warehouse']
+        self.assertRegex(key, r'^wh-[a-z0-9]{8}$')
+        self.assertEqual(created['version'], 0)
+        self.assertEqual(created['data']['blocks'][0]['text'], 'ダミー区画')
+        self.assertNotEqual(created['data']['blocks'][0]['id'], 'b1')
+        self.assertNotIn('customers', created['data']['blocks'][0])
+        self.assertEqual(created['data']['items'], [])
+        self.assertEqual(created['data']['route'], [])
+        self.assertEqual(json.loads(self.request('GET', '/inventory/api/ishikari-2f')[1])['data']['route'], ['b1'])
+        status, raw, _ = self.request('POST', '/inventory/api/ishikari-2f/warehouses', body={
+            'name': '空のダミー', 'copy_from': ''})
+        self.assertEqual(status, 200)
+        blank = json.loads(raw)
+        self.assertEqual(blank['data']['blocks'], [])
+        self.assertEqual(len(blank['data']['columns']), 56)
+        self.assertEqual(len(blank['data']['rows']), 50)
+        listed = json.loads(self.request('GET', '/inventory/api/ishikari-2f/warehouses')[1])
+        self.assertEqual([row['key'] for row in listed], ['ishikari-2f', 'warehouse2', key, blank['warehouse']])
+        edited = created['data']
+        edited['blocks'][0]['text'] = '保存後ダミー'
+        status, raw, _ = self.request(
+            'POST', '/inventory/api/ishikari-2f?warehouse=' + key, body={'version': 0, 'data': edited})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(raw)['version'], 1)
+        status, raw, _ = self.request(
+            'POST', '/inventory/api/ishikari-2f?warehouse=' + key, body={'version': 0, 'data': edited})
+        self.assertEqual(status, 409)
+        self.assertEqual(json.loads(self.request('GET', '/inventory/api/ishikari-2f?warehouse=' + key)[1])['version'], 1)
+        status, xlsx, disposition = self.request('GET', '/inventory/ishikari-2f.xlsx?warehouse=' + key)
+        self.assertEqual(status, 200)
+        self.assertIn(quote('ダミー倉庫_棚番号.xlsx'), disposition)
+        book = openpyxl.load_workbook(io.BytesIO(xlsx))
+        self.assertEqual([sheet.title for sheet in book.worksheets], ['配置図', '一覧'])
+        self.assertEqual(book.worksheets[0].cell(1, 1).value, '保存後ダミー')
+        self.assertIsNone(book.worksheets[1].cell(6, 1).value)
+        values = [cell.value for sheet in book.worksheets for row in sheet.iter_rows() for cell in row]
+        self.assertNotIn('顧客ダミー', values)
+        self.assertNotIn('ダミー名称', values)
+        self.assertEqual(self.request('POST', '/inventory/api/ishikari-2f?warehouse=warehouse2',
+                                      body={'action': 'delete'})[0], 400)
+        self.assertEqual(self.request('POST', '/inventory/api/ishikari-2f', body={'action': 'delete'})[0], 400)
+        self.assertEqual(json.loads(self.request('GET', '/inventory/api/ishikari-2f?warehouse=warehouse2')[1])['name'], '倉庫2')
+        self.assertEqual(json.loads(self.request('GET', '/inventory/api/ishikari-2f')[1])['data']['blocks'][0]['text'], 'ダミー区画')
+        self.assertEqual(self.request('POST', '/inventory/api/ishikari-2f?warehouse=' + key,
+                                      body={'action': 'delete'})[0], 200)
+        listed = json.loads(self.request('GET', '/inventory/api/ishikari-2f/warehouses')[1])
+        self.assertNotIn(key, [row['key'] for row in listed])
+        self.assertIn(blank['warehouse'], [row['key'] for row in listed])
+        self.assertEqual(self.request('GET', '/inventory/api/ishikari-2f?warehouse=' + key)[0], 404)
+        self.assertEqual(self.request('GET', '/inventory/api/ishikari-2f?warehouse=wh-zzzzzzzz')[0], 404)
+        self.assertEqual(self.request('GET', '/inventory/ishikari-2f.xlsx?warehouse=wh-zzzzzzzz')[0], 404)
+        with sqlite3.connect(self.db) as c:
+            payload = c.execute('SELECT payload FROM shelf_layout_warehouses WHERE warehouse=?', (key,)).fetchone()
+            history = c.execute(
+                'SELECT COUNT(*) FROM shelf_layout_warehouse_history WHERE warehouse=?', (key,)).fetchone()[0]
+        self.assertIsNotNone(payload)
+        self.assertIn('保存後ダミー', payload[0])
+        self.assertGreaterEqual(history, 1)
+        self.assertEqual(self.request('GET', '/inventory/api/ishikari-2f/warehouses', role='floor3')[0], 200)
+        self.assertEqual(self.request('POST', '/inventory/api/ishikari-2f/warehouses', role='floor3',
+                                      body={'name': '現場の倉庫', 'copy_from': ''})[0], 403)
+        self.assertEqual(self.request('POST', '/inventory/api/ishikari-2f?warehouse=' + blank['warehouse'],
+                                      role='floor3', body={'action': 'delete'})[0], 403)
+
 
 class WarehousePageTest(unittest.TestCase):
     def test_page_switch_markup_and_syntax(self):
         html = (ROOT / 'stock-desk/static/ishikari-2f.html').read_text(encoding='utf-8')
         js = (ROOT / 'stock-desk/static/ishikari-2f.js').read_text(encoding='utf-8')
-        self.assertIn('ishikari-2f.js?v=20261216_block_customers', html)
+        self.assertIn('ishikari-2f.js?v=20261217_add_warehouse', html)
+        self.assertIn('＋ 新しい倉庫', html)
+        self.assertIn('顧客一覧を印刷', html)
+        self.assertIn('空（コピーしない）', js)
+        self.assertIn("action:'delete'", js)
         self.assertNotIn('20261204_fit', html)
         self.assertIn('<select id="warehouse"', html)
         self.assertIn('>名前を変更<', html)

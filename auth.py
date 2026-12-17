@@ -108,7 +108,7 @@ def stock_shelves_only(user):
     return not (_flag(user, 'manage') or _flag(user, 'overview'))
 
 
-STOCK_SHELVES_ONLY_PATHS = ('/inventory/ishikari-2f.html', '/inventory/ishikari-2f.js', '/inventory/api/ishikari-2f', '/inventory/ishikari-2f.xlsx')
+STOCK_SHELVES_ONLY_PATHS = ('/inventory/ishikari-2f.html', '/inventory/ishikari-2f.js', '/inventory/api/ishikari-2f', '/inventory/api/ishikari-2f/warehouses', '/inventory/ishikari-2f.xlsx')
 
 
 def stock_can_write(user):

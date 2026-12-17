@@ -580,30 +580,46 @@ $('#edit-save').onclick=async()=>{
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
 function apply(body){saved=body.data;if(!Array.isArray(saved.route))saved.route=[];data=clone(saved);version=body.version;canEdit=!!body.can_edit;editBtn.hidden=!canEdit;loadNote.textContent=body.version?`最終保存：${String(body.updated_at||'').replace('T',' ')}${body.updated_by?' '+body.updated_by:''}（版${body.version}）`:'';syncChrome(body)}
 const ISHIKARI_KEY='ishikari-2f',WAREHOUSE2_KEY='warehouse2';
+const CUSTOM_KEY=/^wh-[a-z0-9]{8}$/;
 function initialWarehouse(){
   const url=new URL(location.href),q=url.searchParams.get('warehouse');
   if(q===WAREHOUSE2_KEY)return WAREHOUSE2_KEY;
-  if(q===ISHIKARI_KEY||!q)return ISHIKARI_KEY;
+  if(!q||q===ISHIKARI_KEY)return ISHIKARI_KEY;
+  if(CUSTOM_KEY.test(q))return q;
   url.searchParams.delete('warehouse');history.replaceState(null,'',url);return ISHIKARI_KEY;
 }
 let warehouseKey=initialWarehouse();
-let warehouse2Name='倉庫2';
-function apiPath(){return warehouseKey===ISHIKARI_KEY?'api/ishikari-2f':'api/ishikari-2f?warehouse='+encodeURIComponent(warehouseKey)}
+let warehouses=[{key:ISHIKARI_KEY,name:'石狩倉庫2F'},{key:WAREHOUSE2_KEY,name:'倉庫2'}];
+function apiPathFor(key){return key===ISHIKARI_KEY?'api/ishikari-2f':'api/ishikari-2f?warehouse='+encodeURIComponent(key)}
+function apiPath(){return apiPathFor(warehouseKey)}
+function warehouseLabel(){const row=warehouses.find(w=>w.key===warehouseKey);return row?row.name:(warehouseKey===ISHIKARI_KEY?'石狩倉庫2F':'')}
+function renderWarehouseSelect(){
+  const sel=$('#warehouse');if(!sel)return;
+  sel.replaceChildren(...warehouses.map(w=>{const o=document.createElement('option');o.value=w.key;o.textContent=w.name;return o}));
+  if(warehouses.some(w=>w.key===warehouseKey))sel.value=warehouseKey;
+}
+function rememberWarehouse(key,name){
+  const row=warehouses.find(w=>w.key===key);
+  if(row){if(name)row.name=name}
+  else warehouses.push({key,name:name||key});
+}
 function syncChrome(body){
-  if(body&&warehouseKey===WAREHOUSE2_KEY&&typeof body.name==='string'&&body.name)warehouse2Name=body.name;
-  const warehouseName=warehouseKey===WAREHOUSE2_KEY?warehouse2Name:'石狩倉庫2F';
-  document.title=warehouseName+' 棚番号';
+  if(body&&typeof body.name==='string'&&body.name&&warehouseKey!==ISHIKARI_KEY)rememberWarehouse(warehouseKey,body.name);
+  const name=warehouseLabel();
+  document.title=name+' 棚番号';
   const heading=$('#page-title');if(heading)heading.textContent=document.title;
-  const sel=$('#warehouse');
-  if(sel){sel.value=warehouseKey;const opt=sel.querySelector('option[value="warehouse2"]');if(opt)opt.textContent=warehouse2Name}
+  renderWarehouseSelect();
   const link=$('#xlsx-link');
   if(link){
     if(warehouseKey===ISHIKARI_KEY){link.setAttribute('href','ishikari-2f.xlsx');link.setAttribute('download','石狩倉庫2F_棚番号.xlsx')}
-    else{link.setAttribute('href','ishikari-2f.xlsx?warehouse='+encodeURIComponent(warehouseKey));link.setAttribute('download',warehouseName+'_棚番号.xlsx')}
+    else{link.setAttribute('href','ishikari-2f.xlsx?warehouse='+encodeURIComponent(warehouseKey));link.setAttribute('download',name+'_棚番号.xlsx')}
   }
   const routeBox=$('#route-box');if(routeBox)routeBox.hidden=warehouseKey!==ISHIKARI_KEY;
   const rename=$('#rename-box');
-  if(rename){rename.hidden=!(editing&&warehouseKey===WAREHOUSE2_KEY);const input=$('#warehouse-name');if(input&&document.activeElement!==input)input.value=warehouseName}
+  if(rename){rename.hidden=!(editing&&warehouseKey!==ISHIKARI_KEY);const input=$('#warehouse-name');if(input&&document.activeElement!==input)input.value=name}
+  const del=$('#warehouse-delete');
+  if(del)del.hidden=!(editing&&warehouseKey!==ISHIKARI_KEY&&warehouseKey!==WAREHOUSE2_KEY);
+  const add=$('#warehouse-add');if(add)add.hidden=!canEdit;
 }
 let loadSeq=0;
 function loadWarehouse(){
@@ -611,34 +627,177 @@ function loadWarehouse(){
   syncChrome();
   fetch(apiPath(),{headers:{'X-Stock-Request':'1'}}).then(async res=>{const body=await res.json().catch(()=>({}));if(seq!==loadSeq||key!==warehouseKey)return;if(!res.ok)throw Error(body.error||'棚番号を読み込めませんでした。');apply(body);renderMap();renderItems();renderRoute();paintBar()}).catch(err=>{if(seq===loadSeq)loadNote.textContent=err.message});
 }
-const warehouseSelect=$('#warehouse');
-if(warehouseSelect)warehouseSelect.addEventListener('change',()=>{
-  const next=warehouseSelect.value===WAREHOUSE2_KEY?WAREHOUSE2_KEY:ISHIKARI_KEY;
-  if(next===warehouseKey)return;
-  if(busy){warehouseSelect.value=warehouseKey;return}
-  if(dirty&&!confirm('保存していない変更があります。倉庫を切り替えますか？')){warehouseSelect.value=warehouseKey;return}
+let listSeq=0;
+function refreshWarehouseList(){
+  const seq=++listSeq;
+  return fetch('api/ishikari-2f/warehouses',{headers:{'X-Stock-Request':'1'}}).then(async res=>{
+    const body=await res.json().catch(()=>null);
+    if(seq!==listSeq||!res.ok||!Array.isArray(body))return;
+    const next=[],seen=new Set();
+    for(const w of body){
+      if(!w||typeof w.key!=='string'||typeof w.name!=='string'||!w.key||seen.has(w.key))continue;
+      seen.add(w.key);next.push({key:w.key,name:w.name});
+    }
+    if(!next.length)return;
+    if(!seen.has(ISHIKARI_KEY))next.unshift({key:ISHIKARI_KEY,name:'石狩倉庫2F'});
+    if(!seen.has(WAREHOUSE2_KEY)){
+      const at=next.findIndex(w=>w.key!==ISHIKARI_KEY);
+      next.splice(at<0?next.length:at,0,{key:WAREHOUSE2_KEY,name:'倉庫2'});
+    }
+    const added=warehouses.filter(w=>w.key!==ISHIKARI_KEY&&w.key!==WAREHOUSE2_KEY&&!next.some(n=>n.key===w.key));
+    warehouses=next.concat(added);syncChrome();
+  }).catch(()=>{});
+}
+function leaveEditing(){
+  editing=false;document.body.classList.remove('editing');editBtn.textContent='編集モード';
+  selected=null;selectedCustomer=null;routeMode=false;routeNote='';routeUndo=[];dirty=false;paintBar();
+}
+function switchWarehouse(next){
+  if(next===warehouseKey||busy||!warehouses.some(w=>w.key===next))return;
   warehouseKey=next;
   const url=new URL(location.href);
   url.searchParams.set('warehouse',warehouseKey);
   history.replaceState(null,'',url);
-  if(editing){editing=false;document.body.classList.remove('editing');editBtn.textContent='編集モード';selected=null;selectedCustomer=null;routeMode=false;routeNote='';routeUndo=[]}
-  dirty=false;paintBar();loadWarehouse();
+  leaveEditing();loadWarehouse();
+}
+const warehouseSelect=$('#warehouse');
+if(warehouseSelect)warehouseSelect.addEventListener('change',()=>{
+  const next=warehouseSelect.value;
+  if(next===warehouseKey)return;
+  if(busy||!warehouses.some(w=>w.key===next)){warehouseSelect.value=warehouseKey;return}
+  if(dirty&&!confirm('保存していない変更があります。倉庫を切り替えますか？')){warehouseSelect.value=warehouseKey;return}
+  switchWarehouse(next);
 });
+function fillCopySelect(){
+  const sel=$('#warehouse-copy-from');if(!sel)return;
+  const empty=document.createElement('option');empty.value='';empty.textContent='空（コピーしない）';
+  sel.replaceChildren(empty,...warehouses.map(w=>{const o=document.createElement('option');o.value=w.key;o.textContent=w.name;return o}));
+  sel.value='';
+}
+const addBtn=$('#warehouse-add'),createForm=$('#warehouse-create');
+if(addBtn&&createForm){
+  addBtn.addEventListener('click',()=>{
+    if(!canEdit)return;
+    fillCopySelect();
+    const input=$('#warehouse-new-name');if(input)input.value='';
+    createForm.hidden=false;if(input)input.focus();
+  });
+  const cancel=$('#warehouse-create-cancel');
+  if(cancel)cancel.addEventListener('click',()=>{createForm.hidden=true});
+  createForm.addEventListener('submit',async e=>{
+    e.preventDefault();
+    if(busy||!canEdit)return;
+    const input=$('#warehouse-new-name');
+    const name=(input&&input.value||'').trim();
+    if(!name||name.length>40){alert(name?'倉庫の名前は40文字以内で入力してください。':'倉庫の名前を入力してください。');return}
+    if(dirty&&!confirm('保存していない変更があります。倉庫を切り替えますか？'))return;
+    const copyFrom=($('#warehouse-copy-from')&&$('#warehouse-copy-from').value)||'';
+    busy=true;addBtn.disabled=true;
+    try{
+      const res=await fetch('api/ishikari-2f/warehouses',{method:'POST',headers:{'Content-Type':'application/json','X-Stock-Request':'1'},body:JSON.stringify({name,copy_from:copyFrom})});
+      const body=await res.json().catch(()=>({}));
+      if(!res.ok)throw Error(body.error||'倉庫を作成できませんでした。');
+      const key=body.warehouse;
+      if(!key)throw Error('倉庫を作成できませんでした。');
+      rememberWarehouse(key,body.name||name);
+      warehouseKey=key;
+      const url=new URL(location.href);
+      url.searchParams.set('warehouse',warehouseKey);
+      history.replaceState(null,'',url);
+      createForm.hidden=true;
+      leaveEditing();
+      apply(body);dirty=false;renderMap();renderItems();renderRoute();paintBar();
+      setEditing(true);
+      status.textContent='「'+warehouseLabel()+'」を作成しました。';
+    }catch(err){alert(err.message)}
+    finally{
+      busy=false;addBtn.disabled=false;
+      const note=status.textContent;
+      paintBar();
+      if(createForm.hidden)status.textContent=note;
+    }
+  });
+}
 const renameBtn=$('#warehouse-rename');
 if(renameBtn)renameBtn.addEventListener('click',async()=>{
-  if(warehouseKey!==WAREHOUSE2_KEY||!editing)return;
+  if(warehouseKey===ISHIKARI_KEY||!editing)return;
   const input=$('#warehouse-name');
   const name=(input&&input.value||'').trim();
   if(!name||name.length>40){alert(name?'倉庫の名前は40文字以内で入力してください。':'倉庫の名前を入力してください。');return}
   renameBtn.disabled=true;
   try{
-    const res=await fetch('api/ishikari-2f?warehouse=warehouse2',{method:'POST',headers:{'Content-Type':'application/json','X-Stock-Request':'1'},body:JSON.stringify({action:'rename',name})});
+    const res=await fetch(apiPath(),{method:'POST',headers:{'Content-Type':'application/json','X-Stock-Request':'1'},body:JSON.stringify({action:'rename',name})});
     const body=await res.json().catch(()=>({}));
     if(!res.ok)throw Error(body.error||'名前を変更できませんでした。');
-    warehouse2Name=body.name||name;syncChrome();
-    status.textContent='倉庫の名前を「'+warehouse2Name+'」に変更しました。';
+    rememberWarehouse(warehouseKey,body.name||name);syncChrome();
+    status.textContent='倉庫の名前を「'+warehouseLabel()+'」に変更しました。';
   }catch(err){alert(err.message)}
   finally{renameBtn.disabled=false}
 });
-loadWarehouse();
+const deleteBtn=$('#warehouse-delete');
+if(deleteBtn)deleteBtn.addEventListener('click',async()=>{
+  if(busy||!editing||warehouseKey===ISHIKARI_KEY||warehouseKey===WAREHOUSE2_KEY)return;
+  const name=warehouseLabel();
+  if(!confirm('「'+name+'」を削除しますか？'))return;
+  deleteBtn.disabled=true;listSeq++;
+  try{
+    const res=await fetch(apiPath(),{method:'POST',headers:{'Content-Type':'application/json','X-Stock-Request':'1'},body:JSON.stringify({action:'delete'})});
+    const body=await res.json().catch(()=>({}));
+    if(!res.ok)throw Error(body.error||'倉庫を削除できませんでした。');
+    warehouses=warehouses.filter(w=>w.key!==warehouseKey);
+    if(createForm)createForm.hidden=true;
+    switchWarehouse(ISHIKARI_KEY);
+  }catch(err){alert(err.message)}
+  finally{deleteBtn.disabled=false}
+});
+function escHtml(value){return String(value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))}
+function customerNames(blocks){
+  const names=[],seen=new Set();
+  for(const b of blocks||[])for(const c of b.customers||[]){
+    const label=String(c.name||'').trim();
+    if(!label||seen.has(label))continue;
+    seen.add(label);names.push(label);
+  }
+  return names;
+}
+async function layoutFor(key){
+  if(key===warehouseKey&&data)return data;
+  const res=await fetch(apiPathFor(key),{headers:{'X-Stock-Request':'1'}});
+  const body=await res.json().catch(()=>({}));
+  if(!res.ok)throw Error(body.error||'棚番号を読み込めませんでした。');
+  return body.data||{blocks:[]};
+}
+const printBtn=$('#print-customers');
+if(printBtn)printBtn.addEventListener('click',async()=>{
+  printBtn.disabled=true;
+  try{
+    const parts=['<!doctype html><meta charset="utf-8"><title>顧客一覧</title>'];
+    for(const w of warehouses){
+      const layout=await layoutFor(w.key);
+      const names=customerNames(layout&&layout.blocks);
+      parts.push('<h2>'+escHtml(w.name)+'</h2><ul>'+names.map(n=>'<li>'+escHtml(n)+'</li>').join('')+'</ul>');
+    }
+    const popup=window.open('','customer-print');
+    if(!popup){alert('印刷画面を開けませんでした。');return}
+    popup.document.open();popup.document.write(parts.join(''));popup.document.close();
+    popup.focus();popup.print();
+  }catch(err){alert(err.message)}
+  finally{printBtn.disabled=false}
+});
+function boot(){
+  if(CUSTOM_KEY.test(warehouseKey)){
+    refreshWarehouseList().then(()=>{
+      if(!warehouses.some(w=>w.key===warehouseKey)){
+        const url=new URL(location.href);
+        url.searchParams.delete('warehouse');history.replaceState(null,'',url);
+        warehouseKey=ISHIKARI_KEY;
+      }
+      loadWarehouse();
+    });
+    return;
+  }
+  loadWarehouse();
+  refreshWarehouseList();
+}
+boot();
 })();
