@@ -52,7 +52,13 @@ ERR_FILES_MOVED = "処理開始直後にフォルダ内のファイルが移動�
 ERR_READ_INTERRUPTED = "読み込み中にフォルダ内のファイルが移動または削除されました。画面を開き直して再実行してください。"
 ERR_SOURCE_UPDATED = "読み込み中に指示書が更新されました。保存を終えてから再実行してください。"
 ERR_MOVE_RESUME = "Excelは保存済みですが、指示書の移動を完了できませんでした。同じ画面から再実行すると移動を再開します。"
-PUBLIC_SORT_ERRORS = (ERR_FILES_MOVED, ERR_READ_INTERRUPTED, ERR_SOURCE_UPDATED, ERR_MOVE_RESUME)
+ERR_MOVE_BUSY = "Excelは保存済みですが、指示書が使用中か書き込めないため移動できませんでした。指示書を閉じてから、同じ画面から再実行すると移動を再開します。"
+ERR_MOVE_TARGET_EXISTS = "Excelは保存済みですが、移動先に同じ名前のファイルがあるため指示書を移動できませんでした。同じ画面から再実行すると移動を再開します。"
+ERR_MOVE_MISSING = "Excelは保存済みですが、元の指示書が移動先に見つからないため移動を完了できませんでした。同じ画面から再実行すると移動を再開します。"
+PUBLIC_SORT_ERRORS = (
+    ERR_FILES_MOVED, ERR_READ_INTERRUPTED, ERR_SOURCE_UPDATED, ERR_MOVE_RESUME,
+    ERR_MOVE_BUSY, ERR_MOVE_TARGET_EXISTS, ERR_MOVE_MISSING,
+)
 _LOG_LINE = re.compile(
     r"^[A-Za-z_][A-Za-z0-9_]*"
     r"(?: winerror=-?\d+)?"
@@ -95,8 +101,8 @@ def public_sort_message(exc):
     return None
 
 
-def log_sort_failure(exc, log_path):
-    """例外クラス名、WinError / errno、コードのファイル名と行番号だけを追記する。"""
+def _sort_failure_fields(exc):
+    """例外クラス名、WinError / errno、最も深いコードのファイル名と行番号。"""
     frame = exc.__traceback__
     filename = ""
     lineno = 0
@@ -122,6 +128,18 @@ def log_sort_failure(exc, log_path):
     line = " ".join(fields)
     if not _LOG_LINE.fullmatch(line):
         line = fields[0]
+    return line
+
+
+def log_sort_failure(exc, log_path):
+    """例外クラス名、WinError / errno、コードのファイル名と行番号だけを追記する。
+
+    移動失敗のように別の例外へ包み直した場合は、元の例外（__cause__）の型も同様に記録する。
+    例外メッセージ本文やパスは記録しない。"""
+    line = _sort_failure_fields(exc)
+    cause = exc.__cause__
+    if cause is not None and cause is not exc:
+        line = f"{line} cause={_sort_failure_fields(cause)}"
     path = Path(log_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as log:
@@ -1693,6 +1711,8 @@ def _finish_saved_sort(path, journal, addresses=None):
     result = journal["result"]
     destination = _processed_destination(date.fromisoformat(result["processed_date"]))
     archived = []
+    updated_left = 0
+    specific = (ERR_MOVE_BUSY, ERR_MOVE_TARGET_EXISTS, ERR_MOVE_MISSING)
     try:
         if journal["moves"]:
             destination.mkdir(parents=True, exist_ok=True)
@@ -1702,13 +1722,24 @@ def _finish_saved_sort(path, journal, addresses=None):
             source = get_processing_dir() / entry["source"]
             target = destination / entry["destination"]
             if source.exists():
-                if _file_stamp(source) != entry["stamp"] or target.exists():
-                    raise OSError(f"移動元または移動先が変更されています（{source.name}）。")
-                source.rename(target)
+                if _file_stamp(source) != entry["stamp"]:
+                    # 仕分け後に更新された指示書は移動せず、処理中に残して次回の仕分けで取り込む。
+                    updated_left += 1
+                    continue
+                if target.exists():
+                    raise OSError(ERR_MOVE_TARGET_EXISTS)
+                try:
+                    source.rename(target)
+                except PermissionError as exc:
+                    raise OSError(ERR_MOVE_BUSY) from exc
             elif not target.is_file() or _file_stamp(target) != entry["stamp"]:
-                raise OSError(f"元の指示書が移動先に見つかりません（{source.name}）。")
+                raise OSError(ERR_MOVE_MISSING)
             archived.append((entry["source"], target))
     except OSError as exc:
+        if str(exc) in specific:
+            raise
+        if isinstance(exc, PermissionError):
+            raise OSError(ERR_MOVE_BUSY) from exc
         raise OSError(ERR_MOVE_RESUME) from exc
     resumed = addresses is None
     if resumed:
@@ -1720,6 +1751,7 @@ def _finish_saved_sort(path, journal, addresses=None):
     path.unlink()
     result["moved_count"] = len(archived)
     result["remaining_count"] = len(get_pending_files())
+    result["updated_left_count"] = updated_left
     result["addresses"] = addresses
     result["resumed_move"] = resumed
     if resumed:
