@@ -5,7 +5,7 @@
 const assert = require('assert')
 const fs = require('fs')
 const path = require('path')
-const {JSDOM} = require('jsdom')
+const {JSDOM, VirtualConsole} = require('jsdom')
 
 const ROOT = path.join(__dirname, '..')
 const HTML = fs.readFileSync(path.join(ROOT, 'stock-desk/static/ishikari-2f.html'), 'utf8')
@@ -115,9 +115,16 @@ function mount(search) {
   const confirms = []
   const alerts = []
   let confirmYes = true
+  const virtualConsole = new VirtualConsole()
+  virtualConsole.sendTo(console, {omitJSDOMErrors: true})
+  virtualConsole.on('jsdomError', (err) => {
+    if (err && String(err.message || '').includes('Not implemented: window.focus')) return
+    console.error(err.stack, err.detail)
+  })
   const dom = new JSDOM(HTML, {
     url: 'http://local/inventory/ishikari-2f.html' + (search || ''),
     runScripts: 'outside-only',
+    virtualConsole,
   })
   const {window} = dom
   if (!window.CSS) window.CSS = {}
@@ -138,7 +145,79 @@ function mount(search) {
   return {window, calls, confirms, alerts, setConfirm: (value) => { confirmYes = value }}
 }
 
+function printedDoc(doc) {
+  const frame = doc.querySelector('#customer-list-frame')
+  assert.ok(frame)
+  frame.contentWindow.print = () => {}
+  return frame.contentDocument
+}
+
+function assertPrintTableFitsPage(doc) {
+  const css = doc.querySelector('style').textContent.replace(/\s+/g, '')
+  assert.ok(css.includes('@page{size:A4portrait;margin:10mm}'))
+  assert.ok(css.includes('box-sizing:border-box'))
+  assert.ok(css.includes('table{width:100%;border-collapse:collapse;table-layout:fixed}'))
+  assert.ok(css.includes('col.name{width:60%}'))
+  assert.ok(css.includes('col.place{width:40%}'))
+  assert.ok(css.includes('overflow-wrap:anywhere'))
+  assert.ok(css.includes('word-break:break-all'))
+  assert.ok(!css.includes('min-width'))
+  assert.ok(!css.includes('text-overflow'))
+  assert.strictEqual(doc.querySelectorAll('col.name').length, doc.querySelectorAll('table').length)
+  assert.strictEqual(doc.querySelectorAll('col.place').length, doc.querySelectorAll('table').length)
+}
+
 ;(async () => {
+  {
+    // 表示中の倉庫だけが印刷用一覧に入る。ダミー顧客のみ。もう一方の倉庫は含めない。
+    const ishiBlock = ishikari.data.blocks[0]
+    const w2Block = warehouse2.data.blocks[0]
+    const prevIshiCustomers = ishiBlock.customers
+    const prevW2Customers = w2Block.customers
+    const prevW2Text = w2Block.text
+    ishiBlock.customers = [{id: 'c-ishi', name: 'ダミー石狩顧客'}]
+    w2Block.customers = [{id: 'c-w2', name: 'ダミー倉庫2顧客'}]
+    w2Block.text = '倉庫2区画'
+    try {
+      const page = mount('')
+      await settle()
+      const doc = page.window.document
+      assert.strictEqual(doc.querySelector('#warehouse').value, 'ishikari-2f')
+      const before = page.calls.length
+      doc.querySelector('#customer-list-print').click()
+      const shown = printedDoc(doc)
+      assert.strictEqual(page.calls.length, before)
+      assert.strictEqual(shown.querySelectorAll('.sheet').length, 1)
+      assert.strictEqual(shown.querySelector('.title').textContent, '石狩倉庫2F 顧客一覧')
+      assertPrintTableFitsPage(shown)
+      assert.strictEqual(shown.querySelector('tbody tr td').textContent, 'ダミー石狩顧客')
+      assert.strictEqual(shown.querySelector('tbody tr td:nth-child(2)').textContent, '石狩ダミー')
+      assert.ok(!shown.body.textContent.includes('ダミー倉庫2顧客'))
+      assert.ok(!shown.body.textContent.includes('倉庫2 顧客一覧'))
+      const select = doc.querySelector('#warehouse')
+      select.value = 'warehouse2'
+      select.dispatchEvent(new page.window.Event('change', {bubbles: true}))
+      await settle()
+      const beforeOther = page.calls.length
+      doc.querySelector('#customer-list-print').click()
+      const other = printedDoc(doc)
+      assert.strictEqual(page.calls.length, beforeOther)
+      assert.strictEqual(other.querySelectorAll('.sheet').length, 1)
+      assert.strictEqual(other.querySelector('.title').textContent, '倉庫2 顧客一覧')
+      assert.strictEqual(other.querySelector('tbody tr td').textContent, 'ダミー倉庫2顧客')
+      assert.strictEqual(other.querySelector('tbody tr td:nth-child(2)').textContent, '倉庫2区画')
+      assert.ok(!other.body.textContent.includes('ダミー石狩顧客'))
+      assert.ok(!other.body.textContent.includes('石狩倉庫2F'))
+      await new Promise((r) => setTimeout(r, 80))
+      assert.deepStrictEqual(page.alerts, [])
+    } finally {
+      if (prevIshiCustomers === undefined) delete ishiBlock.customers
+      else ishiBlock.customers = prevIshiCustomers
+      if (prevW2Customers === undefined) delete w2Block.customers
+      else w2Block.customers = prevW2Customers
+      w2Block.text = prevW2Text
+    }
+  }
   {
     const page = mount('')
     await settle()
