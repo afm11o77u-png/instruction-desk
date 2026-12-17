@@ -697,6 +697,15 @@ function openCustomerListPrint(html){
   setTimeout(()=>{try{win.print()}catch(err){alert('顧客一覧を印刷できませんでした。')}},50);
 }
 let printingList=false;
+function currentListName(){
+  const sel=$('#warehouse');
+  const opt=sel&&sel.selectedIndex>=0?sel.options[sel.selectedIndex]:null;
+  if(opt&&opt.value===warehouseKey){
+    const label=String(opt.textContent||'').trim();
+    if(label)return label;
+  }
+  return warehouseKey===WAREHOUSE2_KEY?warehouse2Name:'石狩倉庫2F';
+}
 async function printCustomerLists(){
   if(printingList)return;
   printingList=true;
@@ -704,14 +713,9 @@ async function printCustomerLists(){
   if(btn)btn.disabled=true;
   try{
     const here=warehouseKey;
-    const hereName=here===WAREHOUSE2_KEY?warehouse2Name:'石狩倉庫2F';
     const hereBlocks=data?(Array.isArray(data.blocks)?clone(data.blocks):[]):null;
-    const pages=[];
-    for(const key of [ISHIKARI_KEY,WAREHOUSE2_KEY]){
-      if(key===here&&hereBlocks)pages.push({name:hereName,blocks:hereBlocks});
-      else pages.push(await fetchLayout(key));
-    }
-    openCustomerListPrint(customerListHtml(pages,listDate(new Date())));
+    const page=hereBlocks?{name:currentListName(),blocks:hereBlocks}:await fetchLayout(here);
+    openCustomerListPrint(customerListHtml([page],listDate(new Date())));
   }catch(err){alert(err&&err.message||'顧客一覧を印刷できませんでした。')}
   finally{printingList=false;if(btn)btn.disabled=false}
 }
