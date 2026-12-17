@@ -13,7 +13,7 @@ class StockShelvesFloor3Test(unittest.TestCase):
         self.assertFalse(auth.can_open_stock(f3))
         for other in (dict(role='floor', manage=0, overview=0), dict(role='owner', manage=0, overview=0), dict(role='floor3', manage=0, overview=1)):
             self.assertFalse(auth.stock_shelves_only(other))
-        self.assertEqual(set(auth.STOCK_SHELVES_ONLY_PATHS), {'/inventory/ishikari-2f.html', '/inventory/ishikari-2f.js', '/inventory/api/ishikari-2f', '/inventory/ishikari-2f.xlsx'})
+        self.assertEqual(set(auth.STOCK_SHELVES_ONLY_PATHS), {'/inventory/ishikari-2f.html', '/inventory/ishikari-2f.js', '/inventory/api/ishikari-2f', '/inventory/api/ishikari-2f/warehouses', '/inventory/ishikari-2f.xlsx'})
         server = (ROOT / 'server.py').read_text(encoding='utf-8')
         self.assertIn('if shelves_only and path not in STOCK_SHELVES_ONLY_PATHS', server)
         self.assertIn('can_write = False if shelves_only else stock_can_write(u)', server)

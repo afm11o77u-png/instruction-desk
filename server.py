@@ -1300,7 +1300,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         can_write = False if shelves_only else stock_can_write(u)
         actor = {'id': u['id'], 'name': u['name'], 'role': u['role'], 'manage': int(bool(_flag(u, 'manage')))}
         ensure_stock()
-        if path in ('/inventory/api/ishikari-2f','/inventory/ishikari-2f.xlsx'):
+        if path in ('/inventory/api/ishikari-2f','/inventory/ishikari-2f.xlsx','/inventory/api/ishikari-2f/warehouses'):
             return self.serve_ishikari_shelves(method, path, u, can_write)
         if path.startswith('/inventory/api'):
             api_path=path[len('/inventory'):] or '/'
@@ -1350,16 +1350,25 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         """石狩倉庫2F 棚番号：読込・保存（在庫を変更できる人だけ）・Excel出力。
 
         ?warehouse= が無い、または ishikari-2f のときは従来どおり。
-        ?warehouse=warehouse2 のときだけ別倉庫。未知の値は 404。
+        ?warehouse=warehouse2 と、作成済みの倉庫キーだけ別倉庫。未知の値は 404。
         """
         import ishikari_shelves
         from urllib.parse import parse_qs, urlparse
+        if path.endswith('/warehouses'):
+            return self.serve_warehouse_catalog(method, user, can_write)
         raw = parse_qs(urlparse(self.path).query).get('warehouse', [None])[0]
-        key = ishikari_shelves.warehouse_param(raw)
+        active = ()
+        if raw not in (None, '', ishikari_shelves.ISHIKARI, ishikari_shelves.WAREHOUSE2):
+            probe = sqlite3.connect(DB, timeout=15, isolation_level=None)
+            try:
+                active = ishikari_shelves.active_warehouse_keys(probe)
+            finally:
+                probe.close()
+        key = ishikari_shelves.warehouse_param(raw, active)
         if key is None:
             return self.reply(404, {'error':'倉庫が見つかりません。'})
-        if key == ishikari_shelves.WAREHOUSE2:
-            return self.serve_warehouse2_shelves(method, path, user, can_write)
+        if key != ishikari_shelves.ISHIKARI:
+            return self.serve_warehouse2_shelves(method, path, user, can_write, key)
         c = sqlite3.connect(DB, timeout=15, isolation_level=None)
         try:
             if path.endswith('.xlsx'):
@@ -1382,6 +1391,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             except (json.JSONDecodeError, UnicodeDecodeError): return self.reply(400, {'error':'送信内容を読めませんでした。'})
             if not isinstance(body, dict): return self.reply(400, {'error':'送信内容を読めませんでした。'})
             try:
+                if body.get('action') == 'delete':
+                    return self.reply(400, {'error':'石狩倉庫2Fは削除できません。'})
                 result = ishikari_shelves.save(c, body.get('data'), body.get('version'), user['name'])
             except ishikari_shelves.ConflictError as e:
                 return self.reply(409, {'error': str(e)})
@@ -1390,11 +1401,11 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             return self.reply(200, {**result, 'can_edit': True})
         finally:
             c.close()
-    def serve_warehouse2_shelves(self, method, path, user, can_write):
+    def serve_warehouse2_shelves(self, method, path, user, can_write, key=None):
         """新倉庫。石狩倉庫2Fの表・テンプレート・ルートは使わない。権限は棚番号と同じ。"""
         import ishikari_shelves
         from urllib.parse import quote
-        key = ishikari_shelves.WAREHOUSE2
+        key = key or ishikari_shelves.WAREHOUSE2
         c = sqlite3.connect(DB, timeout=15, isolation_level=None)
         try:
             if path.endswith('.xlsx'):
@@ -1423,6 +1434,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     renamed = ishikari_shelves.rename_warehouse(c, key, body.get('name'), user['name'])
                     state = ishikari_shelves.read_warehouse(c, key)
                     return self.reply(200, {**state, 'can_edit': True, 'warehouse': key, 'name': renamed['name']})
+                if body.get('action') == 'delete':
+                    return self.reply(200, ishikari_shelves.delete_warehouse(c, key))
                 result = ishikari_shelves.save_warehouse(c, body.get('data'), body.get('version'), user['name'], key)
             except ishikari_shelves.ConflictError as e:
                 return self.reply(409, {'error': str(e)})
@@ -1430,6 +1443,41 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 return self.reply(400, {'error': str(e)})
             return self.reply(200, {**result, 'can_edit': True, 'warehouse': key,
                                     'name': ishikari_shelves.warehouse_name(c, key)})
+        finally:
+            c.close()
+    def serve_warehouse_catalog(self, method, user, can_write):
+        """倉庫一覧。追加は編集できる人だけ。石狩倉庫2Fの表は作らない。"""
+        import ishikari_shelves
+        c = sqlite3.connect(DB, timeout=15, isolation_level=None)
+        try:
+            if method == 'GET':
+                return self.reply(200, ishikari_shelves.list_warehouses(c))
+            if method != 'POST':
+                return self.reply(405, {'error':'使えない操作です。'})
+            if not can_write:
+                return self.reply(403, {'error':'棚番号の編集は主管理者・管理者が行います。'})
+            if self.headers.get('X-Stock-Request') != '1':
+                return self.reply(400, {'error':'画面からの操作だけを受け付けます。'})
+            origin = self.headers.get('Origin') or ''
+            if origin and origin not in ALLOWED_ORIGINS:
+                return self.reply(403, {'error':'接続元を確認してください。'})
+            try:
+                n = int(self.headers.get('Content-Length') or 0)
+            except ValueError:
+                return self.reply(400, {'error':'送信内容を読めませんでした。'})
+            if n <= 0 or n > 5_000_000:
+                return self.reply(400, {'error':'送信内容の大きさを確認してください。'})
+            try:
+                body = json.loads(self.rfile.read(n).decode('utf-8'))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                return self.reply(400, {'error':'送信内容を読めませんでした。'})
+            if not isinstance(body, dict):
+                return self.reply(400, {'error':'送信内容を読めませんでした。'})
+            try:
+                created = ishikari_shelves.create_warehouse(c, body.get('name'), body.get('copy_from'), user['name'])
+            except ValueError as e:
+                return self.reply(400, {'error': str(e)})
+            return self.reply(200, {**created, 'can_edit': True})
         finally:
             c.close()
     def serve_personal_note(self, save=False, shared=False):
