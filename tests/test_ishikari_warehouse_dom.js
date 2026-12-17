@@ -152,6 +152,21 @@ function printedDoc(doc) {
   return frame.contentDocument
 }
 
+function assertPrintTableFitsPage(doc) {
+  const css = doc.querySelector('style').textContent.replace(/\s+/g, '')
+  assert.ok(css.includes('@page{size:A4portrait;margin:10mm}'))
+  assert.ok(css.includes('box-sizing:border-box'))
+  assert.ok(css.includes('table{width:100%;border-collapse:collapse;table-layout:fixed}'))
+  assert.ok(css.includes('col.name{width:60%}'))
+  assert.ok(css.includes('col.place{width:40%}'))
+  assert.ok(css.includes('overflow-wrap:anywhere'))
+  assert.ok(css.includes('word-break:break-all'))
+  assert.ok(!css.includes('min-width'))
+  assert.ok(!css.includes('text-overflow'))
+  assert.strictEqual(doc.querySelectorAll('col.name').length, doc.querySelectorAll('table').length)
+  assert.strictEqual(doc.querySelectorAll('col.place').length, doc.querySelectorAll('table').length)
+}
+
 ;(async () => {
   {
     // 表示中の倉庫だけが印刷用一覧に入る。ダミー顧客のみ。もう一方の倉庫は含めない。
@@ -174,7 +189,7 @@ function printedDoc(doc) {
       assert.strictEqual(page.calls.length, before)
       assert.strictEqual(shown.querySelectorAll('.sheet').length, 1)
       assert.strictEqual(shown.querySelector('.title').textContent, '石狩倉庫2F 顧客一覧')
-      assert.ok(shown.querySelector('style').textContent.includes('A4 portrait'))
+      assertPrintTableFitsPage(shown)
       assert.strictEqual(shown.querySelector('tbody tr td').textContent, 'ダミー石狩顧客')
       assert.strictEqual(shown.querySelector('tbody tr td:nth-child(2)').textContent, '石狩ダミー')
       assert.ok(!shown.body.textContent.includes('ダミー倉庫2顧客'))
