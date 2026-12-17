@@ -40,6 +40,7 @@ const mapScroll=map.closest('.map-scroll')||map.parentElement;
 const mapStage=$('#map-stage'),mapWrap=$('#map-wrap');
 let mapFitMode=true,mapScale=1;
 const MAP_SCALE_MIN=0.2,MAP_SCALE_MAX=2.0;
+const DEFAULT_TEXT_SIZE=18;
 function applyMapScale(){
   if(!data||!mapStage||!mapWrap)return;
   const rawW=data.columns.reduce((a,b)=>a+b,0)+24;
@@ -263,7 +264,7 @@ function applyCustomerText(b,area){
   for(let k=0;k<n;k++){
     const name=lines[k],i=prev.findIndex((c,idx)=>!used.has(idx)&&c.name===name);
     if(i>=0){used.add(i);next.push(prev[i]);continue}
-    next.push({id:freshCustomerId(ids),name,dir:textDir(b),size:b.size,rot:0,x:0.5,y:Math.round((k+1)/(n+1)*1000)/1000});
+    next.push({id:freshCustomerId(ids),name,dir:textDir(b),size:DEFAULT_TEXT_SIZE,rot:0,x:0.5,y:Math.round((k+1)/(n+1)*1000)/1000});
   }
   if(next.length)b.customers=next;else delete b.customers;
   if(!(b.customers||[]).some(c=>c.id===selectedCustomer))selectedCustomer=(b.customers&&b.customers[0]&&b.customers[0].id)||null;
@@ -332,7 +333,7 @@ function overlapWith(b){return data.blocks.find(o=>o!==b&&o.r<b.r+b.rs&&b.r<o.r+
 function freeSpot(b){const nc=data.columns.length,nr=data.rows.length,cand=[];for(let r=1;r<=nr-b.rs+1;r++)for(let c=1;c<=nc-b.cs+1;c++)cand.push([r,c,Math.abs(r-b.r)*3+Math.abs(c-b.c)]);cand.sort((x,y)=>x[2]-y[2]);for(const [r,c] of cand)if(!data.blocks.some(o=>o.r<r+b.rs&&r<o.r+o.rs&&o.c<c+b.cs&&c<o.c+o.cs))return [r,c];return null}
 function addBlock(){
   const src=selected&&block(selected),nc=data.columns.length,nr=data.rows.length;
-  const b=src?{...clone(src),id:newId('b')}:{id:newId('b'),r:1,c:1,rs:2,cs:4,text:'新しいブロック',size:13.3,bg:'#DCECDF',fg:'#173A30',border:'trbl',vertical:false,dir:'h'};
+  const b=src?{...clone(src),id:newId('b')}:{id:newId('b'),r:1,c:1,rs:2,cs:4,text:'新しいブロック',size:DEFAULT_TEXT_SIZE,bg:'#DCECDF',fg:'#173A30',border:'trbl',vertical:false,dir:'h'};
   if(src){b.dir=textDir(src);b.vertical=b.dir!=='h';b.c=Math.min(src.c+src.cs,nc-b.cs+1);b.r=Math.min(src.r,nr-b.rs+1)}
   else{const sc=mapScroll,cs=starts(data.columns),rs=starts(data.rows);b.c=Math.min(trackAt(cs,(sc.scrollLeft+sc.clientWidth/2)/mapScale),nc-b.cs+1);b.r=Math.min(trackAt(rs,(sc.scrollTop+Math.min(sc.clientHeight,rs[rs.length-1]*mapScale)/2)/mapScale),nr-b.rs+1)}
   if(Array.isArray(b.customers)){
@@ -538,7 +539,7 @@ function itemMismatch(it){
 // 一覧の行から図にブロックを作る（棚番号の【N】の右の空きへ）
 function addBlockForItem(it){
   const lab=shelfLabels().find(x=>x.n===String(it.shelf).trim());
-  const b={id:newId('b'),r:1,c:1,rs:2,cs:3,text:it.name,size:13.3,bg:'#DCECDF',fg:'#173A30',border:'trbl',vertical:false,dir:'h'};
+  const b={id:newId('b'),r:1,c:1,rs:2,cs:3,text:it.name,size:DEFAULT_TEXT_SIZE,bg:'#DCECDF',fg:'#173A30',border:'trbl',vertical:false,dir:'h'};
   if(lab){b.r=lab.b.r;b.rs=lab.b.rs;b.c=Math.min(lab.b.c+1,data.columns.length-b.cs+1)}
   const free=freeSpot(b);if(free){b.r=free[0];b.c=free[1]}
   data.blocks.push(b);selected=b.id;

@@ -105,6 +105,11 @@ async function settle() {
   for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r))
 }
 
+function blockSizeInput(doc) {
+  const label = [...doc.querySelectorAll('#block-fields label')].find((node) => node.firstChild && node.firstChild.textContent === '文字の大きさ(px)')
+  return label.querySelector('input')
+}
+
 function mount(search) {
   const calls = []
   const confirms = []
@@ -119,6 +124,7 @@ function mount(search) {
   if (!window.CSS.escape) window.CSS.escape = (value) => String(value).replace(/[^a-zA-Z0-9_-]/g, '\\$&')
   window.confirm = (message) => { confirms.push(message); return confirmYes }
   window.alert = (message) => { alerts.push(String(message)) }
+  window.HTMLElement.prototype.scrollIntoView = function() {}
   window.fetch = (url, opts) => {
     calls.push({url: String(url), opts: opts || {}})
     const payload = answer(url, opts)
@@ -237,6 +243,30 @@ function mount(search) {
     assert.strictEqual(page.calls[0].url, 'api/ishikari-2f')
     assert.strictEqual(page.window.location.search, '')
     assert.strictEqual(doc.querySelector('#route-box').hidden, false)
+  }
+  {
+    const page = mount('')
+    await settle()
+    const doc = page.window.document
+    doc.querySelector('#edit-toggle').click()
+    await settle()
+    doc.querySelector('#block-add').click()
+    const fresh = doc.querySelector('.cell.selected')
+    assert.strictEqual(fresh.querySelector('span').textContent, '新しいブロック')
+    assert.strictEqual(Number(blockSizeInput(doc).value), 18)
+    const host = doc.querySelector('.cell[data-id="b1"]')
+    host.dispatchEvent(new page.window.MouseEvent('pointerdown', {bubbles: true, button: 0, clientX: 2, clientY: 2}))
+    const area = doc.querySelector('#block-fields textarea[aria-label="顧客"]')
+    area.value = 'ダミー顧客'
+    area.dispatchEvent(new page.window.Event('change', {bubbles: true}))
+    assert.strictEqual(Number(blockSizeInput(doc).value), 13.3)
+    assert.strictEqual(Number(doc.querySelector('#block-fields input[aria-label="文字の大きさ(px)"]').value), 18)
+    doc.querySelector('#item-add').click()
+    const addFromList = [...doc.querySelectorAll('#items button')].find((b) => b.textContent === '図に追加')
+    assert.ok(addFromList)
+    addFromList.click()
+    assert.strictEqual(doc.querySelector('.cell.selected span').textContent, '新しい名称')
+    assert.strictEqual(Number(blockSizeInput(doc).value), 18)
   }
   console.log('ok')
 })().catch((err) => {
