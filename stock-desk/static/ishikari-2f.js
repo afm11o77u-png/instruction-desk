@@ -10,7 +10,29 @@ const nameKey=v=>String(v??'').normalize('NFKC').replace(/\s+/g,'').toLowerCase(
 const searchKey=v=>String(v??'').trim().normalize('NFKC').toLowerCase();
 const TEXT_DIRS={h:1,v:1,l:1,r:1};
 function textDir(b){const d=b&&b.dir;return TEXT_DIRS[d]?d:(b&&b.vertical?'l':'h')}
-if(typeof module!=='undefined')module.exports={cellStyle,nameKey,textDir};
+const CUSTOMER_LIST_EMPTY='登録された顧客はありません';
+function blockPlace(text){return String(text??'').replace(/\r\n|[\r\n]/g,' ')}
+// 倉庫の顧客一覧。比較は NFKC のあと localeCompare('ja')。同一は nameKey。在庫場所はブロック表示名を出現順に「、」でつなぐ。
+function warehouseCustomerRows(blocks){
+  const byKey=new Map();
+  for(const b of Array.isArray(blocks)?blocks:[]){
+    const place=blockPlace(b&&b.text);
+    const seen=new Set();
+    for(const c of (b&&Array.isArray(b.customers)?b.customers:[])){
+      const name=c&&c.name!=null?String(c.name):'';
+      const key=nameKey(name);
+      if(!key||seen.has(key))continue;
+      seen.add(key);
+      const row=byKey.get(key);
+      if(row)row.places.push(place);
+      else byKey.set(key,{name,places:[place]});
+    }
+  }
+  const rows=[...byKey.values()].map(row=>({name:row.name,place:row.places.join('、')}));
+  rows.sort((a,b)=>a.name.normalize('NFKC').localeCompare(b.name.normalize('NFKC'),'ja'));
+  return {empty:!rows.length,rows,emptyText:CUSTOMER_LIST_EMPTY};
+}
+if(typeof module!=='undefined')module.exports={cellStyle,nameKey,textDir,warehouseCustomerRows,CUSTOMER_LIST_EMPTY};
 if(typeof document!=='undefined')(function(){
 const $=s=>document.querySelector(s);
 const map=$('#map'),tbody=$('#items'),search=$('#search'),count=$('#count'),editBtn=$('#edit-toggle'),editor=$('#block-editor'),bar=$('#editbar'),status=$('#edit-status'),loadNote=$('#load-note');
@@ -18,6 +40,7 @@ const mapScroll=map.closest('.map-scroll')||map.parentElement;
 const mapStage=$('#map-stage'),mapWrap=$('#map-wrap');
 let mapFitMode=true,mapScale=1;
 const MAP_SCALE_MIN=0.2,MAP_SCALE_MAX=2.0;
+const DEFAULT_TEXT_SIZE=18;
 function applyMapScale(){
   if(!data||!mapStage||!mapWrap)return;
   const rawW=data.columns.reduce((a,b)=>a+b,0)+24;
@@ -241,7 +264,7 @@ function applyCustomerText(b,area){
   for(let k=0;k<n;k++){
     const name=lines[k],i=prev.findIndex((c,idx)=>!used.has(idx)&&c.name===name);
     if(i>=0){used.add(i);next.push(prev[i]);continue}
-    next.push({id:freshCustomerId(ids),name,dir:textDir(b),size:b.size,rot:0,x:0.5,y:Math.round((k+1)/(n+1)*1000)/1000});
+    next.push({id:freshCustomerId(ids),name,dir:textDir(b),size:DEFAULT_TEXT_SIZE,rot:0,x:0.5,y:Math.round((k+1)/(n+1)*1000)/1000});
   }
   if(next.length)b.customers=next;else delete b.customers;
   if(!(b.customers||[]).some(c=>c.id===selectedCustomer))selectedCustomer=(b.customers&&b.customers[0]&&b.customers[0].id)||null;
@@ -310,7 +333,7 @@ function overlapWith(b){return data.blocks.find(o=>o!==b&&o.r<b.r+b.rs&&b.r<o.r+
 function freeSpot(b){const nc=data.columns.length,nr=data.rows.length,cand=[];for(let r=1;r<=nr-b.rs+1;r++)for(let c=1;c<=nc-b.cs+1;c++)cand.push([r,c,Math.abs(r-b.r)*3+Math.abs(c-b.c)]);cand.sort((x,y)=>x[2]-y[2]);for(const [r,c] of cand)if(!data.blocks.some(o=>o.r<r+b.rs&&r<o.r+o.rs&&o.c<c+b.cs&&c<o.c+o.cs))return [r,c];return null}
 function addBlock(){
   const src=selected&&block(selected),nc=data.columns.length,nr=data.rows.length;
-  const b=src?{...clone(src),id:newId('b')}:{id:newId('b'),r:1,c:1,rs:2,cs:4,text:'新しいブロック',size:13.3,bg:'#DCECDF',fg:'#173A30',border:'trbl',vertical:false,dir:'h'};
+  const b=src?{...clone(src),id:newId('b')}:{id:newId('b'),r:1,c:1,rs:2,cs:4,text:'新しいブロック',size:DEFAULT_TEXT_SIZE,bg:'#DCECDF',fg:'#173A30',border:'trbl',vertical:false,dir:'h'};
   if(src){b.dir=textDir(src);b.vertical=b.dir!=='h';b.c=Math.min(src.c+src.cs,nc-b.cs+1);b.r=Math.min(src.r,nr-b.rs+1)}
   else{const sc=mapScroll,cs=starts(data.columns),rs=starts(data.rows);b.c=Math.min(trackAt(cs,(sc.scrollLeft+sc.clientWidth/2)/mapScale),nc-b.cs+1);b.r=Math.min(trackAt(rs,(sc.scrollTop+Math.min(sc.clientHeight,rs[rs.length-1]*mapScale)/2)/mapScale),nr-b.rs+1)}
   if(Array.isArray(b.customers)){
@@ -516,7 +539,7 @@ function itemMismatch(it){
 // 一覧の行から図にブロックを作る（棚番号の【N】の右の空きへ）
 function addBlockForItem(it){
   const lab=shelfLabels().find(x=>x.n===String(it.shelf).trim());
-  const b={id:newId('b'),r:1,c:1,rs:2,cs:3,text:it.name,size:13.3,bg:'#DCECDF',fg:'#173A30',border:'trbl',vertical:false,dir:'h'};
+  const b={id:newId('b'),r:1,c:1,rs:2,cs:3,text:it.name,size:DEFAULT_TEXT_SIZE,bg:'#DCECDF',fg:'#173A30',border:'trbl',vertical:false,dir:'h'};
   if(lab){b.r=lab.b.r;b.rs=lab.b.rs;b.c=Math.min(lab.b.c+1,data.columns.length-b.cs+1)}
   const free=freeSpot(b);if(free){b.r=free[0];b.c=free[1]}
   data.blocks.push(b);selected=b.id;
@@ -750,40 +773,64 @@ if(deleteBtn)deleteBtn.addEventListener('click',async()=>{
   }catch(err){alert(err.message)}
   finally{deleteBtn.disabled=false}
 });
-function escHtml(value){return String(value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))}
-function customerNames(blocks){
-  const names=[],seen=new Set();
-  for(const b of blocks||[])for(const c of b.customers||[]){
-    const label=String(c.name||'').trim();
-    if(!label||seen.has(label))continue;
-    seen.add(label);names.push(label);
-  }
-  return names;
+function escHtml(s){return String(s??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))}
+function listDate(d){const p=n=>String(n).padStart(2,'0');return d.getFullYear()+'/'+p(d.getMonth()+1)+'/'+p(d.getDate())}
+function customerListHtml(pages,date){
+  const css='@page{size:A4 portrait;margin:10mm}*{box-sizing:border-box}html,body{margin:0;padding:0;width:100%}html{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{color:#173028;font-family:"Meiryo",sans-serif}.sheet+.sheet{break-before:page;page-break-before:always}table{width:100%;border-collapse:collapse;table-layout:fixed}col.name{width:60%}col.place{width:40%}thead{display:table-header-group}tr,th,td{break-inside:avoid;page-break-inside:avoid;overflow-wrap:anywhere;word-break:break-all}th.banner{border:none;background:transparent;padding:0 0 4mm;font-weight:400;text-align:left}th.banner .title{font-size:18pt;font-weight:700;line-height:1.3}th.banner .date{font-size:14pt;line-height:1.3;margin-top:1mm}th.col,td{border:1px solid #3e5649;padding:2.2mm 3mm;text-align:left;vertical-align:top}th.col{font-size:14pt;font-weight:700;background:#d7ebdf}td{font-size:14pt;font-weight:400}tbody tr:nth-child(even) td{background:#e5f3ea}';
+  const body=pages.map(page=>{
+    const built=warehouseCustomerRows(page.blocks);
+    const rows=built.empty
+      ?'<tr><td colspan="2">'+escHtml(built.emptyText)+'</td></tr>'
+      :built.rows.map(row=>'<tr><td>'+escHtml(row.name)+'</td><td>'+escHtml(row.place)+'</td></tr>').join('');
+    return '<section class="sheet"><table><colgroup><col class="name"><col class="place"></colgroup><thead><tr><th class="banner" colspan="2"><div class="title">'+escHtml(page.name)+' 顧客一覧</div><div class="date">'+escHtml(date)+'</div></th></tr><tr><th class="col">顧客名</th><th class="col">在庫場所</th></tr></thead><tbody>'+rows+'</tbody></table></section>';
+  }).join('');
+  return '<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>顧客一覧</title><style>'+css+'</style></head><body>'+body+'</body></html>';
 }
-async function layoutFor(key){
-  if(key===warehouseKey&&data)return data;
+async function fetchLayout(key){
   const res=await fetch(apiPathFor(key),{headers:{'X-Stock-Request':'1'}});
   const body=await res.json().catch(()=>({}));
   if(!res.ok)throw Error(body.error||'棚番号を読み込めませんでした。');
-  return body.data||{blocks:[]};
+  const listed=warehouses.find(w=>w.key===key);
+  const name=typeof body.name==='string'&&body.name?body.name:(listed&&listed.name?listed.name:(key===WAREHOUSE2_KEY?'倉庫2':'石狩倉庫2F'));
+  return {name,blocks:body.data&&Array.isArray(body.data.blocks)?body.data.blocks:[]};
 }
-const printBtn=$('#print-customers');
-if(printBtn)printBtn.addEventListener('click',async()=>{
-  printBtn.disabled=true;
+function openCustomerListPrint(html){
+  let frame=$('#customer-list-frame');
+  if(!frame){
+    frame=el('iframe',{id:'customer-list-frame','aria-hidden':'true'});
+    frame.style.cssText='position:fixed;left:0;top:0;width:210mm;height:297mm;border:0;transform:translate(-120%,-120%);pointer-events:none';
+    document.body.append(frame);
+  }
+  const doc=frame.contentDocument,win=frame.contentWindow;
+  doc.open();doc.write(html);doc.close();
+  win.focus();
+  setTimeout(()=>{try{win.print()}catch(err){alert('顧客一覧を印刷できませんでした。')}},50);
+}
+let printingList=false;
+function currentListName(){
+  const sel=$('#warehouse');
+  const opt=sel&&sel.selectedIndex>=0?sel.options[sel.selectedIndex]:null;
+  if(opt&&opt.value===warehouseKey){
+    const label=String(opt.textContent||'').trim();
+    if(label)return label;
+  }
+  return warehouseLabel()||(warehouseKey===WAREHOUSE2_KEY?'倉庫2':'石狩倉庫2F');
+}
+async function printCustomerLists(){
+  if(printingList)return;
+  printingList=true;
+  const btn=$('#customer-list-print');
+  if(btn)btn.disabled=true;
   try{
-    const parts=['<!doctype html><meta charset="utf-8"><title>顧客一覧</title>'];
-    for(const w of warehouses){
-      const layout=await layoutFor(w.key);
-      const names=customerNames(layout&&layout.blocks);
-      parts.push('<h2>'+escHtml(w.name)+'</h2><ul>'+names.map(n=>'<li>'+escHtml(n)+'</li>').join('')+'</ul>');
-    }
-    const popup=window.open('','customer-print');
-    if(!popup){alert('印刷画面を開けませんでした。');return}
-    popup.document.open();popup.document.write(parts.join(''));popup.document.close();
-    popup.focus();popup.print();
-  }catch(err){alert(err.message)}
-  finally{printBtn.disabled=false}
-});
+    const here=warehouseKey;
+    const hereBlocks=data?(Array.isArray(data.blocks)?clone(data.blocks):[]):null;
+    const page=hereBlocks?{name:currentListName(),blocks:hereBlocks}:await fetchLayout(here);
+    openCustomerListPrint(customerListHtml([page],listDate(new Date())));
+  }catch(err){alert(err&&err.message||'顧客一覧を印刷できませんでした。')}
+  finally{printingList=false;if(btn)btn.disabled=false}
+}
+const customerListBtn=$('#customer-list-print');
+if(customerListBtn)customerListBtn.addEventListener('click',()=>{printCustomerLists()});
 function boot(){
   if(CUSTOM_KEY.test(warehouseKey)){
     refreshWarehouseList().then(()=>{
