@@ -321,14 +321,26 @@ function renderEditor(){
   const rows=linkedItems(b);
   const linked=rows.length?el('table',{class:'linked'},el('thead',{},el('tr',{},...['名称','棚番号','名称別の枝番号','棚全体の枝番号'].map(t=>el('th',{text:t})))),el('tbody',{},...rows.map(it=>el('tr',{},el('td',{text:it.name}),...['shelf','branch','all_branch'].map(f=>{const i=el('input',{type:'text',maxlength:'200','aria-label':f});i.value=it[f];i.onchange=()=>{it[f]=i.value.trim();markDirty();renderItems()};return el('td',{},i)})))))
     :el('p',{class:'hint',text:'棚番号一覧に同じ名称の行はありません。一覧の「＋ 行を追加」で追加できます。'});
+  const rotateBtn=el('button',{type:'button',text:'90°回転',onclick:()=>rotateBlock(b)});
   box.replaceChildren(
     el('div',{class:'fieldrow'},field('文字',text),num('r','行',nr),num('c','列',nc),num('rs','高さ（マス）',nr),num('cs','幅（マス）',nc),field('文字の大きさ(px)',size),color('bg','背景色'),color('fg','文字色'),
       check('枠線',()=>!!b.border,v=>b.border=v?'trbl':''),field('文字の向き',dirPick)),
+    rotateBtn,
     ...(overlapWith(b)?[el('p',{class:'hint warn',text:`「${overlapWith(b).text}」と重なっています。重なったままでは保存できません。`})]:[]),
     ...customerFields(b),
     el('h3',{text:'棚番号一覧の同じ名称の行'}),linked,...(linkNote?[el('p',{class:'hint link-note',text:linkNote})]:[]));
 }
 function overlapWith(b){return data.blocks.find(o=>o!==b&&o.r<b.r+b.rs&&b.r<o.r+o.rs&&o.c<b.c+b.cs&&b.c<o.c+o.cs)}
+// 左上（r, c）は固定。はみ出しは高さ・幅と同じ上限で拒み、重なりも入れ替えない。状態欄に1行だけ出す。
+function rotateBlock(b){
+  if(!b||b.rs===b.cs)return;
+  const rs=b.cs,cs=b.rs,nr=data.rows.length,nc=data.columns.length;
+  if(!(rs>=1&&rs<=nr-b.r+1&&cs>=1&&cs<=nc-b.c+1)){status.textContent='回転すると範囲外にはみ出します。';return}
+  const prevRs=b.rs,prevCs=b.cs;
+  b.rs=rs;b.cs=cs;
+  if(overlapWith(b)){b.rs=prevRs;b.cs=prevCs;status.textContent='回転するとほかのブロックと重なります。';return}
+  afterPlace(b);markDirty();renderMap();renderEditor();
+}
 // 希望の位置から近い順に、ほかのブロックと重ならない場所を探す。
 function freeSpot(b){const nc=data.columns.length,nr=data.rows.length,cand=[];for(let r=1;r<=nr-b.rs+1;r++)for(let c=1;c<=nc-b.cs+1;c++)cand.push([r,c,Math.abs(r-b.r)*3+Math.abs(c-b.c)]);cand.sort((x,y)=>x[2]-y[2]);for(const [r,c] of cand)if(!data.blocks.some(o=>o.r<r+b.rs&&r<o.r+o.rs&&o.c<c+b.cs&&c<o.c+o.cs))return [r,c];return null}
 function addBlock(){

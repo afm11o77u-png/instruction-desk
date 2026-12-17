@@ -480,6 +480,110 @@ function assertPrintTableFitsPage(doc) {
     assert.strictEqual(doc.querySelector('.cell.selected span').textContent, '新しい名称')
     assert.strictEqual(Number(blockSizeInput(doc).value), 18)
   }
+  {
+    // 追加倉庫のダミー配置。90°回転は rs と cs を入れ替え、はみ出しと重なりでは変えない。
+    const key = 'wh-abcd1234'
+    const customer = {id: 'c-dummy', name: 'ダミー顧客', dir: 'r', size: 12, rot: 15, x: 0.25, y: 0.75}
+    const ok = Object.assign(block('ok', '横長ダミー'), {
+      r: 1, c: 1, rs: 1, cs: 2, bg: '#112233', fg: '#ABCDEF', border: 'tb', vertical: true, dir: 'l',
+      customers: [customer],
+    })
+    const clash = Object.assign(block('clash', '重なりダミー'), {r: 1, c: 3, rs: 1, cs: 2})
+    const blocker = Object.assign(block('blocker', '邪魔ダミー'), {r: 2, c: 3, rs: 1, cs: 1})
+    const edge = Object.assign(block('edge', 'はみ出しダミー'), {r: 4, c: 1, rs: 1, cs: 3})
+    extras[key] = {
+      version: 1, updated_at: '', updated_by: '', can_edit: true, warehouse: key, name: 'ダミー追加倉庫',
+      data: grid([ok, clash, blocker, edge], [], []),
+    }
+    warehouseList.push({key, name: 'ダミー追加倉庫'})
+    try {
+      const page = mount('?warehouse=' + key)
+      await settle()
+      const doc = page.window.document
+      assert.strictEqual(doc.querySelector('#page-title').textContent, 'ダミー追加倉庫 棚番号')
+      doc.querySelector('#edit-toggle').click()
+      await settle()
+      const select = (id) => {
+        const cell = doc.querySelector('.cell[data-id="' + id + '"]')
+        const point = {bubbles: true, button: 0, clientX: 2, clientY: 2}
+        cell.dispatchEvent(new page.window.MouseEvent('pointerdown', point))
+        cell.dispatchEvent(new page.window.MouseEvent('pointerup', point))
+        return cell
+      }
+      const spin = (label) => {
+        const node = [...doc.querySelectorAll('#block-fields label')].find((el) => el.firstChild && el.firstChild.textContent === label)
+        assert.ok(node, label)
+        return node.querySelector('input')
+      }
+      const posts = () => page.calls.filter((call) => (call.opts.method || 'GET') === 'POST')
+      const rotate = () => {
+        const row = doc.querySelector('#block-fields .fieldrow')
+        const button = [...doc.querySelectorAll('#block-fields button')].find((node) => node.textContent === '90°回転')
+        assert.ok(button)
+        assert.strictEqual(row.nextElementSibling, button)
+        button.click()
+      }
+      select('ok')
+      assert.strictEqual(posts().length, 0)
+      rotate()
+      assert.strictEqual(Number(spin('行').value), 1)
+      assert.strictEqual(Number(spin('列').value), 1)
+      assert.strictEqual(Number(spin('高さ（マス）').value), 2)
+      assert.strictEqual(Number(spin('幅（マス）').value), 1)
+      const placed = doc.querySelector('.cell[data-id="ok"]')
+      const placedCss = placed.style.cssText.replace(/\s+/g, '')
+      assert.ok(placedCss.includes('grid-area:1/1/span2/span1'), placedCss)
+      assert.ok(placed.classList.contains('dir-l'))
+      assert.strictEqual(placed.querySelector('span').textContent, '横長ダミー')
+      assert.strictEqual(placed.querySelector('span.cust').textContent, 'ダミー顧客')
+      assert.strictEqual(doc.querySelector('#block-fields textarea').value, '横長ダミー')
+      assert.strictEqual(doc.querySelector('#block-fields select[aria-label="文字の向き"]').value, 'l')
+      assert.strictEqual(doc.querySelector('#block-fields textarea[aria-label="顧客"]').value, 'ダミー顧客')
+      assert.ok(doc.querySelector('#edit-status').textContent.includes('未保存'))
+      assert.strictEqual(doc.querySelector('#edit-save').disabled, false)
+      assert.strictEqual(posts().length, 0)
+      assert.deepStrictEqual(page.alerts, [])
+      select('clash')
+      rotate()
+      assert.strictEqual(Number(spin('行').value), 1)
+      assert.strictEqual(Number(spin('列').value), 3)
+      assert.strictEqual(Number(spin('高さ（マス）').value), 1)
+      assert.strictEqual(Number(spin('幅（マス）').value), 2)
+      assert.ok(doc.querySelector('.cell[data-id="clash"]').style.cssText.replace(/\s+/g, '').includes('grid-area:1/3/span1/span2'))
+      assert.strictEqual(doc.querySelector('#edit-status').textContent, '回転するとほかのブロックと重なります。')
+      select('edge')
+      rotate()
+      assert.strictEqual(Number(spin('行').value), 4)
+      assert.strictEqual(Number(spin('列').value), 1)
+      assert.strictEqual(Number(spin('高さ（マス）').value), 1)
+      assert.strictEqual(Number(spin('幅（マス）').value), 3)
+      assert.ok(doc.querySelector('.cell[data-id="edge"]').style.cssText.replace(/\s+/g, '').includes('grid-area:4/1/span1/span3'))
+      assert.strictEqual(doc.querySelector('#edit-status').textContent, '回転すると範囲外にはみ出します。')
+      assert.deepStrictEqual(page.alerts, [])
+      assert.deepStrictEqual(page.confirms, [])
+      assert.strictEqual(posts().length, 0)
+      doc.querySelector('#edit-save').click()
+      await settle()
+      const save = posts().pop()
+      assert.strictEqual(save.url, 'api/ishikari-2f?warehouse=' + key)
+      const saved = JSON.parse(save.opts.body).data.blocks
+      const savedOk = saved.find((item) => item.id === 'ok')
+      assert.deepStrictEqual(
+        [savedOk.r, savedOk.c, savedOk.rs, savedOk.cs, savedOk.text, savedOk.bg, savedOk.fg, savedOk.border, savedOk.dir, savedOk.vertical, savedOk.customers],
+        [1, 1, 2, 1, '横長ダミー', '#112233', '#ABCDEF', 'tb', 'l', true, [customer]],
+      )
+      assert.deepStrictEqual(saved.map((item) => [item.id, item.r, item.c, item.rs, item.cs]), [
+        ['ok', 1, 1, 2, 1],
+        ['clash', 1, 3, 1, 2],
+        ['blocker', 2, 3, 1, 1],
+        ['edge', 4, 1, 1, 3],
+      ])
+    } finally {
+      const at = warehouseList.findIndex((row) => row.key === key)
+      if (at >= 0) warehouseList.splice(at, 1)
+      delete extras[key]
+    }
+  }
   console.log('ok')
 })().catch((err) => {
   console.error(err)
