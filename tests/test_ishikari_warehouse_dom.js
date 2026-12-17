@@ -210,6 +210,8 @@ function mount(search) {
 function printedDoc(doc) {
   const frame = doc.querySelector('#customer-list-frame')
   assert.ok(frame)
+  assert.strictEqual(frame.style.width, '190mm')
+  assert.strictEqual(frame.style.height, '277mm')
   frame.contentWindow.print = () => {}
   return frame.contentDocument
 }
@@ -218,7 +220,8 @@ function assertPrintTableFitsPage(doc) {
   const css = doc.querySelector('style').textContent.replace(/\s+/g, '')
   assert.ok(css.includes('@page{size:A4portrait;margin:10mm}'))
   assert.ok(css.includes('box-sizing:border-box'))
-  assert.ok(css.includes('table{width:100%;border-collapse:collapse;table-layout:fixed}'))
+  assert.ok(css.includes('body{width:190mm;max-width:100%'))
+  assert.ok(css.includes('table{width:calc(100%-1px);border-collapse:collapse;table-layout:fixed}'))
   assert.ok(css.includes('col.name{width:60%}'))
   assert.ok(css.includes('col.place{width:40%}'))
   assert.ok(css.includes('overflow-wrap:anywhere'))
