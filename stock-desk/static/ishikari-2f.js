@@ -788,7 +788,7 @@ if(deleteBtn)deleteBtn.addEventListener('click',async()=>{
 function escHtml(s){return String(s??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))}
 function listDate(d){const p=n=>String(n).padStart(2,'0');return d.getFullYear()+'/'+p(d.getMonth()+1)+'/'+p(d.getDate())}
 function customerListHtml(pages,date){
-  const css='@page{size:A4 portrait;margin:10mm}*{box-sizing:border-box}html,body{margin:0;padding:0;width:100%}html{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{color:#173028;font-family:"Meiryo",sans-serif}.sheet+.sheet{break-before:page;page-break-before:always}table{width:100%;border-collapse:collapse;table-layout:fixed}col.name{width:60%}col.place{width:40%}thead{display:table-header-group}tr,th,td{break-inside:avoid;page-break-inside:avoid;overflow-wrap:anywhere;word-break:break-all}th.banner{border:none;background:transparent;padding:0 0 4mm;font-weight:400;text-align:left}th.banner .title{font-size:18pt;font-weight:700;line-height:1.3}th.banner .date{font-size:14pt;line-height:1.3;margin-top:1mm}th.col,td{border:1px solid #3e5649;padding:2.2mm 3mm;text-align:left;vertical-align:top}th.col{font-size:14pt;font-weight:700;background:#d7ebdf}td{font-size:14pt;font-weight:400}tbody tr:nth-child(even) td{background:#e5f3ea}';
+  const css='@page{size:A4 portrait;margin:10mm}*{box-sizing:border-box}html,body{margin:0;padding:0;width:100%}html{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{width:190mm;max-width:100%;color:#173028;font-family:"Meiryo",sans-serif}.sheet+.sheet{break-before:page;page-break-before:always}table{width:calc(100% - 1px);border-collapse:collapse;table-layout:fixed}col.name{width:60%}col.place{width:40%}thead{display:table-header-group}tr,th,td{break-inside:avoid;page-break-inside:avoid;overflow-wrap:anywhere;word-break:break-all}th.banner{border:none;background:transparent;padding:0 0 4mm;font-weight:400;text-align:left}th.banner .title{font-size:18pt;font-weight:700;line-height:1.3}th.banner .date{font-size:14pt;line-height:1.3;margin-top:1mm}th.col,td{border:1px solid #3e5649;padding:2.2mm 3mm;text-align:left;vertical-align:top}th.col{font-size:14pt;font-weight:700;background:#d7ebdf}td{font-size:14pt;font-weight:400}tbody tr:nth-child(even) td{background:#e5f3ea}';
   const body=pages.map(page=>{
     const built=warehouseCustomerRows(page.blocks);
     const rows=built.empty
@@ -810,7 +810,7 @@ function openCustomerListPrint(html){
   let frame=$('#customer-list-frame');
   if(!frame){
     frame=el('iframe',{id:'customer-list-frame','aria-hidden':'true'});
-    frame.style.cssText='position:fixed;left:0;top:0;width:210mm;height:297mm;border:0;transform:translate(-120%,-120%);pointer-events:none';
+    frame.style.cssText='position:fixed;left:0;top:0;width:190mm;height:277mm;border:0;transform:translate(-120%,-120%);pointer-events:none';
     document.body.append(frame);
   }
   const doc=frame.contentDocument,win=frame.contentWindow;
