@@ -141,14 +141,20 @@ function makeFetch(state) {
         plan.counts.errors = extra.total
       }
       if (state.kidPlan) {
-        const policy = body.existing_kid_policy || 'skip'
-        plan.existing_kid_rows = state.kidPlan.rows
+        const requested = body.existing_kid_actions && typeof body.existing_kid_actions === 'object'
+          ? body.existing_kid_actions
+          : {}
+        const rows = state.kidPlan.rows.map((row) => {
+          const action = row.changed && requested[row.kid] === 'update' ? 'update' : 'skip'
+          return Object.assign({}, row, { action })
+        })
+        const updates = rows.filter((row) => row.action === 'update').length
+        plan.existing_kid_rows = rows
         plan.existing_kid_overflow = state.kidPlan.overflow
         plan.existing_kid_summary = state.kidPlan.summary
-        plan.existing_kid_policy = policy
         plan.counts.import_new = 0
-        plan.counts.import_update = policy === 'update' ? state.kidPlan.summary.total : 0
-        plan.counts.skip_existing_kid = policy === 'skip' ? state.kidPlan.summary.total : 0
+        plan.counts.import_update = updates
+        plan.counts.skip_existing_kid = (state.kidPlan.summary.total || 0) - updates
       }
       return { ok: true, json: async () => plan }
     }
@@ -217,10 +223,11 @@ async function boot(state) {
   assert.ok(mode.closest('label').textContent.includes('管理番号'))
   const pageHtml = document.documentElement.innerHTML
   const previewAt = pageHtml.indexOf('id="legacy-import-preview"')
-  const policyAt = pageHtml.indexOf('id="legacy-kid-policy"')
   const modeAt = pageHtml.indexOf('id="legacy-employee-code-mode"')
   const resultAt = pageHtml.indexOf('id="legacy-import-result"')
-  assert.ok(previewAt >= 0 && previewAt < policyAt && policyAt < modeAt && modeAt < resultAt)
+  assert.strictEqual(document.querySelector('#legacy-kid-policy'), null)
+  assert.strictEqual(pageHtml.includes('同じKIDが既にあるとき'), false)
+  assert.ok(previewAt >= 0 && previewAt < modeAt && modeAt < resultAt)
   const resultHtml = $('#legacy-import-result').innerHTML
   assert.strictEqual(resultHtml.includes('id="legacy-kid-policy"'), false)
   assert.strictEqual(resultHtml.includes('id="legacy-employee-code-mode"'), false)
@@ -239,6 +246,8 @@ async function boot(state) {
   assert.strictEqual(closedKid.hasAttribute('open'), false)
   assert.strictEqual(closedKid.classList.contains('legacy-kid-changed'), false)
   assert.ok(closedKid.querySelector('summary').textContent.includes('既存のKIDと一致した行（0件：変更あり 0件・変更なし 0件）'))
+  assert.strictEqual(document.querySelector('#legacy-kid-update-all'), null)
+  assert.strictEqual(document.querySelector('#legacy-kid-skip-all'), null)
   const headings = [...document.querySelectorAll('#legacy-import-result h3')].map((el) => el.textContent)
   assert.ok(headings.indexOf('旧顧客コードの行き先') < headings.indexOf('部署'))
   const input = document.querySelector('#legacy-import-result input[data-dept-name]')
@@ -369,14 +378,29 @@ async function boot(state) {
     '既存のKIDと一致した行（3件：変更あり 1件・変更なし 2件）',
   )
   const kidHeads = [...kidBlock.querySelectorAll('th')].map((th) => th.textContent)
-  assert.deepStrictEqual(kidHeads, ['行', 'KID', '会社／拠点', '個人名', '差分', '変更内容'])
-  const kidCells = [...kidBlock.querySelectorAll('tbody tr')].map((tr) =>
-    [...tr.querySelectorAll('td')].map((td) => td.textContent))
-  assert.deepStrictEqual(kidCells[0], [
+  assert.deepStrictEqual(kidHeads, ['行', 'KID', '会社／拠点', '個人名', '差分', '変更内容', '対応'])
+  const kidRows = [...kidBlock.querySelectorAll('tbody tr')]
+  const kidText = (tr) => [...tr.querySelectorAll('td')].slice(0, 6).map((td) => td.textContent)
+  assert.deepStrictEqual(kidText(kidRows[0]), [
     '4行目', 'K&1', '会社<A> / 札幌店', '山"田 → 山田', '変更あり',
     '部署: 営業&部 → <img src=x>、個人名: 山"田 → 山田',
   ])
-  assert.deepStrictEqual(kidCells[1], ['5行目', 'K2', '会社A / 函館店', '佐藤', '変更なし', '変更なし'])
+  assert.deepStrictEqual(kidText(kidRows[1]), ['5行目', 'K2', '会社A / 函館店', '佐藤', '変更なし', '変更なし'])
+  const changedSelect = kidRows[0].querySelector('select[data-legacy-kid-action]')
+  assert.ok(changedSelect)
+  assert.strictEqual(changedSelect.value, 'skip')
+  assert.strictEqual(changedSelect.getAttribute('data-kid'), 'K&1')
+  assert.deepStrictEqual(
+    [...changedSelect.options].map((option) => option.value + ':' + option.textContent),
+    ['skip:飛ばす', 'update:更新する'],
+  )
+  assert.strictEqual(kidRows[1].querySelector('select'), null)
+  assert.strictEqual(kidRows[1].querySelector('td:last-child').textContent, '変更なし（飛ばす）')
+  const updateAll = kid.$('#legacy-kid-update-all')
+  const skipAll = kid.$('#legacy-kid-skip-all')
+  assert.strictEqual(updateAll.textContent, '変更ありをすべて更新')
+  assert.strictEqual(skipAll.textContent, 'すべて飛ばす')
+  assert.ok(kidBlock.innerHTML.indexOf('id="legacy-kid-update-all"') < kidBlock.innerHTML.indexOf('<table'))
   assert.strictEqual(kidBlock.querySelector('img, script'), null)
   assert.ok(kidBlock.innerHTML.includes('&amp;'))
   assert.ok(kidBlock.innerHTML.includes('&lt;img'))
@@ -388,24 +412,65 @@ async function boot(state) {
   const kidAt = summaries.findIndex((text) => text.startsWith('既存のKID'))
   assert.ok(codeAt >= 0 && codeAt < errAt && errAt < kidAt)
   assert.strictEqual(kid.$('#legacy-import-apply').disabled, true)
-  kid.$('#legacy-kid-policy').value = 'update'
-  kid.$('#legacy-kid-policy').dispatchEvent(new kid.window.Event('change'))
+  assert.ok(kid.$('#legacy-import-result').textContent.includes('更新 0'))
+  assert.ok(kid.$('#legacy-import-result').textContent.includes('既存KIDスキップ 3'))
+  const kidPreviewCount = () => kidState.calls.filter((call) => call.url.includes('/api/rental/legacy_import_preview')).length
+  assert.strictEqual(kidPreviewCount(), 1)
+  changedSelect.value = 'update'
+  changedSelect.dispatchEvent(new kid.window.Event('change'))
+  assert.strictEqual(kidPreviewCount(), 1)
+  assert.strictEqual(kid.$('#legacy-import-apply').disabled, false)
+  assert.ok(kid.$('#legacy-import-result').textContent.includes('更新 1'))
+  assert.ok(kid.$('#legacy-import-result').textContent.includes('既存KIDスキップ 2'))
+  skipAll.click()
+  assert.strictEqual(kidPreviewCount(), 1)
+  assert.strictEqual(kid.document.querySelector('select[data-legacy-kid-action]').value, 'skip')
+  assert.strictEqual(kid.$('#legacy-import-apply').disabled, true)
+  assert.ok(kid.$('#legacy-import-result').textContent.includes('更新 0'))
+  assert.ok(kid.$('#legacy-import-result').textContent.includes('既存KIDスキップ 3'))
+  updateAll.click()
+  assert.strictEqual(kidPreviewCount(), 1)
+  assert.strictEqual(kid.document.querySelector('select[data-legacy-kid-action]').value, 'update')
+  assert.strictEqual(kid.$('#legacy-import-apply').disabled, false)
+  assert.ok(kid.$('#legacy-import-result').textContent.includes('更新 1'))
+  kid.$('#legacy-import-refresh').click()
   await settle()
   const kidPreviews = kidState.calls.filter((call) => call.url.includes('/api/rental/legacy_import_preview'))
   assert.strictEqual(kidPreviews.length, 2)
-  assert.strictEqual(kidPreviews[1].body.existing_kid_policy, 'update')
-  assert.strictEqual(kid.$('#legacy-import-apply').disabled, false)
-  assert.ok(kid.$('#legacy-import-result').textContent.includes('更新 3'))
+  assert.deepStrictEqual(kidPreviews[1].body.existing_kid_actions, { 'K&1': 'update' })
+  assert.strictEqual(kid.document.querySelector('select[data-legacy-kid-action]').value, 'update')
+  kid.$('#legacy-import-apply').click()
+  await settle()
+  const kidApplied = kidState.calls.filter((call) => call.url === '/api/rental/legacy_import')
+  assert.strictEqual(kidApplied.length, 1)
+  assert.deepStrictEqual(kidApplied[0].body.existing_kid_actions, { 'K&1': 'update' })
+  assert.strictEqual(kidApplied[0].body.expected.import_update, 1)
+
+  const resetState = { calls: [], kidPlan: kidState.kidPlan }
+  const reset = await boot(resetState)
+  reset.$('#legacy-import-preview').click()
+  await settle()
+  const resetSelect = reset.document.querySelector('select[data-legacy-kid-action]')
+  resetSelect.value = 'update'
+  resetSelect.dispatchEvent(new reset.window.Event('change'))
+  assert.strictEqual(reset.$('#legacy-import-apply').disabled, false)
+  reset.$('#legacy-import-file').dispatchEvent(new reset.window.Event('change'))
+  assert.strictEqual(reset.$('#legacy-import-result').textContent, '')
+  reset.$('#legacy-import-preview').click()
+  await settle()
+  const resetPreviews = resetState.calls.filter((call) => call.url.includes('/api/rental/legacy_import_preview'))
+  assert.strictEqual(resetPreviews.length, 2)
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(resetPreviews[1].body, 'existing_kid_actions'), false)
+  assert.strictEqual(reset.document.querySelector('select[data-legacy-kid-action]').value, 'skip')
+  assert.strictEqual(reset.$('#legacy-import-apply').disabled, true)
 
   const optState = { calls: [] }
   const opt = await boot(optState)
   const legacyCalls = () => optState.calls.filter((call) => call.url.includes('/api/rental/legacy_import'))
   assert.strictEqual(legacyCalls().length, 0)
-  assert.strictEqual(opt.$('#legacy-kid-policy').value, 'skip')
+  assert.strictEqual(opt.$('#legacy-kid-policy'), null)
   assert.strictEqual(opt.$('#legacy-employee-code-mode').value, 'auto')
   const callsBefore = optState.calls.length
-  opt.$('#legacy-kid-policy').value = 'update'
-  opt.$('#legacy-kid-policy').dispatchEvent(new opt.window.Event('change'))
   opt.$('#legacy-employee-code-mode').value = 'none'
   opt.$('#legacy-employee-code-mode').dispatchEvent(new opt.window.Event('change'))
   await settle()
@@ -417,34 +482,29 @@ async function boot(state) {
   const first = legacyCalls()
   assert.strictEqual(first.length, 1)
   assert.strictEqual(first[0].url, '/api/rental/legacy_import_preview')
-  assert.strictEqual(first[0].body.existing_kid_policy, 'update')
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(first[0].body, 'existing_kid_policy'), false)
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(first[0].body, 'existing_kid_actions'), false)
   assert.strictEqual(first[0].body.employee_code_mode, 'none')
   assert.strictEqual(opt.$('#legacy-import-result').innerHTML.includes('id="legacy-kid-policy"'), false)
   assert.strictEqual(opt.$('#legacy-import-result').innerHTML.includes('id="legacy-employee-code-mode"'), false)
 
-  opt.$('#legacy-kid-policy').value = 'skip'
-  opt.$('#legacy-kid-policy').dispatchEvent(new opt.window.Event('change'))
-  await settle()
   opt.$('#legacy-employee-code-mode').value = 'auto'
   opt.$('#legacy-employee-code-mode').dispatchEvent(new opt.window.Event('change'))
   await settle()
   const replayed = legacyCalls()
-  assert.strictEqual(replayed.length, 3)
-  assert.strictEqual(replayed[1].body.existing_kid_policy, 'skip')
-  assert.strictEqual(replayed[1].body.employee_code_mode, 'none')
-  assert.strictEqual(replayed[2].body.existing_kid_policy, 'skip')
-  assert.strictEqual(replayed[2].body.employee_code_mode, 'auto')
-  assert.strictEqual(opt.$('#legacy-kid-policy').value, 'skip')
+  assert.strictEqual(replayed.length, 2)
+  assert.strictEqual(replayed[1].body.employee_code_mode, 'auto')
+  assert.deepStrictEqual(replayed[1].body.existing_kid_actions, {})
   assert.strictEqual(opt.$('#legacy-employee-code-mode').value, 'auto')
 
   opt.$('#legacy-import-apply').click()
   await settle()
   const appliedOpt = optState.calls.filter((call) => call.url === '/api/rental/legacy_import')
   assert.strictEqual(appliedOpt.length, 1)
-  assert.strictEqual(appliedOpt[0].body.existing_kid_policy, opt.$('#legacy-kid-policy').value)
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(appliedOpt[0].body, 'existing_kid_policy'), false)
+  assert.deepStrictEqual(appliedOpt[0].body.existing_kid_actions, {})
   assert.strictEqual(appliedOpt[0].body.employee_code_mode, opt.$('#legacy-employee-code-mode').value)
-  assert.strictEqual(appliedOpt[0].body.existing_kid_policy, replayed[2].body.existing_kid_policy)
-  assert.strictEqual(appliedOpt[0].body.employee_code_mode, replayed[2].body.employee_code_mode)
+  assert.strictEqual(appliedOpt[0].body.employee_code_mode, replayed[1].body.employee_code_mode)
   console.log('ok')
 })().catch((error) => {
   console.error(error)
