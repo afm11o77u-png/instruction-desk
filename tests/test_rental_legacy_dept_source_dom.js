@@ -215,9 +215,16 @@ async function boot(state) {
     ['auto:個人コードから取り出す', 'none:取り込まない（空欄にする）'],
   )
   assert.ok(mode.closest('label').textContent.includes('管理番号'))
+  const pageHtml = document.documentElement.innerHTML
+  const previewAt = pageHtml.indexOf('id="legacy-import-preview"')
+  const policyAt = pageHtml.indexOf('id="legacy-kid-policy"')
+  const modeAt = pageHtml.indexOf('id="legacy-employee-code-mode"')
+  const resultAt = pageHtml.indexOf('id="legacy-import-result"')
+  assert.ok(previewAt >= 0 && previewAt < policyAt && policyAt < modeAt && modeAt < resultAt)
   const resultHtml = $('#legacy-import-result').innerHTML
-  assert.ok(resultHtml.indexOf('id="legacy-kid-policy"') < resultHtml.indexOf('id="legacy-employee-code-mode"'))
-  assert.ok(resultHtml.indexOf('id="legacy-employee-code-mode"') < resultHtml.indexOf('旧顧客コードの行き先'))
+  assert.strictEqual(resultHtml.includes('id="legacy-kid-policy"'), false)
+  assert.strictEqual(resultHtml.includes('id="legacy-employee-code-mode"'), false)
+  assert.ok(resultHtml.includes('旧顧客コードの行き先'))
   const wearer = $('#legacy-import-result').textContent
   assert.ok(wearer.includes('部署：営業部（顧客名）'))
   assert.ok(wearer.includes('部署：製造、営業（部署名列）'))
@@ -389,6 +396,55 @@ async function boot(state) {
   assert.strictEqual(kidPreviews[1].body.existing_kid_policy, 'update')
   assert.strictEqual(kid.$('#legacy-import-apply').disabled, false)
   assert.ok(kid.$('#legacy-import-result').textContent.includes('更新 3'))
+
+  const optState = { calls: [] }
+  const opt = await boot(optState)
+  const legacyCalls = () => optState.calls.filter((call) => call.url.includes('/api/rental/legacy_import'))
+  assert.strictEqual(legacyCalls().length, 0)
+  assert.strictEqual(opt.$('#legacy-kid-policy').value, 'skip')
+  assert.strictEqual(opt.$('#legacy-employee-code-mode').value, 'auto')
+  const callsBefore = optState.calls.length
+  opt.$('#legacy-kid-policy').value = 'update'
+  opt.$('#legacy-kid-policy').dispatchEvent(new opt.window.Event('change'))
+  opt.$('#legacy-employee-code-mode').value = 'none'
+  opt.$('#legacy-employee-code-mode').dispatchEvent(new opt.window.Event('change'))
+  await settle()
+  assert.strictEqual(optState.calls.length, callsBefore)
+  assert.strictEqual(legacyCalls().length, 0)
+
+  opt.$('#legacy-import-preview').click()
+  await settle()
+  const first = legacyCalls()
+  assert.strictEqual(first.length, 1)
+  assert.strictEqual(first[0].url, '/api/rental/legacy_import_preview')
+  assert.strictEqual(first[0].body.existing_kid_policy, 'update')
+  assert.strictEqual(first[0].body.employee_code_mode, 'none')
+  assert.strictEqual(opt.$('#legacy-import-result').innerHTML.includes('id="legacy-kid-policy"'), false)
+  assert.strictEqual(opt.$('#legacy-import-result').innerHTML.includes('id="legacy-employee-code-mode"'), false)
+
+  opt.$('#legacy-kid-policy').value = 'skip'
+  opt.$('#legacy-kid-policy').dispatchEvent(new opt.window.Event('change'))
+  await settle()
+  opt.$('#legacy-employee-code-mode').value = 'auto'
+  opt.$('#legacy-employee-code-mode').dispatchEvent(new opt.window.Event('change'))
+  await settle()
+  const replayed = legacyCalls()
+  assert.strictEqual(replayed.length, 3)
+  assert.strictEqual(replayed[1].body.existing_kid_policy, 'skip')
+  assert.strictEqual(replayed[1].body.employee_code_mode, 'none')
+  assert.strictEqual(replayed[2].body.existing_kid_policy, 'skip')
+  assert.strictEqual(replayed[2].body.employee_code_mode, 'auto')
+  assert.strictEqual(opt.$('#legacy-kid-policy').value, 'skip')
+  assert.strictEqual(opt.$('#legacy-employee-code-mode').value, 'auto')
+
+  opt.$('#legacy-import-apply').click()
+  await settle()
+  const appliedOpt = optState.calls.filter((call) => call.url === '/api/rental/legacy_import')
+  assert.strictEqual(appliedOpt.length, 1)
+  assert.strictEqual(appliedOpt[0].body.existing_kid_policy, opt.$('#legacy-kid-policy').value)
+  assert.strictEqual(appliedOpt[0].body.employee_code_mode, opt.$('#legacy-employee-code-mode').value)
+  assert.strictEqual(appliedOpt[0].body.existing_kid_policy, replayed[2].body.existing_kid_policy)
+  assert.strictEqual(appliedOpt[0].body.employee_code_mode, replayed[2].body.employee_code_mode)
   console.log('ok')
 })().catch((error) => {
   console.error(error)
