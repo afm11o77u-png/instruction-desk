@@ -1252,7 +1252,7 @@ class LegacyImportTest(unittest.TestCase):
         self.assertNotIn('name="legacy-department-source"', html)
         self.assertNotIn('legacy-dept-source', html)
         self.assertIn('/rental/app.js?v=20261218_wearer_create_site_dept', html)
-        self.assertIn('/rental/style.css?v=20261215_customer_band', html)
+        self.assertIn('/rental/style.css?v=20261218_wearer_create_site_dept', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertNotIn('legacyDepartmentSource', app)
         self.assertNotIn('department_source:', app)
@@ -1863,6 +1863,71 @@ class LegacyCreateSiteDeptTest(LegacyImportTest):
         self.assertIn((by_code['A2']['site_id'], '経理', '新規部署'), names)
         self.assertIn(('site-sap', '営業部', '割当済み'), names)
         self.assertNotIn(('site-sap', '経理', '新規部署'), names)
+
+    def desk_records(self):
+        nodes = [
+            (node['id'], node['kind'], node['name'], node.get('customer_id'))
+            for node in self.org_nodes()
+        ]
+        libraries = [
+            (row['customer_id'], row['config'])
+            for row in self.desk.execute(
+                'SELECT customer_id, config FROM web_request_department_library ORDER BY customer_id'
+            )
+        ]
+        targets = [
+            (row['node_id'], row['customer_id'], row['department_ids'])
+            for row in self.desk.execute(
+                'SELECT node_id, customer_id, department_ids FROM web_request_department_targets ORDER BY node_id'
+            )
+        ]
+        with self.stock.connect(self.stock_path) as connection:
+            customers = [
+                row['name'] for row in connection.execute('SELECT name FROM customers ORDER BY id')
+            ]
+        with r.connection(self.path) as connection:
+            wearers = connection.execute('SELECT COUNT(*) FROM wearers').fetchone()[0]
+        return nodes, libraries, targets, customers, wearers
+
+    def assert_wearer_failure_leaves_nothing(self, plan, body, employee_code, old_code):
+        before = self.desk_records()
+        with patch(
+            'rental_management.legacy_import.rental.import_wearer_on_connection',
+            side_effect=ValueError('着用者の書き込みに失敗しました'),
+        ) as failed:
+            with self.assertRaises(ValueError) as ctx:
+                self.apply_plan(body, plan)
+        self.assertIn('着用者の書き込みに失敗しました', str(ctx.exception))
+        self.assertTrue(failed.called)
+        self.assertEqual(self.desk_records(), before)
+        self.assertIsNone(self.wearer(employee_code))
+        self.assertIsNone(self.saved_site(old_code))
+
+    def test_wearer_failure_drops_new_site_and_department(self):
+        contract = [self.contract_row('NF1', 'FAIL1', '総務', '1901帯広', '帯広')]
+        customers = [dict(顧客コード='FAIL1', 顧客名='帯広店', 請求先コード='', 削除フラグ='')]
+        site_map = {'FAIL1': dict(create='site', customer_id=1, site_name='帯広店', office_code='FAIL1')}
+        plan, body = self.preview_with(contract, customers, site_map=site_map)
+        self.assertEqual(plan['creates'], dict(companies=0, sites=1, departments=1))
+        self.assert_wearer_failure_leaves_nothing(plan, body, '1901', 'FAIL1')
+        self.assertFalse(any(node['name'] == '帯広店' for node in self.org_nodes()))
+        self.assertEqual(self.library_names(1), [])
+
+    def test_wearer_failure_drops_new_company_site_and_department(self):
+        contract = [self.contract_row('NF2', 'FAIL2', '営業', '1902北見', '北見')]
+        customers = [dict(顧客コード='FAIL2', 顧客名='北見店', 請求先コード='', 削除フラグ='')]
+        site_map = {
+            'FAIL2': dict(create='company', company_name='北見商事', site_name='北見店', office_code='FAIL2'),
+        }
+        plan, body = self.preview_with(contract, customers, site_map=site_map)
+        self.assertEqual(plan['creates'], dict(companies=1, sites=1, departments=1))
+        self.assert_wearer_failure_leaves_nothing(plan, body, '1902', 'FAIL2')
+        names = {node['name'] for node in self.org_nodes()}
+        self.assertNotIn('北見商事', names)
+        self.assertNotIn('北見店', names)
+        with self.stock.connect(self.stock_path) as connection:
+            row = connection.execute('SELECT id FROM customers WHERE name=?', ('北見商事',)).fetchone()
+        self.assertIsNone(row)
 
 
 if __name__ == '__main__':

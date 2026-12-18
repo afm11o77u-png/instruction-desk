@@ -2262,8 +2262,6 @@ def _apply_with_creates(path, data, user, body, plan, *, backup_dir, org, desk, 
             prepared = _department_tools().prepare_department_registration(
                 desk, data, fresh, versions, rows,
             )
-            if prepared:
-                _department_tools().write_department_registration(desk, data, fresh, user, prepared)
         if actions:
             _import_planned_wearers(path, data, user, plan)
         elif plan.get('site_map'):
@@ -2286,6 +2284,9 @@ def _apply_with_creates(path, data, user, body, plan, *, backup_dir, org, desk, 
         except Exception:
             raise error
         raise
+    # 部署の書き込みは着用者が確定してから。失敗時に部署枠だけ残さない。
+    if prepared:
+        _department_tools().write_department_registration(desk, data, fresh, user, prepared)
     _persist_department_names(path, plan.get('_name_edits') or edits)
     return dict(
         ok=True, saved=len(actions), counts=plan['counts'], file_hash=digest,
