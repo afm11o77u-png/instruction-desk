@@ -19,6 +19,7 @@ r"""
 4. 移動: \\Desktop-iu7d38q\e\札幌発寒支店共有\【指示書フォルダ】\処理済み\{YYYY}.{M}月\{YYYYMMDD}\
 """
 
+import contextvars
 import json
 import os
 import posixpath
@@ -46,6 +47,7 @@ DEFAULT_BASE_DIR = r"\\Desktop-iu7d38q\e\札幌発寒支店共有\【指示書�
 _REPORT_SAVE_LOCK = Lock()
 _SORT_LOCK = Lock()
 _AUDIT_LOCK = Lock()
+_BASE_OVERRIDE = contextvars.ContextVar("instruction_folder_base", default=None)
 _AUDIT_MAX = 100
 _AUDIT_KIND_KEYS = ("unreadable", "unsupported_ext", "locked", "ref_unrepairable", "other")
 _AUDIT_STATUSES = ("ok", "partial", "error", "empty", "resume")
@@ -269,6 +271,9 @@ _SHEET_XML = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 _DOCUMENT_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
 def get_base_dir() -> Path:
+    override = _BASE_OVERRIDE.get()
+    if override is not None:
+        return Path(override)
     env_path = os.environ.get("INSTRUCTION_FOLDER_BASE")
     if env_path:
         return Path(env_path)
@@ -1021,23 +1026,33 @@ def _compose_item(file_path, requester_val, customer_raw, name_val, maker_val, s
     }
 
 
+def _detail_row_count(rows, col_map) -> int:
+    """空行を除いた明細行数。#REF! だけの行も残す対象として数える。"""
+    count = 0
+    for row in rows:
+        if not row:
+            continue
+        if any(_is_excel_error(_mapped_cell(row, col_map, key)) for key in col_map):
+            count += 1
+            continue
+        if not _mapped_empty(row, col_map):
+            count += 1
+    return count
+
+
 def _rows_from_sheet_table(ws, file_path):
-    """先頭シートの明細表を直接読む。表が見つからなければ None。エラーだけで0件なら None。"""
+    """先頭シートの明細表を直接読む。表が無い、または明細に直らないエラーが残るときは None。"""
     header_row, col_map = _find_detail_header(ws, _SOURCE_HEADER_SCAN)
     if header_row is None:
         return None
     instruction_customer, display_customer = _customer_names_from_sheet(ws, stop_row=header_row)
     requester = _requester_from_sheet(ws, stop_row=header_row)
     default_stock = _stock_label(ws, stop_row=header_row)
-    saw_error = False
     items = []
     for row in _detail_rows_after_header(ws, header_row, col_map):
         values = {key: _mapped_cell(row, col_map, key) for key in _ITEM_KEYS}
         if any(_is_excel_error(val) for val in values.values()):
-            saw_error = True
-            for key, val in list(values.items()):
-                if _is_excel_error(val):
-                    values[key] = None
+            return None
         if not clean_cell_text(values["requester"]):
             values["requester"] = requester
         if not clean_cell_text(values["customer"]):
@@ -1052,8 +1067,6 @@ def _rows_from_sheet_table(ws, file_path):
         )
         if item:
             items.append(item)
-    if not items and saw_error:
-        return None
     return items
 
 
@@ -1086,86 +1099,90 @@ def _rows_from_picking(wb, picking, file_path, header_row, col_map, repairs, str
                         break
     saw_error = False
     items = []
-    for detail_index, row in enumerate(all_pick_rows):
-        if not row:
-            continue
-        excel_row = header_row + 1 + detail_index
-        detail = source_rows[detail_index] if detail_index < len(source_rows) else None
-        source_excel_row = (source_header + 1 + detail_index) if source_header else None
-        row_repairs = []
+    try:
+        for detail_index, row in enumerate(all_pick_rows):
+            if not row:
+                continue
+            excel_row = header_row + 1 + detail_index
+            detail = source_rows[detail_index] if detail_index < len(source_rows) else None
+            source_excel_row = (source_header + 1 + detail_index) if source_header else None
+            row_repairs = []
 
-        def get_val(key, detail=detail, source_excel_row=source_excel_row, row=row, excel_row=excel_row):
-            nonlocal saw_error
-            idx = col_map.get(key)
-            val = row[idx] if idx is not None and idx < len(row) else None
-            if not _is_excel_error(val):
-                return val
-            saw_error = True
-            repaired = None
-            source_ref = ""
-            if key in source_map and detail is not None:
-                src_i = source_map[key]
-                if src_i < len(detail) and not _is_excel_error(detail[src_i]):
-                    repaired = detail[src_i]
-                    source_ref = f"{source_label}!{get_column_letter(src_i + 1)}{source_excel_row}"
-            elif key == "customer" and display_customer and not _is_excel_error(display_customer):
-                repaired = display_customer
-                source_ref = "指示書!B2" if source_label == "指示書" else "先頭シート"
-            elif key == "requester" and fallback_requester and not _is_excel_error(fallback_requester):
-                repaired = fallback_requester
-                if sheet_requester:
-                    source_ref = "指示書シート" if source_label == "指示書" else "先頭シート"
-                else:
-                    source_ref = "他行の依頼者"
-            if source_ref:
-                after_text = normalize_stock(repaired) if key == "stock" else clean_cell_text(repaired)
-                row_repairs.append({
-                    "file": file_path.name,
-                    "row": excel_row,
-                    "field": _FIELD_LABELS.get(key, key),
-                    "before": str(val).strip(),
-                    "after": after_text or "(空欄)",
-                    "source": source_ref,
-                })
-                return repaired
-            if strict and not (detail is None and key in ("name", "quantity", "note", "note2", "maker", "sku", "size", "condition")):
-                raise _SortFileSkip("ref_unrepairable")
-            return None
+            def get_val(key, detail=detail, source_excel_row=source_excel_row, row=row, excel_row=excel_row):
+                nonlocal saw_error
+                idx = col_map.get(key)
+                val = row[idx] if idx is not None and idx < len(row) else None
+                if not _is_excel_error(val):
+                    return val
+                saw_error = True
+                repaired = None
+                source_ref = ""
+                if key in source_map and detail is not None:
+                    src_i = source_map[key]
+                    if src_i < len(detail) and not _is_excel_error(detail[src_i]):
+                        repaired = detail[src_i]
+                        source_ref = f"{source_label}!{get_column_letter(src_i + 1)}{source_excel_row}"
+                elif key == "customer" and display_customer and not _is_excel_error(display_customer):
+                    repaired = display_customer
+                    source_ref = "指示書!B2" if source_label == "指示書" else "先頭シート"
+                elif key == "requester" and fallback_requester and not _is_excel_error(fallback_requester):
+                    repaired = fallback_requester
+                    if sheet_requester:
+                        source_ref = "指示書シート" if source_label == "指示書" else "先頭シート"
+                    else:
+                        source_ref = "他行の依頼者"
+                if source_ref:
+                    after_text = normalize_stock(repaired) if key == "stock" else clean_cell_text(repaired)
+                    row_repairs.append({
+                        "file": file_path.name,
+                        "row": excel_row,
+                        "field": _FIELD_LABELS.get(key, key),
+                        "before": str(val).strip(),
+                        "after": after_text or "(空欄)",
+                        "source": source_ref,
+                    })
+                    return repaired
+                if strict:
+                    raise _SortFileSkip("ref_unrepairable")
+                return None
 
-        name_val = str(get_val("name") or "").strip()
-        qty_val = get_val("quantity")
-        if not name_val or name_val == "0" or _is_excel_error(name_val):
-            continue
-        requester_val = get_val("requester")
-        customer_raw = get_val("customer")
-        maker_val = get_val("maker")
-        sku_val = get_val("sku")
-        size_val = get_val("size")
-        cond_val = get_val("condition")
-        stock_raw = get_val("stock")
-        note, note2 = get_val("note"), get_val("note2")
-        if detail is not None and source_map:
-            def _same(key, current):
-                src_i = source_map.get(key)
-                if src_i is None or src_i >= len(detail) or _is_excel_error(detail[src_i]):
-                    return False
-                return clean_cell_text(detail[src_i]) == clean_cell_text(current)
+            name_val = str(get_val("name") or "").strip()
+            qty_val = get_val("quantity")
+            if not name_val or name_val == "0" or _is_excel_error(name_val):
+                continue
+            requester_val = get_val("requester")
+            customer_raw = get_val("customer")
+            maker_val = get_val("maker")
+            sku_val = get_val("sku")
+            size_val = get_val("size")
+            cond_val = get_val("condition")
+            stock_raw = get_val("stock")
+            note, note2 = get_val("note"), get_val("note2")
+            if detail is not None and source_map:
+                def _same(key, current):
+                    src_i = source_map.get(key)
+                    if src_i is None or src_i >= len(detail) or _is_excel_error(detail[src_i]):
+                        return False
+                    return clean_cell_text(detail[src_i]) == clean_cell_text(current)
 
-            if _same("name", name_val) and _same("sku", sku_val) and _same("size", size_val) and _same("quantity", qty_val):
-                if "note" in source_map and not _is_excel_error(detail[source_map["note"]] if source_map["note"] < len(detail) else None):
-                    if source_map["note"] < len(detail):
-                        note = detail[source_map["note"]]
-                if "note2" in source_map and source_map["note2"] < len(detail) and not _is_excel_error(detail[source_map["note2"]]):
-                    note2 = detail[source_map["note2"]]
-        item = _compose_item(
-            file_path, requester_val, customer_raw, name_val, maker_val, sku_val, size_val,
-            cond_val, qty_val, note, note2, stock_raw, instruction_customer, display_customer,
-        )
-        if item is None:
-            continue
-        if repairs is not None and row_repairs:
-            repairs.extend(row_repairs)
-        items.append(item)
+                if _same("name", name_val) and _same("sku", sku_val) and _same("size", size_val) and _same("quantity", qty_val):
+                    if "note" in source_map and not _is_excel_error(detail[source_map["note"]] if source_map["note"] < len(detail) else None):
+                        if source_map["note"] < len(detail):
+                            note = detail[source_map["note"]]
+                    if "note2" in source_map and source_map["note2"] < len(detail) and not _is_excel_error(detail[source_map["note2"]]):
+                        note2 = detail[source_map["note2"]]
+            item = _compose_item(
+                file_path, requester_val, customer_raw, name_val, maker_val, sku_val, size_val,
+                cond_val, qty_val, note, note2, stock_raw, instruction_customer, display_customer,
+            )
+            if item is None:
+                continue
+            if repairs is not None and row_repairs:
+                repairs.extend(row_repairs)
+            items.append(item)
+    except _SortFileSkip as skip:
+        skip.detail_rows = _detail_row_count(all_pick_rows, col_map)
+        raise
     return items, saw_error
 
 
@@ -1180,6 +1197,7 @@ def _extract_rows_from_loaded(wb, file_path, *, strict, repairs, stats):
     picking = _picking_sheet(wb)
     local_repairs = []
     needs_fallback = picking is None
+    ref_skip = None
     rows = []
     saw_error = False
     if picking is not None:
@@ -1194,8 +1212,11 @@ def _extract_rows_from_loaded(wb, file_path, *, strict, repairs, stats):
                 rows, saw_error = _rows_from_picking(
                     wb, picking, file_path, header_row, col_map, local_repairs, strict,
                 )
-            except _SortFileSkip:
+            except _SortFileSkip as skip:
+                if skip.kind != "ref_unrepairable":
+                    raise
                 needs_fallback = True
+                ref_skip = skip
                 rows = []
                 saw_error = True
             if not rows and saw_error:
@@ -1210,6 +1231,11 @@ def _extract_rows_from_loaded(wb, file_path, *, strict, repairs, stats):
             if strict:
                 raise _SortFileSkip("ref_unrepairable")
             return []
+        needed = getattr(ref_skip, "detail_rows", None) if ref_skip is not None else None
+        if needed is not None and len(direct) < needed:
+            if strict:
+                raise _SortFileSkip("ref_unrepairable")
+            return direct
         if stats is not None:
             stats["sheet_fallback"] = int(stats.get("sheet_fallback") or 0) + 1
         return direct
@@ -1222,6 +1248,7 @@ def _extract_rows_from_workbook(file_path: Path, *, strict: bool = False, repair
     """ピッキングリストから行を抽出する。#REF! 等は指示書、無ければ先頭シートから補完する。
 
     ピッキングリストが無い・見出しが読めない・明細が1件も取れないときは先頭シートから直接取る。
+    対応行が無く #REF! 等が残るときは、先頭シートで行数が足りる場合だけそちらへ切り替える。
     strict のとき、読めないファイルと補完不能なファイルは _SortFileSkip を送出する。
     """
     if file_path.suffix.lower() == ".pdf":
@@ -2652,17 +2679,13 @@ def run_self_test(pattern: str) -> dict:
     if pattern not in _SELF_TEST_PATTERNS:
         raise ValueError("テストの種類を確認してください。")
     with _SORT_LOCK:
-        saved = os.environ.get("INSTRUCTION_FOLDER_BASE")
         with TemporaryDirectory(prefix="picking-self-test-") as tmp:
             base = Path(tmp)
-            os.environ["INSTRUCTION_FOLDER_BASE"] = str(base)
+            token = _BASE_OVERRIDE.set(base)
             try:
                 _write_self_test_files(base, pattern)
                 result = _execute_sort(None, None, "2026-12-18", None, None, None)
                 return _summarize_self_test(pattern, base, result)
             finally:
-                if saved is None:
-                    os.environ.pop("INSTRUCTION_FOLDER_BASE", None)
-                else:
-                    os.environ["INSTRUCTION_FOLDER_BASE"] = saved
+                _BASE_OVERRIDE.reset(token)
 

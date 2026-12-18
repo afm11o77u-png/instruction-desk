@@ -112,6 +112,12 @@ class PickingSortFallbackTest(unittest.TestCase):
             self.assertNotIn("ダミー", audit_text)
             self.assertNotIn("xlsx", audit_text)
 
+    def test_short_source_ref_name_is_skipped(self):
+        self._assert_bad_file_stays("short-ref.xlsx", self._write_short_source_ref)
+
+    def test_ref_without_source_sheet_is_skipped(self):
+        self._assert_bad_file_stays("solo-ref.xlsx", self._write_ref_without_source)
+
     def test_all_unreadable_returns_error_and_moves_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp) / "desk"
@@ -217,12 +223,34 @@ class PickingSortFallbackTest(unittest.TestCase):
             data.mkdir()
             before = _snapshot(prod)
             temps = _temp_self_test_names()
+            seen_env = []
+            real_base = ps.get_base_dir
+
+            def watch_base():
+                seen_env.append(os.environ.get("INSTRUCTION_FOLDER_BASE"))
+                return real_base()
+
             with mock.patch.dict(os.environ, {
                 "INSTRUCTION_FOLDER_BASE": str(prod),
                 "INSTRUCTION_DATA": str(data),
-            }):
+            }), mock.patch.object(ps, "get_base_dir", watch_base):
                 results = {name: ps.run_self_test(name) for name in ("normal", "ref", "skip", "all")}
                 self.assertFalse((data / "picking_sort_audit.jsonl").exists())
+            self.assertTrue(seen_env)
+            self.assertTrue(all(value == str(prod) for value in seen_env))
+            other = {}
+            token = ps._BASE_OVERRIDE.set(prod / "self-test-only")
+
+            def read_other():
+                other["base"] = str(ps.get_base_dir())
+
+            try:
+                thread = threading.Thread(target=read_other)
+                thread.start()
+                thread.join()
+            finally:
+                ps._BASE_OVERRIDE.reset(token)
+            self.assertNotEqual(other["base"], str(prod / "self-test-only"))
             self.assertEqual(_snapshot(prod), before)
             self.assertEqual(_temp_self_test_names(), temps)
             for name, result in results.items():
@@ -232,6 +260,72 @@ class PickingSortFallbackTest(unittest.TestCase):
                 self.assertNotIn("xlsx", blob)
                 self.assertNotIn("unreadable", blob)
                 self.assertNotIn(str(prod), blob)
+
+    def _assert_bad_file_stays(self, bad_name, write_bad):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "desk"
+            data = Path(tmp) / "data"
+            processing = base / "【処理中・・・】"
+            processing.mkdir(parents=True)
+            data.mkdir()
+            ps._write_normal_instruction(processing / "alpha-sheet.xlsx")
+            write_bad(processing / bad_name)
+            with mock.patch.dict(os.environ, {
+                "INSTRUCTION_FOLDER_BASE": str(base),
+                "INSTRUCTION_DATA": str(data),
+            }):
+                result = ps.execute_sort(processed_date="2026-12-18")
+                audit_text = (data / "picking_sort_audit.jsonl").read_text(encoding="utf-8")
+            self.assertTrue(result["success"])
+            self.assertEqual(result["skipped_count"], 1)
+            self.assertEqual(result["processed_files"], 1)
+            self.assertEqual(result["rows_total"], 1)
+            self.assertEqual(result["moved_count"], 1)
+            self.assertTrue((processing / bad_name).is_file())
+            self.assertFalse((processing / "alpha-sheet.xlsx").exists())
+            self.assertEqual(len(list((base / "処理済み").rglob("alpha-sheet.xlsx"))), 1)
+            self.assertFalse(list((base / "処理済み").rglob(bad_name)))
+            lines = [json.loads(line) for line in audit_text.splitlines() if line.strip()]
+            self.assertEqual(lines[0]["status"], "partial")
+            self.assertEqual(lines[0]["error_kinds"], {"ref_unrepairable": 1})
+            self.assertNotIn("ダミー", audit_text)
+            self.assertNotIn(Path(bad_name).stem, audit_text)
+
+    def _write_item_row(self, ws, row, name, sku):
+        values = ["ダミー依頼者", "ダミー顧客A", name, "ダミーメーカー", sku, "L", "新", 1, "", "", "0"]
+        for col, value in enumerate(values, start=1):
+            ws.cell(row, col, value)
+
+    def _write_short_source_ref(self, path):
+        """補完元は見出しと明細1行の2行だけ。ピッキングリストの3行目の品名は #REF!。"""
+        headers = ["依頼者", "顧客名", "アイテム名", "メーカー", "品番", "サイズ", "新古", "数量", "備考", "備考", "在庫場所"]
+        wb = openpyxl.Workbook()
+        src = wb.active
+        src.title = "原本"
+        for col, value in enumerate(headers, start=1):
+            src.cell(1, col, value)
+        self._write_item_row(src, 2, "ダミー商品1", "S-1")
+        pick = wb.create_sheet("ピッキングリスト")
+        for col, value in enumerate(headers, start=1):
+            pick.cell(1, col, value)
+        self._write_item_row(pick, 2, "ダミー商品1", "S-1")
+        self._write_item_row(pick, 3, "ダミー商品3", "S-3")
+        pick.cell(3, 3, "#REF!")
+        wb.save(path)
+        wb.close()
+
+    def _write_ref_without_source(self, path):
+        headers = ["依頼者", "顧客名", "アイテム名", "メーカー", "品番", "サイズ", "新古", "数量", "備考", "備考", "在庫場所"]
+        wb = openpyxl.Workbook()
+        pick = wb.active
+        pick.title = "ピッキングリスト"
+        for col, value in enumerate(headers, start=1):
+            pick.cell(1, col, value)
+        self._write_item_row(pick, 2, "ダミー商品1", "S-1")
+        self._write_item_row(pick, 3, "ダミー商品3", "S-3")
+        pick.cell(3, 3, "#REF!")
+        wb.save(path)
+        wb.close()
 
     def _write_source_only(self, path):
         wb = openpyxl.Workbook()
