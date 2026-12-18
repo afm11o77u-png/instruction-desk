@@ -2505,6 +2505,28 @@
     return code || customer;
   }
 
+  function legacyKidPlace(row) {
+    const company = row?.customer_name || '';
+    const site = row?.site_name || '';
+    if (company && site) return company + ' / ' + site;
+    return company || site;
+  }
+
+  function legacyKidPerson(row) {
+    const before = row?.existing_name || '';
+    const after = row?.new_name || '';
+    if (before && after && before !== after) return before + ' → ' + after;
+    return after || before;
+  }
+
+  function legacyKidChangeText(row) {
+    const changes = Array.isArray(row?.changes) ? row.changes : [];
+    if (!row?.changed || !changes.length) return esc('変更なし');
+    return changes.map((item) => (
+      esc(item?.field || '') + ': ' + esc(item?.before ?? '') + ' → ' + esc(item?.after ?? '')
+    )).join('、');
+  }
+
   function renderLegacyPreview() {
     const out = $('#legacy-import-result');
     if (!out) return;
@@ -2547,6 +2569,18 @@
         codeRows.map((r) => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join('')
       }</tbody></table></div>${codeOverflow ? `<p class="muted">ほかに${codeOverflow}件</p>` : ''}`
       : '<p class="muted">ありません。</p>';
+    const kidRows = Array.isArray(p.existing_kid_rows) ? p.existing_kid_rows : [];
+    const kidSummary = p.existing_kid_summary || {};
+    const kidTotal = kidSummary.total || 0;
+    const kidChanged = kidSummary.changed || 0;
+    const kidSame = kidSummary.same || 0;
+    const kidOverflow = p.existing_kid_overflow || 0;
+    const kidOpen = kidChanged > 0;
+    const kidTable = kidRows.length
+      ? `<div class="legacy-import-scroll"><table class="legacy-import-table"><thead><tr><th>行</th><th>KID</th><th>会社／拠点</th><th>個人名</th><th>差分</th><th>変更内容</th></tr></thead><tbody>${
+        kidRows.map((row) => `<tr class="${row.changed ? 'legacy-kid-changed-row' : ''}"><td>${esc((row.row ?? '') + '行目')}</td><td>${esc(row.kid || '')}</td><td>${esc(legacyKidPlace(row))}</td><td>${esc(legacyKidPerson(row))}</td><td>${esc(row.changed ? '変更あり' : '変更なし')}</td><td>${legacyKidChangeText(row)}</td></tr>`).join('')
+      }</tbody></table></div>${kidOverflow ? `<p class="muted">ほかに${esc(kidOverflow)}件（総数 ${esc(kidTotal)}）</p>` : ''}`
+      : '<p class="muted">ありません。</p>';
     const canApply = (n.import_new + n.import_update) > 0 && !legacyBusy;
     out.innerHTML = `
       <p class="legacy-import-summary">総行 ${n.rows || 0} ／ 取込 新規 ${n.import_new || 0}・更新 ${n.import_update || 0} ／ 削除フラグ ${n.deleted || 0} ／ 既存KIDスキップ ${n.skip_existing_kid || 0} ／ 未割当 ${n.skip_unmapped_customer || 0} ／ エラー ${n.errors || 0}</p>
@@ -2566,6 +2600,7 @@
       <p class="muted">管理番号なし ${n.employee_code_empty || 0}</p>
       <details><summary>取り出す管理番号（${(n.import_new || 0) + (n.import_update || 0)}）</summary>${codeTable}</details>
       <details${(errors.length || summaryRows.length) ? ' open' : ''}><summary>エラー行（${n.errors || 0}）</summary>${summaryHtml}${errTable}</details>
+      <details class="legacy-kid-match${kidOpen ? ' legacy-kid-changed' : ''}"${kidOpen ? ' open' : ''}><summary>既存のKIDと一致した行（${esc(kidTotal)}件：変更あり ${esc(kidChanged)}件・変更なし ${esc(kidSame)}件）</summary>${kidTable}</details>
       <div class="legacy-import-actions">
         <button type="button" class="primary" id="legacy-import-apply" ${canApply ? '' : 'disabled'}>この内容で取り込む</button>
         <button type="button" id="legacy-import-refresh">プレビューを更新</button>
@@ -2573,6 +2608,7 @@
       </div>`;
     $('#legacy-kid-policy')?.addEventListener('change', () => {
       legacyPreview.existing_kid_policy = $('#legacy-kid-policy').value;
+      runLegacyPreview(true);
     });
     out.querySelectorAll('[data-legacy-map-open]').forEach((btn) => {
       btn.addEventListener('click', () => openLegacyCustomerPick(btn.getAttribute('data-legacy-map-open')));
