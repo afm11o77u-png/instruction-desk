@@ -19,6 +19,7 @@ r"""
 4. 移動: \\Desktop-iu7d38q\e\札幌発寒支店共有\【指示書フォルダ】\処理済み\{YYYY}.{M}月\{YYYYMMDD}\
 """
 
+import contextvars
 import json
 import os
 import posixpath
@@ -32,7 +33,7 @@ from copy import copy
 from datetime import date, datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from threading import Lock
 from xml.dom import minidom
 from xml.etree import ElementTree
@@ -45,6 +46,12 @@ import excel_import
 DEFAULT_BASE_DIR = r"\\Desktop-iu7d38q\e\札幌発寒支店共有\【指示書フォルダ】"
 _REPORT_SAVE_LOCK = Lock()
 _SORT_LOCK = Lock()
+_AUDIT_LOCK = Lock()
+_BASE_OVERRIDE = contextvars.ContextVar("instruction_folder_base", default=None)
+_AUDIT_MAX = 100
+_AUDIT_KIND_KEYS = ("unreadable", "unsupported_ext", "locked", "ref_unrepairable", "other")
+_AUDIT_STATUSES = ("ok", "partial", "error", "empty", "resume")
+_AUDIT_AT = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+09:00$")
 # 初回に加えて2回まで。共有の瞬断と SQLite のロック向け。
 SORT_IO_ATTEMPTS = 3
 SORT_IO_PAUSE_SEC = 0.2
@@ -145,12 +152,128 @@ def log_sort_failure(exc, log_path):
     with path.open("a", encoding="utf-8") as log:
         log.write(line + "\n")
 
+
+def _jst_now_iso() -> str:
+    return datetime.now(timezone(timedelta(hours=9))).isoformat(timespec="seconds")
+
+
+def audit_log_path() -> Path:
+    env = os.environ.get("INSTRUCTION_DATA")
+    root = Path(env) if env else Path(__file__).resolve().parent / "data"
+    return root / "picking_sort_audit.jsonl"
+
+
+def _audit_public(entry) -> dict:
+    """数値と固定コードだけを残す。顧客名・ファイル名・パス・例外文は捨てる。"""
+    src = entry if isinstance(entry, dict) else {}
+
+    def num(key):
+        try:
+            return max(0, int(src.get(key) or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    status = src.get("status")
+    if status not in _AUDIT_STATUSES:
+        status = "error"
+    at = src.get("at")
+    if not isinstance(at, str) or not _AUDIT_AT.fullmatch(at):
+        at = _jst_now_iso()
+    kinds_in = src.get("error_kinds") if isinstance(src.get("error_kinds"), dict) else {}
+    kinds = {}
+    for key in _AUDIT_KIND_KEYS:
+        try:
+            count = int(kinds_in.get(key) or 0)
+        except (TypeError, ValueError):
+            count = 0
+        if count > 0:
+            kinds[key] = count
+    return {
+        "at": at,
+        "status": status,
+        "pending_files": num("pending_files"),
+        "processed_files": num("processed_files"),
+        "skipped_files": num("skipped_files"),
+        "rows_total": num("rows_total"),
+        "ref_repairs_count": num("ref_repairs_count"),
+        "sheet_fallback_count": num("sheet_fallback_count"),
+        "error_kinds": kinds,
+    }
+
+
+def _audit_entry(**kwargs) -> dict:
+    return _audit_public({"at": _jst_now_iso(), **kwargs})
+
+
+def append_sort_audit(entry, path=None) -> None:
+    """本番の仕分け1回につき1行。直近100件を超えた古い行は捨てる。"""
+    target = Path(path) if path else audit_log_path()
+    line = json.dumps(_audit_public(entry), ensure_ascii=False, separators=(",", ":"))
+    with _AUDIT_LOCK:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        kept = []
+        if target.exists():
+            for raw in target.read_text(encoding="utf-8").splitlines():
+                raw = raw.strip()
+                if not raw:
+                    continue
+                try:
+                    json.loads(raw)
+                except json.JSONDecodeError:
+                    continue
+                kept.append(raw)
+        kept.append(line)
+        if len(kept) > _AUDIT_MAX:
+            kept = kept[-_AUDIT_MAX:]
+        temp_path = None
+        try:
+            with NamedTemporaryFile("w", encoding="utf-8", dir=target.parent, delete=False) as temp:
+                temp_path = Path(temp.name)
+                temp.write("\n".join(kept) + "\n")
+                temp.flush()
+                os.fsync(temp.fileno())
+            os.replace(temp_path, target)
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
+
+
+def read_sort_audit(limit: int = _AUDIT_MAX) -> list[dict]:
+    target = audit_log_path()
+    if not target.is_file():
+        return []
+    try:
+        cap = max(1, min(_AUDIT_MAX, int(limit)))
+    except (TypeError, ValueError):
+        cap = _AUDIT_MAX
+    rows = []
+    for raw in target.read_text(encoding="utf-8").splitlines():
+        raw = raw.strip()
+        if not raw:
+            continue
+        try:
+            rows.append(_audit_public(json.loads(raw)))
+        except (json.JSONDecodeError, TypeError, ValueError):
+            continue
+    return rows[-cap:]
+
+
+def _write_sort_audit(entry) -> None:
+    try:
+        append_sort_audit(entry)
+    except Exception:
+        return
+
+
 _REPORT_KEYS = ("requester", "customer", "name", "maker", "sku", "size", "condition", "quantity", "note", "note2")
 _REPORT_RUN_COL = 15
 _SHEET_XML = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 _DOCUMENT_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
 def get_base_dir() -> Path:
+    override = _BASE_OVERRIDE.get()
+    if override is not None:
+        return Path(override)
     env_path = os.environ.get("INSTRUCTION_FOLDER_BASE")
     if env_path:
         return Path(env_path)
@@ -227,24 +350,13 @@ def get_default_report_filename(now: datetime | None = None) -> str:
     return f"報告用{now.strftime('%y%m%d')}.xlsx"
 
 def _instruction_customer_names(wb) -> tuple[str, str]:
-    """Return the B2 customer and its display name for the standard header."""
-    if "指示書" not in wb.sheetnames:
+    """顧客名と表示名。指示書シートを優先し、無ければ先頭シートを見る。"""
+    ws = _repair_source_sheet(wb, None)
+    if ws is None and wb.worksheets:
+        ws = wb.worksheets[0]
+    if ws is None:
         return "", ""
-    label, customer, adjacent = next(
-        wb["指示書"].iter_rows(min_row=2, max_row=2, max_col=3),
-        (None,) * 3,
-    )
-    if label is None or clean_cell_text(label.value) != "顧客名":
-        return "", ""
-    name = clean_cell_text(customer.value)
-    if not name or not isinstance(adjacent.value, str) or adjacent.data_type == "e":
-        return name, name
-    extra = clean_cell_text(adjacent.value)
-    if not extra or extra.isdecimal() or extra == name:
-        return name, name
-    company_prefixes = ("株式会社", "有限会社", "合同会社", "合資会社", "合名会社", "㈱", "㈲", "(株)", "（株）")
-    separator = "" if name in company_prefixes or extra in company_prefixes else " "
-    return name, f"{name}{separator}{extra}"
+    return _customer_names_from_sheet(ws, stop_row=None)
 
 
 _PDF_ORDER_LABELS = {
@@ -637,13 +749,6 @@ _FIELD_LABELS = {
     "condition": "新古", "quantity": "数量", "note": "備考",
     "note2": "備考_1", "stock": "在庫場所",
 }
-_INSTRUCTION_DETAIL_COL = {
-    "name": (0, "A"), "maker": (1, "B"), "sku": (2, "C"), "size": (3, "D"),
-    "condition": (4, "E"), "quantity": (5, "F"), "note": (6, "G"),
-    "note2": (7, "H"), "stock": (8, "I"),
-}
-
-
 def _is_excel_error(val) -> bool:
     if not isinstance(val, str):
         return False
@@ -652,232 +757,526 @@ def _is_excel_error(val) -> bool:
 
 
 def _instruction_requester_name(wb) -> str:
-    if "指示書" not in wb.sheetnames:
+    ws = _repair_source_sheet(wb, None)
+    if ws is None:
         return ""
-    for row in wb["指示書"].iter_rows(min_row=1, max_row=9, max_col=12, values_only=True):
-        vals = [clean_cell_text(c) for c in row]
-        for idx, v in enumerate(vals):
-            key = v.replace(" ", "").replace("　", "")
-            if key in ("依頼者", "営業担当", "担当", "担当者", "受付者"):
-                for nxt in vals[idx + 1:idx + 4]:
-                    if nxt and not _is_excel_error(nxt):
-                        return nxt
+    return _requester_from_sheet(ws, stop_row=None)
+
+
+class _SortFileSkip(Exception):
+    """このファイルだけ仕分けから外す。メッセージは固定種別コードだけ。"""
+
+    def __init__(self, kind):
+        self.kind = kind if kind in _AUDIT_KIND_KEYS else "other"
+        super().__init__(self.kind)
+
+
+_PICKING_HEADER_SCAN = 10
+_SOURCE_HEADER_SCAN = 30
+_COMPANY_PREFIXES = ("株式会社", "有限会社", "合同会社", "合資会社", "合名会社", "㈱", "㈲", "(株)", "（株）")
+_DEFAULT_PICK_COLUMNS = {
+    "requester": 0, "customer": 1, "name": 2, "maker": 3,
+    "sku": 4, "size": 5, "condition": 6, "quantity": 7,
+    "note": 8, "note2": 9, "stock": 10,
+}
+_LABEL_STOP = frozenset({
+    "依頼者", "営業担当", "担当", "担当者", "受付者", "顧客名", "お客様", "お客様名", "顧客",
+    "アイテム名", "商品名", "品名", "メーカー", "品番", "サイズ", "新古", "数量", "枚数",
+    "在庫場所", "在庫", "備考", "備考1", "備考2",
+})
+_ITEM_KEYS = (
+    "requester", "customer", "name", "maker", "sku", "size",
+    "condition", "quantity", "note", "note2", "stock",
+)
+
+
+def _norm_label(val) -> str:
+    if _is_excel_error(val):
+        return ""
+    return str(val or "").replace(" ", "").replace("　", "").strip()
+
+
+def _repair_source_sheet(wb, picking_ws):
+    """補完元。指示書シートを優先し、無ければ先頭シート。ピッキングリスト自身は除く。"""
+    if "指示書" in wb.sheetnames:
+        ws = wb["指示書"]
+        if picking_ws is None or ws.title != picking_ws.title:
+            return ws
+    if not wb.worksheets:
+        return None
+    first = wb.worksheets[0]
+    if picking_ws is None or first.title != picking_ws.title:
+        return first
+    return None
+
+
+def _next_label_value(vals, idx) -> str:
+    for nxt in vals[idx + 1:idx + 4]:
+        if _is_excel_error(nxt):
+            continue
+        text = clean_cell_text(nxt)
+        if not text or _norm_label(text) in _LABEL_STOP:
+            continue
+        return text
     return ""
 
 
-def _extract_rows_from_workbook(file_path: Path, *, strict: bool = False, repairs: list | None = None) -> list[dict]:
-    """ピッキングリストから行を抽出し、対応する指示書の備考を優先する。#REF!等は指示書シートから自動補完する。"""
-    rows = []
-    if file_path.suffix.lower() == ".pdf":
-        return []
-    if strict and file_path.suffix.lower() not in (".xlsx", ".xlsm"):
-        raise ValueError(f"非対応のファイル形式です（{file_path.name}）。.xlsx 形式に変換してから実行してください。")
-    try:
-        wb = openpyxl.load_workbook(str(file_path), data_only=True, read_only=True)
-    except PermissionError as exc:
-        if strict:
-            raise OSError(f"ファイルが開かれているかコピー中のため読み込めません（{file_path.name}）。閉じてから再実行してください。") from exc
-        return []
-    except Exception as exc:
-        if strict:
-            raise OSError(f"コピー途中または破損しているため読み込めません（{file_path.name}）。コピー完了後に再実行してください。") from exc
-        return []
+def _classic_customer_names(ws) -> tuple[str, str]:
+    row = next(ws.iter_rows(min_row=2, max_row=2, max_col=3), None)
+    if not row:
+        return "", ""
+    cells = list(row)
+    while len(cells) < 3:
+        cells.append(None)
+    label, customer, adjacent = cells[:3]
+    if label is None or clean_cell_text(getattr(label, "value", None)) != "顧客名":
+        return "", ""
+    name = clean_cell_text(getattr(customer, "value", None))
+    if not name or _is_excel_error(name):
+        return "", ""
+    adj_value = getattr(adjacent, "value", None) if adjacent is not None else None
+    if adjacent is None or not isinstance(adj_value, str) or getattr(adjacent, "data_type", None) == "e" or _is_excel_error(adj_value):
+        return name, name
+    extra = clean_cell_text(adj_value)
+    if not extra or extra.isdecimal() or extra == name:
+        return name, name
+    separator = "" if name in _COMPANY_PREFIXES or extra in _COMPANY_PREFIXES else " "
+    return name, f"{name}{separator}{extra}"
 
-    target_sheet = None
-    for name in wb.sheetnames:
-        if "ピッキングリスト" in name:
-            target_sheet = wb[name]
-            break
-    
-    if target_sheet is None:
-        wb.close()
-        return []
 
+def _customer_names_from_sheet(ws, stop_row=None) -> tuple[str, str]:
+    classic_name, classic_display = _classic_customer_names(ws)
+    if classic_name:
+        return classic_name, classic_display
+    limit = 30 if stop_row is None else min(30, stop_row - 1)
+    if limit < 1:
+        return "", ""
+    for row in ws.iter_rows(min_row=1, max_row=limit, max_col=8, values_only=True):
+        vals = list(row)
+        for idx, val in enumerate(vals):
+            if _norm_label(val) in ("顧客名", "お客様", "お客様名", "顧客"):
+                found = _next_label_value(vals, idx)
+                if found:
+                    return found, found
+    return "", ""
+
+
+def _requester_from_sheet(ws, stop_row=None) -> str:
+    limit = 30 if stop_row is None else min(30, stop_row - 1)
+    if limit < 1:
+        return ""
+    for row in ws.iter_rows(min_row=1, max_row=limit, max_col=12, values_only=True):
+        vals = list(row)
+        for idx, val in enumerate(vals):
+            if _norm_label(val) in ("依頼者", "営業担当", "担当", "担当者", "受付者"):
+                found = _next_label_value(vals, idx)
+                if found:
+                    return found
+    return ""
+
+
+def _stock_label(ws, stop_row=None):
+    limit = 30 if stop_row is None else min(30, stop_row - 1)
+    if limit < 1:
+        return None
+    for row in ws.iter_rows(min_row=1, max_row=limit, max_col=8, values_only=True):
+        vals = list(row)
+        for idx, val in enumerate(vals):
+            key = _norm_label(val)
+            if key in ("在庫場所", "在庫") or key.startswith("在庫場所"):
+                found = _next_label_value(vals, idx)
+                if found:
+                    return found
+    return None
+
+
+def _header_texts(row) -> list[str]:
+    texts = []
+    for cell in row:
+        if _is_excel_error(cell):
+            texts.append("")
+        else:
+            texts.append(str(cell or "").strip())
+    return texts
+
+
+def _map_header_cells(texts) -> dict:
     header_col_map = {}
-    header_row_idx = None
+    for c_idx, val in enumerate(texts):
+        v = val.replace(" ", "").replace("　", "")
+        if not v:
+            continue
+        if "依頼者" in v or "担当" in v:
+            header_col_map["requester"] = c_idx
+        elif "顧客名" in v or "お客様" in v:
+            header_col_map["customer"] = c_idx
+        elif "アイテム名" in v or "商品名" in v or "品名" in v:
+            header_col_map["name"] = c_idx
+        elif "メーカー" in v:
+            header_col_map["maker"] = c_idx
+        elif "品番" in v:
+            header_col_map["sku"] = c_idx
+        elif "サイズ" in v:
+            header_col_map["size"] = c_idx
+        elif "新古" in v:
+            header_col_map["condition"] = c_idx
+        elif "数量" in v or "枚数" in v:
+            header_col_map["quantity"] = c_idx
+        elif "在庫場所" in v:
+            header_col_map["stock"] = c_idx
+        elif "備考" in v:
+            if "note" not in header_col_map:
+                header_col_map["note"] = c_idx
+            else:
+                header_col_map["note2"] = c_idx
+    return header_col_map
 
-    for r_idx, row in enumerate(target_sheet.iter_rows(values_only=True), start=1):
-        if r_idx > 10:
-            break
-        row_strs = [str(c or "").strip() for c in row]
-        if any("アイテム名" in c or "品名" in c or "商品名" in c for c in row_strs) and any("数量" in c or "枚数" in c for c in row_strs):
-            header_row_idx = r_idx
-            for c_idx, val in enumerate(row_strs):
-                v = val.replace(" ", "").replace("　", "")
-                if "依頼者" in v or "担当" in v: header_col_map["requester"] = c_idx
-                elif "顧客名" in v or "お客様" in v: header_col_map["customer"] = c_idx
-                elif "アイテム名" in v or "商品名" in v or "品名" in v: header_col_map["name"] = c_idx
-                elif "メーカー" in v: header_col_map["maker"] = c_idx
-                elif "品番" in v: header_col_map["sku"] = c_idx
-                elif "サイズ" in v: header_col_map["size"] = c_idx
-                elif "新古" in v: header_col_map["condition"] = c_idx
-                elif "数量" in v or "枚数" in v: header_col_map["quantity"] = c_idx
-                elif "在庫場所" in v: header_col_map["stock"] = c_idx
-                elif "備考" in v:
-                    if "note" not in header_col_map: header_col_map["note"] = c_idx
-                    else: header_col_map["note2"] = c_idx
-            break
 
-    instruction_rows = ()
-    if (
-        header_row_idx == 1
-        and target_sheet.title == "ピッキングリスト"
-        and "指示書" in wb.sheetnames
-        and tuple(header_col_map.get(key) for key in ("name", "sku", "size", "quantity", "note", "note2"))
-        == (2, 4, 5, 7, 8, 9)
-    ):
-        details = wb["指示書"].iter_rows(
-            min_row=10, max_row=22, max_col=9, values_only=True
+def _find_detail_header(ws, max_scan):
+    for r_idx, row in enumerate(ws.iter_rows(max_row=max_scan, values_only=True), start=1):
+        texts = _header_texts(row)
+        has_name = any(("アイテム名" in c or "品名" in c or "商品名" in c) for c in texts)
+        has_qty = any(("数量" in c or "枚数" in c) for c in texts)
+        if not (has_name and has_qty):
+            continue
+        col_map = _map_header_cells(texts)
+        if "name" in col_map and "quantity" in col_map:
+            return r_idx, col_map
+    return None, {}
+
+
+def _region_has_excel_error(ws, max_row, max_col=20) -> bool:
+    for row in ws.iter_rows(max_row=max_row, max_col=max_col, values_only=True):
+        for value in row:
+            if _is_excel_error(value):
+                return True
+    return False
+
+
+def _mapped_empty(row, col_map) -> bool:
+    if not row:
+        return True
+    for idx in col_map.values():
+        if idx >= len(row):
+            continue
+        val = row[idx]
+        if val is None or val == "":
+            continue
+        if isinstance(val, str) and not val.strip():
+            continue
+        return False
+    return True
+
+
+def _detail_rows_after_header(ws, header_row, col_map):
+    max_col = max(col_map.values(), default=0) + 1
+    rows = []
+    for row in ws.iter_rows(min_row=header_row + 1, max_col=max(max_col, 1), values_only=True):
+        rows.append(tuple(row))
+    while rows and _mapped_empty(rows[-1], col_map):
+        rows.pop()
+    return rows
+
+
+def _mapped_cell(row, col_map, key):
+    idx = col_map.get(key)
+    if idx is None or row is None or idx >= len(row):
+        return None
+    return row[idx]
+
+
+def _compose_item(file_path, requester_val, customer_raw, name_val, maker_val, sku_val, size_val, cond_val, qty_val, note, note2, stock_raw, instruction_customer, display_customer):
+    name_text = str(name_val or "").strip()
+    if not name_text or name_text == "0" or _is_excel_error(name_text):
+        return None
+    try:
+        qty_num = int(float(str(qty_val or 0)))
+    except (ValueError, TypeError):
+        qty_num = 0
+    if qty_num <= 0:
+        return None
+    customer = clean_cell_text(customer_raw)
+    if customer and instruction_customer and customer == instruction_customer and display_customer:
+        customer = display_customer
+    cond_raw = str(cond_val or "").strip()
+    if cond_raw in ("0", "0.0", "", "未指定", "新古", "新品・中古", "新　　　　古"):
+        condition_val = "新\n古"
+    elif cond_raw in ("新", "新品"):
+        condition_val = "新"
+    elif cond_raw in ("古", "中古"):
+        condition_val = "古"
+    else:
+        condition_val = cond_raw
+    return {
+        "source_file": file_path.name,
+        "requester": clean_cell_text(requester_val),
+        "customer": customer,
+        "name": name_text,
+        "maker": clean_cell_text(maker_val),
+        "sku": clean_cell_text(sku_val),
+        "size": clean_cell_text(size_val),
+        "condition": condition_val,
+        "quantity": qty_num,
+        "note": clean_cell_text(note),
+        "note2": clean_cell_text(note2),
+        "stock": normalize_stock(stock_raw),
+        "_source_fields": (
+            requester_val, customer_raw, name_text, maker_val, sku_val, size_val, cond_val, note, note2
+        ),
+    }
+
+
+def _detail_row_count(rows, col_map) -> int:
+    """空行を除いた明細行数。#REF! だけの行も残す対象として数える。"""
+    count = 0
+    for row in rows:
+        if not row:
+            continue
+        if any(_is_excel_error(_mapped_cell(row, col_map, key)) for key in col_map):
+            count += 1
+            continue
+        if not _mapped_empty(row, col_map):
+            count += 1
+    return count
+
+
+def _rows_from_sheet_table(ws, file_path):
+    """先頭シートの明細表を直接読む。表が無い、または明細に直らないエラーが残るときは None。"""
+    header_row, col_map = _find_detail_header(ws, _SOURCE_HEADER_SCAN)
+    if header_row is None:
+        return None
+    instruction_customer, display_customer = _customer_names_from_sheet(ws, stop_row=header_row)
+    requester = _requester_from_sheet(ws, stop_row=header_row)
+    default_stock = _stock_label(ws, stop_row=header_row)
+    items = []
+    for row in _detail_rows_after_header(ws, header_row, col_map):
+        values = {key: _mapped_cell(row, col_map, key) for key in _ITEM_KEYS}
+        if any(_is_excel_error(val) for val in values.values()):
+            return None
+        if not clean_cell_text(values["requester"]):
+            values["requester"] = requester
+        if not clean_cell_text(values["customer"]):
+            values["customer"] = display_customer or instruction_customer
+        if values["stock"] in (None, ""):
+            values["stock"] = default_stock
+        item = _compose_item(
+            file_path, values["requester"], values["customer"], values["name"], values["maker"],
+            values["sku"], values["size"], values["condition"], values["quantity"],
+            values["note"], values["note2"], values["stock"],
+            instruction_customer, display_customer,
         )
-        header_tuple = tuple(clean_cell_text(value) for value in next(details, ())[:8])
-        if header_tuple == (
-            "アイテム名", "メーカー", "品番", "サイズ", "新古", "数量", "備考", "備考"
-        ):
-            instruction_rows = tuple(details)
+        if item:
+            items.append(item)
+    return items
 
-    if header_row_idx is None:
-        header_col_map = {
-            "requester": 0, "customer": 1, "name": 2, "maker": 3,
-            "sku": 4, "size": 5, "condition": 6, "quantity": 7,
-            "note": 8, "note2": 9, "stock": 10
-        }
-        header_row_idx = 1
 
-    instruction_customer, display_customer = _instruction_customer_names(wb)
-    instruction_requester = _instruction_requester_name(wb)
-    all_pick_rows = list(target_sheet.iter_rows(min_row=header_row_idx + 1, values_only=True))
-    fallback_requester = instruction_requester
+def _rows_from_picking(wb, picking, file_path, header_row, col_map, repairs, strict):
+    source_ws = _repair_source_sheet(wb, picking)
+    source_label = "指示書" if source_ws is not None and source_ws.title == "指示書" else "先頭シート"
+    source_header, source_map, source_rows = None, {}, ()
+    if source_ws is not None:
+        found_header, found_map = _find_detail_header(source_ws, _SOURCE_HEADER_SCAN)
+        if found_header is not None and "name" in found_map and "quantity" in found_map:
+            source_header = found_header
+            source_map = found_map
+            source_rows = tuple(_detail_rows_after_header(source_ws, source_header, source_map))
+    if source_ws is not None:
+        instruction_customer, display_customer = _customer_names_from_sheet(source_ws, stop_row=source_header)
+        sheet_requester = _requester_from_sheet(source_ws, stop_row=source_header)
+    else:
+        instruction_customer, display_customer = "", ""
+        sheet_requester = ""
+    all_pick_rows = list(picking.iter_rows(min_row=header_row + 1, values_only=True))
+    fallback_requester = sheet_requester
     if not fallback_requester:
-        req_idx = header_col_map.get("requester")
+        req_idx = col_map.get("requester")
         if req_idx is not None:
-            for r in all_pick_rows:
-                if r and req_idx < len(r):
-                    cand = clean_cell_text(r[req_idx])
+            for raw in all_pick_rows:
+                if raw and req_idx < len(raw):
+                    cand = clean_cell_text(raw[req_idx])
                     if cand and not _is_excel_error(cand):
                         fallback_requester = cand
                         break
+    saw_error = False
+    items = []
+    try:
+        for detail_index, row in enumerate(all_pick_rows):
+            if not row:
+                continue
+            excel_row = header_row + 1 + detail_index
+            detail = source_rows[detail_index] if detail_index < len(source_rows) else None
+            source_excel_row = (source_header + 1 + detail_index) if source_header else None
+            row_repairs = []
 
-    for detail_index, row in enumerate(all_pick_rows):
-        if not row:
-            continue
-        excel_row = header_row_idx + 1 + detail_index
-        detail = instruction_rows[detail_index] if detail_index < len(instruction_rows) else None
-        inst_row_num = 11 + detail_index
-        row_repairs = []
+            def get_val(key, detail=detail, source_excel_row=source_excel_row, row=row, excel_row=excel_row):
+                nonlocal saw_error
+                idx = col_map.get(key)
+                val = row[idx] if idx is not None and idx < len(row) else None
+                if not _is_excel_error(val):
+                    return val
+                saw_error = True
+                repaired = None
+                source_ref = ""
+                if key in source_map and detail is not None:
+                    src_i = source_map[key]
+                    if src_i < len(detail) and not _is_excel_error(detail[src_i]):
+                        repaired = detail[src_i]
+                        source_ref = f"{source_label}!{get_column_letter(src_i + 1)}{source_excel_row}"
+                elif key == "customer" and display_customer and not _is_excel_error(display_customer):
+                    repaired = display_customer
+                    source_ref = "指示書!B2" if source_label == "指示書" else "先頭シート"
+                elif key == "requester" and fallback_requester and not _is_excel_error(fallback_requester):
+                    repaired = fallback_requester
+                    if sheet_requester:
+                        source_ref = "指示書シート" if source_label == "指示書" else "先頭シート"
+                    else:
+                        source_ref = "他行の依頼者"
+                if source_ref:
+                    after_text = normalize_stock(repaired) if key == "stock" else clean_cell_text(repaired)
+                    row_repairs.append({
+                        "file": file_path.name,
+                        "row": excel_row,
+                        "field": _FIELD_LABELS.get(key, key),
+                        "before": str(val).strip(),
+                        "after": after_text or "(空欄)",
+                        "source": source_ref,
+                    })
+                    return repaired
+                if strict:
+                    raise _SortFileSkip("ref_unrepairable")
+                return None
 
-        def get_val(key):
-            idx = header_col_map.get(key)
-            val = row[idx] if (idx is not None and idx < len(row)) else None
-            if not _is_excel_error(val):
-                return val
-            # #REF! 等の数式エラーを指示書シートの対応セルから自動補完
-            repaired = None
-            source_ref = ""
-            if key in _INSTRUCTION_DETAIL_COL and detail is not None:
-                col_i, col_letter = _INSTRUCTION_DETAIL_COL[key]
-                if col_i < len(detail) and not _is_excel_error(detail[col_i]):
-                    repaired = detail[col_i]
-                    source_ref = f"指示書!{col_letter}{inst_row_num}"
-            elif key == "customer" and display_customer and not _is_excel_error(display_customer):
-                repaired = display_customer
-                source_ref = "指示書!B2"
-            elif key == "requester" and fallback_requester:
-                repaired = fallback_requester
-                source_ref = "指示書シート" if instruction_requester else "他行の依頼者"
+            name_val = str(get_val("name") or "").strip()
+            qty_val = get_val("quantity")
+            if not name_val or name_val == "0" or _is_excel_error(name_val):
+                continue
+            requester_val = get_val("requester")
+            customer_raw = get_val("customer")
+            maker_val = get_val("maker")
+            sku_val = get_val("sku")
+            size_val = get_val("size")
+            cond_val = get_val("condition")
+            stock_raw = get_val("stock")
+            note, note2 = get_val("note"), get_val("note2")
+            if detail is not None and source_map:
+                def _same(key, current):
+                    src_i = source_map.get(key)
+                    if src_i is None or src_i >= len(detail) or _is_excel_error(detail[src_i]):
+                        return False
+                    return clean_cell_text(detail[src_i]) == clean_cell_text(current)
 
-            if source_ref:
-                after_text = clean_cell_text(repaired)
-                if key == "stock":
-                    after_text = normalize_stock(repaired)
-                row_repairs.append({
-                    "file": file_path.name,
-                    "row": excel_row,
-                    "field": _FIELD_LABELS.get(key, key),
-                    "before": str(val).strip(),
-                    "after": after_text or "(空欄)",
-                    "source": source_ref,
-                })
-                return repaired
+                if _same("name", name_val) and _same("sku", sku_val) and _same("size", size_val) and _same("quantity", qty_val):
+                    if "note" in source_map and not _is_excel_error(detail[source_map["note"]] if source_map["note"] < len(detail) else None):
+                        if source_map["note"] < len(detail):
+                            note = detail[source_map["note"]]
+                    if "note2" in source_map and source_map["note2"] < len(detail) and not _is_excel_error(detail[source_map["note2"]]):
+                        note2 = detail[source_map["note2"]]
+            item = _compose_item(
+                file_path, requester_val, customer_raw, name_val, maker_val, sku_val, size_val,
+                cond_val, qty_val, note, note2, stock_raw, instruction_customer, display_customer,
+            )
+            if item is None:
+                continue
+            if repairs is not None and row_repairs:
+                repairs.extend(row_repairs)
+            items.append(item)
+    except _SortFileSkip as skip:
+        skip.detail_rows = _detail_row_count(all_pick_rows, col_map)
+        raise
+    return items, saw_error
 
-            if strict:
-                wb.close()
-                raise OSError(
-                    f"{file_path.name} のピッキングリスト {excel_row}行目（{_FIELD_LABELS.get(key, key)}）に"
-                    f"「{str(val).strip()}」エラーがあり、指示書シートからも補完できませんでした。"
-                )
-            return None
 
-        name_val = str(get_val("name") or "").strip()
-        qty_val = get_val("quantity")
+def _picking_sheet(wb):
+    for name in wb.sheetnames:
+        if "ピッキングリスト" in name:
+            return wb[name]
+    return None
 
-        if not name_val or name_val == "0":
-            continue
-        
-        try:
-            qty_num = int(float(str(qty_val or 0)))
-        except (ValueError, TypeError):
-            qty_num = 0
-        if qty_num <= 0:
-            continue
 
-        requester_val = get_val("requester")
-        customer_raw = get_val("customer")
-        maker_val = get_val("maker")
-        sku_val = get_val("sku")
-        size_val = get_val("size")
-        cond_val = get_val("condition")
-        stock_raw = get_val("stock")
-        note, note2 = get_val("note"), get_val("note2")
-
-        if repairs is not None and row_repairs:
-            repairs.extend(row_repairs)
-
-        stock_val = normalize_stock(stock_raw)
-        
-        cond_raw = str(cond_val or "").strip()
-        if cond_raw in ("0", "0.0", "", "未指定", "新古", "新品・中古", "新　　　　古"):
-            condition_val = "新\n古"
-        elif cond_raw in ("新", "新品"):
-            condition_val = "新"
-        elif cond_raw in ("古", "中古"):
-            condition_val = "古"
+def _extract_rows_from_loaded(wb, file_path, *, strict, repairs, stats):
+    picking = _picking_sheet(wb)
+    local_repairs = []
+    needs_fallback = picking is None
+    ref_skip = None
+    rows = []
+    saw_error = False
+    if picking is not None:
+        header_row, col_map = _find_detail_header(picking, _PICKING_HEADER_SCAN)
+        if header_row is None and _region_has_excel_error(picking, _PICKING_HEADER_SCAN):
+            needs_fallback = True
         else:
-            condition_val = cond_raw
-
-        if detail is not None:
-            # ピッキングリスト2行目と指示書11行目が対応する。除外行があっても行位置は詰めない。
-            if all(
-                clean_cell_text(detail[col]) == clean_cell_text(val)
-                for col, val in ((0, name_val), (2, sku_val), (3, size_val), (5, qty_val))
-            ):
-                if not _is_excel_error(detail[6]):
-                    note = detail[6]
-                if len(detail) > 7 and not _is_excel_error(detail[7]):
-                    note2 = detail[7]
-
-        customer = clean_cell_text(customer_raw)
-        if customer and customer == instruction_customer:
-            customer = display_customer
-        rows.append({
-            "source_file": file_path.name,
-            "requester": clean_cell_text(requester_val),
-            "customer": customer,
-            "name": name_val,
-            "maker": clean_cell_text(maker_val),
-            "sku": clean_cell_text(sku_val),
-            "size": clean_cell_text(size_val),
-            "condition": condition_val,
-            "quantity": qty_num,
-            "note": clean_cell_text(note),
-            "note2": clean_cell_text(note2),
-            "stock": stock_val,
-            "_source_fields": (
-                requester_val, customer_raw, name_val, maker_val, sku_val, size_val, cond_val, note, note2
-            ),
-        })
-
-    wb.close()
+            if header_row is None:
+                col_map = dict(_DEFAULT_PICK_COLUMNS)
+                header_row = 1
+            try:
+                rows, saw_error = _rows_from_picking(
+                    wb, picking, file_path, header_row, col_map, local_repairs, strict,
+                )
+            except _SortFileSkip as skip:
+                if skip.kind != "ref_unrepairable":
+                    raise
+                needs_fallback = True
+                ref_skip = skip
+                rows = []
+                saw_error = True
+            if not rows and saw_error:
+                needs_fallback = True
+    if needs_fallback:
+        if not wb.worksheets:
+            if strict:
+                raise _SortFileSkip("ref_unrepairable")
+            return []
+        direct = _rows_from_sheet_table(wb.worksheets[0], file_path)
+        if direct is None:
+            if strict:
+                raise _SortFileSkip("ref_unrepairable")
+            return []
+        needed = getattr(ref_skip, "detail_rows", None) if ref_skip is not None else None
+        if needed is not None and len(direct) < needed:
+            if strict:
+                raise _SortFileSkip("ref_unrepairable")
+            return direct
+        if stats is not None:
+            stats["sheet_fallback"] = int(stats.get("sheet_fallback") or 0) + 1
+        return direct
+    if repairs is not None:
+        repairs.extend(local_repairs)
     return rows
+
+
+def _extract_rows_from_workbook(file_path: Path, *, strict: bool = False, repairs: list | None = None, stats: dict | None = None) -> list[dict]:
+    """ピッキングリストから行を抽出する。#REF! 等は指示書、無ければ先頭シートから補完する。
+
+    ピッキングリストが無い・見出しが読めない・明細が1件も取れないときは先頭シートから直接取る。
+    対応行が無く #REF! 等が残るときは、先頭シートで行数が足りる場合だけそちらへ切り替える。
+    strict のとき、読めないファイルと補完不能なファイルは _SortFileSkip を送出する。
+    """
+    if file_path.suffix.lower() == ".pdf":
+        return []
+    if file_path.suffix.lower() not in (".xlsx", ".xlsm"):
+        if strict:
+            raise _SortFileSkip("unsupported_ext")
+        return []
+    try:
+        wb = openpyxl.load_workbook(str(file_path), data_only=True, read_only=True)
+    except PermissionError:
+        if strict:
+            raise _SortFileSkip("locked")
+        return []
+    except FileNotFoundError:
+        raise
+    except OSError:
+        if strict:
+            raise _SortFileSkip("unreadable")
+        return []
+    except Exception:
+        if strict:
+            raise _SortFileSkip("unreadable")
+        return []
+    try:
+        return _extract_rows_from_loaded(wb, file_path, strict=strict, repairs=repairs, stats=stats)
+    finally:
+        wb.close()
 
 
 _DATA_ROW_HEIGHT = 32
@@ -1772,7 +2171,17 @@ def execute_sort(custom_ishikari_file: str | None = None, custom_report_file: st
     成功したら barcode_marker(ids, 石狩倉庫ブック名) で統合済みにする（失敗時は呼ばないので統合待ちのまま）。
     読込から記録までを仕分けロックの中で行い、二重に統合しない。"""
     with _SORT_LOCK:
-        result = _execute_sort(custom_ishikari_file, custom_report_file, processed_date, customer_readings, route_rank, barcode_loader)
+        try:
+            result = _execute_sort(custom_ishikari_file, custom_report_file, processed_date, customer_readings, route_rank, barcode_loader)
+        except Exception:
+            _write_sort_audit(_audit_entry(
+                status="error", pending_files=0, processed_files=0, skipped_files=0,
+                rows_total=0, ref_repairs_count=0, sheet_fallback_count=0, error_kinds={},
+            ))
+            raise
+        audit = result.pop("_audit", None)
+        if audit:
+            _write_sort_audit(audit)
         ids = result.get("barcode_batch_ids") or []
         if result.get("success") and ids and barcode_marker:
             barcode_marker(ids, result.get("ishikari_file") or "")
@@ -1821,30 +2230,91 @@ def _prepare_execute_sort(custom_ishikari_file, custom_report_file, processed_da
                 "report_file": None,
                 "report_counts": {"carry": 0, "factory": 0},
                 "moved_count": 0,
+                "skipped_count": 0,
             },
         }
 
-    all_rows = []
-    addresses = []
+    error_kinds = {}
+    readable = []
+    skipped_count = 0
     ref_repairs = []
+    sheet_fallback_count = 0
+    pre_stamps = {}
+    for source in pending_files:
+        try:
+            pre_stamps[source.name] = _file_stamp(source)
+        except FileNotFoundError as exc:
+            raise OSError(ERR_FILES_MOVED) from exc
+        except PermissionError:
+            error_kinds["locked"] = error_kinds.get("locked", 0) + 1
+            skipped_count += 1
+            continue
+        except OSError:
+            error_kinds["unreadable"] = error_kinds.get("unreadable", 0) + 1
+            skipped_count += 1
+            continue
+        file_stats = {}
+        try:
+            rows = _extract_rows_from_workbook(source, strict=True, repairs=ref_repairs, stats=file_stats)
+        except FileNotFoundError as exc:
+            raise OSError(ERR_READ_INTERRUPTED) from exc
+        except _SortFileSkip as skip:
+            kind = skip.kind if skip.kind in _AUDIT_KIND_KEYS else "other"
+            error_kinds[kind] = error_kinds.get(kind, 0) + 1
+            skipped_count += 1
+            continue
+        sheet_fallback_count += int(file_stats.get("sheet_fallback") or 0)
+        readable.append((source, rows, _extract_address_from_workbook(source)))
+
+    counts = {
+        "pending_files": len(pending_files),
+        "processed_files": len(readable),
+        "skipped_count": skipped_count,
+        "error_kinds": error_kinds,
+        "sheet_fallback_count": sheet_fallback_count,
+        "ref_repairs": ref_repairs,
+    }
+    if not readable and not barcode_rows:
+        return {
+            "action": "none",
+            **counts,
+            "result": {
+                "success": False,
+                "message": f"エラーのため {skipped_count}件は処理せず残しました。",
+                "skipped_count": skipped_count,
+                "processed_files": 0,
+                "rows_total": 0,
+                "sheet_fallback_count": sheet_fallback_count,
+                "ishikari_file": None,
+                "ishikari_counts": {"ishikari": 0, "factory": 0, "carry": 0},
+                "report_file": None,
+                "report_counts": {"carry": 0, "factory": 0},
+                "moved_count": 0,
+                "ref_repairs": [],
+            },
+        }
+
+    files = [source for source, _rows, _addr in readable]
     dest_dir = _processed_destination(move_date)
     try:
-        moves = _planned_moves(now, pending_files, dest_dir)
-    except FileNotFoundError as exc:
-        raise OSError(ERR_FILES_MOVED) from exc
-
-    for f in pending_files:
-        rows = _extract_rows_from_workbook(f, strict=True, repairs=ref_repairs)
-        all_rows.extend(rows)
-        addr = _extract_address_from_workbook(f)
-        if addr:
-            addresses.append(addr)
-    try:
-        changed = any(_file_stamp(f) != move["stamp"] for f, move in zip(pending_files, moves))
+        moves = _planned_moves(now, files, dest_dir) if files else []
     except FileNotFoundError as exc:
         raise OSError(ERR_READ_INTERRUPTED) from exc
-    if changed:
-        raise OSError(ERR_SOURCE_UPDATED)
+    if files:
+        try:
+            changed = any(_file_stamp(source) != pre_stamps[source.name] for source in files)
+        except FileNotFoundError as exc:
+            raise OSError(ERR_READ_INTERRUPTED) from exc
+        if changed or any(move["stamp"] != pre_stamps.get(move["source"]) for move in moves):
+            raise OSError(ERR_SOURCE_UPDATED)
+        for move in moves:
+            move["stamp"] = list(pre_stamps[move["source"]])
+    all_rows = []
+    addresses = []
+    for _source, rows, addr in readable:
+        all_rows.extend(rows)
+        if addr:
+            addresses.append(addr)
     all_rows.extend(barcode_rows)
     return {
         "action": "ready",
@@ -1858,6 +2328,8 @@ def _prepare_execute_sort(custom_ishikari_file, custom_report_file, processed_da
         "moves": moves,
         "barcode_ids": barcode_ids,
         "barcode_count": barcode_count,
+        "rows_total": len(all_rows),
+        **counts,
     }
 
 
@@ -1884,7 +2356,10 @@ def _rows_for_resume_append(journal, barcode_loader):
     for entry in journal.get("moves") or []:
         source = processing / entry["source"]
         if source.is_file():
-            rows.extend(_extract_rows_from_workbook(source, strict=True))
+            try:
+                rows.extend(_extract_rows_from_workbook(source, strict=True))
+            except _SortFileSkip:
+                continue
     if barcode_loader:
         _ids, batches = barcode_loader()
         for title, batch_rows in batches:
@@ -1930,9 +2405,39 @@ def _execute_sort(custom_ishikari_file, custom_report_file, processed_date, cust
         # 前回Excel保存済みの再開。追記済みの記録はここでは追記しない。移動の途中再開も同じ。
         result = _finish_saved_sort(journal_path, journal)
         result.setdefault("success", True)
+        result.setdefault("skipped_count", 0)
+        result["_audit"] = _audit_entry(
+            status="resume",
+            pending_files=len(journal.get("moves") or []),
+            processed_files=result.get("moved_count") or 0,
+            skipped_files=0,
+            rows_total=0,
+            ref_repairs_count=0,
+            sheet_fallback_count=0,
+            error_kinds={},
+        )
         return result
     if prepared["action"] == "empty":
-        return prepared["result"]
+        result = prepared["result"]
+        result.setdefault("skipped_count", 0)
+        result["_audit"] = _audit_entry(
+            status="empty", pending_files=0, processed_files=0, skipped_files=0,
+            rows_total=0, ref_repairs_count=0, sheet_fallback_count=0, error_kinds={},
+        )
+        return result
+    if prepared["action"] == "none":
+        result = prepared["result"]
+        result["_audit"] = _audit_entry(
+            status="error",
+            pending_files=prepared["pending_files"],
+            processed_files=0,
+            skipped_files=prepared["skipped_count"],
+            rows_total=0,
+            ref_repairs_count=0,
+            sheet_fallback_count=prepared["sheet_fallback_count"],
+            error_kinds=prepared["error_kinds"],
+        )
+        return result
 
     journal_path = prepared["journal_path"]
     now = prepared["now"]
@@ -1966,6 +2471,10 @@ def _execute_sort(custom_ishikari_file, custom_report_file, processed_date, cust
         "processed_dir": str(dest_dir),
         "processed_date": move_date.isoformat(),
         "ref_repairs": ref_repairs,
+        "skipped_count": prepared["skipped_count"],
+        "processed_files": prepared["processed_files"],
+        "rows_total": prepared["rows_total"],
+        "sheet_fallback_count": prepared["sheet_fallback_count"],
         "barcode_batch_ids": barcode_ids,
         "barcode_lists": len(barcode_ids),
         "barcode_rows": barcode_count,
@@ -1979,4 +2488,204 @@ def _execute_sort(custom_ishikari_file, custom_report_file, processed_date, cust
     }
     _save_move_journal(journal_path, journal)
     _commit_report_append(journal_path, journal, all_rows)
-    return _finish_saved_sort(journal_path, journal, addresses)
+    finished = _finish_saved_sort(journal_path, journal, addresses)
+    finished["_audit"] = _audit_entry(
+        status="partial" if prepared["skipped_count"] else "ok",
+        pending_files=prepared["pending_files"],
+        processed_files=prepared["processed_files"],
+        skipped_files=prepared["skipped_count"],
+        rows_total=prepared["rows_total"],
+        ref_repairs_count=len(ref_repairs),
+        sheet_fallback_count=prepared["sheet_fallback_count"],
+        error_kinds=prepared["error_kinds"],
+    )
+    return finished
+
+
+_SELF_TEST_PATTERNS = ("normal", "ref", "skip", "all")
+
+
+def _write_normal_instruction(path: Path) -> None:
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "ピッキングリスト"
+    headers = ["依頼者", "顧客名", "アイテム名", "メーカー", "品番", "サイズ", "新古", "数量", "備考", "備考", "在庫場所"]
+    for col, value in enumerate(headers, start=1):
+        ws.cell(1, col, value)
+    values = ["ダミー依頼者", "ダミー顧客A", "ダミー商品1", "ダミーメーカー", "N-1", "L", "新", 2, "", "", "0"]
+    for col, value in enumerate(values, start=1):
+        ws.cell(2, col, value)
+    wb.save(path)
+    wb.close()
+
+
+def _write_ref_instruction(path: Path) -> None:
+    """先頭シート名は指示書ではない。明細は22行目を超える。"""
+    wb = openpyxl.Workbook()
+    src = wb.active
+    src.title = "原本"
+    src["A2"] = "顧客名"
+    src["B2"] = "ダミー顧客A"
+    src["C2"] = "ダミー支店"
+    src["A3"] = "依頼者"
+    src["B3"] = "ダミー依頼者"
+    for col, value in enumerate(["数量", "メーカー", "品番", "サイズ", "新古", "アイテム名", "備考", "備考", "在庫場所"], start=1):
+        src.cell(10, col, value)
+    for index in range(1, 21):
+        excel_row = 10 + index
+        src.cell(excel_row, 1, 1)
+        src.cell(excel_row, 2, "ダミーメーカー")
+        src.cell(excel_row, 3, f"D-{index:02d}")
+        src.cell(excel_row, 4, "L")
+        src.cell(excel_row, 5, "新")
+        src.cell(excel_row, 6, f"ダミー商品{index:02d}")
+        src.cell(excel_row, 7, "元備考")
+        src.cell(excel_row, 8, "元備考2")
+        src.cell(excel_row, 9, "0")
+    pick = wb.create_sheet("ピッキングリスト")
+    for col, value in enumerate(["依頼者", "顧客名", "アイテム名", "メーカー", "品番", "サイズ", "新古", "数量", "備考", "備考", "在庫場所"], start=1):
+        pick.cell(1, col, value)
+    for index in range(1, 21):
+        excel_row = 1 + index
+        pick.cell(excel_row, 1, "#REF!" if index == 1 else "ダミー依頼者")
+        pick.cell(excel_row, 2, "#REF!" if index == 1 else "ダミー顧客A")
+        pick.cell(excel_row, 3, "#REF!" if index in (1, 20) else f"ダミー商品{index:02d}")
+        pick.cell(excel_row, 4, "ダミーメーカー")
+        pick.cell(excel_row, 5, f"D-{index:02d}")
+        pick.cell(excel_row, 6, "L")
+        pick.cell(excel_row, 7, "新")
+        pick.cell(excel_row, 8, "#REF!" if index == 20 else 1)
+        pick.cell(excel_row, 9, "票備考")
+        pick.cell(excel_row, 10, "票備考2")
+        pick.cell(excel_row, 11, "0")
+    wb.save(path)
+    wb.close()
+
+
+def _write_fallback_instruction(path: Path) -> None:
+    """ピッキングリストの明細は #REF! だけ。空の指示書より先の先頭シートから取る。"""
+    wb = openpyxl.Workbook()
+    src = wb.active
+    src.title = "原本"
+    src["A1"] = "顧客名"
+    src["B1"] = "ダミー顧客A"
+    src["A2"] = "依頼者"
+    src["B2"] = "ダミー依頼者"
+    for col, value in enumerate(["アイテム名", "数量", "在庫場所", "メーカー", "品番", "サイズ", "新古"], start=1):
+        src.cell(6, col, value)
+    src["A7"] = "ダミー商品1"
+    src["B7"] = 3
+    src["C7"] = "b"
+    src["D7"] = "ダミーメーカー"
+    src["E7"] = "FB-1"
+    src["F7"] = "M"
+    src["G7"] = "新"
+    src["A25"] = "ダミー商品2"
+    src["B25"] = 4
+    src["C25"] = "0"
+    src["D25"] = "ダミーメーカー"
+    src["E25"] = "FB-2"
+    src["F25"] = "L"
+    src["G25"] = "古"
+    blank = wb.create_sheet("指示書")
+    blank["A1"] = "メモ"
+    pick = wb.create_sheet("ピッキングリスト")
+    for col, value in enumerate(["依頼者", "顧客名", "アイテム名", "メーカー", "品番", "サイズ", "新古", "数量", "備考", "備考", "在庫場所"], start=1):
+        pick.cell(1, col, value)
+    for col in range(1, 12):
+        pick.cell(2, col, "#REF!")
+    wb.save(path)
+    wb.close()
+
+
+def _write_unreadable_instruction(path: Path) -> None:
+    path.write_bytes(b"not a workbook")
+
+
+def _write_self_test_files(base: Path, pattern: str) -> None:
+    processing = base / "【処理中・・・】"
+    processing.mkdir(parents=True, exist_ok=True)
+    if pattern in ("normal", "skip", "all"):
+        _write_normal_instruction(processing / "a-normal.xlsx")
+    if pattern in ("ref", "all"):
+        _write_ref_instruction(processing / "b-ref.xlsx")
+    if pattern == "all":
+        _write_fallback_instruction(processing / "c-fallback.xlsx")
+    if pattern in ("skip", "all"):
+        _write_unreadable_instruction(processing / "d-unreadable.xlsx")
+
+
+def _self_test_unmoved_ok(base: Path, skipped_count: int) -> bool:
+    processing = base / "【処理中・・・】"
+    remaining = [
+        path for path in processing.iterdir()
+        if path.is_file() and not path.name.startswith("~$") and not path.name.startswith(".")
+    ]
+    if len(remaining) != skipped_count:
+        return False
+    processed = base / "処理済み"
+    if not processed.exists():
+        return True
+    for path in remaining:
+        for found in processed.rglob(path.name):
+            if found.is_file():
+                return False
+    return True
+
+
+def _self_test_passed(pattern: str, summary: dict, result: dict) -> bool:
+    if not result.get("success") or not summary["unmoved_ok"]:
+        return False
+    if pattern == "normal":
+        return (
+            summary["processed_files"] == 1 and summary["rows_total"] >= 1
+            and summary["skipped_count"] == 0 and summary["ref_repairs_count"] == 0
+            and summary["sheet_fallback_count"] == 0
+        )
+    if pattern == "ref":
+        return (
+            summary["processed_files"] == 1 and summary["rows_total"] == 20
+            and summary["ref_repairs_count"] >= 1 and summary["sheet_fallback_count"] == 0
+            and summary["skipped_count"] == 0
+        )
+    if pattern == "skip":
+        return summary["processed_files"] == 1 and summary["skipped_count"] == 1 and summary["rows_total"] >= 1
+    if pattern == "all":
+        return (
+            summary["processed_files"] == 3 and summary["skipped_count"] == 1
+            and summary["ref_repairs_count"] >= 1 and summary["sheet_fallback_count"] >= 1
+            and summary["rows_total"] >= 23
+        )
+    return False
+
+
+def _summarize_self_test(pattern: str, base: Path, result: dict) -> dict:
+    skipped = int(result.get("skipped_count") or 0)
+    summary = {
+        "ok": False,
+        "processed_files": int(result.get("processed_files") or 0),
+        "rows_total": int(result.get("rows_total") or 0),
+        "ref_repairs_count": len(result.get("ref_repairs") or []),
+        "sheet_fallback_count": int(result.get("sheet_fallback_count") or 0),
+        "skipped_count": skipped,
+        "unmoved_ok": _self_test_unmoved_ok(base, skipped),
+    }
+    summary["ok"] = _self_test_passed(pattern, summary, result)
+    return summary
+
+
+def run_self_test(pattern: str) -> dict:
+    """架空データだけで仕分ける。本番フォルダと裏ログには書かない。一時ディレクトリは終了時に消える。"""
+    if pattern not in _SELF_TEST_PATTERNS:
+        raise ValueError("テストの種類を確認してください。")
+    with _SORT_LOCK:
+        with TemporaryDirectory(prefix="picking-self-test-") as tmp:
+            base = Path(tmp)
+            token = _BASE_OVERRIDE.set(base)
+            try:
+                _write_self_test_files(base, pattern)
+                result = _execute_sort(None, None, "2026-12-18", None, None, None)
+                return _summarize_self_test(pattern, base, result)
+            finally:
+                _BASE_OVERRIDE.reset(token)
+

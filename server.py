@@ -1732,6 +1732,13 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 return self.reply(200, result)
             except Exception as e:
                 return self.reply(500, {'error': f'バーコード照会エラー: {e}'})
+        if path == '/api/picking-sort/audit-log':
+            if self.user['role'] != 'owner':
+                return self.reply(403, {'error': '権限がありません。'})
+            try:
+                return self.reply(200, {'entries': picking_sorter.read_sort_audit()})
+            except Exception as e:
+                return self.reply(*_picking_sort_failure(e, '履歴を取得できませんでした。'))
         if path in ('/api/picking-sort/preview', '/api/picking-sort/format-xlsx'):
             if self.user['role'] not in ('owner', 'floor3') and not _flag(self.user, 'manage') and not _flag(self.user, 'overview'):
                 return self.reply(403, {'error': '権限がありません。現場３または主管理者が利用できます。'})
@@ -2201,6 +2208,15 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 c.execute('BEGIN IMMEDIATE')
                 result=self.auth_post(route,d,c)
             if result is not None: return self.reply(*result)
+            if route=='/api/picking-sort/self-test':
+                if self.user['role'] != 'owner':
+                    return self.reply(403, {'error': '権限がありません。'})
+                try:
+                    return self.reply(200, picking_sorter.run_self_test((d.get('pattern') or '').strip()))
+                except ValueError:
+                    return self.reply(400, {'error': 'テストの種類を確認してください。'})
+                except Exception as e:
+                    return self.reply(*_picking_sort_failure(e, 'テストを実行できませんでした。'))
             if route=='/api/picking-sort/execute':
                 if self.user['role'] not in ('owner', 'floor3') and not _flag(self.user, 'manage') and not _flag(self.user, 'overview'):
                     return self.reply(403, {'error': '権限がありません。現場３または主管理者が利用できます。'})

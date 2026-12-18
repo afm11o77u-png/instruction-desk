@@ -44,6 +44,82 @@
     `;
   }
 
+  function isSortOwner() {
+    return typeof currentUser !== 'undefined' && !!currentUser && currentUser.role === 'owner';
+  }
+
+  function formatAuditLine(entry) {
+    const kinds = entry && entry.error_kinds && typeof entry.error_kinds === 'object' ? entry.error_kinds : {};
+    const kindText = ['unreadable', 'unsupported_ext', 'locked', 'ref_unrepairable', 'other']
+      .filter(key => Number(kinds[key] || 0) > 0)
+      .map(key => `${key}:${Number(kinds[key])}`)
+      .join(' ');
+    const n = value => Number(value || 0);
+    return [
+      entry.at || '',
+      entry.status || '',
+      `対象${n(entry.pending_files)}`,
+      `処理${n(entry.processed_files)}`,
+      `スキップ${n(entry.skipped_files)}`,
+      `行${n(entry.rows_total)}`,
+      `補完${n(entry.ref_repairs_count)}`,
+      `先頭シート${n(entry.sheet_fallback_count)}`,
+      kindText,
+    ].filter(Boolean).join(' ');
+  }
+
+  function formatSelfTest(res) {
+    const n = value => Number(value || 0);
+    const mark = res && res.ok ? '合格' : '不合格';
+    const unmoved = res && res.unmoved_ok ? 'OK' : 'NG';
+    return `${mark} / 処理ファイル ${n(res && res.processed_files)} / 抽出行 ${n(res && res.rows_total)} / 補完 ${n(res && res.ref_repairs_count)} / 先頭シート切替 ${n(res && res.sheet_fallback_count)} / スキップ ${n(res && res.skipped_count)} / 未移動 ${unmoved}`;
+  }
+
+  async function refreshOwnerAudit() {
+    const box = document.getElementById('picking-sort-audit-log');
+    if (!box) return;
+    try {
+      const res = await api('/api/picking-sort/audit-log');
+      const entries = Array.isArray(res.entries) ? res.entries : [];
+      box.textContent = entries.length ? entries.map(formatAuditLine).join('\n') : '履歴はありません。';
+    } catch (err) {
+      box.textContent = '履歴を取得できませんでした。';
+    }
+  }
+
+  function mountOwnerSortTools() {
+    const existing = document.getElementById('picking-sort-owner-tools');
+    if (!isSortOwner()) {
+      if (existing && existing.remove) existing.remove();
+      return;
+    }
+    if (existing) return;
+    const modal = document.getElementById('picking-sort-modal');
+    if (!modal || !modal.appendChild) return;
+    const box = document.createElement('details');
+    box.id = 'picking-sort-owner-tools';
+    box.style.marginTop = '12px';
+    box.innerHTML = [
+      '<summary>管理者用：テスト実行・裏ログ</summary>',
+      '<div style="margin-top:8px;font-size:0.85rem;">',
+      '<label>パターン <select id="picking-sort-self-test-pattern">',
+      '<option value="normal">正常な指示書</option>',
+      '<option value="ref">#REF! エラー（先頭シートから補完）</option>',
+      '<option value="skip">読めないファイル混入（スキップ・未移動確認）</option>',
+      '<option value="all">全部まとめて</option>',
+      '</select></label> ',
+      '<button type="button" id="picking-sort-self-test">テスト実行</button>',
+      '<div id="picking-sort-self-test-result" style="margin-top:6px;"></div>',
+      '<div style="margin-top:8px;"><button type="button" id="picking-sort-audit-copy">履歴をコピー</button></div>',
+      '<pre id="picking-sort-audit-log" style="white-space:pre-wrap;max-height:160px;overflow:auto;margin:6px 0 0;"></pre>',
+      '</div>',
+    ].join('');
+    modal.appendChild(box);
+    box.addEventListener('toggle', () => {
+      if (box.open) refreshOwnerAudit();
+    });
+  }
+
   function closeModal() {
     const modal = document.getElementById('picking-sort-modal');
     if (modal && modal.open) modal.close();
@@ -56,6 +132,7 @@
     }
     const modal = document.getElementById('picking-sort-modal');
     if (!modal) return;
+    mountOwnerSortTools();
 
     const resultBox = document.getElementById('picking-sort-result');
     const previewCount = document.getElementById('picking-sort-count');
@@ -177,6 +254,32 @@
       return;
     }
 
+    if (t.id === 'picking-sort-audit-copy') {
+      e.preventDefault();
+      const text = document.getElementById('picking-sort-audit-log')?.textContent || '';
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).catch(() => {});
+      }
+      return;
+    }
+
+    if (t.id === 'picking-sort-self-test') {
+      e.preventDefault();
+      const out = document.getElementById('picking-sort-self-test-result');
+      const pattern = document.getElementById('picking-sort-self-test-pattern')?.value || 'normal';
+      t.disabled = true;
+      if (out) out.textContent = '実行中';
+      try {
+        const res = await api('/api/picking-sort/self-test', { pattern });
+        if (out) out.textContent = formatSelfTest(res);
+      } catch (err) {
+        if (out) out.textContent = '不合格';
+      } finally {
+        t.disabled = false;
+      }
+      return;
+    }
+
     if (t.id === 'picking-sort-exec') {
       if (t.dataset.done === '1') {
         closeModal();
@@ -214,8 +317,10 @@
             resultBox.style.borderColor = '#bce1bc';
             const iCounts = res.ishikari_counts || {};
             const rCounts = res.report_counts || {};
+            const skipped = Number(res.skipped_count || 0);
             resultBox.innerHTML = `
               <div style="font-weight:bold;color:#2e7d32;margin-bottom:6px;">✓ ${esc(res.message)}</div>
+              ${skipped > 0 ? `<div>エラーのため ${esc(skipped)}件は処理せず残しました。</div>` : ''}
               <ul style="margin:4px 0;padding-left:20px;font-size:0.88rem;color:#333;">
                 ${res.ishikari_file ? `<li><strong>石狩倉庫ブック:</strong> ${esc(res.ishikari_file)} (石狩:${iCounts.ishikari||0}件, 工場:${iCounts.factory||0}件, 持ち込み:${iCounts.carry||0}件)</li>` : '<li><strong>石狩倉庫ブック:</strong> 対象データなし</li>'}
                 ${res.report_file ? `<li><strong>報告用リスト:</strong> ${esc(res.report_file)} ${res.resumed_move ? 'は前回保存済み' : 'に追記'} (持ち込み:${rCounts.carry||0}件)</li>` : '<li><strong>報告用リスト:</strong> 対象データなし</li>'}
@@ -236,13 +341,16 @@
             `;
           }
           if (previewCount) {
+            const skippedLeft = Number(res.skipped_count || 0);
             const updatedLeft = Number(res.updated_left_count || 0);
-            previewCount.textContent = res.remaining_count > updatedLeft
-              ? `仕分け完了（実行中に新しく投入された指示書が ${res.remaining_count - updatedLeft} 件残っています）`
+            const remain = Number(res.remaining_count || 0);
+            const fresh = remain - updatedLeft - skippedLeft;
+            previewCount.textContent = fresh > 0
+              ? `仕分け完了（実行中に新しく投入された指示書が ${fresh} 件残っています）`
               : updatedLeft > 0
               ? `仕分け完了（更新された指示書が ${updatedLeft} 件、処理中に残っています）`
-              : res.remaining_count > 0
-              ? `仕分け完了（実行中に新しく投入された指示書が ${res.remaining_count} 件残っています）`
+              : remain > 0
+              ? '仕分け完了'
               : '仕分け完了（処理中フォルダは空になりました）';
           }
           if (previewFiles) previewFiles.innerHTML = '';
