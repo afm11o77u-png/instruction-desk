@@ -16,6 +16,7 @@ data/rental-legacy-*
 data/.migration-work/
 data/.migration-rollback-*/
 data/startup.log
+data/picking_sort_audit.jsonl
 data/mail-out/
 data/bihin-order-out/
 
