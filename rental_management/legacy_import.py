@@ -2,14 +2,18 @@
 from __future__ import annotations
 
 import base64
+import copy
 import csv
 import difflib
 import hashlib
 import io
 import re
 import sqlite3
+import sys
 import unicodedata
+import uuid
 from collections import Counter
+from contextlib import closing
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -839,6 +843,10 @@ def save_site_map(c, mapping):
         site_id = entry.get('site_id') or ''
         if cid is None or not site_id:
             continue
+        if isinstance(cid, bool) or not isinstance(cid, int) or cid <= 0:
+            continue
+        if not isinstance(site_id, str) or site_id.startswith('pending-'):
+            continue
         c.execute(
             'INSERT INTO legacy_import_customer_map(old_code,customer_id,site_id,updated_at) VALUES(?,?,?,?) '
             'ON CONFLICT(old_code) DO UPDATE SET customer_id=excluded.customer_id,site_id=excluded.site_id,updated_at=excluded.updated_at',
@@ -1009,6 +1017,186 @@ def auto_match_site(old_code, master_row, sites, company_of, customers, master_b
     return pending
 
 
+def _company_nodes(org, customer_id):
+    return [
+        node for node in (org or {}).get('nodes') or []
+        if isinstance(node, dict) and node.get('kind') == 'company' and _same_customer(node.get('customer_id'), customer_id)
+    ]
+
+
+def _parse_site_create(raw):
+    """新規拠点の指定。create が無ければ None。形がおかしければ拒否する。"""
+    if not isinstance(raw, dict) or raw.get('create') in (None, ''):
+        return None
+    kind = raw.get('create')
+    if kind not in ('site', 'company'):
+        raise ValueError('拠点の作成方法を確認してください。')
+    if not isinstance(raw.get('site_name'), str):
+        raise ValueError('拠点名を確認してください。')
+    site_name = excel.normalized(raw.get('site_name'))
+    if not site_name or len(site_name) > 100:
+        raise ValueError('拠点名を確認してください。')
+    if raw.get('office_code') not in (None, '') and not isinstance(raw.get('office_code'), str):
+        raise ValueError('営業所コードを確認してください。')
+    office_code = excel.normalized(raw.get('office_code'))
+    if len(office_code) > 40:
+        raise ValueError('営業所コードを確認してください。')
+    site_key = _compact_key(site_name)
+    if not site_key:
+        raise ValueError('拠点名を確認してください。')
+    if kind == 'site':
+        customer_id = raw.get('customer_id')
+        if isinstance(customer_id, bool) or not isinstance(customer_id, int):
+            raise ValueError('会社の指定を確認してください。')
+        return dict(
+            kind='site', customer_id=customer_id, site_name=site_name, site_key=site_key, office_code=office_code,
+        )
+    if not isinstance(raw.get('company_name'), str):
+        raise ValueError('会社名を確認してください。')
+    company_name = excel.normalized(raw.get('company_name'))
+    if not company_name or len(company_name) > 100:
+        raise ValueError('会社名を確認してください。')
+    company_key = _compact_key(company_name)
+    if not company_key:
+        raise ValueError('会社名を確認してください。')
+    return dict(
+        kind='company', company_name=company_name, company_key=company_key,
+        site_name=site_name, site_key=site_key, office_code=office_code,
+    )
+
+
+def _company_name_taken(org, customers, company_key):
+    for customer in customers or []:
+        if isinstance(customer, dict) and _compact_key(customer.get('name')) == company_key:
+            return True
+    for node in (org or {}).get('nodes') or []:
+        if isinstance(node, dict) and node.get('kind') == 'company' and _compact_key(node.get('name')) == company_key:
+            return True
+    return False
+
+
+def _existing_site_named(org, customer_id, site_name):
+    """同じ会社に、拠点名の照合キーが同じ拠点があればそれを返す。"""
+    roots = _company_nodes(org, customer_id)
+    if len(roots) != 1:
+        return None
+    company_name = roots[0].get('name') or ''
+    wanted = site_name_key.site_keys(site_name, company_name)
+    if not wanted:
+        return None
+    for node in (org or {}).get('nodes') or []:
+        if not isinstance(node, dict) or node.get('kind') != 'site':
+            continue
+        if not _same_customer(node.get('customer_id'), customer_id):
+            continue
+        keys = site_name_key.site_keys(node.get('name') or '', company_name)
+        if keys and keys[0] == wanted[0]:
+            return node
+    return None
+
+
+def _pending_site_id(owner, site_key):
+    digest = hashlib.sha256(f'{owner}\n{site_key}'.encode()).hexdigest()[:16]
+    return 'pending-' + digest
+
+
+def _customer_display_name(customers, customer_id):
+    for customer in customers or []:
+        if isinstance(customer, dict) and _same_customer(customer.get('id'), customer_id):
+            return customer.get('name') or ''
+    return ''
+
+
+def plan_site_creates(old_codes, raw_map, org, customers):
+    """旧顧客コードごとの新規拠点指定。同じ会社名・拠点名は1件にまとめる。"""
+    company_slots = {}
+    company_names = {}
+    site_slots = {}
+    by_code = {}
+    next_customer = -1
+    for code in old_codes:
+        spec = _parse_site_create(raw_map.get(code))
+        if spec is None:
+            continue
+        if spec['kind'] == 'company':
+            slot = company_slots.get(spec['company_key'])
+            if slot is None:
+                if _company_name_taken(org, customers, spec['company_key']):
+                    raise ValueError('同じ名前の会社がすでにあります。既存の会社に拠点を追加してください。')
+                slot = next_customer
+                next_customer -= 1
+                company_slots[spec['company_key']] = slot
+                company_names[spec['company_key']] = spec['company_name']
+            owner = slot
+            customer_id = slot
+            company_name = company_names[spec['company_key']]
+            company_key = spec['company_key']
+        else:
+            customer_id = spec['customer_id']
+            if not any(isinstance(customer, dict) and _same_customer(customer.get('id'), customer_id) for customer in customers or []):
+                raise ValueError('会社の指定を確認してください。')
+            if len(_company_nodes(org, customer_id)) != 1:
+                raise ValueError('会社の組織が見つかりません。')
+            if _existing_site_named(org, customer_id, spec['site_name']):
+                raise ValueError('同じ名前の拠点がすでにあります。既存の拠点を選んでください。')
+            owner = customer_id
+            company_name = _customer_display_name(customers, customer_id)
+            company_key = ''
+        token = (owner, spec['site_key'])
+        existing = site_slots.get(token)
+        if existing is None:
+            pending_site_id = _pending_site_id(owner, spec['site_key'])
+            existing = dict(
+                site_name=spec['site_name'], office_code=spec['office_code'], pending_site_id=pending_site_id,
+            )
+            site_slots[token] = existing
+        elif spec['office_code'] and existing['office_code'] and spec['office_code'] != existing['office_code']:
+            raise ValueError('同じ拠点に違う営業所コードが指定されています。')
+        elif spec['office_code'] and not existing['office_code']:
+            existing['office_code'] = spec['office_code']
+        by_code[code] = dict(
+            kind=spec['kind'],
+            customer_id=customer_id,
+            pending_customer_id=customer_id,
+            company_name=company_name,
+            company_key=company_key,
+            site_name=existing['site_name'],
+            site_key=spec['site_key'],
+            office_code=existing['office_code'],
+            pending_site_id=existing['pending_site_id'],
+        )
+    return by_code
+
+
+def _unique_creates(assignments):
+    seen = set()
+    ordered = []
+    for code in assignments:
+        spec = (assignments.get(code) or {}).get('create')
+        if not spec or spec['pending_site_id'] in seen:
+            continue
+        seen.add(spec['pending_site_id'])
+        ordered.append(dict(spec))
+    return ordered
+
+
+def _public_site_entry(assignment):
+    spec = (assignment or {}).get('create')
+    if not spec:
+        return dict(
+            customer_id=(assignment or {}).get('customer_id'),
+            site_id=(assignment or {}).get('site_id'),
+        )
+    return dict(
+        create=spec['kind'],
+        customer_id=spec['pending_customer_id'],
+        site_id=spec['pending_site_id'],
+        site_name=spec['site_name'],
+        office_code=spec['office_code'],
+        company_name=spec.get('company_name') or '',
+    )
+
+
 def resolve_assignments(old_codes, master, org, customers, remembered, site_map=None, *, data=None):
     sites = [n for n in (org.get('nodes') or []) if n.get('kind') == 'site' and n.get('customer_id') in {c['id'] for c in customers}]
     company_of = _company_of_builder(org)
@@ -1019,6 +1207,7 @@ def resolve_assignments(old_codes, master, org, customers, remembered, site_map=
     raw_map = site_map if isinstance(site_map, dict) else {}
     match_departments = _department_names(data, None)
     match_sites = _site_names(org)
+    creates = plan_site_creates(old_codes, raw_map, org, customers) if manual else {}
 
     for code in old_codes:
         master_row = master_by_code.get(code)
@@ -1031,8 +1220,19 @@ def resolve_assignments(old_codes, master, org, customers, remembered, site_map=
             similar=[],
         )
         if manual:
+            created = creates.get(code)
+            if created:
+                entry.update(
+                    customer_id=created['pending_customer_id'],
+                    site_id=created['pending_site_id'],
+                    source='create_company' if created['kind'] == 'company' else 'create_site',
+                    similar=[],
+                    create=created,
+                )
+                result[code] = entry
+                continue
             raw = raw_map.get(code)
-            if raw in (None, '', 'null', 'skip') or (isinstance(raw, dict) and raw.get('customer_id') in (None, '', 'skip') and raw.get('site_id') in (None, '', 'skip')):
+            if raw in (None, '', 'null', 'skip') or (isinstance(raw, dict) and raw.get('customer_id') in (None, '', 'skip') and raw.get('site_id') in (None, '', 'skip') and raw.get('create') in (None, '')):
                 entry['source'] = 'none'
             else:
                 if not isinstance(raw, dict):
@@ -1141,6 +1341,32 @@ def _canon_department(desk, org, customer_id, site_id, name, states, pending_nam
     return tools.classify_site_department(
         desk, org, customer_id, site_id, text, states, pending_names,
     )
+
+
+def _site_department_catalog(desk, org, customer_id, site_id, states, pending_names):
+    """会社の部署名と、その拠点に割り当て済みの部署名。新規会社・未接続のときは空。"""
+    if desk is None or isinstance(customer_id, bool) or not isinstance(customer_id, int) or customer_id <= 0:
+        return [], []
+    if customer_id not in states:
+        states[customer_id] = _department_tools()._library_state(desk, org, customer_id)
+        pending_names[customer_id] = {}
+    _base, lib, _by_key, selections = states[customer_id]
+    library_names = []
+    seen = set()
+    chosen = set((selections.get(site_id) or {}).get('department_ids') or [])
+    assigned = []
+    for dep in (lib.get('draft') or {}).get('departments') or []:
+        if not isinstance(dep, dict):
+            continue
+        name = str(dep.get('name') or '').strip()
+        key = _compact_key(name)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        library_names.append(name)
+        if dep.get('id') in chosen:
+            assigned.append(name)
+    return library_names, assigned
 
 
 def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_policy='skip', department_names=None, desk=None):
@@ -1380,6 +1606,7 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
             'auto_code': 'auto', 'auto_code_fuzzy': 'auto',
             'auto_name': 'auto', 'auto_name_fuzzy': 'auto', 'memory': 'auto',
             'manual': 'manual', 'ambiguous': 'ambiguous',
+            'create_site': 'manual', 'create_company': 'manual',
             'none': 'none', 'no_master': 'none', 'no_name': 'none', 'conflict': 'none',
         }.get(src, 'none')
         source_codes[bucket] += 1
@@ -1439,6 +1666,7 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
             old_code=code,
             count=sum(1 for _, cells in table if cell_text(cells.get('顧客コード')) == code and not is_deleted(cells.get('削除フラグ'))),
             master_name=a.get('master_name') or '',
+            store_name=store_name_from_customer(a.get('master_name') or ''),
             customer_id=a.get('customer_id'),
             site_id=a.get('site_id'),
             source=a.get('source') or 'none',
@@ -1451,6 +1679,11 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
             ],
         ))
 
+    pending_sites = {}
+    for code in old_codes:
+        created = (assignments.get(code) or {}).get('create')
+        if created:
+            pending_sites[created['pending_site_id']] = created
     grouped = {}
     name_edits = []
     for code in old_codes:
@@ -1459,16 +1692,19 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
         customer_id = assign.get('customer_id')
         if customer_id is None or not site_id:
             continue
+        created = pending_sites.get(site_id)
         company = ''
         for customer in customers:
             if isinstance(customer, dict) and _same_customer(customer.get('id'), customer_id):
                 company = customer.get('name') or ''
                 break
+        if not company and created:
+            company = created.get('company_name') or ''
         bucket = grouped.setdefault(site_id, dict(
             customer_id=customer_id,
             customer_name=company,
             site_id=site_id,
-            site_name=(nodes.get(site_id) or {}).get('name') or '',
+            site_name=(nodes.get(site_id) or {}).get('name') or (created.get('site_name') if created else '') or '',
             rows=[],
         ))
         seen_inputs = {department_name_key(site_id, row['original'], row['old_code']) for row in bucket['rows']}
@@ -1506,6 +1742,11 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
     )
     for group in department_groups:
         group['rows'].sort(key=lambda row: (row['original'] or row['old_code'], row['name']))
+        library_names, assigned_names = _site_department_catalog(
+            desk, org, group['customer_id'], group['site_id'], dept_states, dept_pending,
+        )
+        group['library_departments'] = library_names
+        group['existing_departments'] = assigned_names
     versions = {}
     if desk is not None:
         versions = _department_tools()._versions_for(
@@ -1537,6 +1778,25 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
         assign_none_wearers=source_wearers['none'],
         assign_manual_wearers=source_wearers['manual'],
     )
+    create_companies = set()
+    create_sites = set()
+    for code in old_codes:
+        created = (assignments.get(code) or {}).get('create')
+        if not created:
+            continue
+        create_sites.add(created['pending_site_id'])
+        if created['kind'] == 'company':
+            create_companies.add(created['pending_customer_id'])
+    create_departments = set()
+    for group in department_groups:
+        for row in group['rows']:
+            if row.get('status') == '新規部署' and row.get('name'):
+                create_departments.add((group['site_id'], _compact_key(row['name'])))
+    creates = dict(
+        companies=len(create_companies),
+        sites=len(create_sites),
+        departments=len(create_departments),
+    )
     employee_codes = [
         dict(row=a['row'], employee_code=a['payload'].get('employee_code') or '')
         for a in actions
@@ -1550,7 +1810,8 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
         counts=counts,
         unknown_service_types=[{'value': k, 'count': v} for k, v in sorted(unknown_types.items(), key=lambda x: (-x[1], x[0]))],
         old_customers=old_customers,
-        site_map={code: dict(customer_id=assignments[code]['customer_id'], site_id=assignments[code]['site_id']) for code in old_codes},
+        site_map={code: _public_site_entry(assignments[code]) for code in old_codes},
+        creates=creates,
         notes_split=dict(notes_split),
         existing_kid_policy=existing_kid_policy,
         customers=[{'id': x['id'], 'name': x['name'], 'customerCode': x.get('customerCode') or ''} for x in customers],
@@ -1559,6 +1820,7 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
         versions=versions,
         _department_register=department_register,
         _name_edits=name_edits,
+        _site_creates=_unique_creates(assignments),
     )
 
 
@@ -1589,6 +1851,7 @@ def preview(path, data, body, *, org, desk=None):
     plan.pop('actions', None)
     plan.pop('_department_register', None)
     plan.pop('_name_edits', None)
+    plan.pop('_site_creates', None)
     plan['file_hash'] = file_hash(blob)
     plan['customer_file_hash'] = file_hash(customer_blob)
     plan['max_bytes'] = MAX_BYTES
@@ -1611,7 +1874,348 @@ def backup_rental(path, backup_dir, prefix='rental-before-legacy-import'):
     return str(dest)
 
 
-def apply(path, data, user, body, *, backup_dir, org, desk=None):
+def _org_payload(org):
+    return dict(
+        nodes=copy.deepcopy(org.get('nodes') or []),
+        customer_scopes=copy.deepcopy(org.get('customer_scopes') or []),
+        staff_scopes=copy.deepcopy(org.get('staff_scopes') or []),
+        request_pages=copy.deepcopy(org.get('request_pages') or []),
+        staff_scope_settings=copy.deepcopy(org.get('staff_scope_settings') or []),
+    )
+
+
+def _staff_allow(org, user):
+    ids = set()
+    if isinstance(user, dict) and isinstance(user.get('id'), int) and not isinstance(user.get('id'), bool):
+        ids.add(user['id'])
+    for scope in org.get('staff_scopes') or []:
+        if isinstance(scope, dict) and isinstance(scope.get('user_id'), int) and not isinstance(scope.get('user_id'), bool):
+            ids.add(scope['user_id'])
+    return ids
+
+
+def _customer_id_set(data, extra=()):
+    ids = set()
+    for customer in (data or {}).get('customers') or []:
+        if isinstance(customer, dict) and isinstance(customer.get('id'), int) and not isinstance(customer.get('id'), bool):
+            ids.add(customer['id'])
+    for cid in extra:
+        if isinstance(cid, int) and not isinstance(cid, bool):
+            ids.add(cid)
+    return ids
+
+
+def _import_stock():
+    """在庫の顧客台帳。サーバー起動前の取り込みからも stock-desk を読めるようにする。"""
+    try:
+        import stock
+        return stock
+    except ImportError:
+        root = Path(__file__).resolve().parents[1] / 'stock-desk'
+        if str(root) not in sys.path:
+            sys.path.insert(0, str(root))
+        import stock
+        return stock
+
+
+def _insert_company(stock_path, name):
+    stock = _import_stock()
+    with closing(stock.connect(stock_path)) as connection:
+        connection.execute('BEGIN IMMEDIATE')
+        try:
+            row = stock.save_customer(connection, dict(name=name, active=True))
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        return int(row['id'])
+
+
+def _delete_companies(stock_path, ids):
+    if not ids or not stock_path:
+        return
+    stock = _import_stock()
+    with closing(stock.connect(stock_path)) as connection:
+        connection.execute('BEGIN IMMEDIATE')
+        try:
+            for cid in ids:
+                connection.execute('DELETE FROM customers WHERE id=?', (cid,))
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+
+
+def _prevalidate_new_departments(desk, data, org, register):
+    if desk is None or not register:
+        return
+    tools = _department_tools()
+    import web_requests
+    grouped = {}
+    for row in register:
+        grouped.setdefault(row['customer_id'], []).append(row['name'])
+    for customer_id, names in grouped.items():
+        if isinstance(customer_id, int) and not isinstance(customer_id, bool) and customer_id > 0:
+            _base, lib, by_key, _selections = tools._library_state(desk, org, customer_id)
+            validate_id = customer_id
+        else:
+            lib = dict(draft=web_requests.default_config())
+            by_key = {}
+            validate_id = 0
+        keys = set()
+        fresh = []
+        for name in names:
+            key = _compact_key(name)
+            if not key or key in by_key or key in keys:
+                continue
+            keys.add(key)
+            fresh.append(name)
+        tools._check_limits(lib, keys)
+        if fresh:
+            tools._dry_run_validate(desk, data, org, validate_id, lib, fresh)
+
+
+def _existing_version_customers(creates, register):
+    ids = []
+    seen = set()
+
+    def add(customer_id):
+        if isinstance(customer_id, bool) or not isinstance(customer_id, int) or customer_id <= 0 or customer_id in seen:
+            return
+        seen.add(customer_id)
+        ids.append(customer_id)
+
+    for item in creates:
+        if item.get('kind') == 'site':
+            add(item.get('customer_id'))
+    for row in register:
+        add(row.get('customer_id'))
+    return ids
+
+
+def _commit_site_creates(desk, stock_path, user, org, data, creates):
+    live = orgs.read(desk)
+    if live.get('version') != org.get('version'):
+        raise ValueError('部署・組織が更新されています。もう一度プレビューしてください。')
+    snapshot = _org_payload(live)
+    customer_map = {}
+    created_ids = []
+    try:
+        for item in creates:
+            if item['kind'] != 'company' or item['pending_customer_id'] in customer_map:
+                continue
+            if not stock_path:
+                raise ValueError('会社の作成に必要な顧客台帳がありません。')
+            customer_map[item['pending_customer_id']] = _insert_company(stock_path, item['company_name'])
+            created_ids.append(customer_map[item['pending_customer_id']])
+        payload = _org_payload(live)
+        nodes = payload['nodes']
+        company_node_ids = {}
+        for item in creates:
+            if item['kind'] != 'company' or item['pending_customer_id'] in company_node_ids:
+                continue
+            real = customer_map[item['pending_customer_id']]
+            node_id = str(uuid.uuid4())
+            nodes.append(dict(
+                id=node_id, parent_id=None, kind='company', name=item['company_name'],
+                customer_id=real, site_type='',
+            ))
+            company_node_ids[item['pending_customer_id']] = node_id
+        site_by_pending = {}
+        for item in creates:
+            if item['kind'] == 'company':
+                real_customer = customer_map[item['pending_customer_id']]
+                parent_id = company_node_ids[item['pending_customer_id']]
+            else:
+                roots = _company_nodes(live, item['customer_id'])
+                if len(roots) != 1:
+                    raise ValueError('会社の組織が見つかりません。')
+                real_customer = item['customer_id']
+                parent_id = roots[0]['id']
+            site_id = str(uuid.uuid4())
+            node = dict(
+                id=site_id, parent_id=parent_id, kind='site', name=item['site_name'],
+                customer_id=real_customer, site_type='事業所', office_code=item.get('office_code') or '',
+            )
+            nodes.append(node)
+            site_by_pending[item['pending_site_id']] = dict(
+                customer_id=real_customer, site_id=site_id, name=item['site_name'],
+                office_code=item.get('office_code') or '',
+            )
+        customer_ids = _customer_id_set(data, customer_map.values())
+        staff = _staff_allow(live, user)
+        accounts = {row[0] for row in desk.execute('SELECT id FROM customer_accounts')}
+        orgs.validate(payload, customer_ids, staff, accounts)
+        orgs.save(desk, payload, live['version'], customer_ids, staff, user)
+    except Exception:
+        _delete_companies(stock_path, created_ids)
+        raise
+    return customer_map, site_by_pending, created_ids, snapshot
+
+
+def _restore_org(desk, user, data, snapshot):
+    live = orgs.read(desk)
+    orgs.save(
+        desk, snapshot, live['version'], _customer_id_set(data), _staff_allow(snapshot, user), user,
+    )
+
+
+def _rewrite_created_ids(plan, customer_map, site_by_pending):
+    def pair(customer_id, site_id):
+        if isinstance(site_id, str) and site_id in site_by_pending:
+            real = site_by_pending[site_id]
+            return real['customer_id'], real['site_id']
+        if isinstance(customer_id, int) and not isinstance(customer_id, bool) and customer_id < 0:
+            return customer_map[customer_id], site_id
+        return customer_id, site_id
+
+    for action in plan.get('actions') or []:
+        payload = action.get('payload') or {}
+        customer_id, site_id = pair(payload.get('customer_id'), payload.get('site_id'))
+        payload['customer_id'] = customer_id
+        payload['site_id'] = site_id
+    for row in plan.get('_department_register') or []:
+        customer_id, site_id = pair(row.get('customer_id'), row.get('site_id'))
+        row['customer_id'] = customer_id
+        row['site_id'] = site_id
+    for edit in plan.get('_name_edits') or []:
+        site_id = edit.get('site_id')
+        if isinstance(site_id, str) and site_id in site_by_pending:
+            edit['site_id'] = site_by_pending[site_id]['site_id']
+    for code, entry in list((plan.get('site_map') or {}).items()):
+        if not isinstance(entry, dict):
+            continue
+        customer_id, site_id = pair(entry.get('customer_id'), entry.get('site_id'))
+        plan['site_map'][code] = dict(customer_id=customer_id, site_id=site_id)
+
+
+def _remember_created(data, creates, customer_map, site_by_pending):
+    customers = list(data.get('customers') or [])
+    sites = list(data.get('sites') or [])
+    known_customers = {customer.get('id') for customer in customers if isinstance(customer, dict)}
+    known_sites = {site.get('id') for site in sites if isinstance(site, dict)}
+    for item in creates:
+        if item['kind'] != 'company':
+            continue
+        real = customer_map[item['pending_customer_id']]
+        if real in known_customers:
+            continue
+        customers.append(dict(id=real, name=item['company_name'], customerCode=''))
+        known_customers.add(real)
+    for real in site_by_pending.values():
+        if real['site_id'] in known_sites:
+            continue
+        sites.append(dict(
+            id=real['site_id'], name=real['name'], customer_id=real['customer_id'],
+            office_code=real.get('office_code') or '',
+        ))
+        known_sites.add(real['site_id'])
+    data['customers'] = customers
+    data['sites'] = sites
+
+
+def _import_planned_wearers(path, data, user, plan):
+    actions = plan.get('actions') or []
+    with rental.connection(path) as connection:
+        connection.execute('BEGIN IMMEDIATE')
+        try:
+            for item in actions:
+                rental.import_wearer_on_connection(
+                    connection, data, user, item['payload'],
+                    created_at=item['created_at'], updated_at=item['updated_at'], legacy=item['legacy'],
+                )
+            mapped = {
+                code: entry for code, entry in (plan.get('site_map') or {}).items()
+                if entry and entry.get('customer_id') is not None and entry.get('site_id')
+            }
+            save_site_map(connection, mapped)
+            connection.commit()
+        except sqlite3.IntegrityError as error:
+            connection.rollback()
+            raise ValueError('管理番号・KID・外部キーが重複していないか確認してください。') from error
+        except Exception:
+            connection.rollback()
+            raise
+    return len(actions)
+
+
+def _apply_with_creates(path, data, user, body, plan, *, backup_dir, org, desk, digest, customer_digest, stock_path):
+    creates = plan.get('_site_creates') or []
+    register = list(plan.get('_department_register') or [])
+    edits = plan.get('_name_edits') or []
+    actions = plan.get('actions') or []
+    if desk is None:
+        raise ValueError('拠点の作成に必要な組織データがありません。')
+    if any(item['kind'] == 'company' for item in creates) and not stock_path:
+        raise ValueError('会社の作成に必要な顧客台帳がありません。')
+    version_customers = _existing_version_customers(creates, register)
+    if version_customers:
+        if not isinstance(body.get('versions'), dict):
+            raise ValueError('部署・組織が更新されています。もう一度プレビューしてください。')
+        list(_department_tools()._require_versions(desk, org, body.get('versions'), version_customers))
+    elif body.get('versions'):
+        live = orgs.read(desk)
+        for block in body.get('versions').values():
+            if isinstance(block, dict) and block.get('organization_version') != live.get('version'):
+                raise ValueError('部署・組織が更新されています。もう一度プレビューしてください。')
+            break
+    _prevalidate_new_departments(desk, data, org, register)
+    backup_path = backup_rental(path, backup_dir) if actions else ''
+    customer_map, site_by_pending, created_ids, snapshot = _commit_site_creates(
+        desk, stock_path, user, org, data, creates,
+    )
+    try:
+        _rewrite_created_ids(plan, customer_map, site_by_pending)
+        _remember_created(data, creates, customer_map, site_by_pending)
+        fresh = orgs.read(desk)
+        prepared = None
+        rows = plan.get('_department_register') or []
+        if rows:
+            customer_ids = []
+            seen = set()
+            for row in rows:
+                if row['customer_id'] in seen:
+                    continue
+                seen.add(row['customer_id'])
+                customer_ids.append(row['customer_id'])
+            versions = _department_tools()._versions_for(
+                desk, fresh, [dict(id=customer_id) for customer_id in customer_ids],
+            )
+            prepared = _department_tools().prepare_department_registration(
+                desk, data, fresh, versions, rows,
+            )
+            if prepared:
+                _department_tools().write_department_registration(desk, data, fresh, user, prepared)
+        if actions:
+            _import_planned_wearers(path, data, user, plan)
+        elif plan.get('site_map'):
+            with rental.connection(path) as connection:
+                connection.execute('BEGIN IMMEDIATE')
+                try:
+                    mapped = {
+                        code: entry for code, entry in (plan.get('site_map') or {}).items()
+                        if entry and entry.get('customer_id') is not None and entry.get('site_id')
+                    }
+                    save_site_map(connection, mapped)
+                    connection.commit()
+                except Exception:
+                    connection.rollback()
+                    raise
+    except Exception as error:
+        try:
+            _restore_org(desk, user, data, snapshot)
+            _delete_companies(stock_path, created_ids)
+        except Exception:
+            raise error
+        raise
+    _persist_department_names(path, plan.get('_name_edits') or edits)
+    return dict(
+        ok=True, saved=len(actions), counts=plan['counts'], file_hash=digest,
+        customer_file_hash=customer_digest, backup=backup_path, versions=plan.get('versions') or {},
+    )
+
+
+def apply(path, data, user, body, *, backup_dir, org, desk=None, stock_path=None):
     if body.get('confirm') is not True:
         raise ValueError('プレビューを確認してから取り込んでください。')
     _require_customer_file(body)
@@ -1636,6 +2240,12 @@ def apply(path, data, user, body, *, backup_dir, org, desk=None):
     actions = plan['actions']
     register = plan.get('_department_register') or []
     edits = plan.get('_name_edits') or []
+    if plan.get('_site_creates'):
+        return _apply_with_creates(
+            path, data, user, body, plan,
+            backup_dir=backup_dir, org=org, desk=desk,
+            digest=digest, customer_digest=customer_digest, stock_path=stock_path,
+        )
     prepared = None
     if desk is not None and register:
         prepared = _department_tools().prepare_department_registration(

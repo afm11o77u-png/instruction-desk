@@ -287,6 +287,29 @@
     <div class="customer-list-tools">
       <input id="legacy-customer-pick-search" type="search" placeholder="会社名・拠点名・顧客コードで検索" autocomplete="off">
     </div>
+    <form id="legacy-customer-create">
+      <label>作り方
+        <select id="legacy-create-kind">
+          <option value="site">既存の会社に新しい拠点を追加</option>
+          <option value="company">新しい会社と拠点を作成</option>
+        </select>
+      </label>
+      <label id="legacy-create-company-pick">会社
+        <select id="legacy-create-company"></select>
+      </label>
+      <label id="legacy-create-company-name" hidden>会社名
+        <input id="legacy-create-company-input" maxlength="100" autocomplete="off">
+      </label>
+      <label>拠点名
+        <input id="legacy-create-site-name" maxlength="100" autocomplete="off">
+      </label>
+      <label>営業所コード
+        <input id="legacy-create-office-code" maxlength="40" autocomplete="off">
+      </label>
+      <div class="legacy-create-actions">
+        <button id="legacy-create-apply" type="button">この内容で指定</button>
+      </div>
+    </form>
     <div id="legacy-customer-pick-list"></div>
   </dialog>
 
@@ -335,7 +358,7 @@
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261207_idcode2"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
-  <script src="/rental/app.js?v=20261217_dept_auto"></script>
+  <script src="/rental/app.js?v=20261218_wearer_create_site_dept"></script>
   <script src="/workspace-switcher.js?v=20261213_ws_registry"></script>
   <script src="/view-as-banner.js"></script>
 </body>

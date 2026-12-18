@@ -2358,6 +2358,10 @@
     });
   }
 
+  function compactKey(value) {
+    return String(value || '').normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, '');
+  }
+
   function legacySourceLabel(source) {
     return ({
       auto_code: '自動（営業所コード）',
@@ -2366,6 +2370,8 @@
       auto_name_fuzzy: '自動（名前ほぼ一致）',
       memory: '前回の対応',
       manual: '手で選択',
+      create_site: '新規拠点',
+      create_company: '新規会社・拠点',
       ambiguous: '候補複数',
       none: '一致なし',
       no_master: '顧客マスタに無い',
@@ -2391,19 +2397,31 @@
 
   function legacyDepartmentNames(root) {
     if (!root) return [];
-    return [...root.querySelectorAll('input[data-dept-name]')].map((input) => ({
-      site_id: input.getAttribute('data-site') || '',
-      old_code: input.getAttribute('data-old-code') || '',
-      original: input.getAttribute('data-original') || '',
-      name: input.value || '',
-    }));
+    return [...root.querySelectorAll('input[data-dept-name]')].map((input) => {
+      const choice = input.closest('.legacy-dept-choice');
+      const mode = choice?.querySelector('[data-dept-mode]')?.value || 'create';
+      const picked = mode === 'existing' ? (choice.querySelector('[data-dept-existing]')?.value || '') : (input.value || '');
+      return {
+        site_id: input.getAttribute('data-site') || '',
+        old_code: input.getAttribute('data-old-code') || '',
+        original: input.getAttribute('data-original') || '',
+        name: picked,
+      };
+    });
   }
 
   function legacyDepartmentInput(siteId, dep) {
     return `<input data-dept-name data-site="${esc(siteId)}" data-old-code="${esc(dep.old_code || '')}" data-original="${esc(dep.original || '')}" value="${esc(dep.name || '')}" maxlength="80" aria-label="部署名">`;
   }
 
-  function legacySiteLabel(customerId, siteId) {
+  function legacySiteLabel(customerId, siteId, mapped) {
+    if (mapped?.create === 'company') {
+      return '新規会社・拠点：' + (mapped.company_name || '') + ' / ' + (mapped.site_name || '');
+    }
+    if (mapped?.create === 'site') {
+      const company = (legacyPreview?.customers || catalog.customers || []).find((x) => x.id === mapped.customer_id);
+      return '新規拠点：' + (company?.name || mapped.company_name || '') + ' / ' + (mapped.site_name || '');
+    }
     if (customerId == null || !siteId) return '取り込まない';
     const company = (legacyPreview?.customers || catalog.customers || []).find((x) => x.id === customerId);
     const site = (legacyPreview?.sites || []).find((x) => x.id === siteId && x.customer_id === customerId)
@@ -2412,11 +2430,46 @@
     return company.name + ' / ' + site.name;
   }
 
+  function legacyCreateRow() {
+    return (legacyPreview?.old_customers || []).find((item) => item.old_code === legacyMapTarget) || null;
+  }
+
+  function syncLegacyCreateKind() {
+    const companyMode = $('#legacy-create-kind')?.value === 'company';
+    const pick = $('#legacy-create-company-pick');
+    const named = $('#legacy-create-company-name');
+    if (pick) pick.hidden = companyMode;
+    if (named) named.hidden = !companyMode;
+  }
+
   function openLegacyCustomerPick(oldCode) {
     legacyMapTarget = oldCode;
     const box = $('#legacy-customer-pick');
     const search = $('#legacy-customer-pick-search');
     if (search) search.value = '';
+    const row = legacyCreateRow();
+    const current = legacyPreview?.site_map?.[oldCode];
+    const master = row?.master_name || '';
+    const store = row?.store_name || master;
+    const company = $('#legacy-create-company');
+    if (company) {
+      const companies = legacyPreview?.customers || catalog.customers || [];
+      company.innerHTML = companies.map((item) => `<option value="${item.id}">${esc(item.name || '')}</option>`).join('');
+    }
+    const creating = current?.create === 'site' || current?.create === 'company';
+    const kind = $('#legacy-create-kind');
+    if (kind) kind.value = current?.create === 'company' ? 'company' : 'site';
+    if (company && current?.create === 'site' && current.customer_id != null) company.value = String(current.customer_id);
+    const companyName = $('#legacy-create-company-input');
+    if (companyName) companyName.value = current?.create === 'company' ? (current.company_name || master) : master;
+    const siteName = $('#legacy-create-site-name');
+    if (siteName) {
+      if (creating) siteName.value = current.site_name || '';
+      else siteName.value = (kind?.value === 'company' ? master : (store || master));
+    }
+    const office = $('#legacy-create-office-code');
+    if (office) office.value = creating ? (current.office_code || oldCode) : oldCode;
+    syncLegacyCreateKind();
     renderLegacyCustomerPickList();
     if (box && !box.open) box.showModal();
   }
@@ -2460,7 +2513,7 @@
       const deptLabel = legacyDepartmentLine(row);
       return `<div class="legacy-import-map-row">
         <div><strong>${esc(row.old_code)}</strong><small>${esc(row.master_name || '')}・${row.count}行・${esc(legacySourceLabel(row.source))}${similar ? '（参考: ' + esc(similar) + '）' : ''}</small></div>
-        <div>${esc(legacySiteLabel(mapped.customer_id, mapped.site_id))}<small class="legacy-dept-label">${esc(deptLabel)}</small></div>
+        <div>${esc(legacySiteLabel(mapped.customer_id, mapped.site_id, mapped))}<small class="legacy-dept-label">${esc(deptLabel)}</small></div>
         <button type="button" data-legacy-map-open="${esc(row.old_code)}">選ぶ</button>
       </div>`;
     }).join('');
@@ -2483,6 +2536,7 @@
     const canApply = (n.import_new + n.import_update) > 0 && !legacyBusy;
     out.innerHTML = `
       <p class="legacy-import-summary">総行 ${n.rows || 0} ／ 取込 新規 ${n.import_new || 0}・更新 ${n.import_update || 0} ／ 削除フラグ ${n.deleted || 0} ／ 既存KIDスキップ ${n.skip_existing_kid || 0} ／ 未割当 ${n.skip_unmapped_customer || 0} ／ エラー ${n.errors || 0}</p>
+      ${legacyCreateSummary(p)}
       <p class="muted">振り分け（コード数／着用者）: 自動 ${n.assign_auto_codes || 0}/${n.assign_auto_wearers || 0}・候補複数 ${n.assign_ambiguous_codes || 0}/${n.assign_ambiguous_wearers || 0}・一致なし ${n.assign_none_codes || 0}/${n.assign_none_wearers || 0}・手選択 ${n.assign_manual_codes || 0}/${n.assign_manual_wearers || 0} ／ 顧客マスタ削除行 ${n.customer_master_deleted || 0}</p>
       <label>同じKIDが既にあるとき
         <select id="legacy-kid-policy">
@@ -2510,6 +2564,16 @@
       btn.addEventListener('click', () => openLegacyCustomerPick(btn.getAttribute('data-legacy-map-open')));
     });
     $('#legacy-import-apply')?.addEventListener('click', runLegacyApply);
+    out.querySelectorAll('[data-dept-mode]').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        const choice = sel.closest('.legacy-dept-choice');
+        const createBox = choice?.querySelector('[data-dept-create]');
+        const existing = choice?.querySelector('[data-dept-existing]');
+        const useExisting = sel.value === 'existing';
+        if (createBox) createBox.hidden = useExisting;
+        if (existing) existing.hidden = !useExisting;
+      });
+    });
     $('#legacy-import-refresh')?.addEventListener('click', () => runLegacyPreview(true));
     $('#legacy-import-clear')?.addEventListener('click', () => {
       legacyPreview = null;
@@ -2525,16 +2589,43 @@
     });
   }
 
+  function legacyCreateSummary(plan) {
+    const created = plan?.creates || {};
+    const companies = created.companies || 0;
+    const sites = created.sites || 0;
+    const departments = created.departments || 0;
+    if (!companies && !sites && !departments) return '';
+    return `<p class="legacy-import-summary">新規作成予定：会社 ${companies}件・拠点 ${sites}件・部署 ${departments}件</p>`;
+  }
+
+  function legacyDepartmentField(group, dep) {
+    const input = legacyDepartmentInput(group.site_id, dep);
+    if (!dep.editable) return `<span>${esc(dep.name || '')}</span>`;
+    const existing = group.existing_departments || [];
+    const same = compactKey(dep.original) === compactKey(dep.name);
+    if (!existing.length || (dep.status === '割当済み' && same)) return input;
+    const folded = existing.some((name) => compactKey(name) === compactKey(dep.name));
+    const mode = folded && String(dep.name || '').trim() ? 'existing' : 'create';
+    const options = existing.map((name) => `<option value="${esc(name)}"${compactKey(name) === compactKey(dep.name) ? ' selected' : ''}>${esc(name)}</option>`).join('');
+    return `<div class="legacy-dept-choice">
+      <select data-dept-mode aria-label="部署の扱い">
+        <option value="create"${mode === 'create' ? ' selected' : ''}>新たに作成</option>
+        <option value="existing"${mode === 'existing' ? ' selected' : ''}>既存の部署に入れる</option>
+      </select>
+      <span data-dept-create${mode === 'existing' ? ' hidden' : ''}>${input}</span>
+      <select data-dept-existing aria-label="既存の部署"${mode === 'create' ? ' hidden' : ''}>${options}</select>
+    </div>`;
+  }
+
   function legacyDepartmentGroups(plan) {
     const groups = plan?.department_groups || [];
     if (!groups.length) return '';
     const blocks = groups.map((group) => {
       const company = group.customer_name || '';
       const where = company ? company + ' / ' + (group.site_name || '') : (group.site_name || '');
+      const library = (group.library_departments || []).join('\u001f');
       const rows = (group.rows || []).map((dep) => {
-        const field = dep.editable
-          ? legacyDepartmentInput(group.site_id, dep)
-          : `<span>${esc(dep.name || '')}</span>`;
+        const field = legacyDepartmentField(group, dep);
         const note = !String(dep.original || '').trim() && !String(dep.name || '').trim()
           ? '部署なし'
           : [dep.status, dep.source].filter(Boolean).join('・');
@@ -2543,7 +2634,7 @@
           <div>${field}</div>
         </div>`;
       }).join('');
-      return rows;
+      return `<div data-dept-group data-library="${esc(library)}">${rows}</div>`;
     }).join('');
     return `<h3>部署</h3><div class="legacy-import-map">${blocks}</div>`;
   }
@@ -2552,10 +2643,56 @@
     const map = {};
     (legacyPreview?.old_customers || []).forEach((row) => {
       const value = legacyPreview.site_map?.[row.old_code];
+      if (value?.create === 'site') {
+        map[row.old_code] = {
+          create: 'site',
+          customer_id: value.customer_id,
+          site_name: value.site_name || '',
+          office_code: value.office_code || '',
+        };
+        return;
+      }
+      if (value?.create === 'company') {
+        map[row.old_code] = {
+          create: 'company',
+          company_name: value.company_name || '',
+          site_name: value.site_name || '',
+          office_code: value.office_code || '',
+        };
+        return;
+      }
       if (!value || value.customer_id == null || !value.site_id) map[row.old_code] = null;
       else map[row.old_code] = { customer_id: value.customer_id, site_id: value.site_id };
     });
     return map;
+  }
+
+  function liveCreateCounts() {
+    const companies = new Set();
+    const sites = new Set();
+    Object.values(legacyPreview?.site_map || {}).forEach((value) => {
+      if (!value?.create) return;
+      const siteName = compactKey(value.site_name);
+      if (value.create === 'company') {
+        const company = compactKey(value.company_name);
+        companies.add(company);
+        sites.add(company + '\n' + siteName);
+      } else if (value.create === 'site') {
+        sites.add(String(value.customer_id) + '\n' + siteName);
+      }
+    });
+    const departments = new Set();
+    document.querySelectorAll('#legacy-import-result input[data-dept-name]').forEach((input) => {
+      const choice = input.closest('.legacy-dept-choice');
+      const mode = choice?.querySelector('[data-dept-mode]')?.value || 'create';
+      if (mode === 'existing') return;
+      const name = String(input.value || '').trim();
+      if (!name) return;
+      const library = (input.closest('[data-dept-group]')?.getAttribute('data-library') || '').split('\u001f');
+      if (library.some((item) => item && compactKey(item) === compactKey(name))) return;
+      departments.add((input.getAttribute('data-site') || '') + '\n' + compactKey(name));
+    });
+    return { companies: companies.size, sites: sites.size, departments: departments.size };
   }
 
   function clearLegacyFiles() {
@@ -2627,7 +2764,15 @@
     const n = legacyPreview.counts || {};
     const total = (n.import_new || 0) + (n.import_update || 0);
     if (!total) return notice('取り込む行がありません。');
-    if (!confirm(total + '件の着用者を取り込みます。よろしいですか？')) return;
+    const created = liveCreateCounts();
+    const parts = [];
+    if (created.companies) parts.push('会社 ' + created.companies + '件');
+    if (created.sites) parts.push('拠点 ' + created.sites + '件');
+    if (created.departments) parts.push('部署 ' + created.departments + '件');
+    const confirmText = '着用者 ' + total + '件を取り込みます'
+      + (parts.length ? '（新規作成：' + parts.join('・') + '）' : '')
+      + '。よろしいですか？';
+    if (!confirm(confirmText)) return;
     const departmentNames = legacyDepartmentNames($('#legacy-import-result'));
     legacyBusy = true;
     renderLegacyPreview();
@@ -3102,6 +3247,45 @@
   $('#legacy-dept-preview')?.addEventListener('click', () => runDeptPreview(false));
   $('#legacy-customer-pick-close')?.addEventListener('click', () => $('#legacy-customer-pick')?.close());
   $('#legacy-customer-pick-search')?.addEventListener('input', renderLegacyCustomerPickList);
+  $('#legacy-create-kind')?.addEventListener('change', () => {
+    const row = legacyCreateRow();
+    const master = row?.master_name || '';
+    const store = row?.store_name || master;
+    const kind = $('#legacy-create-kind')?.value;
+    syncLegacyCreateKind();
+    const siteName = $('#legacy-create-site-name');
+    if (kind === 'company') {
+      const companyName = $('#legacy-create-company-input');
+      if (companyName && !companyName.value) companyName.value = master;
+      if (siteName && siteName.value === store) siteName.value = master;
+    } else if (siteName && siteName.value === master) {
+      siteName.value = store || master;
+    }
+  });
+  $('#legacy-create-apply')?.addEventListener('click', () => {
+    if (!legacyMapTarget || !legacyPreview) return;
+    const kind = $('#legacy-create-kind')?.value || 'site';
+    const siteName = ($('#legacy-create-site-name')?.value || '').trim();
+    const office = ($('#legacy-create-office-code')?.value || '').trim();
+    if (!siteName) return notice('拠点名を入力してください。');
+    legacyPreview.site_map = legacyPreview.site_map || {};
+    if (kind === 'company') {
+      const companyName = ($('#legacy-create-company-input')?.value || '').trim();
+      if (!companyName) return notice('会社名を入力してください。');
+      legacyPreview.site_map[legacyMapTarget] = {
+        create: 'company', company_name: companyName, site_name: siteName, office_code: office,
+      };
+    } else {
+      const customerId = Number($('#legacy-create-company')?.value);
+      if (!customerId) return notice('会社を選んでください。');
+      legacyPreview.site_map[legacyMapTarget] = {
+        create: 'site', customer_id: customerId, site_name: siteName, office_code: office,
+      };
+    }
+    legacyMapTarget = null;
+    $('#legacy-customer-pick')?.close();
+    runLegacyPreview(true);
+  });
   document.addEventListener('click', (e) => {
     const btn = e.target?.closest?.('[data-legacy-cid],button[data-legacy-map]');
     if (!btn || !legacyMapTarget || !legacyPreview) return;
