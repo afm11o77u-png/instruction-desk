@@ -788,6 +788,33 @@ def _master_contract_page(data,allowed,params):
     return dict(rows=filtered[start:start+limit],total=len(filtered),page=page,pageSize=limit)
 
 
+def wearer_site_counts(c, where, args):
+    """選択中の顧客範囲について、拠点ごとの在籍件数と拠点未設定の件数を返す。"""
+    sites=[]
+    for row in c.execute(
+        "SELECT t.site_id AS site_id, count(*) AS n FROM wearers t WHERE "+where+" AND t.status='在籍' AND IFNULL(t.site_id,'')!='' GROUP BY t.site_id",
+        args,
+    ):
+        sites.append(dict(site_id=row['site_id'], active=int(row['n'])))
+    sites.sort(key=lambda item: item['site_id'] or '')
+    unassigned=c.execute(
+        "SELECT count(*) FROM wearers t WHERE "+where+" AND (t.site_id IS NULL OR t.site_id = '')",
+        args,
+    ).fetchone()[0]
+    return dict(sites=sites, unassigned=int(unassigned))
+
+
+def _apply_wearer_site_filter(where, args, site_id):
+    if site_id in (None, ''):return where, args
+    if not isinstance(site_id, str):site_id=str(site_id)
+    site_id=site_id.strip()
+    if not site_id:return where, args
+    if len(site_id)>200:raise ValueError('拠点を確認してください。')
+    if site_id=='__unassigned__':
+        return where+" AND (t.site_id IS NULL OR t.site_id = '')", args
+    return where+' AND t.site_id = ?', args+[site_id]
+
+
 def get(path,data,params):
     entity=params.get('entity','summary');cid=params.get('customer_id');allowed=[x['id'] for x in data['customers']]
     if cid:allowed=[scope(data,int(cid))]
@@ -795,6 +822,7 @@ def get(path,data,params):
         return _master_contract_page(data,allowed,params)
     placeholder=','.join('?' for _ in allowed) or 'NULL'
     where='t.customer_id IN ('+placeholder+')';args=list(allowed)
+    scope_where,scope_args=where,list(args)
     with connection(path) as c:
         if entity=='summary':
             counts={t:c.execute('SELECT count(*) FROM '+t+' t WHERE '+where,args).fetchone()[0] for t in ['contracts','wearers','units']}
@@ -862,6 +890,7 @@ def get(path,data,params):
             columns={'contracts':['name','notes'],'wearers':['employee_code','name','kana','department','staff_code','notes'],'units':['asset_code','barcode','notes','branch_no'],'loans':[],'events':['action','actor']}[entity]
             if columns:where+=' AND ('+' OR '.join('instr(lower(t.'+col+'),lower(?))>0' for col in columns)+')';args.extend([search]*len(columns))
         if status and entity=='wearers':where+=' AND t.status=?';args.append(status)
+        if entity=='wearers':where,args=_apply_wearer_site_filter(where,args,params.get('site_id'))
         if status and entity=='units':
             if status in ('貸与中','着用登録中'):
                 where+=" AND EXISTS(SELECT 1 FROM loans z WHERE z.unit_id=t.id AND z.returned_date IS NULL AND z.relation_type=?)";args.append('貸与' if status=='貸与中' else '着用登録')
@@ -934,7 +963,9 @@ def get(path,data,params):
             custom_name=(row.get('custom_item_name') or '').strip()
             if is_custom_item_key(row.get('custom_item_key') or '') and custom_name:
                 row['contract_display_name']=custom_name
-        return dict(rows=rows,total=total,page=page,pageSize=limit)
+        result=dict(rows=rows,total=total,page=page,pageSize=limit)
+        if entity=='wearers':result['site_counts']=wearer_site_counts(c,scope_where,scope_args)
+        return result
 
 
 RESET_CONFIRM='全消去'

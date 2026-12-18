@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261218_wearer_create_site_dept">
+  <link rel="stylesheet" href="/rental/style.css?v=20261219_wearer_site_picker">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261213_ws_registry">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -174,6 +174,13 @@
             <button id="create" class="primary" type="button"></button>
           </div>
           <div class="list-toolbar">
+            <div id="wearer-site-wrap" class="structure-category-wrap" hidden>
+              <button type="button" id="wearer-site-btn" class="structure-category-btn" aria-haspopup="listbox" aria-expanded="false"></button>
+              <div id="wearer-site-pop" class="structure-category-pop" hidden>
+                <input id="wearer-site-search" type="search" placeholder="拠点を検索" autocomplete="off">
+                <div id="wearer-site-options" role="listbox" aria-label="拠点一覧"></div>
+              </div>
+            </div>
             <label>検索<input id="search" type="search" placeholder="名前・番号などを入力"></label>
             <label>状態<select id="status"></select></label>
             <span id="result-count" role="status"></span>
@@ -366,7 +373,7 @@
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261207_idcode2"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
-  <script src="/rental/app.js?v=20261219_wearer_kid_per_row"></script>
+  <script src="/rental/app.js?v=20261219_wearer_site_picker"></script>
   <script src="/workspace-switcher.js?v=20261213_ws_registry"></script>
   <script src="/view-as-banner.js"></script>
 </body>
