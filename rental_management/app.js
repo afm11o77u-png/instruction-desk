@@ -2592,6 +2592,12 @@
           <option value="update"${p.existing_kid_policy === 'update' ? ' selected' : ''}>更新する</option>
         </select>
       </label>
+      <label>管理番号
+        <select id="legacy-employee-code-mode">
+          <option value="auto"${(p.employee_code_mode || 'auto') === 'auto' ? ' selected' : ''}>個人コードから取り出す</option>
+          <option value="none"${p.employee_code_mode === 'none' ? ' selected' : ''}>取り込まない（空欄にする）</option>
+        </select>
+      </label>
       <h3>旧顧客コードの行き先</h3>
       <div class="legacy-import-map">${mapRows || '<p class="muted">ありません。</p>'}</div>
       ${legacyDepartmentGroups(p)}
@@ -2608,6 +2614,11 @@
       </div>`;
     $('#legacy-kid-policy')?.addEventListener('change', () => {
       legacyPreview.existing_kid_policy = $('#legacy-kid-policy').value;
+      runLegacyPreview(true);
+    });
+    $('#legacy-employee-code-mode')?.addEventListener('change', () => {
+      if (!legacyPreview) return;
+      legacyPreview.employee_code_mode = $('#legacy-employee-code-mode').value;
       runLegacyPreview(true);
     });
     out.querySelectorAll('[data-legacy-map-open]').forEach((btn) => {
@@ -2788,6 +2799,7 @@
         customer_file: legacyCustomerRaw,
         customer_filename: legacyCustomerFile?.name || legacyPreview?._customerName || 'customer.xlsx',
         existing_kid_policy: $('#legacy-kid-policy')?.value || legacyPreview?.existing_kid_policy || 'skip',
+        employee_code_mode: $('#legacy-employee-code-mode')?.value || legacyPreview?.employee_code_mode || 'auto',
       };
       if (reuseMap && legacyPreview) {
         body.site_map = currentLegacySiteMap();
@@ -2839,6 +2851,7 @@
         department_names: departmentNames,
         versions: legacyPreview.versions || {},
         existing_kid_policy: $('#legacy-kid-policy')?.value || legacyPreview.existing_kid_policy || 'skip',
+        employee_code_mode: $('#legacy-employee-code-mode')?.value || legacyPreview.employee_code_mode || 'auto',
         expected: {
           import_new: n.import_new || 0,
           import_update: n.import_update || 0,

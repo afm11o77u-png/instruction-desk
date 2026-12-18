@@ -718,6 +718,99 @@ class LegacyImportTest(unittest.TestCase):
         self.assertEqual(sum(item['count'] for item in summary), plan['counts']['errors'])
         self.assertEqual(plan['counts']['import_new'], 0)
 
+    def test_employee_code_mode_none_blanks_duplicates(self):
+        rows = [
+            dict(KID='M1', 顧客コード='OLD1', 契約区分='P', 部署名='営業部',
+                 個人コード='営山田', 個人名='山田', レンタル開始日='2024-04-01'),
+            dict(KID='M2', 顧客コード='OLD1', 契約区分='P', 部署名='営業部',
+                 個人コード='営佐藤', 個人名='佐藤', レンタル開始日='2024-04-01'),
+        ]
+        with self.assertRaises(ValueError) as bad:
+            self.preview(contract_rows=rows, employee_code_mode='blank')
+        self.assertIn('管理番号', str(bad.exception))
+
+        auto, *_ = self.preview(contract_rows=rows)
+        self.assertEqual(auto['employee_code_mode'], 'auto')
+        dup = [e for e in auto['errors'] if e['reason'] == '同じ会社内で管理番号が重複しています']
+        self.assertEqual(len(dup), 2)
+        self.assertEqual({e['employee_code'] for e in dup}, {'営'})
+        self.assertEqual(
+            dup[0]['detail'],
+            '管理番号「営」（個人コード: 営山田／重複行: 2行目, 3行目）',
+        )
+        self.assertEqual(auto['counts']['import_new'], 0)
+        self.assertEqual(auto['employee_codes'], [])
+        explicit, *_ = self.preview(contract_rows=rows, employee_code_mode='auto')
+        self.assertEqual(explicit['counts']['errors'], auto['counts']['errors'])
+        self.assertEqual(explicit['employee_code_mode'], 'auto')
+
+        none_plan, _c, _m, body = self.preview(contract_rows=rows, employee_code_mode='none')
+        self.assertEqual(none_plan['employee_code_mode'], 'none')
+        self.assertEqual(none_plan['counts']['errors'], 0)
+        self.assertEqual(none_plan['counts']['import_new'], 2)
+        self.assertEqual(none_plan['counts']['employee_code_empty'], 2)
+        self.assertEqual([x['employee_code'] for x in none_plan['employee_codes']], ['', ''])
+        self.assertFalse(any(e['reason'] == '同じ会社内で管理番号が重複しています' for e in none_plan['errors']))
+        with self.assertRaises(ValueError) as apply_bad:
+            legacy.apply(
+                self.path, self.data, self.owner,
+                dict(
+                    body, confirm=True, file_hash=none_plan['file_hash'],
+                    customer_file_hash=none_plan['customer_file_hash'],
+                    site_map=none_plan['site_map'], employee_code_mode='blank',
+                    expected=dict(import_new=2, import_update=0, errors=0),
+                ),
+                backup_dir=self.backup, org=self.org,
+            )
+        self.assertIn('管理番号', str(apply_bad.exception))
+        self.assertEqual(r.get(self.path, self.data, dict(entity='wearers'))['total'], 0)
+
+        created = legacy.apply(
+            self.path, self.data, self.owner,
+            dict(
+                body, confirm=True, file_hash=none_plan['file_hash'],
+                customer_file_hash=none_plan['customer_file_hash'],
+                site_map=none_plan['site_map'], existing_kid_policy='skip',
+                employee_code_mode='none',
+                expected=dict(import_new=2, import_update=0, errors=0),
+            ),
+            backup_dir=self.backup, org=self.org,
+        )
+        self.assertEqual(created['saved'], 2)
+        wearers = r.get(self.path, self.data, dict(entity='wearers'))['rows']
+        by_name = {w['name']: w for w in wearers}
+        self.assertEqual(set(by_name), {'山田', '佐藤'})
+        self.assertEqual(by_name['山田']['employee_code'], '')
+        self.assertEqual(by_name['佐藤']['employee_code'], '')
+        self.assertEqual(by_name['山田']['external_key'], 'oldkid:M1')
+
+        with r.connection(self.path) as c:
+            c.execute("UPDATE wearers SET employee_code='KEEP' WHERE external_key='oldkid:M1'")
+            c.commit()
+        updated, _c, _m, update_body = self.preview(
+            contract_rows=rows, employee_code_mode='none', existing_kid_policy='update',
+        )
+        self.assertEqual(updated['employee_code_mode'], 'none')
+        self.assertEqual(updated['counts']['errors'], 0)
+        self.assertEqual(updated['counts']['import_new'], 0)
+        self.assertEqual(updated['counts']['import_update'], 2)
+        self.assertEqual([x['employee_code'] for x in updated['employee_codes']], ['', ''])
+        refreshed = legacy.apply(
+            self.path, self.data, self.owner,
+            dict(
+                update_body, confirm=True, file_hash=updated['file_hash'],
+                customer_file_hash=updated['customer_file_hash'],
+                site_map=updated['site_map'], existing_kid_policy='update',
+                employee_code_mode='none',
+                expected=dict(import_new=0, import_update=2, errors=0),
+            ),
+            backup_dir=self.backup, org=self.org,
+        )
+        self.assertEqual(refreshed['saved'], 2)
+        again = r.get(self.path, self.data, dict(entity='wearers'))['rows']
+        self.assertEqual(len(again), 2)
+        self.assertTrue(all(w['employee_code'] == '' for w in again))
+
     def test_date_and_left_flag_errors_keep_source_text(self):
         long_personal = ('X' * 81) + '長名'
         rows = [
@@ -1372,7 +1465,7 @@ class LegacyImportTest(unittest.TestCase):
         app = (root / 'rental_management' / 'app.js').read_text(encoding='utf-8')
         self.assertNotIn('name="legacy-department-source"', html)
         self.assertNotIn('legacy-dept-source', html)
-        self.assertIn('/rental/app.js?v=20261218_wearer_existing_kid', html)
+        self.assertIn('/rental/app.js?v=20261218_wearer_emp_mode', html)
         self.assertIn('/rental/style.css?v=20261218_wearer_create_site_dept', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertNotIn('legacyDepartmentSource', app)
@@ -1380,6 +1473,10 @@ class LegacyImportTest(unittest.TestCase):
         self.assertIn('部署：', app)
         self.assertIn('部署なし', app)
         self.assertIn('department_names', app)
+        self.assertIn('id="legacy-employee-code-mode"', app)
+        self.assertIn('個人コードから取り出す', app)
+        self.assertIn('取り込まない（空欄にする）', app)
+        self.assertIn('employee_code_mode:', app)
         check = subprocess.run(['node', '--check', str(root / 'rental_management' / 'app.js')], capture_output=True, text=True)
         self.assertEqual(check.returncode, 0, check.stderr)
         probe = subprocess.run(['node', '-e', "require('jsdom')"], cwd=root, capture_output=True, text=True)
