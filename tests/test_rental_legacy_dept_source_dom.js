@@ -140,6 +140,16 @@ function makeFetch(state) {
         plan.error_overflow = extra.error_overflow || 0
         plan.counts.errors = extra.total
       }
+      if (state.kidPlan) {
+        const policy = body.existing_kid_policy || 'skip'
+        plan.existing_kid_rows = state.kidPlan.rows
+        plan.existing_kid_overflow = state.kidPlan.overflow
+        plan.existing_kid_summary = state.kidPlan.summary
+        plan.existing_kid_policy = policy
+        plan.counts.import_new = 0
+        plan.counts.import_update = policy === 'update' ? state.kidPlan.summary.total : 0
+        plan.counts.skip_existing_kid = policy === 'skip' ? state.kidPlan.summary.total : 0
+      }
       return { ok: true, json: async () => plan }
     }
     if (u.includes('/api/rental/legacy_import')) {
@@ -216,6 +226,12 @@ async function boot(state) {
   assert.ok(wearer.includes('自動（コードほぼ一致）'))
   assert.ok(wearer.includes('自動（名前ほぼ一致）'))
   assert.ok(wearer.includes('自動（店名）'))
+  const closedKid = [...document.querySelectorAll('#legacy-import-result details')].find((el) =>
+    el.querySelector('summary').textContent.includes('既存のKID'))
+  assert.ok(closedKid)
+  assert.strictEqual(closedKid.hasAttribute('open'), false)
+  assert.strictEqual(closedKid.classList.contains('legacy-kid-changed'), false)
+  assert.ok(closedKid.querySelector('summary').textContent.includes('既存のKIDと一致した行（0件：変更あり 0件・変更なし 0件）'))
   const headings = [...document.querySelectorAll('#legacy-import-result h3')].map((el) => el.textContent)
   assert.ok(headings.indexOf('旧顧客コードの行き先') < headings.indexOf('部署'))
   const input = document.querySelector('#legacy-import-result input[data-dept-name]')
@@ -301,6 +317,78 @@ async function boot(state) {
   assert.ok(tables[1].innerHTML.includes('&lt;img'))
   assert.ok(!tables[1].innerHTML.includes('<img'))
   assert.ok(block.textContent.includes('ほかに1件（総数 3）'))
+
+  const kidState = {
+    calls: [],
+    kidPlan: {
+      overflow: 1,
+      summary: { total: 3, changed: 1, same: 2 },
+      rows: [
+        {
+          row: 4,
+          kid: 'K&1',
+          customer_name: '会社<A>',
+          site_name: '札幌店',
+          existing_name: '山"田',
+          new_name: '山田',
+          changed: true,
+          changes: [
+            { field: '部署', before: '営業&部', after: '<img src=x>' },
+            { field: '個人名', before: '山"田', after: '山田' },
+          ],
+        },
+        {
+          row: 5,
+          kid: 'K2',
+          customer_name: '会社A',
+          site_name: '函館店',
+          existing_name: '佐藤',
+          new_name: '佐藤',
+          changed: false,
+          changes: [],
+        },
+      ],
+    },
+  }
+  const kid = await boot(kidState)
+  kid.$('#legacy-import-preview').click()
+  await settle()
+  const kidBlock = [...kid.document.querySelectorAll('#legacy-import-result details')].find((el) =>
+    el.querySelector('summary').textContent.includes('既存のKID'))
+  assert.ok(kidBlock.hasAttribute('open'))
+  assert.ok(kidBlock.classList.contains('legacy-kid-changed'))
+  assert.strictEqual(
+    kidBlock.querySelector('summary').textContent,
+    '既存のKIDと一致した行（3件：変更あり 1件・変更なし 2件）',
+  )
+  const kidHeads = [...kidBlock.querySelectorAll('th')].map((th) => th.textContent)
+  assert.deepStrictEqual(kidHeads, ['行', 'KID', '会社／拠点', '個人名', '差分', '変更内容'])
+  const kidCells = [...kidBlock.querySelectorAll('tbody tr')].map((tr) =>
+    [...tr.querySelectorAll('td')].map((td) => td.textContent))
+  assert.deepStrictEqual(kidCells[0], [
+    '4行目', 'K&1', '会社<A> / 札幌店', '山"田 → 山田', '変更あり',
+    '部署: 営業&部 → <img src=x>、個人名: 山"田 → 山田',
+  ])
+  assert.deepStrictEqual(kidCells[1], ['5行目', 'K2', '会社A / 函館店', '佐藤', '変更なし', '変更なし'])
+  assert.strictEqual(kidBlock.querySelector('img, script'), null)
+  assert.ok(kidBlock.innerHTML.includes('&amp;'))
+  assert.ok(kidBlock.innerHTML.includes('&lt;img'))
+  assert.ok(!kidBlock.innerHTML.includes('<img'))
+  assert.ok(kidBlock.textContent.includes('ほかに1件（総数 3）'))
+  const summaries = [...kid.document.querySelectorAll('#legacy-import-result summary')].map((el) => el.textContent)
+  const codeAt = summaries.findIndex((text) => text.startsWith('取り出す管理番号'))
+  const errAt = summaries.findIndex((text) => text.startsWith('エラー行'))
+  const kidAt = summaries.findIndex((text) => text.startsWith('既存のKID'))
+  assert.ok(codeAt >= 0 && codeAt < errAt && errAt < kidAt)
+  assert.strictEqual(kid.$('#legacy-import-apply').disabled, true)
+  kid.$('#legacy-kid-policy').value = 'update'
+  kid.$('#legacy-kid-policy').dispatchEvent(new kid.window.Event('change'))
+  await settle()
+  const kidPreviews = kidState.calls.filter((call) => call.url.includes('/api/rental/legacy_import_preview'))
+  assert.strictEqual(kidPreviews.length, 2)
+  assert.strictEqual(kidPreviews[1].body.existing_kid_policy, 'update')
+  assert.strictEqual(kid.$('#legacy-import-apply').disabled, false)
+  assert.ok(kid.$('#legacy-import-result').textContent.includes('更新 3'))
   console.log('ok')
 })().catch((error) => {
   console.error(error)

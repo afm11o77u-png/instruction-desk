@@ -1335,6 +1335,127 @@ class LegacyImportTest(unittest.TestCase):
         self.assertIn('顧客マスタ', str(apply_error.exception))
         self.assertNotIn('部署の取り込み元', str(apply_error.exception))
 
+    def test_existing_kid_diff_lists_changes_for_skip_and_update(self):
+        rows = [dict(
+            KID='KDIFF', 顧客コード='OLD1', 契約区分='P', 部署名='営業部',
+            個人コード='1406山田', 個人名='山田',
+            レンタル開始日='2024-04-01', ネームラベル出力名='ヤマダ',
+            特記事項='111', 削除フラグ='',
+        )]
+        customers = [dict(顧客コード='OLD1', 顧客名='札幌', 請求先コード='COMP-A', 削除フラグ='')]
+        plan, _c, _m, body = self.preview(contract_rows=rows, customer_rows=customers)
+        self.assertEqual(plan['existing_kid_summary'], {'total': 0, 'changed': 0, 'same': 0})
+        self._apply_plan(plan, body)
+        with r.connection(self.path) as c:
+            c.execute("UPDATE wearers SET site_id=? WHERE external_key=?", ('site-hak', 'oldkid:KDIFF'))
+            c.commit()
+        changed_rows = [dict(
+            rows[0],
+            部署名='総務部',
+            個人コード='1406山田太郎',
+            個人名='山田太郎',
+            レンタル開始日='2024-05-01',
+            ネームラベル出力名='タロウ',
+            特記事項='222',
+        )]
+        expected = {
+            '拠点': ('函館店', '札幌店'),
+            '部署': ('営業部', '総務部'),
+            '個人名': ('山田', '山田太郎'),
+            '開始日': ('2024-04-01', '2024-05-01'),
+            'ネームラベル': ('ヤマダ', 'タロウ'),
+            '社員番号': ('111', '222'),
+        }
+        for policy, skip_count, update_count in (('skip', 1, 0), ('update', 0, 1)):
+            preview, *_ = self.preview(
+                contract_rows=changed_rows, customer_rows=customers, existing_kid_policy=policy,
+            )
+            self.assertEqual(preview['counts']['skip_existing_kid'], skip_count, policy)
+            self.assertEqual(preview['counts']['import_update'], update_count, policy)
+            self.assertEqual(preview['counts']['import_new'], 0, policy)
+            self.assertEqual(preview['existing_kid_overflow'], 0, policy)
+            self.assertEqual(preview['existing_kid_summary'], {'total': 1, 'changed': 1, 'same': 0}, policy)
+            shown = preview['existing_kid_rows']
+            self.assertEqual(len(shown), 1, policy)
+            row = shown[0]
+            self.assertEqual(row['row'], 2, policy)
+            self.assertEqual(row['kid'], 'KDIFF', policy)
+            self.assertEqual(row['customer_name'], '会社A', policy)
+            self.assertEqual(row['site_name'], '札幌店', policy)
+            self.assertEqual(row['existing_name'], '山田', policy)
+            self.assertEqual(row['new_name'], '山田太郎', policy)
+            self.assertTrue(row['changed'], policy)
+            self.assertEqual([item['field'] for item in row['changes']], list(expected), policy)
+            self.assertEqual(
+                {item['field']: (item['before'], item['after']) for item in row['changes']},
+                expected,
+                policy,
+            )
+
+    def test_existing_kid_same_fields_count_as_unchanged(self):
+        plan, _c, _m, body = self.preview()
+        self._apply_plan(plan, body)
+        for policy in ('skip', 'update'):
+            again, *_ = self.preview(existing_kid_policy=policy)
+            self.assertEqual(again['existing_kid_summary'], {'total': 3, 'changed': 0, 'same': 3}, policy)
+            self.assertEqual(again['existing_kid_overflow'], 0, policy)
+            self.assertEqual(len(again['existing_kid_rows']), 3, policy)
+            for row in again['existing_kid_rows']:
+                self.assertFalse(row['changed'], policy)
+                self.assertEqual(row['changes'], [], policy)
+                self.assertEqual(row['existing_name'], row['new_name'], policy)
+
+    def test_existing_kid_summary_counts_every_match_past_the_preview_limit(self):
+        contract = []
+        stored = []
+        now = '2026-01-01T00:00:00'
+        for index in range(201):
+            kid = 'K%04d' % index
+            name = '人%d' % index
+            code = str(10000 + index)
+            department = '別部署' if index < 150 else '営業部'
+            contract.append(dict(
+                KID=kid, 顧客コード='OLD1', 契約区分='P', 部署名='営業部',
+                個人コード=code + name, 個人名=name, レンタル開始日='2024-04-01',
+            ))
+            stored.append((
+                1, code, name, 'site-sap', department, '在籍', '', '',
+                now, now, 'oldkid:' + kid, '', '', '', '', '2024-04-01',
+            ))
+        with r.connection(self.path) as c:
+            c.executemany(
+                'INSERT INTO wearers(customer_id,employee_code,name,site_id,department,status,'
+                'left_date,notes,created_at,updated_at,external_key,staff_code,barcode_color,'
+                'name_color,name_label,service_start_date) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                stored,
+            )
+            c.commit()
+        customers = [dict(顧客コード='OLD1', 顧客名='札幌', 請求先コード='COMP-A', 削除フラグ='')]
+        expected = {'total': 201, 'changed': 150, 'same': 51}
+        for policy in ('skip', 'update'):
+            plan, *_ = self.preview(contract_rows=contract, customer_rows=customers, existing_kid_policy=policy)
+            self.assertEqual(plan['existing_kid_summary'], expected, policy)
+            self.assertEqual(len(plan['existing_kid_rows']), 200, policy)
+            self.assertEqual(plan['existing_kid_overflow'], 1, policy)
+            self.assertEqual(plan['existing_kid_rows'][0]['kid'], 'K0000', policy)
+            self.assertTrue(plan['existing_kid_rows'][0]['changed'], policy)
+            self.assertEqual(
+                plan['existing_kid_rows'][0]['changes'],
+                [dict(field='部署', before='別部署', after='営業部')],
+                policy,
+            )
+            same = next(row for row in plan['existing_kid_rows'] if row['kid'] == 'K0150')
+            self.assertFalse(same['changed'], policy)
+            self.assertEqual(same['changes'], [], policy)
+            shown = {row['kid'] for row in plan['existing_kid_rows']}
+            self.assertNotIn('K0200', shown, policy)
+            if policy == 'skip':
+                self.assertEqual(plan['counts']['skip_existing_kid'], 201)
+                self.assertEqual(plan['counts']['import_update'], 0)
+            else:
+                self.assertEqual(plan['counts']['skip_existing_kid'], 0)
+                self.assertEqual(plan['counts']['import_update'], 201)
+
     def test_department_source_ui_syntax_and_jsdom(self):
         import py_compile
         import subprocess
