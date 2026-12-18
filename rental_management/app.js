@@ -2586,18 +2586,6 @@
       <p class="legacy-import-summary">総行 ${n.rows || 0} ／ 取込 新規 ${n.import_new || 0}・更新 ${n.import_update || 0} ／ 削除フラグ ${n.deleted || 0} ／ 既存KIDスキップ ${n.skip_existing_kid || 0} ／ 未割当 ${n.skip_unmapped_customer || 0} ／ エラー ${n.errors || 0}</p>
       ${legacyCreateSummary(p)}
       <p class="muted">振り分け（コード数／着用者）: 自動 ${n.assign_auto_codes || 0}/${n.assign_auto_wearers || 0}・候補複数 ${n.assign_ambiguous_codes || 0}/${n.assign_ambiguous_wearers || 0}・一致なし ${n.assign_none_codes || 0}/${n.assign_none_wearers || 0}・手選択 ${n.assign_manual_codes || 0}/${n.assign_manual_wearers || 0} ／ 顧客マスタ削除行 ${n.customer_master_deleted || 0}</p>
-      <label>同じKIDが既にあるとき
-        <select id="legacy-kid-policy">
-          <option value="skip"${p.existing_kid_policy === 'skip' ? ' selected' : ''}>飛ばす</option>
-          <option value="update"${p.existing_kid_policy === 'update' ? ' selected' : ''}>更新する</option>
-        </select>
-      </label>
-      <label>管理番号
-        <select id="legacy-employee-code-mode">
-          <option value="auto"${(p.employee_code_mode || 'auto') === 'auto' ? ' selected' : ''}>個人コードから取り出す</option>
-          <option value="none"${p.employee_code_mode === 'none' ? ' selected' : ''}>取り込まない（空欄にする）</option>
-        </select>
-      </label>
       <h3>旧顧客コードの行き先</h3>
       <div class="legacy-import-map">${mapRows || '<p class="muted">ありません。</p>'}</div>
       ${legacyDepartmentGroups(p)}
@@ -2612,15 +2600,6 @@
         <button type="button" id="legacy-import-refresh">プレビューを更新</button>
         <button type="button" id="legacy-import-clear">やめる</button>
       </div>`;
-    $('#legacy-kid-policy')?.addEventListener('change', () => {
-      legacyPreview.existing_kid_policy = $('#legacy-kid-policy').value;
-      runLegacyPreview(true);
-    });
-    $('#legacy-employee-code-mode')?.addEventListener('change', () => {
-      if (!legacyPreview) return;
-      legacyPreview.employee_code_mode = $('#legacy-employee-code-mode').value;
-      runLegacyPreview(true);
-    });
     out.querySelectorAll('[data-legacy-map-open]').forEach((btn) => {
       btn.addEventListener('click', () => openLegacyCustomerPick(btn.getAttribute('data-legacy-map-open')));
     });
@@ -3280,6 +3259,15 @@
     }
   }
 
+  function onLegacyImportOptionChange() {
+    if (!legacyPreview) return;
+    const policy = $('#legacy-kid-policy');
+    const mode = $('#legacy-employee-code-mode');
+    if (policy) legacyPreview.existing_kid_policy = policy.value;
+    if (mode) legacyPreview.employee_code_mode = mode.value;
+    runLegacyPreview(true);
+  }
+
   $('#legacy-import-file')?.addEventListener('change', () => {
     legacyFile = $('#legacy-import-file').files?.[0] || null;
     legacyRaw = '';
@@ -3293,6 +3281,8 @@
     renderLegacyPreview();
   });
   $('#legacy-import-preview')?.addEventListener('click', () => runLegacyPreview(false));
+  $('#legacy-kid-policy')?.addEventListener('change', onLegacyImportOptionChange);
+  $('#legacy-employee-code-mode')?.addEventListener('change', onLegacyImportOptionChange);
   $('#legacy-dept-customer-file')?.addEventListener('change', () => {
     deptCustomerFile = $('#legacy-dept-customer-file').files?.[0] || null;
     deptCustomerRaw = '';
