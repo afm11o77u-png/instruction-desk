@@ -170,7 +170,13 @@ label.off-master-size.checklabel input{width:auto;max-width:none}
 #idcode-product-pick .customer-list-header button{flex:none}
 #idcode-product-pick-target{margin:4px 0 0;font-size:13px;line-height:1.45;white-space:pre-line;overflow-wrap:anywhere}
 #legacy-customer-pick .customer-list-tools,#idcode-product-pick .customer-list-tools{margin-bottom:12px}
+#legacy-customer-create{display:grid;gap:8px;margin:0 0 12px;padding-bottom:12px;border-bottom:1px solid #e3ebe5}
+#legacy-customer-create label{display:grid;gap:4px}
+#legacy-customer-create .legacy-create-actions{display:flex;justify-content:flex-end}
+.legacy-dept-choice{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.legacy-dept-choice select,.legacy-dept-choice input{width:auto;max-width:100%;min-width:8rem}
 #legacy-customer-pick-list,#idcode-product-pick-list{display:grid;gap:6px;max-height:50vh;overflow:auto}
+#legacy-customer-pick-list{max-height:32vh}
 #legacy-customer-pick-list button,#idcode-product-pick-list button{text-align:left}
 #idcode-product-pick-list button{line-height:1.45;white-space:normal;overflow-wrap:anywhere}
 .idcode-map-actions{display:flex;flex-wrap:wrap;gap:6px}

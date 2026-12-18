@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import sqlite3
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -1250,8 +1251,8 @@ class LegacyImportTest(unittest.TestCase):
         app = (root / 'rental_management' / 'app.js').read_text(encoding='utf-8')
         self.assertNotIn('name="legacy-department-source"', html)
         self.assertNotIn('legacy-dept-source', html)
-        self.assertIn('/rental/app.js?v=20261218_wearer_err_detail', html)
-        self.assertIn('/rental/style.css?v=20261215_customer_band', html)
+        self.assertIn('/rental/app.js?v=20261218_wearer_create_site_dept', html)
+        self.assertIn('/rental/style.css?v=20261218_wearer_create_site_dept', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertNotIn('legacyDepartmentSource', app)
         self.assertNotIn('department_source:', app)
@@ -1586,6 +1587,347 @@ class LooseSiteMatchTest(unittest.TestCase):
         )
         self.assertEqual(manual['1234']['source'], 'manual')
         self.assertEqual(manual['1234']['site_id'], 'remembered')
+
+
+class LegacyCreateSiteDeptTest(LegacyImportTest):
+    """未登録の拠点・部署を、プレビューの指定どおり取り込みと同時に作る。"""
+
+    def setUp(self):
+        super().setUp()
+        import web_requests as w
+        stock_root = Path(__file__).resolve().parents[1] / 'stock-desk'
+        if str(stock_root) not in sys.path:
+            sys.path.append(str(stock_root))
+        import stock
+        self.stock = stock
+        self.desk = sqlite3.connect(Path(self.temp.name) / 'desk.sqlite3')
+        self.desk.row_factory = sqlite3.Row
+        w.schema(self.desk)
+        self.desk.execute('CREATE TABLE IF NOT EXISTS customer_accounts(id INTEGER PRIMARY KEY)')
+        payload = dict(
+            nodes=self.org['nodes'],
+            customer_scopes=[],
+            staff_scopes=[],
+            request_pages=[],
+        )
+        self.desk.execute(
+            'UPDATE web_request_org_settings SET payload=?, version=1 WHERE id=1',
+            (json.dumps(payload, ensure_ascii=False),),
+        )
+        self.desk.commit()
+        self.org['version'] = 1
+        self.stock_path = Path(self.temp.name) / 'stock.sqlite3'
+        with self.stock.connect(self.stock_path) as connection:
+            self.stock.initialize(connection)
+            self.stock.save_customer(connection, dict(name='会社A', active=True))
+            self.stock.save_customer(connection, dict(name='会社B', active=True))
+
+    def tearDown(self):
+        self.desk.close()
+        super().tearDown()
+
+    def preview_with(self, contract, customers, **extra):
+        body = dict(
+            file=_b64(_xlsx(contract)), filename='contract.xlsx',
+            customer_file=_b64(_cust(customers)), customer_filename='customer.xlsx',
+            **extra,
+        )
+        return legacy.preview(self.path, self.data, body, org=self.org, desk=self.desk), body
+
+    def apply_plan(self, body, plan):
+        return legacy.apply(
+            self.path, self.data, self.owner,
+            dict(
+                body, confirm=True,
+                file_hash=plan['file_hash'],
+                customer_file_hash=plan['customer_file_hash'],
+                site_map=plan['site_map'],
+                versions=plan['versions'],
+                existing_kid_policy='skip',
+                expected=dict(
+                    import_new=plan['counts']['import_new'],
+                    import_update=plan['counts']['import_update'],
+                    errors=plan['counts']['errors'],
+                ),
+            ),
+            backup_dir=self.backup, org=self.org, desk=self.desk, stock_path=self.stock_path,
+        )
+
+    def org_nodes(self):
+        import web_request_organizations as organizations
+        return organizations.read(self.desk)['nodes']
+
+    def library_names(self, customer_id):
+        import web_request_department_registry as registry
+        import web_requests as w
+        lib = registry.library(self.desk, w.read_config(self.desk, customer_id))
+        return [dep['name'] for dep in lib['draft']['departments']]
+
+    def target_ids(self, node_id):
+        row = self.desk.execute(
+            'SELECT department_ids FROM web_request_department_targets WHERE node_id=?',
+            (node_id,),
+        ).fetchone()
+        if row is None:
+            return []
+        return json.loads(row['department_ids'])
+
+    def wearer(self, employee_code):
+        with r.connection(self.path) as connection:
+            row = connection.execute(
+                'SELECT customer_id, site_id, department FROM wearers WHERE employee_code=?',
+                (employee_code,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def saved_site(self, old_code):
+        with r.connection(self.path) as connection:
+            row = connection.execute(
+                'SELECT customer_id, site_id FROM legacy_import_customer_map WHERE old_code=?',
+                (old_code,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def snapshot(self):
+        org = self.desk.execute(
+            'SELECT version, payload FROM web_request_org_settings WHERE id=1'
+        ).fetchone()
+        with self.stock.connect(self.stock_path) as connection:
+            customers = connection.execute('SELECT COUNT(*) FROM customers').fetchone()[0]
+        return org['version'], org['payload'], customers
+
+    def contract_row(self, kid, code, department, personal, name):
+        return dict(
+            KID=kid, 顧客コード=code, 契約区分='P', 部署名=department,
+            個人コード=personal, 個人名=name, レンタル開始日='2024-04-01',
+        )
+
+    def test_new_site_under_existing_company_registers_site_department_and_wearer(self):
+        contract = [self.contract_row('N1', 'NEW1', '総務', '1501帯広', '帯広')]
+        customers = [dict(顧客コード='NEW1', 顧客名='帯広店', 請求先コード='', 削除フラグ='')]
+        site_map = {'NEW1': dict(create='site', customer_id=1, site_name='帯広店', office_code='NEW1')}
+        before = self.snapshot()
+        plan, body = self.preview_with(contract, customers, site_map=site_map)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(plan['creates'], dict(companies=0, sites=1, departments=1))
+        self.assertEqual(plan['counts']['import_new'], 1)
+        self.assertEqual(plan['counts']['errors'], 0)
+        self.assertEqual(plan['old_customers'][0]['source'], 'create_site')
+        self.assertEqual(plan['site_map']['NEW1']['create'], 'site')
+        self.assertEqual(plan['site_map']['NEW1']['site_name'], '帯広店')
+        self.assertEqual(plan['site_map']['NEW1']['company_name'], '会社A')
+        self.apply_plan(body, plan)
+        site = next(node for node in self.org_nodes() if node['kind'] == 'site' and node['name'] == '帯広店')
+        self.assertEqual(site['parent_id'], 'co1')
+        self.assertEqual(site['customer_id'], 1)
+        self.assertEqual(site['office_code'], 'NEW1')
+        self.assertEqual(site['site_type'], '事業所')
+        self.assertIn('総務', self.library_names(1))
+        self.assertTrue(self.target_ids(site['id']))
+        wearer = self.wearer('1501')
+        self.assertEqual(wearer['customer_id'], 1)
+        self.assertEqual(wearer['site_id'], site['id'])
+        self.assertEqual(wearer['department'], '総務')
+        self.assertEqual(self.saved_site('NEW1'), dict(customer_id=1, site_id=site['id']))
+
+    def test_new_company_and_site_register_together(self):
+        contract = [self.contract_row('NC', 'NEWC', '営業', '1601北見', '北見')]
+        customers = [dict(顧客コード='NEWC', 顧客名='北見店', 請求先コード='', 削除フラグ='')]
+        site_map = {
+            'NEWC': dict(create='company', company_name='北見商事', site_name='北見店', office_code='NEWC'),
+        }
+        before = self.snapshot()
+        plan, body = self.preview_with(contract, customers, site_map=site_map)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(plan['creates'], dict(companies=1, sites=1, departments=1))
+        self.assertEqual(plan['old_customers'][0]['source'], 'create_company')
+        self.assertEqual(plan['site_map']['NEWC']['company_name'], '北見商事')
+        self.apply_plan(body, plan)
+        nodes = self.org_nodes()
+        company = next(node for node in nodes if node['kind'] == 'company' and node['name'] == '北見商事')
+        site = next(node for node in nodes if node['kind'] == 'site' and node['name'] == '北見店')
+        self.assertNotIn(company['customer_id'], (1, 2))
+        self.assertEqual(site['parent_id'], company['id'])
+        self.assertEqual(site['customer_id'], company['customer_id'])
+        self.assertEqual(site['office_code'], 'NEWC')
+        self.assertEqual(site['site_type'], '事業所')
+        with self.stock.connect(self.stock_path) as connection:
+            row = connection.execute('SELECT id FROM customers WHERE name=?', ('北見商事',)).fetchone()
+        self.assertEqual(row['id'], company['customer_id'])
+        self.assertEqual(self.library_names(company['customer_id']), ['営業'])
+        self.assertTrue(self.target_ids(site['id']))
+        wearer = self.wearer('1601')
+        self.assertEqual(wearer['customer_id'], company['customer_id'])
+        self.assertEqual(wearer['site_id'], site['id'])
+        self.assertEqual(wearer['department'], '営業')
+        self.assertEqual(
+            self.saved_site('NEWC'),
+            dict(customer_id=company['customer_id'], site_id=site['id']),
+        )
+
+    def test_fold_unregistered_department_into_existing_department(self):
+        import web_requests as w
+        kept = w.default_config()
+        kept['departments'] = [dict(id='dep-sales', name='営業部', contracts=[])]
+        self.desk.execute(
+            'INSERT INTO web_request_department_library(customer_id,version,config) VALUES(1,1,?)',
+            (json.dumps(kept, ensure_ascii=False),),
+        )
+        self.desk.execute(
+            'INSERT INTO web_request_department_targets(node_id,customer_id,version,department_ids) VALUES(?,?,?,?)',
+            ('site-sap', 1, 1, json.dumps(['dep-sales'])),
+        )
+        self.desk.commit()
+        contract = [self.contract_row('NF', 'OLD1', '製造', '1701札幌', '札幌')]
+        customers = [dict(顧客コード='OLD1', 顧客名='札幌店', 請求先コード='', 削除フラグ='')]
+        site_map = {'OLD1': dict(customer_id=1, site_id='site-sap')}
+        edited = [dict(site_id='site-sap', old_code='', original='製造', name='営業部')]
+        plan, body = self.preview_with(
+            contract, customers, site_map=site_map, department_names=edited,
+        )
+        self.assertEqual(plan['creates'], dict(companies=0, sites=0, departments=0))
+        shown = plan['department_groups'][0]['rows'][0]
+        self.assertEqual(shown['name'], '営業部')
+        self.assertEqual(shown['status'], '割当済み')
+        self.assertEqual(plan['department_groups'][0]['existing_departments'], ['営業部'])
+        self.apply_plan(body, plan)
+        self.assertEqual(self.library_names(1), ['営業部'])
+        self.assertEqual(self.target_ids('site-sap'), ['dep-sales'])
+        wearer = self.wearer('1701')
+        self.assertEqual(wearer['site_id'], 'site-sap')
+        self.assertEqual(wearer['department'], '営業部')
+        self.assertEqual(self.saved_site('OLD1'), dict(customer_id=1, site_id='site-sap'))
+
+    def test_preview_create_counts_dedupe_companies_sites_and_departments(self):
+        import web_requests as w
+        kept = w.default_config()
+        kept['departments'] = [dict(id='dep-sales', name='営業部', contracts=[])]
+        self.desk.execute(
+            'INSERT INTO web_request_department_library(customer_id,version,config) VALUES(1,1,?)',
+            (json.dumps(kept, ensure_ascii=False),),
+        )
+        self.desk.execute(
+            'INSERT INTO web_request_department_targets(node_id,customer_id,version,department_ids) VALUES(?,?,?,?)',
+            ('site-sap', 1, 1, json.dumps(['dep-sales'])),
+        )
+        self.desk.commit()
+        rows = [
+            ('A1', '帯広店', '総務', '1801帯', '帯一'),
+            ('A7', '帯広店', '総務', '1807帯', '帯七'),
+            ('A2', '北見店', '営業', '1802北', '北二'),
+            ('A3', '北見店', '経理', '1803北', '北三'),
+            ('A4', '網走店', '製造', '1804網', '網四'),
+            ('A5', '札幌店', '品質', '1805札', '札五'),
+            ('A6', '札幌店', '経理', '1806札', '札六'),
+            ('SKIP', '対象外店', '総務', '1808外', '外八'),
+        ]
+        contract = [
+            self.contract_row('K' + code, code, department, personal, name)
+            for code, _store, department, personal, name in rows
+        ]
+        customers = [
+            dict(顧客コード=code, 顧客名=store, 請求先コード='', 削除フラグ='')
+            for code, store, _department, _personal, _name in rows
+        ]
+        site_map = {
+            'A1': dict(create='site', customer_id=1, site_name='帯広店', office_code='A1'),
+            'A7': dict(create='site', customer_id=1, site_name='帯広店', office_code='A1'),
+            'A2': dict(create='company', company_name='北見商事', site_name='北見店', office_code='A2'),
+            'A3': dict(create='company', company_name='北見商事', site_name='北見店', office_code='A2'),
+            'A4': dict(create='company', company_name='北見商事', site_name='網走店', office_code='A4'),
+            'A5': dict(customer_id=1, site_id='site-sap'),
+            'A6': dict(customer_id=1, site_id='site-sap'),
+            'SKIP': None,
+        }
+        edited = [dict(site_id='site-sap', old_code='', original='経理', name='営業部')]
+        before = self.snapshot()
+        plan, _body = self.preview_with(
+            contract, customers, site_map=site_map, department_names=edited,
+        )
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(plan['creates'], dict(companies=1, sites=3, departments=5))
+        self.assertEqual(plan['counts']['import_new'], 7)
+        self.assertEqual(plan['counts']['skip_unmapped_customer'], 1)
+        by_code = {row['old_code']: row for row in plan['old_customers']}
+        self.assertEqual(by_code['A1']['site_id'], by_code['A7']['site_id'])
+        self.assertEqual(by_code['A2']['site_id'], by_code['A3']['site_id'])
+        self.assertNotEqual(by_code['A2']['site_id'], by_code['A4']['site_id'])
+        self.assertEqual(by_code['A2']['customer_id'], by_code['A4']['customer_id'])
+        self.assertLess(by_code['A2']['customer_id'], 0)
+        names = {
+            (row['site_id'], item['name'], item['status'])
+            for row in plan['department_groups']
+            for item in row['rows']
+        }
+        self.assertIn((by_code['A2']['site_id'], '営業', '新規部署'), names)
+        self.assertIn((by_code['A2']['site_id'], '経理', '新規部署'), names)
+        self.assertIn(('site-sap', '営業部', '割当済み'), names)
+        self.assertNotIn(('site-sap', '経理', '新規部署'), names)
+
+    def desk_records(self):
+        nodes = [
+            (node['id'], node['kind'], node['name'], node.get('customer_id'))
+            for node in self.org_nodes()
+        ]
+        libraries = [
+            (row['customer_id'], row['config'])
+            for row in self.desk.execute(
+                'SELECT customer_id, config FROM web_request_department_library ORDER BY customer_id'
+            )
+        ]
+        targets = [
+            (row['node_id'], row['customer_id'], row['department_ids'])
+            for row in self.desk.execute(
+                'SELECT node_id, customer_id, department_ids FROM web_request_department_targets ORDER BY node_id'
+            )
+        ]
+        with self.stock.connect(self.stock_path) as connection:
+            customers = [
+                row['name'] for row in connection.execute('SELECT name FROM customers ORDER BY id')
+            ]
+        with r.connection(self.path) as connection:
+            wearers = connection.execute('SELECT COUNT(*) FROM wearers').fetchone()[0]
+        return nodes, libraries, targets, customers, wearers
+
+    def assert_wearer_failure_leaves_nothing(self, plan, body, employee_code, old_code):
+        before = self.desk_records()
+        with patch(
+            'rental_management.legacy_import.rental.import_wearer_on_connection',
+            side_effect=ValueError('着用者の書き込みに失敗しました'),
+        ) as failed:
+            with self.assertRaises(ValueError) as ctx:
+                self.apply_plan(body, plan)
+        self.assertIn('着用者の書き込みに失敗しました', str(ctx.exception))
+        self.assertTrue(failed.called)
+        self.assertEqual(self.desk_records(), before)
+        self.assertIsNone(self.wearer(employee_code))
+        self.assertIsNone(self.saved_site(old_code))
+
+    def test_wearer_failure_drops_new_site_and_department(self):
+        contract = [self.contract_row('NF1', 'FAIL1', '総務', '1901帯広', '帯広')]
+        customers = [dict(顧客コード='FAIL1', 顧客名='帯広店', 請求先コード='', 削除フラグ='')]
+        site_map = {'FAIL1': dict(create='site', customer_id=1, site_name='帯広店', office_code='FAIL1')}
+        plan, body = self.preview_with(contract, customers, site_map=site_map)
+        self.assertEqual(plan['creates'], dict(companies=0, sites=1, departments=1))
+        self.assert_wearer_failure_leaves_nothing(plan, body, '1901', 'FAIL1')
+        self.assertFalse(any(node['name'] == '帯広店' for node in self.org_nodes()))
+        self.assertEqual(self.library_names(1), [])
+
+    def test_wearer_failure_drops_new_company_site_and_department(self):
+        contract = [self.contract_row('NF2', 'FAIL2', '営業', '1902北見', '北見')]
+        customers = [dict(顧客コード='FAIL2', 顧客名='北見店', 請求先コード='', 削除フラグ='')]
+        site_map = {
+            'FAIL2': dict(create='company', company_name='北見商事', site_name='北見店', office_code='FAIL2'),
+        }
+        plan, body = self.preview_with(contract, customers, site_map=site_map)
+        self.assertEqual(plan['creates'], dict(companies=1, sites=1, departments=1))
+        self.assert_wearer_failure_leaves_nothing(plan, body, '1902', 'FAIL2')
+        names = {node['name'] for node in self.org_nodes()}
+        self.assertNotIn('北見商事', names)
+        self.assertNotIn('北見店', names)
+        with self.stock.connect(self.stock_path) as connection:
+            row = connection.execute('SELECT id FROM customers WHERE name=?', ('北見商事',)).fetchone()
+        self.assertIsNone(row)
 
 
 if __name__ == '__main__':
