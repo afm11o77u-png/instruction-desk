@@ -1405,6 +1405,128 @@ def _error_summary(errors):
     return summary
 
 
+_EXISTING_KID_LIMIT = 200
+_EXISTING_KID_FIELDS = (
+    ('拠点', 'site'),
+    ('部署', 'department'),
+    ('個人名', 'name'),
+    ('管理番号', 'employee_code'),
+    ('状態', 'status'),
+    ('開始日', 'service_start_date'),
+    ('退社日', 'left_date'),
+    ('ネームラベル', 'name_label'),
+    ('社員番号', 'staff_code'),
+    ('バーコード色', 'barcode_color'),
+    ('ネーム色', 'name_color'),
+    ('特記', 'notes'),
+)
+
+
+def _kid_text(value):
+    if value is None:
+        return ''
+    return str(value)
+
+
+def _site_labels(org, assignments):
+    """拠点IDから表示名。これから作る拠点は予定の名前を使う。"""
+    labels = {}
+    for node in (org.get('nodes') or []):
+        if not isinstance(node, dict) or not node.get('id'):
+            continue
+        labels[node['id']] = node.get('name') or ''
+    for assign in (assignments or {}).values():
+        if not isinstance(assign, dict):
+            continue
+        created = assign.get('create')
+        if not isinstance(created, dict):
+            continue
+        pending = created.get('pending_site_id')
+        if pending and not labels.get(pending):
+            labels[pending] = created.get('site_name') or ''
+    return labels
+
+
+def _site_label(labels, site_id):
+    if not site_id:
+        return ''
+    name = labels.get(site_id) or ''
+    if name:
+        return str(name)
+    return str(site_id)
+
+
+def _customer_label(customers, customer_id):
+    for customer in customers or []:
+        if isinstance(customer, dict) and _same_customer(customer.get('id'), customer_id):
+            return str(customer.get('name') or '')
+    return ''
+
+
+def _file_kid_values(cells, *, name, department, employee_code, site_label, left, service_start, end_date, name_label):
+    parsed = split_notes(cells.get('特記事項'))
+    return dict(
+        site=_kid_text(site_label),
+        department=_kid_text(department),
+        name=_kid_text(name),
+        employee_code=_kid_text(employee_code),
+        status='退職' if left else '在籍',
+        service_start_date=_kid_text(service_start),
+        left_date=_kid_text(end_date if left else ''),
+        name_label=_kid_text(name_label),
+        staff_code=_kid_text(parsed['staff_code']),
+        barcode_color=_kid_text(parsed['barcode_color']),
+        name_color=_kid_text(parsed['name_color']),
+        notes=_kid_text(parsed['notes']),
+    )
+
+
+def _stored_kid_values(existing, labels):
+    return dict(
+        site=_site_label(labels, existing.get('site_id')),
+        department=_kid_text(existing.get('department')),
+        name=_kid_text(existing.get('name')),
+        employee_code=_kid_text(existing.get('employee_code')),
+        status=_kid_text(existing.get('status')),
+        service_start_date=_kid_text(existing.get('service_start_date')),
+        left_date=_kid_text(existing.get('left_date')),
+        name_label=_kid_text(existing.get('name_label')),
+        staff_code=_kid_text(existing.get('staff_code')),
+        barcode_color=_kid_text(existing.get('barcode_color')),
+        name_color=_kid_text(existing.get('name_color')),
+        notes=_kid_text(existing.get('notes')),
+    )
+
+
+def _existing_kid_row(row_no, kid, customer_name, site_name, before, after):
+    changes = []
+    for label, key in _EXISTING_KID_FIELDS:
+        old = before.get(key) or ''
+        new = after.get(key) or ''
+        if old != new:
+            changes.append(dict(field=label, before=old, after=new))
+    return dict(
+        row=row_no,
+        kid=kid,
+        customer_name=customer_name,
+        site_name=site_name,
+        existing_name=before.get('name') or '',
+        new_name=after.get('name') or '',
+        changed=bool(changes),
+        changes=changes,
+    )
+
+
+def _existing_kid_preview(rows):
+    changed = sum(1 for row in rows if row['changed'])
+    total = len(rows)
+    return dict(
+        existing_kid_rows=rows[:_EXISTING_KID_LIMIT],
+        existing_kid_overflow=max(0, total - _EXISTING_KID_LIMIT),
+        existing_kid_summary=dict(total=total, changed=changed, same=total - changed),
+    )
+
+
 def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_policy='skip', department_names=None, desk=None):
     if existing_kid_policy not in ('skip', 'update'):
         raise ValueError('既存KIDの扱いを確認してください。')
@@ -1461,6 +1583,8 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
     code_departments = {}
     department_register = []
     register_seen = set()
+    site_labels = _site_labels(org, assignments)
+    existing_kid_matches = []
 
     with rental.connection(path) as c:
         for row_no, cells in table:
@@ -1575,6 +1699,25 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
                         row_no, '既存の着用者と顧客が一致しません', 'KID: %s' % kid, fields, employee_code,
                     ))
                     continue
+                file_site = _site_label(site_labels, site_id)
+                existing_kid_matches.append(_existing_kid_row(
+                    row_no,
+                    kid,
+                    _customer_label(customers, target_cid),
+                    file_site,
+                    _stored_kid_values(existing, site_labels),
+                    _file_kid_values(
+                        cells,
+                        name=name,
+                        department=department,
+                        employee_code=employee_code,
+                        site_label=file_site,
+                        left=left,
+                        service_start=service_start,
+                        end_date=end_date,
+                        name_label=name_label,
+                    ),
+                ))
                 if existing_kid_policy == 'skip':
                     if department and dept_status and dept_status != '割当済み':
                         token = (target_cid, site_id, _compact_key(department))
@@ -1878,6 +2021,7 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
         dict(row=a['row'], employee_code=a['payload'].get('employee_code') or '')
         for a in actions
     ]
+    kid_preview = _existing_kid_preview(existing_kid_matches)
     return dict(
         actions=actions,
         errors=errors[:200],
@@ -1885,6 +2029,9 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
         error_summary=_error_summary(errors),
         employee_codes=employee_codes[:200],
         employee_code_overflow=max(0, len(employee_codes) - 200),
+        existing_kid_rows=kid_preview['existing_kid_rows'],
+        existing_kid_overflow=kid_preview['existing_kid_overflow'],
+        existing_kid_summary=kid_preview['existing_kid_summary'],
         counts=counts,
         unknown_service_types=[{'value': k, 'count': v} for k, v in sorted(unknown_types.items(), key=lambda x: (-x[1], x[0]))],
         old_customers=old_customers,
