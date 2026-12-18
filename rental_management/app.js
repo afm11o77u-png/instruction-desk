@@ -65,6 +65,11 @@
   let structureCache = null;
   let structureView = 'all';
   let structureCategoryKey = null;
+  const WEARER_UNASSIGNED_SITE = '__unassigned__';
+  let wearerSiteId = '';
+  let wearerSiteUnassigned = 0;
+  let wearerSiteCountsLoaded = false;
+  let wearerListDefaultsPending = false;
 
   const titles = {
     contracts: '契約台帳',
@@ -1091,6 +1096,107 @@
     if (lead) lead.textContent = descriptions.uniforms;
   }
 
+  function customerSites() {
+    const id = Number(selectedCustomerId);
+    if (!id) return [];
+    return (catalog.sites || []).filter((s) => Number(s.customer_id) === id);
+  }
+
+  function wearerSiteChoices() {
+    const choices = customerSites().map((s) => ({ id: String(s.id), name: s.name || '' }));
+    if (wearerSiteUnassigned >= 1) choices.push({ id: WEARER_UNASSIGNED_SITE, name: '拠点未設定' });
+    return choices;
+  }
+
+  function assignDefaultWearerSite() {
+    const sites = customerSites();
+    wearerSiteUnassigned = 0;
+    wearerSiteCountsLoaded = false;
+    wearerSiteId = sites.length ? String(sites[0].id) : WEARER_UNASSIGNED_SITE;
+  }
+
+  function wearerSiteButtonName() {
+    const choice = wearerSiteChoices().find((c) => c.id === wearerSiteId);
+    if (choice) return choice.name || '拠点';
+    if (!wearerSiteCountsLoaded && wearerSiteId === WEARER_UNASSIGNED_SITE && !customerSites().length) return '拠点未設定';
+    const site = customerSites().find((s) => String(s.id) === wearerSiteId);
+    if (site) return site.name || '拠点';
+    return '—';
+  }
+
+  function syncWearerSitePicker() {
+    const wrap = $('#wearer-site-wrap');
+    const btn = $('#wearer-site-btn');
+    const pop = $('#wearer-site-pop');
+    if (!wrap) return;
+    const show = tab === 'uniforms' && !!selectedCustomerId && !$('#ledger').hidden;
+    wrap.hidden = !show;
+    if (!show) {
+      if (pop) pop.hidden = true;
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    if (btn) {
+      btn.textContent = '拠点：' + wearerSiteButtonName() + ' ▾';
+      btn.setAttribute('aria-expanded', pop && !pop.hidden ? 'true' : 'false');
+    }
+  }
+
+  function renderWearerSiteOptions() {
+    const box = $('#wearer-site-options');
+    const input = $('#wearer-site-search');
+    if (!box) return;
+    const term = normalize(input?.value || '');
+    const choices = wearerSiteChoices().filter((c) => !term || normalize(c.name).includes(term));
+    box.innerHTML = choices.length
+      ? choices.map((c) =>
+        `<div role="option" data-wearer-site="${esc(c.id)}" aria-selected="${c.id === wearerSiteId}">${esc(c.name)}</div>`
+      ).join('')
+      : '<div class="customer-no-match" role="status">一致する拠点がありません</div>';
+  }
+
+  function setWearerSitePop(open) {
+    const pop = $('#wearer-site-pop');
+    const btn = $('#wearer-site-btn');
+    if (!pop) return;
+    pop.hidden = !open;
+    if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+      const search = $('#wearer-site-search');
+      if (search) search.value = '';
+      renderWearerSiteOptions();
+      search?.focus();
+    }
+  }
+
+  function rememberWearerSiteCounts(result) {
+    const raw = Number(result && result.site_counts && result.site_counts.unassigned);
+    wearerSiteUnassigned = Number.isFinite(raw) && raw > 0 ? raw : 0;
+    wearerSiteCountsLoaded = true;
+    syncWearerSitePicker();
+    const pop = $('#wearer-site-pop');
+    if (pop && !pop.hidden) renderWearerSiteOptions();
+  }
+
+  function wearerListSiteId() {
+    if (wearerSiteId) return wearerSiteId;
+    const sites = customerSites();
+    if (sites.length) return String(sites[0].id);
+    return WEARER_UNASSIGNED_SITE;
+  }
+
+  function selectWearerSite(nextId) {
+    if (!nextId || nextId === wearerSiteId) return;
+    wearerSiteId = nextId;
+    page = 1;
+    selectedWearerId = null;
+    selectedWearer = null;
+    activeLoans = [];
+    renderUniformsPanel();
+    syncWearerSitePicker();
+    refresh();
+  }
+
   function syncWorkspaceChrome() {
     const hasCustomer = !!selectedCustomerId;
     const importing = showImport();
@@ -1150,13 +1256,16 @@
       }[tab] || [];
       const currentStatus = $('#status').value;
       $('#status').innerHTML = '<option value="">すべて</option>' + states.map((x) => `<option>${x}</option>`).join('');
-      if (states.includes(currentStatus)) $('#status').value = currentStatus;
+      if (wearerListDefaultsPending && states.includes('在籍')) $('#status').value = '在籍';
+      else if (states.includes(currentStatus)) $('#status').value = currentStatus;
+      wearerListDefaultsPending = false;
       $('#status').disabled = !states.length;
       $('#search').disabled = false;
     }
     syncStructurePanel();
     syncUniformsChrome();
     syncUnitsPrintBar();
+    syncWearerSitePicker();
   }
 
   async function refresh() {
@@ -1178,8 +1287,10 @@
       }
       const entity = ledgerEntity();
       const query = { page, q: $('#search').value, status: $('#status').value };
+      if (tab === 'uniforms') query.site_id = wearerListSiteId();
       const result = await records(entity, query);
       if (current !== ticket) return;
+      if (entity === 'wearers') rememberWearerSiteCounts(result);
       rows = result.rows;
       total = result.total;
       renderRows();
@@ -1205,7 +1316,17 @@
     unitPool = [];
     page = 1;
     if ($('#search')) $('#search').value = '';
-    if ($('#status')) $('#status').value = '';
+    const pop = $('#wearer-site-pop');
+    if (pop) pop.hidden = true;
+    const siteSearch = $('#wearer-site-search');
+    if (siteSearch) siteSearch.value = '';
+    if (tab === 'uniforms') {
+      assignDefaultWearerSite();
+      wearerListDefaultsPending = true;
+    } else if ($('#status')) {
+      $('#status').value = '';
+      wearerListDefaultsPending = false;
+    }
   }
 
   function selectCustomer(id, nextTab = defaultTab(), { historyMode = 'push', keepImport = false } = {}) {
@@ -1680,7 +1801,10 @@
       $('[name=site_id]').innerHTML = '<option value="">拠点未指定</option>' + options(catalog.sites.filter((s) => s.customer_id === customer));
       editor.selectedContracts = editor.row?.customer_id === customer ? (editor.row.contract_ids || []) : [];
       await loadWearerContracts();
-      $('[name=site_id]').value = editor.row?.site_id || '';
+      const keptSite = editor.row
+        ? (editor.row.site_id || '')
+        : (wearerSiteId && wearerSiteId !== WEARER_UNASSIGNED_SITE ? wearerSiteId : '');
+      $('[name=site_id]').value = keptSite;
     }
     if (editor.entity === 'unit') {
       const productSelect = $('[name=customer_product_id]');
@@ -3054,6 +3178,34 @@
     const pop = $('#structure-category-pop');
     if (pop) pop.hidden = true;
     paintStructure();
+  });
+
+  $('#wearer-site-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const pop = $('#wearer-site-pop');
+    if (!pop) return;
+    setWearerSitePop(pop.hidden);
+  });
+  $('#wearer-site-search')?.addEventListener('input', () => renderWearerSiteOptions());
+  $('#wearer-site-options')?.addEventListener('click', (e) => {
+    const opt = e.target?.closest?.('[data-wearer-site]');
+    if (!opt) return;
+    const next = opt.getAttribute('data-wearer-site') || '';
+    setWearerSitePop(false);
+    if (next && next !== wearerSiteId) selectWearerSite(next);
+  });
+  document.addEventListener('click', (e) => {
+    const wrap = $('#wearer-site-wrap');
+    const pop = $('#wearer-site-pop');
+    if (!wrap || !pop || pop.hidden) return;
+    if (wrap.contains(e.target)) return;
+    setWearerSitePop(false);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const pop = $('#wearer-site-pop');
+    if (!pop || pop.hidden) return;
+    setWearerSitePop(false);
   });
 
   document.addEventListener('click', (e) => {
