@@ -2498,6 +2498,13 @@
     host.innerHTML = buttons.join('') || '<p class="muted">候補の拠点がありません。</p>';
   }
 
+  function legacyErrorCustomer(e) {
+    const code = String(e?.old_customer_code || '').trim();
+    const customer = String(e?.customer_name || '').trim();
+    if (code && customer) return code + '・' + customer;
+    return code || customer;
+  }
+
   function renderLegacyPreview() {
     const out = $('#legacy-import-result');
     if (!out) return;
@@ -2519,11 +2526,18 @@
     }).join('');
     const unknown = (p.unknown_service_types || []).map((x) => `${esc(x.value)}（${x.count}）`).join('、') || 'なし';
     const notes = p.notes_split || {};
-    const errors = (p.errors || []).map((e) => [e.row + '行目', e.reason]);
+    const errors = Array.isArray(p.errors) ? p.errors : [];
     const errOverflow = p.error_overflow || Math.max(0, (n.errors || 0) - errors.length);
+    const summaryRows = (Array.isArray(p.error_summary) ? p.error_summary.slice() : [])
+      .sort((a, b) => (Number(b && b.count) || 0) - (Number(a && a.count) || 0));
+    const summaryHtml = summaryRows.length
+      ? `<p class="muted">理由ごとの内訳</p><div class="legacy-import-scroll"><table class="legacy-import-table"><thead><tr><th>理由</th><th>件数</th></tr></thead><tbody>${
+        summaryRows.map((s) => `<tr><td>${esc(s.reason || '')}</td><td>${esc(s.count)}</td></tr>`).join('')
+      }</tbody></table></div>`
+      : '';
     const errTable = errors.length
-      ? `<div class="legacy-import-scroll"><table class="legacy-import-table"><thead><tr><th>行</th><th>理由</th></tr></thead><tbody>${
-        errors.map((r) => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join('')
+      ? `<div class="legacy-import-scroll"><table class="legacy-import-table"><thead><tr><th>行</th><th>顧客（旧顧客コード・顧客名）</th><th>個人名</th><th>KID</th><th>理由</th><th>原因の値</th></tr></thead><tbody>${
+        errors.map((e) => `<tr><td>${esc((e.row ?? '') + '行目')}</td><td>${esc(legacyErrorCustomer(e))}</td><td>${esc(e.name || '')}</td><td>${esc(e.kid || '')}</td><td>${esc(e.reason || '')}</td><td>${esc(e.detail || '')}</td></tr>`).join('')
       }</tbody></table></div>${errOverflow ? `<p class="muted">ほかに${errOverflow}件（総数 ${n.errors || 0}）</p>` : ''}`
       : '<p class="muted">ありません。</p>';
     const codeRows = (p.employee_codes || []).map((e) => [e.row + '行目', e.employee_code || '（なし）']);
@@ -2551,7 +2565,7 @@
       <p class="muted">特記の振り分け: 社員番号 ${notes.staff_code || 0}・バーコード色 ${notes.barcode_color || 0}・ネーム色 ${notes.name_color || 0}・特記残 ${notes.notes || 0}</p>
       <p class="muted">管理番号なし ${n.employee_code_empty || 0}</p>
       <details><summary>取り出す管理番号（${(n.import_new || 0) + (n.import_update || 0)}）</summary>${codeTable}</details>
-      <details${errors.length ? ' open' : ''}><summary>エラー行（${n.errors || 0}）</summary>${errTable}</details>
+      <details${(errors.length || summaryRows.length) ? ' open' : ''}><summary>エラー行（${n.errors || 0}）</summary>${summaryHtml}${errTable}</details>
       <div class="legacy-import-actions">
         <button type="button" class="primary" id="legacy-import-apply" ${canApply ? '' : 'disabled'}>この内容で取り込む</button>
         <button type="button" id="legacy-import-refresh">プレビューを更新</button>

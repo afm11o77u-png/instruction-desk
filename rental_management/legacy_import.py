@@ -1369,6 +1369,42 @@ def _site_department_catalog(desk, org, customer_id, site_id, states, pending_na
     return library_names, assigned
 
 
+def _duplicate_row_text(rows):
+    """重複行の行番号。多いときは先頭5件と残り件数。"""
+    labels = ['%s行目' % n for n in sorted(rows)]
+    if len(labels) <= 5:
+        return ', '.join(labels)
+    return ', '.join(labels[:5]) + ('ほか%s件' % (len(labels) - 5))
+
+
+def _personal_detail(personal):
+    if personal:
+        return '個人コード: %s' % personal
+    return ''
+
+
+def _wearer_error(row_no, reason, detail, fields, employee_code=''):
+    return dict(
+        row=row_no,
+        reason=reason,
+        old_customer_code=fields.get('old_customer_code') or '',
+        customer_name=fields.get('customer_name') or '',
+        kid=fields.get('kid') or '',
+        name=fields.get('name') or '',
+        personal_code=fields.get('personal_code') or '',
+        employee_code=employee_code or '',
+        detail=detail or '',
+    )
+
+
+def _error_summary(errors):
+    """切り詰める前の全エラーを理由ごとに件数降順で集計する。"""
+    counts = Counter(item['reason'] for item in errors)
+    summary = [dict(reason=reason, count=count) for reason, count in counts.items()]
+    summary.sort(key=lambda item: -item['count'])
+    return summary
+
+
 def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_policy='skip', department_names=None, desk=None):
     if existing_kid_policy not in ('skip', 'update'):
         raise ValueError('既存KIDの扱いを確認してください。')
@@ -1445,42 +1481,68 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
             set_code = cell_text(cells.get('セットコード'))
             move_to = cell_text(cells.get('移動先'))
             name_label = cell_text(cells.get('ネームラベル出力名'))
+            fields = dict(
+                old_customer_code=old_code,
+                customer_name=(assignments.get(old_code) or {}).get('master_name') or '',
+                kid=kid,
+                name=name,
+                personal_code=personal,
+            )
 
             if not kid:
-                errors.append(dict(row=row_no, reason='KIDが空です'))
+                errors.append(_wearer_error(row_no, 'KIDが空です', _personal_detail(personal), fields))
                 continue
             if kid in duplicate_kids:
-                errors.append(dict(row=row_no, reason='ファイル内でKIDが重複しています'))
+                errors.append(_wearer_error(row_no, 'ファイル内でKIDが重複しています', 'KID: %s' % kid, fields))
                 continue
             if not name:
-                errors.append(dict(row=row_no, reason='個人名が空です'))
+                errors.append(_wearer_error(row_no, '個人名が空です', _personal_detail(personal), fields))
                 continue
             try:
                 employee_code = employee_from_personal(personal, name)
             except ValueError:
-                errors.append(dict(row=row_no, reason='管理番号が長すぎます'))
+                errors.append(_wearer_error(row_no, '管理番号が長すぎます', '個人コード: %s' % personal, fields))
                 continue
             try:
                 left = parse_left_flag(cells.get('退社フラグ'))
             except ValueError:
-                errors.append(dict(row=row_no, reason='退社フラグの値が解釈できません'))
+                errors.append(_wearer_error(
+                    row_no, '退社フラグの値が解釈できません',
+                    '退社フラグ: %s' % cell_text(cells.get('退社フラグ')),
+                    fields, employee_code,
+                ))
                 continue
             try:
                 service_start = as_day(cells.get('レンタル開始日'), 'レンタル開始日')
             except ValueError:
-                errors.append(dict(row=row_no, reason='レンタル開始日が日付として解釈できません'))
+                errors.append(_wearer_error(
+                    row_no, 'レンタル開始日が日付として解釈できません',
+                    'レンタル開始日: %s' % cell_text(cells.get('レンタル開始日')),
+                    fields, employee_code,
+                ))
                 continue
             try:
                 end_date = as_day(cells.get('レンタル終了日'), 'レンタル終了日')
             except ValueError:
-                errors.append(dict(row=row_no, reason='レンタル終了日が日付として解釈できません'))
+                errors.append(_wearer_error(
+                    row_no, 'レンタル終了日が日付として解釈できません',
+                    'レンタル終了日: %s' % cell_text(cells.get('レンタル終了日')),
+                    fields, employee_code,
+                ))
                 continue
             now = datetime.now().isoformat(timespec='seconds')
             try:
                 created_at = as_stamp(cells.get('データ作成日'), 'データ作成日', now)
                 updated_at = as_stamp(cells.get('データ更新日'), 'データ更新日', now)
             except ValueError:
-                errors.append(dict(row=row_no, reason='作成日または更新日が解釈できません'))
+                errors.append(_wearer_error(
+                    row_no, '作成日または更新日が解釈できません',
+                    '作成日: %s ／ 更新日: %s' % (
+                        cell_text(cells.get('データ作成日')),
+                        cell_text(cells.get('データ更新日')),
+                    ),
+                    fields, employee_code,
+                ))
                 continue
 
             assign = assignments.get(old_code) or {}
@@ -1496,13 +1558,22 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
                 desk, org, target_cid, site_id, department, dept_states, dept_pending,
             )
             if employee_code and (target_cid, employee_code) in duplicate_employees:
-                errors.append(dict(row=row_no, reason='同じ会社内で管理番号が重複しています'))
+                errors.append(_wearer_error(
+                    row_no, '同じ会社内で管理番号が重複しています',
+                    '管理番号「%s」（個人コード: %s／重複行: %s）' % (
+                        employee_code, personal,
+                        _duplicate_row_text(employee_rows.get((target_cid, employee_code), [row_no])),
+                    ),
+                    fields, employee_code,
+                ))
                 continue
 
             existing = find_by_kid(c, kid)
             if existing:
                 if existing['customer_id'] != target_cid:
-                    errors.append(dict(row=row_no, reason='既存の着用者と顧客が一致しません'))
+                    errors.append(_wearer_error(
+                        row_no, '既存の着用者と顧客が一致しません', 'KID: %s' % kid, fields, employee_code,
+                    ))
                     continue
                 if existing_kid_policy == 'skip':
                     if department and dept_status and dept_status != '割当済み':
@@ -1522,7 +1593,13 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
                 if clash:
                     same = existing and clash['id'] == existing['id']
                     if not same:
-                        errors.append(dict(row=row_no, reason='既存の着用者と管理番号が衝突しています'))
+                        errors.append(_wearer_error(
+                            row_no, '既存の着用者と管理番号が衝突しています',
+                            '管理番号「%s」（個人コード: %s／既存KID: %s）' % (
+                                employee_code, personal, clash['external_key'] or '',
+                            ),
+                            fields, employee_code,
+                        ))
                         continue
             if not employee_code:
                 employee_code_empty += 1
@@ -1805,6 +1882,7 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
         actions=actions,
         errors=errors[:200],
         error_overflow=max(0, len(errors) - 200),
+        error_summary=_error_summary(errors),
         employee_codes=employee_codes[:200],
         employee_code_overflow=max(0, len(employee_codes) - 200),
         counts=counts,
@@ -1913,7 +1991,7 @@ def _import_stock():
     except ImportError:
         root = Path(__file__).resolve().parents[1] / 'stock-desk'
         if str(root) not in sys.path:
-            sys.path.insert(0, str(root))
+            sys.path.append(str(root))
         import stock
         return stock
 
