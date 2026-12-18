@@ -131,7 +131,15 @@ function makeFetch(state) {
       }
     }
     if (u.includes('/api/rental/legacy_import_preview')) {
-      return { ok: true, json: async () => planFor(body) }
+      const plan = planFor(body)
+      const extra = state.errorPlan
+      if (extra) {
+        plan.errors = extra.errors
+        plan.error_summary = extra.error_summary
+        plan.error_overflow = extra.error_overflow || 0
+        plan.counts.errors = extra.total
+      }
+      return { ok: true, json: async () => plan }
     }
     if (u.includes('/api/rental/legacy_import')) {
       return { ok: true, json: async () => ({ ok: true, saved: 1 }) }
@@ -219,6 +227,54 @@ async function boot(state) {
   assert.strictEqual(Object.prototype.hasOwnProperty.call(applied[0].body, 'department_source'), false)
   assert.strictEqual(applied[0].body.confirm, true)
   assert.strictEqual(applied[0].body.department_names[0].name, '営業一課')
+
+  const errState = {
+    calls: [],
+    errorPlan: {
+      total: 3,
+      error_overflow: 1,
+      error_summary: [
+        { reason: 'KIDが空です', count: 1 },
+        { reason: '退社フラグの値が解釈できません', count: 2 },
+      ],
+      errors: [{
+        row: 4,
+        reason: '退社フラグの値が解釈できません',
+        old_customer_code: 'A&B',
+        customer_name: '店<名>',
+        kid: "K'1",
+        name: '山"田',
+        personal_code: '1',
+        employee_code: '1',
+        detail: '退社フラグ: <img src=x>',
+      }],
+    },
+  }
+  const err = await boot(errState)
+  err.$('#legacy-import-preview').click()
+  await settle()
+  const block = err.document.querySelector('#legacy-import-result details[open]')
+  assert.ok(block)
+  assert.ok(block.querySelector('summary').textContent.includes('エラー行（3）'))
+  const tables = [...block.querySelectorAll('table')]
+  assert.strictEqual(tables.length, 2)
+  const head = (table) => [...table.querySelectorAll('th')].map((th) => th.textContent)
+  assert.deepStrictEqual(head(tables[0]), ['理由', '件数'])
+  assert.deepStrictEqual(head(tables[1]), ['行', '顧客（旧顧客コード・顧客名）', '個人名', 'KID', '理由', '原因の値'])
+  assert.ok(block.innerHTML.indexOf('理由ごとの内訳') < block.innerHTML.indexOf('原因の値'))
+  assert.deepStrictEqual(
+    [...tables[0].querySelectorAll('tbody td')].map((td) => td.textContent),
+    ['退社フラグの値が解釈できません', '2', 'KIDが空です', '1'],
+  )
+  const cells = [...tables[1].querySelectorAll('tbody td')].map((td) => td.textContent)
+  assert.deepStrictEqual(cells, [
+    '4行目', 'A&B・店<名>', '山"田', "K'1", '退社フラグの値が解釈できません', '退社フラグ: <img src=x>',
+  ])
+  assert.strictEqual(block.querySelector('img, script'), null)
+  assert.ok(tables[1].innerHTML.includes('&amp;'))
+  assert.ok(tables[1].innerHTML.includes('&lt;img'))
+  assert.ok(!tables[1].innerHTML.includes('<img'))
+  assert.ok(block.textContent.includes('ほかに1件（総数 3）'))
   console.log('ok')
 })().catch((error) => {
   console.error(error)

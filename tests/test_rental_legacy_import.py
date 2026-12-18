@@ -404,8 +404,14 @@ class LegacyImportTest(unittest.TestCase):
         plan, _c, _m, body = self.preview(contract_rows=rows)
         self.assertEqual(plan['counts']['errors'], 2)
         self.assertEqual(plan['counts']['import_new'], 1)
+        by_row = {e['row']: e for e in plan['errors']}
+        self.assertEqual(by_row[2]['name'], '甲野')
+        self.assertEqual(by_row[2]['kid'], 'KDUP')
+        self.assertEqual(by_row[2]['detail'], 'KID: KDUP')
+        self.assertEqual(by_row[2]['employee_code'], '')
+        self.assertEqual(by_row[2]['personal_code'], '2101甲')
         text = json.dumps(plan, ensure_ascii=False)
-        self.assertNotIn('甲野', text)
+        self.assertNotIn('丙野', text)
         result = legacy.apply(
             self.path, self.data, self.owner,
             dict(body, confirm=True, file_hash=plan['file_hash'], customer_file_hash=plan['customer_file_hash'],
@@ -427,8 +433,12 @@ class LegacyImportTest(unittest.TestCase):
         ]
         plan, _c, _m, body = self.preview(contract_rows=rows)
         self.assertEqual(plan['counts']['errors'], 2)
+        by_row = {e['row']: e for e in plan['errors']}
+        self.assertEqual(by_row[2]['name'], '丁野')
+        self.assertEqual(by_row[2]['employee_code'], '3100')
+        self.assertIn('3100丁', by_row[2]['detail'])
         text = json.dumps(plan, ensure_ascii=False)
-        self.assertNotIn('丁野', text)
+        self.assertNotIn('己野', text)
         legacy.apply(
             self.path, self.data, self.owner,
             dict(body, confirm=True, file_hash=plan['file_hash'], customer_file_hash=plan['customer_file_hash'],
@@ -674,6 +684,137 @@ class LegacyImportTest(unittest.TestCase):
         self.assertGreater(plan['counts']['errors'], 200)
         self.assertEqual(len(plan['errors']), 200)
         self.assertEqual(plan['error_overflow'], plan['counts']['errors'] - 200)
+
+    def test_duplicate_employee_detail_and_reason_summary(self):
+        rows = [
+            dict(KID='D%d' % i, 顧客コード='OLD1', 契約区分='P', 部署名='営業部',
+                 個人コード='5500人%d' % i, 個人名='人%d' % i, レンタル開始日='2024-04-01')
+            for i in range(1, 7)
+        ]
+        rows.append(dict(
+            KID='DBAD', 顧客コード='OLD1', 契約区分='P', 部署名='営業部',
+            個人コード='5600別', 個人名='別人', レンタル開始日='2024/13/40',
+        ))
+        plan, *_ = self.preview(contract_rows=rows)
+        dup = [e for e in plan['errors'] if e['reason'] == '同じ会社内で管理番号が重複しています']
+        self.assertEqual(len(dup), 6)
+        first = dup[0]
+        self.assertEqual(first['employee_code'], '5500')
+        self.assertEqual(first['personal_code'], '5500人1')
+        self.assertEqual(first['name'], '人1')
+        self.assertEqual(first['old_customer_code'], 'OLD1')
+        self.assertEqual(first['customer_name'], '札幌')
+        self.assertEqual(
+            first['detail'],
+            '管理番号「5500」（個人コード: 5500人1／重複行: 2行目, 3行目, 4行目, 5行目, 6行目ほか1件）',
+        )
+        summary = plan['error_summary']
+        self.assertEqual([item['reason'] for item in summary], [
+            '同じ会社内で管理番号が重複しています',
+            'レンタル開始日が日付として解釈できません',
+        ])
+        self.assertEqual([item['count'] for item in summary], [6, 1])
+        self.assertEqual(sum(item['count'] for item in summary), plan['counts']['errors'])
+        self.assertEqual(plan['counts']['import_new'], 0)
+
+    def test_date_and_left_flag_errors_keep_source_text(self):
+        long_personal = ('X' * 81) + '長名'
+        rows = [
+            dict(KID='LF1', 顧客コード='OLD1', 契約区分='P', 部署名='営業部',
+                 個人コード='7100旗', 個人名='旗', レンタル開始日='2024-04-01', 退社フラグ='未定フラグ'),
+            dict(KID='LF2', 顧客コード='OLD1', 契約区分='P', 部署名='営業部',
+                 個人コード='7101始', 個人名='始', レンタル開始日='2024/13/40'),
+            dict(KID='LF3', 顧客コード='OLD1', 契約区分='P', 部署名='営業部',
+                 個人コード='7102終', 個人名='終', レンタル開始日='2024-04-01', レンタル終了日='来月'),
+            dict(KID='LF4', 顧客コード='OLD1', 契約区分='P', 部署名='営業部',
+                 個人コード='7103日', 個人名='日', レンタル開始日='2024-04-01',
+                 データ作成日=10 ** 20, データ更新日='あした'),
+            dict(KID='LF5', 顧客コード='OLD1', 契約区分='P', 部署名='営業部',
+                 個人コード=long_personal, 個人名='長名', レンタル開始日='2024-04-01'),
+            dict(KID='', 顧客コード='OLD1', 個人コード='7104空', 個人名='空番', レンタル開始日='2024-04-01'),
+            dict(KID='LF6', 顧客コード='OLD1', 個人コード='', 個人名='', レンタル開始日='2024-04-01'),
+        ]
+        plan, *_ = self.preview(contract_rows=rows)
+        by_kid = {e['kid']: e for e in plan['errors']}
+        self.assertEqual(by_kid['LF1']['detail'], '退社フラグ: 未定フラグ')
+        self.assertEqual(by_kid['LF1']['employee_code'], '7100')
+        self.assertEqual(by_kid['LF2']['detail'], 'レンタル開始日: 2024/13/40')
+        self.assertEqual(by_kid['LF2']['personal_code'], '7101始')
+        self.assertEqual(by_kid['LF3']['detail'], 'レンタル終了日: 来月')
+        self.assertEqual(
+            by_kid['LF4']['detail'],
+            '作成日: 100000000000000000000 ／ 更新日: あした',
+        )
+        self.assertEqual(by_kid['LF5']['detail'], '個人コード: ' + long_personal)
+        self.assertEqual(by_kid['LF5']['employee_code'], '')
+        empty_kid = next(e for e in plan['errors'] if e['reason'] == 'KIDが空です')
+        self.assertEqual(empty_kid['detail'], '個人コード: 7104空')
+        self.assertEqual(empty_kid['employee_code'], '')
+        empty_name = by_kid['LF6']
+        self.assertEqual(empty_name['reason'], '個人名が空です')
+        self.assertEqual(empty_name['detail'], '')
+        self.assertEqual(plan['counts']['import_new'], 0)
+        self.assertEqual(sum(item['count'] for item in plan['error_summary']), plan['counts']['errors'])
+
+    def test_clash_and_customer_mismatch_details(self):
+        r.save(self.path, self.data, self.owner, dict(
+            entity='wearer', customer_id=1, employee_code='8800', name='既存番', status='在籍',
+        ))
+        r.save(self.path, self.data, self.owner, dict(
+            entity='wearer', customer_id=2, employee_code='8801', name='別会社', status='在籍',
+        ))
+        with r.connection(self.path) as c:
+            c.execute('UPDATE wearers SET external_key=? WHERE employee_code=?', ('oldkid:KEEP', '8800'))
+            c.execute('UPDATE wearers SET external_key=? WHERE employee_code=?', ('oldkid:OTHER', '8801'))
+            c.commit()
+        rows = [
+            dict(KID='NEW1', 顧客コード='OLD1', 契約区分='P', 部署名='営業部',
+                 個人コード='8800衝突', 個人名='衝突', レンタル開始日='2024-04-01'),
+            dict(KID='OTHER', 顧客コード='OLD1', 契約区分='P', 部署名='営業部',
+                 個人コード='8900他', 個人名='他社', レンタル開始日='2024-04-01'),
+        ]
+        plan, *_ = self.preview(contract_rows=rows)
+        by_reason = {e['reason']: e for e in plan['errors']}
+        self.assertEqual(
+            by_reason['既存の着用者と管理番号が衝突しています']['detail'],
+            '管理番号「8800」（個人コード: 8800衝突／既存KID: oldkid:KEEP）',
+        )
+        self.assertEqual(by_reason['既存の着用者と管理番号が衝突しています']['employee_code'], '8800')
+        self.assertEqual(
+            by_reason['既存の着用者と顧客が一致しません']['detail'],
+            'KID: OTHER',
+        )
+        self.assertEqual(by_reason['既存の着用者と顧客が一致しません']['kid'], 'OTHER')
+        self.assertEqual(plan['counts']['import_new'], 0)
+
+    def test_error_summary_counts_every_error_before_truncation(self):
+        rows = [
+            dict(KID='', 顧客コード='OLD1', 契約区分='P', 部署名='営業部',
+                 個人コード='P%d' % i, 個人名='名%d' % i, レンタル開始日='2024-04-01')
+            for i in range(190)
+        ]
+        rows.extend(
+            dict(KID='KF%d' % i, 顧客コード='OLD1', 契約区分='P', 部署名='営業部',
+                 個人コード='%d人' % (8000 + i), 個人名='人',
+                 レンタル開始日='2024-04-01', 退社フラグ='不明%d' % i)
+            for i in range(25)
+        )
+        plan, *_ = self.preview(contract_rows=rows)
+        self.assertEqual(plan['counts']['errors'], 215)
+        self.assertEqual(len(plan['errors']), 200)
+        self.assertEqual(plan['error_overflow'], 15)
+        summary = {item['reason']: item['count'] for item in plan['error_summary']}
+        self.assertEqual(summary['KIDが空です'], 190)
+        self.assertEqual(summary['退社フラグの値が解釈できません'], 25)
+        self.assertEqual(sum(summary.values()), plan['counts']['errors'])
+        self.assertEqual(plan['error_summary'][0]['reason'], 'KIDが空です')
+        shown_flags = [e for e in plan['errors'] if e['reason'] == '退社フラグの値が解釈できません']
+        self.assertEqual(len(shown_flags), 10)
+        self.assertEqual(
+            next(e['detail'] for e in plan['errors'] if e['row'] == 192),
+            '退社フラグ: 不明0',
+        )
+        self.assertEqual(plan['counts']['import_new'], 0)
 
     def test_csv_and_schema_personal_code(self):
         cblob = _csv([dict(KID='KC', 顧客コード='OLD1', 契約区分='P', 部署名='営業部', 個人コード='1500検証', 個人名='検証',
@@ -1109,7 +1250,7 @@ class LegacyImportTest(unittest.TestCase):
         app = (root / 'rental_management' / 'app.js').read_text(encoding='utf-8')
         self.assertNotIn('name="legacy-department-source"', html)
         self.assertNotIn('legacy-dept-source', html)
-        self.assertIn('/rental/app.js?v=20261217_dept_auto', html)
+        self.assertIn('/rental/app.js?v=20261218_wearer_err_detail', html)
         self.assertIn('/rental/style.css?v=20261215_customer_band', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertNotIn('legacyDepartmentSource', app)
