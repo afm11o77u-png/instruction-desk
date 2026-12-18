@@ -106,6 +106,7 @@ function planFor(body) {
     }],
     versions: { 1: { version: 0, organization_version: 1, target_versions: {} } },
     existing_kid_policy: body.existing_kid_policy || 'skip',
+    employee_code_mode: body.employee_code_mode === 'none' ? 'none' : 'auto',
     file_hash: 'hash-contract',
     customer_file_hash: 'hash-customer',
     errors: [],
@@ -194,7 +195,19 @@ async function boot(state) {
   await settle()
   const previews = state.calls.filter((call) => call.url.includes('/api/rental/legacy_import_preview'))
   assert.strictEqual(previews.length, 1)
+  assert.strictEqual(previews[0].body.employee_code_mode, 'auto')
   assert.strictEqual(Object.prototype.hasOwnProperty.call(previews[0].body, 'department_source'), false)
+  const mode = document.querySelector('#legacy-employee-code-mode')
+  assert.ok(mode)
+  assert.strictEqual(mode.value, 'auto')
+  assert.deepStrictEqual(
+    [...mode.options].map((option) => option.value + ':' + option.textContent),
+    ['auto:個人コードから取り出す', 'none:取り込まない（空欄にする）'],
+  )
+  assert.ok(mode.closest('label').textContent.includes('管理番号'))
+  const resultHtml = $('#legacy-import-result').innerHTML
+  assert.ok(resultHtml.indexOf('id="legacy-kid-policy"') < resultHtml.indexOf('id="legacy-employee-code-mode"'))
+  assert.ok(resultHtml.indexOf('id="legacy-employee-code-mode"') < resultHtml.indexOf('旧顧客コードの行き先'))
   const wearer = $('#legacy-import-result').textContent
   assert.ok(wearer.includes('部署：営業部（顧客名）'))
   assert.ok(wearer.includes('部署：製造、営業（部署名列）'))
@@ -219,6 +232,18 @@ async function boot(state) {
   assert.deepStrictEqual(again[1].body.department_names, [{
     site_id: 'site-sap', old_code: '', original: '営業部', name: '営業一課',
   }])
+  assert.strictEqual(again[1].body.employee_code_mode, 'auto')
+  const switched = document.querySelector('#legacy-employee-code-mode')
+  switched.value = 'none'
+  switched.dispatchEvent(new document.defaultView.Event('change'))
+  await settle()
+  const afterMode = state.calls.filter((call) => call.url.includes('/api/rental/legacy_import_preview'))
+  assert.strictEqual(afterMode.length, 3)
+  assert.strictEqual(afterMode[2].body.employee_code_mode, 'none')
+  assert.deepStrictEqual(afterMode[2].body.department_names, [{
+    site_id: 'site-sap', old_code: '', original: '営業部', name: '営業一課',
+  }])
+  assert.strictEqual(document.querySelector('#legacy-employee-code-mode').value, 'none')
 
   $('#legacy-import-apply').click()
   await settle()
@@ -226,6 +251,7 @@ async function boot(state) {
   assert.strictEqual(applied.length, 1)
   assert.strictEqual(Object.prototype.hasOwnProperty.call(applied[0].body, 'department_source'), false)
   assert.strictEqual(applied[0].body.confirm, true)
+  assert.strictEqual(applied[0].body.employee_code_mode, 'none')
   assert.strictEqual(applied[0].body.department_names[0].name, '営業一課')
 
   const errState = {

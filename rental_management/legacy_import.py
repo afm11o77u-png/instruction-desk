@@ -234,6 +234,21 @@ def employee_from_personal(personal, name=''):
     return ''
 
 
+def _employee_code_mode(value):
+    """管理番号の扱い。未指定は従来どおり個人コードから取り出す。"""
+    mode = value or 'auto'
+    if mode not in ('auto', 'none'):
+        raise ValueError('管理番号の扱いを確認してください。')
+    return mode
+
+
+def _row_employee_code(personal, name, mode):
+    """行の管理番号。none のときは抽出せず空欄にする。"""
+    if mode == 'none':
+        return ''
+    return employee_from_personal(personal, name)
+
+
 def split_notes(raw):
     text = excel.normalized(raw)
     flags = dict(staff_code=False, barcode_color=False, name_color=False, notes=False)
@@ -1405,9 +1420,10 @@ def _error_summary(errors):
     return summary
 
 
-def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_policy='skip', department_names=None, desk=None):
+def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_policy='skip', department_names=None, desk=None, employee_code_mode='auto'):
     if existing_kid_policy not in ('skip', 'update'):
         raise ValueError('既存KIDの扱いを確認してください。')
+    employee_code_mode = _employee_code_mode(employee_code_mode)
     customers = data.get('customers') or []
     remembered = remembered_map(path)
     name_memory = remembered_department_names(path)
@@ -1447,9 +1463,10 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
         old_code = cell_text(cells.get('顧客コード'))
         target_cid = customer_map.get(old_code)
         try:
-            employee_code = employee_from_personal(
+            employee_code = _row_employee_code(
                 cell_text(cells.get('個人コード')),
                 cell_text(cells.get('個人名')),
+                employee_code_mode,
             )
         except ValueError:
             continue
@@ -1499,7 +1516,7 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
                 errors.append(_wearer_error(row_no, '個人名が空です', _personal_detail(personal), fields))
                 continue
             try:
-                employee_code = employee_from_personal(personal, name)
+                employee_code = _row_employee_code(personal, name, employee_code_mode)
             except ValueError:
                 errors.append(_wearer_error(row_no, '管理番号が長すぎます', '個人コード: %s' % personal, fields))
                 continue
@@ -1892,6 +1909,7 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
         creates=creates,
         notes_split=dict(notes_split),
         existing_kid_policy=existing_kid_policy,
+        employee_code_mode=employee_code_mode,
         customers=[{'id': x['id'], 'name': x['name'], 'customerCode': x.get('customerCode') or ''} for x in customers],
         sites=site_options,
         department_groups=department_groups,
@@ -1925,6 +1943,7 @@ def preview(path, data, body, *, org, desk=None):
         existing_kid_policy=body.get('existing_kid_policy') or 'skip',
         department_names=parse_department_names(body),
         desk=desk,
+        employee_code_mode=body.get('employee_code_mode') or 'auto',
     )
     plan.pop('actions', None)
     plan.pop('_department_register', None)
@@ -2311,6 +2330,7 @@ def apply(path, data, user, body, *, backup_dir, org, desk=None, stock_path=None
         path, data, table, master, org,
         site_map=body.get('site_map'), existing_kid_policy=policy,
         department_names=parse_department_names(body), desk=desk,
+        employee_code_mode=body.get('employee_code_mode') or 'auto',
     )
     expected = body.get('expected') or {}
     for key in ('import_new', 'import_update', 'errors'):
