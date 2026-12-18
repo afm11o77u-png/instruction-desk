@@ -1532,19 +1532,51 @@ def _existing_kid_row(row_no, kid, customer_name, site_name, before, after):
     )
 
 
+def _parse_existing_kid_actions(value):
+    """行ごとの既存KIDの扱い。未指定は空。値は update / skip だけ。"""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError('既存KIDの扱いを確認してください。')
+    parsed = {}
+    for kid, action in value.items():
+        if not isinstance(kid, str) or not kid:
+            raise ValueError('既存KIDの扱いを確認してください。')
+        if action not in ('update', 'skip'):
+            raise ValueError('既存KIDの扱いを確認してください。')
+        parsed[kid] = action
+    return parsed
+
+
+def _existing_kid_choice(kid, changed, actions, policy):
+    """変更なしは常に飛ばす。変更ありは行の指定を優先し、無ければ方針（既定は飛ばす）。"""
+    if not changed:
+        return 'skip'
+    chosen = actions.get(kid)
+    if chosen in ('update', 'skip'):
+        return chosen
+    if policy == 'update':
+        return 'update'
+    return 'skip'
+
+
 def _existing_kid_preview(rows):
-    changed = sum(1 for row in rows if row['changed'])
+    changed_rows = [row for row in rows if row['changed']]
+    same_rows = [row for row in rows if not row['changed']]
+    shown_same = same_rows[:_EXISTING_KID_LIMIT]
     total = len(rows)
+    changed = len(changed_rows)
     return dict(
-        existing_kid_rows=rows[:_EXISTING_KID_LIMIT],
-        existing_kid_overflow=max(0, total - _EXISTING_KID_LIMIT),
+        existing_kid_rows=changed_rows + shown_same,
+        existing_kid_overflow=max(0, len(same_rows) - len(shown_same)),
         existing_kid_summary=dict(total=total, changed=changed, same=total - changed),
     )
 
 
-def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_policy='skip', department_names=None, desk=None, employee_code_mode='auto'):
+def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_policy='skip', existing_kid_actions=None, department_names=None, desk=None, employee_code_mode='auto'):
     if existing_kid_policy not in ('skip', 'update'):
         raise ValueError('既存KIDの扱いを確認してください。')
+    kid_actions = _parse_existing_kid_actions(existing_kid_actions)
     employee_code_mode = _employee_code_mode(employee_code_mode)
     customers = data.get('customers') or []
     remembered = remembered_map(path)
@@ -1717,7 +1749,7 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
                     ))
                     continue
                 file_site = _site_label(site_labels, site_id)
-                existing_kid_matches.append(_existing_kid_row(
+                match = _existing_kid_row(
                     row_no,
                     kid,
                     _customer_label(customers, target_cid),
@@ -1734,8 +1766,12 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
                         end_date=end_date,
                         name_label=name_label,
                     ),
-                ))
-                if existing_kid_policy == 'skip':
+                )
+                match['action'] = _existing_kid_choice(
+                    kid, match['changed'], kid_actions, existing_kid_policy,
+                )
+                existing_kid_matches.append(match)
+                if match['action'] == 'skip':
                     if department and dept_status and dept_status != '割当済み':
                         token = (target_cid, site_id, _compact_key(department))
                         if token not in register_seen:
@@ -2088,6 +2124,7 @@ def preview(path, data, body, *, org, desk=None):
         path, data, table, master, org,
         site_map=body.get('site_map'),
         existing_kid_policy=body.get('existing_kid_policy') or 'skip',
+        existing_kid_actions=body.get('existing_kid_actions'),
         department_names=parse_department_names(body),
         desk=desk,
         employee_code_mode=body.get('employee_code_mode') or 'auto',
@@ -2476,6 +2513,7 @@ def apply(path, data, user, body, *, backup_dir, org, desk=None, stock_path=None
     plan = build_plan(
         path, data, table, master, org,
         site_map=body.get('site_map'), existing_kid_policy=policy,
+        existing_kid_actions=body.get('existing_kid_actions'),
         department_names=parse_department_names(body), desk=desk,
         employee_code_mode=body.get('employee_code_mode') or 'auto',
     )

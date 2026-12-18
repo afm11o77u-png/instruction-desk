@@ -256,14 +256,15 @@ class LegacyImportTest(unittest.TestCase):
         rows = self.sample_contract_rows()
         rows[0] = dict(rows[0], 部署名='総務部')
         plan, _c, _m, body = self.preview(contract_rows=rows, existing_kid_policy='update')
-        self.assertEqual(plan['counts']['import_update'], 3)
+        self.assertEqual(plan['counts']['import_update'], 1)
+        self.assertEqual(plan['counts']['skip_existing_kid'], 2)
         self.assertEqual(plan['counts']['import_new'], 0)
         legacy.apply(
             self.path, self.data, self.owner,
             dict(
                 body, confirm=True, file_hash=plan['file_hash'], customer_file_hash=plan['customer_file_hash'],
                 site_map=plan['site_map'], existing_kid_policy='update',
-                expected=dict(import_new=0, import_update=3, errors=plan['counts']['errors']),
+                expected=dict(import_new=0, import_update=1, errors=plan['counts']['errors']),
             ),
             backup_dir=self.backup, org=self.org,
         )
@@ -793,8 +794,9 @@ class LegacyImportTest(unittest.TestCase):
         self.assertEqual(updated['employee_code_mode'], 'none')
         self.assertEqual(updated['counts']['errors'], 0)
         self.assertEqual(updated['counts']['import_new'], 0)
-        self.assertEqual(updated['counts']['import_update'], 2)
-        self.assertEqual([x['employee_code'] for x in updated['employee_codes']], ['', ''])
+        self.assertEqual(updated['counts']['import_update'], 1)
+        self.assertEqual(updated['counts']['skip_existing_kid'], 1)
+        self.assertEqual([x['employee_code'] for x in updated['employee_codes']], [''])
         refreshed = legacy.apply(
             self.path, self.data, self.owner,
             dict(
@@ -802,11 +804,11 @@ class LegacyImportTest(unittest.TestCase):
                 customer_file_hash=updated['customer_file_hash'],
                 site_map=updated['site_map'], existing_kid_policy='update',
                 employee_code_mode='none',
-                expected=dict(import_new=0, import_update=2, errors=0),
+                expected=dict(import_new=0, import_update=1, errors=0),
             ),
             backup_dir=self.backup, org=self.org,
         )
-        self.assertEqual(refreshed['saved'], 2)
+        self.assertEqual(refreshed['saved'], 1)
         again = r.get(self.path, self.data, dict(entity='wearers'))['rows']
         self.assertEqual(len(again), 2)
         self.assertTrue(all(w['employee_code'] == '' for w in again))
@@ -1080,7 +1082,10 @@ class LegacyImportTest(unittest.TestCase):
         again, _c, _m, again_body = self.preview(
             updated, customers, department_source='customer_name', existing_kid_policy='update',
         )
-        self.assertEqual(again['counts']['import_update'], len(cases))
+        self.assertEqual(again['counts']['import_update'], again['existing_kid_summary']['changed'])
+        self.assertEqual(again['counts']['skip_existing_kid'], again['existing_kid_summary']['same'])
+        self.assertGreater(again['existing_kid_summary']['same'], 0)
+        self.assertGreater(again['counts']['import_update'], 0)
         self.assertEqual(again['counts']['import_new'], 0)
         self._apply_plan(again, again_body, policy='update')
         wearers = {w['employee_code']: w for w in r.get(self.path, self.data, dict(entity='wearers'))['rows']}
@@ -1385,6 +1390,7 @@ class LegacyImportTest(unittest.TestCase):
             self.assertEqual(row['existing_name'], '山田', policy)
             self.assertEqual(row['new_name'], '山田太郎', policy)
             self.assertTrue(row['changed'], policy)
+            self.assertEqual(row['action'], policy, policy)
             self.assertEqual([item['field'] for item in row['changes']], list(expected), policy)
             self.assertEqual(
                 {item['field']: (item['before'], item['after']) for item in row['changes']},
@@ -1400,20 +1406,31 @@ class LegacyImportTest(unittest.TestCase):
             self.assertEqual(again['existing_kid_summary'], {'total': 3, 'changed': 0, 'same': 3}, policy)
             self.assertEqual(again['existing_kid_overflow'], 0, policy)
             self.assertEqual(len(again['existing_kid_rows']), 3, policy)
+            self.assertEqual(again['counts']['import_update'], 0, policy)
+            self.assertEqual(again['counts']['skip_existing_kid'], 3, policy)
             for row in again['existing_kid_rows']:
                 self.assertFalse(row['changed'], policy)
+                self.assertEqual(row['action'], 'skip', policy)
                 self.assertEqual(row['changes'], [], policy)
                 self.assertEqual(row['existing_name'], row['new_name'], policy)
+        forced, *_ = self.preview(existing_kid_actions={'K1': 'update', 'K2': 'update', 'K3': 'update'})
+        self.assertEqual(forced['counts']['import_update'], 0)
+        self.assertEqual(forced['counts']['skip_existing_kid'], 3)
+        self.assertTrue(all(row['action'] == 'skip' for row in forced['existing_kid_rows']))
 
     def test_existing_kid_summary_counts_every_match_past_the_preview_limit(self):
         contract = []
         stored = []
         now = '2026-01-01T00:00:00'
-        for index in range(201):
+        changed_count = 201
+        same_count = 201
+        total = changed_count + same_count
+        for index in range(total):
             kid = 'K%04d' % index
             name = '人%d' % index
             code = str(10000 + index)
-            department = '別部署' if index < 150 else '営業部'
+            changed = index < changed_count
+            department = '別部署' if changed else '営業部'
             contract.append(dict(
                 KID=kid, 顧客コード='OLD1', 契約区分='P', 部署名='営業部',
                 個人コード=code + name, 個人名=name, レンタル開始日='2024-04-01',
@@ -1431,30 +1448,113 @@ class LegacyImportTest(unittest.TestCase):
             )
             c.commit()
         customers = [dict(顧客コード='OLD1', 顧客名='札幌', 請求先コード='COMP-A', 削除フラグ='')]
-        expected = {'total': 201, 'changed': 150, 'same': 51}
+        expected = {'total': total, 'changed': changed_count, 'same': same_count}
         for policy in ('skip', 'update'):
             plan, *_ = self.preview(contract_rows=contract, customer_rows=customers, existing_kid_policy=policy)
             self.assertEqual(plan['existing_kid_summary'], expected, policy)
-            self.assertEqual(len(plan['existing_kid_rows']), 200, policy)
-            self.assertEqual(plan['existing_kid_overflow'], 1, policy)
+            self.assertEqual(len(plan['existing_kid_rows']), changed_count + 200, policy)
+            self.assertEqual(plan['existing_kid_overflow'], same_count - 200, policy)
             self.assertEqual(plan['existing_kid_rows'][0]['kid'], 'K0000', policy)
             self.assertTrue(plan['existing_kid_rows'][0]['changed'], policy)
+            self.assertEqual(plan['existing_kid_rows'][0]['action'], policy, policy)
             self.assertEqual(
                 plan['existing_kid_rows'][0]['changes'],
                 [dict(field='部署', before='別部署', after='営業部')],
                 policy,
             )
-            same = next(row for row in plan['existing_kid_rows'] if row['kid'] == 'K0150')
+            # 変更ありは200件を超えても欠けない。K0200 は201件目の変更あり。
+            kept = plan['existing_kid_rows'][200]
+            self.assertEqual(kept['kid'], 'K0200', policy)
+            self.assertTrue(kept['changed'], policy)
+            same = plan['existing_kid_rows'][changed_count]
+            self.assertEqual(same['kid'], 'K%04d' % changed_count, policy)
             self.assertFalse(same['changed'], policy)
             self.assertEqual(same['changes'], [], policy)
+            self.assertEqual(same['action'], 'skip', policy)
             shown = {row['kid'] for row in plan['existing_kid_rows']}
-            self.assertNotIn('K0200', shown, policy)
+            self.assertNotIn('K%04d' % (total - 1), shown, policy)
+            self.assertTrue(all(
+                row['action'] == 'skip' for row in plan['existing_kid_rows'] if not row['changed']
+            ), policy)
             if policy == 'skip':
-                self.assertEqual(plan['counts']['skip_existing_kid'], 201)
+                self.assertEqual(plan['counts']['skip_existing_kid'], total)
                 self.assertEqual(plan['counts']['import_update'], 0)
             else:
-                self.assertEqual(plan['counts']['skip_existing_kid'], 0)
-                self.assertEqual(plan['counts']['import_update'], 201)
+                self.assertEqual(plan['counts']['skip_existing_kid'], same_count)
+                self.assertEqual(plan['counts']['import_update'], changed_count)
+
+    def test_existing_kid_actions_update_one_changed_row_and_skip_the_other(self):
+        rows = [
+            dict(KID='KU1', 顧客コード='OLD1', 契約区分='P', 部署名='営業部',
+                 個人コード='1601甲', 個人名='甲', レンタル開始日='2024-04-01'),
+            dict(KID='KU2', 顧客コード='OLD1', 契約区分='P', 部署名='営業部',
+                 個人コード='1602乙', 個人名='乙', レンタル開始日='2024-04-01'),
+            dict(KID='KSAME', 顧客コード='OLD1', 契約区分='P', 部署名='営業部',
+                 個人コード='1603丙', 個人名='丙', レンタル開始日='2024-04-01'),
+        ]
+        customers = [dict(顧客コード='OLD1', 顧客名='札幌', 請求先コード='COMP-A', 削除フラグ='')]
+        plan, _c, _m, body = self.preview(contract_rows=rows, customer_rows=customers)
+        self._apply_plan(plan, body)
+        changed_rows = [
+            dict(rows[0], 部署名='総務部'),
+            dict(rows[1], 部署名='品質部'),
+            rows[2],
+        ]
+        actions = {'KU1': 'update', 'KU2': 'skip', 'KSAME': 'update'}
+        preview, _c, _m, again_body = self.preview(
+            contract_rows=changed_rows, customer_rows=customers, existing_kid_actions=actions,
+        )
+        self.assertEqual(preview['counts']['import_new'], 0)
+        self.assertEqual(preview['counts']['import_update'], 1)
+        self.assertEqual(preview['counts']['skip_existing_kid'], 2)
+        self.assertEqual([row['kid'] for row in preview['existing_kid_rows']], ['KU1', 'KU2', 'KSAME'])
+        by_kid = {row['kid']: row for row in preview['existing_kid_rows']}
+        self.assertTrue(by_kid['KU1']['changed'])
+        self.assertEqual(by_kid['KU1']['action'], 'update')
+        self.assertEqual(by_kid['KU1']['changes'], [dict(field='部署', before='営業部', after='総務部')])
+        self.assertTrue(by_kid['KU2']['changed'])
+        self.assertEqual(by_kid['KU2']['action'], 'skip')
+        self.assertFalse(by_kid['KSAME']['changed'])
+        self.assertEqual(by_kid['KSAME']['action'], 'skip')
+        # 方針が更新でも、行の指定と変更なしが勝つ。
+        overridden, *_ = self.preview(
+            contract_rows=changed_rows, customer_rows=customers,
+            existing_kid_policy='update', existing_kid_actions=actions,
+        )
+        self.assertEqual(overridden['counts']['import_update'], 1)
+        self.assertEqual(overridden['counts']['skip_existing_kid'], 2)
+        with self.assertRaises(ValueError) as bad_preview:
+            self.preview(contract_rows=changed_rows, customer_rows=customers, existing_kid_actions={'KU1': 'merge'})
+        self.assertIn('既存KID', str(bad_preview.exception))
+        with self.assertRaises(ValueError) as bad_apply:
+            legacy.apply(
+                self.path, self.data, self.owner,
+                dict(
+                    again_body, confirm=True, file_hash=preview['file_hash'],
+                    customer_file_hash=preview['customer_file_hash'],
+                    site_map=preview['site_map'], existing_kid_actions=['update'],
+                    expected=dict(import_new=0, import_update=1, errors=0),
+                ),
+                backup_dir=self.backup, org=self.org,
+            )
+        self.assertIn('既存KID', str(bad_apply.exception))
+        before = {w['external_key']: w['department'] for w in r.get(self.path, self.data, dict(entity='wearers'))['rows']}
+        self.assertEqual(before, {'oldkid:KU1': '営業部', 'oldkid:KU2': '営業部', 'oldkid:KSAME': '営業部'})
+        result = legacy.apply(
+            self.path, self.data, self.owner,
+            dict(
+                again_body, confirm=True, file_hash=preview['file_hash'],
+                customer_file_hash=preview['customer_file_hash'],
+                site_map=preview['site_map'], existing_kid_actions=actions,
+                expected=dict(import_new=0, import_update=1, errors=0),
+            ),
+            backup_dir=self.backup, org=self.org,
+        )
+        self.assertEqual(result['saved'], 1)
+        after = {w['external_key']: w['department'] for w in r.get(self.path, self.data, dict(entity='wearers'))['rows']}
+        self.assertEqual(after['oldkid:KU1'], '総務部')
+        self.assertEqual(after['oldkid:KU2'], '営業部')
+        self.assertEqual(after['oldkid:KSAME'], '営業部')
 
     def test_department_source_ui_syntax_and_jsdom(self):
         import py_compile
@@ -1465,7 +1565,7 @@ class LegacyImportTest(unittest.TestCase):
         app = (root / 'rental_management' / 'app.js').read_text(encoding='utf-8')
         self.assertNotIn('name="legacy-department-source"', html)
         self.assertNotIn('legacy-dept-source', html)
-        self.assertIn('/rental/app.js?v=20261218_wearer_pre_options', html)
+        self.assertIn('/rental/app.js?v=20261219_wearer_kid_per_row', html)
         self.assertIn('/rental/style.css?v=20261218_wearer_create_site_dept', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertNotIn('legacyDepartmentSource', app)
@@ -1474,15 +1574,15 @@ class LegacyImportTest(unittest.TestCase):
         self.assertIn('部署なし', app)
         self.assertIn('department_names', app)
         wearer = html.split('id="legacy-import"', 1)[1].split('id="idcode-import-file"', 1)[0]
-        self.assertLess(wearer.index('id="legacy-import-preview"'), wearer.index('id="legacy-kid-policy"'))
-        self.assertLess(wearer.index('id="legacy-kid-policy"'), wearer.index('id="legacy-employee-code-mode"'))
+        self.assertNotIn('id="legacy-kid-policy"', wearer)
+        self.assertNotIn('同じKIDが既にあるとき', wearer)
+        self.assertLess(wearer.index('id="legacy-import-preview"'), wearer.index('id="legacy-employee-code-mode"'))
         self.assertLess(wearer.index('id="legacy-employee-code-mode"'), wearer.index('id="legacy-import-result"'))
-        self.assertIn('同じKIDが既にあるとき', wearer)
         self.assertIn('個人コードから取り出す', wearer)
         self.assertIn('取り込まない（空欄にする）', wearer)
         self.assertNotIn('id="legacy-kid-policy"', app)
         self.assertNotIn('id="legacy-employee-code-mode"', app)
-        self.assertIn('existing_kid_policy:', app)
+        self.assertIn('existing_kid_actions', app)
         self.assertIn('employee_code_mode:', app)
         check = subprocess.run(['node', '--check', str(root / 'rental_management' / 'app.js')], capture_output=True, text=True)
         self.assertEqual(check.returncode, 0, check.stderr)

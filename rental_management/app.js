@@ -2527,6 +2527,83 @@
     )).join('、');
   }
 
+  function legacyKidActionCell(row) {
+    if (!row?.changed) return esc('変更なし（飛ばす）');
+    const action = row.action === 'update' ? 'update' : 'skip';
+    return `<select data-legacy-kid-action data-kid="${esc(row.kid || '')}" aria-label="${esc('対応')}">`
+      + `<option value="skip"${action === 'skip' ? ' selected' : ''}>${esc('飛ばす')}</option>`
+      + `<option value="update"${action === 'update' ? ' selected' : ''}>${esc('更新する')}</option>`
+      + '</select>';
+  }
+
+  function legacyImportSummaryText(n) {
+    return `総行 ${n.rows || 0} ／ 取込 新規 ${n.import_new || 0}・更新 ${n.import_update || 0} ／ 削除フラグ ${n.deleted || 0} ／ 既存KIDスキップ ${n.skip_existing_kid || 0} ／ 未割当 ${n.skip_unmapped_customer || 0} ／ エラー ${n.errors || 0}`;
+  }
+
+  function currentLegacyKidActions() {
+    const actions = {};
+    const selects = document.querySelectorAll('#legacy-import-result select[data-legacy-kid-action]');
+    if (selects.length) {
+      selects.forEach((sel) => {
+        const kid = sel.getAttribute('data-kid') || '';
+        if (!kid) return;
+        actions[kid] = sel.value === 'update' ? 'update' : 'skip';
+      });
+      return actions;
+    }
+    (legacyPreview?.existing_kid_rows || []).forEach((row) => {
+      if (!row?.changed || !row.kid) return;
+      actions[row.kid] = row.action === 'update' ? 'update' : 'skip';
+    });
+    return actions;
+  }
+
+  function syncLegacyKidCounts() {
+    if (!legacyPreview) return;
+    const rows = Array.isArray(legacyPreview.existing_kid_rows) ? legacyPreview.existing_kid_rows : [];
+    const selected = {};
+    document.querySelectorAll('#legacy-import-result select[data-legacy-kid-action]').forEach((sel) => {
+      const kid = sel.getAttribute('data-kid') || '';
+      if (kid) selected[kid] = sel.value === 'update' ? 'update' : 'skip';
+    });
+    let updates = 0;
+    rows.forEach((row) => {
+      if (!row?.changed) return;
+      const action = Object.prototype.hasOwnProperty.call(selected, row.kid)
+        ? selected[row.kid]
+        : (row.action === 'update' ? 'update' : 'skip');
+      row.action = action;
+      if (action === 'update') updates += 1;
+    });
+    const summary = legacyPreview.existing_kid_summary || {};
+    const total = Number(summary.total);
+    const matched = Number.isFinite(total) ? total : rows.length;
+    if (!legacyPreview.counts) legacyPreview.counts = {};
+    legacyPreview.counts.import_update = updates;
+    legacyPreview.counts.skip_existing_kid = Math.max(0, matched - updates);
+  }
+
+  function paintLegacyImportCounts() {
+    const n = legacyPreview?.counts || {};
+    document.querySelectorAll('#legacy-import-result .legacy-import-summary').forEach((line) => {
+      if (!line.textContent.includes('既存KIDスキップ')) return;
+      line.textContent = legacyImportSummaryText(n);
+    });
+    const apply = $('#legacy-import-apply');
+    if (apply) {
+      const total = (n.import_new || 0) + (n.import_update || 0);
+      apply.disabled = total <= 0 || !!legacyBusy;
+    }
+  }
+
+  function setLegacyKidActions(action) {
+    document.querySelectorAll('#legacy-import-result select[data-legacy-kid-action]').forEach((sel) => {
+      sel.value = action === 'update' ? 'update' : 'skip';
+    });
+    syncLegacyKidCounts();
+    paintLegacyImportCounts();
+  }
+
   function renderLegacyPreview() {
     const out = $('#legacy-import-result');
     if (!out) return;
@@ -2576,14 +2653,17 @@
     const kidSame = kidSummary.same || 0;
     const kidOverflow = p.existing_kid_overflow || 0;
     const kidOpen = kidChanged > 0;
+    const kidTools = kidChanged > 0
+      ? `<div class="legacy-import-actions"><button type="button" id="legacy-kid-update-all">${esc('変更ありをすべて更新')}</button><button type="button" id="legacy-kid-skip-all">${esc('すべて飛ばす')}</button></div>`
+      : '';
     const kidTable = kidRows.length
-      ? `<div class="legacy-import-scroll"><table class="legacy-import-table"><thead><tr><th>行</th><th>KID</th><th>会社／拠点</th><th>個人名</th><th>差分</th><th>変更内容</th></tr></thead><tbody>${
-        kidRows.map((row) => `<tr class="${row.changed ? 'legacy-kid-changed-row' : ''}"><td>${esc((row.row ?? '') + '行目')}</td><td>${esc(row.kid || '')}</td><td>${esc(legacyKidPlace(row))}</td><td>${esc(legacyKidPerson(row))}</td><td>${esc(row.changed ? '変更あり' : '変更なし')}</td><td>${legacyKidChangeText(row)}</td></tr>`).join('')
+      ? `${kidTools}<div class="legacy-import-scroll"><table class="legacy-import-table"><thead><tr><th>行</th><th>KID</th><th>会社／拠点</th><th>個人名</th><th>差分</th><th>変更内容</th><th>${esc('対応')}</th></tr></thead><tbody>${
+        kidRows.map((row) => `<tr class="${row.changed ? 'legacy-kid-changed-row' : ''}"><td>${esc((row.row ?? '') + '行目')}</td><td>${esc(row.kid || '')}</td><td>${esc(legacyKidPlace(row))}</td><td>${esc(legacyKidPerson(row))}</td><td>${esc(row.changed ? '変更あり' : '変更なし')}</td><td>${legacyKidChangeText(row)}</td><td>${legacyKidActionCell(row)}</td></tr>`).join('')
       }</tbody></table></div>${kidOverflow ? `<p class="muted">ほかに${esc(kidOverflow)}件（総数 ${esc(kidTotal)}）</p>` : ''}`
       : '<p class="muted">ありません。</p>';
     const canApply = (n.import_new + n.import_update) > 0 && !legacyBusy;
     out.innerHTML = `
-      <p class="legacy-import-summary">総行 ${n.rows || 0} ／ 取込 新規 ${n.import_new || 0}・更新 ${n.import_update || 0} ／ 削除フラグ ${n.deleted || 0} ／ 既存KIDスキップ ${n.skip_existing_kid || 0} ／ 未割当 ${n.skip_unmapped_customer || 0} ／ エラー ${n.errors || 0}</p>
+      <p class="legacy-import-summary">${legacyImportSummaryText(n)}</p>
       ${legacyCreateSummary(p)}
       <p class="muted">振り分け（コード数／着用者）: 自動 ${n.assign_auto_codes || 0}/${n.assign_auto_wearers || 0}・候補複数 ${n.assign_ambiguous_codes || 0}/${n.assign_ambiguous_wearers || 0}・一致なし ${n.assign_none_codes || 0}/${n.assign_none_wearers || 0}・手選択 ${n.assign_manual_codes || 0}/${n.assign_manual_wearers || 0} ／ 顧客マスタ削除行 ${n.customer_master_deleted || 0}</p>
       <h3>旧顧客コードの行き先</h3>
@@ -2604,6 +2684,14 @@
       btn.addEventListener('click', () => openLegacyCustomerPick(btn.getAttribute('data-legacy-map-open')));
     });
     $('#legacy-import-apply')?.addEventListener('click', runLegacyApply);
+    $('#legacy-kid-update-all')?.addEventListener('click', () => setLegacyKidActions('update'));
+    $('#legacy-kid-skip-all')?.addEventListener('click', () => setLegacyKidActions('skip'));
+    out.querySelectorAll('select[data-legacy-kid-action]').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        syncLegacyKidCounts();
+        paintLegacyImportCounts();
+      });
+    });
     out.querySelectorAll('[data-dept-mode]').forEach((sel) => {
       sel.addEventListener('change', () => {
         const choice = sel.closest('.legacy-dept-choice');
@@ -2777,12 +2865,12 @@
         filename: legacyFile?.name || legacyPreview?._name || 'contract.xlsx',
         customer_file: legacyCustomerRaw,
         customer_filename: legacyCustomerFile?.name || legacyPreview?._customerName || 'customer.xlsx',
-        existing_kid_policy: $('#legacy-kid-policy')?.value || legacyPreview?.existing_kid_policy || 'skip',
         employee_code_mode: $('#legacy-employee-code-mode')?.value || legacyPreview?.employee_code_mode || 'auto',
       };
       if (reuseMap && legacyPreview) {
         body.site_map = currentLegacySiteMap();
         body.department_names = legacyDepartmentNames($('#legacy-import-result'));
+        body.existing_kid_actions = currentLegacyKidActions();
       }
       legacyPreview = await api('/api/rental/legacy_import_preview', body);
       legacyPreview._raw = legacyRaw;
@@ -2829,7 +2917,7 @@
         site_map: currentLegacySiteMap(),
         department_names: departmentNames,
         versions: legacyPreview.versions || {},
-        existing_kid_policy: $('#legacy-kid-policy')?.value || legacyPreview.existing_kid_policy || 'skip',
+        existing_kid_actions: currentLegacyKidActions(),
         employee_code_mode: $('#legacy-employee-code-mode')?.value || legacyPreview.employee_code_mode || 'auto',
         expected: {
           import_new: n.import_new || 0,
@@ -3261,9 +3349,7 @@
 
   function onLegacyImportOptionChange() {
     if (!legacyPreview) return;
-    const policy = $('#legacy-kid-policy');
     const mode = $('#legacy-employee-code-mode');
-    if (policy) legacyPreview.existing_kid_policy = policy.value;
     if (mode) legacyPreview.employee_code_mode = mode.value;
     runLegacyPreview(true);
   }
@@ -3281,7 +3367,6 @@
     renderLegacyPreview();
   });
   $('#legacy-import-preview')?.addEventListener('click', () => runLegacyPreview(false));
-  $('#legacy-kid-policy')?.addEventListener('change', onLegacyImportOptionChange);
   $('#legacy-employee-code-mode')?.addEventListener('change', onLegacyImportOptionChange);
   $('#legacy-dept-customer-file')?.addEventListener('change', () => {
     deptCustomerFile = $('#legacy-dept-customer-file').files?.[0] || null;
