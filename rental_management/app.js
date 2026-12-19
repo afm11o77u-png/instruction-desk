@@ -3744,28 +3744,51 @@
     }</tr></thead><tbody>${body}</tbody></table>`;
   }
 
-  function openIdcodeDetail(mapKey) {
-    const g = idcodeProductGroup(mapKey);
+  function fillIdcodeDetail(g, lines, count, extraTarget) {
     const dlg = $('#idcode-detail');
     if (!dlg || !g) return;
     const target = $('#idcode-detail-target');
-    if (target) target.textContent = idcodeDetailTargetText(g);
-    const lines = Array.isArray(g.lines) ? g.lines : [];
-    const count = Number(g.count);
-    const total = Number.isFinite(count) ? count : lines.length;
+    if (target) {
+      const base = idcodeDetailTargetText(g);
+      target.textContent = extraTarget ? base + ' ／ ' + extraTarget : base;
+    }
+    const shown = Array.isArray(lines) ? lines : [];
+    const total = Number.isFinite(count) ? count : shown.length;
     const note = $('#idcode-detail-note');
     if (note) {
-      if (total > lines.length) {
+      if (total > shown.length) {
         note.hidden = false;
-        note.textContent = `全${total}件中${lines.length}件を表示`;
+        note.textContent = `全${total}件中${shown.length}件を表示`;
       } else {
         note.hidden = true;
         note.textContent = '';
       }
     }
     const body = $('#idcode-detail-body');
-    if (body) body.innerHTML = idcodeDetailTable(lines);
+    if (body) body.innerHTML = idcodeDetailTable(shown);
     if (!dlg.open) dlg.showModal();
+  }
+
+  function openIdcodeDetail(mapKey) {
+    const g = idcodeProductGroup(mapKey);
+    if (!g) return;
+    fillIdcodeDetail(g, g.lines, Number(g.count));
+  }
+
+  function openIdcodeSizeDetail(mapKey, oldSize) {
+    const g = idcodeProductGroup(mapKey);
+    if (!g) return;
+    const wanted = String(oldSize ?? '');
+    const s = (g.sizes || []).find((item) => item && item.needs_pick && String(item.old_size ?? '') === wanted);
+    if (!s) return;
+    const lines = Array.isArray(s.lines) ? s.lines : [];
+    const count = Number(s.count);
+    fillIdcodeDetail(
+      g,
+      lines,
+      Number.isFinite(count) ? count : lines.length,
+      'サイズ：' + (s.old_size || '(空)'),
+    );
   }
 
   function renderIdcodePreview() {
@@ -3806,6 +3829,8 @@
         const rowNote = rows.length
           ? `<small class="muted">元の行：${esc(shown.join(', '))}${rows.length > 10 ? `ほか${rows.length - 10}件` : ''}</small>`
           : '';
+        const sizeCount = Number(s.count);
+        const count = Number.isFinite(sizeCount) ? sizeCount : (Array.isArray(s.lines) ? s.lines.length : 0);
         return `<div><label>${esc(s.old_size || '(空)')}
           <select data-idcode-size="${esc(sizeKey)}|${esc(s.old_size)}">
             <option value="">サイズを選ぶ</option>
@@ -3813,7 +3838,7 @@
               const label = o === keepOld ? '旧サイズのまま（在庫にないサイズ）' : o;
               return `<option value="${esc(o)}"${o === s.size ? ' selected' : ''}>${esc(label)}</option>`;
             }).join('')}
-          </select></label>${rowNote}</div>`;
+          </select></label> <button type="button" data-idcode-size-detail="${esc(key)}" data-idcode-size-value="${esc(s.old_size)}">内訳（${count}件）</button>${rowNote}</div>`;
       }).join('');
       const kind = String(g.service_label || '').trim();
       const sizeHtml = g.excluded
@@ -3846,6 +3871,12 @@
     });
     out.querySelectorAll('[data-idcode-detail]').forEach((btn) => {
       btn.addEventListener('click', () => openIdcodeDetail(btn.getAttribute('data-idcode-detail')));
+    });
+    out.querySelectorAll('[data-idcode-size-detail]').forEach((btn) => {
+      btn.addEventListener('click', () => openIdcodeSizeDetail(
+        btn.getAttribute('data-idcode-size-detail'),
+        btn.getAttribute('data-idcode-size-value'),
+      ));
     });
     out.querySelectorAll('[data-idcode-size]').forEach((sel) => {
       sel.addEventListener('change', () => {

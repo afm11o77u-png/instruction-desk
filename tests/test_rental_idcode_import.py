@@ -242,6 +242,51 @@ class Schema7AndIdcodeTest(unittest.TestCase):
         self.assertEqual(plan['counts']['unresolved_sizes'], 0)
         self.assertEqual(plan['counts']['import_new'], 4)
         self.assertTrue(plan['can_apply'])
+        self.assertEqual(by_old['LL']['count'], 3)
+        self.assertEqual([line['master_code'] for line in by_old['LL']['lines']], ['R1', 'R3', 'R4'])
+        self.assertTrue(all(line['size'] == 'LL' for line in by_old['LL']['lines']))
+        self.assertNotIn('R2', [line['master_code'] for line in by_old['LL']['lines']])
+        self.assertNotIn('count', by_old['M'])
+        self.assertNotIn('lines', by_old['M'])
+        self.assertEqual([line['master_code'] for line in group['lines']], ['R1', 'R2', 'R3', 'R4'])
+
+    def test_needs_pick_size_lines_are_not_cut_by_group_detail_limit(self):
+        self.assertEqual(idcode.DETAIL_LIMIT, 200)
+        rows = []
+        for i in range(1, 202):
+            rows.append(_id_row(
+                MasterCode=f'M{i:04d}', KID='K1', 商品コード='OP1', サイズ='M',
+                登録年月日='2024-01-01',
+            ))
+        rows.extend([
+            _id_row(MasterCode='LL0001', KID='K1', 商品コード='OP1', サイズ='LL', 登録年月日='2024-01-02'),
+            _id_row(MasterCode='LL0002', KID='K1', 商品コード='OP1', サイズ='LL', 登録年月日='2024-01-03'),
+        ])
+        for i in range(3, 202):
+            rows.append(_id_row(
+                MasterCode=f'LL{i:04d}', KID='K1', 商品コード='OP1', サイズ='LL',
+                登録年月日='2024-01-04',
+            ))
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        plan = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='id.xlsx',
+            product_map={'1|OP1': 10},
+        ))
+        group = next(g for g in plan['product_groups'] if g['old_product_code'] == 'OP1')
+        by_old = {s['old_size']: s for s in group['sizes']}
+        self.assertEqual(group['count'], 402)
+        self.assertEqual(len(group['lines']), 200)
+        self.assertTrue(all(line['size'] == 'M' for line in group['lines']))
+        self.assertNotIn('LL0001', [line['master_code'] for line in group['lines']])
+        self.assertTrue(by_old['LL']['needs_pick'])
+        self.assertEqual(by_old['LL']['count'], 201)
+        self.assertEqual(len(by_old['LL']['lines']), 200)
+        self.assertEqual(by_old['LL']['lines'][0]['master_code'], 'LL0001')
+        self.assertEqual(by_old['LL']['lines'][-1]['master_code'], 'LL0200')
+        self.assertNotIn('LL0201', [line['master_code'] for line in by_old['LL']['lines']])
+        self.assertTrue(all(line['size'] == 'LL' for line in by_old['LL']['lines']))
+        self.assertFalse(by_old['M']['needs_pick'])
+        self.assertNotIn('lines', by_old['M'])
 
     def test_keep_old_size_imports_and_persists(self):
         rows = [
@@ -1798,7 +1843,7 @@ class IdcodeImportLimitTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         app = (root / 'rental_management' / 'app.js').read_text(encoding='utf-8')
         html = (root / 'rental_management' / 'index.html').read_text(encoding='utf-8')
-        self.assertIn('/rental/app.js?v=20261219_idcode_skipped_view', html)
+        self.assertIn('/rental/app.js?v=20261219_idcode_size_detail', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertIn('idcodeFile.size > 15000000', app)
         self.assertIn('識別コードマスタは15MB以下にしてください。', app)
