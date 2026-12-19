@@ -124,6 +124,7 @@ def _migrate_schema7_unit_fields(c):
         old_product_code TEXT NOT NULL,
         customer_product_id INTEGER NOT NULL,
         custom_item_key TEXT NOT NULL DEFAULT '',
+        contract_id INTEGER,
         updated_at TEXT NOT NULL,
         PRIMARY KEY(customer_id,old_product_code)
     )""")
@@ -226,6 +227,8 @@ def initialize(path):
                 map_cols={r[1] for r in c.execute('PRAGMA table_info(legacy_idcode_product_map)')}
                 if map_cols and 'custom_item_key' not in map_cols:
                     c.execute("ALTER TABLE legacy_idcode_product_map ADD COLUMN custom_item_key TEXT NOT NULL DEFAULT ''")
+                if map_cols and 'contract_id' not in map_cols:
+                    c.execute('ALTER TABLE legacy_idcode_product_map ADD COLUMN contract_id INTEGER')
                 unit_cols={r[1] for r in c.execute('PRAGMA table_info(units)')}
                 for name in ('custom_item_key','custom_item_name'):
                     if name not in unit_cols:

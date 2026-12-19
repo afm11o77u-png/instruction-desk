@@ -3808,41 +3808,81 @@
     });
   }
 
-  function normalizeIdcodeSearch(value) {
-    return String(value || '').normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+  function idcodePickContracts() {
+    const group = idcodeProductGroup(idcodePickTarget);
+    const service = String(group?.service_label || '');
+    return (idcodePreview?.contracts || []).filter((ct) => {
+      if (Number(ct.customer_id) !== Number(idcodePickCustomerId)) return false;
+      if (service && String(ct.service_label || '') !== service) return false;
+      return true;
+    });
   }
 
-  function idcodeServiceTypes(h) {
-    if (Array.isArray(h?.service_types)) {
-      return h.service_types.map((item) => String(item || '').trim()).filter(Boolean);
+  function idcodeSelectedContractId() {
+    const raw = $('#idcode-product-pick-contract')?.value;
+    const number = Number(raw);
+    return Number.isInteger(number) && number > 0 ? number : 0;
+  }
+
+  function idcodeMappedContractId(group) {
+    const fromGroup = Number(group?.contract_id);
+    if (Number.isInteger(fromGroup) && fromGroup > 0) return fromGroup;
+    const mapped = idcodePreview?.product_map?.[idcodePickTarget];
+    const text = String(mapped ?? '').trim();
+    if (text.includes('|')) {
+      const left = text.split('|', 1)[0];
+      const number = Number(left);
+      if (Number.isInteger(number) && number > 0) return number;
     }
-    const one = String(h?.service_label || h?.service_type || '').trim();
-    return one ? [one] : [];
+    return 0;
+  }
+
+  function fillIdcodeProductPickContracts() {
+    const sel = $('#idcode-product-pick-contract');
+    if (!sel) return;
+    const contracts = idcodePickContracts();
+    const group = idcodeProductGroup(idcodePickTarget);
+    const preferred = idcodeMappedContractId(group);
+    sel.innerHTML = contracts.map((ct) => {
+      const kind = String(ct.service_label || ct.kind || '').trim();
+      const label = kind ? (ct.name || ('契約 #' + ct.contract_id)) + '（' + kind + '）' : (ct.name || ('契約 #' + ct.contract_id));
+      return `<option value="${esc(ct.contract_id)}">${esc(label)}</option>`;
+    }).join('');
+    if (!contracts.length) {
+      sel.disabled = true;
+      return;
+    }
+    sel.disabled = false;
+    const ids = contracts.map((ct) => Number(ct.contract_id));
+    sel.value = String(ids.includes(preferred) ? preferred : ids[0]);
+  }
+
+  function idcodeChoicePriceText(h) {
+    const price = h?.unit_price;
+    if (typeof price !== 'number' || !Number.isInteger(price)) return '';
+    return idcodeYen(price);
   }
 
   function renderIdcodeProductPickList() {
     const host = $('#idcode-product-pick-list');
     if (!host || idcodePickCustomerId == null) return;
-    const q = normalizeIdcodeSearch($('#idcode-product-pick-search')?.value || '');
-    const group = idcodeProductGroup(idcodePickTarget);
-    const service = String(group?.service_label || '');
-    const handles = (idcodePreview?.handles || []).filter((h) => {
-      if (h.customer_id !== idcodePickCustomerId) return false;
-      if (service && !idcodeServiceTypes(h).includes(service)) return false;
-      if (!q) return true;
-      const hay = normalizeIdcodeSearch([
-        h.code, h.name, h.color, h.embroidery, h.processing, h.label, h.search, h.display_name,
-        h.is_custom ? 'CL品目 在庫に紐づかない' : '',
-      ].filter((part) => part != null && String(part).trim() !== '').join(' '));
-      return hay.includes(q);
-    }).sort(compareIdcodeChoices);
-    if (!handles.length) {
-      host.innerHTML = `<p class="muted">${q ? '候補がありません。' : 'この顧客の契約に登録された商品がありません。'}</p>`;
+    const contracts = idcodePickContracts();
+    if (!contracts.length) {
+      host.innerHTML = '<p class="muted">この顧客に該当する有効契約がありません。</p>';
       return;
     }
-    host.innerHTML = handles.map((h) =>
-      `<button type="button" data-idcode-hid="${esc(idcodeChoiceToken(h))}">${esc(idcodeChoiceText(h))}</button>`
-    ).join('');
+    const contractId = idcodeSelectedContractId();
+    const contract = contracts.find((ct) => Number(ct.contract_id) === contractId) || contracts[0];
+    const products = (contract?.products || []).slice().sort(compareIdcodeChoices);
+    if (!products.length) {
+      host.innerHTML = '<p class="muted">この契約に登録された商品がありません。</p>';
+      return;
+    }
+    host.innerHTML = products.map((h) => {
+      const price = idcodeChoicePriceText(h);
+      const text = idcodeChoiceText(h) + (price ? ' ／ ' + price : '');
+      return `<button type="button" data-idcode-hid="${esc(idcodeChoiceToken(h))}" data-idcode-contract="${esc(contract.contract_id)}">${esc(text)}</button>`;
+    }).join('');
   }
 
   function idcodeGroupKey(g) {
@@ -3906,31 +3946,42 @@
     return String(h?.label || h?.name || '').trim();
   }
 
+  function idcodeContractName(contractId, customerId) {
+    const found = (idcodePreview?.contracts || []).find((ct) =>
+      Number(ct.contract_id) === Number(contractId)
+      && (customerId == null || Number(ct.customer_id) === Number(customerId))
+    );
+    return String(found?.name || '').trim();
+  }
+
   function idcodeMappingLabel(g) {
+    let product = '';
     if (g?.is_custom) {
       const key = String(g.custom_item_key || '');
       const found = (idcodePreview?.handles || []).find((h) =>
         h.is_custom && String(h.custom_item_key || '') === key
         && Number(h.customer_id) === Number(g.customer_id)
       );
-      if (found) {
-        const text = idcodeChoiceText(found);
-        if (text) return text;
-      }
-      return g.selected_label || '未選択';
-    }
-    const hid = Number(g?.customer_product_id);
-    if (hid) {
-      const found = (idcodePreview?.handles || []).find((h) =>
-        Number(h.customer_id) === Number(g.customer_id)
-        && Number(h.customer_product_id ?? h.id) === hid
-      );
-      if (found) {
-        const text = idcodeChoiceText(found);
-        if (text) return text;
+      if (found) product = idcodeChoiceText(found);
+      else product = g.selected_label || '';
+    } else {
+      const hid = Number(g?.customer_product_id);
+      if (hid) {
+        const found = (idcodePreview?.handles || []).find((h) =>
+          Number(h.customer_id) === Number(g.customer_id)
+          && Number(h.customer_product_id ?? h.id) === hid
+        );
+        if (found) product = idcodeChoiceText(found);
       }
     }
-    return g?.selected_label || '未選択';
+    if (!product) product = String(g?.selected_label || '').trim();
+    if (!product) return '未選択';
+    const contractId = Number(g?.contract_id);
+    if (Number.isInteger(contractId) && contractId > 0) {
+      const name = idcodeContractName(contractId, g.customer_id);
+      if (name && !product.startsWith(name + ' ／ ')) return name + ' ／ ' + product;
+    }
+    return product;
   }
 
   function idcodeProductGroup(mapKey) {
@@ -3962,9 +4013,8 @@
     idcodePickCustomerId = customerId;
     const dlg = $('#idcode-product-pick');
     if (!dlg) return;
-    const search = $('#idcode-product-pick-search');
-    if (search) search.value = '';
     showIdcodeProductPickTarget(mapKey);
+    fillIdcodeProductPickContracts();
     renderIdcodeProductPickList();
     if (!dlg.open) dlg.showModal();
   }
@@ -4128,14 +4178,19 @@
     idcodePickCustomerId = null;
     $('#idcode-product-pick')?.close();
   });
-  $('#idcode-product-pick-search')?.addEventListener('input', renderIdcodeProductPickList);
+  $('#idcode-product-pick-contract')?.addEventListener('change', renderIdcodeProductPickList);
   document.addEventListener('click', (e) => {
     const btn = e.target?.closest?.('[data-idcode-hid]');
     if (!btn || !idcodePickTarget || !idcodePreview) return;
     if (!$('#idcode-product-pick')?.open) return;
     idcodePreview.product_map = idcodePreview.product_map || {};
     const productId = idcodePickValue(btn.getAttribute('data-idcode-hid'));
-    if (productId) idcodePreview.product_map[idcodePickTarget] = productId;
+    const contractId = Number(btn.getAttribute('data-idcode-contract') || idcodeSelectedContractId());
+    if (productId && Number.isInteger(contractId) && contractId > 0) {
+      idcodePreview.product_map[idcodePickTarget] = String(contractId) + '|' + String(productId);
+    } else if (productId) {
+      idcodePreview.product_map[idcodePickTarget] = productId;
+    }
     idcodePickTarget = null;
     idcodePickCustomerId = null;
     $('#idcode-product-pick')?.close();
