@@ -171,6 +171,8 @@ label.off-master-size.checklabel input{width:auto;max-width:none}
 #idcode-product-pick .customer-list-header button{flex:none}
 #idcode-product-pick-target{margin:4px 0 0;font-size:13px;line-height:1.45;white-space:pre-line;overflow-wrap:anywhere}
 #legacy-customer-pick .customer-list-tools,#idcode-product-pick .customer-list-tools{margin-bottom:12px}
+#idcode-product-pick .idcode-pick-contract-label{display:grid;gap:4px;font-size:13px}
+#idcode-product-pick-contract{width:100%;max-width:100%}
 #legacy-customer-create{display:grid;gap:8px;margin:0 0 12px;padding-bottom:12px;border-bottom:1px solid #e3ebe5}
 #legacy-customer-create label{display:grid;gap:4px}
 #legacy-customer-create .legacy-create-actions{display:flex;justify-content:flex-end}

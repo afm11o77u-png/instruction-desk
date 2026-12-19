@@ -138,6 +138,8 @@ class Schema7AndIdcodeTest(unittest.TestCase):
             self.assertEqual(list(c.execute('PRAGMA foreign_key_check')), [])
             self.assertEqual(c.execute('SELECT barcode FROM units WHERE id=1').fetchone()[0], 'BC1')
             self.assertEqual(c.execute('SELECT wearer_id FROM loans WHERE id=1').fetchone()[0], 1)
+            map_cols = {row[1] for row in c.execute('PRAGMA table_info(legacy_idcode_product_map)')}
+            self.assertIn('contract_id', map_cols)
 
     def test_return_flags_and_errors(self):
         rows = [
@@ -514,18 +516,18 @@ class Schema7AndIdcodeTest(unittest.TestCase):
             product_map={'1|レンタル|OP1': dict(contract_id=cl, customer_product_id=20)},
             size_map={'1|OP1|M': 'M'},
         ))
-        self.assertEqual([e['reason'] for e in mismatch['errors']], ['この顧客の契約に登録された商品ではありません'])
+        self.assertEqual([e['reason'] for e in mismatch['errors']], ['選んだ契約が区分と一致しません'])
         self.assertEqual(mismatch['error_summary'][0]['customer_name'], '会社A')
-        self.assertEqual(mismatch['error_summary'][0]['contract_names'], [])
-        self.assertEqual(mismatch['product_map']['1|レンタル|OP1'], 20)
+        self.assertEqual(mismatch['error_summary'][0]['contract_names'], ['CL契約'])
+        self.assertEqual(mismatch['product_map']['1|レンタル|OP1'], f'{cl}|20')
         ignored = idcode.preview(self.path, self.data, dict(
             file=_b64(blob), filename='id.xlsx',
             contract_file=_b64(contract), contract_filename='contract.xlsx',
             product_map={'1|レンタル|OP1': dict(contract_id=cl, customer_product_id=10)},
             size_map={'1|OP1|M': 'M'},
         ))
-        self.assertEqual(ignored['counts']['errors'], 0)
-        self.assertEqual(ignored['counts']['import_new'], 1)
+        self.assertEqual([e['reason'] for e in ignored['errors']], ['選んだ契約が区分と一致しません'])
+        self.assertEqual(ignored['counts']['import_new'], 0)
         plan = idcode.preview(self.path, self.data, dict(
             file=_b64(blob), filename='id.xlsx',
             contract_file=_b64(contract), contract_filename='contract.xlsx',
@@ -541,7 +543,7 @@ class Schema7AndIdcodeTest(unittest.TestCase):
                 confirm=True, file=_b64(blob), filename='id.xlsx',
                 contract_file=_b64(contract), contract_filename='contract.xlsx',
                 file_hash=plan['file_hash'], product_file_hash='', contract_file_hash=plan['contract_file_hash'],
-                product_map={'1|レンタル|OP1': dict(contract_id=cl, customer_product_id=10)},
+                product_map={'1|レンタル|OP1': dict(contract_id=self.contract_id, customer_product_id=10)},
                 size_map=plan['size_map'],
                 expected=dict(import_new=1, import_update=0, errors=0),
             ),
@@ -1221,6 +1223,219 @@ class Schema7AndIdcodeTest(unittest.TestCase):
         self.assertIn('rental_idcode.MAX_REQUEST_BYTES', server)
         self.assertIn("path in ('/api/rental/idcode_import_preview','/api/rental/idcode_import')", server)
 
+    def test_preview_lists_active_contracts_and_their_products(self):
+        self.data['products'].append(dict(id=2, code='P2', name='夏衣', color='紺', sizes=['M']))
+        self.data['handles'].append(dict(id=20, customer_id=1, product_id=2, embroidery='ネーム'))
+        lease = self._add_contract('リース契約', 'リース', 10, 1)
+        summer = self._add_contract('夏契約', 'レンタル', 20, 2)
+        now = '2026-01-01T00:00:00'
+        with r.connection(self.path) as c:
+            c.execute(
+                "INSERT INTO contracts(customer_id,name,kind,start_date,end_date,notes,active,source_ref,version,created_at,updated_at,external_key,service_type) "
+                "VALUES(1,'停止契約','個人レンタル','2026-01-01','','',0,NULL,1,?,?,NULL,'レンタル')",
+                (now, now),
+            )
+            stopped = c.execute("SELECT id FROM contracts WHERE name='停止契約'").fetchone()[0]
+            c.execute(
+                'INSERT INTO contract_lines(contract_id,customer_product_id,product_id,quantity) VALUES(?,?,?,?)',
+                (stopped, 10, 1, 1),
+            )
+            c.execute(
+                "INSERT INTO contracts(customer_id,name,kind,start_date,end_date,notes,active,source_ref,version,created_at,updated_at,external_key,service_type) "
+                "VALUES(1,'CL白衣','その他','2026-01-01','','',1,'lease-cl',1,?,?,NULL,'CL')",
+                (now, now),
+            )
+            cl_id = c.execute("SELECT id FROM contracts WHERE name='CL白衣'").fetchone()[0]
+            c.execute(
+                'INSERT INTO contract_custom_lines(contract_id,item_key,display_name) VALUES(?,?,?)',
+                (cl_id, 'cl:白衣', '白衣'),
+            )
+            c.commit()
+        self.data['common_contracts'] = [
+            dict(
+                ref='lease-cl',
+                customer_id=1,
+                contract=dict(uniforms=[
+                    dict(customer_product_id=None, display_name='白衣', cleaning_fee=180),
+                ]),
+            ),
+        ]
+        rows = [_id_row(MasterCode='MX1', KID='K1', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01')]
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        plan = idcode.preview(self.path, self.data, dict(file=_b64(blob), filename='id.xlsx'))
+        by_id = {item['contract_id']: item for item in plan['contracts']}
+        self.assertIn(self.contract_id, by_id)
+        self.assertIn(lease, by_id)
+        self.assertIn(summer, by_id)
+        self.assertIn(cl_id, by_id)
+        self.assertNotIn(stopped, by_id)
+        rental_contract = by_id[self.contract_id]
+        self.assertEqual(rental_contract['customer_id'], 1)
+        self.assertEqual(rental_contract['name'], '契約')
+        self.assertEqual(rental_contract['kind'], '個人レンタル')
+        self.assertEqual(rental_contract['service_label'], 'レンタル')
+        coat = rental_contract['products'][0]
+        self.assertEqual(coat['customer_product_id'], 10)
+        self.assertEqual(coat['code'], 'P1')
+        self.assertEqual(coat['name'], '白衣WEB')
+        self.assertEqual(coat['color'], '白')
+        self.assertEqual(coat['sizes'], ['M', 'L'])
+        self.assertFalse(coat['is_custom'])
+        summer_item = by_id[summer]['products'][0]
+        self.assertEqual(summer_item['customer_product_id'], 20)
+        self.assertEqual(summer_item['embroidery'], 'ネーム')
+        custom = by_id[cl_id]['products'][0]
+        self.assertTrue(custom['is_custom'])
+        self.assertEqual(custom['custom_item_key'], 'cl:白衣')
+        self.assertEqual(custom['display_name'], '白衣')
+        self.assertEqual(custom['unit_price'], 180)
+        same_product = [
+            item['contract_id']
+            for item in plan['contracts']
+            for product in item['products']
+            if product.get('customer_product_id') == 10
+        ]
+        self.assertEqual(set(same_product), {self.contract_id, lease})
+
+    def test_specified_contract_overrides_auto_resolve_and_persists(self):
+        lease = self._add_contract('リース契約', 'リース', 10, 1)
+        spare = self._add_contract('予備契約', 'レンタル', 10, 1)
+        rows = [_id_row(MasterCode='MX1', KID='K1', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01')]
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        plan = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='id.xlsx',
+            product_map={'1|OP1': f'{spare}|10'},
+            size_map={'1|OP1|M': 'M'},
+        ))
+        self.assertEqual(plan['counts']['errors'], 0)
+        self.assertEqual(plan['counts']['import_new'], 1)
+        self.assertTrue(plan['can_apply'])
+        self.assertEqual(plan['product_map']['1|OP1'], f'{spare}|10')
+        group = plan['product_groups'][0]
+        self.assertEqual(group['contract_id'], spare)
+        self.assertEqual(group['selected_label'], '予備契約 ／ P1 ／ 白衣WEB ／ 白')
+        result = idcode.apply(
+            self.path, self.data, self.owner,
+            dict(
+                confirm=True, file=_b64(blob), filename='id.xlsx',
+                file_hash=plan['file_hash'], product_file_hash='',
+                product_map={'1|OP1': f'{spare}|10'}, size_map=plan['size_map'],
+                expected=dict(import_new=1, import_update=0, errors=0),
+            ),
+            backup_dir=self.backup,
+        )
+        self.assertEqual(result['saved'], 1)
+        with r.connection(self.path) as c:
+            loan = c.execute(
+                'SELECT l.contract_id FROM loans l JOIN units u ON u.id=l.unit_id WHERE u.barcode=?',
+                ('MX1',),
+            ).fetchone()[0]
+            self.assertEqual(loan, spare)
+            self.assertNotEqual(loan, self.contract_id)
+            self.assertNotEqual(loan, lease)
+            mapped = dict(c.execute(
+                'SELECT customer_product_id, contract_id FROM legacy_idcode_product_map WHERE old_product_code=?',
+                ('OP1',),
+            ).fetchone())
+            self.assertEqual(mapped['customer_product_id'], 10)
+            self.assertEqual(mapped['contract_id'], spare)
+        blob2 = _xlsx([
+            _id_row(MasterCode='MX2', KID='K1', 商品コード='OP1', サイズ='M', 登録年月日='2024-02-01'),
+        ], idcode.IDCODE_SHEET, ID_HEADERS)
+        restored = idcode.preview(self.path, self.data, dict(file=_b64(blob2), filename='id2.xlsx'))
+        self.assertEqual(restored['product_map'].get('1|OP1'), f'{spare}|10')
+        self.assertEqual(restored['product_groups'][0]['contract_id'], spare)
+        self.assertEqual(restored['counts']['import_new'], 1)
+        idcode.apply(
+            self.path, self.data, self.owner,
+            dict(
+                confirm=True, file=_b64(blob2), filename='id2.xlsx',
+                file_hash=restored['file_hash'], product_file_hash='',
+                product_map=restored['product_map'], size_map=restored['size_map'],
+                expected=dict(import_new=1, import_update=0, errors=0),
+            ),
+            backup_dir=self.backup,
+        )
+        with r.connection(self.path) as c:
+            remembered = c.execute(
+                'SELECT l.contract_id FROM loans l JOIN units u ON u.id=l.unit_id WHERE u.barcode=?',
+                ('MX2',),
+            ).fetchone()[0]
+        self.assertEqual(remembered, spare)
+
+    def test_legacy_product_map_without_contract_id_still_resolves(self):
+        now = '2026-01-01T00:00:00'
+        with r.connection(self.path) as c:
+            c.execute(
+                'INSERT INTO legacy_idcode_product_map(customer_id,old_product_code,customer_product_id,custom_item_key,contract_id,updated_at) '
+                'VALUES(?,?,?,?,?,?)',
+                (1, 'OP1', 10, '', None, now),
+            )
+            c.commit()
+        rows = [_id_row(MasterCode='MX1', KID='K1', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01')]
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        plan = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='id.xlsx', size_map={'1|OP1|M': 'M'},
+        ))
+        self.assertEqual(plan['product_map'].get('1|OP1'), 10)
+        self.assertNotIn('contract_id', plan['product_groups'][0])
+        self.assertEqual(plan['product_groups'][0]['selected_label'], 'P1 ／ 白衣WEB ／ 白')
+        self.assertEqual(plan['counts']['errors'], 0)
+        self.assertEqual(plan['counts']['import_new'], 1)
+        idcode.apply(
+            self.path, self.data, self.owner,
+            dict(
+                confirm=True, file=_b64(blob), filename='id.xlsx',
+                file_hash=plan['file_hash'], product_file_hash='',
+                product_map=plan['product_map'], size_map=plan['size_map'],
+                expected=dict(import_new=1, import_update=0, errors=0),
+            ),
+            backup_dir=self.backup,
+        )
+        with r.connection(self.path) as c:
+            loan = c.execute(
+                'SELECT l.contract_id FROM loans l JOIN units u ON u.id=l.unit_id WHERE u.barcode=?',
+                ('MX1',),
+            ).fetchone()[0]
+            mapped = dict(c.execute(
+                'SELECT customer_product_id, contract_id FROM legacy_idcode_product_map WHERE old_product_code=?',
+                ('OP1',),
+            ).fetchone())
+        self.assertEqual(loan, self.contract_id)
+        self.assertEqual(mapped['customer_product_id'], 10)
+        self.assertIsNone(mapped['contract_id'])
+
+    def test_contract_id_column_migrates_without_losing_rows(self):
+        path = Path(self.temp.name) / 'legacy-map.sqlite3'
+        r.initialize(path)
+        with sqlite3.connect(path) as c:
+            c.execute('ALTER TABLE legacy_idcode_product_map RENAME TO legacy_idcode_product_map_old')
+            c.execute(
+                'CREATE TABLE legacy_idcode_product_map('
+                'customer_id INTEGER NOT NULL, old_product_code TEXT NOT NULL, '
+                'customer_product_id INTEGER NOT NULL, custom_item_key TEXT NOT NULL DEFAULT \'\', '
+                'updated_at TEXT NOT NULL, PRIMARY KEY(customer_id, old_product_code))'
+            )
+            c.execute(
+                'INSERT INTO legacy_idcode_product_map(customer_id,old_product_code,customer_product_id,custom_item_key,updated_at) '
+                'VALUES(1,?,?,?,?)',
+                ('OP-OLD', 10, '', '2026-01-01T00:00:00'),
+            )
+            c.execute('DROP TABLE legacy_idcode_product_map_old')
+            c.commit()
+        r.initialize(path)
+        with r.connection(path) as c:
+            cols = {row[1] for row in c.execute('PRAGMA table_info(legacy_idcode_product_map)')}
+            self.assertIn('contract_id', cols)
+            row = dict(c.execute(
+                'SELECT customer_product_id, contract_id FROM legacy_idcode_product_map WHERE old_product_code=?',
+                ('OP-OLD',),
+            ).fetchone())
+            loaded = idcode.load_product_map(c)
+        self.assertEqual(row['customer_product_id'], 10)
+        self.assertIsNone(row['contract_id'])
+        self.assertEqual(loaded[(1, 'OP-OLD')], (None, 10))
+
 
 class BarcodeLabelExtrasTest(unittest.TestCase):
     def test_wrap_and_inseam_in_js_and_layout(self):
@@ -1436,7 +1651,7 @@ class IdcodeImportLimitTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         app = (root / 'rental_management' / 'app.js').read_text(encoding='utf-8')
         html = (root / 'rental_management' / 'index.html').read_text(encoding='utf-8')
-        self.assertIn('/rental/app.js?v=20261219_idcode_40k_rows', html)
+        self.assertIn('/rental/app.js?v=20261219_idcode_contract_pick', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertIn('idcodeFile.size > 15000000', app)
         self.assertIn('識別コードマスタは15MB以下にしてください。', app)

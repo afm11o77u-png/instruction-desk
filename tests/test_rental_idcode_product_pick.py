@@ -10,8 +10,8 @@ HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_idcode_product_pick.js'
 VERSION = '20261212_idcode_pick_target'
-STYLE_VERSION = '20261219_wearer_split'
-APP_VERSION = '20261219_idcode_40k_rows'
+STYLE_VERSION = '20261219_idcode_contract_pick'
+APP_VERSION = '20261219_idcode_contract_pick'
 
 
 def _ensure_jsdom() -> None:
@@ -54,10 +54,11 @@ class IdcodeProductPickTargetTest(unittest.TestCase):
         self.assertIn('旧契約マスタ（区分 P/R/O 用）', HTML)
         self.assertIn('el.textContent = idcodeProductPickTargetText', APP)
         self.assertNotIn("idcode-product-pick-target').innerHTML", APP)
-        self.assertNotIn('class="idcode-pick-contract"', APP)
-        self.assertIn('placeholder="品番・商品名・色・加工で検索"', HTML)
+        self.assertNotIn('id="idcode-product-pick-search"', HTML)
+        self.assertNotIn('placeholder="品番・商品名・色・加工で検索"', HTML)
+        self.assertIn('id="idcode-product-pick-contract"', HTML)
         self.assertNotIn('契約名・区分で検索', HTML)
-        self.assertIn('h.color', APP)
+        self.assertIn('h?.color', APP)
         self.assertIn('h.embroidery', APP)
         self.assertIn('h.processing', APP)
         self.assertIn('idcodeMappingLabel', APP)
