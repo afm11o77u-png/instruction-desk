@@ -1441,27 +1441,53 @@
     refresh();
   }
 
+  function wearerListSub(r) {
+    const bits = [];
+    if (r.department) bits.push(esc(r.department));
+    if (r.employee_code) bits.push('管理番号 ' + esc(r.employee_code));
+    if (r.staff_code) bits.push('社員番号 ' + esc(r.staff_code));
+    return bits.length ? '<small>' + bits.join(' / ') + '</small>' : '';
+  }
+
   function renderRows() {
-    const heads = ['着用者', '顧客・所属', '利用契約', '貸与・着用中', '在籍状態', ''];
-    $('#head').innerHTML = '<tr>' + heads.map((x) => `<th>${x}</th>`).join('') + '</tr>';
+    const scroller = document.querySelector('.wearers-list .table-wrap');
+    const scrollTop = scroller ? scroller.scrollTop : 0;
+    $('#head').innerHTML = '<tr><th class="wearer-name">着用者</th><th class="wearer-count">枚数</th><th class="wearer-status">状態</th></tr>';
     $('#rows').innerHTML = rows.length
       ? rows.map((r) => {
         const selected = selectedWearerId === r.id;
-        const cells = [
-          `<strong>${esc(r.name)}</strong><small>${r.employee_code ? '管理番号 ' + esc(r.employee_code) : ''}${r.staff_code ? (r.employee_code ? ' / ' : '') + '社員番号 ' + esc(r.staff_code) : ''}</small>`,
-          `${esc(customerName(r.customer_id))}<small>${esc(catalog.sites.find((s) => s.id === r.site_id)?.name || '')} ${esc(r.department)}</small>`,
-          (r.contracts || []).map((k) => esc(k.name) + ' / ' + esc(k.service_type)).join('<br>') || '未設定',
-          r.loan_count + '枚',
-          esc(r.status) + (selected ? '<small>選択中</small>' : '')
-        ];
-        const action = `<button type="button" data-select-wearer="${r.id}">${selected ? '再表示' : '選択'}</button>`
-          + (catalog.canWrite ? `<button type="button" data-edit-wearer="${r.id}">編集</button>` : '');
-        return '<tr' + (selected ? ' class="selected-wearer"' : '') + '>'
-          + cells.map((x, i) => `<td class="${i < 2 ? 'wrap' : ''}">${x}</td>`).join('')
-          + `<td>${action}</td></tr>`;
+        return `<tr data-select-wearer="${r.id}" tabindex="0"${selected ? ' class="selected-wearer"' : ''} aria-selected="${selected ? 'true' : 'false'}">`
+          + `<td class="wearer-name"><strong>${esc(r.name)}</strong>${wearerListSub(r)}</td>`
+          + `<td class="wearer-count">${esc(r.loan_count)}枚</td>`
+          + `<td class="wearer-status">${esc(r.status)}</td></tr>`;
       }).join('')
-      : `<tr><td colspan="${heads.length}" class="empty">まだ登録がありません。${catalog.canWrite ? '右上の登録ボタンから始められます。' : ''}</td></tr>`;
+      : `<tr><td colspan="3" class="empty">まだ登録がありません。${catalog.canWrite ? '右上の登録ボタンから始められます。' : ''}</td></tr>`;
+    if (scroller) scroller.scrollTop = scrollTop;
     syncUnitsPrintBar();
+  }
+
+  function paintWearerSelection() {
+    document.querySelectorAll('#rows tr[data-select-wearer]').forEach((tr) => {
+      const on = Number(tr.getAttribute('data-select-wearer')) === selectedWearerId;
+      tr.classList.toggle('selected-wearer', on);
+      tr.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+  }
+
+  function selectWearer(id) {
+    const next = Number(id);
+    if (!next) return;
+    const scroller = document.querySelector('.wearers-list .table-wrap');
+    const scrollTop = scroller ? scroller.scrollTop : 0;
+    selectedWearerId = next;
+    paintWearerSelection();
+    if (scroller) scroller.scrollTop = scrollTop;
+    const current = ++ticket;
+    refreshUniformsExtras(current).catch((e) => {
+      if (current === ticket) error(e);
+    }).finally(() => {
+      if (scroller) scroller.scrollTop = scrollTop;
+    });
   }
 
   async function refreshUniformsExtras(current) {
@@ -1528,7 +1554,7 @@
       title.textContent = '着用者を選ぶと、使っている制服が表示されます';
       meta.textContent = '';
       actions.innerHTML = '';
-      active.innerHTML = '<p class="empty muted">一覧から着用者を選択してください。</p>';
+      active.innerHTML = '<p class="empty muted">左の一覧から着用者をクリックしてください。</p>';
       if (issue) { issue.hidden = true; issue.innerHTML = ''; }
       return;
     }
@@ -2380,13 +2406,12 @@
   });
 
   document.addEventListener('click', (e) => {
-    const b = e.target.closest('button, tr[data-pick-customer]');
+    const b = e.target.closest('button, tr[data-pick-customer], tr[data-select-wearer]');
     if (!b) return;
     if (b.dataset.tab) changeTab(b.dataset.tab);
     if (b.dataset.detail) openDetail(Number(b.dataset.detail), ledgerEntity());
-    if (b.dataset.selectWearer) {
-      selectedWearerId = Number(b.dataset.selectWearer);
-      refresh();
+    if (b.matches && b.matches('tr[data-select-wearer]') && !e.target.closest('button, a, input, select, textarea')) {
+      selectWearer(b.dataset.selectWearer);
     }
     if (b.dataset.editWearer) {
       const row = rows.find((x) => x.id === Number(b.dataset.editWearer)) || selectedWearer;
@@ -2411,6 +2436,13 @@
         if (input && unit) input.value = unit.barcode || unit.asset_code;
       }, 0);
     }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+    const row = e.target && e.target.closest ? e.target.closest('tr[data-select-wearer]') : null;
+    if (!row || e.target !== row) return;
+    e.preventDefault();
+    selectWearer(row.dataset.selectWearer);
   });
 
   $('#create').onclick = () => {
