@@ -2112,6 +2112,254 @@ class IdcodeCompanyContractPickTest(unittest.TestCase):
         self.assertEqual(mapped, self.company_id)
 
 
+class IdcodeDepartmentContractPickTest(unittest.TestCase):
+    """識別コード取込の契約選択で、同じ内容の部署契約を1件へまとめる。"""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = Path(self.temp.name) / 'rental.sqlite3'
+        self.backup = Path(self.temp.name) / 'backups'
+        r.initialize(self.path)
+        self.owner = dict(id=1, name='主管理者', role='owner', manage=0, must_change=0)
+        self.data = dict(
+            customers=[dict(id=1, name='会社A', customerCode='A')],
+            products=[
+                dict(id=1, code='P1', name='白衣在庫', color='白', sizes=['M', 'L']),
+                dict(id=2, code='P2', name='帽子在庫', color='紺', sizes=['F']),
+            ],
+            handles=[
+                dict(id=10, customer_id=1, product_id=1, embroidery=''),
+                dict(id=20, customer_id=1, product_id=2, embroidery=''),
+            ],
+            sites=[
+                dict(id='sapporo', customer_id=1, name='札幌店'),
+                dict(id='hakodate', customer_id=1, name='函館店'),
+            ],
+            presets=[],
+            productDisplay={'1': dict(display_name='白衣WEB', photo_version=0)},
+        )
+        now = '2026-01-01T00:00:00'
+        with r.connection(self.path) as c:
+            self.mfg_id = self._insert_contract(c, '製造部 / レンタル契約A', '1:dep-mfg:kA', now, hid=10)
+            self.sales_id = self._insert_contract(c, '営業部 / レンタル契約A', '1:dep-sales:kA', now, hid=10)
+            self.office_id = self._insert_contract(c, '事務所 / レンタル契約A', '1:dep-office:kA', now, hid=10)
+            self.wearer_mfg = self._insert_wearer(c, 'K-MFG', '製造太郎', '', '製造部', now)
+            self.wearer_sales = self._insert_wearer(c, 'K-SALES', '営業花子', '', '営業部', now)
+            self.wearer_office = self._insert_wearer(c, 'K-OFFICE', '事務所次郎', '', '事務所', now)
+            c.commit()
+        self.data['contract_masters'] = [
+            self._master('1:dep-mfg:kA', 'dep-mfg', '製造部', 'レンタル契約A'),
+            self._master('1:dep-sales:kA', 'dep-sales', '営業部', 'レンタル契約A'),
+            self._master('1:dep-office:kA', 'dep-office', '事務所', 'レンタル契約A'),
+        ]
+        self.representative_id = min(self.mfg_id, self.sales_id, self.office_id)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def _master(self, ref, department_id, department, name, *, node_id=None, scope_name='顧客共通', origin='company', applies=None):
+        return dict(
+            ref=ref,
+            source_ref=ref,
+            customer_id=1,
+            department_id=department_id,
+            department=department,
+            contract_key='kA',
+            origin=origin,
+            node_id=node_id,
+            scope_name=scope_name,
+            applies=list(applies or []),
+            contract=dict(name=name),
+        )
+
+    def _insert_contract(self, c, name, source_ref, now, *, hid=10, product_id=1, service_type='レンタル'):
+        c.execute(
+            "INSERT INTO contracts(customer_id,name,kind,start_date,end_date,notes,active,source_ref,version,created_at,updated_at,external_key,service_type) "
+            "VALUES(1,?,'個人レンタル','2026-01-01','','',1,?,1,?,?,NULL,?)",
+            (name, source_ref, now, now, service_type),
+        )
+        cid = c.execute('SELECT id FROM contracts WHERE name=?', (name,)).fetchone()[0]
+        c.execute(
+            'INSERT INTO contract_lines(contract_id,customer_product_id,product_id,quantity) VALUES(?,?,?,?)',
+            (cid, hid, product_id, 1),
+        )
+        return cid
+
+    def _insert_wearer(self, c, kid, name, site_id, department, now):
+        c.execute(
+            "INSERT INTO wearers(customer_id,employee_code,name,status,site_id,department,version,created_at,updated_at,external_key) "
+            "VALUES(1,?,?, '在籍',?,?,1,?,?,?)",
+            (kid, name, site_id or None, department, now, now, 'oldkid:' + kid),
+        )
+        return c.execute('SELECT id FROM wearers WHERE employee_code=?', (kid,)).fetchone()[0]
+
+    def _preview(self, rows, **extra):
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        body = dict(file=_b64(blob), filename='id.xlsx')
+        body.update(extra)
+        return idcode.preview(self.path, self.data, body), blob
+
+    def test_preview_collapses_same_department_contracts_to_body_name(self):
+        rows = [_id_row(MasterCode='MX1', KID='K-MFG', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01')]
+        plan, _blob = self._preview(rows)
+        by_id = {item['contract_id']: item for item in plan['contracts']}
+        self.assertIn(self.representative_id, by_id)
+        self.assertEqual(len([item for item in plan['contracts'] if item['customer_id'] == 1]), 1)
+        self.assertEqual(by_id[self.representative_id]['name'], 'レンタル契約A')
+        self.assertNotIn(self.mfg_id if self.mfg_id != self.representative_id else self.sales_id, by_id)
+        self.assertNotIn('製造部', by_id[self.representative_id]['name'])
+        self.assertNotIn('営業部', by_id[self.representative_id]['name'])
+        self.assertNotIn('事務所', by_id[self.representative_id]['name'])
+
+    def test_apply_routes_representative_to_wearer_department(self):
+        rows = [
+            _id_row(MasterCode='MFG1', KID='K-MFG', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01'),
+            _id_row(MasterCode='SAL1', KID='K-SALES', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01'),
+            _id_row(MasterCode='OFF1', KID='K-OFFICE', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01'),
+        ]
+        plan, blob = self._preview(
+            rows,
+            product_map={'1|OP1': f'{self.representative_id}|10'},
+            size_map={'1|OP1|M': 'M'},
+        )
+        self.assertEqual(plan['counts']['errors'], 0)
+        self.assertEqual(plan['counts']['import_new'], 3)
+        self.assertTrue(plan['can_apply'])
+        self.assertEqual(plan['product_map']['1|OP1'], f'{self.representative_id}|10')
+        self.assertEqual(plan['product_groups'][0]['contract_id'], self.representative_id)
+        self.assertEqual(plan['product_groups'][0]['selected_label'], 'レンタル契約A ／ P1 ／ 白衣WEB ／ 白')
+        result = idcode.apply(
+            self.path, self.data, self.owner,
+            dict(
+                confirm=True, file=_b64(blob), filename='id.xlsx',
+                file_hash=plan['file_hash'], product_file_hash='',
+                product_map={'1|OP1': f'{self.representative_id}|10'}, size_map=plan['size_map'],
+                expected=dict(import_new=3, import_update=0, errors=0),
+            ),
+            backup_dir=self.backup,
+        )
+        self.assertEqual(result['saved'], 3)
+        with r.connection(self.path) as c:
+            loans = {
+                row['barcode']: row['contract_id']
+                for row in c.execute(
+                    'SELECT u.barcode, l.contract_id FROM loans l JOIN units u ON u.id=l.unit_id'
+                )
+            }
+            mapped = c.execute(
+                'SELECT contract_id FROM legacy_idcode_product_map WHERE old_product_code=?',
+                ('OP1',),
+            ).fetchone()[0]
+        self.assertEqual(loans['MFG1'], self.mfg_id)
+        self.assertEqual(loans['SAL1'], self.sales_id)
+        self.assertEqual(loans['OFF1'], self.office_id)
+        self.assertEqual(mapped, self.representative_id)
+
+    def test_same_name_different_products_stay_separate(self):
+        now = '2026-01-01T00:00:00'
+        with r.connection(self.path) as c:
+            c.execute('DELETE FROM contract_lines WHERE contract_id=?', (self.office_id,))
+            c.execute(
+                'INSERT INTO contract_lines(contract_id,customer_product_id,product_id,quantity) VALUES(?,?,?,?)',
+                (self.office_id, 20, 2, 1),
+            )
+            c.commit()
+        rows = [_id_row(MasterCode='MX2', KID='K-MFG', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01')]
+        plan, _blob = self._preview(rows)
+        by_id = {item['contract_id']: item for item in plan['contracts']}
+        shared_id = min(self.mfg_id, self.sales_id)
+        other_id = max(self.mfg_id, self.sales_id)
+        self.assertIn(shared_id, by_id)
+        self.assertNotIn(other_id, by_id)
+        self.assertIn(self.office_id, by_id)
+        self.assertEqual(by_id[shared_id]['name'], 'レンタル契約A')
+        self.assertEqual(by_id[self.office_id]['name'], '事務所 / レンタル契約A')
+
+    def test_same_name_different_prices_stay_separate(self):
+        self.data['common_contracts'] = [
+            dict(ref='1:dep-mfg:kA', customer_id=1, department='製造部', contract=dict(
+                name='レンタル契約A',
+                uniforms=[dict(customer_product_id=10, cleaning_fee=100, active=True)],
+            )),
+            dict(ref='1:dep-sales:kA', customer_id=1, department='営業部', contract=dict(
+                name='レンタル契約A',
+                uniforms=[dict(customer_product_id=10, cleaning_fee=100, active=True)],
+            )),
+            dict(ref='1:dep-office:kA', customer_id=1, department='事務所', contract=dict(
+                name='レンタル契約A',
+                uniforms=[dict(customer_product_id=10, cleaning_fee=200, active=True)],
+            )),
+        ]
+        rows = [_id_row(MasterCode='MX3', KID='K-MFG', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01')]
+        plan, _blob = self._preview(rows)
+        by_id = {item['contract_id']: item for item in plan['contracts']}
+        shared_id = min(self.mfg_id, self.sales_id)
+        other_id = max(self.mfg_id, self.sales_id)
+        self.assertIn(shared_id, by_id)
+        self.assertNotIn(other_id, by_id)
+        self.assertIn(self.office_id, by_id)
+        self.assertEqual(by_id[shared_id]['name'], 'レンタル契約A')
+        self.assertEqual(by_id[self.office_id]['name'], '事務所 / レンタル契約A')
+        prices = {
+            item['contract_id']: next(product.get('unit_price') for product in item['products'] if product.get('customer_product_id') == 10)
+            for item in plan['contracts']
+        }
+        self.assertEqual(prices[shared_id], 100)
+        self.assertEqual(prices[self.office_id], 200)
+
+    def test_apply_prefers_site_and_department_contract(self):
+        now = '2026-01-01T00:00:00'
+        with r.connection(self.path) as c:
+            sap_mfg = self._insert_contract(c, '札幌店 / 製造部 / レンタル契約A', 'scope:sapporo:1:dep-mfg:kA', now)
+            sap_sales = self._insert_contract(c, '札幌店 / 営業部 / レンタル契約A', 'scope:sapporo:1:dep-sales:kA', now)
+            hak_sales = self._insert_contract(c, '函館店 / 営業部 / レンタル契約A', 'scope:hakodate:1:dep-sales:kA', now)
+            self._insert_wearer(c, 'K-SAP-SALES', '札幌営業', 'sapporo', '営業部', now)
+            c.commit()
+        self.data['contract_masters'] = [
+            self._master(
+                '1:dep-mfg:kA', 'dep-mfg', '製造部', 'レンタル契約A',
+                applies=[dict(node_id='sapporo', name='札幌店')],
+            ),
+            self._master(
+                '1:dep-sales:kA', 'dep-sales', '営業部', 'レンタル契約A',
+                applies=[
+                    dict(node_id='sapporo', name='札幌店'),
+                    dict(node_id='hakodate', name='函館店'),
+                ],
+            ),
+            self._master('1:dep-office:kA', 'dep-office', '事務所', 'レンタル契約A'),
+        ]
+        representative = min(self.mfg_id, self.sales_id, self.office_id)
+        rows = [_id_row(MasterCode='SAPS1', KID='K-SAP-SALES', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01')]
+        plan, blob = self._preview(
+            rows,
+            product_map={'1|OP1': f'{representative}|10'},
+            size_map={'1|OP1|M': 'M'},
+        )
+        self.assertEqual(plan['counts']['errors'], 0)
+        self.assertEqual(len(plan['contracts']), 1)
+        self.assertEqual(plan['contracts'][0]['name'], 'レンタル契約A')
+        self.assertEqual(plan['product_groups'][0]['selected_label'], 'レンタル契約A ／ P1 ／ 白衣WEB ／ 白')
+        idcode.apply(
+            self.path, self.data, self.owner,
+            dict(
+                confirm=True, file=_b64(blob), filename='id.xlsx',
+                file_hash=plan['file_hash'], product_file_hash='',
+                product_map=plan['product_map'], size_map=plan['size_map'],
+                expected=dict(import_new=1, import_update=0, errors=0),
+            ),
+            backup_dir=self.backup,
+        )
+        with r.connection(self.path) as c:
+            loan = c.execute(
+                'SELECT l.contract_id FROM loans l JOIN units u ON u.id=l.unit_id WHERE u.barcode=?',
+                ('SAPS1',),
+            ).fetchone()[0]
+        self.assertEqual(loan, sap_sales)
+        self.assertNotEqual(loan, sap_mfg)
+        self.assertNotEqual(loan, hak_sales)
+
+
 class IdcodeSizeResolveTest(unittest.TestCase):
     """識別コード取込のサイズ解決。ダミーデータのみ。"""
 
