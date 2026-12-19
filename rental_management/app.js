@@ -3791,6 +3791,83 @@
     );
   }
 
+  function idcodeErrorSummaryRows() {
+    return (Array.isArray(idcodePreview?.error_summary) ? idcodePreview.error_summary.slice() : [])
+      .sort((a, b) => (Number(b && b.count) || 0) - (Number(a && a.count) || 0));
+  }
+
+  function idcodeErrorKidWearer(item) {
+    const kid = String(item?.kid || '').trim();
+    const wearer = idcodeWearerText(item);
+    if (kid && wearer) return kid + '／' + wearer;
+    return kid || wearer;
+  }
+
+  function idcodeErrorProductText(item) {
+    const code = String(item?.old_product_code || '').trim();
+    const name = String(item?.old_product_name || '').trim();
+    if (code && name) return code + ' ' + name;
+    return code || name;
+  }
+
+  function idcodeErrorSummaryTargetText(item) {
+    const contracts = Array.isArray(item?.contract_names) ? item.contract_names.filter(Boolean) : [];
+    const product = String(item?.product_label || '').trim();
+    const contractProduct = [contracts.join('、'), product].filter(Boolean).join(' / ');
+    const count = Number(item?.count);
+    return [
+      item?.reason || '',
+      item?.customer_name || '',
+      contractProduct,
+      (Number.isFinite(count) ? count : 0) + '件',
+    ].filter(Boolean).join(' ／ ');
+  }
+
+  function idcodeErrorDetailTable(lines) {
+    const heads = ['行', 'バーコード', 'KID／着用者', '旧商品', 'サイズ', '理由'];
+    if (!lines.length) return '<p class="muted">ありません。</p>';
+    const body = lines.map((line) => {
+      const cells = [
+        (line?.row ?? '') === '' ? '' : String(line.row) + '行目',
+        line?.barcode || '',
+        idcodeErrorKidWearer(line),
+        idcodeErrorProductText(line),
+        line?.old_size || '',
+        line?.reason || '',
+      ];
+      return '<tr>' + cells.map((cell) => `<td>${esc(cell)}</td>`).join('') + '</tr>';
+    }).join('');
+    return `<table class="legacy-import-table"><thead><tr>${
+      heads.map((head) => `<th>${esc(head)}</th>`).join('')
+    }</tr></thead><tbody>${body}</tbody></table>`;
+  }
+
+  function openIdcodeErrorDetail(idx) {
+    const rows = idcodeErrorSummaryRows();
+    const item = rows[Number(idx)];
+    if (!item) return;
+    const dlg = $('#idcode-detail');
+    if (!dlg) return;
+    const lines = Array.isArray(item.lines) ? item.lines : [];
+    const count = Number(item.count);
+    const total = Number.isFinite(count) ? count : lines.length;
+    const target = $('#idcode-detail-target');
+    if (target) target.textContent = idcodeErrorSummaryTargetText(item);
+    const note = $('#idcode-detail-note');
+    if (note) {
+      if (total > lines.length) {
+        note.hidden = false;
+        note.textContent = `全${total}件中${lines.length}件を表示`;
+      } else {
+        note.hidden = true;
+        note.textContent = '';
+      }
+    }
+    const body = $('#idcode-detail-body');
+    if (body) body.innerHTML = idcodeErrorDetailTable(lines);
+    if (!dlg.open) dlg.showModal();
+  }
+
   function renderIdcodePreview() {
     const out = $('#idcode-import-result');
     if (!out) return;
@@ -3799,22 +3876,21 @@
     if (!idcodePreview) { out.innerHTML = ''; return; }
     const p = idcodePreview;
     const n = p.counts || {};
-    const errors = (p.errors || []).map((e) => [e.row + '行目', e.reason]);
+    const errors = Array.isArray(p.errors) ? p.errors : [];
     const overflow = p.error_overflow || Math.max(0, (n.errors || 0) - errors.length);
     const errTable = errors.length
-      ? `<div class="legacy-import-scroll"><table class="legacy-import-table"><thead><tr><th>行</th><th>理由</th></tr></thead><tbody>${
-        errors.map((r) => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join('')
+      ? `<div class="legacy-import-scroll"><table class="legacy-import-table"><thead><tr><th>行</th><th>バーコード</th><th>KID／着用者</th><th>旧商品</th><th>サイズ</th><th>理由</th></tr></thead><tbody>${
+        errors.map((e) => `<tr><td>${esc((e.row ?? '') + '行目')}</td><td>${esc(e.barcode || '')}</td><td>${esc(idcodeErrorKidWearer(e))}</td><td>${esc(idcodeErrorProductText(e))}</td><td>${esc(e.old_size || '')}</td><td>${esc(e.reason || '')}</td></tr>`).join('')
       }</tbody></table></div>${overflow ? `<p class="muted">ほかに${overflow}件（総数 ${n.errors || 0}）</p>` : ''}`
       : '<p class="muted">ありません。</p>';
-    const summaryRows = (Array.isArray(p.error_summary) ? p.error_summary.slice() : [])
-      .sort((a, b) => (Number(b && b.count) || 0) - (Number(a && a.count) || 0));
+    const summaryRows = idcodeErrorSummaryRows();
     const summaryTable = summaryRows.length
-      ? `<div class="legacy-import-scroll"><table class="legacy-import-table"><thead><tr><th>理由</th><th>顧客</th><th>契約・商品</th><th>件数</th></tr></thead><tbody>${
-        summaryRows.map((s) => {
+      ? `<div class="legacy-import-scroll"><table class="legacy-import-table"><thead><tr><th>理由</th><th>顧客</th><th>契約・商品</th><th>件数</th><th>内訳</th></tr></thead><tbody>${
+        summaryRows.map((s, idx) => {
           const contracts = Array.isArray(s.contract_names) ? s.contract_names.filter(Boolean) : [];
           const product = String(s.product_label || '').trim();
           const detail = [contracts.join('、'), product].filter(Boolean).join(' / ');
-          return `<tr><td>${esc(s.reason || '')}</td><td>${esc(s.customer_name || '')}</td><td>${esc(detail)}</td><td>${esc(s.count)}</td></tr>`;
+          return `<tr><td>${esc(s.reason || '')}</td><td>${esc(s.customer_name || '')}</td><td>${esc(detail)}</td><td>${esc(s.count)}</td><td><button type="button" data-idcode-error-detail="${idx}">内訳</button></td></tr>`;
         }).join('')
       }</tbody></table></div>`
       : '';
@@ -3877,6 +3953,9 @@
         btn.getAttribute('data-idcode-size-detail'),
         btn.getAttribute('data-idcode-size-value'),
       ));
+    });
+    out.querySelectorAll('[data-idcode-error-detail]').forEach((btn) => {
+      btn.addEventListener('click', () => openIdcodeErrorDetail(btn.getAttribute('data-idcode-error-detail')));
     });
     out.querySelectorAll('[data-idcode-size]').forEach((sel) => {
       sel.addEventListener('change', () => {

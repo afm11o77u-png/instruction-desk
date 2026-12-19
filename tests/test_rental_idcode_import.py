@@ -365,7 +365,12 @@ class Schema7AndIdcodeTest(unittest.TestCase):
         ))
         reasons = [e['reason'] for e in plan['errors']]
         self.assertEqual(reasons, ['この顧客の契約に登録された商品ではありません'])
-        self.assertNotIn('customer_name', plan['errors'][0])
+        self.assertEqual(plan['errors'][0]['customer_name'], '会社A')
+        self.assertEqual(plan['errors'][0]['barcode'], 'BAD1')
+        self.assertEqual(plan['errors'][0]['kid'], 'K1')
+        self.assertEqual(plan['errors'][0]['old_product_code'], 'OP2')
+        self.assertEqual(plan['errors'][0]['old_size'], 'M')
+        self.assertEqual(plan['errors'][0]['wearer_name'], '山田')
         summary = plan['error_summary']
         self.assertEqual(len(summary), 1)
         self.assertEqual(summary[0]['reason'], 'この顧客の契約に登録された商品ではありません')
@@ -487,7 +492,12 @@ class Schema7AndIdcodeTest(unittest.TestCase):
         self.assertEqual(plan['counts']['errors'], 206)
         self.assertEqual(len(plan['errors']), 200)
         self.assertEqual(plan['error_overflow'], 6)
-        self.assertEqual(set(plan['errors'][0]), {'row', 'reason'})
+        self.assertEqual(plan['errors'][0]['reason'], 'MasterCodeが空です')
+        self.assertEqual(plan['errors'][0]['barcode'], '')
+        self.assertEqual(plan['errors'][0]['kid'], 'K1')
+        self.assertEqual(plan['errors'][0]['old_product_code'], 'OP1')
+        self.assertEqual(plan['errors'][0]['old_size'], 'M')
+        self.assertIn('lines', plan['error_summary'][0])
         summary = plan['error_summary']
         self.assertEqual(sum(item['count'] for item in summary), plan['counts']['errors'])
         self.assertEqual([item['count'] for item in summary], sorted((item['count'] for item in summary), reverse=True))
@@ -1843,7 +1853,7 @@ class IdcodeImportLimitTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         app = (root / 'rental_management' / 'app.js').read_text(encoding='utf-8')
         html = (root / 'rental_management' / 'index.html').read_text(encoding='utf-8')
-        self.assertIn('/rental/app.js?v=20261219_idcode_size_detail', html)
+        self.assertIn('/rental/app.js?v=20261219_idcode_error_detail', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertIn('idcodeFile.size > 15000000', app)
         self.assertIn('識別コードマスタは15MB以下にしてください。', app)

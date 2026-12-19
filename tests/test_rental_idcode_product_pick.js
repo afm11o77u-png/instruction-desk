@@ -284,7 +284,7 @@ function targetText($) {
   assert.strictEqual(tables.length, 2)
   assert.strictEqual(tables[0].querySelector('th').textContent, '行')
   const heads = [...tables[1].querySelectorAll('th')].map((th) => th.textContent)
-  assert.deepStrictEqual(heads, ['理由', '顧客', '契約・商品', '件数'])
+  assert.deepStrictEqual(heads, ['理由', '顧客', '契約・商品', '件数', '内訳'])
   const summary = [...tables[1].querySelectorAll('tbody tr')]
   assert.strictEqual(summary.length, 2)
   assert.deepStrictEqual([...summary[0].querySelectorAll('td')].map((td) => td.textContent), [
@@ -292,12 +292,14 @@ function targetText($) {
     'ダミー商事<script>',
     '年間契約、予備契約 / OLD-01 冬ジャンパー&防寒 → J-1 / 作業ジャンパー',
     '3',
+    '内訳',
   ])
   assert.deepStrictEqual([...summary[1].querySelectorAll('td')].map((td) => td.textContent), [
     '着用者に契約が紐づいていません',
     'ダミー興業',
     'OLD-02 夏用シャツ → S-2 / 夏シャツ',
     '1',
+    '内訳',
   ])
   assert.strictEqual(tables[1].querySelector('script'), null)
   assert.ok(tables[1].innerHTML.includes('&lt;script&gt;'))

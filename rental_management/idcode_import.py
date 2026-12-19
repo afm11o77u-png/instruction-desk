@@ -467,6 +467,49 @@ def import_product_label(data, product_names, old_product, hid, custom_name=''):
     return old or selected
 
 
+ERROR_DETAIL_FIELDS = (
+    'barcode', 'kid', 'customer_name', 'wearer_name', 'employee_code',
+    'service_label', 'old_product_code', 'old_product_name', 'old_size',
+)
+
+
+def error_detail_fields(*, master='', kid='', wearer=None, customer_names=None,
+                        kid_types=None, product_names=None, old_product='', old_size=''):
+    """エラー行に載せる識別情報。取れない項目は空文字。"""
+    wearer = wearer or {}
+    cid = wearer.get('customer_id')
+    names = customer_names or {}
+    products = product_names or {}
+    customer_name = ''
+    if cid is not None:
+        customer_name = names.get(cid, '') or ''
+    return dict(
+        barcode=master or '',
+        kid=kid or '',
+        customer_name=customer_name,
+        wearer_name=wearer.get('name') or '',
+        employee_code=wearer.get('employee_code') or '',
+        service_label=kid_service_label(kid_types, kid) if kid else '',
+        old_product_code=old_product or '',
+        old_product_name=(products.get(old_product) or '') if old_product else '',
+        old_size=old_size or '',
+    )
+
+
+def error_item(row_no, reason, *, extra=None, **detail):
+    item = dict(row=row_no, reason=reason, **error_detail_fields(**detail))
+    if extra:
+        item.update(extra)
+    return item
+
+
+def error_summary_line(item):
+    line = dict(row=item.get('row'), reason=item.get('reason') or '')
+    for field in ERROR_DETAIL_FIELDS:
+        line[field] = item.get(field) or ''
+    return line
+
+
 def summarize_errors(errors):
     """切り詰め前の全エラーを、原因と直す対象が分かる単位で件数降順に集計する。"""
     buckets = {}
@@ -481,16 +524,23 @@ def summarize_errors(errors):
             contract_names = tuple()
             product_label = ''
         key = (reason, customer_name, contract_names, product_label)
-        buckets[key] = buckets.get(key, 0) + 1
+        bucket = buckets.get(key)
+        if bucket is None:
+            bucket = dict(count=0, lines=[])
+            buckets[key] = bucket
+        bucket['count'] += 1
+        if len(bucket['lines']) < DETAIL_LIMIT:
+            bucket['lines'].append(error_summary_line(item))
     summary = [
         dict(
             reason=reason,
             customer_name=customer_name,
             contract_names=list(contract_names),
             product_label=product_label,
-            count=count,
+            count=bucket['count'],
+            lines=bucket['lines'],
         )
-        for (reason, customer_name, contract_names, product_label), count in buckets.items()
+        for (reason, customer_name, contract_names, product_label), bucket in buckets.items()
     ]
     summary.sort(key=lambda item: (
         -item['count'],
@@ -2090,44 +2140,50 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
             last_in = legacy.cell_text(cells.get('最終入荷日'))
             last_out = legacy.cell_text(cells.get('最終出荷日'))
             discarded = legacy.cell_text(cells.get('廃棄日'))
+            wearer = wearers_by_kid.get(KID_PREFIX + kid) if kid else None
+            detail = dict(
+                master=master, kid=kid, wearer=wearer,
+                customer_names=customer_names, kid_types=kid_types,
+                product_names=product_names,
+                old_product=old_product, old_size=old_size,
+            )
 
             if not master:
-                errors.append(dict(row=row_no, reason='MasterCodeが空です'))
+                errors.append(error_item(row_no, 'MasterCodeが空です', **detail))
                 continue
             if master in duplicate_masters:
-                errors.append(dict(row=row_no, reason='ファイル内でMasterCodeが重複しています'))
+                errors.append(error_item(row_no, 'ファイル内でMasterCodeが重複しています', **detail))
                 continue
             if not kid:
-                errors.append(dict(row=row_no, reason='KIDが空です'))
+                errors.append(error_item(row_no, 'KIDが空です', **detail))
                 continue
-            wearer = wearers_by_kid.get(KID_PREFIX + kid)
             if not wearer:
-                errors.append(dict(row=row_no, reason='KIDに対応する着用者がありません'))
+                errors.append(error_item(row_no, 'KIDに対応する着用者がありません', **detail))
                 continue
             external_key = EXTERNAL_PREFIX + master
             if master in existing_barcodes or external_key in existing_keys:
                 skip_conflict += 1
-                errors.append(dict(row=row_no, reason='既存のバーコードまたは外部キーと衝突しています'))
+                errors.append(error_item(row_no, '既存のバーコードまたは外部キーと衝突しています', **detail))
                 continue
             try:
                 wash_count = rental.optional_wash_count('' if wash_raw in (None, '') else wash_raw)
             except ValueError:
-                errors.append(dict(row=row_no, reason='洗濯回数が数値ではありません'))
+                errors.append(error_item(row_no, '洗濯回数が数値ではありません', **detail))
                 continue
             try:
                 inseam_cm = rental.optional_inseam('' if inseam_raw in (None, '') else inseam_raw)
             except ValueError:
-                errors.append(dict(row=row_no, reason='総丈が数値ではありません'))
+                errors.append(error_item(row_no, '総丈が数値ではありません', **detail))
                 continue
             try:
                 acquired_date = legacy.as_day(cells.get('登録年月日'), '登録年月日') if acquired not in (None, '') else ''
             except ValueError:
-                errors.append(dict(row=row_no, reason='登録年月日が日付として解釈できません'))
+                errors.append(error_item(row_no, '登録年月日が日付として解釈できません', **detail))
                 continue
             try:
                 discard_date = legacy.as_day(cells.get('廃棄日'), '廃棄日') if discarded not in (None, '') else ''
             except ValueError:
-                errors.append(dict(row=row_no, reason='廃棄日が日付として解釈できません'))
+                errors.append(error_item(row_no, '廃棄日が日付として解釈できません', **detail))
                 continue
             try:
                 issued_fallback = legacy.as_day(cells.get('最終出荷日'), '最終出荷日') if last_out not in (None, '') else ''
@@ -2210,7 +2266,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                 loan_mode = 'active'
                 relabel = True
             else:
-                errors.append(dict(row=row_no, reason='返却フラグの値が解釈できません'))
+                errors.append(error_item(row_no, '返却フラグの値が解釈できません', **detail))
                 continue
 
             contract_id = None
@@ -2223,12 +2279,15 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                         wearer=wearer, data=data, content_index=content_index,
                     )
                     if contract_id is None:
-                        errors.append(dict(
-                            row=row_no,
-                            reason=miss_reason or NOT_ON_CUSTOMER_CONTRACT,
-                            customer_name=customer_names.get(cid, ''),
-                            contract_names=[contract_names.get(specified_contract, '')] if specified_contract else [],
-                            product_label=import_product_label(data, product_names, old_product, product_ref, custom_name),
+                        errors.append(error_item(
+                            row_no,
+                            miss_reason or NOT_ON_CUSTOMER_CONTRACT,
+                            extra=dict(
+                                customer_name=customer_names.get(cid, ''),
+                                contract_names=[contract_names.get(specified_contract, '')] if specified_contract else [],
+                                product_label=import_product_label(data, product_names, old_product, product_ref, custom_name),
+                            ),
+                            **detail,
                         ))
                         continue
                 else:
@@ -2238,12 +2297,15 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                         org,
                     )
                     if contract_id is None:
-                        errors.append(dict(
-                            row=row_no,
-                            reason=NOT_ON_CUSTOMER_CONTRACT,
-                            customer_name=customer_names.get(cid, ''),
-                            contract_names=[],
-                            product_label=import_product_label(data, product_names, old_product, product_ref, custom_name),
+                        errors.append(error_item(
+                            row_no,
+                            NOT_ON_CUSTOMER_CONTRACT,
+                            extra=dict(
+                                customer_name=customer_names.get(cid, ''),
+                                contract_names=[],
+                                product_label=import_product_label(data, product_names, old_product, product_ref, custom_name),
+                            ),
+                            **detail,
                         ))
                         continue
 
@@ -2401,7 +2463,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
     return dict(
         actions=import_actions,
         skipped_records=skipped_records,
-        errors=[dict(row=item['row'], reason=item['reason']) for item in errors[:200]],
+        errors=[dict(item) for item in errors[:200]],
         error_overflow=max(0, len(errors) - 200),
         error_summary=summarize_errors(errors),
         counts=counts,
