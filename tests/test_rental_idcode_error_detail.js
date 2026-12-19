@@ -70,7 +70,7 @@ function previewBody() {
       }),
       errorLine({
         row: 203,
-        reason: '返却フラグの値が解釈できません',
+        reason: '返却フラグの値が解釈できません（値: 4）',
         barcode: 'MC-FLAG',
         kid: 'K1',
         customer_name: 'ダミー商事',
@@ -107,7 +107,7 @@ function previewBody() {
         lines: missingLines,
       },
       {
-        reason: '返却フラグの値が解釈できません',
+        reason: '返却フラグの値が解釈できません（値: 4）',
         customer_name: '',
         contract_names: [],
         product_label: '',
@@ -115,7 +115,7 @@ function previewBody() {
         lines: [
           errorLine({
             row: 203,
-            reason: '返却フラグの値が解釈できません',
+            reason: '返却フラグの値が解釈できません（値: 4）',
             barcode: 'MC-FLAG',
             kid: 'K1',
             wearer_name: '山田',
@@ -267,7 +267,7 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_idcode_error_bulk'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_idcode_inseam_text_and_return_flag'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
 
   const { window, $, document } = await boot()
@@ -293,7 +293,7 @@ async function boot() {
     '確認済み（KID除外）',
   ])
   assert.deepStrictEqual([...errRows[1].querySelectorAll('td')].map((td) => td.textContent), [
-    '203行目', 'MC-FLAG', 'ダミー商事', 'K1／E1／山田', 'OLD-01 冬ジャンパー', 'M', '78cm', '返却フラグの値が解釈できません',
+    '203行目', 'MC-FLAG', 'ダミー商事', 'K1／E1／山田', 'OLD-01 冬ジャンパー', 'M', '78cm', '返却フラグの値が解釈できません（値: 4）',
     '',
   ])
   assert.deepStrictEqual([...errRows[2].querySelectorAll('td')].map((td) => td.textContent), [
@@ -324,7 +324,7 @@ async function boot() {
     'この顧客の契約に登録された商品ではありません', '1',
   ])
   assert.deepStrictEqual([...reasonRows[2].querySelectorAll('td')].map((td) => td.textContent), [
-    '返却フラグの値が解釈できません', '1',
+    '返却フラグの値が解釈できません（値: 4）', '1',
   ])
   $('#idcode-detail-close').click()
 

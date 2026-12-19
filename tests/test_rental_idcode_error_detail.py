@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_idcode_error_detail.js'
-APP_VERSION = '20261220_idcode_error_bulk'
+APP_VERSION = '20261220_idcode_inseam_text_and_return_flag'
 ID_HEADERS = list(idcode.REQUIRED_HEADERS)
 PROD_HEADERS = ['商品コード', '商品名', '削除フラグ']
 
@@ -135,7 +135,7 @@ class IdcodeErrorDetailTest(unittest.TestCase):
         self.assertEqual(missing['wearer_name'], '')
         self.assertEqual(missing['employee_code'], '')
         self.assertEqual(missing['customer_name'], '')
-        flagged = by_reason['返却フラグの値が解釈できません']
+        flagged = by_reason['返却フラグの値が解釈できません（値: 9）']
         self.assertEqual(flagged['barcode'], 'FLAG1')
         self.assertEqual(flagged['kid'], 'K1')
         self.assertEqual(flagged['wearer_name'], '山田')
@@ -187,12 +187,12 @@ class IdcodeErrorDetailTest(unittest.TestCase):
         self.assertEqual(missing['lines'][0]['old_size'], 'LL')
         self.assertEqual(missing['lines'][-1]['barcode'], 'M0499')
         self.assertNotIn('M0500', [line['barcode'] for line in missing['lines']])
-        flagged = summary['返却フラグの値が解釈できません']
+        flagged = summary['返却フラグの値が解釈できません（値: 9）']
         self.assertEqual(flagged['count'], 1)
         self.assertEqual(len(flagged['lines']), 1)
         self.assertEqual(flagged['lines'][0]['barcode'], 'FLAG1')
         self.assertEqual(flagged['lines'][0]['wearer_name'], '山田')
-        self.assertEqual(flagged['reason'], '返却フラグの値が解釈できません')
+        self.assertEqual(flagged['reason'], '返却フラグの値が解釈できません（値: 9）')
         self.assertEqual(flagged['customer_name'], '')
         self.assertEqual(flagged['contract_names'], [])
         self.assertEqual(flagged['product_label'], '')
