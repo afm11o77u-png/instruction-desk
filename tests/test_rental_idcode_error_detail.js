@@ -35,6 +35,9 @@ function errorLine(partial) {
     old_product_code: '',
     old_product_name: '',
     old_size: '',
+    inseam: '',
+    contract_names: [],
+    product_label: '',
     ...partial,
   }
 }
@@ -63,6 +66,7 @@ function previewBody() {
         old_product_code: 'OLD-01',
         old_product_name: '冬ジャンパー',
         old_size: 'LL',
+        inseam: '82',
       }),
       errorLine({
         row: 203,
@@ -75,6 +79,22 @@ function previewBody() {
         old_product_code: 'OLD-01',
         old_product_name: '冬ジャンパー',
         old_size: 'M',
+        inseam: '78cm',
+      }),
+      errorLine({
+        row: 204,
+        reason: 'この顧客の契約に登録された商品ではありません',
+        barcode: 'MC-CON',
+        kid: 'K1',
+        customer_name: 'ダミー商事',
+        wearer_name: '山田',
+        employee_code: 'E1',
+        old_product_code: 'OLD-01',
+        old_product_name: '冬ジャンパー',
+        old_size: 'L',
+        inseam: '80',
+        contract_names: ['年間契約'],
+        product_label: 'OLD-01 冬ジャンパー → J-1 / 作業ジャンパー',
       }),
     ],
     error_summary: [
@@ -247,7 +267,7 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261219_idcode_error_detail'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261219_idcode_error_table'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
 
   const { window, $, document } = await boot()
@@ -263,70 +283,46 @@ async function boot() {
   assert.strictEqual($('#error').textContent, '', $('#error').textContent)
 
   const tables = [...document.querySelectorAll('#idcode-import-result table')]
-  assert.ok(tables.length >= 2)
+  assert.strictEqual(tables.length, 1)
   const errHeads = [...tables[0].querySelectorAll('th')].map((th) => th.textContent)
-  assert.deepStrictEqual(errHeads, ['行', 'バーコード', 'KID／着用者', '旧商品', 'サイズ', '理由'])
+  assert.deepStrictEqual(errHeads, ['行', 'バーコード', '顧客', 'KID／着用者', '旧商品', 'サイズ', '総丈', '理由'])
   const errRows = [...tables[0].querySelectorAll('tbody tr')]
-  assert.strictEqual(errRows.length, 2)
+  assert.strictEqual(errRows.length, 3)
   assert.deepStrictEqual([...errRows[0].querySelectorAll('td')].map((td) => td.textContent), [
-    '2行目', 'MC-M001', 'NOBODY', 'OLD-01 冬ジャンパー', 'LL', 'KIDに対応する着用者がありません',
+    '2行目', 'MC-M001', '', 'NOBODY', 'OLD-01 冬ジャンパー', 'LL', '82', 'KIDに対応する着用者がありません',
   ])
   assert.deepStrictEqual([...errRows[1].querySelectorAll('td')].map((td) => td.textContent), [
-    '203行目', 'MC-FLAG', 'K1／E1／山田', 'OLD-01 冬ジャンパー', 'M', '返却フラグの値が解釈できません',
+    '203行目', 'MC-FLAG', 'ダミー商事', 'K1／E1／山田', 'OLD-01 冬ジャンパー', 'M', '78cm', '返却フラグの値が解釈できません',
   ])
-
-  const summaryHeads = [...tables[1].querySelectorAll('th')].map((th) => th.textContent)
-  assert.deepStrictEqual(summaryHeads, ['理由', '顧客', '契約・商品', '件数', '内訳'])
-  const summaryRows = [...tables[1].querySelectorAll('tbody tr')]
-  assert.strictEqual(summaryRows.length, 3)
-  assert.strictEqual(summaryRows[0].querySelector('td').textContent, 'KIDに対応する着用者がありません')
-  const missingBtn = summaryRows[0].querySelector('[data-idcode-error-detail]')
-  const flagBtn = summaryRows[1].querySelector('[data-idcode-error-detail]')
-  const contractBtn = summaryRows[2].querySelector('[data-idcode-error-detail]')
-  assert.ok(missingBtn)
-  assert.ok(flagBtn)
-  assert.ok(contractBtn)
-  assert.strictEqual(missingBtn.textContent, '内訳')
-
-  missingBtn.click()
-  assert.strictEqual($('#idcode-detail').open, true)
-  const missingTarget = $('#idcode-detail-target').textContent
-  assert.ok(missingTarget.includes('KIDに対応する着用者がありません'))
-  assert.ok(missingTarget.includes('201件'))
-  assert.strictEqual($('#idcode-detail-note').hidden, false)
-  assert.strictEqual($('#idcode-detail-note').textContent, '全201件中200件を表示')
-  const missingHeads = [...$('#idcode-detail').querySelectorAll('th')].map((th) => th.textContent)
-  assert.deepStrictEqual(missingHeads, ['行', 'バーコード', 'KID／着用者', '旧商品', 'サイズ', '理由'])
-  const missingDetailRows = [...$('#idcode-detail').querySelectorAll('tbody tr')]
-  assert.strictEqual(missingDetailRows.length, 200)
-  assert.strictEqual(missingDetailRows[0].querySelector('td:nth-child(2)').textContent, 'MC-M001')
-  assert.ok(missingDetailRows.every((tr) => tr.querySelector('td:nth-child(6)').textContent === 'KIDに対応する着用者がありません'))
-  assert.ok(!missingDetailRows.some((tr) => tr.querySelector('td:nth-child(2)').textContent === 'MC-FLAG'))
-  $('#idcode-detail-close').click()
-
-  flagBtn.click()
-  assert.strictEqual($('#idcode-detail').open, true)
-  assert.ok($('#idcode-detail-target').textContent.includes('返却フラグの値が解釈できません'))
-  assert.ok($('#idcode-detail-target').textContent.includes('1件'))
-  assert.strictEqual($('#idcode-detail-note').hidden, true)
-  const flagRows = [...$('#idcode-detail').querySelectorAll('tbody tr')]
-  assert.strictEqual(flagRows.length, 1)
-  assert.deepStrictEqual([...flagRows[0].querySelectorAll('td')].map((td) => td.textContent), [
-    '203行目', 'MC-FLAG', 'K1／E1／山田', 'OLD-01 冬ジャンパー', 'M', '返却フラグの値が解釈できません',
+  assert.deepStrictEqual([...errRows[2].querySelectorAll('td')].map((td) => td.textContent), [
+    '204行目', 'MC-CON', 'ダミー商事', 'K1／E1／山田', 'OLD-01 冬ジャンパー', 'L', '80',
+    'この顧客の契約に登録された商品ではありません（年間契約 / OLD-01 冬ジャンパー → J-1 / 作業ジャンパー）',
   ])
-  $('#idcode-detail-close').click()
+  assert.strictEqual(document.querySelector('[data-idcode-error-detail]'), null)
+  assert.ok(!document.querySelector('#idcode-import-result').textContent.includes('契約・商品'))
 
-  contractBtn.click()
+  const details = document.querySelector('#idcode-import-result details')
+  const summaryBtn = details.querySelector('summary [data-idcode-error-summary]')
+  assert.ok(summaryBtn)
+  assert.strictEqual(summaryBtn.textContent, '理由別件数')
+  const detailsOpen = details.open
+  summaryBtn.click()
+  assert.strictEqual(details.open, detailsOpen)
   assert.strictEqual($('#idcode-detail').open, true)
-  const contractTarget = $('#idcode-detail-target').textContent
-  assert.ok(contractTarget.includes('この顧客の契約に登録された商品ではありません'))
-  assert.ok(contractTarget.includes('ダミー商事'))
-  assert.ok(contractTarget.includes('年間契約'))
-  assert.ok(contractTarget.includes('OLD-01 冬ジャンパー → J-1 / 作業ジャンパー'))
-  assert.ok(contractTarget.includes('1件'))
-  const contractRows = [...$('#idcode-detail').querySelectorAll('tbody tr')]
-  assert.strictEqual(contractRows.length, 1)
-  assert.strictEqual(contractRows[0].querySelector('td:nth-child(2)').textContent, 'MC-CON')
+  assert.ok($('#idcode-detail-target').textContent.includes('総エラー 203件'))
+  const reasonHeads = [...$('#idcode-detail').querySelectorAll('th')].map((th) => th.textContent)
+  assert.deepStrictEqual(reasonHeads, ['理由', '件数'])
+  const reasonRows = [...$('#idcode-detail').querySelectorAll('tbody tr')]
+  assert.strictEqual(reasonRows.length, 3)
+  assert.deepStrictEqual([...reasonRows[0].querySelectorAll('td')].map((td) => td.textContent), [
+    'KIDに対応する着用者がありません', '201',
+  ])
+  assert.deepStrictEqual([...reasonRows[1].querySelectorAll('td')].map((td) => td.textContent), [
+    'この顧客の契約に登録された商品ではありません', '1',
+  ])
+  assert.deepStrictEqual([...reasonRows[2].querySelectorAll('td')].map((td) => td.textContent), [
+    '返却フラグの値が解釈できません', '1',
+  ])
   $('#idcode-detail-close').click()
 
   const groupDetail = document.querySelector('[data-idcode-detail]')

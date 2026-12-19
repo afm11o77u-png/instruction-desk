@@ -77,8 +77,23 @@ function previewBody() {
       unresolved_products: 3, unresolved_sizes: 0, off_master_size: 0,
     },
     errors: [
-      { row: 8, reason: '着用者に契約が紐づいていません' },
-      { row: 9, reason: '対応商品が着用者の契約にありません' },
+      {
+        row: 8, reason: '着用者に契約が紐づいていません',
+        barcode: 'MC-NC', kid: 'K2', customer_name: 'ダミー興業',
+        wearer_name: '佐藤', employee_code: 'E2',
+        old_product_code: 'OLD-02', old_product_name: '夏用シャツ',
+        old_size: 'M', inseam: '70',
+        contract_names: [], product_label: 'OLD-02 夏用シャツ → S-2 / 夏シャツ',
+      },
+      {
+        row: 9, reason: '対応商品が着用者の契約にありません',
+        barcode: 'MC-CON', kid: 'K1', customer_name: 'ダミー商事<script>',
+        wearer_name: '山田', employee_code: 'E1',
+        old_product_code: 'OLD-01', old_product_name: '冬ジャンパー&防寒',
+        old_size: 'L', inseam: '78cm',
+        contract_names: ['年間契約', '予備契約'],
+        product_label: 'OLD-01 冬ジャンパー&防寒 → J-1 / 作業ジャンパー',
+      },
     ],
     error_summary: [
       {
@@ -93,7 +108,14 @@ function previewBody() {
         customer_name: 'ダミー商事<script>',
         contract_names: ['年間契約', '予備契約'],
         product_label: 'OLD-01 冬ジャンパー&防寒 → J-1 / 作業ジャンパー',
-        count: 3,
+        count: 2,
+      },
+      {
+        reason: '対応商品が着用者の契約にありません',
+        customer_name: 'ダミー運輸',
+        contract_names: ['配送契約'],
+        product_label: 'OLD-03 → J-1 / 作業ジャンパー',
+        count: 1,
       },
     ],
     product_groups: groups,
@@ -281,31 +303,44 @@ function targetText($) {
   assert.strictEqual(document.querySelector('.idcode-price'), null)
 
   const tables = [...document.querySelectorAll('#idcode-import-result table')]
-  assert.strictEqual(tables.length, 2)
-  assert.strictEqual(tables[0].querySelector('th').textContent, '行')
-  const heads = [...tables[1].querySelectorAll('th')].map((th) => th.textContent)
-  assert.deepStrictEqual(heads, ['理由', '顧客', '契約・商品', '件数', '内訳'])
-  const summary = [...tables[1].querySelectorAll('tbody tr')]
-  assert.strictEqual(summary.length, 2)
-  assert.deepStrictEqual([...summary[0].querySelectorAll('td')].map((td) => td.textContent), [
-    '対応商品が着用者の契約にありません',
-    'ダミー商事<script>',
-    '年間契約、予備契約 / OLD-01 冬ジャンパー&防寒 → J-1 / 作業ジャンパー',
-    '3',
-    '内訳',
+  assert.strictEqual(tables.length, 1)
+  const heads = [...tables[0].querySelectorAll('th')].map((th) => th.textContent)
+  assert.deepStrictEqual(heads, ['行', 'バーコード', '顧客', 'KID／着用者', '旧商品', 'サイズ', '総丈', '理由'])
+  const errRows = [...tables[0].querySelectorAll('tbody tr')]
+  assert.strictEqual(errRows.length, 2)
+  assert.deepStrictEqual([...errRows[0].querySelectorAll('td')].map((td) => td.textContent), [
+    '8行目', 'MC-NC', 'ダミー興業', 'K2／E2／佐藤', 'OLD-02 夏用シャツ', 'M', '70',
+    '着用者に契約が紐づいていません（OLD-02 夏用シャツ → S-2 / 夏シャツ）',
   ])
-  assert.deepStrictEqual([...summary[1].querySelectorAll('td')].map((td) => td.textContent), [
-    '着用者に契約が紐づいていません',
-    'ダミー興業',
-    'OLD-02 夏用シャツ → S-2 / 夏シャツ',
-    '1',
-    '内訳',
+  assert.deepStrictEqual([...errRows[1].querySelectorAll('td')].map((td) => td.textContent), [
+    '9行目', 'MC-CON', 'ダミー商事<script>', 'K1／E1／山田', 'OLD-01 冬ジャンパー&防寒', 'L', '78cm',
+    '対応商品が着用者の契約にありません（年間契約、予備契約 / OLD-01 冬ジャンパー&防寒 → J-1 / 作業ジャンパー）',
   ])
-  assert.strictEqual(tables[1].querySelector('script'), null)
-  assert.ok(tables[1].innerHTML.includes('&lt;script&gt;'))
-  assert.ok(tables[1].innerHTML.includes('冬ジャンパー&amp;防寒'))
-  const detailsHtml = document.querySelector('#idcode-import-result details').innerHTML
-  assert.ok(detailsHtml.indexOf('>行<') < detailsHtml.indexOf('契約・商品'))
+  assert.strictEqual(tables[0].querySelector('script'), null)
+  assert.ok(tables[0].innerHTML.includes('&lt;script&gt;'))
+  assert.ok(tables[0].innerHTML.includes('冬ジャンパー&amp;防寒'))
+  assert.strictEqual(document.querySelector('[data-idcode-error-detail]'), null)
+  assert.ok(![...document.querySelectorAll('#idcode-import-result th')].some((th) => th.textContent === '契約・商品'))
+  const details = document.querySelector('#idcode-import-result details')
+  const summaryBtn = details.querySelector('summary [data-idcode-error-summary]')
+  assert.ok(summaryBtn)
+  assert.strictEqual(summaryBtn.textContent, '理由別件数')
+  const detailsOpen = details.open
+  summaryBtn.click()
+  assert.strictEqual(details.open, detailsOpen)
+  assert.strictEqual($('#idcode-detail').open, true)
+  assert.ok($('#idcode-detail-target').textContent.includes('総エラー 4件'))
+  const reasonHeads = [...$('#idcode-detail').querySelectorAll('th')].map((th) => th.textContent)
+  assert.deepStrictEqual(reasonHeads, ['理由', '件数'])
+  const reasonRows = [...$('#idcode-detail').querySelectorAll('tbody tr')]
+  assert.strictEqual(reasonRows.length, 2)
+  assert.deepStrictEqual([...reasonRows[0].querySelectorAll('td')].map((td) => td.textContent), [
+    '対応商品が着用者の契約にありません', '3',
+  ])
+  assert.deepStrictEqual([...reasonRows[1].querySelectorAll('td')].map((td) => td.textContent), [
+    '着用者に契約が紐づいていません', '1',
+  ])
+  $('#idcode-detail-close').click()
 
   const mapRows = () => [...document.querySelectorAll('.legacy-import-map-row')]
   assert.strictEqual(
