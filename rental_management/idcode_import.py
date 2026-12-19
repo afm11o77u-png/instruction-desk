@@ -56,6 +56,7 @@ LEDGER_HEADER_ALIASES = {
     '単価_2': '単価2',
 }
 DETAIL_LIMIT = 200
+ERROR_DETAIL_LIMIT = 500
 PRICE_UNMATCHED = '未一致'
 PRICE_BLANK = '空'
 # 顧客台帳カンペの dbo_M_顧客台帳 / dbo_M_商品マスタ、および識別コードマスタ本体。
@@ -532,7 +533,7 @@ def summarize_errors(errors):
             bucket = dict(count=0, lines=[])
             buckets[key] = bucket
         bucket['count'] += 1
-        if len(bucket['lines']) < DETAIL_LIMIT:
+        if len(bucket['lines']) < ERROR_DETAIL_LIMIT:
             bucket['lines'].append(error_summary_line(item))
     summary = [
         dict(
@@ -2467,8 +2468,8 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
     return dict(
         actions=import_actions,
         skipped_records=skipped_records,
-        errors=[dict(item) for item in errors[:200]],
-        error_overflow=max(0, len(errors) - 200),
+        errors=[dict(item) for item in errors[:ERROR_DETAIL_LIMIT]],
+        error_overflow=max(0, len(errors) - ERROR_DETAIL_LIMIT),
         error_summary=summarize_errors(errors),
         counts=counts,
         product_groups=product_groups,
