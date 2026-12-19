@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_idcode_error_detail.js'
-APP_VERSION = '20261219_idcode_error_detail'
+APP_VERSION = '20261219_idcode_error_table'
 ID_HEADERS = list(idcode.REQUIRED_HEADERS)
 PROD_HEADERS = ['商品コード', '商品名', '削除フラグ']
 
@@ -160,31 +160,33 @@ class IdcodeErrorDetailTest(unittest.TestCase):
             for field in (
                 'row', 'reason', 'barcode', 'kid', 'customer_name', 'wearer_name',
                 'employee_code', 'service_label', 'old_product_code', 'old_product_name', 'old_size',
+                'inseam',
             ):
                 self.assertIn(field, item)
 
-    def test_error_summary_lines_match_group_and_detail_limit(self):
+    def test_error_summary_lines_match_error_detail_limit(self):
         self.assertEqual(idcode.DETAIL_LIMIT, 200)
+        self.assertEqual(idcode.ERROR_DETAIL_LIMIT, 500)
         rows = [
             _id_row(MasterCode='', KID='K1', 商品コード='OP1', サイズ='M'),
             _id_row(MasterCode='FLAG1', KID='K1', 商品コード='OP1', サイズ='L', 返却フラグ='9'),
         ]
         rows += [
             _id_row(MasterCode=f'M{i:04d}', KID='NOBODY', 商品コード='OP1', サイズ='LL')
-            for i in range(201)
+            for i in range(501)
         ]
         plan = self._preview(rows, product_map={'1|OP1': 10}, size_map={'1|OP1|L': 'L'})
         summary = {item['reason']: item for item in plan['error_summary']}
         missing = summary['KIDに対応する着用者がありません']
-        self.assertEqual(missing['count'], 201)
-        self.assertEqual(len(missing['lines']), idcode.DETAIL_LIMIT)
+        self.assertEqual(missing['count'], 501)
+        self.assertEqual(len(missing['lines']), idcode.ERROR_DETAIL_LIMIT)
         self.assertTrue(all(line['reason'] == 'KIDに対応する着用者がありません' for line in missing['lines']))
         self.assertEqual(missing['lines'][0]['barcode'], 'M0000')
         self.assertEqual(missing['lines'][0]['kid'], 'NOBODY')
         self.assertEqual(missing['lines'][0]['old_product_code'], 'OP1')
         self.assertEqual(missing['lines'][0]['old_size'], 'LL')
-        self.assertEqual(missing['lines'][-1]['barcode'], 'M0199')
-        self.assertNotIn('M0200', [line['barcode'] for line in missing['lines']])
+        self.assertEqual(missing['lines'][-1]['barcode'], 'M0499')
+        self.assertNotIn('M0500', [line['barcode'] for line in missing['lines']])
         flagged = summary['返却フラグの値が解釈できません']
         self.assertEqual(flagged['count'], 1)
         self.assertEqual(len(flagged['lines']), 1)
@@ -202,8 +204,9 @@ class IdcodeErrorDetailTest(unittest.TestCase):
     def test_error_detail_markup_and_cache_version(self):
         self.assertIn(f'/rental/app.js?v={APP_VERSION}', HTML)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', HTML)
-        self.assertIn('data-idcode-error-detail', APP)
-        self.assertIn('function openIdcodeErrorDetail(idx)', APP)
+        self.assertIn('data-idcode-error-summary', APP)
+        self.assertIn('function openIdcodeErrorReasonSummary()', APP)
+        self.assertNotIn('data-idcode-error-detail', APP)
         self.assertIn('data-idcode-detail=', APP)
         self.assertIn('data-idcode-size-detail', APP)
 

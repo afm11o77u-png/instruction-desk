@@ -490,8 +490,8 @@ class Schema7AndIdcodeTest(unittest.TestCase):
         blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
         plan = idcode.preview(self.path, self.data, dict(file=_b64(blob), filename='id.xlsx'))
         self.assertEqual(plan['counts']['errors'], 206)
-        self.assertEqual(len(plan['errors']), 200)
-        self.assertEqual(plan['error_overflow'], 6)
+        self.assertEqual(len(plan['errors']), 206)
+        self.assertEqual(plan['error_overflow'], 0)
         self.assertEqual(plan['errors'][0]['reason'], 'MasterCodeが空です')
         self.assertEqual(plan['errors'][0]['barcode'], '')
         self.assertEqual(plan['errors'][0]['kid'], 'K1')
@@ -505,6 +505,42 @@ class Schema7AndIdcodeTest(unittest.TestCase):
         self.assertEqual(by_reason['KIDに対応する着用者がありません'], 205)
         self.assertEqual(by_reason['MasterCodeが空です'], 1)
         self.assertGreater(summary[0]['count'], summary[-1]['count'])
+
+    def test_invalid_inseam_error_keeps_original_value(self):
+        rows = [
+            _id_row(
+                MasterCode='INS1', KID='K1', 商品コード='OP1', サイズ='M',
+                総丈=' 78cm ', 登録年月日='2024-01-01',
+            ),
+        ]
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        plan = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='id.xlsx',
+            product_map={'1|OP1': 10}, size_map={'1|OP1|M': 'M'},
+        ))
+        self.assertEqual(plan['counts']['errors'], 1)
+        self.assertEqual(plan['errors'][0]['reason'], '総丈が数値ではありません')
+        self.assertEqual(plan['errors'][0]['inseam'], '78cm')
+        self.assertEqual(plan['errors'][0]['barcode'], 'INS1')
+        self.assertEqual(plan['error_summary'][0]['lines'][0]['inseam'], '78cm')
+
+    def test_error_rows_truncate_at_error_detail_limit(self):
+        self.assertEqual(idcode.ERROR_DETAIL_LIMIT, 500)
+        self.assertEqual(idcode.DETAIL_LIMIT, 200)
+        rows = [
+            _id_row(MasterCode=f'M{i:04d}', KID='NOBODY', 商品コード='OP1', サイズ='M')
+            for i in range(505)
+        ]
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        plan = idcode.preview(self.path, self.data, dict(file=_b64(blob), filename='id.xlsx'))
+        self.assertEqual(plan['counts']['errors'], 505)
+        self.assertEqual(len(plan['errors']), 500)
+        self.assertEqual(plan['error_overflow'], 5)
+        self.assertEqual(plan['errors'][0]['barcode'], 'M0000')
+        self.assertEqual(plan['errors'][-1]['barcode'], 'M0499')
+        self.assertNotIn('M0500', [item['barcode'] for item in plan['errors']])
+        self.assertEqual(sum(item['count'] for item in plan['error_summary']), 505)
+        self.assertEqual(len(plan['error_summary'][0]['lines']), idcode.ERROR_DETAIL_LIMIT)
 
     def _contract_file(self, rows):
         return _xlsx(rows, legacy.CONTRACT_SHEET, ['KID', '契約区分', '削除フラグ'])
@@ -1853,7 +1889,7 @@ class IdcodeImportLimitTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         app = (root / 'rental_management' / 'app.js').read_text(encoding='utf-8')
         html = (root / 'rental_management' / 'index.html').read_text(encoding='utf-8')
-        self.assertIn('/rental/app.js?v=20261219_idcode_error_detail', html)
+        self.assertIn('/rental/app.js?v=20261219_idcode_error_table', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertIn('idcodeFile.size > 15000000', app)
         self.assertIn('識別コードマスタは15MB以下にしてください。', app)
