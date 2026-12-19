@@ -98,7 +98,7 @@ class RentalSideMenuTest(unittest.TestCase):
         self.assertNotIn('.start-cards', css)
         self.assertRegex(css, r'#menu-customer-name\{[^}]*cursor:pointer')
         self.assertIn('#menu-customer-name:hover,#menu-customer-name:focus', css)
-        self.assertIn('/rental/style.css?v=20261219_idcode_contract_pick', html)
+        self.assertIn('/rental/style.css?v=20261219_top_nav_left', html)
         self.assertIn('.rental-layout{display:flex;flex-direction:column', css)
         self.assertIn('.rental-menu{position:sticky;top:0;z-index:40', css)
         self.assertNotIn('grid-template-columns:230px', css)
@@ -109,6 +109,19 @@ class RentalSideMenuTest(unittest.TestCase):
         self.assertEqual(html.count('業務を切り替える'), 1)
         self.assertIn('20261212_idcode_pick_target', html)
         self.assertNotIn('<header>', html.split('<main>', 1)[0])
+        self.assertIn('id="user-name"', html)
+        self.assertIn('class="menu-title"', html)
+        self.assertRegex(css, r'\.rental-side-nav\{[^}]*order:1')
+        self.assertRegex(css, r'\.rental-side-nav\{[^}]*justify-content:flex-start')
+        self.assertRegex(css, r'\.rental-side-nav\{[^}]*margin:0 auto 0 0')
+        self.assertRegex(css, r'\.rental-brand \.workspace-back\{[^}]*order:2')
+        self.assertRegex(css, r'\.rental-brand \.workspace-back\{[^}]*margin-left:auto')
+        self.assertRegex(css, r'\.rental-brand \.brandrow\{[^}]*order:3')
+        self.assertRegex(css, r'\.menu-title\{[^}]*display:none')
+        self.assertRegex(css, r'\.menu-user\{[^}]*display:none')
+        self.assertNotIn('.rental-side-nav{order:4', css)
+        self.assertNotIn('justify-content:flex-end', css.split('.rental-side-nav{', 1)[1].split('}', 1)[0])
+        self.assertNotIn('.menu-user{order:3;margin-left:auto}', css)
 
 
 if __name__ == '__main__':
