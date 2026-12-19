@@ -1661,5 +1661,264 @@ class IdcodeImportLimitTest(unittest.TestCase):
         self.assertEqual(check.returncode, 0, check.stderr)
 
 
+class IdcodeCompanyContractPickTest(unittest.TestCase):
+    """識別コード取込の契約選択で、同じ内容の拠点契約を会社共通1件へまとめる。"""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = Path(self.temp.name) / 'rental.sqlite3'
+        self.backup = Path(self.temp.name) / 'backups'
+        r.initialize(self.path)
+        self.owner = dict(id=1, name='主管理者', role='owner', manage=0, must_change=0)
+        self.data = dict(
+            customers=[dict(id=1, name='会社A', customerCode='A')],
+            products=[dict(id=1, code='P1', name='白衣在庫', color='白', sizes=['M', 'L'])],
+            handles=[dict(id=10, customer_id=1, product_id=1, embroidery='')],
+            sites=[
+                dict(id='sapporo', customer_id=1, name='札幌店'),
+                dict(id='hakodate', customer_id=1, name='函館店'),
+            ],
+            presets=[],
+            productDisplay={'1': dict(display_name='白衣WEB', photo_version=0)},
+        )
+        now = '2026-01-01T00:00:00'
+        with r.connection(self.path) as c:
+            self.company_id = self._insert_contract(
+                c, '営業 / 通常契約', '1:dep1:k1', now,
+            )
+            self.sapporo_id = self._insert_contract(
+                c, '札幌店 / 営業 / 通常契約', 'scope:sapporo:1:dep1:k1', now,
+            )
+            self.hakodate_id = self._insert_contract(
+                c, '函館店 / 営業 / 通常契約', 'scope:hakodate:1:dep1:k1', now,
+            )
+            self.custom_id = self._insert_contract(
+                c, '札幌店 / 営業 / 拠点専用', 'scope:sapporo:1:dep1:k-site', now,
+            )
+            self.manual_id = self._insert_contract(c, '手入力契約', None, now)
+            self.wearer_sap = self._insert_wearer(c, 'K-SAP', '札幌太郎', 'sapporo', now)
+            self.wearer_hak = self._insert_wearer(c, 'K-HAK', '函館花子', 'hakodate', now)
+            self.wearer_none = self._insert_wearer(c, 'K-NONE', '本社次郎', '', now)
+            c.commit()
+        self.data['contract_masters'] = [
+            dict(
+                ref='1:dep1:k1',
+                source_ref='1:dep1:k1',
+                customer_id=1,
+                department_id='dep1',
+                department='営業',
+                contract_key='k1',
+                origin='company',
+                applies=[
+                    dict(node_id='sapporo', name='札幌店'),
+                    dict(node_id='hakodate', name='函館店'),
+                ],
+                contract=dict(name='通常契約'),
+            ),
+            dict(
+                ref='scope:sapporo:1:dep1:k-site',
+                source_ref='scope:sapporo:1:dep1:k-site',
+                customer_id=1,
+                department_id='dep1',
+                department='営業',
+                contract_key='k-site',
+                origin='site_custom',
+                node_id='sapporo',
+                applies=[dict(node_id='sapporo', name='札幌店')],
+                contract=dict(name='拠点専用'),
+            ),
+        ]
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def _insert_contract(self, c, name, source_ref, now):
+        c.execute(
+            "INSERT INTO contracts(customer_id,name,kind,start_date,end_date,notes,active,source_ref,version,created_at,updated_at,external_key,service_type) "
+            "VALUES(1,?,'個人レンタル','2026-01-01','','',1,?,1,?,?,NULL,'レンタル')",
+            (name, source_ref, now, now),
+        )
+        cid = c.execute('SELECT id FROM contracts WHERE name=?', (name,)).fetchone()[0]
+        c.execute(
+            'INSERT INTO contract_lines(contract_id,customer_product_id,product_id,quantity) VALUES(?,?,?,?)',
+            (cid, 10, 1, 1),
+        )
+        return cid
+
+    def _insert_wearer(self, c, kid, name, site_id, now):
+        c.execute(
+            "INSERT INTO wearers(customer_id,employee_code,name,status,site_id,version,created_at,updated_at,external_key) "
+            "VALUES(1,?,?, '在籍',?,1,?,?,?)",
+            (kid, name, site_id or None, now, now, 'oldkid:' + kid),
+        )
+        return c.execute('SELECT id FROM wearers WHERE employee_code=?', (kid,)).fetchone()[0]
+
+    def _preview(self, rows, **extra):
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        body = dict(file=_b64(blob), filename='id.xlsx')
+        body.update(extra)
+        return idcode.preview(self.path, self.data, body), blob
+
+    def test_preview_collapses_same_company_contracts_and_keeps_others(self):
+        rows = [_id_row(MasterCode='MX1', KID='K-SAP', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01')]
+        plan, _blob = self._preview(rows)
+        by_id = {item['contract_id']: item for item in plan['contracts']}
+        self.assertIn(self.company_id, by_id)
+        self.assertNotIn(self.sapporo_id, by_id)
+        self.assertNotIn(self.hakodate_id, by_id)
+        self.assertEqual(by_id[self.company_id]['name'], '営業 / 通常契約')
+        self.assertIn(self.custom_id, by_id)
+        self.assertEqual(by_id[self.custom_id]['name'], '札幌店 / 営業 / 拠点専用')
+        self.assertIn(self.manual_id, by_id)
+        self.assertEqual(by_id[self.manual_id]['name'], '手入力契約')
+        same_product = [
+            item['contract_id']
+            for item in plan['contracts']
+            if any(product.get('customer_product_id') == 10 for product in item['products'])
+        ]
+        self.assertEqual(set(same_product), {self.company_id, self.custom_id, self.manual_id})
+
+        bare = dict(self.data)
+        bare.pop('contract_masters')
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        legacy_plan = idcode.preview(self.path, bare, dict(file=_b64(blob), filename='id.xlsx'))
+        legacy_ids = {item['contract_id'] for item in legacy_plan['contracts']}
+        self.assertEqual(
+            legacy_ids,
+            {self.company_id, self.sapporo_id, self.hakodate_id, self.custom_id, self.manual_id},
+        )
+
+    def test_company_representative_falls_back_to_first_site_contract(self):
+        with r.connection(self.path) as c:
+            c.execute('UPDATE contracts SET active=0 WHERE id=?', (self.company_id,))
+            c.commit()
+        rows = [_id_row(MasterCode='MX1', KID='K-SAP', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01')]
+        plan, _blob = self._preview(rows)
+        by_id = {item['contract_id']: item for item in plan['contracts']}
+        first_site = min(self.sapporo_id, self.hakodate_id)
+        other_site = max(self.sapporo_id, self.hakodate_id)
+        self.assertIn(first_site, by_id)
+        self.assertNotIn(other_site, by_id)
+        self.assertNotIn(self.company_id, by_id)
+        self.assertEqual(by_id[first_site]['name'], '営業 / 通常契約')
+        self.assertNotIn('札幌店', by_id[first_site]['name'])
+        self.assertNotIn('函館店', by_id[first_site]['name'])
+
+    def test_preview_and_apply_bind_wearer_site_or_representative(self):
+        rows = [
+            _id_row(MasterCode='SAP1', KID='K-SAP', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01'),
+            _id_row(MasterCode='HAK1', KID='K-HAK', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01'),
+            _id_row(MasterCode='NONE1', KID='K-NONE', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01'),
+        ]
+        plan, blob = self._preview(
+            rows,
+            product_map={'1|OP1': f'{self.company_id}|10'},
+            size_map={'1|OP1|M': 'M'},
+        )
+        self.assertEqual(plan['counts']['errors'], 0)
+        self.assertEqual(plan['counts']['import_new'], 3)
+        self.assertTrue(plan['can_apply'])
+        self.assertEqual(plan['product_map']['1|OP1'], f'{self.company_id}|10')
+        self.assertEqual(plan['product_groups'][0]['contract_id'], self.company_id)
+        self.assertEqual(plan['product_groups'][0]['selected_label'], '営業 / 通常契約 ／ P1 ／ 白衣WEB ／ 白')
+        result = idcode.apply(
+            self.path, self.data, self.owner,
+            dict(
+                confirm=True, file=_b64(blob), filename='id.xlsx',
+                file_hash=plan['file_hash'], product_file_hash='',
+                product_map={'1|OP1': f'{self.company_id}|10'}, size_map=plan['size_map'],
+                expected=dict(import_new=3, import_update=0, errors=0),
+            ),
+            backup_dir=self.backup,
+        )
+        self.assertEqual(result['saved'], 3)
+        with r.connection(self.path) as c:
+            loans = {
+                row['barcode']: row['contract_id']
+                for row in c.execute(
+                    'SELECT u.barcode, l.contract_id FROM loans l JOIN units u ON u.id=l.unit_id'
+                )
+            }
+            mapped = c.execute(
+                'SELECT contract_id FROM legacy_idcode_product_map WHERE old_product_code=?',
+                ('OP1',),
+            ).fetchone()[0]
+        self.assertEqual(loans['SAP1'], self.sapporo_id)
+        self.assertEqual(loans['HAK1'], self.hakodate_id)
+        self.assertEqual(loans['NONE1'], self.company_id)
+        self.assertEqual(mapped, self.company_id)
+
+    def test_site_custom_choice_is_not_remapped_to_other_sites(self):
+        rows = [_id_row(MasterCode='HAK2', KID='K-HAK', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01')]
+        plan, blob = self._preview(
+            rows,
+            product_map={'1|OP1': f'{self.custom_id}|10'},
+            size_map={'1|OP1|M': 'M'},
+        )
+        self.assertEqual(plan['counts']['errors'], 0)
+        self.assertEqual(plan['product_map']['1|OP1'], f'{self.custom_id}|10')
+        self.assertEqual(plan['product_groups'][0]['contract_id'], self.custom_id)
+        idcode.apply(
+            self.path, self.data, self.owner,
+            dict(
+                confirm=True, file=_b64(blob), filename='id.xlsx',
+                file_hash=plan['file_hash'], product_file_hash='',
+                product_map=plan['product_map'], size_map=plan['size_map'],
+                expected=dict(import_new=1, import_update=0, errors=0),
+            ),
+            backup_dir=self.backup,
+        )
+        with r.connection(self.path) as c:
+            loan = c.execute(
+                'SELECT l.contract_id FROM loans l JOIN units u ON u.id=l.unit_id WHERE u.barcode=?',
+                ('HAK2',),
+            ).fetchone()[0]
+        self.assertEqual(loan, self.custom_id)
+
+    def test_saved_site_contract_memory_normalizes_to_representative(self):
+        now = '2026-01-01T00:00:00'
+        with r.connection(self.path) as c:
+            c.execute(
+                'INSERT INTO legacy_idcode_product_map(customer_id,old_product_code,customer_product_id,custom_item_key,contract_id,updated_at) '
+                'VALUES(?,?,?,?,?,?)',
+                (1, 'OP1', 10, '', self.sapporo_id, now),
+            )
+            c.commit()
+        rows = [_id_row(MasterCode='SAP9', KID='K-SAP', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01')]
+        plan, blob = self._preview(rows, size_map={'1|OP1|M': 'M'})
+        self.assertEqual(plan['product_map'].get('1|OP1'), f'{self.company_id}|10')
+        self.assertEqual(plan['product_groups'][0]['contract_id'], self.company_id)
+        self.assertEqual(plan['product_groups'][0]['selected_label'], '営業 / 通常契約 ／ P1 ／ 白衣WEB ／ 白')
+        submitted, _blob = self._preview(
+            rows,
+            product_map={'1|OP1': f'{self.hakodate_id}|10'},
+            size_map={'1|OP1|M': 'M'},
+        )
+        self.assertEqual(submitted['product_map'].get('1|OP1'), f'{self.company_id}|10')
+        self.assertEqual(submitted['product_groups'][0]['contract_id'], self.company_id)
+        self.assertEqual(submitted['counts']['import_new'], 1)
+        idcode.apply(
+            self.path, self.data, self.owner,
+            dict(
+                confirm=True, file=_b64(blob), filename='id.xlsx',
+                file_hash=plan['file_hash'], product_file_hash='',
+                product_map=plan['product_map'], size_map=plan['size_map'],
+                expected=dict(import_new=1, import_update=0, errors=0),
+            ),
+            backup_dir=self.backup,
+        )
+        with r.connection(self.path) as c:
+            loan = c.execute(
+                'SELECT l.contract_id FROM loans l JOIN units u ON u.id=l.unit_id WHERE u.barcode=?',
+                ('SAP9',),
+            ).fetchone()[0]
+            mapped = c.execute(
+                'SELECT contract_id FROM legacy_idcode_product_map WHERE old_product_code=?',
+                ('OP1',),
+            ).fetchone()[0]
+        self.assertEqual(loan, self.sapporo_id)
+        self.assertEqual(mapped, self.company_id)
+
+
 if __name__ == '__main__':
     unittest.main()
