@@ -137,6 +137,14 @@ def _migrate_schema7_unit_fields(c):
         PRIMARY KEY(customer_id,old_product_code,old_size)
     )""")
     _ensure_idcode_skipped_table(c)
+    _ensure_idcode_ignored_kids_table(c)
+
+
+def _ensure_idcode_ignored_kids_table(c):
+    c.execute("""CREATE TABLE IF NOT EXISTS legacy_idcode_ignored_kids(
+        kid TEXT PRIMARY KEY,
+        created_at TEXT NOT NULL
+    )""")
 
 
 def _ensure_idcode_skipped_table(c):
@@ -250,6 +258,7 @@ def initialize(path):
                 if map_cols and 'contract_id' not in map_cols:
                     c.execute('ALTER TABLE legacy_idcode_product_map ADD COLUMN contract_id INTEGER')
                 _ensure_idcode_skipped_table(c)
+                _ensure_idcode_ignored_kids_table(c)
                 unit_cols={r[1] for r in c.execute('PRAGMA table_info(units)')}
                 for name in ('custom_item_key','custom_item_name'):
                     if name not in unit_cols:

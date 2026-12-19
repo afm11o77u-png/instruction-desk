@@ -35,6 +35,7 @@
   let idcodeLedgerFile = null;
   let idcodeLedgerRaw = '';
   let idcodeBusy = false;
+  let idcodeInseamOverrides = {};
   let idcodePickTarget = null;
   let idcodePickCustomerId = null;
   let wearerResetBusy = false;
@@ -3826,6 +3827,122 @@
       .sort((a, b) => b.count - a.count || String(a.reason).localeCompare(String(b.reason), 'ja'));
   }
 
+  function idcodeIgnoredKids() {
+    return Array.isArray(idcodePreview?.ignored_kids) ? idcodePreview.ignored_kids : [];
+  }
+
+  function idcodeInseamOverrideEntries() {
+    return Object.keys(idcodeInseamOverrides).sort().map((barcode) => {
+      const item = idcodeInseamOverrides[barcode] || {};
+      return {
+        barcode,
+        target: item.target === 'notes' ? 'notes' : 'inseam',
+        value: item.value == null ? '' : String(item.value),
+      };
+    });
+  }
+
+  function idcodeErrorActionHtml(item) {
+    const reason = String(item?.reason || '');
+    const kid = String(item?.kid || '').trim();
+    const barcode = String(item?.barcode || '').trim();
+    if (reason === 'KIDに対応する着用者がありません' && kid) {
+      return `<button type="button" data-idcode-ignore-kid="${esc(kid)}">確認済み（KID除外）</button>`;
+    }
+    if (reason === '総丈が数値ではありません' && barcode) {
+      const current = idcodeInseamOverrides[barcode];
+      const value = current ? (current.value == null ? '' : String(current.value)) : (item.inseam || '');
+      const target = current?.target === 'notes' ? 'notes' : 'inseam';
+      return `<span class="idcode-error-actions">
+        <select data-idcode-inseam-target="${esc(barcode)}">
+          <option value="inseam"${target === 'inseam' ? ' selected' : ''}>総丈に登録</option>
+          <option value="notes"${target === 'notes' ? ' selected' : ''}>備考に登録</option>
+        </select>
+        <input type="text" data-idcode-inseam-value="${esc(barcode)}" value="${esc(value)}">
+        <button type="button" data-idcode-inseam-apply="${esc(barcode)}">適用</button>
+      </span>`;
+    }
+    return '';
+  }
+
+  function openIdcodeIgnoredKidsModal() {
+    const dlg = $('#idcode-detail');
+    if (!dlg) return;
+    const kids = idcodeIgnoredKids();
+    const target = $('#idcode-detail-target');
+    if (target) target.textContent = `確認済みKID ${kids.length}件`;
+    const note = $('#idcode-detail-note');
+    if (note) {
+      note.hidden = true;
+      note.textContent = '';
+    }
+    const body = $('#idcode-detail-body');
+    if (body) {
+      if (!kids.length) {
+        body.innerHTML = '<p class="muted">ありません。</p>';
+      } else {
+        const rows = kids.map((kid) => (
+          `<tr><td>${esc(kid)}</td><td><button type="button" data-idcode-unignore-kid="${esc(kid)}">解除</button></td></tr>`
+        )).join('');
+        body.innerHTML = `<table class="legacy-import-table"><thead><tr><th>KID</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table>`;
+        body.querySelectorAll('[data-idcode-unignore-kid]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            updateIdcodeIgnoredKid('remove', btn.getAttribute('data-idcode-unignore-kid'));
+          });
+        });
+      }
+    }
+    if (!dlg.open) dlg.showModal();
+  }
+
+  function openIdcodeInseamOverridesModal() {
+    const dlg = $('#idcode-detail');
+    if (!dlg) return;
+    const rows = idcodeInseamOverrideEntries();
+    const target = $('#idcode-detail-target');
+    if (target) target.textContent = `総丈修正済み ${rows.length}件`;
+    const note = $('#idcode-detail-note');
+    if (note) {
+      note.hidden = true;
+      note.textContent = '';
+    }
+    const body = $('#idcode-detail-body');
+    if (body) {
+      if (!rows.length) {
+        body.innerHTML = '<p class="muted">ありません。</p>';
+      } else {
+        const tableRows = rows.map((row) => {
+          const targetLabel = row.target === 'notes' ? '備考' : '総丈';
+          return `<tr><td>${esc(row.barcode)}</td><td>${esc(targetLabel)}</td><td>${esc(row.value)}</td><td><button type="button" data-idcode-inseam-cancel="${esc(row.barcode)}">取消</button></td></tr>`;
+        }).join('');
+        body.innerHTML = `<table class="legacy-import-table"><thead><tr><th>バーコード</th><th>登録先</th><th>値</th><th>操作</th></tr></thead><tbody>${tableRows}</tbody></table>`;
+        body.querySelectorAll('[data-idcode-inseam-cancel]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const barcode = btn.getAttribute('data-idcode-inseam-cancel');
+            if (barcode) delete idcodeInseamOverrides[barcode];
+            runIdcodePreview(true);
+          });
+        });
+      }
+    }
+    if (!dlg.open) dlg.showModal();
+  }
+
+  async function updateIdcodeIgnoredKid(action, kid) {
+    const value = String(kid || '').trim();
+    if (!value || idcodeBusy) return;
+    try {
+      idcodeBusy = true;
+      await api('/api/rental/idcode-import/ignored-kids', { action, kid: value });
+    } catch (err) {
+      error(err);
+      return;
+    } finally {
+      idcodeBusy = false;
+    }
+    await runIdcodePreview(true);
+  }
+
   function openIdcodeErrorReasonSummary() {
     const dlg = $('#idcode-detail');
     if (!dlg) return;
@@ -3862,12 +3979,20 @@
     const errors = Array.isArray(p.errors) ? p.errors : [];
     const overflow = p.error_overflow || Math.max(0, (n.errors || 0) - errors.length);
     const errTable = errors.length
-      ? `<div class="legacy-import-scroll"><table class="legacy-import-table"><thead><tr><th>行</th><th>バーコード</th><th>顧客</th><th>KID／着用者</th><th>旧商品</th><th>サイズ</th><th>総丈</th><th>理由</th></tr></thead><tbody>${
-        errors.map((e) => `<tr><td>${esc((e.row ?? '') + '行目')}</td><td>${esc(e.barcode || '')}</td><td>${esc(e.customer_name || '')}</td><td>${esc(idcodeErrorKidWearer(e))}</td><td>${esc(idcodeErrorProductText(e))}</td><td>${esc(e.old_size || '')}</td><td>${esc(e.inseam || '')}</td><td>${esc(idcodeErrorReasonText(e))}</td></tr>`).join('')
+      ? `<div class="legacy-import-scroll"><table class="legacy-import-table"><thead><tr><th>行</th><th>バーコード</th><th>顧客</th><th>KID／着用者</th><th>旧商品</th><th>サイズ</th><th>総丈</th><th>理由</th><th>操作</th></tr></thead><tbody>${
+        errors.map((e) => `<tr><td>${esc((e.row ?? '') + '行目')}</td><td>${esc(e.barcode || '')}</td><td>${esc(e.customer_name || '')}</td><td>${esc(idcodeErrorKidWearer(e))}</td><td>${esc(idcodeErrorProductText(e))}</td><td>${esc(e.old_size || '')}</td><td>${esc(e.inseam || '')}</td><td>${esc(idcodeErrorReasonText(e))}</td><td>${idcodeErrorActionHtml(e)}</td></tr>`).join('')
       }</tbody></table></div>${overflow ? `<p class="muted">ほかに${overflow}件（総数 ${n.errors || 0}）</p>` : ''}`
       : '<p class="muted">ありません。</p>';
     const summaryBtn = errors.length
       ? ' <button type="button" data-idcode-error-summary>理由別件数</button>'
+      : '';
+    const ignoredKids = idcodeIgnoredKids();
+    const ignoredBtn = ignoredKids.length
+      ? ` <button type="button" data-idcode-ignored-kids>確認済みKID（${ignoredKids.length}件）</button>`
+      : '';
+    const inseamOverrideCount = Object.keys(idcodeInseamOverrides).length;
+    const inseamBtn = inseamOverrideCount
+      ? ` <button type="button" data-idcode-inseam-overrides>総丈修正済み（${inseamOverrideCount}件）</button>`
       : '';
     const groups = (p.product_groups || []).map((g) => {
       const key = idcodeGroupKey(g);
@@ -3911,7 +4036,7 @@
       <p class="legacy-import-summary">総行 ${n.rows || 0} ／ 取込 ${n.import_new || 0} ／ 削除 ${n.deleted || 0} ／ 衝突 ${n.skip_conflict || 0} ／ 取り込まない ${n.skip_excluded || 0} ／ エラー ${n.errors || 0} ／ 未対応商品 ${n.unresolved_products || 0}・サイズ ${n.unresolved_sizes || 0} ／ 在庫にないサイズで取り込む：${n.off_master_size || 0}枚</p>
       <h3>旧商品コードの対応</h3>
       <div class="legacy-import-map">${groups || '<p class="muted">ありません。</p>'}</div>
-      <details${errors.length ? ' open' : ''}><summary>エラー行（${n.errors || 0}）${summaryBtn}</summary>${errTable}</details>
+      <details${errors.length ? ' open' : ''}><summary>エラー行（${n.errors || 0}）${summaryBtn}${ignoredBtn}${inseamBtn}</summary>${errTable}</details>
       <div class="legacy-import-actions">
         <button type="button" class="primary" id="idcode-import-apply" ${p.can_apply && !idcodeBusy ? '' : 'disabled'}>この内容で取り込む</button>
         <button type="button" id="idcode-import-refresh">プレビューを更新</button>
@@ -3936,6 +4061,36 @@
         openIdcodeErrorReasonSummary();
       });
     });
+    out.querySelectorAll('[data-idcode-ignored-kids]').forEach((btn) => {
+      btn.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openIdcodeIgnoredKidsModal();
+      });
+    });
+    out.querySelectorAll('[data-idcode-inseam-overrides]').forEach((btn) => {
+      btn.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openIdcodeInseamOverridesModal();
+      });
+    });
+    out.querySelectorAll('[data-idcode-ignore-kid]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        updateIdcodeIgnoredKid('add', btn.getAttribute('data-idcode-ignore-kid'));
+      });
+    });
+    out.querySelectorAll('[data-idcode-inseam-apply]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const barcode = btn.getAttribute('data-idcode-inseam-apply');
+        if (!barcode) return;
+        const row = btn.closest('tr');
+        const target = row?.querySelector('[data-idcode-inseam-target]')?.value === 'notes' ? 'notes' : 'inseam';
+        const value = row?.querySelector('[data-idcode-inseam-value]')?.value || '';
+        idcodeInseamOverrides[barcode] = { target, value };
+        runIdcodePreview(true);
+      });
+    });
     out.querySelectorAll('[data-idcode-size]').forEach((sel) => {
       sel.addEventListener('change', () => {
         idcodePreview.size_map = idcodePreview.size_map || {};
@@ -3948,6 +4103,7 @@
     $('#idcode-import-clear')?.addEventListener('click', () => {
       idcodePreview = null; idcodeFile = null; idcodeRaw = ''; idcodeProductFile = null; idcodeProductRaw = '';
       idcodeContractFile = null; idcodeContractRaw = ''; idcodeLedgerFile = null; idcodeLedgerRaw = '';
+      idcodeInseamOverrides = {};
       const a = $('#idcode-import-file'); if (a) a.value = '';
       const b = $('#idcode-product-file'); if (b) b.value = '';
       const c = $('#idcode-contract-file'); if (c) c.value = '';
@@ -4206,6 +4362,7 @@
         contract_filename: idcodeContractFile?.name || idcodePreview?._contractName || '',
         ledger_file: idcodeLedgerRaw || idcodePreview?._ledgerRaw || '',
         ledger_filename: idcodeLedgerFile?.name || idcodePreview?._ledgerName || '',
+        inseam_overrides: idcodeInseamOverrides,
       };
       if (reuseMap && idcodePreview) {
         body.product_map = idcodePreview.product_map || {};
@@ -4248,6 +4405,7 @@
         contract_file_hash: idcodePreview.contract_file_hash || '',
         product_map: idcodePreview.product_map || {},
         size_map: idcodePreview.size_map || {},
+        inseam_overrides: idcodeInseamOverrides,
         expected: { import_new: n.import_new || 0, import_update: 0, errors: n.errors || 0 }
       });
       notice('識別コードを取り込みました（' + (result.saved || 0) + '件）。');
@@ -4313,19 +4471,19 @@
 
   $('#idcode-import-file')?.addEventListener('change', () => {
     idcodeFile = $('#idcode-import-file').files?.[0] || null;
-    idcodeRaw = ''; idcodePreview = null; renderIdcodePreview();
+    idcodeRaw = ''; idcodePreview = null; idcodeInseamOverrides = {}; renderIdcodePreview();
   });
   $('#idcode-product-file')?.addEventListener('change', () => {
     idcodeProductFile = $('#idcode-product-file').files?.[0] || null;
-    idcodeProductRaw = ''; idcodePreview = null; renderIdcodePreview();
+    idcodeProductRaw = ''; idcodePreview = null; idcodeInseamOverrides = {}; renderIdcodePreview();
   });
   $('#idcode-contract-file')?.addEventListener('change', () => {
     idcodeContractFile = $('#idcode-contract-file').files?.[0] || null;
-    idcodeContractRaw = ''; idcodePreview = null; renderIdcodePreview();
+    idcodeContractRaw = ''; idcodePreview = null; idcodeInseamOverrides = {}; renderIdcodePreview();
   });
   $('#idcode-ledger-file')?.addEventListener('change', () => {
     idcodeLedgerFile = $('#idcode-ledger-file').files?.[0] || null;
-    idcodeLedgerRaw = ''; idcodePreview = null; renderIdcodePreview();
+    idcodeLedgerRaw = ''; idcodePreview = null; idcodeInseamOverrides = {}; renderIdcodePreview();
   });
   $('#idcode-detail-close')?.addEventListener('click', () => $('#idcode-detail')?.close());
   $('#idcode-skipped-open')?.addEventListener('click', () => {

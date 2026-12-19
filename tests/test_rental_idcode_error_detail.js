@@ -267,7 +267,7 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261219_idcode_error_table'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_idcode_error_actions'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
 
   const { window, $, document } = await boot()
@@ -285,18 +285,21 @@ async function boot() {
   const tables = [...document.querySelectorAll('#idcode-import-result table')]
   assert.strictEqual(tables.length, 1)
   const errHeads = [...tables[0].querySelectorAll('th')].map((th) => th.textContent)
-  assert.deepStrictEqual(errHeads, ['行', 'バーコード', '顧客', 'KID／着用者', '旧商品', 'サイズ', '総丈', '理由'])
+  assert.deepStrictEqual(errHeads, ['行', 'バーコード', '顧客', 'KID／着用者', '旧商品', 'サイズ', '総丈', '理由', '操作'])
   const errRows = [...tables[0].querySelectorAll('tbody tr')]
   assert.strictEqual(errRows.length, 3)
   assert.deepStrictEqual([...errRows[0].querySelectorAll('td')].map((td) => td.textContent), [
     '2行目', 'MC-M001', '', 'NOBODY', 'OLD-01 冬ジャンパー', 'LL', '82', 'KIDに対応する着用者がありません',
+    '確認済み（KID除外）',
   ])
   assert.deepStrictEqual([...errRows[1].querySelectorAll('td')].map((td) => td.textContent), [
     '203行目', 'MC-FLAG', 'ダミー商事', 'K1／E1／山田', 'OLD-01 冬ジャンパー', 'M', '78cm', '返却フラグの値が解釈できません',
+    '',
   ])
   assert.deepStrictEqual([...errRows[2].querySelectorAll('td')].map((td) => td.textContent), [
     '204行目', 'MC-CON', 'ダミー商事', 'K1／E1／山田', 'OLD-01 冬ジャンパー', 'L', '80',
     'この顧客の契約に登録された商品ではありません（年間契約 / OLD-01 冬ジャンパー → J-1 / 作業ジャンパー）',
+    '',
   ])
   assert.strictEqual(document.querySelector('[data-idcode-error-detail]'), null)
   assert.ok(!document.querySelector('#idcode-import-result').textContent.includes('契約・商品'))

@@ -305,16 +305,18 @@ function targetText($) {
   const tables = [...document.querySelectorAll('#idcode-import-result table')]
   assert.strictEqual(tables.length, 1)
   const heads = [...tables[0].querySelectorAll('th')].map((th) => th.textContent)
-  assert.deepStrictEqual(heads, ['行', 'バーコード', '顧客', 'KID／着用者', '旧商品', 'サイズ', '総丈', '理由'])
+  assert.deepStrictEqual(heads, ['行', 'バーコード', '顧客', 'KID／着用者', '旧商品', 'サイズ', '総丈', '理由', '操作'])
   const errRows = [...tables[0].querySelectorAll('tbody tr')]
   assert.strictEqual(errRows.length, 2)
   assert.deepStrictEqual([...errRows[0].querySelectorAll('td')].map((td) => td.textContent), [
     '8行目', 'MC-NC', 'ダミー興業', 'K2／E2／佐藤', 'OLD-02 夏用シャツ', 'M', '70',
     '着用者に契約が紐づいていません（OLD-02 夏用シャツ → S-2 / 夏シャツ）',
+    '',
   ])
   assert.deepStrictEqual([...errRows[1].querySelectorAll('td')].map((td) => td.textContent), [
     '9行目', 'MC-CON', 'ダミー商事<script>', 'K1／E1／山田', 'OLD-01 冬ジャンパー&防寒', 'L', '78cm',
     '対応商品が着用者の契約にありません（年間契約、予備契約 / OLD-01 冬ジャンパー&防寒 → J-1 / 作業ジャンパー）',
+    '',
   ])
   assert.strictEqual(tables[0].querySelector('script'), null)
   assert.ok(tables[0].innerHTML.includes('&lt;script&gt;'))

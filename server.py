@@ -1192,6 +1192,21 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     body=json.loads(self.rfile.read(length))
                     if not isinstance(body,dict):raise ValueError('送信する内容を確認してください。')
                     return self.reply(200,rental_management.reset_wearers_units(RENTAL_DB,body,backup_dir=ROOT/'data'/'backups',user=real,view_as=getattr(self,'view_as',None)))
+                if path=='/api/rental/idcode-import/ignored-kids':
+                    if not rental_management.can_write(user):return self.reply(403, {'error':'登録・貸与を行う権限がありません。'})
+                    length=int(self.headers.get('Content-Length') or 0)
+                    if not 0<length<=10000:raise ValueError('送信する内容を確認してください。')
+                    body=json.loads(self.rfile.read(length))
+                    if not isinstance(body,dict):raise ValueError('送信する内容を確認してください。')
+                    action=body.get('action')
+                    kid=body.get('kid')
+                    if action=='add':
+                        ignored=rental_idcode.add_ignored_kid(RENTAL_DB, kid)
+                    elif action=='remove':
+                        ignored=rental_idcode.remove_ignored_kid(RENTAL_DB, kid)
+                    else:
+                        raise ValueError('確認済みKIDの操作を確認してください。')
+                    return self.reply(200, {'ok': True, 'ignored_kids': ignored})
                 if legacy:
                     if not can_import:return self.reply(403, {'error':'旧データの取り込みは主管理者・管理者が行えます。'})
                     length=int(self.headers.get('Content-Length') or 0)
@@ -1982,6 +1997,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             return self.reply(503, {'error':'移行処理の実行中です。完了するまで操作を待ってください。'})
         if route == '/api/rental/save':return self.serve_rental(route,save=True)
         if route in ('/api/rental/legacy_import_preview','/api/rental/legacy_import','/api/rental/legacy_department_import_preview','/api/rental/legacy_department_import','/api/rental/idcode_import_preview','/api/rental/idcode_import'):return self.serve_rental(route,legacy=True)
+        if route == '/api/rental/idcode-import/ignored-kids':return self.serve_rental(route)
         if route == '/api/rental/reset_wearers_units':return self.serve_rental(route, reset=True)
         if route == '/api/contact-note': return self.serve_personal_note(save=True, shared=True)
         if route == '/api/personal-formats': return self.serve_personal_formats(save=True)
