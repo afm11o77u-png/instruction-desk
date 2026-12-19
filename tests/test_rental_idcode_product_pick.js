@@ -263,6 +263,8 @@ function targetText($) {
   assert.strictEqual(targetText($), '')
   assert.strictEqual($('#idcode-product-pick-search'), null)
   assert.ok($('#idcode-product-pick-contract'))
+  assert.ok($('#idcode-product-pick-skip'))
+  assert.strictEqual($('#idcode-product-pick-skip').textContent, '取り込まない（割り当てない）')
 
   const file = new window.File(['dummy-idcode'], 'idcode.xlsx')
   file.arrayBuffer = async () => new TextEncoder().encode('dummy-idcode').buffer
@@ -376,12 +378,37 @@ function targetText($) {
   assert.ok(!targetText($).includes('現在：'))
   assert.strictEqual($('#idcode-product-pick-contract').options.length, 0)
   assert.strictEqual($('#idcode-product-pick-list').textContent, 'この顧客に該当する有効契約がありません。')
+  assert.ok($('#idcode-product-pick-skip'))
+  assert.strictEqual($('#idcode-product-pick-skip').disabled, false)
+  previewSource = () => {
+    const body = previewBody()
+    body.product_groups = groups.map((g) => (
+      g.old_product_code === 'OLD-03'
+        ? { ...g, excluded: true, selected_label: '取り込まない', sizes: [] }
+        : g
+    ))
+    body.counts = { ...body.counts, skip_excluded: 1, unresolved_products: 2 }
+    body.product_map = { '3|OLD-03': '__skip__' }
+    return body
+  }
+  $('#idcode-product-pick-skip').click()
+  await settle()
+  const skipSent = posted[posted.length - 1]
+  assert.strictEqual(skipSent.product_map['3|OLD-03'], '__skip__')
+  assert.strictEqual(dlg.open, false)
+  const skipRow = mapRows()[2]
+  assert.strictEqual(skipRow.children[1].textContent, '取り込まない')
+  assert.ok(skipRow.textContent.includes('今回は取り込みません'))
+  assert.strictEqual(skipRow.querySelector('select'), null)
+  assert.ok(document.querySelector('.legacy-import-summary').textContent.includes('取り込まない 1'))
 
-  $('#idcode-product-pick-close').click()
-  assert.strictEqual(targetText($), '')
-  buttons[0].setAttribute('data-idcode-product', '9|MISSING')
-  buttons[0].setAttribute('data-idcode-cid', '9')
-  buttons[0].click()
+  previewSource = previewBody
+  $('#idcode-import-preview').click()
+  await settle()
+  const buttonsAfterSkip = [...document.querySelectorAll('[data-idcode-product]')]
+  buttonsAfterSkip[0].setAttribute('data-idcode-product', '9|MISSING')
+  buttonsAfterSkip[0].setAttribute('data-idcode-cid', '9')
+  buttonsAfterSkip[0].click()
   assert.strictEqual(dlg.open, true)
   assert.strictEqual(targetText($), '')
   assert.strictEqual($('#idcode-product-pick-title').textContent, '在庫の商品を選ぶ')

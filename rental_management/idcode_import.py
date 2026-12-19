@@ -19,6 +19,7 @@ from rental_management import service as rental
 EXTERNAL_PREFIX = 'oldmc:'
 KID_PREFIX = 'oldkid:'
 KEEP_OLD_SIZE = '__keep_old__'
+SKIP_PRODUCT = '__skip__'
 IDCODE_SHEET = 'dbo_M_識別コードマスタ'
 PRODUCT_SHEET = 'dbo_M_商品マスタ'
 REQUIRED_HEADERS = (
@@ -122,10 +123,26 @@ def _optional_contract_id(value):
     return contract
 
 
+def is_skip_choice(value):
+    """今回限りの「取り込まない」指定か。生の値と parse 済みの (None, SKIP_PRODUCT) の両方を見る。"""
+    if value == SKIP_PRODUCT:
+        return True
+    if isinstance(value, str) and value.strip() == SKIP_PRODUCT:
+        return True
+    if isinstance(value, dict):
+        hid = value.get('customer_product_id', value.get('id'))
+        return hid == SKIP_PRODUCT or (isinstance(hid, str) and hid.strip() == SKIP_PRODUCT)
+    if isinstance(value, (list, tuple)) and len(value) == 2:
+        return is_skip_choice(value[1])
+    return False
+
+
 def parse_choice(value):
     """(contract_id or None, customer_product_id または 'cl:...' )。旧形式の商品IDだけも受け付ける。"""
     if isinstance(value, bool) or value is None:
         return None
+    if is_skip_choice(value):
+        return (None, SKIP_PRODUCT)
     if isinstance(value, dict):
         custom = value.get('custom_item_key')
         if rental.is_custom_item_key(custom):
@@ -337,7 +354,11 @@ def load_product_map(c, customer_id=None):
 
 def serialize_choice(choice):
     """product_map 応答。契約指定時は '{contract_id}|{token}'、未指定は従来の商品トークン。"""
-    if not choice or not choice[1]:
+    if not choice:
+        return None
+    if is_skip_choice(choice):
+        return SKIP_PRODUCT
+    if not choice[1]:
         return None
     contract_id, ref = choice
     if contract_id:
@@ -369,6 +390,8 @@ def save_maps(c, product_map, size_map):
     for (cid, code), raw in product_map.items():
         contract_id, hid = _split_saved_choice(raw)
         if hid is None:
+            continue
+        if is_skip_choice(raw) or is_skip_choice(hid):
             continue
         stored_contract = contract_id if has_contract else None
         if rental.is_custom_item_key(hid):
@@ -1566,6 +1589,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         errors = []
         actions = []
         skip_conflict = 0
+        skip_excluded = 0
         today = date.today().isoformat()
         groups = {}
 
@@ -1644,6 +1668,9 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
             groups[key]['lines'].append(_detail_line(wearer, kid, master, old_size, cells, ledger))
 
             choice = lookup_choice(product_map, cid, service, old_product)
+            if is_skip_choice(choice):
+                skip_excluded += 1
+                continue
             specified_contract = choice[0] if choice else None
             ref = choice[1] if choice else None
             custom_key = ref if rental.is_custom_item_key(ref) else ''
@@ -1764,6 +1791,27 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
     unresolved_sizes = 0
     for (cid, service, code), info in sorted(groups.items(), key=lambda x: (x[0][0], x[0][1], x[0][2])):
         choice = lookup_choice(product_map, cid, service, code)
+        if is_skip_choice(choice):
+            group = dict(
+                customer_id=cid,
+                customer_name=customer_names.get(cid, ''),
+                service_label=service,
+                old_product_code=code,
+                old_product_name=product_names.get(code) or '',
+                count=info['count'],
+                customer_product_id=None,
+                custom_item_key='',
+                is_custom=False,
+                selected_label='取り込まない',
+                sizes=[],
+                lines=info['lines'][:DETAIL_LIMIT],
+                excluded=True,
+            )
+            if ledger is not None:
+                group['unit_price1_summary'] = summarize_prices(info['lines'], 'unit_price1')
+                group['unit_price2_summary'] = summarize_prices(info['lines'], 'unit_price2')
+            product_groups.append(group)
+            continue
         specified_contract = choice[0] if choice else None
         ref = choice[1] if choice else None
         custom_key = ref if rental.is_custom_item_key(ref) else ''
@@ -1840,6 +1888,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         import_update=0,
         errors=len(errors),
         skip_conflict=skip_conflict,
+        skip_excluded=skip_excluded,
         unresolved_products=unresolved_products,
         unresolved_sizes=unresolved_sizes,
         off_master_size=sum(1 for a in import_actions if a.get('off_master')),

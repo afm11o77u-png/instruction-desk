@@ -1632,6 +1632,152 @@ class IdcodeImportLimitTest(unittest.TestCase):
         )
         self.assertEqual(result['saved'], 1)
 
+    def test_skip_product_choice_is_session_only(self):
+        self.assertEqual(idcode.SKIP_PRODUCT, '__skip__')
+        self.assertTrue(idcode.is_skip_choice('__skip__'))
+        self.assertTrue(idcode.is_skip_choice((None, '__skip__')))
+        self.assertFalse(idcode.is_skip_choice(10))
+        self.assertEqual(idcode.parse_choice('__skip__'), (None, '__skip__'))
+        self.assertEqual(idcode.parse_choice((None, '__skip__')), (None, '__skip__'))
+        self.assertEqual(idcode.serialize_choice((None, '__skip__')), '__skip__')
+        self.assertEqual(
+            idcode.normalize_product_map({'1|OPOLD': '__skip__'}),
+            {(1, '', 'OPOLD'): (None, '__skip__')},
+        )
+
+        rows = [
+            _id_row(MasterCode='SK1', KID='K1', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01'),
+            _id_row(MasterCode='SK2', KID='K1', 商品コード='OPOLD', サイズ='LL', 登録年月日='2024-01-02'),
+            _id_row(MasterCode='SK3', KID='K1', 商品コード='OPOLD', サイズ='3L', 登録年月日='2024-01-03'),
+        ]
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        plan = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='id.xlsx',
+            product_map={'1|OP1': 10, '1|OPOLD': '__skip__'},
+            size_map={'1|OP1|M': 'M'},
+        ))
+        self.assertEqual(plan['counts']['skip_excluded'], 2)
+        self.assertEqual(plan['counts']['unresolved_products'], 0)
+        self.assertEqual(plan['counts']['unresolved_sizes'], 0)
+        self.assertEqual(plan['counts']['errors'], 0)
+        self.assertEqual(plan['counts']['import_new'], 1)
+        self.assertTrue(plan['can_apply'])
+        self.assertEqual(plan['product_map'].get('1|OPOLD'), '__skip__')
+        skipped = next(g for g in plan['product_groups'] if g['old_product_code'] == 'OPOLD')
+        self.assertTrue(skipped['excluded'])
+        self.assertEqual(skipped['sizes'], [])
+        self.assertEqual(skipped['selected_label'], '取り込まない')
+        kept = next(g for g in plan['product_groups'] if g['old_product_code'] == 'OP1')
+        self.assertFalse(kept.get('excluded'))
+
+        all_skip = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='id.xlsx',
+            product_map={'1|OP1': '__skip__', '1|OPOLD': '__skip__'},
+        ))
+        self.assertEqual(all_skip['counts']['skip_excluded'], 3)
+        self.assertEqual(all_skip['counts']['import_new'], 0)
+        self.assertFalse(all_skip['can_apply'])
+
+        result = idcode.apply(
+            self.path, self.data, self.owner,
+            dict(
+                confirm=True, file=_b64(blob), filename='id.xlsx',
+                file_hash=plan['file_hash'], product_file_hash='',
+                product_map=plan['product_map'], size_map=plan['size_map'],
+                expected=dict(import_new=1, import_update=0, errors=0),
+            ),
+            backup_dir=self.backup,
+        )
+        self.assertEqual(result['saved'], 1)
+        with r.connection(self.path) as c:
+            barcodes = {row[0] for row in c.execute('SELECT barcode FROM units')}
+            self.assertEqual(barcodes, {'SK1'})
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM loans').fetchone()[0], 1)
+            mapped = {
+                row['old_product_code']: row['customer_product_id']
+                for row in c.execute('SELECT old_product_code, customer_product_id FROM legacy_idcode_product_map')
+            }
+            self.assertEqual(mapped.get('OP1'), 10)
+            self.assertNotIn('OPOLD', mapped)
+
+        again = idcode.preview(self.path, self.data, dict(
+            file=_b64(_xlsx([
+                _id_row(MasterCode='SK4', KID='K1', 商品コード='OPOLD', サイズ='M', 登録年月日='2024-01-04'),
+            ], idcode.IDCODE_SHEET, ID_HEADERS)),
+            filename='id.xlsx',
+        ))
+        self.assertEqual(again['counts']['unresolved_products'], 1)
+        self.assertNotEqual(again['product_map'].get('1|OPOLD'), '__skip__')
+        self.assertFalse(again['product_groups'][0].get('excluded'))
+
+    def test_skip_product_overrides_saved_map_without_changing_it(self):
+        rows = [_id_row(MasterCode='SV1', KID='K1', 商品コード='OPZ', サイズ='L', 登録年月日='2024-01-01')]
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        plan = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='id.xlsx',
+            product_map={'1|OPZ': 10}, size_map={'1|OPZ|L': 'L'},
+        ))
+        idcode.apply(
+            self.path, self.data, self.owner,
+            dict(
+                confirm=True, file=_b64(blob), filename='id.xlsx',
+                file_hash=plan['file_hash'], product_file_hash='',
+                product_map={'1|OPZ': 10}, size_map={'1|OPZ|L': 'L'},
+                expected=dict(import_new=1, import_update=0, errors=0),
+            ),
+            backup_dir=self.backup,
+        )
+        later_rows = [
+            _id_row(MasterCode='SV2', KID='K1', 商品コード='OP1', サイズ='M', 登録年月日='2024-02-01'),
+            _id_row(MasterCode='SV3', KID='K1', 商品コード='OPZ', サイズ='L', 登録年月日='2024-02-02'),
+        ]
+        later_blob = _xlsx(later_rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        skipped = idcode.preview(self.path, self.data, dict(
+            file=_b64(later_blob), filename='id.xlsx',
+            product_map={'1|OP1': 10, '1|OPZ': '__skip__'},
+            size_map={'1|OP1|M': 'M'},
+        ))
+        self.assertEqual(skipped['counts']['skip_excluded'], 1)
+        self.assertEqual(skipped['counts']['import_new'], 1)
+        self.assertEqual(skipped['counts']['unresolved_products'], 0)
+        self.assertTrue(skipped['can_apply'])
+        self.assertEqual(skipped['product_map'].get('1|OPZ'), '__skip__')
+        group = next(g for g in skipped['product_groups'] if g['old_product_code'] == 'OPZ')
+        self.assertTrue(group['excluded'])
+        self.assertEqual(group['selected_label'], '取り込まない')
+        self.assertEqual(group['sizes'], [])
+
+        result = idcode.apply(
+            self.path, self.data, self.owner,
+            dict(
+                confirm=True, file=_b64(later_blob), filename='id.xlsx',
+                file_hash=skipped['file_hash'], product_file_hash='',
+                product_map=skipped['product_map'], size_map=skipped['size_map'],
+                expected=dict(import_new=1, import_update=0, errors=0),
+            ),
+            backup_dir=self.backup,
+        )
+        self.assertEqual(result['saved'], 1)
+        with r.connection(self.path) as c:
+            barcodes = {row[0] for row in c.execute('SELECT barcode FROM units')}
+            self.assertEqual(barcodes, {'SV1', 'SV2'})
+            self.assertNotIn('SV3', barcodes)
+            stored = c.execute(
+                'SELECT customer_product_id FROM legacy_idcode_product_map WHERE old_product_code=?',
+                ('OPZ',),
+            ).fetchone()
+            self.assertEqual(stored[0], 10)
+
+        remembered = idcode.preview(self.path, self.data, dict(
+            file=_b64(_xlsx([
+                _id_row(MasterCode='SV4', KID='K1', 商品コード='OPZ', サイズ='L', 登録年月日='2024-03-01'),
+            ], idcode.IDCODE_SHEET, ID_HEADERS)),
+            filename='id.xlsx',
+        ))
+        self.assertEqual(remembered['product_map'].get('1|OPZ'), 10)
+        self.assertEqual(remembered['counts']['import_new'], 1)
+        self.assertFalse(remembered['product_groups'][0].get('excluded'))
+
     def test_idcode_master_rejects_over_15mb(self):
         raw = base64.b64encode(b'x' * (idcode.MASTER_FILE_MAX_BYTES + 1)).decode('ascii')
         self.assertLessEqual(len(raw), idcode.master_upload_text_limit())
@@ -1651,7 +1797,7 @@ class IdcodeImportLimitTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         app = (root / 'rental_management' / 'app.js').read_text(encoding='utf-8')
         html = (root / 'rental_management' / 'index.html').read_text(encoding='utf-8')
-        self.assertIn('/rental/app.js?v=20261219_idcode_contract_pick', html)
+        self.assertIn('/rental/app.js?v=20261219_idcode_skip_product', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertIn('idcodeFile.size > 15000000', app)
         self.assertIn('識別コードマスタは15MB以下にしてください。', app)

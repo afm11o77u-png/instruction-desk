@@ -11,7 +11,7 @@ APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_idcode_product_pick.js'
 VERSION = '20261212_idcode_pick_target'
 STYLE_VERSION = '20261219_top_nav_left'
-APP_VERSION = '20261219_idcode_contract_pick'
+APP_VERSION = '20261219_idcode_skip_product'
 
 
 def _ensure_jsdom() -> None:
@@ -62,6 +62,12 @@ class IdcodeProductPickTargetTest(unittest.TestCase):
         self.assertIn('h.embroidery', APP)
         self.assertIn('h.processing', APP)
         self.assertIn('idcodeMappingLabel', APP)
+        self.assertIn('id="idcode-product-pick-skip"', HTML)
+        self.assertIn('取り込まない（割り当てない）', HTML)
+        self.assertIn("product_map[idcodePickTarget] = '__skip__'", APP)
+        self.assertIn("if (g?.excluded) return '取り込まない'", APP)
+        self.assertIn('今回は取り込みません', APP)
+        self.assertIn('取り込まない ${n.skip_excluded || 0}', APP)
 
     def test_open_switches_target_text(self):
         _ensure_jsdom()

@@ -3759,7 +3759,9 @@
           </select></label>${rowNote}</div>`;
       }).join('');
       const kind = String(g.service_label || '').trim();
-      const sizeHtml = g.is_custom
+      const sizeHtml = g.excluded
+        ? '<div class="muted">今回は取り込みません</div>'
+        : g.is_custom
         ? '<div class="muted">Excelのサイズをそのまま取り込み（空欄は空のまま）</div>'
         : sizes;
       return `<div class="legacy-import-map-row">
@@ -3773,7 +3775,7 @@
       </div>`;
     }).join('');
     out.innerHTML = `
-      <p class="legacy-import-summary">総行 ${n.rows || 0} ／ 取込 ${n.import_new || 0} ／ 削除 ${n.deleted || 0} ／ 衝突 ${n.skip_conflict || 0} ／ エラー ${n.errors || 0} ／ 未対応商品 ${n.unresolved_products || 0}・サイズ ${n.unresolved_sizes || 0} ／ 在庫にないサイズで取り込む：${n.off_master_size || 0}枚</p>
+      <p class="legacy-import-summary">総行 ${n.rows || 0} ／ 取込 ${n.import_new || 0} ／ 削除 ${n.deleted || 0} ／ 衝突 ${n.skip_conflict || 0} ／ 取り込まない ${n.skip_excluded || 0} ／ エラー ${n.errors || 0} ／ 未対応商品 ${n.unresolved_products || 0}・サイズ ${n.unresolved_sizes || 0} ／ 在庫にないサイズで取り込む：${n.off_master_size || 0}枚</p>
       <h3>旧商品コードの対応</h3>
       <div class="legacy-import-map">${groups || '<p class="muted">ありません。</p>'}</div>
       <details${(errors.length || summaryRows.length) ? ' open' : ''}><summary>エラー行（${n.errors || 0}）</summary>${errTable}${summaryTable}</details>
@@ -3955,6 +3957,7 @@
   }
 
   function idcodeMappingLabel(g) {
+    if (g?.excluded) return '取り込まない';
     let product = '';
     if (g?.is_custom) {
       const key = String(g.custom_item_key || '');
@@ -4179,6 +4182,16 @@
     $('#idcode-product-pick')?.close();
   });
   $('#idcode-product-pick-contract')?.addEventListener('change', renderIdcodeProductPickList);
+  $('#idcode-product-pick-skip')?.addEventListener('click', () => {
+    if (!idcodePickTarget || !idcodePreview) return;
+    if (!$('#idcode-product-pick')?.open) return;
+    idcodePreview.product_map = idcodePreview.product_map || {};
+    idcodePreview.product_map[idcodePickTarget] = '__skip__';
+    idcodePickTarget = null;
+    idcodePickCustomerId = null;
+    $('#idcode-product-pick')?.close();
+    runIdcodePreview(true);
+  });
   document.addEventListener('click', (e) => {
     const btn = e.target?.closest?.('[data-idcode-hid]');
     if (!btn || !idcodePickTarget || !idcodePreview) return;
