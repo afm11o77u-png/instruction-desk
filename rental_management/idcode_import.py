@@ -529,6 +529,55 @@ def unit_size_from_choice(old_size, choice):
     return clip_size(choice) if choice else ''
 
 
+def _wearer_site_name(data, org, wearer):
+    site_id = str((wearer or {}).get('site_id') or '').strip()
+    if not site_id:
+        return ''
+    for site in (data or {}).get('sites') or []:
+        if str(site.get('id') or '') == site_id:
+            return str(site.get('name') or '')
+    if org:
+        for node in org.get('nodes') or []:
+            if str(node.get('id') or '') == site_id:
+                return str(node.get('name') or '')
+    return ''
+
+
+def save_skipped_records(c, records):
+    rental._ensure_idcode_skipped_table(c)
+    now = datetime.now().isoformat(timespec='seconds')
+    for rec in records or []:
+        barcode = str(rec.get('barcode') or '').strip()
+        if not barcode:
+            continue
+        c.execute(
+            'INSERT INTO legacy_idcode_skipped_records('
+            'customer_id,wearer_id,wearer_name,employee_code,site_name,kid,service_label,'
+            'barcode,old_product_code,old_product_name,old_size,imported_at) '
+            'VALUES(?,?,?,?,?,?,?,?,?,?,?,?) '
+            'ON CONFLICT(customer_id, barcode) DO UPDATE SET '
+            'wearer_id=excluded.wearer_id,wearer_name=excluded.wearer_name,'
+            'employee_code=excluded.employee_code,site_name=excluded.site_name,'
+            'kid=excluded.kid,service_label=excluded.service_label,'
+            'old_product_code=excluded.old_product_code,old_product_name=excluded.old_product_name,'
+            'old_size=excluded.old_size,imported_at=excluded.imported_at',
+            (
+                int(rec['customer_id']),
+                rec.get('wearer_id'),
+                rec.get('wearer_name') or '',
+                rec.get('employee_code') or '',
+                rec.get('site_name') or '',
+                rec.get('kid') or '',
+                rec.get('service_label') or '',
+                barcode,
+                rec.get('old_product_code') or '',
+                rec.get('old_product_name') or '',
+                rec.get('old_size') or '',
+                now,
+            ),
+        )
+
+
 def _wearers_by_kid(c):
     columns = 'id,customer_id,external_key,status,site_id,department,name,employee_code'
     found = {}
@@ -1588,6 +1637,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         actions = []
         skip_conflict = 0
         skip_excluded = 0
+        skipped_records = []
         today = date.today().isoformat()
         groups = {}
 
@@ -1668,6 +1718,19 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
             choice = lookup_choice(product_map, cid, service, old_product)
             if is_skip_choice(choice):
                 skip_excluded += 1
+                skipped_records.append(dict(
+                    customer_id=cid,
+                    wearer_id=wearer['id'],
+                    wearer_name=wearer.get('name') or '',
+                    employee_code=wearer.get('employee_code') or '',
+                    site_name=_wearer_site_name(data, org, wearer),
+                    kid=kid,
+                    service_label=service,
+                    barcode=master,
+                    old_product_code=old_product,
+                    old_product_name=(product_names or {}).get(old_product) or '',
+                    old_size=old_size,
+                ))
                 continue
             specified_contract = choice[0] if choice else None
             ref = choice[1] if choice else None
@@ -1892,8 +1955,11 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         off_master_size=sum(1 for a in import_actions if a.get('off_master')),
         product_master_names=len(product_names),
     )
+    ready = unresolved_products == 0 and unresolved_sizes == 0
+    has_work = len(import_actions) > 0 or len(skipped_records) > 0
     return dict(
         actions=import_actions,
+        skipped_records=skipped_records,
         errors=[dict(row=item['row'], reason=item['reason']) for item in errors[:200]],
         error_overflow=max(0, len(errors) - 200),
         error_summary=summarize_errors(errors),
@@ -1906,11 +1972,8 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         size_map={f'{cid}|{code}|{old}': size for (cid, code, old), size in size_map.items() if size},
         keep_old_size=KEEP_OLD_SIZE,
         ledger_loaded=ledger is not None,
-        can_apply=(
-            unresolved_products == 0
-            and unresolved_sizes == 0
-            and len(import_actions) > 0
-        ),
+        can_apply=ready and has_work,
+        can_commit=ready and len(errors) == 0 and has_work,
     )
 
 
@@ -1935,6 +1998,7 @@ def preview(path, data, body, *, org=None):
         ledger=ledger_index,
     )
     plan.pop('actions', None)
+    plan.pop('skipped_records', None)
     plan['file_hash'] = legacy.file_hash(blob)
     plan['product_file_hash'] = legacy.file_hash(product_blob) if product_blob else ''
     plan['contract_file_hash'] = legacy.file_hash(contract_blob) if contract_blob else ''
@@ -2076,7 +2140,8 @@ def apply(path, data, user, body, *, backup_dir, org=None):
         if expected.get(key) != plan['counts'].get(key):
             raise ValueError('プレビューと内容が変わりました。もう一度プレビューしてください。')
     actions = plan['actions']
-    if not actions:
+    skipped_records = plan.get('skipped_records') or []
+    if not actions and not skipped_records:
         return dict(
             ok=True, saved=0, counts=plan['counts'], file_hash=digest,
             product_file_hash=product_digest, contract_file_hash=contract_digest, backup='',
@@ -2088,6 +2153,8 @@ def apply(path, data, user, body, *, backup_dir, org=None):
         try:
             for item in actions:
                 _insert_unit_and_loan(c, data, user, item)
+            if actions or skipped_records:
+                save_skipped_records(c, skipped_records)
             # persist maps from body
             product_map = {}
             for key, value in (body.get('product_map') or {}).items():
