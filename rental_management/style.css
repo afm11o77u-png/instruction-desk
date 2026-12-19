@@ -163,6 +163,9 @@ label.off-master-size.checklabel input{width:auto;max-width:none}
 .legacy-import-scroll{max-height:220px;overflow:auto;border:1px solid #e3ebe5;border-radius:8px}
 .legacy-import-table{width:100%;font-size:13px}
 .legacy-import-table th,.legacy-import-table td{padding:8px 10px;white-space:normal}
+.idcode-error-actions{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.idcode-error-actions select,.idcode-error-actions input{max-width:9em;font-size:12px}
+.idcode-error-actions input{width:6.5em}
 .legacy-kid-changed > summary{font-weight:bold;color:#8a3d12}
 .legacy-kid-changed-row td:nth-child(5){color:#8a3d12;font-weight:bold}
 #legacy-customer-pick,#idcode-product-pick{width:min(520px,calc(100vw - 32px))}

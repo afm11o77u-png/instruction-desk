@@ -140,7 +140,7 @@ async function boot(customerId) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261219_idcode_error_table'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_idcode_error_actions'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(HTML.includes('id="idcode-skipped-open"'))
   assert.ok(HTML.includes('id="idcode-skipped-dialog"'))

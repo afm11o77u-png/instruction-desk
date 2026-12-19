@@ -383,6 +383,72 @@ def load_size_map(c):
     return {(r['customer_id'], r['old_product_code'], r['old_size']): r['size'] for r in rows}
 
 
+def _normalize_ignored_kid(kid):
+    text = normalize_text(kid)
+    if not text:
+        raise ValueError('KIDを確認してください。')
+    return text
+
+
+def list_ignored_kids(path):
+    with rental.connection(path) as c:
+        rental._ensure_idcode_ignored_kids_table(c)
+        rows = c.execute('SELECT kid FROM legacy_idcode_ignored_kids ORDER BY kid').fetchall()
+        c.commit()
+    return [row[0] for row in rows]
+
+
+def add_ignored_kid(path, kid):
+    kid = _normalize_ignored_kid(kid)
+    now = datetime.now().isoformat(timespec='seconds')
+    with rental.connection(path) as c:
+        rental._ensure_idcode_ignored_kids_table(c)
+        c.execute(
+            'INSERT OR IGNORE INTO legacy_idcode_ignored_kids(kid, created_at) VALUES(?,?)',
+            (kid, now),
+        )
+        c.commit()
+    return list_ignored_kids(path)
+
+
+def remove_ignored_kid(path, kid):
+    kid = _normalize_ignored_kid(kid)
+    with rental.connection(path) as c:
+        rental._ensure_idcode_ignored_kids_table(c)
+        c.execute('DELETE FROM legacy_idcode_ignored_kids WHERE kid=?', (kid,))
+        c.commit()
+    return list_ignored_kids(path)
+
+
+def load_ignored_kids(c):
+    rental._ensure_idcode_ignored_kids_table(c)
+    return {row[0] for row in c.execute('SELECT kid FROM legacy_idcode_ignored_kids')}
+
+
+def normalize_inseam_overrides(raw):
+    if raw in (None, ''):
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError('総丈の修正内容を確認してください。')
+    result = {}
+    for key, item in raw.items():
+        master = normalize_text(key)
+        if not master or not isinstance(item, dict):
+            continue
+        target = item.get('target')
+        if target not in ('inseam', 'notes'):
+            continue
+        value = item.get('value')
+        if value is None:
+            text = ''
+        elif isinstance(value, bool) or not isinstance(value, (str, int, float)):
+            continue
+        else:
+            text = str(value)
+        result[master] = {'target': target, 'value': text}
+    return result
+
+
 def save_maps(c, product_map, size_map):
     now = datetime.now().isoformat(timespec='seconds')
     columns = {row[1] for row in c.execute('PRAGMA table_info(legacy_idcode_product_map)')}
@@ -2064,9 +2130,10 @@ def _detail_line(wearer, kid, master, old_size, cells, ledger):
     )
 
 
-def build_plan(path, data, table, product_names, *, product_map=None, size_map=None, kid_types=None, org=None, ledger=None):
+def build_plan(path, data, table, product_names, *, product_map=None, size_map=None, kid_types=None, org=None, ledger=None, inseam_overrides=None):
     kid_types = kid_types or {}
     product_map = normalize_product_map(product_map)
+    inseam_overrides = normalize_inseam_overrides(inseam_overrides)
     normalized_size = {}
     for key, value in (size_map or {}).items():
         if isinstance(key, str) and key.count('|') >= 2:
@@ -2107,6 +2174,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         content_index = content_contract_groups(c, data)
 
         wearers_by_kid = _wearers_by_kid(c)
+        ignored_kids = load_ignored_kids(c)
         existing_barcodes = {r[0] for r in c.execute('SELECT barcode FROM units')}
         existing_keys = {r[0] for r in c.execute("SELECT external_key FROM units WHERE IFNULL(external_key,'')!=''")}
         wearer_links = {}
@@ -2124,6 +2192,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         actions = []
         skip_conflict = 0
         skip_excluded = 0
+        ignored_missing_kid = 0
         skipped_records = []
         today = date.today().isoformat()
         groups = {}
@@ -2163,6 +2232,9 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                 errors.append(error_item(row_no, 'KIDが空です', **detail))
                 continue
             if not wearer:
+                if kid in ignored_kids:
+                    ignored_missing_kid += 1
+                    continue
                 errors.append(error_item(row_no, 'KIDに対応する着用者がありません', **detail))
                 continue
             external_key = EXTERNAL_PREFIX + master
@@ -2175,11 +2247,26 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
             except ValueError:
                 errors.append(error_item(row_no, '洗濯回数が数値ではありません', **detail))
                 continue
-            try:
-                inseam_cm = rental.optional_inseam('' if inseam_raw in (None, '') else inseam_raw)
-            except ValueError:
-                errors.append(error_item(row_no, '総丈が数値ではありません', **detail))
-                continue
+            notes = ''
+            override = inseam_overrides.get(master)
+            if override:
+                override_value = override.get('value')
+                if override.get('target') == 'notes':
+                    inseam_cm = None
+                    notes = str(override_value or '').strip()[:2000]
+                else:
+                    try:
+                        inseam_cm = rental.optional_inseam('' if override_value in (None, '') else override_value)
+                    except ValueError:
+                        detail['inseam'] = '' if override_value is None else str(override_value).strip()
+                        errors.append(error_item(row_no, '総丈が数値ではありません', **detail))
+                        continue
+            else:
+                try:
+                    inseam_cm = rental.optional_inseam('' if inseam_raw in (None, '') else inseam_raw)
+                except ValueError:
+                    errors.append(error_item(row_no, '総丈が数値ではありません', **detail))
+                    continue
             try:
                 acquired_date = legacy.as_day(cells.get('登録年月日'), '登録年月日') if acquired not in (None, '') else ''
             except ValueError:
@@ -2342,7 +2429,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                     issued_date=issued_date,
                     returned_date=returned_date,
                     ownership='未確認',
-                    notes='',
+                    notes=notes,
                     allow_off_master_size=0 if custom_key else (1 if size_choice == KEEP_OLD_SIZE else 0),
                     contract_id=contract_id,
                 ),
@@ -2458,6 +2545,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         errors=len(errors),
         skip_conflict=skip_conflict,
         skip_excluded=skip_excluded,
+        ignored_missing_kid=ignored_missing_kid,
         unresolved_products=unresolved_products,
         unresolved_sizes=unresolved_sizes,
         off_master_size=sum(1 for a in import_actions if a.get('off_master')),
@@ -2480,6 +2568,8 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         size_map={f'{cid}|{code}|{old}': size for (cid, code, old), size in size_map.items() if size},
         keep_old_size=KEEP_OLD_SIZE,
         ledger_loaded=ledger is not None,
+        ignored_kids=sorted(ignored_kids),
+        inseam_overrides=inseam_overrides,
         can_apply=ready and has_work,
         can_commit=ready and len(errors) == 0 and has_work,
     )
@@ -2504,6 +2594,7 @@ def preview(path, data, body, *, org=None):
         kid_types=kid_types,
         org=org,
         ledger=ledger_index,
+        inseam_overrides=body.get('inseam_overrides'),
     )
     plan.pop('actions', None)
     plan.pop('skipped_records', None)
@@ -2640,6 +2731,7 @@ def apply(path, data, user, body, *, backup_dir, org=None):
         path, data, table, names,
         product_map=body.get('product_map'), size_map=body.get('size_map'), kid_types=kid_types,
         org=org,
+        inseam_overrides=body.get('inseam_overrides'),
     )
     if plan['counts']['unresolved_products'] or plan['counts']['unresolved_sizes']:
         raise ValueError('商品またはサイズの対応が未設定です。')
