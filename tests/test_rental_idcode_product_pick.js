@@ -637,6 +637,73 @@ function targetText($) {
   assert.strictEqual(customSent.product_map['1|CL|OLD-CL'], '7|cl:白衣')
   assert.strictEqual(typeof customSent.product_map['1|CL|OLD-CL'], 'string')
 
+  previewSource = () => ({
+    counts: {
+      rows: 1, import_new: 0, deleted: 0, skip_conflict: 0, errors: 1,
+      unresolved_products: 0, unresolved_sizes: 0, off_master_size: 0,
+    },
+    errors: [{
+      row: 2,
+      reason: '総丈が数値ではありません',
+      barcode: 'MC-INS',
+      kid: 'K1',
+      customer_name: 'ダミー商事',
+      wearer_name: '山田',
+      employee_code: 'E1',
+      old_product_code: 'OLD-01',
+      old_product_name: '冬ジャンパー',
+      old_size: 'M',
+      inseam: '約78cm',
+    }],
+    error_summary: [{
+      reason: '総丈が数値ではありません',
+      customer_name: '',
+      contract_names: [],
+      product_label: '',
+      count: 1,
+      lines: [{
+        row: 2,
+        reason: '総丈が数値ではありません',
+        barcode: 'MC-INS',
+        kid: 'K1',
+        wearer_name: '山田',
+        employee_code: 'E1',
+        old_product_code: 'OLD-01',
+        old_product_name: '冬ジャンパー',
+        old_size: 'M',
+        inseam: '約78cm',
+      }],
+    }],
+    product_groups: [],
+    handles: [],
+    contracts: [],
+    can_apply: false,
+    keep_old_size: '__keep_old__',
+    file_hash: 'dummy-inseam',
+  })
+  $('#idcode-import-preview').click()
+  await settle()
+  assert.strictEqual($('#error').textContent, '', $('#error').textContent)
+  const inseamTables = [...document.querySelectorAll('#idcode-import-result table')]
+  assert.ok(inseamTables.length >= 2)
+  const inseamErrHeads = [...inseamTables[0].querySelectorAll('th')].map((th) => th.textContent)
+  assert.deepStrictEqual(inseamErrHeads, ['行', 'バーコード', 'KID／着用者', '旧商品', 'サイズ', '総丈', '理由'])
+  const inseamErrCells = [...inseamTables[0].querySelectorAll('tbody tr td')].map((td) => td.textContent)
+  assert.deepStrictEqual(inseamErrCells, [
+    '2行目', 'MC-INS', 'K1／E1／山田', 'OLD-01 冬ジャンパー', 'M', '約78cm', '総丈が数値ではありません',
+  ])
+  const inseamSummaryBtn = inseamTables[1].querySelector('[data-idcode-error-detail]')
+  assert.ok(inseamSummaryBtn)
+  inseamSummaryBtn.click()
+  assert.strictEqual($('#idcode-detail').open, true)
+  const inseamModalHeads = [...$('#idcode-detail').querySelectorAll('th')].map((th) => th.textContent)
+  assert.deepStrictEqual(inseamModalHeads, ['行', 'バーコード', 'KID／着用者', '旧商品', 'サイズ', '総丈', '理由'])
+  const inseamModalCells = [...$('#idcode-detail').querySelectorAll('tbody tr td')].map((td) => td.textContent)
+  assert.deepStrictEqual(inseamModalCells, [
+    '2行目', 'MC-INS', 'K1／E1／山田', 'OLD-01 冬ジャンパー', 'M', '約78cm', '総丈が数値ではありません',
+  ])
+  $('#idcode-detail-close').click()
+
   $('#idcode-import-clear').click()
   assert.strictEqual($('#idcode-import-result').textContent, '')
   assert.strictEqual($('#idcode-ledger-file').value, '')

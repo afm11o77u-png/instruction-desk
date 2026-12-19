@@ -3824,7 +3824,7 @@
   }
 
   function idcodeErrorDetailTable(lines) {
-    const heads = ['行', 'バーコード', 'KID／着用者', '旧商品', 'サイズ', '理由'];
+    const heads = ['行', 'バーコード', 'KID／着用者', '旧商品', 'サイズ', '総丈', '理由'];
     if (!lines.length) return '<p class="muted">ありません。</p>';
     const body = lines.map((line) => {
       const cells = [
@@ -3833,6 +3833,7 @@
         idcodeErrorKidWearer(line),
         idcodeErrorProductText(line),
         line?.old_size || '',
+        line?.inseam || '',
         line?.reason || '',
       ];
       return '<tr>' + cells.map((cell) => `<td>${esc(cell)}</td>`).join('') + '</tr>';
@@ -3879,8 +3880,8 @@
     const errors = Array.isArray(p.errors) ? p.errors : [];
     const overflow = p.error_overflow || Math.max(0, (n.errors || 0) - errors.length);
     const errTable = errors.length
-      ? `<div class="legacy-import-scroll"><table class="legacy-import-table"><thead><tr><th>行</th><th>バーコード</th><th>KID／着用者</th><th>旧商品</th><th>サイズ</th><th>理由</th></tr></thead><tbody>${
-        errors.map((e) => `<tr><td>${esc((e.row ?? '') + '行目')}</td><td>${esc(e.barcode || '')}</td><td>${esc(idcodeErrorKidWearer(e))}</td><td>${esc(idcodeErrorProductText(e))}</td><td>${esc(e.old_size || '')}</td><td>${esc(e.reason || '')}</td></tr>`).join('')
+      ? `<div class="legacy-import-scroll"><table class="legacy-import-table"><thead><tr><th>行</th><th>バーコード</th><th>KID／着用者</th><th>旧商品</th><th>サイズ</th><th>総丈</th><th>理由</th></tr></thead><tbody>${
+        errors.map((e) => `<tr><td>${esc((e.row ?? '') + '行目')}</td><td>${esc(e.barcode || '')}</td><td>${esc(idcodeErrorKidWearer(e))}</td><td>${esc(idcodeErrorProductText(e))}</td><td>${esc(e.old_size || '')}</td><td>${esc(e.inseam || '')}</td><td>${esc(e.reason || '')}</td></tr>`).join('')
       }</tbody></table></div>${overflow ? `<p class="muted">ほかに${overflow}件（総数 ${n.errors || 0}）</p>` : ''}`
       : '<p class="muted">ありません。</p>';
     const summaryRows = idcodeErrorSummaryRows();

@@ -194,6 +194,46 @@ class Schema7AndIdcodeTest(unittest.TestCase):
             for u in active:
                 self.assertIsNone(loans[u['id']]['returned_date'])
 
+    def test_invalid_inseam_error_keeps_raw_value(self):
+        rows = [
+            _id_row(
+                MasterCode='INS1', KID='K1', 商品コード='OP1', サイズ='M',
+                登録年月日='2024-01-01', 総丈=' 約78 ',
+            ),
+            _id_row(
+                MasterCode='OK1', KID='K1', 商品コード='OP1', サイズ='M',
+                登録年月日='2024-01-02', 総丈='78',
+            ),
+        ]
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        plan = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='id.xlsx',
+            product_map={'1|OP1': 10}, size_map={'1|OP1|M': 'M'},
+        ))
+        errors = [item for item in plan['errors'] if item['reason'] == '総丈が数値ではありません']
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(errors[0]['barcode'], 'INS1')
+        self.assertEqual(errors[0]['kid'], 'K1')
+        self.assertEqual(errors[0]['old_size'], 'M')
+        self.assertEqual(errors[0]['inseam'], '約78')
+        self.assertEqual(plan['counts']['errors'], 1)
+        self.assertEqual(plan['counts']['import_new'], 1)
+        summary = {item['reason']: item for item in plan['error_summary']}
+        inseam_group = summary['総丈が数値ではありません']
+        self.assertEqual(inseam_group['count'], 1)
+        self.assertEqual(inseam_group['customer_name'], '')
+        self.assertEqual(inseam_group['contract_names'], [])
+        self.assertEqual(inseam_group['product_label'], '')
+        self.assertEqual(len(inseam_group['lines']), 1)
+        self.assertEqual(inseam_group['lines'][0]['barcode'], 'INS1')
+        self.assertEqual(inseam_group['lines'][0]['inseam'], '約78')
+        self.assertEqual(inseam_group['lines'][0]['reason'], '総丈が数値ではありません')
+        self.assertEqual(sum(item['count'] for item in plan['error_summary']), plan['counts']['errors'])
+        none_fields = idcode.error_detail_fields(inseam=None)
+        self.assertEqual(none_fields['inseam'], '')
+        stripped = idcode.error_detail_fields(inseam='  78cm  ')
+        self.assertEqual(stripped['inseam'], '78cm')
+
     def test_product_map_persists(self):
         rows = [_id_row(MasterCode='MX1', KID='K1', 商品コード='OPZ', サイズ='L', 登録年月日='2024-01-01')]
         blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
@@ -1853,7 +1893,7 @@ class IdcodeImportLimitTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         app = (root / 'rental_management' / 'app.js').read_text(encoding='utf-8')
         html = (root / 'rental_management' / 'index.html').read_text(encoding='utf-8')
-        self.assertIn('/rental/app.js?v=20261219_idcode_error_detail', html)
+        self.assertIn('/rental/app.js?v=20261219_idcode_error_inseam', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertIn('idcodeFile.size > 15000000', app)
         self.assertIn('識別コードマスタは15MB以下にしてください。', app)

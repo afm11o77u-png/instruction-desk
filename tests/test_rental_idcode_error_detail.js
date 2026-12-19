@@ -35,6 +35,7 @@ function errorLine(partial) {
     old_product_code: '',
     old_product_name: '',
     old_size: '',
+    inseam: '',
     ...partial,
   }
 }
@@ -51,7 +52,7 @@ function previewBody() {
   }))
   return {
     counts: {
-      rows: 204, import_new: 1, deleted: 0, skip_conflict: 0, errors: 203,
+      rows: 205, import_new: 1, deleted: 0, skip_conflict: 0, errors: 204,
       unresolved_products: 0, unresolved_sizes: 1, off_master_size: 0,
     },
     errors: [
@@ -75,6 +76,19 @@ function previewBody() {
         old_product_code: 'OLD-01',
         old_product_name: '冬ジャンパー',
         old_size: 'M',
+      }),
+      errorLine({
+        row: 204,
+        reason: '総丈が数値ではありません',
+        barcode: 'MC-INS',
+        kid: 'K1',
+        customer_name: 'ダミー商事',
+        wearer_name: '山田',
+        employee_code: 'E1',
+        old_product_code: 'OLD-01',
+        old_product_name: '冬ジャンパー',
+        old_size: 'L',
+        inseam: '約78cm<script>',
       }),
     ],
     error_summary: [
@@ -124,6 +138,27 @@ function previewBody() {
             old_product_code: 'OLD-01',
             old_product_name: '冬ジャンパー',
             old_size: 'L',
+          }),
+        ],
+      },
+      {
+        reason: '総丈が数値ではありません',
+        customer_name: '',
+        contract_names: [],
+        product_label: '',
+        count: 1,
+        lines: [
+          errorLine({
+            row: 204,
+            reason: '総丈が数値ではありません',
+            barcode: 'MC-INS',
+            kid: 'K1',
+            wearer_name: '山田',
+            employee_code: 'E1',
+            old_product_code: 'OLD-01',
+            old_product_name: '冬ジャンパー',
+            old_size: 'L',
+            inseam: '約78cm<script>',
           }),
         ],
       },
@@ -247,7 +282,7 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261219_idcode_error_detail'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261219_idcode_error_inseam'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
 
   const { window, $, document } = await boot()
@@ -265,27 +300,34 @@ async function boot() {
   const tables = [...document.querySelectorAll('#idcode-import-result table')]
   assert.ok(tables.length >= 2)
   const errHeads = [...tables[0].querySelectorAll('th')].map((th) => th.textContent)
-  assert.deepStrictEqual(errHeads, ['行', 'バーコード', 'KID／着用者', '旧商品', 'サイズ', '理由'])
+  assert.deepStrictEqual(errHeads, ['行', 'バーコード', 'KID／着用者', '旧商品', 'サイズ', '総丈', '理由'])
   const errRows = [...tables[0].querySelectorAll('tbody tr')]
-  assert.strictEqual(errRows.length, 2)
+  assert.strictEqual(errRows.length, 3)
   assert.deepStrictEqual([...errRows[0].querySelectorAll('td')].map((td) => td.textContent), [
-    '2行目', 'MC-M001', 'NOBODY', 'OLD-01 冬ジャンパー', 'LL', 'KIDに対応する着用者がありません',
+    '2行目', 'MC-M001', 'NOBODY', 'OLD-01 冬ジャンパー', 'LL', '', 'KIDに対応する着用者がありません',
   ])
   assert.deepStrictEqual([...errRows[1].querySelectorAll('td')].map((td) => td.textContent), [
-    '203行目', 'MC-FLAG', 'K1／E1／山田', 'OLD-01 冬ジャンパー', 'M', '返却フラグの値が解釈できません',
+    '203行目', 'MC-FLAG', 'K1／E1／山田', 'OLD-01 冬ジャンパー', 'M', '', '返却フラグの値が解釈できません',
   ])
+  assert.deepStrictEqual([...errRows[2].querySelectorAll('td')].map((td) => td.textContent), [
+    '204行目', 'MC-INS', 'K1／E1／山田', 'OLD-01 冬ジャンパー', 'L', '約78cm<script>', '総丈が数値ではありません',
+  ])
+  assert.strictEqual(errRows[2].querySelector('script'), null)
+  assert.ok(errRows[2].innerHTML.includes('約78cm&lt;script&gt;'))
 
   const summaryHeads = [...tables[1].querySelectorAll('th')].map((th) => th.textContent)
   assert.deepStrictEqual(summaryHeads, ['理由', '顧客', '契約・商品', '件数', '内訳'])
   const summaryRows = [...tables[1].querySelectorAll('tbody tr')]
-  assert.strictEqual(summaryRows.length, 3)
+  assert.strictEqual(summaryRows.length, 4)
   assert.strictEqual(summaryRows[0].querySelector('td').textContent, 'KIDに対応する着用者がありません')
   const missingBtn = summaryRows[0].querySelector('[data-idcode-error-detail]')
   const flagBtn = summaryRows[1].querySelector('[data-idcode-error-detail]')
   const contractBtn = summaryRows[2].querySelector('[data-idcode-error-detail]')
+  const inseamBtn = summaryRows[3].querySelector('[data-idcode-error-detail]')
   assert.ok(missingBtn)
   assert.ok(flagBtn)
   assert.ok(contractBtn)
+  assert.ok(inseamBtn)
   assert.strictEqual(missingBtn.textContent, '内訳')
 
   missingBtn.click()
@@ -296,11 +338,11 @@ async function boot() {
   assert.strictEqual($('#idcode-detail-note').hidden, false)
   assert.strictEqual($('#idcode-detail-note').textContent, '全201件中200件を表示')
   const missingHeads = [...$('#idcode-detail').querySelectorAll('th')].map((th) => th.textContent)
-  assert.deepStrictEqual(missingHeads, ['行', 'バーコード', 'KID／着用者', '旧商品', 'サイズ', '理由'])
+  assert.deepStrictEqual(missingHeads, ['行', 'バーコード', 'KID／着用者', '旧商品', 'サイズ', '総丈', '理由'])
   const missingDetailRows = [...$('#idcode-detail').querySelectorAll('tbody tr')]
   assert.strictEqual(missingDetailRows.length, 200)
   assert.strictEqual(missingDetailRows[0].querySelector('td:nth-child(2)').textContent, 'MC-M001')
-  assert.ok(missingDetailRows.every((tr) => tr.querySelector('td:nth-child(6)').textContent === 'KIDに対応する着用者がありません'))
+  assert.ok(missingDetailRows.every((tr) => tr.querySelector('td:nth-child(7)').textContent === 'KIDに対応する着用者がありません'))
   assert.ok(!missingDetailRows.some((tr) => tr.querySelector('td:nth-child(2)').textContent === 'MC-FLAG'))
   $('#idcode-detail-close').click()
 
@@ -312,7 +354,7 @@ async function boot() {
   const flagRows = [...$('#idcode-detail').querySelectorAll('tbody tr')]
   assert.strictEqual(flagRows.length, 1)
   assert.deepStrictEqual([...flagRows[0].querySelectorAll('td')].map((td) => td.textContent), [
-    '203行目', 'MC-FLAG', 'K1／E1／山田', 'OLD-01 冬ジャンパー', 'M', '返却フラグの値が解釈できません',
+    '203行目', 'MC-FLAG', 'K1／E1／山田', 'OLD-01 冬ジャンパー', 'M', '', '返却フラグの値が解釈できません',
   ])
   $('#idcode-detail-close').click()
 
@@ -327,6 +369,21 @@ async function boot() {
   const contractRows = [...$('#idcode-detail').querySelectorAll('tbody tr')]
   assert.strictEqual(contractRows.length, 1)
   assert.strictEqual(contractRows[0].querySelector('td:nth-child(2)').textContent, 'MC-CON')
+  $('#idcode-detail-close').click()
+
+  inseamBtn.click()
+  assert.strictEqual($('#idcode-detail').open, true)
+  assert.ok($('#idcode-detail-target').textContent.includes('総丈が数値ではありません'))
+  assert.ok($('#idcode-detail-target').textContent.includes('1件'))
+  const inseamHeads = [...$('#idcode-detail').querySelectorAll('th')].map((th) => th.textContent)
+  assert.deepStrictEqual(inseamHeads, ['行', 'バーコード', 'KID／着用者', '旧商品', 'サイズ', '総丈', '理由'])
+  const inseamRows = [...$('#idcode-detail').querySelectorAll('tbody tr')]
+  assert.strictEqual(inseamRows.length, 1)
+  assert.deepStrictEqual([...inseamRows[0].querySelectorAll('td')].map((td) => td.textContent), [
+    '204行目', 'MC-INS', 'K1／E1／山田', 'OLD-01 冬ジャンパー', 'L', '約78cm<script>', '総丈が数値ではありません',
+  ])
+  assert.strictEqual(inseamRows[0].querySelector('script'), null)
+  assert.ok(inseamRows[0].innerHTML.includes('約78cm&lt;script&gt;'))
   $('#idcode-detail-close').click()
 
   const groupDetail = document.querySelector('[data-idcode-detail]')

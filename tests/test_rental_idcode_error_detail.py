@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_idcode_error_detail.js'
-APP_VERSION = '20261219_idcode_error_detail'
+APP_VERSION = '20261219_idcode_error_inseam'
 ID_HEADERS = list(idcode.REQUIRED_HEADERS)
 PROD_HEADERS = ['商品コード', '商品名', '削除フラグ']
 
@@ -160,8 +160,28 @@ class IdcodeErrorDetailTest(unittest.TestCase):
             for field in (
                 'row', 'reason', 'barcode', 'kid', 'customer_name', 'wearer_name',
                 'employee_code', 'service_label', 'old_product_code', 'old_product_name', 'old_size',
+                'inseam',
             ):
                 self.assertIn(field, item)
+
+    def test_invalid_inseam_error_keeps_raw_value(self):
+        rows = [
+            _id_row(
+                MasterCode='INS1', KID='K1', 商品コード='OP1', サイズ='M',
+                登録年月日='2024-01-01', 総丈='約78cm',
+            ),
+        ]
+        plan = self._preview(rows, product_map={'1|OP1': 10}, size_map={'1|OP1|M': 'M'})
+        self.assertEqual(plan['counts']['errors'], 1)
+        error = plan['errors'][0]
+        self.assertEqual(error['reason'], '総丈が数値ではありません')
+        self.assertEqual(error['barcode'], 'INS1')
+        self.assertEqual(error['inseam'], '約78cm')
+        summary = {item['reason']: item for item in plan['error_summary']}
+        group = summary['総丈が数値ではありません']
+        self.assertEqual(group['count'], 1)
+        self.assertEqual(group['lines'][0]['inseam'], '約78cm')
+        self.assertEqual(group['lines'][0]['reason'], '総丈が数値ではありません')
 
     def test_error_summary_lines_match_group_and_detail_limit(self):
         self.assertEqual(idcode.DETAIL_LIMIT, 200)

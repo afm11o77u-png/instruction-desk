@@ -470,11 +470,13 @@ def import_product_label(data, product_names, old_product, hid, custom_name=''):
 ERROR_DETAIL_FIELDS = (
     'barcode', 'kid', 'customer_name', 'wearer_name', 'employee_code',
     'service_label', 'old_product_code', 'old_product_name', 'old_size',
+    'inseam',
 )
 
 
 def error_detail_fields(*, master='', kid='', wearer=None, customer_names=None,
-                        kid_types=None, product_names=None, old_product='', old_size=''):
+                        kid_types=None, product_names=None, old_product='', old_size='',
+                        inseam=''):
     """エラー行に載せる識別情報。取れない項目は空文字。"""
     wearer = wearer or {}
     cid = wearer.get('customer_id')
@@ -493,6 +495,7 @@ def error_detail_fields(*, master='', kid='', wearer=None, customer_names=None,
         old_product_code=old_product or '',
         old_product_name=(products.get(old_product) or '') if old_product else '',
         old_size=old_size or '',
+        inseam='' if inseam is None else str(inseam).strip(),
     )
 
 
@@ -2146,6 +2149,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                 customer_names=customer_names, kid_types=kid_types,
                 product_names=product_names,
                 old_product=old_product, old_size=old_size,
+                inseam=inseam_raw,
             )
 
             if not master:
