@@ -166,6 +166,8 @@ label.off-master-size.checklabel input{width:auto;max-width:none}
 .idcode-error-actions{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
 .idcode-error-actions select,.idcode-error-actions input{max-width:9em;font-size:12px}
 .idcode-error-actions input{width:6.5em}
+.idcode-error-bulk{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.idcode-error-bulk select{font-size:12px}
 .legacy-kid-changed > summary{font-weight:bold;color:#8a3d12}
 .legacy-kid-changed-row td:nth-child(5){color:#8a3d12;font-weight:bold}
 #legacy-customer-pick,#idcode-product-pick{width:min(520px,calc(100vw - 32px))}

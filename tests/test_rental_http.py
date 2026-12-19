@@ -124,5 +124,31 @@ class RentalHTTPTest(unittest.TestCase):
         self.assertEqual(body, b'\xff\xd8\xff\xd9')
         self.assertEqual(self.request('/api/web-request/product-photo/1', 'owner')[0], 200)
         self.assertEqual(self.request('/api/web-request/product-photo/99', 'warehouse')[0], 404)
+    def test_idcode_ignored_kids_accepts_single_kid_and_kids_array(self):
+        code, body = self.request(
+            '/api/rental/idcode-import/ignored-kids', 'owner',
+            dict(action='add', kid=' SOLO '), origin=self.url,
+        )
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body)['ignored_kids'], ['SOLO'])
+        code, body = self.request(
+            '/api/rental/idcode-import/ignored-kids', 'owner',
+            dict(action='add', kids=[' NOBODY ', '', 'OTHER', 'NOBODY', '  ', 'SOLO']),
+            origin=self.url,
+        )
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body), {'ok': True, 'ignored_kids': ['NOBODY', 'OTHER', 'SOLO']})
+        code, body = self.request(
+            '/api/rental/idcode-import/ignored-kids', 'owner',
+            dict(action='add', kid='SOLO'), origin=self.url,
+        )
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body)['ignored_kids'], ['NOBODY', 'OTHER', 'SOLO'])
+        code, body = self.request(
+            '/api/rental/idcode-import/ignored-kids', 'owner',
+            dict(action='remove', kid='SOLO'), origin=self.url,
+        )
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body)['ignored_kids'], ['NOBODY', 'OTHER'])
 
 if __name__=='__main__':unittest.main()
