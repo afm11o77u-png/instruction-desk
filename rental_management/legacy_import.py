@@ -351,7 +351,17 @@ def _csv_table(blob, required, optional, label):
     return 'csv', table
 
 
-def read_table(raw, filename='', *, required=REQUIRED_HEADERS, optional=OPTIONAL_HEADERS, preferred_sheet=CONTRACT_SHEET, label='Excel', max_bytes=None, size_label=None):
+def _row_limit_message(limit):
+    """行数上限のエラー。2万・4万のように万で割れるときは万で書く。"""
+    limit = int(limit)
+    if limit > 0 and limit % 10_000 == 0:
+        amount = f'{limit // 10_000}万行'
+    else:
+        amount = f'{limit:,}行'
+    return f'取り込みは{amount}以内のファイルで行ってください。'
+
+
+def read_table(raw, filename='', *, required=REQUIRED_HEADERS, optional=OPTIONAL_HEADERS, preferred_sheet=CONTRACT_SHEET, label='Excel', max_bytes=None, size_label=None, max_rows=None):
     blob, kind = decode_upload(raw, filename, max_bytes=max_bytes, size_label=size_label)
     try:
         sheet, table = (
@@ -363,8 +373,9 @@ def read_table(raw, filename='', *, required=REQUIRED_HEADERS, optional=OPTIONAL
         raise
     except Exception as error:
         raise ValueError(label + 'を読み取れませんでした。形式・容量を確認してください。') from error
-    if len(table) > MAX_ROWS:
-        raise ValueError('取り込みは2万行以内のファイルで行ってください。')
+    limit = MAX_ROWS if max_rows is None else int(max_rows)
+    if len(table) > limit:
+        raise ValueError(_row_limit_message(limit))
     if not table:
         raise ValueError('取り込むデータ行がありません。')
     return blob, sheet, table

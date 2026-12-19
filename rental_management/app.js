@@ -3981,6 +3981,7 @@
     if (idcodeBusy) return;
     try {
       if (!idcodeFile && !idcodePreview) throw Error('識別コードマスタを選んでください。');
+      if (idcodeFile && idcodeFile.size > 15000000) throw Error('識別コードマスタは15MB以下にしてください。');
       idcodeBusy = true;
       if (idcodeFile) idcodeRaw = await fileToB64(idcodeFile);
       if (idcodeProductFile) idcodeProductRaw = await fileToB64(idcodeProductFile);

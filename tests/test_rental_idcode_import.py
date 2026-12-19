@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from openpyxl import Workbook
 
@@ -1234,6 +1235,215 @@ class BarcodeLabelExtrasTest(unittest.TestCase):
             'rows': [{'type': 'text', 'cells': [{'field': 'product_name', 'bold': False, 'size_pt': 8, 'align': 'left', 'wrap': True}]}],
         })
         self.assertTrue(normalized['rows'][0]['cells'][0]['wrap'])
+
+
+def _id_csv_bytes(n):
+    """識別コードマスタの最小CSV。同じMasterCodeを繰り返し、行数上限だけを見る。"""
+    cells = [''] * len(ID_HEADERS)
+    cells[ID_HEADERS.index('MasterCode')] = 'MC1'
+    cells[ID_HEADERS.index('KID')] = 'K1'
+    line = ','.join(cells)
+    return (','.join(ID_HEADERS) + '\n' + (line + '\n') * n).encode('utf-8')
+
+
+def _importable_id_csv():
+    cells = [''] * len(ID_HEADERS)
+    cells[ID_HEADERS.index('MasterCode')] = 'MC-SIZE'
+    cells[ID_HEADERS.index('KID')] = 'K1'
+    cells[ID_HEADERS.index('商品コード')] = 'OP1'
+    cells[ID_HEADERS.index('サイズ')] = 'M'
+    cells[ID_HEADERS.index('登録年月日')] = '2024-01-01'
+    return (','.join(ID_HEADERS) + '\n' + ','.join(cells) + '\n').encode('utf-8')
+
+
+def _padded_id_csv(size):
+    """取り込み可能な1行のあとに空白行を足して、指定バイト数のCSVにする。"""
+    prefix = _importable_id_csv()
+    if len(prefix) >= size:
+        raise AssertionError('prefix exceeds target size')
+    line = b' ' * 1000 + b'\n'
+    need = size - len(prefix)
+    reps, rem = divmod(need, len(line))
+    blob = prefix + line * reps + (b'\n' * rem)
+    if len(blob) != size:
+        raise AssertionError(len(blob))
+    return blob
+
+
+class IdcodeImportLimitTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = Path(self.temp.name) / 'rental.sqlite3'
+        self.backup = Path(self.temp.name) / 'backups'
+        r.initialize(self.path)
+        self.owner = dict(id=1, name='主管理者', role='owner', manage=0, must_change=0)
+        self.data = dict(
+            customers=[dict(id=1, name='会社A', customerCode='A')],
+            products=[dict(id=1, code='P1', name='白衣在庫', color='白', sizes=['M', 'L'])],
+            handles=[dict(id=10, customer_id=1, product_id=1, embroidery='')],
+            sites=[],
+            presets=[],
+            productDisplay={'1': dict(display_name='白衣WEB', photo_version=0)},
+        )
+        now = '2026-01-01T00:00:00'
+        with r.connection(self.path) as c:
+            c.execute(
+                "INSERT INTO contracts(customer_id,name,kind,start_date,end_date,notes,active,source_ref,version,created_at,updated_at,external_key,service_type) "
+                "VALUES(1,'契約','個人レンタル','2026-01-01','','',1,NULL,1,?,?,NULL,'レンタル')",
+                (now, now),
+            )
+            cid = c.execute('SELECT id FROM contracts').fetchone()[0]
+            c.execute('INSERT INTO contract_lines(contract_id,customer_product_id,product_id,quantity) VALUES(?,?,?,?)', (cid, 10, 1, 3))
+            c.execute(
+                "INSERT INTO wearers(customer_id,employee_code,name,status,version,created_at,updated_at,external_key) "
+                "VALUES(1,'E1','山田','在籍',1,?,?,?)",
+                (now, now, 'oldkid:K1'),
+            )
+            wid = c.execute('SELECT id FROM wearers').fetchone()[0]
+            c.execute('INSERT INTO wearer_contracts VALUES(?,?)', (wid, cid))
+            c.commit()
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def _preview_csv(self, blob, filename='id.csv'):
+        return idcode.preview(self.path, self.data, dict(file=_b64(blob), filename=filename))
+
+    def _apply_csv(self, blob, plan, filename='id.csv'):
+        counts = plan['counts']
+        return idcode.apply(
+            self.path, self.data, self.owner,
+            dict(
+                confirm=True, file=_b64(blob), filename=filename,
+                file_hash=plan['file_hash'], product_file_hash='',
+                expected=dict(import_new=counts['import_new'], import_update=0, errors=counts['errors']),
+            ),
+            backup_dir=self.backup,
+        )
+
+    def test_request_limit_fits_15mb_masters_and_8mb_contract(self):
+        import server
+        four = int(4 * legacy.MAX_BYTES * 4 / 3) + 500_000
+        bundle = int((3 * idcode.MASTER_FILE_MAX_BYTES + legacy.MAX_BYTES) * 4 / 3) + 500_000
+        self.assertEqual(legacy.MAX_BYTES, 8_000_000)
+        self.assertEqual(legacy.MAX_ROWS, 20_000)
+        self.assertEqual(idcode.MASTER_FILE_MAX_BYTES, 15_000_000)
+        self.assertEqual(idcode.IDCODE_MAX_ROWS, 40_000)
+        self.assertGreater(bundle, four)
+        self.assertEqual(idcode.MAX_REQUEST_BYTES, max(legacy.MAX_REQUEST_BYTES, four, bundle))
+        self.assertGreaterEqual(idcode.MAX_REQUEST_BYTES, bundle)
+        self.assertGreater(idcode.MAX_REQUEST_BYTES, legacy.MAX_REQUEST_BYTES)
+        limit = server.web_request_body_limit()
+        self.assertGreaterEqual(limit, idcode.MAX_REQUEST_BYTES)
+        self.assertGreaterEqual(limit, bundle)
+
+    def test_default_row_cap_stays_20000(self):
+        raw = _b64(_id_csv_bytes(1))
+        real = legacy._csv_table
+
+        def inflate(blob, required, optional, label):
+            sheet, table = real(blob, required, optional, label)
+            return sheet, [table[0]] * 20_001
+
+        with mock.patch.object(legacy, '_csv_table', inflate):
+            with self.assertRaises(ValueError) as ctx:
+                legacy.read_table(
+                    raw, 'id.csv',
+                    required=idcode.REQUIRED_HEADERS, optional=(),
+                    preferred_sheet=idcode.IDCODE_SHEET, label='識別コードマスタ',
+                )
+        self.assertEqual(str(ctx.exception), '取り込みは2万行以内のファイルで行ってください。')
+        product = '商品コード,商品名,削除フラグ\nP,作業着,0\n'.encode('utf-8')
+        with mock.patch.object(legacy, '_csv_table', inflate):
+            with self.assertRaises(ValueError) as product_ctx:
+                idcode.parse_product_master(_b64(product), 'dbo_M_商品マスタ.csv')
+        self.assertEqual(str(product_ctx.exception), '取り込みは2万行以内のファイルで行ってください。')
+
+    def test_idcode_preview_and_apply_accept_20001_and_40000_rows(self):
+        for n in (20_001, 40_000):
+            blob = _id_csv_bytes(n)
+            plan = self._preview_csv(blob)
+            self.assertEqual(plan['counts']['rows'], n)
+            self.assertEqual(plan['counts']['errors'], n)
+            self.assertEqual(plan['error_summary'][0]['reason'], 'ファイル内でMasterCodeが重複しています')
+            self.assertEqual(plan['max_bytes'], idcode.MASTER_FILE_MAX_BYTES)
+            result = self._apply_csv(blob, plan)
+            self.assertEqual(result['saved'], 0)
+            self.assertEqual(result['counts']['rows'], n)
+
+    def test_idcode_rejects_40001_rows(self):
+        blob = _id_csv_bytes(40_001)
+        with self.assertRaises(ValueError) as preview_ctx:
+            self._preview_csv(blob)
+        self.assertEqual(str(preview_ctx.exception), '取り込みは4万行以内のファイルで行ってください。')
+        with self.assertRaises(ValueError) as apply_ctx:
+            idcode.apply(
+                self.path, self.data, self.owner,
+                dict(confirm=True, file=_b64(blob), filename='id.csv', file_hash='x'),
+                backup_dir=self.backup,
+            )
+        self.assertEqual(str(apply_ctx.exception), '取り込みは4万行以内のファイルで行ってください。')
+
+    def _preview_importable(self, blob):
+        return idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='dbo_M_識別コードマスタ.csv',
+            product_map={'1|OP1': 10}, size_map={'1|OP1|M': 'M'},
+        ))
+
+    def test_idcode_master_accepts_over_8mb_through_15mb(self):
+        over_old = _padded_id_csv(legacy.MAX_BYTES + 1)
+        self.assertGreater(len(over_old), legacy.MAX_BYTES)
+        self.assertLess(len(over_old), idcode.MASTER_FILE_MAX_BYTES)
+        plan = self._preview_importable(over_old)
+        self.assertEqual(plan['counts']['rows'], 1)
+        self.assertEqual(plan['counts']['import_new'], 1)
+        self.assertEqual(plan['max_bytes'], idcode.MASTER_FILE_MAX_BYTES)
+        exact = _padded_id_csv(idcode.MASTER_FILE_MAX_BYTES)
+        self.assertEqual(len(exact), idcode.MASTER_FILE_MAX_BYTES)
+        plan = self._preview_importable(exact)
+        self.assertEqual(plan['counts']['rows'], 1)
+        self.assertEqual(plan['counts']['import_new'], 1)
+        self.assertTrue(plan['can_apply'])
+        counts = plan['counts']
+        result = idcode.apply(
+            self.path, self.data, self.owner,
+            dict(
+                confirm=True, file=_b64(exact), filename='dbo_M_識別コードマスタ.csv',
+                file_hash=plan['file_hash'], product_file_hash='',
+                product_map={'1|OP1': 10}, size_map={'1|OP1|M': 'M'},
+                expected=dict(import_new=counts['import_new'], import_update=0, errors=counts['errors']),
+            ),
+            backup_dir=self.backup,
+        )
+        self.assertEqual(result['saved'], 1)
+
+    def test_idcode_master_rejects_over_15mb(self):
+        raw = base64.b64encode(b'x' * (idcode.MASTER_FILE_MAX_BYTES + 1)).decode('ascii')
+        self.assertLessEqual(len(raw), idcode.master_upload_text_limit())
+        with self.assertRaises(ValueError) as preview_ctx:
+            idcode.preview(self.path, self.data, dict(file=raw, filename='id.csv'))
+        self.assertEqual(str(preview_ctx.exception), '識別コードマスタは15MB以下のファイルを選んでください。')
+        with self.assertRaises(ValueError) as apply_ctx:
+            idcode.apply(
+                self.path, self.data, self.owner,
+                dict(confirm=True, file=raw, filename='id.csv', file_hash='x'),
+                backup_dir=self.backup,
+            )
+        self.assertEqual(str(apply_ctx.exception), '識別コードマスタは15MB以下のファイルを選んでください。')
+
+    def test_client_checks_idcode_master_at_15mb(self):
+        import subprocess
+        root = Path(__file__).resolve().parents[1]
+        app = (root / 'rental_management' / 'app.js').read_text(encoding='utf-8')
+        html = (root / 'rental_management' / 'index.html').read_text(encoding='utf-8')
+        self.assertIn('/rental/app.js?v=20261219_idcode_40k_rows', html)
+        self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
+        self.assertIn('idcodeFile.size > 15000000', app)
+        self.assertIn('識別コードマスタは15MB以下にしてください。', app)
+        self.assertIn('file.size > 8000000', app)
+        self.assertIn('は8MB以下にしてください。', app)
+        check = subprocess.run(['node', '--check', str(root / 'rental_management' / 'app.js')], capture_output=True, text=True)
+        self.assertEqual(check.returncode, 0, check.stderr)
 
 
 if __name__ == '__main__':
