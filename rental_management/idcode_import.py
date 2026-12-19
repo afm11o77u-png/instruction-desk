@@ -786,6 +786,308 @@ def _company_contract_display_name(entry):
     return name or department
 
 
+def _has_contract_masters(data):
+    masters = data.get('contract_masters') if isinstance(data, dict) else None
+    return bool(masters)
+
+
+def _scope_key(value):
+    return unicodedata.normalize('NFKC', str(value or '')).strip().casefold()
+
+
+def _site_id_for_name(data, site_name):
+    wanted = str(site_name or '').strip()
+    if not wanted:
+        return ''
+    for site in (data or {}).get('sites') or []:
+        if str(site.get('name') or '').strip() == wanted:
+            return str(site.get('id') or '').strip()
+    return ''
+
+
+def _scope_meta_by_ref(data):
+    """source_ref ごとの部署・拠点・契約本体名。会社共通の拠点コピーも含める。"""
+    found = {}
+    departments = set()
+    sites = set()
+    for site in (data or {}).get('sites') or []:
+        name = str((site or {}).get('name') or '').strip()
+        if name:
+            sites.add(name)
+
+    def remember(ref, department, site_id, site_name, body_name):
+        ref = str(ref or '').strip()
+        if not ref:
+            return
+        department = str(department or '').strip()
+        site_id = str(site_id or '').strip()
+        site_name = str(site_name or '').strip()
+        body_name = str(body_name or '').strip()
+        found[ref] = dict(
+            department=department,
+            site_id=site_id,
+            site_name=site_name,
+            body_name=body_name,
+        )
+        if department:
+            departments.add(department)
+        if site_name:
+            sites.add(site_name)
+
+    for entry in (data or {}).get('contract_masters') or []:
+        if not isinstance(entry, dict):
+            continue
+        source_ref = _master_source_ref(entry)
+        contract = entry.get('contract') if isinstance(entry.get('contract'), dict) else {}
+        body_name = str(contract.get('name') or '').strip()
+        department = str(entry.get('department') or '').strip()
+        site_id = str(entry.get('node_id') or '').strip()
+        site_name = str(entry.get('scope_name') or '').strip() if site_id else ''
+        remember(source_ref, department, site_id, site_name, body_name)
+        if entry.get('origin') != 'company':
+            continue
+        company_ref = source_ref
+        if not company_ref:
+            continue
+        for item in entry.get('applies') or []:
+            if not isinstance(item, dict):
+                continue
+            node_id = str(item.get('node_id') or '').strip()
+            if not node_id:
+                continue
+            remember(
+                'scope:' + node_id + ':' + company_ref,
+                department,
+                node_id,
+                item.get('name') or '',
+                body_name,
+            )
+
+    for entry in (data or {}).get('common_contracts') or []:
+        if not isinstance(entry, dict):
+            continue
+        ref = str(entry.get('ref') or entry.get('source_ref') or '').strip()
+        if not ref or ref in found:
+            continue
+        contract = entry.get('contract') if isinstance(entry.get('contract'), dict) else {}
+        site_id = str(entry.get('node_id') or '').strip()
+        remember(
+            ref,
+            entry.get('department') or '',
+            site_id,
+            entry.get('scope_name') or '' if site_id else '',
+            contract.get('name') or '',
+        )
+    return found, departments, sites
+
+
+def _strip_known_prefixes(name, prefixes):
+    text = str(name or '').strip()
+    ordered = sorted({str(item).strip() for item in prefixes if str(item or '').strip()}, key=len, reverse=True)
+    changed = True
+    while changed and text:
+        changed = False
+        for prefix in ordered:
+            token = prefix + ' / '
+            if text.startswith(token):
+                text = text[len(token):].strip()
+                changed = True
+                break
+    return text
+
+
+def _parse_scope_from_name(name, departments, sites, data):
+    text = str(name or '').strip()
+    site_id = ''
+    department = ''
+    for site_name in sorted(sites, key=len, reverse=True):
+        token = site_name + ' / '
+        if text.startswith(token):
+            site_id = _site_id_for_name(data, site_name)
+            text = text[len(token):].strip()
+            break
+    for dept in sorted(departments, key=len, reverse=True):
+        token = dept + ' / '
+        if text.startswith(token):
+            department = dept
+            break
+    return department, site_id
+
+
+def _contract_body_name(full_name, meta, departments, sites):
+    body = str((meta or {}).get('body_name') or '').strip()
+    if body:
+        return body
+    prefixes = set(departments) | set(sites)
+    if meta:
+        if meta.get('department'):
+            prefixes.add(meta['department'])
+        if meta.get('site_name'):
+            prefixes.add(meta['site_name'])
+    stripped = _strip_known_prefixes(full_name, prefixes)
+    return stripped or str(full_name or '').strip()
+
+
+def _fingerprint_sort_key(item):
+    price = item[-1]
+    price_key = (0, 0) if price is None else (1, price if isinstance(price, (int, float)) else str(price))
+    return tuple(str(part) for part in item[:-1]) + (price_key,)
+
+
+def _contract_content_fingerprint(c, contract_id, source_ref, prices):
+    fee_of = prices.get(source_ref) or {}
+    items = []
+    for line in c.execute(
+        'SELECT customer_product_id FROM contract_lines WHERE contract_id=? ORDER BY id',
+        (int(contract_id),),
+    ):
+        hid = int(line['customer_product_id'])
+        items.append(('p', hid, fee_of[hid] if hid in fee_of else None))
+    for line in c.execute(
+        'SELECT item_key, display_name FROM contract_custom_lines WHERE contract_id=? ORDER BY id',
+        (int(contract_id),),
+    ):
+        item_key = line['item_key']
+        if not rental.is_custom_item_key(item_key):
+            continue
+        display_name = line['display_name'] or ''
+        items.append(('c', item_key, display_name, fee_of[item_key] if item_key in fee_of else None))
+    items.sort(key=_fingerprint_sort_key)
+    return tuple(items)
+
+
+def _pick_content_representative(c, members, company_index):
+    ids = {int(item['contract_id']) for item in members}
+    preferred = []
+    if company_index:
+        reps = set()
+        for group in company_index.get('groups') or []:
+            ident = representative_contract_id(c, group)
+            if ident in ids:
+                reps.add(ident)
+        preferred = [item for item in members if int(item['contract_id']) in reps]
+    pool = preferred or list(members)
+    company_level = [item for item in pool if not item.get('site_id')]
+    pool = company_level or pool
+    return min(int(item['contract_id']) for item in pool)
+
+
+def _assign_content_display_names(groups, company_names):
+    for group in groups:
+        member = next(
+            item for item in group['members']
+            if int(item['contract_id']) == int(group['representative_id'])
+        )
+        multi_dept = len(group.get('departments') or ()) > 1
+        if multi_dept:
+            preferred = group.get('body_name') or member.get('name') or ''
+        elif int(group['representative_id']) in company_names and company_names[int(group['representative_id'])]:
+            preferred = company_names[int(group['representative_id'])]
+        else:
+            preferred = member.get('name') or group.get('body_name') or ''
+        group['preferred_name'] = preferred
+        group['qualified_name'] = (
+            company_names.get(int(group['representative_id']))
+            or member.get('name')
+            or preferred
+        )
+
+    by_customer = {}
+    for group in groups:
+        by_customer.setdefault(int(group['customer_id']), []).append(group)
+    for items in by_customer.values():
+        counts = {}
+        for group in items:
+            counts[group['preferred_name']] = counts.get(group['preferred_name'], 0) + 1
+        for group in items:
+            name = group['preferred_name']
+            if counts.get(name, 0) > 1:
+                name = group['qualified_name'] or name
+            group['display_name'] = name
+        counts = {}
+        for group in items:
+            counts[group['display_name']] = counts.get(group['display_name'], 0) + 1
+        for group in items:
+            if counts.get(group['display_name'], 0) > 1:
+                member = next(
+                    item for item in group['members']
+                    if int(item['contract_id']) == int(group['representative_id'])
+                )
+                group['display_name'] = member.get('name') or group['display_name']
+        counts = {}
+        for group in items:
+            counts[group['display_name']] = counts.get(group['display_name'], 0) + 1
+        for group in items:
+            if counts.get(group['display_name'], 0) > 1:
+                base = group['display_name'] or group.get('body_name') or '契約'
+                group['display_name'] = base + ' #' + str(group['representative_id'])
+
+
+def content_contract_groups(c, data):
+    """同じ顧客・契約本体名・区分・商品構成の有効契約を1グループにする。masters が無ければ None。"""
+    if not _has_contract_masters(data):
+        return None
+    meta_by_ref, departments, sites = _scope_meta_by_ref(data)
+    prices = _common_contract_prices(data)
+    company_index = company_contract_groups(data)
+    company_names = {}
+    if company_index:
+        for group in company_index.get('groups') or []:
+            ident = representative_contract_id(c, group)
+            label = group.get('display_name') or ''
+            if ident and label:
+                company_names[ident] = label
+    buckets = {}
+    rows = c.execute(
+        'SELECT id, customer_id, name, service_type, source_ref '
+        'FROM contracts WHERE active=1 ORDER BY customer_id, id'
+    ).fetchall()
+    for row in rows:
+        ident = int(row['id'])
+        customer_id = int(row['customer_id'])
+        source_ref = row['source_ref'] or ''
+        meta = meta_by_ref.get(source_ref) or {}
+        department = str(meta.get('department') or '').strip()
+        site_id = str(meta.get('site_id') or '').strip()
+        if not department or (not site_id and not meta):
+            parsed_dept, parsed_site = _parse_scope_from_name(row['name'], departments, sites, data)
+            department = department or parsed_dept
+            site_id = site_id or parsed_site
+        body = _contract_body_name(row['name'], meta, departments, sites)
+        service = service_label_of(row['service_type'] or '')
+        fingerprint = _contract_content_fingerprint(c, ident, source_ref, prices)
+        key = (customer_id, body, service, fingerprint)
+        member = dict(
+            contract_id=ident,
+            customer_id=customer_id,
+            source_ref=source_ref,
+            name=row['name'] or '',
+            department=department,
+            site_id=site_id,
+            body_name=body,
+            service_label=service,
+        )
+        buckets.setdefault(key, []).append(member)
+    groups = []
+    by_id = {}
+    for key, members in buckets.items():
+        representative = _pick_content_representative(c, members, company_index)
+        group = dict(
+            key=key,
+            members=members,
+            representative_id=representative,
+            body_name=key[1],
+            customer_id=key[0],
+            departments=tuple(sorted({item['department'] for item in members if item.get('department')})),
+            display_name='',
+        )
+        groups.append(group)
+        for member in members:
+            by_id[int(member['contract_id'])] = group
+    _assign_content_display_names(groups, company_names)
+    return dict(groups=groups, by_id=by_id)
+
+
 def company_contract_groups(data):
     """contract_masters から、同じ内容の会社共通契約グループを作る。空なら None。"""
     masters = data.get('contract_masters') if isinstance(data, dict) else None
@@ -891,25 +1193,41 @@ def canonical_company_contract_id(c, data, contract_id, *, index=None, represent
     return representatives.get(group['company_ref'], ident)
 
 
+def canonical_content_contract_id(contract_id, content_index):
+    """同じ内容グループの契約IDを、選択肢用の代表契約IDへ寄せる。"""
+    if not contract_id or not content_index:
+        return contract_id
+    try:
+        ident = int(contract_id)
+    except (TypeError, ValueError):
+        return contract_id
+    group = (content_index.get('by_id') or {}).get(ident)
+    if not group:
+        return ident
+    return int(group.get('representative_id') or ident)
+
+
 def normalize_company_contract_map(c, data, product_map):
-    """product_map 内の会社共通グループ契約IDを代表契約IDへ正規化する。"""
+    """product_map 内の会社共通・同一内容グループ契約IDを代表契約IDへ正規化する。"""
     index = company_contract_groups(data)
-    if not index or not product_map:
+    content_index = content_contract_groups(c, data)
+    if (not index and not content_index) or not product_map:
         return product_map
     refs_by_id = {
         int(row['id']): row['source_ref'] or ''
         for row in c.execute('SELECT id, source_ref FROM contracts')
     }
-    representatives = _representative_ids_by_group(c, index)
+    representatives = _representative_ids_by_group(c, index) if index else {}
     for key, choice in list(product_map.items()):
         if not choice:
             continue
         contract_id, ref = choice if isinstance(choice, tuple) and len(choice) == 2 else (None, choice)
+        canonical = canonical_company_contract_id(
+            c, data, contract_id,
+            index=index, representatives=representatives, refs_by_id=refs_by_id,
+        )
         product_map[key] = (
-            canonical_company_contract_id(
-                c, data, contract_id,
-                index=index, representatives=representatives, refs_by_id=refs_by_id,
-            ),
+            canonical_content_contract_id(canonical, content_index),
             ref,
         )
     return product_map
@@ -926,6 +1244,20 @@ def company_representative_display_names(c, data):
         label = group.get('display_name') or ''
         if ident and label:
             names[ident] = label
+    return names
+
+
+def collapsed_representative_display_names(c, data, *, content_index=None):
+    """選択肢に出す代表契約の表示名。同一内容グループは部署名を省いた名前を優先する。"""
+    names = company_representative_display_names(c, data)
+    content_index = content_contract_groups(c, data) if content_index is None else content_index
+    if not content_index:
+        return names
+    for group in content_index.get('groups') or []:
+        ident = group.get('representative_id')
+        label = group.get('display_name') or ''
+        if ident and label:
+            names[int(ident)] = label
     return names
 
 
@@ -963,7 +1295,38 @@ def _collapse_company_contract_choices(data, contracts):
         row = dict(item)
         if ident in rename and rename[ident]:
             row['name'] = rename[ident]
-        row.pop('source_ref', None)
+        collapsed.append(row)
+    return collapsed
+
+
+def _collapse_same_content_contract_choices(c, data, contracts, *, index=None):
+    """同じ内容の部署・拠点契約を代表1件へまとめ、表示名を衝突しないように整える。"""
+    index = content_contract_groups(c, data) if index is None else index
+    if not index:
+        return contracts
+    visible_ids = {int(item['contract_id']) for item in contracts}
+    hide = set()
+    rename = {}
+    for group in index.get('groups') or []:
+        member_ids = {int(item['contract_id']) for item in group.get('members') or []}
+        visible_members = [ident for ident in member_ids if ident in visible_ids]
+        if len(member_ids) < 2 or not visible_members:
+            continue
+        representative = int(group['representative_id'])
+        if representative not in visible_ids:
+            representative = min(visible_members)
+        rename[representative] = group.get('display_name') or ''
+        for ident in visible_members:
+            if ident != representative:
+                hide.add(ident)
+    collapsed = []
+    for item in contracts:
+        ident = int(item['contract_id'])
+        if ident in hide:
+            continue
+        row = dict(item)
+        if ident in rename and rename[ident]:
+            row['name'] = rename[ident]
         collapsed.append(row)
     return collapsed
 
@@ -1052,8 +1415,10 @@ def load_customer_contracts(c, data):
             source_ref=source_ref,
             products=products,
         ))
-    if company_contract_groups(data):
-        return _collapse_company_contract_choices(data, contracts)
+    if company_contract_groups(data) or _has_contract_masters(data):
+        if company_contract_groups(data):
+            contracts = _collapse_company_contract_choices(data, contracts)
+        contracts = _collapse_same_content_contract_choices(c, data, contracts)
     for item in contracts:
         item.pop('source_ref', None)
     return contracts
@@ -1127,9 +1492,75 @@ def _contract_choice_ok(c, customer_id, service_label, product_ref, contract_id)
     return True, ''
 
 
-def _loan_contract_for_specified(c, data, customer_id, service_label, product_ref, specified, wearer):
-    """会社共通グループの指定は着用者の拠点契約へ寄せ、site_custom はそのまま使う。"""
+def _content_member_ok(c, customer_id, service_label, product_ref, member):
+    ok, _reason = _contract_choice_ok(
+        c, customer_id, service_label, product_ref, int(member['contract_id']),
+    )
+    return ok
+
+
+def _pick_content_route(members, representative_id):
+    if not members:
+        return None
+    company_level = [item for item in members if not item.get('site_id')]
+    pool = company_level or list(members)
+    for item in pool:
+        if int(item['contract_id']) == int(representative_id):
+            return int(representative_id)
+    return min(int(item['contract_id']) for item in pool)
+
+
+def _route_content_group(c, group, customer_id, service_label, product_ref, specified, wearer):
+    """同一内容グループの指定を、着用者の部署・拠点に合う有効契約へ振り分ける。"""
+    wearer_site = str((wearer or {}).get('site_id') or '').strip()
+    wearer_dept = str((wearer or {}).get('department') or '').strip()
+    candidates = [
+        member for member in group.get('members') or []
+        if _content_member_ok(c, customer_id, service_label, product_ref, member)
+    ]
+    if not candidates:
+        return specified
+    representative = int(group.get('representative_id') or specified)
+
+    def dept_ok(member):
+        return bool(wearer_dept) and _scope_key(member.get('department')) == _scope_key(wearer_dept)
+
+    def site_ok(member):
+        return bool(wearer_site) and str(member.get('site_id') or '') == wearer_site
+
+    chosen = _pick_content_route(
+        [member for member in candidates if site_ok(member) and dept_ok(member)],
+        representative,
+    )
+    if chosen:
+        return chosen
+    chosen = _pick_content_route(
+        [member for member in candidates if dept_ok(member)],
+        representative,
+    )
+    if chosen:
+        return chosen
+    chosen = _pick_content_route(
+        [member for member in candidates if site_ok(member)],
+        representative,
+    )
+    if chosen:
+        return chosen
+    if any(int(member['contract_id']) == representative for member in candidates):
+        return representative
+    return specified
+
+
+def _loan_contract_for_specified(c, data, customer_id, service_label, product_ref, specified, wearer, *, content_index=None):
+    """会社共通・同一内容グループの指定は着用者の部署・拠点契約へ寄せ、site_custom はそのまま使う。"""
     specified = int(specified)
+    content_index = content_contract_groups(c, data) if content_index is None else content_index
+    if content_index:
+        group = (content_index.get('by_id') or {}).get(specified)
+        if group and len(group.get('members') or []) > 1:
+            return _route_content_group(
+                c, group, customer_id, service_label, product_ref, specified, wearer,
+            )
     index = company_contract_groups(data)
     if not index:
         return specified
@@ -1159,12 +1590,13 @@ def _loan_contract_for_specified(c, data, customer_id, service_label, product_re
     return specified
 
 
-def specified_contract_choice(c, customer_id, service_label, product_ref, specified, *, wearer=None, data=None):
+def specified_contract_choice(c, customer_id, service_label, product_ref, specified, *, wearer=None, data=None, content_index=None):
     """指定契約がその商品を含む有効契約ならそのID。駄目なら理由。未指定は (None, '')。"""
     if specified is None:
         return None, ''
     chosen = _loan_contract_for_specified(
         c, data, customer_id, service_label, product_ref, specified, wearer,
+        content_index=content_index,
     )
     ok, reason = _contract_choice_ok(c, customer_id, service_label, product_ref, chosen)
     if not ok:
@@ -1618,6 +2050,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         for key, value in stored_sizes.items():
             size_map.setdefault(key, value)
         normalize_company_contract_map(c, data, product_map)
+        content_index = content_contract_groups(c, data)
 
         wearers_by_kid = _wearers_by_kid(c)
         existing_barcodes = {r[0] for r in c.execute('SELECT barcode FROM units')}
@@ -1630,7 +2063,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
             int(row['id']): row['name'] or ''
             for row in c.execute('SELECT id, name FROM contracts')
         }
-        contract_names.update(company_representative_display_names(c, data))
+        contract_names.update(collapsed_representative_display_names(c, data, content_index=content_index))
 
         deleted = 0
         errors = []
@@ -1787,7 +2220,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                 if specified_contract:
                     contract_id, miss_reason = specified_contract_choice(
                         c, cid, service, product_ref, specified_contract,
-                        wearer=wearer, data=data,
+                        wearer=wearer, data=data, content_index=content_index,
                     )
                     if contract_id is None:
                         errors.append(dict(
