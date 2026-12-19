@@ -1708,12 +1708,14 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
             cid = wearer['customer_id']
             service = kid_service_label(kid_types, kid)
             key = (cid, service, old_product)
-            groups.setdefault(key, dict(count=0, old_sizes=set(), rows=[], size_rows={}, lines=[]))
+            groups.setdefault(key, dict(count=0, old_sizes=set(), rows=[], size_rows={}, lines=[], size_lines={}))
             groups[key]['count'] += 1
             groups[key]['old_sizes'].add(old_size)
             groups[key]['rows'].append(row_no)
             groups[key]['size_rows'].setdefault(old_size, []).append(row_no)
-            groups[key]['lines'].append(_detail_line(wearer, kid, master, old_size, cells, ledger))
+            line = _detail_line(wearer, kid, master, old_size, cells, ledger)
+            groups[key]['lines'].append(line)
+            groups[key]['size_lines'].setdefault(old_size, []).append(line)
 
             choice = lookup_choice(product_map, cid, service, old_product)
             if is_skip_choice(choice):
@@ -1906,13 +1908,19 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                 if product and not resolved:
                     unresolved_sizes += 1
                 stock = list(product.get('sizes') or []) if product else []
-                size_choices.append(dict(
+                needs_pick = bool(product and resolved == KEEP_OLD_SIZE)
+                size_choice = dict(
                     old_size=old_size,
                     size=resolved or '',
-                    needs_pick=bool(product and resolved == KEEP_OLD_SIZE),
+                    needs_pick=needs_pick,
                     options=stock + ([KEEP_OLD_SIZE] if product else []),
                     rows=sorted(info['size_rows'].get(old_size, [])),
-                ))
+                )
+                if needs_pick:
+                    size_lines = info.get('size_lines', {}).get(old_size, [])
+                    size_choice['count'] = len(size_lines)
+                    size_choice['lines'] = size_lines[:DETAIL_LIMIT]
+                size_choices.append(size_choice)
             selected = _product_choice_text(data, hid) if hid else ''
         group_contract = specified_contract if (custom_key or hid) else None
         if group_contract and selected:
