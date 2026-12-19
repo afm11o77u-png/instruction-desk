@@ -57,10 +57,17 @@ LEDGER_HEADER_ALIASES = {
 DETAIL_LIMIT = 200
 PRICE_UNMATCHED = '未一致'
 PRICE_BLANK = '空'
-# 識別コード・商品マスタ・旧契約マスタ・顧客台帳（各8MB）を Base64 で載せた JSON。
-MAX_REQUEST_BYTES = max(legacy.MAX_REQUEST_BYTES, int(4 * legacy.MAX_BYTES * 4 / 3) + 500_000)
-# 顧客台帳カンペの dbo_M_顧客台帳 / dbo_M_商品マスタ。大きめの実ファイルが通るよう 15MB まで。
+# 顧客台帳カンペの dbo_M_顧客台帳 / dbo_M_商品マスタ、および識別コードマスタ本体。
 MASTER_FILE_MAX_BYTES = 15_000_000
+# 識別コードマスタ本体だけ 4万行まで。着用者・部署・商品マスタ等は legacy.MAX_ROWS（2万行）。
+IDCODE_MAX_ROWS = 40_000
+# 識別コードマスタ・商品マスタ・顧客台帳（各15MB）＋旧契約マスタ（8MB）を
+# Base64 で同時に送っても収まる。4ファイル×8MB の従来式も下回らない。
+MAX_REQUEST_BYTES = max(
+    legacy.MAX_REQUEST_BYTES,
+    int(4 * legacy.MAX_BYTES * 4 / 3) + 500_000,
+    int((3 * MASTER_FILE_MAX_BYTES + legacy.MAX_BYTES) * 4 / 3) + 500_000,
+)
 
 
 def master_upload_text_limit():
@@ -1400,6 +1407,9 @@ def preview(path, data, body, *, org=None):
     blob, _sheet, table = legacy.read_table(
         body.get('file'), body.get('filename', ''),
         required=REQUIRED_HEADERS, optional=(), preferred_sheet=IDCODE_SHEET, label='識別コードマスタ',
+        max_rows=IDCODE_MAX_ROWS,
+        max_bytes=MASTER_FILE_MAX_BYTES,
+        size_label='識別コードマスタ',
     )
     product_blob, product_info = parse_product_master(body.get('product_file'), body.get('product_filename', ''))
     contract_blob, kid_types = parse_contract_types(body.get('contract_file'), body.get('contract_filename', ''))
@@ -1418,7 +1428,7 @@ def preview(path, data, body, *, org=None):
     plan['product_file_hash'] = legacy.file_hash(product_blob) if product_blob else ''
     plan['contract_file_hash'] = legacy.file_hash(contract_blob) if contract_blob else ''
     plan['ledger_file_hash'] = legacy.file_hash(ledger_blob) if ledger_blob else ''
-    plan['max_bytes'] = legacy.MAX_BYTES
+    plan['max_bytes'] = MASTER_FILE_MAX_BYTES
     with rental.connection(path) as c:
         plan['handles'] = load_contract_choices(c, data)
     return plan
@@ -1526,6 +1536,9 @@ def apply(path, data, user, body, *, backup_dir, org=None):
     blob, _sheet, table = legacy.read_table(
         body.get('file'), body.get('filename', ''),
         required=REQUIRED_HEADERS, optional=(), preferred_sheet=IDCODE_SHEET, label='識別コードマスタ',
+        max_rows=IDCODE_MAX_ROWS,
+        max_bytes=MASTER_FILE_MAX_BYTES,
+        size_label='識別コードマスタ',
     )
     product_blob, product_info = parse_product_master(body.get('product_file'), body.get('product_filename', ''))
     contract_blob, kid_types = parse_contract_types(body.get('contract_file'), body.get('contract_filename', ''))
