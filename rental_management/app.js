@@ -3992,6 +3992,17 @@
     return (idcodePreview?.product_groups || []).find((g) => idcodeGroupKey(g) === key) || null;
   }
 
+  function clearIdcodeGroupSizeMap(mapKey) {
+    const group = idcodeProductGroup(mapKey);
+    if (!group || !idcodePreview) return;
+    const prefix = `${group.customer_id}|${group.old_product_code}|`;
+    const sizeMap = idcodePreview.size_map || {};
+    Object.keys(sizeMap).forEach((key) => {
+      if (String(key).startsWith(prefix)) delete sizeMap[key];
+    });
+    idcodePreview.size_map = sizeMap;
+  }
+
   function idcodeProductPickTargetText(g) {
     if (!g) return '';
     const code = String(g.old_product_code ?? '');
@@ -4187,6 +4198,7 @@
     if (!$('#idcode-product-pick')?.open) return;
     idcodePreview.product_map = idcodePreview.product_map || {};
     idcodePreview.product_map[idcodePickTarget] = '__skip__';
+    clearIdcodeGroupSizeMap(idcodePickTarget);
     idcodePickTarget = null;
     idcodePickCustomerId = null;
     $('#idcode-product-pick')?.close();
@@ -4204,6 +4216,7 @@
     } else if (productId) {
       idcodePreview.product_map[idcodePickTarget] = productId;
     }
+    clearIdcodeGroupSizeMap(idcodePickTarget);
     idcodePickTarget = null;
     idcodePickCustomerId = null;
     $('#idcode-product-pick')?.close();
