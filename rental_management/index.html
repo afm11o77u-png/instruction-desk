@@ -239,6 +239,7 @@
               </table>
             </div>
           </section>
+          <button type="button" id="idcode-skipped-open" hidden>旧データ未取込（0件）</button>
           <div id="units-print-bar" class="units-print-bar" hidden>
             <button id="print-labels" type="button">ラベル印刷</button>
             <span id="print-labels-hint" class="muted"></span>
@@ -361,6 +362,33 @@
     <div id="idcode-detail-body"></div>
   </dialog>
 
+  <dialog id="idcode-skipped-dialog" aria-labelledby="idcode-skipped-title">
+    <div class="customer-list-header">
+      <h2 id="idcode-skipped-title">旧データ未取込</h2>
+      <button id="idcode-skipped-close" type="button">閉じる</button>
+    </div>
+    <div class="customer-list-tools">
+      <input id="idcode-skipped-search" type="search" placeholder="バーコード・商品・着用者などを入力" autocomplete="off">
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>着用者</th>
+            <th>拠点</th>
+            <th>区分</th>
+            <th>バーコード</th>
+            <th>旧商品コード</th>
+            <th>旧商品名</th>
+            <th>サイズ</th>
+            <th>記録日時</th>
+          </tr>
+        </thead>
+        <tbody id="idcode-skipped-rows"></tbody>
+      </table>
+    </div>
+  </dialog>
+
   <dialog id="wearer-reset-dialog" aria-labelledby="wearer-reset-title">
     <div class="dialog-header">
       <h2 id="wearer-reset-title">着用者・バーコード・貸与を全消去</h2>
@@ -380,7 +408,7 @@
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261207_idcode2"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
-  <script src="/rental/app.js?v=20261219_idcode_size_resolve"></script>
+  <script src="/rental/app.js?v=20261219_idcode_skipped_view"></script>
   <script src="/workspace-switcher.js?v=20261213_ws_registry"></script>
   <script src="/view-as-banner.js"></script>
 </body>

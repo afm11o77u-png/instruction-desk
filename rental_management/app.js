@@ -38,6 +38,8 @@
   let idcodePickTarget = null;
   let idcodePickCustomerId = null;
   let wearerResetBusy = false;
+  let idcodeSkippedTotal = 0;
+  let idcodeSkippedTimer;
   let selectedCustomerId = null;
   let importOpen = false;
   let structureContractRef = null;
@@ -256,6 +258,54 @@
     if (unassigned) unassigned.hidden = !show;
     const reg = $('#register-unassigned');
     if (reg) reg.hidden = !show || !catalog.canWrite;
+    syncIdcodeSkippedButton();
+  }
+
+  function syncIdcodeSkippedButton() {
+    const btn = $('#idcode-skipped-open');
+    if (!btn) return;
+    const show = tab === 'uniforms' && !!selectedCustomerId && idcodeSkippedTotal > 0;
+    btn.hidden = !show;
+    btn.textContent = '旧データ未取込（' + idcodeSkippedTotal + '件）';
+  }
+
+  function renderIdcodeSkippedRows(rows) {
+    const body = $('#idcode-skipped-rows');
+    if (!body) return;
+    body.innerHTML = (rows || []).length
+      ? rows.map((r) => `<tr>
+          <td>${esc(r.wearer_name || '')}${r.employee_code ? '<small>' + esc(r.employee_code) + '</small>' : ''}</td>
+          <td>${esc(r.site_name || '')}</td>
+          <td>${esc(r.service_label || '')}</td>
+          <td>${esc(r.barcode || '')}</td>
+          <td>${esc(r.old_product_code || '')}</td>
+          <td>${esc(r.old_product_name || '')}</td>
+          <td>${esc(r.old_size || '')}</td>
+          <td>${esc(r.imported_at || '')}</td>
+        </tr>`).join('')
+      : '<tr><td colspan="8" class="empty">該当する記録はありません。</td></tr>';
+  }
+
+  async function loadIdcodeSkipped(query = '') {
+    if (!selectedCustomerId) {
+      idcodeSkippedTotal = 0;
+      syncIdcodeSkippedButton();
+      return { rows: [], total: 0 };
+    }
+    const result = await records('idcode_skipped', query ? { q: query } : {});
+    if (!query) idcodeSkippedTotal = Number(result.total || 0);
+    syncIdcodeSkippedButton();
+    return result;
+  }
+
+  async function openIdcodeSkippedDialog() {
+    const dlg = $('#idcode-skipped-dialog');
+    if (!dlg || !selectedCustomerId) return;
+    const search = $('#idcode-skipped-search');
+    if (search) search.value = '';
+    const result = await loadIdcodeSkipped('');
+    renderIdcodeSkippedRows(result.rows || []);
+    if (!dlg.open) dlg.showModal();
   }
 
 
@@ -1314,6 +1364,7 @@
     activeLoans = [];
     unassignedUnits = [];
     unitPool = [];
+    idcodeSkippedTotal = 0;
     page = 1;
     if ($('#search')) $('#search').value = '';
     const pop = $('#wearer-site-pop');
@@ -1541,6 +1592,12 @@
     renderUniformsPanel();
     renderUnassignedPanel();
     syncUnitsPrintBar();
+    try {
+      await loadIdcodeSkipped('');
+    } catch (e) {
+      idcodeSkippedTotal = 0;
+      syncIdcodeSkippedButton();
+    }
   }
 
   function renderUniformsPanel() {
@@ -4182,6 +4239,18 @@
     idcodeLedgerRaw = ''; idcodePreview = null; renderIdcodePreview();
   });
   $('#idcode-detail-close')?.addEventListener('click', () => $('#idcode-detail')?.close());
+  $('#idcode-skipped-open')?.addEventListener('click', () => {
+    openIdcodeSkippedDialog().catch(error);
+  });
+  $('#idcode-skipped-close')?.addEventListener('click', () => $('#idcode-skipped-dialog')?.close());
+  $('#idcode-skipped-search')?.addEventListener('input', (e) => {
+    if (e.isComposing) return;
+    clearTimeout(idcodeSkippedTimer);
+    idcodeSkippedTimer = setTimeout(() => {
+      const q = $('#idcode-skipped-search')?.value || '';
+      loadIdcodeSkipped(q).then((result) => renderIdcodeSkippedRows(result.rows || [])).catch(error);
+    }, 250);
+  });
   $('#idcode-import-preview')?.addEventListener('click', () => runIdcodePreview(false));
   $('#idcode-product-pick')?.addEventListener('close', () => {
     const el = $('#idcode-product-pick-target');

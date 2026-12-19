@@ -1676,7 +1676,8 @@ class IdcodeImportLimitTest(unittest.TestCase):
         ))
         self.assertEqual(all_skip['counts']['skip_excluded'], 3)
         self.assertEqual(all_skip['counts']['import_new'], 0)
-        self.assertFalse(all_skip['can_apply'])
+        self.assertTrue(all_skip['can_apply'])
+        self.assertTrue(all_skip['can_commit'])
 
         result = idcode.apply(
             self.path, self.data, self.owner,
@@ -1797,7 +1798,7 @@ class IdcodeImportLimitTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         app = (root / 'rental_management' / 'app.js').read_text(encoding='utf-8')
         html = (root / 'rental_management' / 'index.html').read_text(encoding='utf-8')
-        self.assertIn('/rental/app.js?v=20261219_idcode_size_resolve', html)
+        self.assertIn('/rental/app.js?v=20261219_idcode_skipped_view', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertIn('idcodeFile.size > 15000000', app)
         self.assertIn('識別コードマスタは15MB以下にしてください。', app)

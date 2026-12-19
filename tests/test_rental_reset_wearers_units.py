@@ -76,6 +76,13 @@ def seed(path):
             "VALUES(1,'OP-DUMMY','旧M','M',?)",
             (now,),
         )
+        c.execute(
+            "INSERT INTO legacy_idcode_skipped_records("
+            "customer_id,wearer_id,wearer_name,employee_code,site_name,kid,service_label,"
+            "barcode,old_product_code,old_product_name,old_size,imported_at) "
+            "VALUES(1,?,'山田','E1','本店','K1','レンタル','BC-SKIP-DUMMY','OP-SKIP','旧商品','M',?)",
+            (wearer_ids[0], now),
+        )
         c.commit()
 
 
@@ -83,7 +90,7 @@ def counts(path):
     names = (
         'wearers', 'wearer_contracts', 'wearer_legacy', 'units', 'unit_legacy', 'loans',
         'contracts', 'contract_lines', 'legacy_import_customer_map',
-        'legacy_idcode_product_map', 'legacy_idcode_size_map',
+        'legacy_idcode_product_map', 'legacy_idcode_size_map', 'legacy_idcode_skipped_records',
     )
     with r.connection(path) as c:
         out = {name: c.execute('SELECT COUNT(*) FROM ' + name).fetchone()[0] for name in names}
@@ -178,7 +185,7 @@ class ResetWearersUnitsTest(unittest.TestCase):
         self.assertEqual(backed['loans'], 1)
         self.assertEqual(backed['contracts'], 1)
         live = counts(self.path)
-        for name in ('wearers', 'wearer_contracts', 'wearer_legacy', 'units', 'unit_legacy', 'loans'):
+        for name in ('wearers', 'wearer_contracts', 'wearer_legacy', 'units', 'unit_legacy', 'loans', 'legacy_idcode_skipped_records'):
             self.assertEqual(live[name], 0, name)
         self.assertEqual(live['events_wearer_unit_loan'], 0)
         self.assertEqual(live['events_contract'], 1)
@@ -349,7 +356,7 @@ class ResetWearersUnitsUiTest(unittest.TestCase):
         self.assertIn('消去するのは着用者・個体・貸与です。顧客・契約・対応付け記憶は残します。', dialog)
         self.assertIn('id="wearer-reset-confirm"', dialog)
         self.assertIn('disabled', dialog)
-        self.assertIn("/rental/app.js?v=20261219_idcode_size_resolve", html)
+        self.assertIn("/rental/app.js?v=20261219_idcode_skipped_view", html)
         self.assertIn("!== '全消去'", app)
         self.assertIn('/api/rental/reset_wearers_units', app)
 

@@ -136,6 +136,26 @@ def _migrate_schema7_unit_fields(c):
         updated_at TEXT NOT NULL,
         PRIMARY KEY(customer_id,old_product_code,old_size)
     )""")
+    _ensure_idcode_skipped_table(c)
+
+
+def _ensure_idcode_skipped_table(c):
+    c.execute("""CREATE TABLE IF NOT EXISTS legacy_idcode_skipped_records(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_id INTEGER NOT NULL,
+        wearer_id INTEGER,
+        wearer_name TEXT NOT NULL DEFAULT '',
+        employee_code TEXT NOT NULL DEFAULT '',
+        site_name TEXT NOT NULL DEFAULT '',
+        kid TEXT NOT NULL DEFAULT '',
+        service_label TEXT NOT NULL DEFAULT '',
+        barcode TEXT NOT NULL,
+        old_product_code TEXT NOT NULL DEFAULT '',
+        old_product_name TEXT NOT NULL DEFAULT '',
+        old_size TEXT NOT NULL DEFAULT '',
+        imported_at TEXT NOT NULL,
+        UNIQUE(customer_id, barcode)
+    )""")
 
 
 def initialize(path):
@@ -229,6 +249,7 @@ def initialize(path):
                     c.execute("ALTER TABLE legacy_idcode_product_map ADD COLUMN custom_item_key TEXT NOT NULL DEFAULT ''")
                 if map_cols and 'contract_id' not in map_cols:
                     c.execute('ALTER TABLE legacy_idcode_product_map ADD COLUMN contract_id INTEGER')
+                _ensure_idcode_skipped_table(c)
                 unit_cols={r[1] for r in c.execute('PRAGMA table_info(units)')}
                 for name in ('custom_item_key','custom_item_name'):
                     if name not in unit_cols:
@@ -885,6 +906,8 @@ def get(path,data,params):
                     off_master_size=off_master.get(cid,0),
                 ))
             return dict(rows=rows)
+        if entity=='idcode_skipped':
+            return _idcode_skipped_page(c,where,args,params)
         table={'contracts':'contracts','wearers':'wearers','units':'units','loans':'loans','events':'events'}.get(entity)
         if not table:raise ValueError('表示する台帳を確認してください。')
         ident=params.get('id');search=str(params.get('q','')).strip()[:200];status=params.get('status','')
@@ -971,9 +994,26 @@ def get(path,data,params):
         return result
 
 
+def _idcode_skipped_page(c,where,args,params):
+    if not _reset_table_exists(c,'legacy_idcode_skipped_records'):
+        return dict(rows=[],total=0,page=1,pageSize=0)
+    customer_total=c.execute('SELECT count(*) FROM legacy_idcode_skipped_records t WHERE '+where,args).fetchone()[0]
+    search=str(params.get('q','')).strip()[:200]
+    filtered_where,filtered_args=where,list(args)
+    if search:
+        columns=['barcode','old_product_code','old_product_name','old_size','wearer_name','employee_code','site_name']
+        filtered_where+=' AND ('+' OR '.join('instr(lower(t.'+col+'),lower(?))>0' for col in columns)+')'
+        filtered_args.extend([search]*len(columns))
+    rows=[dict(r) for r in c.execute(
+        'SELECT t.* FROM legacy_idcode_skipped_records t WHERE '+filtered_where+' ORDER BY t.imported_at DESC, t.id DESC',
+        filtered_args,
+    )]
+    return dict(rows=rows,total=int(customer_total),page=1,pageSize=len(rows))
+
+
 RESET_CONFIRM='全消去'
-_RESET_DELETE_ORDER=('loans','unit_legacy','units','wearer_contracts','wearer_legacy','wearers')
-_RESET_OPTIONAL_TABLES=frozenset({'unit_legacy','wearer_legacy'})
+_RESET_DELETE_ORDER=('loans','unit_legacy','units','wearer_contracts','wearer_legacy','wearers','legacy_idcode_skipped_records')
+_RESET_OPTIONAL_TABLES=frozenset({'unit_legacy','wearer_legacy','legacy_idcode_skipped_records'})
 _RESET_COUNT_TABLES=('wearers','units','loans')
 
 
