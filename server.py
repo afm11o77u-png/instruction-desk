@@ -1201,7 +1201,13 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     action=body.get('action')
                     kid=body.get('kid')
                     if action=='add':
-                        ignored=rental_idcode.add_ignored_kid(RENTAL_DB, kid)
+                        if 'kids' in body:
+                            kids=body.get('kids')
+                            if not isinstance(kids, list):
+                                raise ValueError('KIDを確認してください。')
+                            ignored=rental_idcode.add_ignored_kids(RENTAL_DB, kids)
+                        else:
+                            ignored=rental_idcode.add_ignored_kid(RENTAL_DB, kid)
                     elif action=='remove':
                         ignored=rental_idcode.remove_ignored_kid(RENTAL_DB, kid)
                     else:

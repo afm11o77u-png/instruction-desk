@@ -175,7 +175,7 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_idcode_error_actions'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_idcode_error_bulk'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
 
   const { window, $, document } = await boot()

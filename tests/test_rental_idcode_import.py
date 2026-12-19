@@ -564,6 +564,24 @@ class Schema7AndIdcodeTest(unittest.TestCase):
             'KIDに対応する着用者がありません',
         ])
 
+    def test_add_ignored_kids_normalizes_dedupes_and_ignores_empty(self):
+        self.assertEqual(idcode.add_ignored_kid(self.path, 'KEEP'), ['KEEP'])
+        added = idcode.add_ignored_kids(self.path, [
+            ' NOBODY ',
+            '',
+            '  ',
+            None,
+            'OTHER',
+            'NOBODY',
+            'KEEP',
+            'OTHER',
+        ])
+        self.assertEqual(added, ['KEEP', 'NOBODY', 'OTHER'])
+        self.assertEqual(idcode.list_ignored_kids(self.path), ['KEEP', 'NOBODY', 'OTHER'])
+        self.assertEqual(idcode.add_ignored_kids(self.path, ['', '  ', None]), ['KEEP', 'NOBODY', 'OTHER'])
+        with self.assertRaises(ValueError):
+            idcode.add_ignored_kids(self.path, 'NOBODY')
+
     def test_inseam_override_numeric_value_imports_and_invalid_stays_error(self):
         rows = [
             _id_row(
@@ -2004,7 +2022,7 @@ class IdcodeImportLimitTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         app = (root / 'rental_management' / 'app.js').read_text(encoding='utf-8')
         html = (root / 'rental_management' / 'index.html').read_text(encoding='utf-8')
-        self.assertIn('/rental/app.js?v=20261220_idcode_error_actions', html)
+        self.assertIn('/rental/app.js?v=20261220_idcode_error_bulk', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertIn('idcodeFile.size > 15000000', app)
         self.assertIn('識別コードマスタは15MB以下にしてください。', app)

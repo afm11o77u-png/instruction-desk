@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_idcode_error_actions.js'
-APP_VERSION = '20261220_idcode_error_actions'
+APP_VERSION = '20261220_idcode_error_bulk'
 
 
 def _ensure_jsdom() -> None:
@@ -39,6 +39,9 @@ class IdcodeErrorActionsTest(unittest.TestCase):
         self.assertIn('data-idcode-inseam-apply', APP)
         self.assertIn('data-idcode-ignored-kids', APP)
         self.assertIn('data-idcode-inseam-overrides', APP)
+        self.assertIn('data-idcode-inseam-bulk-target', APP)
+        self.assertIn('data-idcode-inseam-apply-all', APP)
+        self.assertIn('data-idcode-ignore-kid-all', APP)
         self.assertIn("idcodeInseamOverrides", APP)
         self.assertIn('/api/rental/idcode-import/ignored-kids', APP)
 

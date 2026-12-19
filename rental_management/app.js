@@ -3852,7 +3852,7 @@
     if (reason === '総丈が数値ではありません' && barcode) {
       const current = idcodeInseamOverrides[barcode];
       const value = current ? (current.value == null ? '' : String(current.value)) : (item.inseam || '');
-      const target = current?.target === 'notes' ? 'notes' : 'inseam';
+      const target = current ? (current.target === 'notes' ? 'notes' : 'inseam') : 'notes';
       return `<span class="idcode-error-actions">
         <select data-idcode-inseam-target="${esc(barcode)}">
           <option value="inseam"${target === 'inseam' ? ' selected' : ''}>総丈に登録</option>
@@ -3863,6 +3863,45 @@
       </span>`;
     }
     return '';
+  }
+
+  function idcodeVisibleInseamErrorCount(errors) {
+    return (Array.isArray(errors) ? errors : []).filter((item) => (
+      String(item?.reason || '') === '総丈が数値ではありません' && String(item?.barcode || '').trim()
+    )).length;
+  }
+
+  function idcodeVisibleMissingKids(errors) {
+    const kids = [];
+    const seen = new Set();
+    for (const item of (Array.isArray(errors) ? errors : [])) {
+      if (String(item?.reason || '') !== 'KIDに対応する着用者がありません') continue;
+      const kid = String(item?.kid || '').trim();
+      if (!kid || seen.has(kid)) continue;
+      seen.add(kid);
+      kids.push(kid);
+    }
+    return kids;
+  }
+
+  function idcodeErrorBulkBarHtml(errors) {
+    const inseamCount = idcodeVisibleInseamErrorCount(errors);
+    const missingKids = idcodeVisibleMissingKids(errors);
+    if (!inseamCount && !missingKids.length) return '';
+    const parts = [];
+    if (inseamCount) {
+      parts.push(`<span class="idcode-error-actions">
+        <select data-idcode-inseam-bulk-target>
+          <option value="notes" selected>備考に登録</option>
+          <option value="inseam">総丈に登録</option>
+        </select>
+        <button type="button" data-idcode-inseam-apply-all>総丈エラーを一括適用（${inseamCount}件）</button>
+      </span>`);
+    }
+    if (missingKids.length) {
+      parts.push(`<button type="button" data-idcode-ignore-kid-all>表示中の未登録KIDを一括除外（${missingKids.length}件）</button>`);
+    }
+    return `<div class="idcode-error-bulk">${parts.join('')}</div>`;
   }
 
   function openIdcodeIgnoredKidsModal() {
@@ -3943,6 +3982,28 @@
     await runIdcodePreview(true);
   }
 
+  async function updateIdcodeIgnoredKids(kids) {
+    const values = [];
+    const seen = new Set();
+    for (const kid of (Array.isArray(kids) ? kids : [])) {
+      const value = String(kid || '').trim();
+      if (!value || seen.has(value)) continue;
+      seen.add(value);
+      values.push(value);
+    }
+    if (!values.length || idcodeBusy) return;
+    try {
+      idcodeBusy = true;
+      await api('/api/rental/idcode-import/ignored-kids', { action: 'add', kids: values });
+    } catch (err) {
+      error(err);
+      return;
+    } finally {
+      idcodeBusy = false;
+    }
+    await runIdcodePreview(true);
+  }
+
   function openIdcodeErrorReasonSummary() {
     const dlg = $('#idcode-detail');
     if (!dlg) return;
@@ -3979,7 +4040,7 @@
     const errors = Array.isArray(p.errors) ? p.errors : [];
     const overflow = p.error_overflow || Math.max(0, (n.errors || 0) - errors.length);
     const errTable = errors.length
-      ? `<div class="legacy-import-scroll"><table class="legacy-import-table"><thead><tr><th>行</th><th>バーコード</th><th>顧客</th><th>KID／着用者</th><th>旧商品</th><th>サイズ</th><th>総丈</th><th>理由</th><th>操作</th></tr></thead><tbody>${
+      ? `${idcodeErrorBulkBarHtml(errors)}<div class="legacy-import-scroll"><table class="legacy-import-table"><thead><tr><th>行</th><th>バーコード</th><th>顧客</th><th>KID／着用者</th><th>旧商品</th><th>サイズ</th><th>総丈</th><th>理由</th><th>操作</th></tr></thead><tbody>${
         errors.map((e) => `<tr><td>${esc((e.row ?? '') + '行目')}</td><td>${esc(e.barcode || '')}</td><td>${esc(e.customer_name || '')}</td><td>${esc(idcodeErrorKidWearer(e))}</td><td>${esc(idcodeErrorProductText(e))}</td><td>${esc(e.old_size || '')}</td><td>${esc(e.inseam || '')}</td><td>${esc(idcodeErrorReasonText(e))}</td><td>${idcodeErrorActionHtml(e)}</td></tr>`).join('')
       }</tbody></table></div>${overflow ? `<p class="muted">ほかに${overflow}件（総数 ${n.errors || 0}）</p>` : ''}`
       : '<p class="muted">ありません。</p>';
@@ -4089,6 +4150,36 @@
         const value = row?.querySelector('[data-idcode-inseam-value]')?.value || '';
         idcodeInseamOverrides[barcode] = { target, value };
         runIdcodePreview(true);
+      });
+    });
+    const bulkTarget = out.querySelector('[data-idcode-inseam-bulk-target]');
+    if (bulkTarget) {
+      bulkTarget.addEventListener('change', () => {
+        const next = bulkTarget.value === 'inseam' ? 'inseam' : 'notes';
+        out.querySelectorAll('[data-idcode-inseam-target]').forEach((sel) => {
+          sel.value = next;
+        });
+      });
+    }
+    out.querySelectorAll('[data-idcode-inseam-apply-all]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        out.querySelectorAll('[data-idcode-inseam-target]').forEach((sel) => {
+          const barcode = sel.getAttribute('data-idcode-inseam-target');
+          if (!barcode) return;
+          const row = sel.closest('tr');
+          const target = sel.value === 'notes' ? 'notes' : 'inseam';
+          const value = row?.querySelector('[data-idcode-inseam-value]')?.value || '';
+          idcodeInseamOverrides[barcode] = { target, value };
+        });
+        runIdcodePreview(true);
+      });
+    });
+    out.querySelectorAll('[data-idcode-ignore-kid-all]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const kids = idcodeVisibleMissingKids(idcodePreview?.errors);
+        if (!kids.length) return;
+        if (!window.confirm(`表示中の未登録KID ${kids.length}件を除外します。よろしいですか？`)) return;
+        updateIdcodeIgnoredKids(kids);
       });
     });
     out.querySelectorAll('[data-idcode-size]').forEach((sel) => {

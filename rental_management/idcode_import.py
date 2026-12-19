@@ -411,6 +411,29 @@ def add_ignored_kid(path, kid):
     return list_ignored_kids(path)
 
 
+def add_ignored_kids(path, kids):
+    if not isinstance(kids, (list, tuple)):
+        raise ValueError('KIDを確認してください。')
+    unique = []
+    seen = set()
+    for kid in kids:
+        text = normalize_text(kid)
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        unique.append(text)
+    if unique:
+        now = datetime.now().isoformat(timespec='seconds')
+        with rental.connection(path) as c:
+            rental._ensure_idcode_ignored_kids_table(c)
+            c.executemany(
+                'INSERT OR IGNORE INTO legacy_idcode_ignored_kids(kid, created_at) VALUES(?,?)',
+                [(kid, now) for kid in unique],
+            )
+            c.commit()
+    return list_ignored_kids(path)
+
+
 def remove_ignored_kid(path, kid):
     kid = _normalize_ignored_kid(kid)
     with rental.connection(path) as c:

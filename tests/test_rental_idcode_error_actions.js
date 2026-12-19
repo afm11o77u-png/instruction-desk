@@ -104,6 +104,50 @@ function missingKidPreview(ignored) {
   ])
 }
 
+function missingKidBulkPreview(ignored) {
+  if (ignored) {
+    return basePreview([], {
+      counts: {
+        rows: 3, import_new: 0, deleted: 0, skip_conflict: 0, errors: 0,
+        unresolved_products: 0, unresolved_sizes: 0, off_master_size: 0, ignored_missing_kid: 3,
+      },
+      ignored_kids: ['NOBODY', 'OTHER'],
+    })
+  }
+  return basePreview([
+    errorLine({
+      row: 2,
+      reason: 'KIDに対応する着用者がありません',
+      barcode: 'MC-M001',
+      kid: 'NOBODY',
+      old_product_code: 'OLD-01',
+      old_product_name: '冬ジャンパー',
+      old_size: 'LL',
+      inseam: '82',
+    }),
+    errorLine({
+      row: 3,
+      reason: 'KIDに対応する着用者がありません',
+      barcode: 'MC-M002',
+      kid: 'NOBODY',
+      old_product_code: 'OLD-01',
+      old_product_name: '冬ジャンパー',
+      old_size: 'LL',
+      inseam: '80',
+    }),
+    errorLine({
+      row: 4,
+      reason: 'KIDに対応する着用者がありません',
+      barcode: 'MC-M003',
+      kid: 'OTHER',
+      old_product_code: 'OLD-01',
+      old_product_name: '冬ジャンパー',
+      old_size: 'LL',
+      inseam: '78',
+    }),
+  ])
+}
+
 function inseamPreview(fixed) {
   if (fixed) {
     return basePreview([], {
@@ -128,6 +172,50 @@ function inseamPreview(fixed) {
       old_product_name: '冬ジャンパー',
       old_size: 'M',
       inseam: '78cm',
+    }),
+  ])
+}
+
+function inseamBulkPreview(fixed) {
+  if (fixed) {
+    return basePreview([], {
+      counts: {
+        rows: 2, import_new: 2, deleted: 0, skip_conflict: 0, errors: 0,
+        unresolved_products: 0, unresolved_sizes: 0, off_master_size: 0, ignored_missing_kid: 0,
+      },
+      can_apply: true,
+      inseam_overrides: {
+        INS1: { target: 'notes', value: '78cm-edit' },
+        INS2: { target: 'inseam', value: '81' },
+      },
+    })
+  }
+  return basePreview([
+    errorLine({
+      row: 2,
+      reason: '総丈が数値ではありません',
+      barcode: 'INS1',
+      kid: 'K1',
+      customer_name: 'ダミー商事',
+      wearer_name: '山田',
+      employee_code: 'E1',
+      old_product_code: 'OLD-01',
+      old_product_name: '冬ジャンパー',
+      old_size: 'M',
+      inseam: '78cm',
+    }),
+    errorLine({
+      row: 3,
+      reason: '総丈が数値ではありません',
+      barcode: 'INS2',
+      kid: 'K1',
+      customer_name: 'ダミー商事',
+      wearer_name: '山田',
+      employee_code: 'E1',
+      old_product_code: 'OLD-01',
+      old_product_name: '冬ジャンパー',
+      old_size: 'M',
+      inseam: '81cm',
     }),
   ])
 }
@@ -172,9 +260,10 @@ function makeFetch(state) {
       state.ignoredCalls.push(body)
       if (body.action === 'add') state.ignored = true
       if (body.action === 'remove') state.ignored = false
+      const ignoredKids = state.mode === 'kid-bulk' ? ['NOBODY', 'OTHER'] : ['NOBODY']
       return {
         ok: true,
-        json: async () => ({ ok: true, ignored_kids: state.ignored ? ['NOBODY'] : [] }),
+        json: async () => ({ ok: true, ignored_kids: state.ignored ? ignoredKids : [] }),
       }
     }
     if (u === '/api/rental/idcode_import_preview') {
@@ -182,7 +271,15 @@ function makeFetch(state) {
       const body = JSON.parse(opts.body)
       state.previewBodies.push(body)
       if (state.mode === 'kid') return { ok: true, json: async () => missingKidPreview(state.ignored) }
+      if (state.mode === 'kid-bulk') return { ok: true, json: async () => missingKidBulkPreview(state.ignored) }
       const overrides = body.inseam_overrides || {}
+      if (state.mode === 'inseam-bulk') {
+        const first = overrides.INS1 || {}
+        const second = overrides.INS2 || {}
+        const fixed = first.target === 'notes' && first.value === '78cm-edit'
+          && second.target === 'inseam' && second.value === '81'
+        return { ok: true, json: async () => inseamBulkPreview(fixed) }
+      }
       const fixed = !!(overrides.INS1 && overrides.INS1.target === 'inseam' && overrides.INS1.value === '78')
       return { ok: true, json: async () => inseamPreview(fixed) }
     }
@@ -198,6 +295,7 @@ async function boot(state) {
     this.open = false
     this.dispatchEvent(new window.Event('close'))
   }
+  window.confirm = () => true
   window.fetch = makeFetch(state)
   window.history.replaceState = () => {}
   window.history.pushState = () => {}
@@ -218,7 +316,7 @@ async function chooseFile(window, $) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_idcode_error_actions'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_idcode_error_bulk'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
 
   const kidState = { mode: 'kid', ignored: false, ignoredCalls: [], previewBodies: [] }
@@ -267,7 +365,9 @@ async function chooseFile(window, $) {
   assert.ok(apply)
   assert.strictEqual(apply.textContent, '適用')
   assert.deepStrictEqual([...target.options].map((opt) => opt.textContent), ['総丈に登録', '備考に登録'])
+  assert.strictEqual(target.value, 'notes')
   assert.strictEqual(value.value, '78cm')
+  target.value = 'inseam'
   value.value = '78'
   apply.click()
   await settle()
@@ -291,7 +391,66 @@ async function chooseFile(window, $) {
   const afterCancel = inseamState.previewBodies[inseamState.previewBodies.length - 1]
   assert.deepStrictEqual(afterCancel.inseam_overrides, {})
   assert.ok(inseamApp.document.querySelector('[data-idcode-inseam-apply="INS1"]'))
+  assert.strictEqual(inseamApp.document.querySelector('[data-idcode-inseam-target="INS1"]').value, 'notes')
   assert.strictEqual(inseamApp.document.querySelector('[data-idcode-inseam-overrides]'), null)
+
+  const bulkInseamState = { mode: 'inseam-bulk', ignored: false, ignoredCalls: [], previewBodies: [] }
+  const bulkInseamApp = await boot(bulkInseamState)
+  await chooseFile(bulkInseamApp.window, bulkInseamApp.$)
+  assert.strictEqual(bulkInseamApp.$('#error').textContent, '', bulkInseamApp.$('#error').textContent)
+  const bulkTarget = bulkInseamApp.document.querySelector('[data-idcode-inseam-bulk-target]')
+  const applyAll = bulkInseamApp.document.querySelector('[data-idcode-inseam-apply-all]')
+  const rowTargets = [...bulkInseamApp.document.querySelectorAll('[data-idcode-inseam-target]')]
+  const rowValues = [...bulkInseamApp.document.querySelectorAll('[data-idcode-inseam-value]')]
+  assert.ok(bulkTarget)
+  assert.ok(applyAll)
+  assert.strictEqual(bulkTarget.value, 'notes')
+  assert.deepStrictEqual([...bulkTarget.options].map((opt) => opt.textContent), ['備考に登録', '総丈に登録'])
+  assert.strictEqual(applyAll.textContent, '総丈エラーを一括適用（2件）')
+  assert.strictEqual(rowTargets.length, 2)
+  assert.deepStrictEqual(rowTargets.map((sel) => sel.value), ['notes', 'notes'])
+  assert.deepStrictEqual(rowValues.map((input) => input.value), ['78cm', '81cm'])
+  rowValues[0].value = '78cm-edit'
+  rowValues[1].value = '81'
+  bulkTarget.value = 'inseam'
+  bulkTarget.dispatchEvent(new bulkInseamApp.window.Event('change', { bubbles: true }))
+  assert.deepStrictEqual(
+    [...bulkInseamApp.document.querySelectorAll('[data-idcode-inseam-target]')].map((sel) => sel.value),
+    ['inseam', 'inseam'],
+  )
+  assert.deepStrictEqual(
+    [...bulkInseamApp.document.querySelectorAll('[data-idcode-inseam-value]')].map((input) => input.value),
+    ['78cm-edit', '81'],
+  )
+  bulkInseamApp.document.querySelector('[data-idcode-inseam-target="INS1"]').value = 'notes'
+  const previewCountBeforeApply = bulkInseamState.previewBodies.length
+  applyAll.click()
+  await settle()
+  assert.strictEqual(bulkInseamState.previewBodies.length, previewCountBeforeApply + 1)
+  const bulkPreview = bulkInseamState.previewBodies[bulkInseamState.previewBodies.length - 1]
+  assert.deepStrictEqual(bulkPreview.inseam_overrides, {
+    INS1: { target: 'notes', value: '78cm-edit' },
+    INS2: { target: 'inseam', value: '81' },
+  })
+  assert.strictEqual(bulkInseamApp.document.querySelector('[data-idcode-inseam-apply-all]'), null)
+  assert.strictEqual(bulkInseamApp.document.querySelector('[data-idcode-inseam-overrides]').textContent, '総丈修正済み（2件）')
+
+  const bulkKidState = { mode: 'kid-bulk', ignored: false, ignoredCalls: [], previewBodies: [] }
+  const bulkKidApp = await boot(bulkKidState)
+  await chooseFile(bulkKidApp.window, bulkKidApp.$)
+  assert.strictEqual(bulkKidApp.$('#error').textContent, '', bulkKidApp.$('#error').textContent)
+  const ignoreAll = bulkKidApp.document.querySelector('[data-idcode-ignore-kid-all]')
+  assert.ok(ignoreAll)
+  assert.strictEqual(ignoreAll.textContent, '表示中の未登録KIDを一括除外（2件）')
+  assert.strictEqual(bulkKidApp.document.querySelectorAll('[data-idcode-ignore-kid]').length, 3)
+  const previewCountBeforeIgnore = bulkKidState.previewBodies.length
+  ignoreAll.click()
+  await settle()
+  assert.deepStrictEqual(bulkKidState.ignoredCalls, [{ action: 'add', kids: ['NOBODY', 'OTHER'] }])
+  assert.strictEqual(bulkKidState.previewBodies.length, previewCountBeforeIgnore + 1)
+  assert.strictEqual(bulkKidApp.document.querySelectorAll('[data-idcode-ignore-kid]').length, 0)
+  assert.strictEqual(bulkKidApp.document.querySelector('[data-idcode-ignore-kid-all]'), null)
+  assert.strictEqual(bulkKidApp.document.querySelector('[data-idcode-ignored-kids]').textContent, '確認済みKID（2件）')
 
   console.log('ok')
 })().catch((err) => {
