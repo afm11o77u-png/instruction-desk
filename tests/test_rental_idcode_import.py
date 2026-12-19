@@ -1797,7 +1797,7 @@ class IdcodeImportLimitTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         app = (root / 'rental_management' / 'app.js').read_text(encoding='utf-8')
         html = (root / 'rental_management' / 'index.html').read_text(encoding='utf-8')
-        self.assertIn('/rental/app.js?v=20261219_idcode_skip_product', html)
+        self.assertIn('/rental/app.js?v=20261219_idcode_size_resolve', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertIn('idcodeFile.size > 15000000', app)
         self.assertIn('識別コードマスタは15MB以下にしてください。', app)
@@ -2064,6 +2064,170 @@ class IdcodeCompanyContractPickTest(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(loan, self.sapporo_id)
         self.assertEqual(mapped, self.company_id)
+
+
+class IdcodeSizeResolveTest(unittest.TestCase):
+    """識別コード取込のサイズ解決。ダミーデータのみ。"""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = Path(self.temp.name) / 'rental.sqlite3'
+        r.initialize(self.path)
+        self.data = dict(
+            customers=[dict(id=1, name='会社A', customerCode='A')],
+            products=[
+                dict(id=1, code='P1', name='白衣在庫', color='白', sizes=['M', 'L']),
+                dict(id=2, code='P2', name='別商品在庫', color='紺', sizes=['S', 'XL']),
+            ],
+            handles=[
+                dict(id=10, customer_id=1, product_id=1, embroidery=''),
+                dict(id=20, customer_id=1, product_id=2, embroidery=''),
+            ],
+            sites=[],
+            presets=[],
+            productDisplay={},
+        )
+        now = '2026-01-01T00:00:00'
+        with r.connection(self.path) as c:
+            c.execute(
+                "INSERT INTO contracts(customer_id,name,kind,start_date,end_date,notes,active,source_ref,version,created_at,updated_at,external_key,service_type) "
+                "VALUES(1,'契約','個人レンタル','2026-01-01','','',1,NULL,1,?,?,NULL,'レンタル')",
+                (now, now),
+            )
+            cid = c.execute('SELECT id FROM contracts').fetchone()[0]
+            c.execute('INSERT INTO contract_lines(contract_id,customer_product_id,product_id,quantity) VALUES(?,?,?,?)', (cid, 10, 1, 3))
+            c.execute('INSERT INTO contract_lines(contract_id,customer_product_id,product_id,quantity) VALUES(?,?,?,?)', (cid, 20, 2, 3))
+            c.execute(
+                "INSERT INTO wearers(customer_id,employee_code,name,status,version,created_at,updated_at,external_key) "
+                "VALUES(1,'E1','山田','在籍',1,?,?,?)",
+                (now, now, 'oldkid:K1'),
+            )
+            wid = c.execute('SELECT id FROM wearers').fetchone()[0]
+            c.execute('INSERT INTO wearer_contracts VALUES(?,?)', (wid, cid))
+            c.commit()
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def _table(self, rows):
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        _raw, _sheet, table = legacy.read_table(
+            _b64(blob), 'id.xlsx',
+            required=idcode.REQUIRED_HEADERS, optional=(),
+            preferred_sheet=idcode.IDCODE_SHEET, label='識別コードマスタ',
+        )
+        return table
+
+    def test_resolve_size_keep_old_or_foreign_size_rematches_stock(self):
+        product = dict(sizes=['M', 'L'])
+        self.assertEqual(idcode.resolve_size(product, 'M', idcode.KEEP_OLD_SIZE), 'M')
+        self.assertEqual(idcode.resolve_size(product, 'Ｍ', idcode.KEEP_OLD_SIZE), 'M')
+        self.assertEqual(idcode.resolve_size(product, ' m ', idcode.KEEP_OLD_SIZE), 'M')
+        self.assertEqual(idcode.resolve_size(product, 'M', 'S'), 'M')
+        self.assertEqual(idcode.resolve_size(product, 'Ｍ', 'XL'), 'M')
+        self.assertEqual(idcode.resolve_size(product, 'M', ''), 'M')
+        self.assertEqual(idcode.resolve_size(product, 'M', None), 'M')
+
+    def test_resolve_size_keeps_explicit_stock_assignment(self):
+        product = dict(sizes=['M', 'L'])
+        self.assertEqual(idcode.resolve_size(product, 'M', 'L'), 'L')
+        self.assertEqual(idcode.resolve_size(product, 'Ｍ', 'L'), 'L')
+
+    def test_resolve_size_unmatched_keeps_old(self):
+        product = dict(sizes=['M', 'L'])
+        self.assertEqual(idcode.resolve_size(product, 'LL', idcode.KEEP_OLD_SIZE), idcode.KEEP_OLD_SIZE)
+        self.assertEqual(idcode.resolve_size(product, 'LL', 'S'), idcode.KEEP_OLD_SIZE)
+        self.assertEqual(idcode.resolve_size(product, 'LL', ''), idcode.KEEP_OLD_SIZE)
+        self.assertEqual(idcode.resolve_size(product, '', idcode.KEEP_OLD_SIZE), '')
+        self.assertEqual(idcode.resolve_size(product, '', 'S'), '')
+
+    def test_build_plan_stale_keep_old_or_foreign_size_resolves_to_stock(self):
+        table = self._table([
+            _id_row(MasterCode='SZ1', KID='K1', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01'),
+            _id_row(MasterCode='SZ2', KID='K1', 商品コード='OP1', サイズ='Ｍ', 登録年月日='2024-01-02'),
+            _id_row(MasterCode='SZ3', KID='K1', 商品コード='OP1', サイズ='m', 登録年月日='2024-01-03'),
+        ])
+        for mapped in (idcode.KEEP_OLD_SIZE, 'S', 'XL'):
+            plan = idcode.build_plan(
+                self.path, self.data, table, {},
+                product_map={'1|OP1': 10},
+                size_map={'1|OP1|M': mapped, '1|OP1|m': mapped},
+            )
+            group = next(g for g in plan['product_groups'] if g['old_product_code'] == 'OP1')
+            by_old = {s['old_size']: s for s in group['sizes']}
+            self.assertEqual(by_old['M']['size'], 'M', mapped)
+            self.assertFalse(by_old['M']['needs_pick'], mapped)
+            self.assertEqual(by_old['m']['size'], 'M', mapped)
+            self.assertFalse(by_old['m']['needs_pick'], mapped)
+            self.assertEqual(plan['counts']['unresolved_sizes'], 0, mapped)
+            self.assertEqual(plan['counts']['off_master_size'], 0, mapped)
+            self.assertEqual(plan['size_map'].get('1|OP1|M'), 'M', mapped)
+            self.assertEqual(plan['size_map'].get('1|OP1|m'), 'M', mapped)
+
+    def test_build_plan_keeps_explicit_other_stock_size(self):
+        table = self._table([
+            _id_row(MasterCode='SZL', KID='K1', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01'),
+        ])
+        plan = idcode.build_plan(
+            self.path, self.data, table, {},
+            product_map={'1|OP1': 10},
+            size_map={'1|OP1|M': 'L'},
+        )
+        group = next(g for g in plan['product_groups'] if g['old_product_code'] == 'OP1')
+        by_old = {s['old_size']: s for s in group['sizes']}
+        self.assertEqual(by_old['M']['size'], 'L')
+        self.assertFalse(by_old['M']['needs_pick'])
+        self.assertEqual(plan['size_map'].get('1|OP1|M'), 'L')
+        self.assertEqual(plan['actions'][0]['payload']['size'], 'L')
+
+    def test_build_plan_unmatched_size_still_needs_pick(self):
+        table = self._table([
+            _id_row(MasterCode='SZX', KID='K1', 商品コード='OP1', サイズ='LL', 登録年月日='2024-01-01'),
+        ])
+        plan = idcode.build_plan(
+            self.path, self.data, table, {},
+            product_map={'1|OP1': 10},
+            size_map={'1|OP1|LL': 'S'},
+        )
+        group = next(g for g in plan['product_groups'] if g['old_product_code'] == 'OP1')
+        by_old = {s['old_size']: s for s in group['sizes']}
+        self.assertEqual(by_old['LL']['size'], idcode.KEEP_OLD_SIZE)
+        self.assertTrue(by_old['LL']['needs_pick'])
+        self.assertEqual(plan['size_map'].get('1|OP1|LL'), idcode.KEEP_OLD_SIZE)
+        self.assertEqual(plan['counts']['off_master_size'], 1)
+
+    def test_build_plan_skip_and_custom_item_unchanged(self):
+        now = '2026-01-01T00:00:00'
+        with r.connection(self.path) as c:
+            c.execute(
+                "INSERT INTO contracts(customer_id,name,kind,start_date,end_date,notes,active,source_ref,version,created_at,updated_at,external_key,service_type) "
+                "VALUES(1,'CL白衣','その他','2026-01-01','','',1,NULL,1,?,?,NULL,'CL')",
+                (now, now),
+            )
+            cl_id = c.execute("SELECT id FROM contracts WHERE name='CL白衣'").fetchone()[0]
+            c.execute(
+                'INSERT INTO contract_custom_lines(contract_id,item_key,display_name) VALUES(?,?,?)',
+                (cl_id, 'cl:白衣', '白衣'),
+            )
+            c.commit()
+        table = self._table([
+            _id_row(MasterCode='SK1', KID='K1', 商品コード='OPSKIP', サイズ='M', 登録年月日='2024-01-01'),
+            _id_row(MasterCode='CL1', KID='K1', 商品コード='OPCL', サイズ='LL', 登録年月日='2024-01-02'),
+        ])
+        skipped = idcode.build_plan(
+            self.path, self.data, table, {},
+            product_map={'1|OPSKIP': idcode.SKIP_PRODUCT, '1|OPCL': 'cl:白衣'},
+            size_map={'1|OPSKIP|M': idcode.KEEP_OLD_SIZE, '1|OPCL|LL': idcode.KEEP_OLD_SIZE},
+        )
+        skip_group = next(g for g in skipped['product_groups'] if g['old_product_code'] == 'OPSKIP')
+        self.assertTrue(skip_group.get('excluded'))
+        self.assertEqual(skip_group['selected_label'], '取り込まない')
+        custom_group = next(g for g in skipped['product_groups'] if g['old_product_code'] == 'OPCL')
+        self.assertTrue(custom_group['is_custom'])
+        self.assertEqual(custom_group['sizes'][0]['size'], 'LL')
+        self.assertFalse(custom_group['sizes'][0]['needs_pick'])
+        self.assertEqual(skipped['counts']['skip_excluded'], 1)
+        self.assertEqual(skipped['counts']['import_new'], 1)
 
 
 if __name__ == '__main__':

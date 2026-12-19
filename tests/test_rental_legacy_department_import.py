@@ -899,7 +899,7 @@ class DepartmentImportTest(unittest.TestCase):
         self.assertIn('id="legacy-dept-customer-file"', html)
         self.assertIn('id="legacy-dept-contract-file"', html)
         self.assertIn('id="legacy-dept-preview"', html)
-        self.assertIn('/rental/app.js?v=20261219_idcode_skip_product', html)
+        self.assertIn('/rental/app.js?v=20261219_idcode_size_resolve', html)
         self.assertIn('/rental/style.css?v=20261219_top_nav_left', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertIn('legacy_department_import_preview', app)

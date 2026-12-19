@@ -507,21 +507,19 @@ def clip_size(value):
 
 
 def resolve_size(product, old_size, size_map_entry):
-    """Return selected token: stock size, KEEP_OLD_SIZE, or ''."""
+    """Return selected token: stock size, KEEP_OLD_SIZE, or ''.
+
+    明示的な在庫サイズ割り当ては維持する。KEEP_OLD_SIZE や現在の商品に無いサイズが
+    size_map に残っていても、旧サイズが在庫サイズに一致すればそちらを返す。
+    """
     sizes = list((product or {}).get('sizes') or [])
-    if size_map_entry == KEEP_OLD_SIZE:
-        return KEEP_OLD_SIZE if clip_size(old_size) else ''
-    if size_map_entry:
-        if size_map_entry in sizes:
-            return size_map_entry
-        # Distinguishable keep-old stored as sentinel only; stray values fall back to keep-old.
-        return KEEP_OLD_SIZE if clip_size(old_size) or clip_size(size_map_entry) else ''
+    if size_map_entry and size_map_entry != KEEP_OLD_SIZE and size_map_entry in sizes:
+        return size_map_entry
     old_n = normalize_size(old_size)
-    if not old_n:
-        return ''
-    for size in sizes:
-        if normalize_size(size) == old_n:
-            return size
+    if old_n:
+        for size in sizes:
+            if normalize_size(size) == old_n:
+                return size
     return KEEP_OLD_SIZE if clip_size(old_size) else ''
 
 
