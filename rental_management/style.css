@@ -201,3 +201,22 @@ button.danger:hover:not(:disabled){background:#fdecea}
 #wearer-reset-dialog{max-width:720px}
 #wearer-reset-dialog .dialog-header h2{min-width:0}
 #wearer-reset-dialog .dialog-header button{flex:none;white-space:nowrap}
+
+.wearers-split{display:grid;grid-template-columns:minmax(260px,340px) minmax(0,1fr);gap:16px;align-items:start}
+.wearers-list{min-width:0;min-height:0}
+.wearers-list .table-wrap{max-height:calc(100dvh - 280px);overflow:auto}
+.wearers-list .pagination{margin:12px 0 0}
+.wearers-list table{table-layout:fixed;font-size:13px}
+.wearers-list th,.wearers-list td{padding:8px 8px}
+.wearers-list .wearer-name{white-space:normal;min-width:0;overflow-wrap:anywhere}
+.wearers-list .wearer-count,.wearers-list .wearer-status{width:4.5rem;white-space:nowrap;text-align:center}
+#rows tr[data-select-wearer]{cursor:pointer}
+#rows tr[data-select-wearer]:hover{background:#e7f3ea}
+#rows tr.selected-wearer,#rows tr.selected-wearer:hover{background:#d7eadf;box-shadow:inset 3px 0 #236c4a}
+#rows tr[data-select-wearer]:focus{outline:2px solid #287050;outline-offset:-2px}
+.wearers-split>.uniforms-panel{margin-top:0;min-width:0;max-height:calc(100dvh - 280px);overflow:auto}
+@media(max-width:960px){
+  .wearers-split{grid-template-columns:minmax(0,1fr)}
+  .wearers-list .table-wrap,.wearers-split>.uniforms-panel{max-height:none}
+  .wearers-split>.uniforms-panel{margin-top:16px}
+}

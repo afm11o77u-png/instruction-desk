@@ -223,7 +223,9 @@ const countsSome = {
   assert.strictEqual($('[name=site_id]').value, 'site-b')
   $('#editor-close').click()
 
-  document.querySelector('[data-edit-wearer="7"]').click()
+  document.querySelector('[data-select-wearer="7"]').click()
+  await settle()
+  document.querySelector('#uniforms-wearer-actions [data-edit-wearer="7"]').click()
   await settle()
   assert.strictEqual($('[name=site_id]').value, 'site-a')
   $('#editor-close').click()

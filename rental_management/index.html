@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261219_rental_top_nav">
+  <link rel="stylesheet" href="/rental/style.css?v=20261219_wearer_split">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261213_ws_registry">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -185,28 +185,32 @@
             <label>状態<select id="status"></select></label>
             <span id="result-count" role="status"></span>
           </div>
-          <div class="table-wrap">
-            <table>
-              <thead id="head"></thead>
-              <tbody id="rows"></tbody>
-            </table>
-          </div>
-          <div class="pagination">
-            <button id="prev" type="button">前へ</button>
-            <span id="page-label"></span>
-            <button id="next" type="button">次へ</button>
-          </div>
-          <section id="uniforms-panel" class="uniforms-panel" hidden>
-            <div class="section-title">
-              <div>
-                <h3 id="uniforms-wearer-title">着用者を選ぶと、使っている制服が表示されます</h3>
-                <p id="uniforms-wearer-meta" class="muted"></p>
+          <div class="wearers-split">
+            <div class="wearers-list">
+              <div class="table-wrap">
+                <table>
+                  <thead id="head"></thead>
+                  <tbody id="rows"></tbody>
+                </table>
               </div>
-              <div id="uniforms-wearer-actions" class="uniforms-actions"></div>
+              <div class="pagination">
+                <button id="prev" type="button">前へ</button>
+                <span id="page-label"></span>
+                <button id="next" type="button">次へ</button>
+              </div>
             </div>
-            <div id="uniforms-active" class="table-wrap"></div>
-            <div id="uniforms-issue" class="uniforms-issue" hidden></div>
-          </section>
+            <section id="uniforms-panel" class="uniforms-panel" hidden>
+              <div class="section-title">
+                <div>
+                  <h3 id="uniforms-wearer-title">着用者を選ぶと、使っている制服が表示されます</h3>
+                  <p id="uniforms-wearer-meta" class="muted"></p>
+                </div>
+                <div id="uniforms-wearer-actions" class="uniforms-actions"></div>
+              </div>
+              <div id="uniforms-active" class="table-wrap"><p class="empty muted">左の一覧から着用者をクリックしてください。</p></div>
+              <div id="uniforms-issue" class="uniforms-issue" hidden></div>
+            </section>
+          </div>
           <section id="unassigned-panel" class="unassigned-panel" hidden>
             <div class="section-title">
               <div>
@@ -373,7 +377,7 @@
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261207_idcode2"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
-  <script src="/rental/app.js?v=20261219_wearer_site_picker"></script>
+  <script src="/rental/app.js?v=20261219_wearer_split"></script>
   <script src="/workspace-switcher.js?v=20261213_ws_registry"></script>
   <script src="/view-as-banner.js"></script>
 </body>
