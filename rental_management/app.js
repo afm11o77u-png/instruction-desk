@@ -4053,6 +4053,39 @@
     if (!dlg.open) dlg.showModal();
   }
 
+  function idcodeGroupUnresolvedProduct(g) {
+    return !g?.excluded && !g?.is_custom && !g?.customer_product_id;
+  }
+
+  function idcodeSizeNeedsPickUnresolved(g, s) {
+    return !g?.excluded && !g?.is_custom && !!s?.needs_pick && !String(s.size ?? '');
+  }
+
+  function idcodeGroupUnresolvedSize(g) {
+    return (g?.sizes || []).some((s) => idcodeSizeNeedsPickUnresolved(g, s));
+  }
+
+  function idcodeApplyBlockReason(p) {
+    if (!p) return '';
+    if (p.can_apply && !idcodePreviewDirty) return '';
+    if (idcodePreviewDirty) {
+      return '未反映の変更があるため、先に「プレビューを更新」を押してください。';
+    }
+    const n = p.counts || {};
+    const products = Number(n.unresolved_products) || 0;
+    const sizes = Number(n.unresolved_sizes) || 0;
+    if (products > 0 && sizes > 0) {
+      return `未対応の商品が${products}件・サイズが${sizes}件残っているため取り込めません。`;
+    }
+    if (products > 0) {
+      return `未対応の商品が${products}件残っているため取り込めません。`;
+    }
+    if (sizes > 0) {
+      return `未対応のサイズが${sizes}件残っているため取り込めません。`;
+    }
+    return '取り込み対象が0件のため取り込めません。';
+  }
+
   function renderIdcodePreview() {
     const out = $('#idcode-import-result');
     if (!out) return;
@@ -4093,8 +4126,13 @@
         const sizeCount = Number(s.count);
         const count = Number.isFinite(sizeCount) ? sizeCount : (Array.isArray(s.lines) ? s.lines.length : 0);
         const selected = String(s.size ?? '');
-        return `<div class="legacy-import-size-pick"><label>${esc(s.old_size || '(空)')}
-          <select data-idcode-size="${esc(sizeKey)}|${esc(s.old_size)}">
+        const sizeUnresolved = idcodeSizeNeedsPickUnresolved(g, s);
+        const sizePickClass = sizeUnresolved
+          ? 'legacy-import-size-pick idcode-size-pick-unresolved'
+          : 'legacy-import-size-pick';
+        const sizeSelectClass = sizeUnresolved ? ' class="idcode-size-pick-unresolved"' : '';
+        return `<div class="${sizePickClass}"><label>${esc(s.old_size || '(空)')}
+          <select data-idcode-size="${esc(sizeKey)}|${esc(s.old_size)}"${sizeSelectClass}>
             <option value="">サイズを選ぶ</option>
             ${(s.options || []).map((o) => {
               const label = o === keepOld ? '旧サイズのまま（在庫にないサイズ）' : o;
@@ -4117,9 +4155,15 @@
       const mergeBtn = g.site_split
         ? `<button type="button" data-idcode-merge-site="${esc(idcodeBaseKey(g))}">まとめる</button>`
         : '';
-      return `<div class="legacy-import-map-row">
+      const productUnresolved = idcodeGroupUnresolvedProduct(g);
+      const rowUnresolved = productUnresolved || idcodeGroupUnresolvedSize(g);
+      const rowClass = rowUnresolved
+        ? 'legacy-import-map-row idcode-map-row-unresolved'
+        : 'legacy-import-map-row';
+      const labelClass = productUnresolved ? ' class="idcode-map-label-unresolved"' : '';
+      return `<div class="${rowClass}">
         <div><strong>${esc(g.customer_name)}</strong>${siteBadge}<small>${esc(g.old_product_code)} ${esc(g.old_product_name || '')}${kind ? '・' + esc(kind) : ''}・${g.count}件</small>${idcodePriceSummaryHtml(g)}</div>
-        <div>${esc(idcodeMappingLabel(g))}</div>
+        <div${labelClass}>${esc(idcodeMappingLabel(g))}</div>
         <div class="idcode-map-actions">
           <button type="button" data-idcode-product="${esc(key)}" data-idcode-cid="${g.customer_id}">商品を選ぶ</button>
           <button type="button" data-idcode-detail="${esc(key)}">内訳</button>
@@ -4135,6 +4179,10 @@
         </div>`
       : '';
     const refreshClass = idcodePreviewDirty ? ' class="primary idcode-preview-refresh-hot"' : '';
+    const applyReason = idcodeApplyBlockReason(p);
+    const applyReasonHtml = applyReason
+      ? `<p class="idcode-apply-block-reason">${esc(applyReason)}</p>`
+      : '';
     out.innerHTML = `
       <p class="legacy-import-summary">総行 ${n.rows || 0} ／ 取込 ${n.import_new || 0} ／ 削除 ${n.deleted || 0} ／ 衝突 ${n.skip_conflict || 0} ／ 取り込まない ${n.skip_excluded || 0} ／ エラー ${n.errors || 0} ／ 未対応商品 ${n.unresolved_products || 0}・サイズ ${n.unresolved_sizes || 0} ／ 在庫にないサイズで取り込む：${n.off_master_size || 0}枚</p>
       ${dirtyNotice}
@@ -4145,7 +4193,8 @@
         <button type="button" class="primary" id="idcode-import-apply" ${p.can_apply && !idcodeBusy && !idcodePreviewDirty ? '' : 'disabled'}>この内容で取り込む</button>
         <button type="button" id="idcode-import-refresh"${refreshClass}>プレビューを更新</button>
         <button type="button" id="idcode-import-clear">やめる</button>
-      </div>`;
+      </div>
+      ${applyReasonHtml}`;
     out.querySelectorAll('[data-idcode-product]').forEach((btn) => {
       btn.addEventListener('click', () => openIdcodeProductPick(btn.getAttribute('data-idcode-product'), Number(btn.getAttribute('data-idcode-cid'))));
     });
