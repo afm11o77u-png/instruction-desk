@@ -208,8 +208,8 @@ function pinScroll(wrap, value) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_idcode_inseam_text_and_return_flag'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261219_top_nav_left'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_idcode_size_keep_picker_card'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261220_idcode_size_keep_picker_card'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(!HTML_RAW.includes('20261219_wearer_site_picker'))
   assert.ok(!HTML_RAW.includes('20261219_rental_top_nav'))

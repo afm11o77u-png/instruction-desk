@@ -649,6 +649,14 @@ def clip_size(value):
     return normalize_text(value)[:40]
 
 
+def old_size_matches_stock(product, old_size):
+    """True when the old size normalizes to one of the product stock sizes."""
+    old_n = normalize_size(old_size)
+    if not product or not old_n:
+        return False
+    return any(normalize_size(size) == old_n for size in (product.get('sizes') or []))
+
+
 def resolve_size(product, old_size, size_map_entry):
     """Return selected token: stock size, KEEP_OLD_SIZE, or ''.
 
@@ -2518,7 +2526,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                 if product and not resolved:
                     unresolved_sizes += 1
                 stock = list(product.get('sizes') or []) if product else []
-                needs_pick = bool(product and resolved == KEEP_OLD_SIZE)
+                needs_pick = bool(product and not old_size_matches_stock(product, old_size))
                 size_choice = dict(
                     old_size=old_size,
                     size=resolved or '',

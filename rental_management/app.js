@@ -4086,12 +4086,13 @@
           : '';
         const sizeCount = Number(s.count);
         const count = Number.isFinite(sizeCount) ? sizeCount : (Array.isArray(s.lines) ? s.lines.length : 0);
-        return `<div><label>${esc(s.old_size || '(空)')}
+        const selected = String(s.size ?? '');
+        return `<div class="legacy-import-size-pick"><label>${esc(s.old_size || '(空)')}
           <select data-idcode-size="${esc(sizeKey)}|${esc(s.old_size)}">
             <option value="">サイズを選ぶ</option>
             ${(s.options || []).map((o) => {
               const label = o === keepOld ? '旧サイズのまま（在庫にないサイズ）' : o;
-              return `<option value="${esc(o)}"${o === s.size ? ' selected' : ''}>${esc(label)}</option>`;
+              return `<option value="${esc(o)}"${o === selected ? ' selected' : ''}>${esc(label)}</option>`;
             }).join('')}
           </select></label> <button type="button" data-idcode-size-detail="${esc(key)}" data-idcode-size-value="${esc(s.old_size)}">内訳（${count}件）</button>${rowNote}</div>`;
       }).join('');

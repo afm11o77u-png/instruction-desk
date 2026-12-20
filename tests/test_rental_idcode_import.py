@@ -2086,7 +2086,7 @@ class IdcodeImportLimitTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         app = (root / 'rental_management' / 'app.js').read_text(encoding='utf-8')
         html = (root / 'rental_management' / 'index.html').read_text(encoding='utf-8')
-        self.assertIn('/rental/app.js?v=20261220_idcode_inseam_text_and_return_flag', html)
+        self.assertIn('/rental/app.js?v=20261220_idcode_size_keep_picker_card', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertIn('idcodeFile.size > 15000000', app)
         self.assertIn('識別コードマスタは15MB以下にしてください。', app)
@@ -2732,6 +2732,60 @@ class IdcodeSizeResolveTest(unittest.TestCase):
         self.assertTrue(by_old['LL']['needs_pick'])
         self.assertEqual(plan['size_map'].get('1|OP1|LL'), idcode.KEEP_OLD_SIZE)
         self.assertEqual(plan['counts']['off_master_size'], 1)
+
+    def test_old_size_matches_stock_uses_normalized_inventory_sizes(self):
+        product = dict(sizes=['M', 'L'])
+        self.assertTrue(idcode.old_size_matches_stock(product, 'M'))
+        self.assertTrue(idcode.old_size_matches_stock(product, 'Ｍ'))
+        self.assertTrue(idcode.old_size_matches_stock(product, ' m '))
+        self.assertFalse(idcode.old_size_matches_stock(product, 'LL'))
+        self.assertFalse(idcode.old_size_matches_stock(product, ''))
+        self.assertFalse(idcode.old_size_matches_stock(None, 'M'))
+
+    def test_assigned_off_master_size_keeps_picker_and_is_not_counted(self):
+        table = self._table([
+            _id_row(MasterCode='SZM', KID='K1', 商品コード='OP1', サイズ='M', 登録年月日='2024-01-01'),
+            _id_row(MasterCode='SZLL1', KID='K1', 商品コード='OP1', サイズ='LL', 登録年月日='2024-01-02'),
+            _id_row(MasterCode='SZLL2', KID='K1', 商品コード='OP1', サイズ='LL', 登録年月日='2024-01-03'),
+        ])
+        plan = idcode.build_plan(
+            self.path, self.data, table, {},
+            product_map={'1|OP1': 10},
+            size_map={'1|OP1|LL': 'L'},
+        )
+        group = next(g for g in plan['product_groups'] if g['old_product_code'] == 'OP1')
+        by_old = {s['old_size']: s for s in group['sizes']}
+        self.assertEqual(by_old['M']['size'], 'M')
+        self.assertFalse(by_old['M']['needs_pick'])
+        self.assertNotIn('count', by_old['M'])
+        self.assertNotIn('lines', by_old['M'])
+        self.assertEqual(by_old['LL']['size'], 'L')
+        self.assertTrue(by_old['LL']['needs_pick'])
+        self.assertIn('L', by_old['LL']['options'])
+        self.assertIn(idcode.KEEP_OLD_SIZE, by_old['LL']['options'])
+        self.assertEqual(by_old['LL']['rows'], [3, 4])
+        self.assertEqual(by_old['LL']['count'], 2)
+        self.assertEqual([line['master_code'] for line in by_old['LL']['lines']], ['SZLL1', 'SZLL2'])
+        self.assertEqual(plan['size_map'].get('1|OP1|LL'), 'L')
+        self.assertEqual(plan['counts']['unresolved_sizes'], 0)
+        self.assertEqual(plan['counts']['off_master_size'], 0)
+        self.assertEqual(plan['counts']['import_new'], 3)
+        self.assertTrue(plan['can_apply'])
+        sizes = {action['payload']['barcode']: action['payload']['size'] for action in plan['actions']}
+        self.assertEqual(sizes['SZM'], 'M')
+        self.assertEqual(sizes['SZLL1'], 'L')
+        self.assertEqual(sizes['SZLL2'], 'L')
+        again = idcode.build_plan(
+            self.path, self.data, table, {},
+            product_map={'1|OP1': 10},
+            size_map=plan['size_map'],
+        )
+        again_group = next(g for g in again['product_groups'] if g['old_product_code'] == 'OP1')
+        again_by_old = {s['old_size']: s for s in again_group['sizes']}
+        self.assertEqual(again_by_old['LL']['size'], 'L')
+        self.assertTrue(again_by_old['LL']['needs_pick'])
+        self.assertFalse(again_by_old['M']['needs_pick'])
+        self.assertEqual(again['counts']['off_master_size'], 0)
 
     def test_build_plan_skip_and_custom_item_unchanged(self):
         now = '2026-01-01T00:00:00'
