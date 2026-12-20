@@ -1350,6 +1350,70 @@ def match_contract(c, data, customer_id, department, service_types, site_id=None
     return None, 'ambiguous'
 
 
+def _contract_site_priority(entry, site_id, org):
+    """契約の拠点優先度。自拠点=0、上位ノード=1、会社共通=2。対象外は None。"""
+    node_id = entry.get('node_id')
+    if node_id is None:
+        return 2
+    if site_id and node_id == site_id:
+        return 0
+    if site_id and org and site_id in orgs.descendant_ids(org, [node_id]):
+        return 1
+    return None
+
+
+def match_department_contracts(c, data, customer_id, department, site_id=None, org=None):
+    """着用者の拠点・部署に一致する有効契約ID。取引区分では絞らない。
+
+    同一取引区分では最も具体的な拠点優先度の契約をすべて採用し、
+    重複を除いて contract.id 昇順で返す。部署名が空、または該当なしは []。
+    """
+    if not department:
+        return []
+    key = excel.normalized(department).casefold()
+    if not key:
+        return []
+    scored = []
+    for entry in data.get('common_contracts') or []:
+        if entry.get('customer_id') != customer_id:
+            continue
+        contract = entry.get('contract') or {}
+        if not contract.get('active'):
+            continue
+        if excel.normalized(entry.get('department')).casefold() != key:
+            continue
+        priority = _contract_site_priority(entry, site_id, org)
+        if priority is None:
+            continue
+        row = c.execute(
+            'SELECT id FROM contracts WHERE source_ref=? AND customer_id=? AND active=1',
+            (entry['ref'], customer_id),
+        ).fetchone()
+        if not row:
+            continue
+        scored.append((
+            contract.get('service_type', 'レンタル'),
+            priority,
+            int(row['id']),
+        ))
+    if not scored:
+        return []
+    best_by_type = {}
+    for service_type, priority, _contract_id in scored:
+        current = best_by_type.get(service_type)
+        if current is None or priority < current:
+            best_by_type[service_type] = priority
+    ids = []
+    seen = set()
+    for service_type, priority, contract_id in scored:
+        if priority != best_by_type[service_type] or contract_id in seen:
+            continue
+        seen.add(contract_id)
+        ids.append(contract_id)
+    ids.sort()
+    return ids
+
+
 def _department_tools():
     from rental_management import legacy_department_import as department_import
     return department_import
@@ -1814,20 +1878,10 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
             if service_code and service_code.upper() not in SERVICE_MAP:
                 unknown_types[service_code] += 1
 
-            # 新規は契約を付けない。更新時は既にある紐づけだけ残す。
-            kept_contracts = []
-            if existing:
-                linked = [
-                    row[0] for row in c.execute(
-                        'SELECT contract_id FROM wearer_contracts WHERE wearer_id=? ORDER BY contract_id',
-                        (existing['id'],),
-                    )
-                ]
-                primary = existing.get('contract_id')
-                if primary in linked:
-                    kept_contracts = [primary] + [item for item in linked if item != primary]
-                else:
-                    kept_contracts = linked
+            # 新規・再取込とも、拠点・部署に一致する有効契約で置き換える。
+            matched_contracts = match_department_contracts(
+                c, data, target_cid, department, site_id=site_id, org=org,
+            )
 
             notes = split_notes(cells.get('特記事項'))
             for key, used in notes['flags'].items():
@@ -1853,7 +1907,7 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
                 name_color=notes['name_color'],
                 notes=notes['notes'],
                 site_id=site_id,
-                contract_ids=kept_contracts,
+                contract_ids=matched_contracts,
                 external_key=EXTERNAL_PREFIX + kid,
             )
             if existing:
@@ -2406,6 +2460,20 @@ def _remember_created(data, creates, customer_map, site_by_pending):
     data['sites'] = sites
 
 
+def _refresh_department_contracts(path, data, plan, org):
+    """拠点作成後の実IDで、着用者へ付ける契約を引き直す。"""
+    actions = plan.get('actions') or []
+    if not actions:
+        return
+    with rental.connection(path) as c:
+        for item in actions:
+            payload = item.get('payload') or {}
+            payload['contract_ids'] = match_department_contracts(
+                c, data, payload.get('customer_id'), payload.get('department') or '',
+                site_id=payload.get('site_id'), org=org,
+            )
+
+
 def _import_planned_wearers(path, data, user, plan):
     actions = plan.get('actions') or []
     with rental.connection(path) as connection:
@@ -2460,6 +2528,7 @@ def _apply_with_creates(path, data, user, body, plan, *, backup_dir, org, desk, 
         _rewrite_created_ids(plan, customer_map, site_by_pending)
         _remember_created(data, creates, customer_map, site_by_pending)
         fresh = orgs.read(desk)
+        _refresh_department_contracts(path, data, plan, fresh)
         prepared = None
         rows = plan.get('_department_register') or []
         if rows:

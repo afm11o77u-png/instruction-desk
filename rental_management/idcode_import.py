@@ -3718,14 +3718,21 @@ def _insert_unit_and_loan(c, data, user, item):
         ),
     ).lastrowid
     rental.emit(c, cid, 'loan', loan_id, '取込', user, dict(unit_id=unit_id, wearer_id=wearer['id'], contract_id=contract_id))
-    c.execute(
-        'INSERT OR IGNORE INTO wearer_contracts(wearer_id,contract_id) VALUES(?,?)',
-        (wearer['id'], contract_id),
+    # 使用中のCLバーコードだけ、そのCL契約を着用者へ追記する。
+    in_use = (
+        returned is None
+        and payload.get('loan_mode') != 'closed'
+        and payload.get('status') != '廃棄'
     )
-    c.execute(
-        'UPDATE wearers SET contract_id=? WHERE id=? AND contract_id IS NULL',
-        (contract_id, wearer['id']),
-    )
+    if contract.get('service_type') in ('CL', 'クリーニングのみ') and in_use:
+        c.execute(
+            'INSERT OR IGNORE INTO wearer_contracts(wearer_id,contract_id) VALUES(?,?)',
+            (wearer['id'], contract_id),
+        )
+        c.execute(
+            'UPDATE wearers SET contract_id=? WHERE id=? AND contract_id IS NULL',
+            (contract_id, wearer['id']),
+        )
     return unit_id
 
 

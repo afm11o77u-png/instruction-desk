@@ -847,7 +847,9 @@ class Schema7AndIdcodeTest(unittest.TestCase):
             self.assertNotEqual(loan['contract_id'], cl)
             self.assertEqual(loan['wearer_id'], self.wearer_id)
             links = [row[0] for row in c.execute('SELECT contract_id FROM wearer_contracts WHERE wearer_id=?', (self.wearer_id,))]
-            self.assertEqual(set(links), {lease, self.contract_id})
+            self.assertEqual(set(links), {lease})
+            primary = c.execute('SELECT contract_id FROM wearers WHERE id=?', (self.wearer_id,)).fetchone()[0]
+            self.assertIsNone(primary)
 
     def test_one_wearer_keeps_rental_and_cl_barcodes(self):
         self.data['products'].append(dict(id=2, code='P2', name='CL衣', color='', sizes=['M']))
@@ -901,7 +903,8 @@ class Schema7AndIdcodeTest(unittest.TestCase):
         )
         wearers = r.get(self.path, self.data, dict(entity='wearers'))['rows']
         self.assertEqual(len(wearers), 1)
-        self.assertEqual(set(wearers[0]['contract_ids']), {self.contract_id, cl})
+        self.assertEqual(set(wearers[0]['contract_ids']), {cl})
+        self.assertEqual(wearers[0]['contract_id'], cl)
         with r.connection(self.path) as c:
             loans = {
                 row['barcode']: dict(row)
@@ -1724,6 +1727,154 @@ class Schema7AndIdcodeTest(unittest.TestCase):
         self.assertEqual(row['customer_product_id'], 10)
         self.assertIsNone(row['contract_id'])
         self.assertEqual(loaded[(1, 'OP-OLD')], (None, 10))
+
+    def _wearer_contract_state(self):
+        with r.connection(self.path) as c:
+            links = [
+                row[0] for row in c.execute(
+                    'SELECT contract_id FROM wearer_contracts WHERE wearer_id=? ORDER BY contract_id',
+                    (self.wearer_id,),
+                )
+            ]
+            primary = c.execute('SELECT contract_id FROM wearers WHERE id=?', (self.wearer_id,)).fetchone()[0]
+        return links, primary
+
+    def _apply_idcode_rows(self, rows, product_map, size_map, contract_rows, expected_new):
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        contract = self._contract_file(contract_rows)
+        plan = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='id.xlsx',
+            contract_file=_b64(contract), contract_filename='contract.xlsx',
+            product_map=product_map, size_map=size_map,
+        ))
+        self.assertEqual(plan['counts']['errors'], 0)
+        self.assertEqual(plan['counts']['import_new'], expected_new)
+        result = idcode.apply(
+            self.path, self.data, self.owner,
+            dict(
+                confirm=True, file=_b64(blob), filename='id.xlsx',
+                contract_file=_b64(contract), contract_filename='contract.xlsx',
+                file_hash=plan['file_hash'], product_file_hash='', contract_file_hash=plan['contract_file_hash'],
+                product_map=plan['product_map'], size_map=plan['size_map'],
+                expected=dict(import_new=expected_new, import_update=0, errors=0),
+            ),
+            backup_dir=self.backup,
+        )
+        self.assertEqual(result['saved'], expected_new)
+        return plan
+
+    def test_rental_and_lease_barcodes_do_not_change_wearer_contracts(self):
+        lease = self._add_contract('リース契約', 'リース', 10, 1)
+        now = '2026-01-01T00:00:00'
+        with r.connection(self.path) as c:
+            c.execute('DELETE FROM wearer_contracts')
+            c.execute('UPDATE wearers SET contract_id=NULL WHERE id=?', (self.wearer_id,))
+            c.execute(
+                "INSERT INTO wearers(customer_id,employee_code,name,status,version,created_at,updated_at,external_key) "
+                "VALUES(1,'E2','佐藤','在籍',1,?,?,?)",
+                (now, now, 'oldkid:K2'),
+            )
+            lease_wearer = c.execute("SELECT id FROM wearers WHERE external_key='oldkid:K2'").fetchone()[0]
+            c.commit()
+        before_links, before_primary = self._wearer_contract_state()
+        self.assertEqual(before_links, [])
+        self.assertIsNone(before_primary)
+        self._apply_idcode_rows(
+            [
+                _id_row(MasterCode='RL1', KID='K1', 商品コード='OP-R', サイズ='M', 登録年月日='2024-01-01'),
+                _id_row(MasterCode='LS1', KID='K2', 商品コード='OP-L', サイズ='M', 登録年月日='2024-01-02'),
+            ],
+            {
+                '1|レンタル|OP-R': dict(contract_id=self.contract_id, customer_product_id=10),
+                '1|リース|OP-L': dict(contract_id=lease, customer_product_id=10),
+            },
+            {'1|OP-R|M': 'M', '1|OP-L|M': 'M'},
+            [
+                dict(KID='K1', 契約区分='P', 削除フラグ=''),
+                dict(KID='K2', 契約区分='R', 削除フラグ=''),
+            ],
+            2,
+        )
+        links, primary = self._wearer_contract_state()
+        self.assertEqual(links, [])
+        self.assertIsNone(primary)
+        with r.connection(self.path) as c:
+            lease_links = [
+                row[0] for row in c.execute(
+                    'SELECT contract_id FROM wearer_contracts WHERE wearer_id=?', (lease_wearer,),
+                )
+            ]
+            lease_primary = c.execute('SELECT contract_id FROM wearers WHERE id=?', (lease_wearer,)).fetchone()[0]
+        self.assertEqual(lease_links, [])
+        self.assertIsNone(lease_primary)
+        with r.connection(self.path) as c:
+            loans = {
+                row['barcode']: dict(row)
+                for row in c.execute(
+                    'SELECT u.barcode, l.contract_id, l.relation_type FROM loans l JOIN units u ON u.id=l.unit_id'
+                )
+            }
+        self.assertEqual(loans['RL1']['contract_id'], self.contract_id)
+        self.assertEqual(loans['RL1']['relation_type'], '貸与')
+        self.assertEqual(loans['LS1']['contract_id'], lease)
+        self.assertEqual(loans['LS1']['relation_type'], '貸与')
+
+    def test_active_cl_barcode_appends_contract_returned_or_discarded_does_not(self):
+        self.data['products'].append(dict(id=2, code='P2', name='CL衣', color='', sizes=['M']))
+        self.data['handles'].append(dict(id=20, customer_id=1, product_id=2, embroidery=''))
+        cl = self._add_contract('CL契約', 'CL', 20, 2)
+        with r.connection(self.path) as c:
+            c.execute('DELETE FROM wearer_contracts')
+            c.execute('UPDATE wearers SET contract_id=NULL WHERE id=?', (self.wearer_id,))
+            c.commit()
+        self._apply_idcode_rows(
+            [_id_row(MasterCode='CLRET', KID='K1', 商品コード='OP-C', サイズ='M', 返却フラグ='2',
+                     登録年月日='2024-01-01', 最終入荷日='2024-02-01')],
+            {'1|CL|OP-C': dict(contract_id=cl, customer_product_id=20)},
+            {'1|OP-C|M': 'M'},
+            [dict(KID='K1', 契約区分='O', 削除フラグ='')],
+            1,
+        )
+        links, primary = self._wearer_contract_state()
+        self.assertEqual(links, [])
+        self.assertIsNone(primary)
+        self._apply_idcode_rows(
+            [_id_row(MasterCode='CLDIS', KID='K1', 商品コード='OP-C', サイズ='M', 廃棄日='2024-03-01',
+                     登録年月日='2024-01-02')],
+            {'1|CL|OP-C': dict(contract_id=cl, customer_product_id=20)},
+            {'1|OP-C|M': 'M'},
+            [dict(KID='K1', 契約区分='O', 削除フラグ='')],
+            1,
+        )
+        links, primary = self._wearer_contract_state()
+        self.assertEqual(links, [])
+        self.assertIsNone(primary)
+        self._apply_idcode_rows(
+            [_id_row(MasterCode='CLACT', KID='K1', 商品コード='OP-C', サイズ='M', 登録年月日='2024-01-03')],
+            {'1|CL|OP-C': dict(contract_id=cl, customer_product_id=20)},
+            {'1|OP-C|M': 'M'},
+            [dict(KID='K1', 契約区分='O', 削除フラグ='')],
+            1,
+        )
+        links, primary = self._wearer_contract_state()
+        self.assertEqual(links, [cl])
+        self.assertEqual(primary, cl)
+        with r.connection(self.path) as c:
+            loans = {
+                row['barcode']: dict(row)
+                for row in c.execute(
+                    'SELECT u.barcode, l.contract_id, l.relation_type, l.returned_date '
+                    'FROM loans l JOIN units u ON u.id=l.unit_id'
+                )
+            }
+            statuses = {row['barcode']: row['status'] for row in c.execute('SELECT barcode, status FROM units')}
+        self.assertEqual(loans['CLRET']['contract_id'], cl)
+        self.assertIsNotNone(loans['CLRET']['returned_date'])
+        self.assertEqual(loans['CLDIS']['contract_id'], cl)
+        self.assertEqual(statuses['CLDIS'], '廃棄')
+        self.assertEqual(loans['CLACT']['contract_id'], cl)
+        self.assertEqual(loans['CLACT']['relation_type'], '着用登録')
+        self.assertIsNone(loans['CLACT']['returned_date'])
 
 
 class BarcodeLabelExtrasTest(unittest.TestCase):

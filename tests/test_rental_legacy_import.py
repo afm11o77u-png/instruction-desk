@@ -138,6 +138,48 @@ class LegacyImportTest(unittest.TestCase):
             dict(顧客コード='GONE', 顧客名='閉店', 請求先コード='', 削除フラグ='1'),
         ]
 
+    def contract_id(self, source_ref):
+        with r.connection(self.path) as c:
+            return c.execute('SELECT id FROM contracts WHERE source_ref=?', (source_ref,)).fetchone()[0]
+
+    def sales_department_contract_ids(self):
+        # 札幌店の営業部は、拠点レンタルと会社共通リース。会社共通レンタルは拠点契約に負ける。
+        return sorted([
+            self.contract_id('scope:site-sap:1:dep1:k3'),
+            self.contract_id('1:dep1:k2'),
+        ])
+
+    def add_common_contract(self, ref, department, name, service_type, *, node_id=None, active=True):
+        self.data['common_contracts'].append(dict(
+            ref=ref, customer_id=1, node_id=node_id, department=department,
+            contract=dict(id=ref, name=name, kind='個人レンタル', active=active, service_type=service_type, uniforms=[]),
+        ))
+        now = '2026-01-01T00:00:00'
+        with r.connection(self.path) as c:
+            c.execute(
+                "INSERT INTO contracts(customer_id,name,kind,start_date,end_date,notes,active,source_ref,version,created_at,updated_at,external_key,service_type) "
+                "VALUES(1,?,?, '2026-01-01','','',?,?,1,?,?,?,?)",
+                (name, '個人レンタル', 1 if active else 0, ref, now, now, 'common:' + ref, service_type),
+            )
+            cid = c.execute('SELECT id FROM contracts WHERE source_ref=?', (ref,)).fetchone()[0]
+            c.commit()
+        return cid
+
+    def apply_preview(self, plan, body, **extra):
+        payload = dict(
+            body, confirm=True, file_hash=plan['file_hash'], customer_file_hash=plan['customer_file_hash'],
+            site_map=plan['site_map'], existing_kid_policy=extra.pop('existing_kid_policy', 'skip'),
+            expected=dict(
+                import_new=plan['counts']['import_new'],
+                import_update=plan['counts']['import_update'],
+                errors=plan['counts']['errors'],
+            ),
+            **extra,
+        )
+        return legacy.apply(
+            self.path, self.data, self.owner, payload, backup_dir=self.backup, org=self.org,
+        )
+
     def preview(self, contract_rows=None, customer_rows=None, **extra):
         cblob = _xlsx(contract_rows if contract_rows is not None else self.sample_contract_rows())
         mblob = _cust(customer_rows if customer_rows is not None else self.sample_customer_rows())
@@ -210,48 +252,33 @@ class LegacyImportTest(unittest.TestCase):
             )
         self.assertEqual(r.get(self.path, self.data, dict(entity='wearers'))['total'], 0)
 
-    def test_import_sets_site_without_auto_contract(self):
+    def test_import_sets_site_and_department_contracts(self):
         plan, _c, _m, body = self.preview()
-        result = legacy.apply(
-            self.path, self.data, self.owner,
-            dict(
-                body, confirm=True, file_hash=plan['file_hash'], customer_file_hash=plan['customer_file_hash'],
-                site_map=plan['site_map'], existing_kid_policy='skip',
-                expected=dict(import_new=plan['counts']['import_new'], import_update=0, errors=plan['counts']['errors']),
-            ),
-            backup_dir=self.backup, org=self.org,
-        )
+        result = self.apply_preview(plan, body)
         self.assertEqual(result['saved'], 3)
         wearers = r.get(self.path, self.data, dict(entity='wearers'))['rows']
         by_code = {w['employee_code']: w for w in wearers}
+        expected = self.sales_department_contract_ids()
         self.assertEqual(by_code['1406']['site_id'], 'site-sap')
         self.assertEqual(by_code['1406']['staff_code'], '12345')
         self.assertEqual(by_code['1407']['barcode_color'], '白')
-        self.assertEqual(by_code['1406']['contract_ids'], [])
-        self.assertEqual(by_code['1407']['contract_ids'], [])
-        self.assertEqual(by_code['1408']['contract_ids'], [])
+        self.assertEqual(by_code['1406']['contract_ids'], expected)
+        self.assertEqual(by_code['1406']['contract_id'], expected[0])
+        self.assertEqual(by_code['1407']['contract_ids'], expected)
+        self.assertEqual(by_code['1408']['contract_ids'], expected)
         js = (Path(__file__).resolve().parents[1] / 'rental_management' / 'app.js').read_text(encoding='utf-8')
         self.assertNotIn('契約未結', js)
 
-    def test_update_keeps_existing_contracts(self):
+    def test_update_replaces_existing_contracts_with_department_match(self):
         plan, _c, _m, body = self.preview()
-        legacy.apply(
-            self.path, self.data, self.owner,
-            dict(
-                body, confirm=True, file_hash=plan['file_hash'], customer_file_hash=plan['customer_file_hash'],
-                site_map=plan['site_map'], existing_kid_policy='skip',
-                expected=dict(import_new=plan['counts']['import_new'], import_update=0, errors=plan['counts']['errors']),
-            ),
-            backup_dir=self.backup, org=self.org,
-        )
+        self.apply_preview(plan, body)
         wearers = r.get(self.path, self.data, dict(entity='wearers'))['rows']
         target = next(w for w in wearers if w['employee_code'] == '1406')
+        other_dept = self.add_common_contract('1:dep-other:k9', '総務部', '総務レンタル', 'レンタル')
         with r.connection(self.path) as c:
-            scoped = c.execute("SELECT id FROM contracts WHERE source_ref='scope:site-sap:1:dep1:k3'").fetchone()[0]
-            other = c.execute("SELECT id FROM contracts WHERE source_ref='1:dep1:k2'").fetchone()[0]
-            c.execute('INSERT INTO wearer_contracts VALUES(?,?)', (target['id'], scoped))
-            c.execute('INSERT INTO wearer_contracts VALUES(?,?)', (target['id'], other))
-            c.execute('UPDATE wearers SET contract_id=? WHERE id=?', (scoped, target['id']))
+            c.execute('DELETE FROM wearer_contracts WHERE wearer_id=?', (target['id'],))
+            c.execute('INSERT INTO wearer_contracts VALUES(?,?)', (target['id'], other_dept))
+            c.execute('UPDATE wearers SET contract_id=? WHERE id=?', (other_dept, target['id']))
             c.commit()
         rows = self.sample_contract_rows()
         rows[0] = dict(rows[0], 部署名='総務部')
@@ -259,21 +286,80 @@ class LegacyImportTest(unittest.TestCase):
         self.assertEqual(plan['counts']['import_update'], 1)
         self.assertEqual(plan['counts']['skip_existing_kid'], 2)
         self.assertEqual(plan['counts']['import_new'], 0)
-        legacy.apply(
-            self.path, self.data, self.owner,
-            dict(
-                body, confirm=True, file_hash=plan['file_hash'], customer_file_hash=plan['customer_file_hash'],
-                site_map=plan['site_map'], existing_kid_policy='update',
-                expected=dict(import_new=0, import_update=1, errors=plan['counts']['errors']),
-            ),
-            backup_dir=self.backup, org=self.org,
-        )
+        self.apply_preview(plan, body, existing_kid_policy='update')
         again = {w['employee_code']: w for w in r.get(self.path, self.data, dict(entity='wearers'))['rows']}
+        expected_sales = self.sales_department_contract_ids()
         self.assertEqual(again['1406']['department'], '総務部')
-        self.assertEqual(set(again['1406']['contract_ids']), {scoped, other})
-        self.assertEqual(again['1406']['contract_id'], scoped)
+        self.assertEqual(again['1406']['contract_ids'], [other_dept])
+        self.assertEqual(again['1406']['contract_id'], other_dept)
+        self.assertEqual(again['1407']['contract_ids'], expected_sales)
+        self.assertEqual(again['1408']['contract_ids'], expected_sales)
+
+    def test_new_import_assigns_single_department_contract(self):
+        only = self.add_common_contract('1:dep-one:k-one', '製造部', '製造レンタル', 'レンタル')
+        rows = [dict(KID='KONE', 顧客コード='OLD1', 契約区分='P', 部署名='製造部',
+                     個人コード='1701製造', 個人名='製造', レンタル開始日='2024-04-01')]
+        plan, _c, _m, body = self.preview(contract_rows=rows)
+        self.apply_preview(plan, body)
+        wearer = next(w for w in r.get(self.path, self.data, dict(entity='wearers'))['rows'] if w['employee_code'] == '1701')
+        self.assertEqual(wearer['contract_ids'], [only])
+        self.assertEqual(wearer['contract_id'], only)
+        with r.connection(self.path) as c:
+            linked = [row[0] for row in c.execute(
+                'SELECT contract_id FROM wearer_contracts WHERE wearer_id=? ORDER BY contract_id',
+                (wearer['id'],),
+            )]
+            primary = c.execute('SELECT contract_id FROM wearers WHERE id=?', (wearer['id'],)).fetchone()[0]
+        self.assertEqual(linked, [only])
+        self.assertEqual(primary, only)
+
+    def test_new_import_assigns_two_department_contracts_and_skips_other_department(self):
+        first = self.add_common_contract('1:dep-two:k-a', '品質部', '品質レンタル', 'レンタル')
+        second = self.add_common_contract('1:dep-two:k-b', '品質部', '品質リース', 'リース')
+        other = self.add_common_contract('1:dep-two:k-c', '総務部', '総務レンタル', 'レンタル')
+        rows = [
+            dict(KID='KTWO', 顧客コード='OLD1', 契約区分='P', 部署名='品質部',
+                 個人コード='1702品質', 個人名='品質', レンタル開始日='2024-04-01'),
+            dict(KID='KOTH', 顧客コード='OLD1', 契約区分='P', 部署名='総務部',
+                 個人コード='1703総務', 個人名='総務', レンタル開始日='2024-04-01'),
+        ]
+        plan, _c, _m, body = self.preview(contract_rows=rows)
+        self.apply_preview(plan, body)
+        by_code = {w['employee_code']: w for w in r.get(self.path, self.data, dict(entity='wearers'))['rows']}
+        expected = sorted([first, second])
+        self.assertEqual(by_code['1702']['contract_ids'], expected)
+        self.assertEqual(by_code['1702']['contract_id'], expected[0])
+        self.assertNotIn(other, by_code['1702']['contract_ids'])
+        self.assertEqual(by_code['1703']['contract_ids'], [other])
+        self.assertEqual(by_code['1703']['contract_id'], other)
+
+    def test_reimport_replaces_wrong_other_department_contracts(self):
+        plan, _c, _m, body = self.preview()
+        self.apply_preview(plan, body)
+        wearers = {w['employee_code']: w for w in r.get(self.path, self.data, dict(entity='wearers'))['rows']}
+        other = self.add_common_contract('1:dep-wrong:k-w', '総務部', '総務レンタル', 'レンタル')
+        sales = self.sales_department_contract_ids()
+        with r.connection(self.path) as c:
+            for code in ('1406', '1407'):
+                wearer_id = wearers[code]['id']
+                c.execute('DELETE FROM wearer_contracts WHERE wearer_id=?', (wearer_id,))
+                c.execute('INSERT INTO wearer_contracts VALUES(?,?)', (wearer_id, other))
+                c.execute('UPDATE wearers SET contract_id=? WHERE id=?', (other, wearer_id))
+            c.commit()
+        rows = self.sample_contract_rows()
+        rows[0] = dict(rows[0], 特記事項='再取込')
+        rows[1] = dict(rows[1], 部署名='存在しない部署', 特記事項='バーコード：白 ネーム：青 その他')
+        plan, _c, _m, body = self.preview(contract_rows=rows, existing_kid_policy='update')
+        self.assertEqual(plan['counts']['import_update'], 2)
+        self.apply_preview(plan, body, existing_kid_policy='update')
+        again = {w['employee_code']: w for w in r.get(self.path, self.data, dict(entity='wearers'))['rows']}
+        self.assertEqual(again['1406']['contract_ids'], sales)
+        self.assertEqual(again['1406']['contract_id'], sales[0])
+        self.assertNotIn(other, again['1406']['contract_ids'])
+        self.assertEqual(again['1407']['department'], '存在しない部署')
         self.assertEqual(again['1407']['contract_ids'], [])
-        self.assertEqual(again['1408']['contract_ids'], [])
+        self.assertIsNone(again['1407']['contract_id'])
+        self.assertEqual(again['1408']['contract_ids'], sales)
 
     def test_ambiguous_store_without_billing_stays_unmapped(self):
         rows = [dict(顧客コード='DUP', 顧客名='札幌店', 請求先コード='', 削除フラグ='')]
