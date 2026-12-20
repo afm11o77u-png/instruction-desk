@@ -55,6 +55,14 @@ html,body{height:100%}
 td.check-cell{width:36px;text-align:center;padding-right:4px}
 .uniforms-panel,.unassigned-panel{margin:24px 0;background:#fff;border:1px solid #dce6df;border-radius:12px;padding:18px 20px}
 .uniforms-panel[hidden],.unassigned-panel[hidden]{display:none!important}
+.uniforms-status-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 8px}
+.uniforms-status-tabs[hidden]{display:none!important}
+.uniforms-status-tabs button{padding:6px 12px;font-size:13px}
+.uniforms-status-tabs button.active{background:#e6f0e9;font-weight:bold;box-shadow:inset 0 -3px #287050}
+.uniform-row-muted{opacity:.72;background:#f7f8f6}
+.badge.unreturned-badge{background:#f3ead8;color:#8a5a1d;margin-left:6px}
+.badge.returned-badge{background:#e8eee9;color:#5d7266;margin-left:6px}
+.badge.discarded-badge{background:#f3e4e1;color:#8a3d32;margin-left:6px}
 .uniforms-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:end}
 .uniforms-actions .compact-search{min-width:180px}
 .uniforms-issue{margin-top:16px;padding-top:12px;border-top:1px solid #e3ebe5}

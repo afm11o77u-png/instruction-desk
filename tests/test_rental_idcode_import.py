@@ -214,8 +214,9 @@ class Schema7AndIdcodeTest(unittest.TestCase):
         again = idcode.preview(self.path, self.data, dict(file=_b64(blob), filename='id.xlsx'))
         self.assertEqual(again['product_map'].get('1|OPZ'), 10)
         self.assertEqual(again['size_map'].get('1|OPZ|L'), 'L')
-        # existing barcode conflict
-        self.assertEqual(again['counts']['skip_conflict'], 1)
+        # existing barcode is updated on re-import
+        self.assertEqual(again['counts']['skip_conflict'], 0)
+        self.assertEqual(again['counts']['import_update'], 1)
 
     def test_unresolved_size_rows_list_source_line_numbers(self):
         rows = [
@@ -2231,7 +2232,7 @@ class IdcodeImportLimitTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         app = (root / 'rental_management' / 'app.js').read_text(encoding='utf-8')
         html = (root / 'rental_management' / 'index.html').read_text(encoding='utf-8')
-        self.assertIn('/rental/app.js?v=20261220_uniform_list_columns', html)
+        self.assertIn('/rental/app.js?v=20261220_uniform_status_tabs', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertIn('idcodeFile.size > 15000000', app)
         self.assertIn('識別コードマスタは15MB以下にしてください。', app)

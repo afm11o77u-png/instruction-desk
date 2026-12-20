@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS contract_lines(id INTEGER PRIMARY KEY,contract_id INT
 CREATE TABLE IF NOT EXISTS wearers(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,employee_code TEXT NOT NULL DEFAULT '',name TEXT NOT NULL,kana TEXT NOT NULL DEFAULT '',site_id TEXT,department TEXT NOT NULL DEFAULT '',contract_id INTEGER REFERENCES contracts(id),status TEXT NOT NULL DEFAULT '在籍',joined_date TEXT NOT NULL DEFAULT '',left_date TEXT NOT NULL DEFAULT '',size_notes TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE);
 CREATE INDEX IF NOT EXISTS wearers_customer ON wearers(customer_id,status,id);
 CREATE UNIQUE INDEX IF NOT EXISTS wearers_customer_employee_code ON wearers(customer_id, employee_code) WHERE IFNULL(employee_code,'') != '';
-CREATE TABLE IF NOT EXISTS units(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,asset_code TEXT NOT NULL UNIQUE,barcode TEXT NOT NULL UNIQUE,customer_product_id INTEGER NOT NULL,product_id INTEGER NOT NULL,size TEXT NOT NULL,status TEXT NOT NULL DEFAULT '待機',acquired_date TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE,inseam_cm REAL,wash_count INTEGER NOT NULL DEFAULT 0,branch_no TEXT NOT NULL DEFAULT '',relabel_needed INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS units(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,asset_code TEXT NOT NULL UNIQUE,barcode TEXT NOT NULL UNIQUE,customer_product_id INTEGER NOT NULL,product_id INTEGER NOT NULL,size TEXT NOT NULL,status TEXT NOT NULL DEFAULT '待機',acquired_date TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE,inseam_cm REAL,wash_count INTEGER NOT NULL DEFAULT 0,branch_no TEXT NOT NULL DEFAULT '',relabel_needed INTEGER NOT NULL DEFAULT 0,unreturned INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS units_customer ON units(customer_id,status,id);
 CREATE TABLE IF NOT EXISTS loans(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,unit_id INTEGER NOT NULL REFERENCES units(id),wearer_id INTEGER NOT NULL REFERENCES wearers(id),contract_id INTEGER NOT NULL REFERENCES contracts(id),issued_date TEXT NOT NULL,returned_date TEXT,issued_snapshot TEXT NOT NULL,return_notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_loan ON loans(unit_id) WHERE returned_date IS NULL;
@@ -322,6 +322,9 @@ def initialize(path):
                 for name in ('custom_item_key','custom_item_name'):
                     if name not in unit_cols:
                         c.execute("ALTER TABLE units ADD COLUMN "+name+" TEXT NOT NULL DEFAULT ''")
+                unit_cols={r[1] for r in c.execute('PRAGMA table_info(units)')}
+                if unit_cols and 'unreturned' not in unit_cols:
+                    c.execute('ALTER TABLE units ADD COLUMN unreturned INTEGER NOT NULL DEFAULT 0')
                 c.execute("UPDATE rental_meta SET value='7' WHERE key='schema_version'")
                 if fk_off:
                     violations=list(c.execute('PRAGMA foreign_key_check'))
@@ -463,7 +466,15 @@ def unit_extra_fields(d,row=None):
         else:raise ValueError('ラベル替えを確認してください。')
     else:
         relabel=int(bool(row.get('relabel_needed'))) if row else 0
-    return dict(inseam_cm=inseam,wash_count=wash,branch_no=branch,relabel_needed=relabel)
+    if 'unreturned' in d:
+        flag=d.get('unreturned')
+        if type(flag) is bool:unreturned=int(flag)
+        elif flag in (0,1):unreturned=int(flag)
+        elif flag in ('0','1'):unreturned=int(flag)
+        else:raise ValueError('未返却を確認してください。')
+    else:
+        unreturned=int(bool(row.get('unreturned'))) if row else 0
+    return dict(inseam_cm=inseam,wash_count=wash,branch_no=branch,relabel_needed=relabel,unreturned=unreturned)
 
 
 def text(value,label,limit=200,required=False):
@@ -742,7 +753,7 @@ def loan_action(c,data,user,d,row,action):
         if returned<row['issued_date']:raise ValueError('返却日は貸与日以降にしてください。')
         notes=text(d.get('return_notes',''),'返却メモ',1000);now=datetime.now().isoformat(timespec='seconds')
         c.execute('UPDATE loans SET returned_date=?,return_notes=?,version=version+1,updated_at=? WHERE id=?',(returned,notes,now,row['id']))
-        c.execute('UPDATE units SET version=version+1,updated_at=? WHERE id=?',(now,row['unit_id']))
+        c.execute('UPDATE units SET unreturned=0,version=version+1,updated_at=? WHERE id=?',(now,row['unit_id']))
         emit(c,row['customer_id'],'unit',row['unit_id'],'着用解除' if action=='unassign' else '返却',user,dict(loan_id=row['id'],wearer_id=row['wearer_id'],date=returned,notes=notes));return dict(ok=True,id=row['id'])
     raise ValueError('貸与・返却の操作を確認してください。')
 
@@ -1037,10 +1048,11 @@ def get(path,data,params):
             where+=' AND t.entity=? AND t.entity_id=?';args.extend([params['record_type'],int(params['record_id'])])
         total=c.execute('SELECT count(*) FROM '+table+' t WHERE '+where,args).fetchone()[0]
         page=max(1,int(params.get('page',1)));limit=50
+        if entity=='loans' and params.get('wearer_id'):limit=500
         joins='';extra=''
         if entity=='units':joins=' LEFT JOIN loans l ON l.unit_id=t.id AND l.returned_date IS NULL LEFT JOIN wearers w ON w.id=l.wearer_id';extra=',l.id AS loan_id,l.wearer_id,l.relation_type,w.name AS wearer_name,w.employee_code AS wearer_employee_code,w.department AS wearer_department,w.site_id AS wearer_site_id,w.name_label AS wearer_name_label'
-        if entity=='wearers':extra=',(SELECT count(*) FROM loans l WHERE l.wearer_id=t.id AND l.returned_date IS NULL) AS loan_count'
-        if entity=='loans':joins=' JOIN units u ON u.id=t.unit_id JOIN wearers w ON w.id=t.wearer_id JOIN contracts k ON k.id=t.contract_id';extra=',u.asset_code,u.barcode,u.product_id,u.customer_product_id,u.size,u.inseam_cm,u.wash_count,u.branch_no,u.relabel_needed,u.custom_item_key,u.custom_item_name,w.name AS wearer_name,w.employee_code,w.name_label AS wearer_name_label,k.name AS contract_name,k.service_type AS contract_service_type'
+        if entity=='wearers':extra=',(SELECT count(*) FROM loans l JOIN units u ON u.id=l.unit_id WHERE l.wearer_id=t.id AND l.returned_date IS NULL AND IFNULL(u.unreturned,0)=0) AS loan_count'
+        if entity=='loans':joins=' JOIN units u ON u.id=t.unit_id JOIN wearers w ON w.id=t.wearer_id JOIN contracts k ON k.id=t.contract_id';extra=',u.asset_code,u.barcode,u.product_id,u.customer_product_id,u.size,u.inseam_cm,u.wash_count,u.branch_no,u.relabel_needed,u.unreturned,u.status AS unit_status,u.custom_item_key,u.custom_item_name,w.name AS wearer_name,w.employee_code,w.name_label AS wearer_name_label,k.name AS contract_name,k.service_type AS contract_service_type'
         rows=[dict(r) for r in c.execute('SELECT t.*'+extra+' FROM '+table+' t'+joins+' WHERE '+where+' ORDER BY t.id DESC LIMIT ? OFFSET ?',(*args,limit,(page-1)*limit))]
         display_by_ref={}
         for entry in data.get('common_contracts') or []:

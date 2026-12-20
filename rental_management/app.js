@@ -58,6 +58,7 @@
   let selectedWearerId = null;
   let selectedWearer = null;
   let activeLoans = [];
+  let uniformStatusTab = 'in_use';
   let unassignedUnits = [];
   let unitPool = [];
   let unassignedTimer;
@@ -286,7 +287,7 @@
     const unassigned = $('#unassigned-panel');
     const show = tab === 'uniforms' && !!selectedCustomerId;
     if (panel) panel.hidden = !show;
-    if (unassigned) unassigned.hidden = !show;
+    if (unassigned) unassigned.hidden = true;
     const reg = $('#register-unassigned');
     if (reg) reg.hidden = !show || !catalog.canWrite;
     syncIdcodeSkippedButton();
@@ -1393,6 +1394,7 @@
     selectedWearerId = null;
     selectedWearer = null;
     activeLoans = [];
+    uniformStatusTab = 'in_use';
     unassignedUnits = [];
     unitPool = [];
     idcodeSkippedTotal = 0;
@@ -1562,6 +1564,7 @@
     const scroller = document.querySelector('.wearers-list .table-wrap');
     const scrollTop = scroller ? scroller.scrollTop : 0;
     selectedWearerId = next;
+    uniformStatusTab = 'in_use';
     paintWearerSelection();
     if (scroller) scroller.scrollTop = scrollTop;
     const current = ++ticket;
@@ -1572,10 +1575,18 @@
     });
   }
 
+  function loanStatusKind(loan) {
+    if (loan && loan.returned_date) return 'returned';
+    if (loan && loan.unreturned) return 'unreturned';
+    return 'in_use';
+  }
+
+  function loansForStatusTab(kind) {
+    return (activeLoans || []).filter((l) => loanStatusKind(l) === kind);
+  }
+
   async function refreshUniformsExtras(current) {
-    const unassigned = await records('units', { status: '待機', q: $('#unassigned-search')?.value || '', page: 1 });
-    if (current !== ticket) return;
-    unassignedUnits = unassigned.rows || [];
+    unassignedUnits = [];
     if (selectedWearerId) {
       const detail = await records('wearers', { id: selectedWearerId });
       if (current !== ticket) return;
@@ -1584,7 +1595,7 @@
         selectedWearerId = null;
         activeLoans = [];
       } else {
-        const loans = await records('loans', { wearer_id: selectedWearerId, status: '使用中', page: 1 });
+        const loans = await records('loans', { wearer_id: selectedWearerId, page: 1 });
         if (current !== ticket) return;
         activeLoans = loans.rows || [];
       }
@@ -1593,7 +1604,6 @@
       activeLoans = [];
     }
     unitPool = [
-      ...unassignedUnits,
       ...activeLoans.map((l) => ({
         id: l.unit_id,
         asset_code: l.asset_code,
@@ -1638,10 +1648,12 @@
     const active = $('#uniforms-active');
     const issue = $('#uniforms-issue');
     if (!title || !active) return;
+    const tabs = $('#uniforms-status-tabs');
     if (!selectedWearer) {
       title.textContent = '着用者を選ぶと、使っている制服が表示されます';
       meta.textContent = '';
       actions.innerHTML = '';
+      if (tabs) tabs.hidden = true;
       active.innerHTML = '<p class="empty muted">左の一覧から着用者をクリックしてください。</p>';
       if (issue) { issue.hidden = true; issue.innerHTML = ''; }
       return;
@@ -1661,23 +1673,49 @@
         + `<button type="button" id="issue-existing-toggle">既存個体を渡す</button>`
       : '')
       + (w.status === '退職' ? '<span class="badge alert-badge">退職者の返却待ちを確認</span>' : '');
-    active.innerHTML = activeLoans.length
+    const inUse = loansForStatusTab('in_use');
+    const unreturned = loansForStatusTab('unreturned');
+    const returned = loansForStatusTab('returned');
+    if (tabs) {
+      tabs.hidden = false;
+      tabs.querySelectorAll('[data-uniform-status]').forEach((btn) => {
+        const kind = btn.dataset.uniformStatus;
+        const count = kind === 'unreturned' ? unreturned.length : kind === 'returned' ? returned.length : inUse.length;
+        const label = kind === 'unreturned' ? '未返却' : kind === 'returned' ? '返却済' : '使用中';
+        btn.textContent = label + '（' + count + '）';
+        btn.classList.toggle('active', kind === uniformStatusTab);
+      });
+    }
+    const visibleLoans = uniformStatusTab === 'unreturned' ? unreturned : uniformStatusTab === 'returned' ? returned : inUse;
+    const emptyText = uniformStatusTab === 'unreturned'
+      ? '未返却の制服はありません。'
+      : uniformStatusTab === 'returned'
+        ? '返却済の制服はありません。'
+        : 'いま使っている制服はありません。';
+    active.innerHTML = visibleLoans.length
       ? `<table><thead><tr><th></th><th>バーコード</th><th>商品</th><th>サイズ</th><th>区分</th><th></th></tr></thead><tbody>`
-        + activeLoans.map((l) => {
+        + visibleLoans.map((l) => {
+          const kind = loanStatusKind(l);
           const retLabel = l.relation_type === '着用登録' ? '着用解除' : '返却';
           const serviceType = l.contract_service_type || l.issued_snapshot?.contract?.service_type || '';
-          return `<tr>
+          const muted = kind === 'unreturned' || kind === 'returned';
+          const statusBadge = kind === 'unreturned'
+            ? '<span class="badge unreturned-badge">未返却</span>'
+            : kind === 'returned'
+              ? (l.unit_status === '廃棄' ? '<span class="badge discarded-badge">廃棄</span>' : '<span class="badge returned-badge">返却済</span>')
+              : '';
+          return `<tr class="${muted ? 'uniform-row-muted' : ''}">
             <td class="check-cell"><label class="unit-check"><input type="checkbox" data-unit-check value="${l.unit_id}" aria-label="選択"></label></td>
-            <td>${esc(l.barcode)}</td>
+            <td>${esc(l.barcode)}${statusBadge}</td>
             <td class="wrap">${esc(productLabel(l.customer_product_id, l.product_id, l.contract_display_name, l.custom_item_name))}${l.relabel_needed ? '<small>ラベル替え</small>' : ''}${l.branch_no ? '<small>枝番 ' + esc(l.branch_no) + '</small>' : ''}${inseamSmallHtml(l.inseam_cm)}${l.wash_count != null ? '<small>洗濯 ' + esc(l.wash_count) + '</small>' : ''}</td>
             <td>${sizeWithBadge(l.size, l.customer_product_id, l.custom_item_key)}</td>
             <td><span class="badge">${esc(serviceType || '—')}</span></td>
             <td><button type="button" data-detail-loan="${l.id}">詳細</button>
-              ${catalog.canWrite ? `<button type="button" data-return-loan="${l.id}">${retLabel}</button>` : ''}
+              ${catalog.canWrite && kind !== 'returned' ? `<button type="button" data-return-loan="${l.id}">${retLabel}</button>` : ''}
               <button type="button" data-print-unit="${l.unit_id}">ラベル印刷</button></td>
           </tr>`;
         }).join('') + '</tbody></table>'
-      : '<p class="empty muted">いま使っている制服はありません。</p>';
+      : `<p class="empty muted">${emptyText}</p>`;
     if (issue) { issue.hidden = true; issue.innerHTML = ''; }
   }
 
@@ -2272,6 +2310,7 @@
           ['洗濯回数', r.wash_count == null ? '' : String(r.wash_count)],
           ['商品枝番号', r.branch_no || ''],
           ['ラベル替え', r.relabel_needed ? 'あり' : ''],
+          ['未返却', r.unreturned ? 'あり' : 'なし'],
           ['所有区分', r.ownership],
           ['状態', r.loan_id ? (r.relation_type === '着用登録' ? '着用登録中 / ' : '貸与中 / ') + r.wearer_name : r.status],
           ['登録・取得日', r.acquired_date], ['備考', r.notes]
@@ -2287,6 +2326,7 @@
           ['洗濯回数', r.wash_count == null ? '' : String(r.wash_count)],
           ['商品枝番号', r.branch_no || ''],
           ['ラベル替え', r.relabel_needed ? 'あり' : ''],
+          ['未返却', r.unreturned ? 'あり' : 'なし'],
           ['区分', r.contract_service_type || r.issued_snapshot?.contract?.service_type || ''],
           ['所有区分', r.issued_snapshot?.unit?.ownership || ''],
           ['登録区分', r.relation_type],
@@ -2525,8 +2565,14 @@
       const loan = activeLoans.find((x) => x.id === Number(b.dataset.detailLoan));
       if (loan) openDetail('loans', loan);
     }
+    if (b.dataset.uniformStatus) {
+      uniformStatusTab = b.dataset.uniformStatus;
+      renderUniformsPanel();
+      syncUnitsPrintBar();
+    }
     if (b.dataset.detailUnit) {
-      const unit = unassignedUnits.find((x) => x.id === Number(b.dataset.detailUnit));
+      const unit = unassignedUnits.find((x) => x.id === Number(b.dataset.detailUnit))
+        || unitPool.find((x) => x.id === Number(b.dataset.detailUnit));
       if (unit) openDetail('units', unit);
     }
     if (b.dataset.returnLoan) {

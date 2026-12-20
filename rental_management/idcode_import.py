@@ -2955,6 +2955,14 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         ignored_kids = load_ignored_kids(c)
         existing_barcodes = {r[0] for r in c.execute('SELECT barcode FROM units')}
         existing_keys = {r[0] for r in c.execute("SELECT external_key FROM units WHERE IFNULL(external_key,'')!=''")}
+        existing_units_by_barcode = {
+            r['barcode']: dict(r)
+            for r in c.execute('SELECT id, barcode, external_key FROM units')
+        }
+        existing_units_by_key = {
+            r['external_key']: dict(r)
+            for r in c.execute("SELECT id, barcode, external_key FROM units WHERE IFNULL(external_key,'')!=''")
+        }
         wearer_links = {}
         for wearer_id, contract_id in c.execute('SELECT wearer_id, contract_id FROM wearer_contracts'):
             wearer_links.setdefault(wearer_id, set()).add(int(contract_id))
@@ -3017,7 +3025,12 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                 errors.append(error_item(row_no, 'KIDに対応する着用者がありません', **detail))
                 continue
             external_key = EXTERNAL_PREFIX + master
-            if master in existing_barcodes or external_key in existing_keys:
+            existing_unit = existing_units_by_barcode.get(master) or existing_units_by_key.get(external_key)
+            if existing_unit and existing_unit.get('barcode') != master:
+                skip_conflict += 1
+                errors.append(error_item(row_no, '既存のバーコードまたは外部キーと衝突しています', **detail))
+                continue
+            if (master in existing_barcodes or external_key in existing_keys) and not existing_unit:
                 skip_conflict += 1
                 errors.append(error_item(row_no, '既存のバーコードまたは外部キーと衝突しています', **detail))
                 continue
@@ -3157,6 +3170,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
 
             loan_mode = 'active'
             relabel = False
+            unreturned = False
             status = '待機'
             issued_date = issued_fallback or acquired_date or today
             returned_date = ''
@@ -3168,6 +3182,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                 loan_mode = 'active'
             elif return_flag == '1':
                 loan_mode = 'active'
+                unreturned = True
             elif return_flag == '2':
                 loan_mode = 'closed'
                 returned_date = returned_fallback or today
@@ -3176,6 +3191,29 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                 relabel = True
             else:
                 errors.append(error_item(row_no, f'返却フラグの値が解釈できません（値: {return_flag}）', **detail))
+                continue
+
+            legacy_payload = {
+                k: normalize_text(legacy.cell_text(cells.get(k)))
+                for k in LEGACY_KEEP
+            }
+            if existing_unit:
+                actions.append(dict(
+                    row=row_no,
+                    kind='update',
+                    ready=True,
+                    off_master=False,
+                    payload=dict(
+                        unit_id=existing_unit['id'],
+                        barcode=master,
+                        unreturned=int(unreturned),
+                        relabel_needed=relabel,
+                        status=status,
+                        loan_mode=loan_mode,
+                        returned_date=returned_date,
+                    ),
+                    legacy=legacy_payload,
+                ))
                 continue
 
             contract_id = None
@@ -3218,10 +3256,6 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                         ))
                         continue
 
-            legacy_payload = {
-                k: normalize_text(legacy.cell_text(cells.get(k)))
-                for k in LEGACY_KEEP
-            }
             actions.append(dict(
                 row=row_no,
                 kind='new',
@@ -3240,6 +3274,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                     inseam_cm=inseam_cm,
                     wash_count=wash_count,
                     relabel_needed=relabel,
+                    unreturned=int(unreturned),
                     status=status,
                     acquired_date=acquired_date,
                     loan_mode=loan_mode,
@@ -3406,8 +3441,8 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
     counts = dict(
         rows=len(table),
         deleted=deleted,
-        import_new=len(import_actions),
-        import_update=0,
+        import_new=sum(1 for a in import_actions if a.get('kind') != 'update'),
+        import_update=sum(1 for a in import_actions if a.get('kind') == 'update'),
         errors=len(errors),
         skip_conflict=skip_conflict,
         skip_excluded=skip_excluded,
@@ -3566,6 +3601,38 @@ def backup_rental(path, backup_dir):
     return str(dest)
 
 
+def _update_existing_unit(c, data, user, item):
+    payload = item['payload']
+    unit_id = int(payload['unit_id'])
+    unit = dict(c.execute('SELECT * FROM units WHERE id=?', (unit_id,)).fetchone() or {})
+    if not unit:
+        raise ValueError('更新対象の個体が見つかりません。')
+    now = datetime.now().isoformat(timespec='seconds')
+    unreturned = int(bool(payload.get('unreturned')))
+    status = payload.get('status') or unit.get('status') or '待機'
+    c.execute(
+        'UPDATE units SET unreturned=?, relabel_needed=?, status=?, version=version+1, updated_at=? WHERE id=?',
+        (unreturned, int(bool(payload.get('relabel_needed'))), status, now, unit_id),
+    )
+    loan = c.execute(
+        'SELECT id, returned_date FROM loans WHERE unit_id=? ORDER BY id DESC LIMIT 1',
+        (unit_id,),
+    ).fetchone()
+    if loan:
+        returned = payload.get('returned_date') or None
+        if payload.get('loan_mode') == 'closed' and not returned:
+            returned = date.today().isoformat()
+        if payload.get('status') == '廃棄' and not returned:
+            returned = date.today().isoformat()
+        if payload.get('loan_mode') == 'closed' and not loan['returned_date']:
+            c.execute(
+                'UPDATE loans SET returned_date=?, version=version+1, updated_at=? WHERE id=?',
+                (returned, now, loan['id']),
+            )
+    rental.emit(c, unit['customer_id'], 'unit', unit_id, '取込更新', user, dict(payload, id=unit_id))
+    return unit_id
+
+
 def _insert_unit_and_loan(c, data, user, item):
     payload = item['payload']
     cid = payload['customer_id']
@@ -3590,14 +3657,15 @@ def _insert_unit_and_loan(c, data, user, item):
     now = datetime.now().isoformat(timespec='seconds')
     unit_id = c.execute(
         'INSERT INTO units(customer_id,asset_code,barcode,customer_product_id,product_id,size,status,acquired_date,notes,'
-        'version,created_at,updated_at,external_key,ownership,inseam_cm,wash_count,branch_no,relabel_needed,'
+        'version,created_at,updated_at,external_key,ownership,inseam_cm,wash_count,branch_no,relabel_needed,unreturned,'
         'custom_item_key,custom_item_name) '
-        'VALUES(?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?)',
+        'VALUES(?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?)',
         (
             cid, 'PENDING', payload['barcode'], customer_product_id, product_id, size, payload['status'],
             payload.get('acquired_date') or '', payload.get('notes') or '', now, now, payload['external_key'],
             payload.get('ownership') or '未確認', payload.get('inseam_cm'), int(payload.get('wash_count') or 0),
             payload.get('branch_no') or '', int(bool(payload.get('relabel_needed'))),
+            int(bool(payload.get('unreturned'))),
             custom_key, custom_name,
         ),
     ).lastrowid
@@ -3702,7 +3770,10 @@ def apply(path, data, user, body, *, backup_dir, org=None):
         c.execute('BEGIN IMMEDIATE')
         try:
             for item in actions:
-                _insert_unit_and_loan(c, data, user, item)
+                if item.get('kind') == 'update':
+                    _update_existing_unit(c, data, user, item)
+                else:
+                    _insert_unit_and_loan(c, data, user, item)
             if actions or skipped_records:
                 save_skipped_records(c, skipped_records)
             # persist maps from body
