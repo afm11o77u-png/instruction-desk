@@ -228,25 +228,120 @@ class UniformStatusTabsTest(unittest.TestCase):
         again_blob = _xlsx(again_rows)
         again = idcode.preview(self.path, self.data, dict(file=_b64(again_blob), filename='id2.xlsx'))
         self.assertEqual(again['counts']['import_new'], 0)
-        self.assertEqual(again['counts']['import_update'], 4)
-        self.assertEqual(again['counts']['skip_conflict'], 0)
+        self.assertEqual(again['counts']['import_update'], 3)
+        self.assertEqual(again['counts']['skip_conflict'], 1)
         updated = idcode.apply(
             self.path, self.data, self.owner,
             dict(
                 confirm=True, file=_b64(again_blob), filename='id2.xlsx',
                 file_hash=again['file_hash'], product_file_hash='',
                 product_map=again['product_map'], size_map=again['size_map'],
-                expected=dict(import_new=0, import_update=4, errors=again['counts']['errors']),
+                expected=dict(import_new=0, import_update=3, errors=again['counts']['errors']),
             ),
             backup_dir=self.backup,
         )
-        self.assertEqual(updated['saved'], 4)
+        self.assertEqual(updated['saved'], 3)
         with r.connection(self.path) as c:
             flags = {row['barcode']: row['unreturned'] for row in c.execute('SELECT barcode, unreturned FROM units')}
         self.assertEqual(flags['F0'], 1)
         self.assertEqual(flags['F1'], 0)
-        self.assertEqual(flags['F2'], 1)
+        self.assertEqual(flags['F2'], 0)
         self.assertEqual(flags['F3'], 1)
+
+        same = idcode.preview(self.path, self.data, dict(file=_b64(again_blob), filename='id2.xlsx'))
+        self.assertEqual(same['counts']['import_update'], 0)
+        self.assertEqual(same['counts']['skip_conflict'], 4)
+
+    def test_idcode_reimport_updates_only_unreturned_for_same_customer(self):
+        now = '2026-01-01T00:00:00'
+        with r.connection(self.path) as c:
+            c.execute(
+                "INSERT INTO contracts(customer_id,name,kind,start_date,end_date,notes,active,source_ref,version,created_at,updated_at,external_key,service_type) "
+                "VALUES(1,'契約','個人レンタル','2026-01-01','','',1,NULL,1,?,?,NULL,'レンタル')",
+                (now, now),
+            )
+            cid = c.execute('SELECT id FROM contracts').fetchone()[0]
+            c.execute(
+                'INSERT INTO contract_lines(contract_id,customer_product_id,product_id,quantity) VALUES(?,?,?,?)',
+                (cid, 10, 1, 3),
+            )
+            c.execute(
+                "INSERT INTO wearers(customer_id,employee_code,name,status,version,created_at,updated_at,external_key) "
+                "VALUES(1,'E1','山田','在籍',1,?,?,?)",
+                (now, now, 'oldkid:K1'),
+            )
+            wid = c.execute('SELECT id FROM wearers').fetchone()[0]
+            c.execute('INSERT INTO wearer_contracts VALUES(?,?)', (wid, cid))
+            c.execute(
+                "INSERT INTO units(customer_id,asset_code,barcode,customer_product_id,product_id,size,status,acquired_date,notes,"
+                "version,created_at,updated_at,external_key,ownership,wash_count,branch_no,relabel_needed,unreturned) "
+                "VALUES(2,'RU-OTHER','OTHER1',10,1,'M','修理','','',1,?,?,?,'自社所有',0,'',1,0)",
+                (now, now, 'oldmaster:OTHER1'),
+            )
+            c.commit()
+
+        blob = _xlsx([
+            _id_row(MasterCode='KEEP1', KID='K1', 商品コード='OP1', サイズ='M', 返却フラグ='3', 登録年月日='2024-01-01'),
+        ])
+        plan = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='id.xlsx',
+            product_map={'1|OP1': 10}, size_map={'1|OP1|M': 'M'},
+        ))
+        idcode.apply(
+            self.path, self.data, self.owner,
+            dict(
+                confirm=True, file=_b64(blob), filename='id.xlsx',
+                file_hash=plan['file_hash'], product_file_hash='',
+                product_map=plan['product_map'], size_map=plan['size_map'],
+                expected=dict(import_new=1, import_update=0, errors=plan['counts']['errors']),
+            ),
+            backup_dir=self.backup,
+        )
+        with r.connection(self.path) as c:
+            c.execute("UPDATE units SET status='修理' WHERE barcode='KEEP1'")
+            c.commit()
+            before = dict(c.execute("SELECT status, relabel_needed, unreturned FROM units WHERE barcode='KEEP1'").fetchone())
+        self.assertEqual(before['status'], '修理')
+        self.assertEqual(before['relabel_needed'], 1)
+        self.assertEqual(before['unreturned'], 0)
+
+        changed = _xlsx([
+            _id_row(MasterCode='KEEP1', KID='K1', 商品コード='OP1', サイズ='M', 返却フラグ='1', 登録年月日='2024-01-01'),
+        ])
+        update_plan = idcode.preview(self.path, self.data, dict(file=_b64(changed), filename='id2.xlsx'))
+        self.assertEqual(update_plan['counts']['import_update'], 1)
+        idcode.apply(
+            self.path, self.data, self.owner,
+            dict(
+                confirm=True, file=_b64(changed), filename='id2.xlsx',
+                file_hash=update_plan['file_hash'], product_file_hash='',
+                product_map=update_plan['product_map'], size_map=update_plan['size_map'],
+                expected=dict(import_new=0, import_update=1, errors=update_plan['counts']['errors']),
+            ),
+            backup_dir=self.backup,
+        )
+        with r.connection(self.path) as c:
+            after = dict(c.execute("SELECT status, relabel_needed, unreturned FROM units WHERE barcode='KEEP1'").fetchone())
+        self.assertEqual(after['status'], '修理')
+        self.assertEqual(after['relabel_needed'], 1)
+        self.assertEqual(after['unreturned'], 1)
+
+        other = _xlsx([
+            _id_row(MasterCode='OTHER1', KID='K1', 商品コード='OP1', サイズ='M', 返却フラグ='1', 登録年月日='2024-01-01'),
+        ])
+        other_plan = idcode.preview(self.path, self.data, dict(
+            file=_b64(other), filename='other.xlsx',
+            product_map={'1|OP1': 10}, size_map={'1|OP1|M': 'M'},
+        ))
+        self.assertEqual(other_plan['counts']['skip_conflict'], 1)
+        self.assertEqual(other_plan['counts']['import_update'], 0)
+        self.assertEqual(other_plan['counts']['import_new'], 0)
+        with r.connection(self.path) as c:
+            other_row = dict(c.execute("SELECT customer_id, status, relabel_needed, unreturned FROM units WHERE barcode='OTHER1'").fetchone())
+        self.assertEqual(other_row['customer_id'], 2)
+        self.assertEqual(other_row['status'], '修理')
+        self.assertEqual(other_row['relabel_needed'], 1)
+        self.assertEqual(other_row['unreturned'], 0)
 
     def test_cache_version_and_hidden_unassigned_panel(self):
         self.assertIn(f'/rental/app.js?v={APP_VERSION}', HTML)

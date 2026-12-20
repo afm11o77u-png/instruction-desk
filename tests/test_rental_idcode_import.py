@@ -214,9 +214,9 @@ class Schema7AndIdcodeTest(unittest.TestCase):
         again = idcode.preview(self.path, self.data, dict(file=_b64(blob), filename='id.xlsx'))
         self.assertEqual(again['product_map'].get('1|OPZ'), 10)
         self.assertEqual(again['size_map'].get('1|OPZ|L'), 'L')
-        # existing barcode is updated on re-import
-        self.assertEqual(again['counts']['skip_conflict'], 0)
-        self.assertEqual(again['counts']['import_update'], 1)
+        # same barcode with unchanged unreturned stays a conflict
+        self.assertEqual(again['counts']['skip_conflict'], 1)
+        self.assertEqual(again['counts']['import_update'], 0)
 
     def test_unresolved_size_rows_list_source_line_numbers(self):
         rows = [

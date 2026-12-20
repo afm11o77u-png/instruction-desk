@@ -2957,11 +2957,18 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         existing_keys = {r[0] for r in c.execute("SELECT external_key FROM units WHERE IFNULL(external_key,'')!=''")}
         existing_units_by_barcode = {
             r['barcode']: dict(r)
-            for r in c.execute('SELECT id, barcode, external_key FROM units')
+            for r in c.execute('SELECT id, customer_id, barcode, external_key, unreturned FROM units')
         }
         existing_units_by_key = {
             r['external_key']: dict(r)
-            for r in c.execute("SELECT id, barcode, external_key FROM units WHERE IFNULL(external_key,'')!=''")
+            for r in c.execute("SELECT id, customer_id, barcode, external_key, unreturned FROM units WHERE IFNULL(external_key,'')!=''")
+        }
+        latest_loan_returned = {
+            r['unit_id']: r['returned_date']
+            for r in c.execute(
+                'SELECT l.unit_id, l.returned_date FROM loans l '
+                'JOIN (SELECT unit_id, MAX(id) AS id FROM loans GROUP BY unit_id) latest ON latest.id=l.id'
+            )
         }
         wearer_links = {}
         for wearer_id, contract_id in c.execute('SELECT wearer_id, contract_id FROM wearer_contracts'):
@@ -3079,6 +3086,10 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                 returned_fallback = ''
 
             cid = wearer['customer_id']
+            if existing_unit and int(existing_unit.get('customer_id') or 0) != int(cid):
+                skip_conflict += 1
+                errors.append(error_item(row_no, '既存のバーコードまたは外部キーと衝突しています', **detail))
+                continue
             service = kid_service_label(kid_types, kid)
             site_id = wearer_site_id(wearer)
             base_tuple = (cid, service, old_product)
@@ -3198,6 +3209,14 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                 for k in LEGACY_KEEP
             }
             if existing_unit:
+                desired_unreturned = int(bool(unreturned))
+                if latest_loan_returned.get(existing_unit['id']):
+                    desired_unreturned = 0
+                current_unreturned = int(existing_unit.get('unreturned') or 0)
+                if desired_unreturned == current_unreturned:
+                    skip_conflict += 1
+                    errors.append(error_item(row_no, '既存のバーコードまたは外部キーと衝突しています', **detail))
+                    continue
                 actions.append(dict(
                     row=row_no,
                     kind='update',
@@ -3205,12 +3224,9 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                     off_master=False,
                     payload=dict(
                         unit_id=existing_unit['id'],
+                        customer_id=cid,
                         barcode=master,
-                        unreturned=int(unreturned),
-                        relabel_needed=relabel,
-                        status=status,
-                        loan_mode=loan_mode,
-                        returned_date=returned_date,
+                        unreturned=desired_unreturned,
                     ),
                     legacy=legacy_payload,
                 ))
@@ -3607,29 +3623,22 @@ def _update_existing_unit(c, data, user, item):
     unit = dict(c.execute('SELECT * FROM units WHERE id=?', (unit_id,)).fetchone() or {})
     if not unit:
         raise ValueError('更新対象の個体が見つかりません。')
+    expected_cid = payload.get('customer_id')
+    if expected_cid is not None and int(unit['customer_id']) != int(expected_cid):
+        raise ValueError('既存のバーコードまたは外部キーと衝突しています')
     now = datetime.now().isoformat(timespec='seconds')
     unreturned = int(bool(payload.get('unreturned')))
-    status = payload.get('status') or unit.get('status') or '待機'
-    c.execute(
-        'UPDATE units SET unreturned=?, relabel_needed=?, status=?, version=version+1, updated_at=? WHERE id=?',
-        (unreturned, int(bool(payload.get('relabel_needed'))), status, now, unit_id),
-    )
     loan = c.execute(
         'SELECT id, returned_date FROM loans WHERE unit_id=? ORDER BY id DESC LIMIT 1',
         (unit_id,),
     ).fetchone()
-    if loan:
-        returned = payload.get('returned_date') or None
-        if payload.get('loan_mode') == 'closed' and not returned:
-            returned = date.today().isoformat()
-        if payload.get('status') == '廃棄' and not returned:
-            returned = date.today().isoformat()
-        if payload.get('loan_mode') == 'closed' and not loan['returned_date']:
-            c.execute(
-                'UPDATE loans SET returned_date=?, version=version+1, updated_at=? WHERE id=?',
-                (returned, now, loan['id']),
-            )
-    rental.emit(c, unit['customer_id'], 'unit', unit_id, '取込更新', user, dict(payload, id=unit_id))
+    if loan and loan['returned_date']:
+        unreturned = 0
+    c.execute(
+        'UPDATE units SET unreturned=?, version=version+1, updated_at=? WHERE id=?',
+        (unreturned, now, unit_id),
+    )
+    rental.emit(c, unit['customer_id'], 'unit', unit_id, '取込更新', user, dict(payload, id=unit_id, unreturned=unreturned))
     return unit_id
 
 
