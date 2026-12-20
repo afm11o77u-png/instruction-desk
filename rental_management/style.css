@@ -157,6 +157,9 @@ label.off-master-size.checklabel input{width:auto;max-width:none}
 .legacy-import-actions .legacy-dept-source input{width:auto;margin:0}
 .legacy-dept-label{display:block;color:#526e5b;font-size:12px;line-height:1.4}
 .legacy-import-summary{margin:12px 0;font-size:14px}
+.idcode-preview-dirty{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:8px 0 12px;padding:10px 12px;border:1px solid #d7a15a;border-radius:8px;background:#fff8ee}
+.idcode-preview-dirty p{margin:0;flex:1 1 240px}
+.idcode-preview-refresh-hot{font-weight:bold;box-shadow:0 0 0 2px #c47b1a}
 .legacy-import-map{display:grid;gap:12px;margin:12px 0}
 .legacy-import-map-row{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(180px,1fr) auto;gap:8px;align-items:center;padding:12px 14px;border:1px solid #c9dad0;border-radius:10px;background:#fbfdfb}
 .legacy-import-map-row button{white-space:nowrap}

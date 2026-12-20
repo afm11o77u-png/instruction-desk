@@ -388,7 +388,13 @@ function targetText($) {
   assert.deepStrictEqual(pickButtons().map((btn) => btn.getAttribute('data-idcode-contract')), ['6', '6'])
   assert.strictEqual(pickButtons()[0].textContent, 'J-1 ／ 作業ジャンパー&防寒 ／ 紺 ／ ネーム&刺繍 ／ 320円')
   assert.strictEqual(pickButtons()[1].textContent, 'S-2 ／ 夏シャツ ／ プリント')
+  const postedBeforePick = posted.length
   pickButtons().find((btn) => btn.getAttribute('data-idcode-hid') === '11').click()
+  await settle()
+  assert.strictEqual(posted.length, postedBeforePick)
+  assert.ok(document.querySelector('.legacy-import-map-row').children[1].textContent.includes('作業ジャンパー&防寒'))
+  assert.strictEqual($('#idcode-import-apply').disabled, true)
+  $('#idcode-import-refresh').click()
   await settle()
   const sent = posted[posted.length - 1]
   assert.strictEqual(sent.product_map['1|レンタル|OLD-01'], '6|11')
@@ -430,11 +436,19 @@ function targetText($) {
     body.product_map = { '3|OLD-03': '__skip__' }
     return body
   }
+  const postedBeforeSkip = posted.length
   $('#idcode-product-pick-skip').click()
+  await settle()
+  assert.strictEqual(posted.length, postedBeforeSkip)
+  assert.strictEqual(dlg.open, false)
+  const skipRowLocal = mapRows()[2]
+  assert.strictEqual(skipRowLocal.children[1].textContent, '取り込まない')
+  assert.ok(skipRowLocal.textContent.includes('今回は取り込みません'))
+  assert.strictEqual(skipRowLocal.querySelector('select'), null)
+  $('#idcode-import-refresh').click()
   await settle()
   const skipSent = posted[posted.length - 1]
   assert.strictEqual(skipSent.product_map['3|OLD-03'], '__skip__')
-  assert.strictEqual(dlg.open, false)
   const skipRow = mapRows()[2]
   assert.strictEqual(skipRow.children[1].textContent, '取り込まない')
   assert.ok(skipRow.textContent.includes('今回は取り込みません'))
@@ -668,7 +682,12 @@ function targetText($) {
   const customButtons = () => [...$('#idcode-product-pick').querySelectorAll('[data-idcode-hid]')]
   assert.deepStrictEqual(customButtons().map((btn) => btn.getAttribute('data-idcode-hid')), ['12', 'cl:白衣'])
   assert.strictEqual(customButtons()[1].textContent, 'CL品目（在庫に紐づかない） ／ 白衣')
+  const postedBeforeCustom = posted.length
   customButtons().find((btn) => btn.getAttribute('data-idcode-hid') === 'cl:白衣').click()
+  await settle()
+  assert.strictEqual(posted.length, postedBeforeCustom)
+  assert.ok(document.querySelector('.legacy-import-map-row').textContent.includes('白衣'))
+  $('#idcode-import-refresh').click()
   await settle()
   const customSent = posted[posted.length - 1]
   assert.strictEqual(customSent.product_map['1|CL|OLD-CL'], '7|cl:白衣')

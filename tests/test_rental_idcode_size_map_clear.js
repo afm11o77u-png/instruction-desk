@@ -209,7 +209,11 @@ async function previewOnce(window, $) {
   const dlg = $('#idcode-product-pick')
   assert.strictEqual(dlg.open, true)
   const pickButtons = () => [...dlg.querySelectorAll('[data-idcode-hid]')]
+  const postedBeforePick = posted.length
   pickButtons().find((btn) => btn.getAttribute('data-idcode-hid') === '13').click()
+  await settle()
+  assert.strictEqual(posted.length, postedBeforePick)
+  $('#idcode-import-refresh').click()
   await settle()
   const sent = posted[posted.length - 1]
   assert.strictEqual(sent.product_map['1|レンタル|OLD-01'], '5|13')
@@ -223,7 +227,11 @@ async function previewOnce(window, $) {
   const buttons2 = [...document2.querySelectorAll('[data-idcode-product]')]
   buttons2[0].click()
   assert.strictEqual($2('#idcode-product-pick').open, true)
+  const postedBeforeSkip = posted.length
   $2('#idcode-product-pick-skip').click()
+  await settle()
+  assert.strictEqual(posted.length, postedBeforeSkip)
+  $2('#idcode-import-refresh').click()
   await settle()
   const skipSent = posted[posted.length - 1]
   assert.strictEqual(skipSent.product_map['1|レンタル|OLD-01'], '__skip__')
