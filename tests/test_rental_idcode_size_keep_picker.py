@@ -10,7 +10,7 @@ HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 CSS = (ROOT / 'rental_management' / 'style.css').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_idcode_size_keep_picker.js'
-APP_VERSION = '20261220_idcode_save_maps_on_preview'
+APP_VERSION = '20261220_idcode_busy_label'
 STYLE_VERSION = '20261220_idcode_batch_preview_cache'
 
 
