@@ -1414,6 +1414,48 @@ def match_department_contracts(c, data, customer_id, department, site_id=None, o
     return ids
 
 
+def active_cl_loan_contract_ids(c, wearer_id, customer_id):
+    """着用者の使用中CL貸与に付いている有効契約ID。返却済は含めない。"""
+    if not wearer_id or customer_id is None:
+        return []
+    return [
+        int(row[0])
+        for row in c.execute(
+            "SELECT DISTINCT l.contract_id FROM loans l "
+            "JOIN contracts k ON k.id=l.contract_id "
+            "WHERE l.wearer_id=? AND l.returned_date IS NULL "
+            "AND k.customer_id=? AND k.active=1 "
+            "AND k.service_type IN ('CL', 'クリーニングのみ') "
+            "ORDER BY l.contract_id",
+            (wearer_id, customer_id),
+        )
+    ]
+
+
+def merge_department_and_active_cl_contracts(department_ids, cl_ids):
+    """部署契約の後ろへ、使用中CL契約を重複なく足す。"""
+    merged = list(department_ids or [])
+    seen = set(merged)
+    for contract_id in cl_ids or []:
+        if contract_id in seen:
+            continue
+        seen.add(contract_id)
+        merged.append(contract_id)
+    return merged
+
+
+def wearer_import_contract_ids(c, data, customer_id, department, site_id=None, org=None, wearer_id=None):
+    """着用者取込で付ける契約。更新時は使用中CL貸与の契約も末尾に残す。"""
+    matched = match_department_contracts(
+        c, data, customer_id, department, site_id=site_id, org=org,
+    )
+    if not wearer_id:
+        return matched
+    return merge_department_and_active_cl_contracts(
+        matched, active_cl_loan_contract_ids(c, wearer_id, customer_id),
+    )
+
+
 def _department_tools():
     from rental_management import legacy_department_import as department_import
     return department_import
@@ -1879,8 +1921,10 @@ def build_plan(path, data, table, master, org, *, site_map=None, existing_kid_po
                 unknown_types[service_code] += 1
 
             # 新規・再取込とも、拠点・部署に一致する有効契約で置き換える。
-            matched_contracts = match_department_contracts(
+            # 更新時は、使用中のCL貸与に付いている契約も残す。
+            matched_contracts = wearer_import_contract_ids(
                 c, data, target_cid, department, site_id=site_id, org=org,
+                wearer_id=existing['id'] if existing else None,
             )
 
             notes = split_notes(cells.get('特記事項'))
@@ -2468,9 +2512,10 @@ def _refresh_department_contracts(path, data, plan, org):
     with rental.connection(path) as c:
         for item in actions:
             payload = item.get('payload') or {}
-            payload['contract_ids'] = match_department_contracts(
+            payload['contract_ids'] = wearer_import_contract_ids(
                 c, data, payload.get('customer_id'), payload.get('department') or '',
                 site_id=payload.get('site_id'), org=org,
+                wearer_id=payload.get('id'),
             )
 
 

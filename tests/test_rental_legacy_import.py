@@ -361,6 +361,71 @@ class LegacyImportTest(unittest.TestCase):
         self.assertIsNone(again['1407']['contract_id'])
         self.assertEqual(again['1408']['contract_ids'], sales)
 
+    def test_reimport_keeps_active_cl_loan_and_drops_returned_cl_and_other_rental(self):
+        plan, _c, _m, body = self.preview()
+        self.apply_preview(plan, body)
+        wearer = next(
+            w for w in r.get(self.path, self.data, dict(entity='wearers'))['rows']
+            if w['employee_code'] == '1406'
+        )
+        other_rental = self.add_common_contract('1:dep-wrong:k-clkeep', '総務部', '総務レンタル', 'レンタル')
+        active_cl = self.add_common_contract('1:dep-cl:k-active', 'クリーニング部', '使用中CL', 'CL')
+        returned_cl = self.add_common_contract('1:dep-cl:k-returned', 'クリーニング部', '返却済CL', 'クリーニングのみ')
+        sales = self.sales_department_contract_ids()
+        now = '2026-01-01T00:00:00'
+        with r.connection(self.path) as c:
+            c.execute('DELETE FROM wearer_contracts WHERE wearer_id=?', (wearer['id'],))
+            for contract_id in (other_rental, active_cl, returned_cl):
+                c.execute('INSERT INTO wearer_contracts VALUES(?,?)', (wearer['id'], contract_id))
+            c.execute('UPDATE wearers SET contract_id=? WHERE id=?', (other_rental, wearer['id']))
+            c.execute(
+                'INSERT INTO units(customer_id,asset_code,barcode,customer_product_id,product_id,size,created_at,updated_at) '
+                'VALUES(1,?,?,?,?,?,?,?)',
+                ('RU-CL-ACTIVE', 'BC-CL-ACTIVE', 10, 1, 'M', now, now),
+            )
+            active_unit = c.execute("SELECT id FROM units WHERE barcode='BC-CL-ACTIVE'").fetchone()[0]
+            c.execute(
+                'INSERT INTO units(customer_id,asset_code,barcode,customer_product_id,product_id,size,created_at,updated_at) '
+                'VALUES(1,?,?,?,?,?,?,?)',
+                ('RU-CL-RETURNED', 'BC-CL-RETURNED', 10, 1, 'M', now, now),
+            )
+            returned_unit = c.execute("SELECT id FROM units WHERE barcode='BC-CL-RETURNED'").fetchone()[0]
+            c.execute(
+                'INSERT INTO loans(customer_id,unit_id,wearer_id,contract_id,issued_date,returned_date,issued_snapshot,created_at,updated_at) '
+                'VALUES(1,?,?,?,?,NULL,?,?,?)',
+                (active_unit, wearer['id'], active_cl, '2024-04-01', '{}', now, now),
+            )
+            c.execute(
+                'INSERT INTO loans(customer_id,unit_id,wearer_id,contract_id,issued_date,returned_date,issued_snapshot,created_at,updated_at) '
+                'VALUES(1,?,?,?,?,?,?,?,?)',
+                (returned_unit, wearer['id'], returned_cl, '2024-04-01', '2024-06-01', '{}', now, now),
+            )
+            c.commit()
+        rows = self.sample_contract_rows()
+        rows[0] = dict(rows[0], 特記事項='再取込CL')
+        plan, _c, _m, body = self.preview(contract_rows=rows, existing_kid_policy='update')
+        self.assertEqual(plan['counts']['import_update'], 1)
+        self.apply_preview(plan, body, existing_kid_policy='update')
+        again = next(
+            w for w in r.get(self.path, self.data, dict(entity='wearers'))['rows']
+            if w['employee_code'] == '1406'
+        )
+        expected = set(sales + [active_cl])
+        self.assertEqual(set(again['contract_ids']), expected)
+        self.assertEqual(again['contract_id'], sales[0])
+        self.assertNotIn(other_rental, again['contract_ids'])
+        self.assertNotIn(returned_cl, again['contract_ids'])
+        with r.connection(self.path) as c:
+            linked = {
+                row[0] for row in c.execute(
+                    'SELECT contract_id FROM wearer_contracts WHERE wearer_id=?',
+                    (wearer['id'],),
+                )
+            }
+            primary = c.execute('SELECT contract_id FROM wearers WHERE id=?', (wearer['id'],)).fetchone()[0]
+        self.assertEqual(linked, expected)
+        self.assertEqual(primary, sales[0])
+
     def test_ambiguous_store_without_billing_stays_unmapped(self):
         rows = [dict(顧客コード='DUP', 顧客名='札幌店', 請求先コード='', 削除フラグ='')]
         contract = [dict(KID='KX', 顧客コード='DUP', 契約区分='P', 部署名='営業部', 個人コード='5000甲', 個人名='甲',
