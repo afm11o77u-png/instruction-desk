@@ -1140,7 +1140,7 @@ class Schema7AndIdcodeTest(unittest.TestCase):
             file=_b64(blob2), filename='id2.xlsx',
             contract_file=_b64(contract), contract_filename='contract.xlsx',
         ), org=org)
-        self.assertEqual(remembered['product_map'].get('1|OP1'), 10)
+        self.assertEqual(remembered['product_map'].get('1|レンタル|OP1'), 10)
         self.assertEqual(remembered['counts']['errors'], 0)
         self.assertEqual(remembered['counts']['import_new'], 1)
         idcode.apply(

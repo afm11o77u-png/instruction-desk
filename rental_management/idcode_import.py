@@ -339,10 +339,41 @@ def normalize_product_map(raw):
     return result
 
 
-def lookup_choice(product_map, cid, service, code):
+def _choice_contract_id(choice):
+    if not choice:
+        return None
+    if isinstance(choice, tuple) and choice:
+        return _optional_contract_id(choice[0])
+    parsed = parse_choice(choice)
+    return parsed[0] if parsed else None
+
+
+def fallback_choice_allowed(choice, service, contract_types=None):
+    """区分なし保存を区分あり行へ流用してよいか。契約区分が食い違うときは使わない。"""
+    if not choice or not service:
+        return True
+    contract_id = _choice_contract_id(choice)
+    if not contract_id:
+        return True
+    if not contract_types:
+        return True
+    service_type = contract_types.get(int(contract_id))
+    if service_type is None:
+        return True
+    return service_matches(service, service_type)
+
+
+def lookup_choice(product_map, cid, service, code, *, contract_types=None):
     found = product_map.get((cid, service, code))
-    if found is None and service:
-        found = product_map.get((cid, '', code))
+    if found is not None:
+        return found
+    if not service:
+        return None
+    found = product_map.get((cid, '', code))
+    if found is None:
+        return None
+    if not fallback_choice_allowed(found, service, contract_types):
+        return None
     return found
 
 
@@ -587,6 +618,50 @@ def load_product_site_map(c):
     return result
 
 
+def load_product_service_map(c, customer_id=None):
+    rental._ensure_idcode_service_map_tables(c)
+    columns = {row[1] for row in c.execute('PRAGMA table_info(legacy_idcode_product_service_map)')}
+    if not columns:
+        return {}
+    if customer_id is None:
+        rows = c.execute(
+            'SELECT customer_id,service_label,old_product_code,customer_product_id,custom_item_key,contract_id '
+            'FROM legacy_idcode_product_service_map'
+        ).fetchall()
+    else:
+        rows = c.execute(
+            'SELECT customer_id,service_label,old_product_code,customer_product_id,custom_item_key,contract_id '
+            'FROM legacy_idcode_product_service_map WHERE customer_id=?',
+            (customer_id,),
+        ).fetchall()
+    result = {}
+    for row in rows:
+        choice = _choice_from_map_row(row, columns)
+        if choice:
+            result[(row['customer_id'], row['service_label'] or '', row['old_product_code'])] = choice
+    return result
+
+
+def load_product_site_service_map(c):
+    rental._ensure_idcode_service_map_tables(c)
+    columns = {row[1] for row in c.execute('PRAGMA table_info(legacy_idcode_product_site_service_map)')}
+    if not columns:
+        return {}
+    rows = c.execute(
+        'SELECT customer_id,service_label,old_product_code,site_id,customer_product_id,custom_item_key,contract_id '
+        'FROM legacy_idcode_product_site_service_map'
+    ).fetchall()
+    result = {}
+    for row in rows:
+        choice = _choice_from_map_row(row, columns)
+        if choice:
+            result[(
+                row['customer_id'], row['service_label'] or '',
+                row['old_product_code'], row['site_id'] or '',
+            )] = choice
+    return result
+
+
 def load_size_site_map(c):
     rental._ensure_idcode_site_map_tables(c)
     rows = c.execute(
@@ -610,6 +685,24 @@ def load_saved_site_split_pairs(c):
     ):
         pairs.add((int(row[0]), row[1]))
     return pairs
+
+
+def load_saved_site_split_service_pairs(c):
+    rental._ensure_idcode_service_map_tables(c)
+    pairs = set()
+    columns = {row[1] for row in c.execute('PRAGMA table_info(legacy_idcode_product_site_service_map)')}
+    if not columns:
+        return pairs
+    for row in c.execute(
+        'SELECT DISTINCT customer_id, service_label, old_product_code '
+        'FROM legacy_idcode_product_site_service_map'
+    ):
+        pairs.add((int(row[0]), row[1] or '', row[2]))
+    return pairs
+
+
+def _codes_with_service_site_maps(service_pairs):
+    return {(cid, code) for cid, _service, code in service_pairs}
 
 
 def _normalize_ignored_kid(kid):
@@ -701,7 +794,83 @@ def normalize_inseam_overrides(raw):
     return result
 
 
-def _save_product_site_choice(c, cid, code, site_id, raw, now):
+def _normalize_product_save_key(key):
+    if isinstance(key, (list, tuple)):
+        if len(key) == 2:
+            return (int(key[0]), '', str(key[1]))
+        if len(key) >= 3:
+            return (int(key[0]), str(key[1] or ''), str(key[2]))
+    return None
+
+
+def _normalize_site_save_key(key):
+    if isinstance(key, (list, tuple)):
+        if len(key) == 3:
+            return (int(key[0]), '', str(key[1]), str(key[2] or ''))
+        if len(key) >= 4:
+            return (int(key[0]), str(key[1] or ''), str(key[2]), str(key[3] or ''))
+    return None
+
+
+def _save_product_choice_row(c, table, cid, code, raw, now, *, service=None, site_id=None):
+    contract_id, hid = _split_saved_choice(raw)
+    if hid is None:
+        return
+    skip = is_skip_choice(raw) or is_skip_choice(hid)
+    custom = hid if rental.is_custom_item_key(hid) else ''
+    number = 0
+    if not skip and not custom:
+        try:
+            number = int(hid)
+        except (TypeError, ValueError):
+            return
+        if number <= 0:
+            return
+    stored_custom = SKIP_PRODUCT if skip else custom
+    stored_contract = None if skip else contract_id
+    stored_hid = 0 if skip or custom else number
+    if site_id is None and service:
+        c.execute(
+            f'INSERT INTO {table}('
+            'customer_id,service_label,old_product_code,customer_product_id,custom_item_key,contract_id,updated_at) '
+            'VALUES(?,?,?,?,?,?,?) '
+            'ON CONFLICT(customer_id, service_label, old_product_code) DO UPDATE SET '
+            'customer_product_id=excluded.customer_product_id,custom_item_key=excluded.custom_item_key,'
+            'contract_id=excluded.contract_id,updated_at=excluded.updated_at',
+            (cid, service, code, stored_hid, stored_custom, stored_contract, now),
+        )
+        return
+    if site_id is not None and service:
+        c.execute(
+            f'INSERT INTO {table}('
+            'customer_id,service_label,old_product_code,site_id,customer_product_id,custom_item_key,contract_id,updated_at) '
+            'VALUES(?,?,?,?,?,?,?,?) '
+            'ON CONFLICT(customer_id, service_label, old_product_code, site_id) DO UPDATE SET '
+            'customer_product_id=excluded.customer_product_id,custom_item_key=excluded.custom_item_key,'
+            'contract_id=excluded.contract_id,updated_at=excluded.updated_at',
+            (cid, service, code, str(site_id or ''), stored_hid, stored_custom, stored_contract, now),
+        )
+        return
+    if site_id is not None:
+        c.execute(
+            'INSERT INTO legacy_idcode_product_site_map('
+            'customer_id,old_product_code,site_id,customer_product_id,custom_item_key,contract_id,updated_at) '
+            'VALUES(?,?,?,?,?,?,?) '
+            'ON CONFLICT(customer_id, old_product_code, site_id) DO UPDATE SET '
+            'customer_product_id=excluded.customer_product_id,custom_item_key=excluded.custom_item_key,'
+            'contract_id=excluded.contract_id,updated_at=excluded.updated_at',
+            (cid, code, str(site_id or ''), stored_hid, stored_custom, stored_contract, now),
+        )
+
+
+def _save_product_site_choice(c, cid, code, site_id, raw, now, service=''):
+    if service:
+        rental._ensure_idcode_service_map_tables(c)
+        _save_product_choice_row(
+            c, 'legacy_idcode_product_site_service_map', cid, code, raw, now,
+            service=service, site_id=site_id,
+        )
+        return
     contract_id, hid = _split_saved_choice(raw)
     if hid is None:
         return
@@ -746,7 +915,7 @@ def _save_product_site_choice(c, cid, code, site_id, raw, now):
 
 
 def product_pairs_from_plan(plan):
-    """今回のファイルに登場する (customer_id, old_product_code)。"""
+    """今回のファイルに登場する (customer_id, service_label, old_product_code)。"""
     pairs = set()
     for group in (plan or {}).get('product_groups') or []:
         try:
@@ -755,8 +924,63 @@ def product_pairs_from_plan(plan):
             continue
         code = str(group.get('old_product_code') or '')
         if code:
-            pairs.add((cid, code))
+            pairs.add((cid, str(group.get('service_label') or ''), code))
     return pairs
+
+
+def _file_pair_triples(file_pairs):
+    triples = set()
+    codes = set()
+    for item in file_pairs or ():
+        if not isinstance(item, (list, tuple)) or len(item) < 2:
+            continue
+        if len(item) == 2:
+            cid, code = int(item[0]), str(item[1])
+            triples.add((cid, '', code))
+            codes.add((cid, code))
+            continue
+        cid, service, code = int(item[0]), str(item[1] or ''), str(item[2])
+        triples.add((cid, service, code))
+        codes.add((cid, code))
+    return triples, codes
+
+
+def _keep_split_triples(split_site_keys):
+    keep = set()
+    for key in split_site_keys or []:
+        parsed = parse_product_key_site(key)
+        if parsed:
+            keep.add((parsed[0], parsed[1], parsed[2]))
+            continue
+        text = str(key or '')
+        if '|' not in text:
+            continue
+        cid_s, rest = text.split('|', 1)
+        try:
+            cid = int(cid_s)
+        except ValueError:
+            continue
+        if '|' in rest:
+            service, code = rest.split('|', 1)
+            code, _site = split_site_token(code)
+            keep.add((cid, service, code))
+        else:
+            keep.add((cid, '', rest))
+    return keep
+
+
+def _remaining_site_maps_for_code(c, cid, code):
+    unlabeled = c.execute(
+        'SELECT 1 FROM legacy_idcode_product_site_map WHERE customer_id=? AND old_product_code=? LIMIT 1',
+        (cid, code),
+    ).fetchone()
+    if unlabeled:
+        return True
+    labeled = c.execute(
+        'SELECT 1 FROM legacy_idcode_product_site_service_map WHERE customer_id=? AND old_product_code=? LIMIT 1',
+        (cid, code),
+    ).fetchone()
+    return bool(labeled)
 
 
 def save_maps(
@@ -767,10 +991,26 @@ def save_maps(
 ):
     now = datetime.now().isoformat(timespec='seconds')
     rental._ensure_idcode_site_map_tables(c)
+    rental._ensure_idcode_service_map_tables(c)
     columns = {row[1] for row in c.execute('PRAGMA table_info(legacy_idcode_product_map)')}
     has_custom = 'custom_item_key' in columns
     has_contract = 'contract_id' in columns
-    for (cid, code), raw in product_map.items():
+    unlabeled_products = {}
+    labeled_products = {}
+    for key, raw in (product_map or {}).items():
+        parsed = _normalize_product_save_key(key)
+        if not parsed:
+            continue
+        cid, service, code = parsed
+        if service:
+            labeled_products[(cid, service, code)] = raw
+        else:
+            unlabeled_products[(cid, code)] = raw
+    for (cid, service, code), raw in labeled_products.items():
+        _save_product_choice_row(
+            c, 'legacy_idcode_product_service_map', cid, code, raw, now, service=service,
+        )
+    for (cid, code), raw in unlabeled_products.items():
         contract_id, hid = _split_saved_choice(raw)
         if hid is None:
             continue
@@ -839,8 +1079,12 @@ def save_maps(
             'ON CONFLICT(customer_id,old_product_code,old_size) DO UPDATE SET size=excluded.size,updated_at=excluded.updated_at',
             (cid, code, old_size, size, now),
         )
-    for (cid, code, site_id), raw in (site_product_map or {}).items():
-        _save_product_site_choice(c, cid, code, site_id, raw, now)
+    for key, raw in (site_product_map or {}).items():
+        parsed = _normalize_site_save_key(key)
+        if not parsed:
+            continue
+        cid, service, code, site_id = parsed
+        _save_product_site_choice(c, cid, code, site_id, raw, now, service=service)
     for (cid, code, site_id, old_size), size in (site_size_map or {}).items():
         if not size:
             continue
@@ -852,36 +1096,40 @@ def save_maps(
             (cid, code, str(site_id or ''), old_size, size, now),
         )
     if split_site_keys_specified:
-        keep_pairs = set()
-        for key in split_site_keys or []:
-            parsed = parse_product_key_site(key)
-            if parsed:
-                keep_pairs.add((parsed[0], parsed[2]))
+        keep_triples = _keep_split_triples(split_site_keys)
+        current_triples, current_codes = _file_pair_triples(file_pairs)
+        saved_service_pairs = load_saved_site_split_service_pairs(c)
+        for cid, service, code in saved_service_pairs:
+            if (cid, service, code) not in current_triples:
                 continue
-            text = str(key or '')
-            if '|' in text:
-                cid_s, rest = text.split('|', 1)
-                try:
-                    cid = int(cid_s)
-                except ValueError:
-                    continue
-                if '|' in rest:
-                    _service, code = rest.split('|', 1)
-                    code, _site = split_site_token(code)
-                    keep_pairs.add((cid, code))
-                else:
-                    keep_pairs.add((cid, rest))
+            if (cid, service, code) in keep_triples:
+                continue
+            c.execute(
+                'DELETE FROM legacy_idcode_product_site_service_map '
+                'WHERE customer_id=? AND service_label=? AND old_product_code=?',
+                (cid, service, code),
+            )
         saved_pairs = load_saved_site_split_pairs(c)
-        current_pairs = set(file_pairs or ())
+        remaining_service_pairs = load_saved_site_split_service_pairs(c)
+        remaining_service_codes = _codes_with_service_site_maps(remaining_service_pairs)
+        keep_codes = {(cid, code) for cid, _service, code in keep_triples}
         for cid, code in saved_pairs:
-            if (cid, code) not in current_pairs:
+            if (cid, code) not in current_codes:
                 continue
-            if (cid, code) in keep_pairs:
+            unlabeled_kept = (cid, '', code) in keep_triples
+            labeled_kept = (cid, code) in keep_codes and any(
+                service for svc_cid, service, svc_code in keep_triples
+                if svc_cid == cid and svc_code == code
+            )
+            if unlabeled_kept or labeled_kept or (cid, code) in remaining_service_codes:
                 continue
             c.execute(
                 'DELETE FROM legacy_idcode_product_site_map WHERE customer_id=? AND old_product_code=?',
                 (cid, code),
             )
+        for cid, code in current_codes:
+            if _remaining_site_maps_for_code(c, cid, code):
+                continue
             c.execute(
                 'DELETE FROM legacy_idcode_size_site_map WHERE customer_id=? AND old_product_code=?',
                 (cid, code),
@@ -2528,7 +2776,7 @@ def _split_incoming_product_maps(raw):
             if isinstance(key, (list, tuple)):
                 unsplit[key] = value
         else:
-            site_map[(cid, code, site_id)] = value
+            site_map[(cid, service, code, site_id)] = value
     # 文字列キーは元のまま渡し、normalize_product_map に任せる。
     cleaned = {}
     for key, value in (raw or {}).items():
@@ -2554,11 +2802,21 @@ def _split_incoming_size_maps(raw):
     return unsplit, site_map
 
 
-def lookup_site_choice(site_product_map, product_map, cid, service, code, site_id):
-    found = site_product_map.get((cid, code, site_id))
+def lookup_site_choice(site_product_map, product_map, cid, service, code, site_id, *, contract_types=None):
+    found = site_product_map.get((cid, service, code, site_id))
     if found is not None:
         return found
-    return lookup_choice(product_map, cid, service, code)
+    if service:
+        found = site_product_map.get((cid, '', code, site_id))
+        if found is None:
+            found = site_product_map.get((cid, code, site_id))
+        if found is not None and fallback_choice_allowed(found, service, contract_types):
+            return found
+    else:
+        found = site_product_map.get((cid, code, site_id))
+        if found is not None:
+            return found
+    return lookup_choice(product_map, cid, service, code, contract_types=contract_types)
 
 
 def lookup_site_size(site_size_map, size_map, cid, code, site_id, old_size):
@@ -2603,10 +2861,18 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
 
     with rental.connection(path) as c:
         stored_products = load_product_map(c)
+        stored_service_products = load_product_service_map(c)
         stored_sizes = load_size_map(c)
         stored_site_products = load_product_site_map(c)
+        stored_site_service_products = load_product_site_service_map(c)
         stored_site_sizes = load_size_site_map(c)
         saved_split_pairs = load_saved_site_split_pairs(c)
+        saved_split_service_pairs = load_saved_site_split_service_pairs(c)
+        saved_split_service_codes = _codes_with_service_site_maps(saved_split_service_pairs)
+        contract_types = {
+            int(row['id']): row['service_type']
+            for row in c.execute('SELECT id, service_type FROM contracts')
+        }
         custom_names = {}
         for row in c.execute(
             'SELECT ct.customer_id, cl.item_key, cl.display_name '
@@ -2618,9 +2884,19 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
             contract_id, hid = stored if isinstance(stored, tuple) else (None, stored)
             if is_skip_choice(hid) or rental.is_custom_item_key(hid) or (isinstance(hid, int) and hid > 0):
                 product_map.setdefault((cid, '', code), (contract_id, hid))
+        for (cid, service, code), stored in stored_service_products.items():
+            contract_id, hid = stored if isinstance(stored, tuple) else (None, stored)
+            if is_skip_choice(hid) or rental.is_custom_item_key(hid) or (isinstance(hid, int) and hid > 0):
+                product_map.setdefault((cid, service, code), (contract_id, hid))
         for key, value in stored_sizes.items():
             size_map.setdefault(key, value)
         for key, stored in stored_site_products.items():
+            contract_id, hid = stored if isinstance(stored, tuple) else (None, stored)
+            if is_skip_choice(hid) or rental.is_custom_item_key(hid) or (isinstance(hid, int) and hid > 0):
+                site_product_map.setdefault(key, (contract_id, hid))
+                if isinstance(key, tuple) and len(key) == 3:
+                    site_product_map.setdefault((key[0], '', key[1], key[2]), (contract_id, hid))
+        for key, stored in stored_site_service_products.items():
             contract_id, hid = stored if isinstance(stored, tuple) else (None, stored)
             if is_skip_choice(hid) or rental.is_custom_item_key(hid) or (isinstance(hid, int) and hid > 0):
                 site_product_map.setdefault(key, (contract_id, hid))
@@ -2750,7 +3026,12 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
             base_tuple = (cid, service, old_product)
             base_sites.setdefault(base_tuple, set()).add(site_id)
             if requested_split_keys is None:
-                site_split = (cid, old_product) in saved_split_pairs
+                if (cid, service, old_product) in saved_split_service_pairs:
+                    site_split = True
+                elif (cid, old_product) in saved_split_service_codes:
+                    site_split = False
+                else:
+                    site_split = (cid, old_product) in saved_split_pairs
             else:
                 site_split = is_split_base_key(cid, service, old_product, requested_split_keys)
             key = (cid, service, old_product, site_id) if site_split else (cid, service, old_product)
@@ -2767,11 +3048,16 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
             groups[key]['size_lines'].setdefault(old_size, []).append(line)
 
             if site_split:
-                choice = lookup_site_choice(site_product_map, product_map, cid, service, old_product, site_id)
+                choice = lookup_site_choice(
+                    site_product_map, product_map, cid, service, old_product, site_id,
+                    contract_types=contract_types,
+                )
                 if choice:
-                    site_product_map.setdefault((cid, old_product, site_id), choice)
+                    site_product_map.setdefault((cid, service, old_product, site_id), choice)
             else:
-                choice = lookup_choice(product_map, cid, service, old_product)
+                choice = lookup_choice(
+                    product_map, cid, service, old_product, contract_types=contract_types,
+                )
             if is_skip_choice(choice):
                 skip_excluded += 1
                 skipped_records.append(dict(
@@ -2957,9 +3243,14 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         site_id = group_key[3] if len(group_key) > 3 else ''
         site_split = bool(info.get('site_split'))
         if site_split:
-            choice = lookup_site_choice(site_product_map, product_map, cid, service, code, site_id)
+            choice = lookup_site_choice(
+                site_product_map, product_map, cid, service, code, site_id,
+                contract_types=contract_types,
+            )
         else:
-            choice = lookup_choice(product_map, cid, service, code)
+            choice = lookup_choice(
+                product_map, cid, service, code, contract_types=contract_types,
+            )
         site_fields = _site_fields(cid, service, code, info)
         if is_skip_choice(choice):
             group = dict(
@@ -3103,6 +3394,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                         site_product_map, product_map,
                         group['customer_id'], group.get('service_label') or '',
                         group['old_product_code'], group.get('site_id') or '',
+                        contract_types=contract_types,
                     )
                 )
                 for group in product_groups
@@ -3111,6 +3403,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                         site_product_map, product_map,
                         group['customer_id'], group.get('service_label') or '',
                         group['old_product_code'], group.get('site_id') or '',
+                        contract_types=contract_types,
                     )
                 )
             },
@@ -3133,18 +3426,18 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
 
 
 def maps_from_body(body):
-    """apply / preview 保存用。(cid, code) -> choice と (cid, code, old_size) -> size。"""
+    """apply / preview 保存用。(cid, service, code) -> choice と拠点別選択。"""
     product_map = {}
     site_product_map = {}
     for key, value in (body.get('product_map') or {}).items():
         parsed = parse_product_key_site(key)
         choice = parse_choice(value)
         if parsed and choice:
-            cid, _service, code, site_id = parsed
+            cid, service, code, site_id = parsed
             if site_id is None:
-                product_map[(cid, code)] = choice
+                product_map[(cid, service, code)] = choice
             else:
-                site_product_map[(cid, code, site_id)] = choice
+                site_product_map[(cid, service, code, site_id)] = choice
     size_map = {}
     site_size_map = {}
     for key, size in (body.get('size_map') or {}).items():
