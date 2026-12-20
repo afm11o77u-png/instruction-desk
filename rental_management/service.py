@@ -1040,7 +1040,7 @@ def get(path,data,params):
         joins='';extra=''
         if entity=='units':joins=' LEFT JOIN loans l ON l.unit_id=t.id AND l.returned_date IS NULL LEFT JOIN wearers w ON w.id=l.wearer_id';extra=',l.id AS loan_id,l.wearer_id,l.relation_type,w.name AS wearer_name,w.employee_code AS wearer_employee_code,w.department AS wearer_department,w.site_id AS wearer_site_id,w.name_label AS wearer_name_label'
         if entity=='wearers':extra=',(SELECT count(*) FROM loans l WHERE l.wearer_id=t.id AND l.returned_date IS NULL) AS loan_count'
-        if entity=='loans':joins=' JOIN units u ON u.id=t.unit_id JOIN wearers w ON w.id=t.wearer_id JOIN contracts k ON k.id=t.contract_id';extra=',u.asset_code,u.barcode,u.product_id,u.customer_product_id,u.size,u.inseam_cm,u.wash_count,u.branch_no,u.relabel_needed,u.custom_item_key,u.custom_item_name,w.name AS wearer_name,w.employee_code,w.name_label AS wearer_name_label,k.name AS contract_name'
+        if entity=='loans':joins=' JOIN units u ON u.id=t.unit_id JOIN wearers w ON w.id=t.wearer_id JOIN contracts k ON k.id=t.contract_id';extra=',u.asset_code,u.barcode,u.product_id,u.customer_product_id,u.size,u.inseam_cm,u.wash_count,u.branch_no,u.relabel_needed,u.custom_item_key,u.custom_item_name,w.name AS wearer_name,w.employee_code,w.name_label AS wearer_name_label,k.name AS contract_name,k.service_type AS contract_service_type'
         rows=[dict(r) for r in c.execute('SELECT t.*'+extra+' FROM '+table+' t'+joins+' WHERE '+where+' ORDER BY t.id DESC LIMIT ? OFFSET ?',(*args,limit,(page-1)*limit))]
         display_by_ref={}
         for entry in data.get('common_contracts') or []:
