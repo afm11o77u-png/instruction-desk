@@ -208,7 +208,7 @@ function pinScroll(wrap, value) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_idcode_import_update'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261221_wearer_department_product_name'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20261220_uniform_status_tabs'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(!HTML_RAW.includes('20261219_wearer_site_picker'))
@@ -234,6 +234,7 @@ function pinScroll(wrap, value) {
     'ledger', 'head', 'rows', 'prev', 'page-label', 'next', 'uniforms-panel',
     'uniforms-wearer-title', 'uniforms-wearer-meta', 'uniforms-wearer-actions',
     'uniforms-active', 'uniforms-issue', 'unassigned-panel', 'units-print-bar', 'wearer-site-wrap',
+    'wearer-department-wrap',
   ]) {
     assert.ok(document.getElementById(id), id)
   }

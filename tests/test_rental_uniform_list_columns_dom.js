@@ -232,7 +232,7 @@ function headersOf(table) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_idcode_import_update'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261221_wearer_department_product_name'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20261220_uniform_status_tabs'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(!HTML_RAW.includes('20261220_idcode_empty_size_v2'))
@@ -249,6 +249,10 @@ function headersOf(table) {
   assert.ok(activeTable)
   assert.deepStrictEqual(headersOf(activeTable), ['', 'バーコード', '商品', 'サイズ', '区分', ''])
   const activeText = $('#uniforms-active').textContent
+  assert.ok(activeText.includes('作業ズボン'), activeText)
+  assert.ok(!activeText.includes('P1 /'), activeText)
+  assert.ok(!activeText.includes('/ 紺 /'), activeText)
+  assert.ok(!activeText.includes('加工なし'), activeText)
   assert.ok(activeText.includes('BC-RENT'), activeText)
   assert.ok(activeText.includes('BC-CL'), activeText)
   assert.ok(activeText.includes('レンタル'), activeText)
@@ -280,6 +284,7 @@ function headersOf(table) {
   await settle()
   assert.strictEqual($('#detail').open, true)
   const rentDetail = $('#detail-body').textContent
+  assert.ok(rentDetail.includes('P1 / 作業ズボン / 紺 / 加工なし'), rentDetail)
   assert.ok(rentDetail.includes('BC-RENT'), rentDetail)
   assert.ok(rentDetail.includes('RU-00000700'), rentDetail)
   assert.ok(rentDetail.includes('ダミー顧客甲'), rentDetail)
