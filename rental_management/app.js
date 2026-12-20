@@ -92,6 +92,7 @@
   let rosterStatusTab = 'in_use';
   let rosterDialogWearer = null;
   let rosterDialogLoans = [];
+  const wearerViewCache = new Map();
 
   const titles = {
     contracts: '契約台帳',
@@ -439,6 +440,42 @@
   async function records(entity, extra = {}) {
     const q = new URLSearchParams({ entity, ...(cid() ? { customer_id: cid() } : {}), ...extra });
     return api('/api/rental/records?' + q);
+  }
+  function wearerCacheKey(wearerId) {
+    return String(cid() || '') + ':' + String(wearerId);
+  }
+  function clearWearerViewCache() {
+    wearerViewCache.clear();
+  }
+  function cachedWearerView(wearerId) {
+    return wearerViewCache.get(wearerCacheKey(wearerId)) || null;
+  }
+  async function loadWearerView(wearerId) {
+    const key = wearerCacheKey(wearerId);
+    const cached = wearerViewCache.get(key);
+    if (cached) return cached;
+    const detail = await records('wearers', { id: wearerId });
+    const wearer = detail.rows[0] || null;
+    if (!wearer) return { wearer: null, loans: [] };
+    const selectedWearerId = wearerId;
+    const loans = await records('loans', { wearer_id: selectedWearerId, page: 1 });
+    const view = { wearer, loans: loans.rows || [] };
+    wearerViewCache.set(key, view);
+    return view;
+  }
+  function showUniformsLoansLoading() {
+    const title = $('#uniforms-wearer-title');
+    const meta = $('#uniforms-wearer-meta');
+    const actions = $('#uniforms-wearer-actions');
+    const active = $('#uniforms-active');
+    const tabs = $('#uniforms-status-tabs');
+    const issue = $('#uniforms-issue');
+    if (title) title.textContent = '読み込み中...';
+    if (meta) meta.textContent = '';
+    if (actions) actions.innerHTML = '';
+    if (tabs) tabs.hidden = true;
+    if (active) active.innerHTML = '<p class="empty muted">読み込み中...</p>';
+    if (issue) { issue.hidden = true; issue.innerHTML = ''; }
   }
   function normalize(s) {
     return String(s).normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim();
@@ -1516,6 +1553,7 @@
   }
 
   async function refresh() {
+    clearWearerViewCache();
     const current = ++ticket;
     const structureJob = structureVisible()
       ? renderStructure(current, selectedCustomerId)
@@ -1571,7 +1609,15 @@
       $('#page-label').textContent = page + ' / ' + Math.max(1, Math.ceil(total / 50));
       $('#prev').disabled = page <= 1;
       $('#next').disabled = page * 50 >= total;
-      if (tab === 'uniforms') await refreshUniformsExtras(current);
+      if (tab === 'uniforms') {
+        await refreshUniformsExtras(current);
+        try {
+          await loadIdcodeSkipped('');
+        } catch (e) {
+          idcodeSkippedTotal = 0;
+          syncIdcodeSkippedButton();
+        }
+      }
       await structureJob;
     } catch (e) {
       if (current === ticket) error(e);
@@ -1582,6 +1628,7 @@
   }
 
   function resetWorkspaceQueryState() {
+    clearWearerViewCache();
     selectedWearerId = null;
     selectedWearer = null;
     activeLoans = [];
@@ -1764,6 +1811,9 @@
     uniformStatusTab = 'in_use';
     paintWearerSelection();
     if (scroller) scroller.scrollTop = scrollTop;
+    const cached = cachedWearerView(next);
+    if (cached) applyUniformsWearerView(cached);
+    else showUniformsLoansLoading();
     const current = ++ticket;
     refreshUniformsExtras(current).catch((e) => {
       if (current === ticket) error(e);
@@ -1782,23 +1832,13 @@
     return (activeLoans || []).filter((l) => loanStatusKind(l) === kind);
   }
 
-  async function refreshUniformsExtras(current) {
-    unassignedUnits = [];
-    if (selectedWearerId) {
-      const detail = await records('wearers', { id: selectedWearerId });
-      if (current !== ticket) return;
-      selectedWearer = detail.rows[0] || null;
-      if (!selectedWearer) {
-        selectedWearerId = null;
-        activeLoans = [];
-      } else {
-        const loans = await records('loans', { wearer_id: selectedWearerId, page: 1 });
-        if (current !== ticket) return;
-        activeLoans = loans.rows || [];
-      }
-    } else {
-      selectedWearer = null;
+  function applyUniformsWearerView(view) {
+    selectedWearer = view && view.wearer ? view.wearer : null;
+    if (!selectedWearer) {
+      selectedWearerId = null;
       activeLoans = [];
+    } else {
+      activeLoans = view.loans || [];
     }
     unitPool = [
       ...activeLoans.map((l) => ({
@@ -1830,12 +1870,25 @@
     renderUniformsPanel();
     renderUnassignedPanel();
     syncUnitsPrintBar();
-    try {
-      await loadIdcodeSkipped('');
-    } catch (e) {
-      idcodeSkippedTotal = 0;
-      syncIdcodeSkippedButton();
+  }
+
+  async function refreshUniformsExtras(current) {
+    unassignedUnits = [];
+    if (selectedWearerId) {
+      const cached = cachedWearerView(selectedWearerId);
+      if (cached) {
+        applyUniformsWearerView(cached);
+        return;
+      }
+      showUniformsLoansLoading();
+      const view = await loadWearerView(selectedWearerId);
+      if (current !== ticket) return;
+      applyUniformsWearerView(view);
+      return;
     }
+    selectedWearer = null;
+    activeLoans = [];
+    applyUniformsWearerView({ wearer: null, loans: [] });
   }
 
   function renderUniformsPanel() {
@@ -2038,19 +2091,49 @@
       : `<p class="empty muted">${emptyText}</p>`;
   }
 
+  function showWearerRosterDialogLoading() {
+    const info = $('#wearer-roster-dialog-info');
+    const loansBox = $('#wearer-roster-dialog-loans');
+    const title = $('#wearer-roster-dialog-title');
+    const tabs = $('#wearer-roster-status-tabs');
+    if (title) title.textContent = '読み込み中...';
+    if (info) info.innerHTML = '<p class="empty muted">読み込み中...</p>';
+    if (tabs) {
+      tabs.querySelectorAll('[data-roster-status]').forEach((btn) => {
+        const kind = btn.dataset.rosterStatus;
+        const label = kind === 'unreturned' ? '未返却' : kind === 'returned' ? '返却済' : '使用中';
+        btn.textContent = label + '（0）';
+        btn.classList.toggle('active', kind === 'in_use');
+      });
+    }
+    if (loansBox) loansBox.innerHTML = '<p class="empty muted">読み込み中...</p>';
+  }
+
   async function openWearerRosterDialog(id) {
     const wearerId = Number(id);
     if (!wearerId) return;
     const dlg = $('#wearer-roster-dialog');
     if (!dlg) return;
     rosterStatusTab = 'in_use';
-    const detail = await records('wearers', { id: wearerId });
-    rosterDialogWearer = detail.rows[0] || rosterRows.find((r) => Number(r.id) === wearerId) || null;
-    if (!rosterDialogWearer) return;
-    const loans = await records('loans', { wearer_id: wearerId, page: 1 });
-    rosterDialogLoans = loans.rows || [];
-    renderWearerRosterDialog();
+    const cached = cachedWearerView(wearerId);
+    if (cached) {
+      rosterDialogWearer = cached.wearer || rosterRows.find((r) => Number(r.id) === wearerId) || null;
+      rosterDialogLoans = cached.loans || [];
+      if (!rosterDialogWearer) return;
+      renderWearerRosterDialog();
+      if (!dlg.open) dlg.showModal();
+      return;
+    }
+    showWearerRosterDialogLoading();
     if (!dlg.open) dlg.showModal();
+    const view = await loadWearerView(wearerId);
+    rosterDialogWearer = view.wearer || rosterRows.find((r) => Number(r.id) === wearerId) || null;
+    if (!rosterDialogWearer) {
+      dlg.close();
+      return;
+    }
+    rosterDialogLoans = view.loans || [];
+    renderWearerRosterDialog();
   }
 
   async function exportWearerRosterExcel() {

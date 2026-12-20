@@ -208,7 +208,7 @@ function pinScroll(wrap, value) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261221_wearer_roster'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261221_wearer_loans_fast'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20261221_wearer_roster'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(!HTML_RAW.includes('20261219_wearer_site_picker'))
@@ -309,12 +309,13 @@ function pinScroll(wrap, value) {
   assert.ok($('#uniforms-active').textContent.includes('BC-8'))
   assert.ok(!$('#uniforms-active').textContent.includes('BC-7'))
 
+  const detailsBeforeReselect = detailIds(state).length
   row7.focus()
   row7.dispatchEvent(new window.KeyboardEvent('keydown', { key: ' ', bubbles: true }))
   await settle()
   assert.strictEqual(wrap.scrollTop, 180)
   assert.strictEqual(listCalls(state).length, listBefore)
-  assert.strictEqual(detailIds(state).at(-1), '7')
+  assert.strictEqual(detailIds(state).length, detailsBeforeReselect)
   assert.strictEqual(row7.classList.contains('selected-wearer'), true)
   assert.ok($('#uniforms-wearer-title').textContent.includes('ダミー太郎'))
   assert.ok($('#uniforms-active').textContent.includes('BC-7'))

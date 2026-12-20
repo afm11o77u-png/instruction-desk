@@ -1183,6 +1183,9 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 from rental_management import idcode_import as rental_idcode
                 real=self.session_user(c, apply_view_as=False)
                 can_import=rental_legacy.can_import(real, getattr(self,'view_as',None))
+                if path=='/api/rental/records' and not save and not legacy and not reset and params.get('entity')=='loans' and params.get('wearer_id'):
+                    data=rental_management.wearer_loans_scope(c,STOCK_DB,user,params)
+                    return self.reply(200,rental_management.get(RENTAL_DB,data,params))
                 data=rental_management.catalog(c,STOCK_DB,user,can_import=can_import)
                 common_contracts.synchronize(RENTAL_DB,data)
                 if reset:
