@@ -157,9 +157,13 @@ label.off-master-size.checklabel input{width:auto;max-width:none}
 .legacy-import-actions .legacy-dept-source input{width:auto;margin:0}
 .legacy-dept-label{display:block;color:#526e5b;font-size:12px;line-height:1.4}
 .legacy-import-summary{margin:12px 0;font-size:14px}
-.legacy-import-map{display:grid;gap:8px;margin:12px 0}
-.legacy-import-map-row{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(180px,1fr) auto;gap:8px;align-items:center}
+.legacy-import-map{display:grid;gap:12px;margin:12px 0}
+.legacy-import-map-row{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(180px,1fr) auto;gap:8px;align-items:center;padding:12px 14px;border:1px solid #c9dad0;border-radius:10px;background:#fbfdfb}
 .legacy-import-map-row button{white-space:nowrap}
+.legacy-import-map-row .wide{padding-top:8px;border-top:1px solid #e3ebe5;display:grid;gap:6px}
+.legacy-import-size-pick{display:flex;flex-wrap:wrap;align-items:end;gap:6px 8px}
+.legacy-import-size-pick label{min-width:min(220px,100%)}
+.legacy-import-size-pick small{flex:1 1 100%}
 .legacy-import-scroll{max-height:220px;overflow:auto;border:1px solid #e3ebe5;border-radius:8px}
 .legacy-import-table{width:100%;font-size:13px}
 .legacy-import-table th,.legacy-import-table td{padding:8px 10px;white-space:normal}
