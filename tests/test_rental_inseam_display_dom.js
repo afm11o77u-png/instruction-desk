@@ -209,7 +209,7 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_uniform_list_columns'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_uniform_status_tabs'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(APP.includes('function formatInseamCm(value)'))
   assert.ok(APP.includes("['股下', formatInseamCm(r.inseam_cm)]"))
@@ -218,11 +218,7 @@ async function boot() {
   const { $, document } = await boot()
   assert.strictEqual($('#error').textContent, '', $('#error').textContent)
 
-  const unassignedText = $('#unassigned-rows').textContent
-  assert.ok(unassignedText.includes('股下 80cm'), unassignedText)
-  assert.ok(unassignedText.includes('股下 袖10丈3詰'), unassignedText)
-  assert.ok(!unassignedText.includes('股下 袖10丈3詰cm'), unassignedText)
-  assert.ok(!unassignedText.includes('股下 80cmcm'), unassignedText)
+  assert.strictEqual($('#unassigned-panel').hidden, true)
 
   document.querySelector('[data-select-wearer="7"]').click()
   await settle()

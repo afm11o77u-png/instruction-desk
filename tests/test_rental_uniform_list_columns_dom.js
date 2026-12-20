@@ -232,31 +232,15 @@ function headersOf(table) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_uniform_list_columns'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261220_idcode_unresolved_mark'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_uniform_status_tabs'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261220_uniform_status_tabs'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(!HTML_RAW.includes('20261220_idcode_empty_size_v2'))
 
-  const unassignedHead = [...HTML_RAW.matchAll(/id="unassigned-panel"[\s\S]*?<thead>([\s\S]*?)<\/thead>/g)]
-  assert.ok(unassignedHead.length)
-  assert.ok(!unassignedHead[0][1].includes('管理番号'))
-  assert.ok(!unassignedHead[0][1].includes('所有区分'))
-  assert.ok(unassignedHead[0][1].includes('バーコード'))
-
   const { $, document } = await boot()
   assert.strictEqual($('#error').textContent, '', $('#error').textContent)
-
-  const unassignedTable = $('#unassigned-panel table')
-  assert.deepStrictEqual(headersOf(unassignedTable), ['', 'バーコード', '商品', 'サイズ', ''])
-  const unassignedText = $('#unassigned-rows').textContent
-  assert.ok(unassignedText.includes('UN-WAIT'), unassignedText)
-  assert.ok(unassignedText.includes('洗濯 0'), unassignedText)
-  assert.ok(unassignedText.includes('枝番 U1'), unassignedText)
-  assert.ok(!unassignedText.includes('RU-00000800'), unassignedText)
-  assert.ok(!unassignedText.includes('自社所有'), unassignedText)
-  assert.ok($('#unassigned-rows [data-detail-unit="800"]'))
-  assert.ok($('#unassigned-rows [data-print-unit="800"]'))
-  assert.ok($('#unassigned-rows').innerHTML.includes('ラベル印刷'))
+  assert.strictEqual($('#unassigned-panel').hidden, true)
+  assert.ok(!$('#unassigned-rows').textContent.includes('UN-WAIT'))
 
   document.querySelector('[data-select-wearer="7"]').click()
   await settle()
@@ -290,7 +274,7 @@ function headersOf(table) {
   assert.strictEqual($('#uniforms-active [data-return-loan="70"]').textContent, '返却')
   assert.strictEqual($('#uniforms-active [data-return-loan="71"]').textContent, '着用解除')
   assert.ok($('#uniforms-active [data-print-unit="700"]'))
-  assert.ok($('#unassigned-rows [data-assign-unit="800"]'))
+  assert.ok(!$('#unassigned-rows [data-assign-unit="800"]'))
 
   $('#uniforms-active [data-detail-loan="70"]').click()
   await settle()
@@ -331,15 +315,7 @@ function headersOf(table) {
   $('#detail-close').click()
   await settle()
 
-  $('#unassigned-rows [data-detail-unit="800"]').click()
-  await settle()
-  assert.strictEqual($('#detail').open, true)
-  assert.ok($('#detail-title').textContent.includes('詳細'))
-  const unitDetail = $('#detail-body').textContent
-  assert.ok(unitDetail.includes('UN-WAIT'), unitDetail)
-  assert.ok(unitDetail.includes('RU-00000800'), unitDetail)
-  assert.ok(unitDetail.includes('自社所有'), unitDetail)
-  assert.ok(unitDetail.includes('待機'), unitDetail)
+  assert.ok(APP.includes("['未返却', r.unreturned ? 'あり' : 'なし']"))
 
   console.log('ok')
 })().catch((err) => {

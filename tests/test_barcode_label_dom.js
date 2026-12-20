@@ -116,20 +116,50 @@ async function settle() {
   {
     const state = { prints: [], confirms: [] }
     const customers = [{ id: 1, name: 'ダミー顧客甲', kana: '', tradeTypes: ['レンタル'], barcodeLabelLayout: null }]
-    const units = [{
-      id: 7,
+    const wearers = [{
+      id: 3,
+      customer_id: 1,
+      name: '山田',
+      employee_code: 'E1',
+      staff_code: '',
+      kana: '',
+      department: '製造',
+      status: '在籍',
+      site_id: '',
+      notes: '',
+      contracts: [{ id: 1, name: 'ダミー契約', service_type: 'レンタル' }],
+      contract_ids: [1],
+      loan_count: 1,
+      version: 1,
+    }]
+    const loans = [{
+      id: 11,
+      unit_id: 7,
       customer_id: 1,
       asset_code: 'RU-00000007',
       barcode: 'HI123',
       size: 'M',
       customer_product_id: 10,
       product_id: 1,
-      status: '待機',
+      status: '貸与中',
+      unit_status: '貸与中',
       wearer_name: '山田',
       wearer_employee_code: 'E1',
+      employee_code: 'E1',
       wearer_department: '製造',
-      loan_id: null,
-      relation_type: null,
+      loan_id: 11,
+      relation_type: '貸与',
+      contract_id: 1,
+      contract_name: 'ダミー契約',
+      contract_service_type: 'レンタル',
+      contract_display_name: '白衣',
+      issued_date: '2026-01-15',
+      returned_date: null,
+      unreturned: 0,
+      wash_count: 0,
+      branch_no: '',
+      relabel_needed: false,
+      issued_snapshot: { unit: { ownership: '自社所有' }, contract: { service_type: 'レンタル' } },
     }]
     const catalog = {
       customers,
@@ -146,13 +176,34 @@ async function settle() {
       const u = String(url)
       if (u.includes('/api/rental/catalog')) return { ok: true, json: async () => catalog }
       if (u.includes('entity=customer_counts')) {
-        return { ok: true, json: async () => ({ rows: [{ customer_id: 1, contracts: 1, wearers: 1, units: 1, loaned: 0, assigned: 0, return_pending: 0 }] }) }
+        return { ok: true, json: async () => ({ rows: [{ customer_id: 1, contracts: 1, wearers: 1, units: 1, loaned: 1, assigned: 0, return_pending: 0 }] }) }
       }
       if (u.includes('entity=summary')) {
-        return { ok: true, json: async () => ({ contracts: 1, wearers: 1, units: 1, loaned: 0, assigned: 0, return_pending: 0 }) }
+        return { ok: true, json: async () => ({ contracts: 1, wearers: 1, units: 1, loaned: 1, assigned: 0, return_pending: 0 }) }
       }
-      if (u.includes('entity=units')) {
-        return { ok: true, json: async () => ({ rows: units, total: 1, page: 1, pageSize: 50 }) }
+      if (u.includes('/api/rental/records?')) {
+        const q = new URL(u, 'http://local').searchParams
+        const entity = q.get('entity')
+        const id = q.get('id')
+        if (entity === 'wearers' && id) {
+          const row = wearers.find((w) => String(w.id) === String(id))
+          return { ok: true, json: async () => ({ rows: row ? [row] : [], total: row ? 1 : 0, page: 1, pageSize: 50 }) }
+        }
+        if (entity === 'wearers') {
+          return {
+            ok: true,
+            json: async () => ({
+              rows: wearers,
+              total: wearers.length,
+              page: 1,
+              pageSize: 50,
+              site_counts: { sites: [], unassigned: 1 },
+            }),
+          }
+        }
+        if (entity === 'loans') {
+          return { ok: true, json: async () => ({ rows: loans, total: loans.length, page: 1, pageSize: 500 }) }
+        }
       }
       return { ok: true, json: async () => ({ rows: [], total: 0, page: 1, pageSize: 50 }) }
     }
@@ -175,7 +226,12 @@ async function settle() {
     script.call(window)
     await settle()
     assert.strictEqual(window.document.getElementById('customer-workspace').hidden, false)
-    const check = window.document.querySelector('input[data-unit-check]')
+    assert.strictEqual(window.document.getElementById('unassigned-panel').hidden, true)
+    const wearerRow = window.document.querySelector('[data-select-wearer="3"]')
+    assert.ok(wearerRow, 'wearer row missing')
+    wearerRow.click()
+    await settle()
+    const check = window.document.querySelector('#uniforms-active input[data-unit-check]')
     assert.ok(check, 'unit checkbox missing')
     check.checked = true
     check.dispatchEvent(new window.Event('change', { bubbles: true }))

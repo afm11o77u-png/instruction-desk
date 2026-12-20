@@ -131,7 +131,32 @@ function makeFetch() {
         }
       }
       if (entity === 'loans') {
-        return { ok: true, json: async () => ({ rows: [], total: 0, page: 1, pageSize: 50 }) }
+        const rows = units.map((u, i) => ({
+          id: 700 + i,
+          unit_id: u.id,
+          barcode: u.barcode,
+          asset_code: u.asset_code,
+          customer_id: u.customer_id,
+          customer_product_id: u.customer_product_id,
+          product_id: u.product_id,
+          size: u.size,
+          inseam_cm: u.inseam_cm,
+          wash_count: u.wash_count,
+          branch_no: u.branch_no,
+          relabel_needed: u.relabel_needed,
+          issued_snapshot: { unit: { ownership: u.ownership } },
+          contract_id: 1,
+          contract_display_name: u.contract_display_name,
+          custom_item_key: u.custom_item_key,
+          custom_item_name: u.custom_item_name,
+          relation_type: '貸与',
+          wearer_name: 'ダミー太郎',
+          employee_code: 'E1',
+          issued_date: '2026-01-01',
+          returned_date: null,
+          unreturned: 0,
+        }))
+        return { ok: true, json: async () => ({ rows, total: rows.length, page: 1, pageSize: 50 }) }
       }
       if (entity === 'units' && id) {
         const row = units.find((item) => String(item.id) === String(id))
@@ -167,7 +192,7 @@ async function boot(url) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_uniform_list_columns'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_uniform_status_tabs'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
 
   const helperSrc = APP.match(/function isOffMasterSize\(customerProductId, size, customItemKey\) \{[\s\S]*?\n  function sizeWithBadge\(size, customerProductId, customItemKey\) \{[\s\S]*?\n  \}/)
@@ -198,12 +223,15 @@ async function boot(url) {
 
   const uniforms = await boot('http://local/rental/uniforms?customer_id=1')
   assert.strictEqual(uniforms.$('#error').textContent, '', uniforms.$('#error').textContent)
-  const unassigned = uniforms.$('#unassigned-rows')
-  assert.ok(unassigned)
-  const emptyRow = [...unassigned.querySelectorAll('tr')].find((tr) => tr.textContent.includes('UN-EMPTY'))
-  const customRow = [...unassigned.querySelectorAll('tr')].find((tr) => tr.textContent.includes('UN-CUSTOM'))
-  assert.ok(emptyRow, unassigned.textContent)
-  assert.ok(customRow, unassigned.textContent)
+  assert.strictEqual(uniforms.$('#unassigned-panel').hidden, true)
+  uniforms.document.querySelector('[data-select-wearer="7"]').click()
+  await settle()
+  const active = uniforms.$('#uniforms-active')
+  assert.ok(active)
+  const emptyRow = [...active.querySelectorAll('tr')].find((tr) => tr.textContent.includes('UN-EMPTY'))
+  const customRow = [...active.querySelectorAll('tr')].find((tr) => tr.textContent.includes('UN-CUSTOM'))
+  assert.ok(emptyRow, active.textContent)
+  assert.ok(customRow, active.textContent)
   assert.ok(emptyRow.textContent.includes('（未設定）'), emptyRow.textContent)
   assert.ok(emptyRow.innerHTML.includes('在庫にないサイズ'), emptyRow.innerHTML)
   assert.ok(emptyRow.querySelector('.alert-badge'))
