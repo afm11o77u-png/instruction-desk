@@ -162,11 +162,16 @@ label.off-master-size.checklabel input{width:auto;max-width:none}
 .idcode-preview-refresh-hot{font-weight:bold;box-shadow:0 0 0 2px #c47b1a}
 .legacy-import-map{display:grid;gap:12px;margin:12px 0}
 .legacy-import-map-row{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(180px,1fr) auto;gap:8px;align-items:center;padding:12px 14px;border:1px solid #c9dad0;border-radius:10px;background:#fbfdfb}
+.legacy-import-map-row.idcode-map-row-unresolved{border-color:#c45b52;background:#fdf4f3}
+.idcode-map-label-unresolved{color:#b42318;font-weight:bold}
 .legacy-import-map-row button{white-space:nowrap}
 .legacy-import-map-row .wide{padding-top:8px;border-top:1px solid #e3ebe5;display:grid;gap:6px}
 .legacy-import-size-pick{display:flex;flex-wrap:wrap;align-items:end;gap:6px 8px}
+.legacy-import-size-pick.idcode-size-pick-unresolved{outline:1px solid #c45b52;border-radius:8px;background:#fdf4f3}
+.legacy-import-size-pick select.idcode-size-pick-unresolved{border-color:#c45b52;background:#fff6f5}
 .legacy-import-size-pick label{min-width:min(220px,100%)}
 .legacy-import-size-pick small{flex:1 1 100%}
+.idcode-apply-block-reason{margin:-4px 0 12px;color:#b42318;font-size:13px;font-weight:bold}
 .legacy-import-scroll{max-height:220px;overflow:auto;border:1px solid #e3ebe5;border-radius:8px}
 .legacy-import-table{width:100%;font-size:13px}
 .legacy-import-table th,.legacy-import-table td{padding:8px 10px;white-space:normal}

@@ -11,7 +11,7 @@ APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 CSS = (ROOT / 'rental_management' / 'style.css').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_idcode_size_keep_picker.js'
 APP_VERSION = '20261220_idcode_empty_size'
-STYLE_VERSION = '20261220_idcode_site_split'
+STYLE_VERSION = '20261220_idcode_unresolved_mark'
 
 
 def _ensure_jsdom() -> None:
