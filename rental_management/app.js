@@ -1662,18 +1662,18 @@
       : '')
       + (w.status === '退職' ? '<span class="badge alert-badge">退職者の返却待ちを確認</span>' : '');
     active.innerHTML = activeLoans.length
-      ? `<table><thead><tr><th></th><th>バーコード</th><th>管理番号</th><th>商品</th><th>サイズ</th><th>所有区分</th><th>区分</th><th>開始日</th><th></th></tr></thead><tbody>`
+      ? `<table><thead><tr><th></th><th>バーコード</th><th>商品</th><th>サイズ</th><th>区分</th><th></th></tr></thead><tbody>`
         + activeLoans.map((l) => {
-          const own = l.issued_snapshot?.unit?.ownership || '';
           const retLabel = l.relation_type === '着用登録' ? '着用解除' : '返却';
+          const serviceType = l.contract_service_type || l.issued_snapshot?.contract?.service_type || '';
           return `<tr>
             <td class="check-cell"><label class="unit-check"><input type="checkbox" data-unit-check value="${l.unit_id}" aria-label="選択"></label></td>
-            <td>${esc(l.barcode)}</td><td>${esc(l.asset_code)}</td>
+            <td>${esc(l.barcode)}</td>
             <td class="wrap">${esc(productLabel(l.customer_product_id, l.product_id, l.contract_display_name, l.custom_item_name))}${l.relabel_needed ? '<small>ラベル替え</small>' : ''}${l.branch_no ? '<small>枝番 ' + esc(l.branch_no) + '</small>' : ''}${inseamSmallHtml(l.inseam_cm)}${l.wash_count != null ? '<small>洗濯 ' + esc(l.wash_count) + '</small>' : ''}</td>
-            <td>${sizeWithBadge(l.size, l.customer_product_id, l.custom_item_key)}</td><td>${esc(own)}</td>
-            <td><span class="badge">${esc(l.relation_type)}</span></td>
-            <td>${esc(l.issued_date)}</td>
-            <td>${catalog.canWrite ? `<button type="button" data-return-loan="${l.id}">${retLabel}</button>` : ''}
+            <td>${sizeWithBadge(l.size, l.customer_product_id, l.custom_item_key)}</td>
+            <td><span class="badge">${esc(serviceType || '—')}</span></td>
+            <td><button type="button" data-detail-loan="${l.id}">詳細</button>
+              ${catalog.canWrite ? `<button type="button" data-return-loan="${l.id}">${retLabel}</button>` : ''}
               <button type="button" data-print-unit="${l.unit_id}">ラベル印刷</button></td>
           </tr>`;
         }).join('') + '</tbody></table>'
@@ -1687,18 +1687,17 @@
     body.innerHTML = unassignedUnits.length
       ? unassignedUnits.map((u) => `<tr>
           <td class="check-cell"><label class="unit-check"><input type="checkbox" data-unit-check value="${u.id}" aria-label="選択"></label></td>
-          <td><strong>${esc(u.asset_code)}</strong></td>
           <td>${esc(u.barcode)}</td>
           <td class="wrap">${esc(productLabel(u.customer_product_id, u.product_id, u.contract_display_name, u.custom_item_name))}${u.relabel_needed ? '<small>ラベル替え</small>' : ''}${u.branch_no ? '<small>枝番 ' + esc(u.branch_no) + '</small>' : ''}${inseamSmallHtml(u.inseam_cm)}${u.wash_count != null ? '<small>洗濯 ' + esc(u.wash_count) + '</small>' : ''}</td>
           <td>${sizeWithBadge(u.size, u.customer_product_id, u.custom_item_key)}</td>
-          <td>${esc(u.ownership)}</td>
           <td>
+            <button type="button" data-detail-unit="${u.id}">詳細</button>
             <button type="button" data-print-unit="${u.id}">ラベル印刷</button>
             ${catalog.canWrite && selectedWearerId ? `<button type="button" data-assign-unit="${u.id}">この着用者へ渡す</button>` : ''}
             ${u.loan_id ? '' : ''}
           </td>
         </tr>`).join('')
-      : '<tr><td colspan="7" class="empty">未割り当ての個体はありません。</td></tr>';
+      : '<tr><td colspan="5" class="empty">未割り当ての個体はありません。</td></tr>';
   }
 
   async function showIssueForm(mode) {
@@ -2227,6 +2226,11 @@
 
   async function openDetail(id, entity = ledgerEntity()) {
     try {
+      if (typeof id === 'string' && entity && typeof entity === 'object' && entity.id != null) {
+        const row = entity;
+        entity = id;
+        id = row.id;
+      }
       const result = await records(entity, { id });
       const r = result.rows[0];
       if (!r) throw Error('対象を確認できません。');
@@ -2275,8 +2279,18 @@
       }
       if (entity === 'loans') {
         html = facts([
-          ['管理番号', r.asset_code], ['バーコード', r.barcode], ['顧客', customerName(r.customer_id)],
-          ['着用者', r.wearer_name], ['適用契約', r.contract_name], ['登録区分', r.relation_type],
+          ['バーコード', r.barcode], ['管理番号', r.asset_code], ['顧客', customerName(r.customer_id)],
+          ['着用者', r.wearer_name],
+          ['商品', productLabel(r.customer_product_id, r.product_id, r.contract_display_name, r.custom_item_name)],
+          ['サイズ', sizeDisplayText(r.size, r.customer_product_id, r.custom_item_key) + (isOffMasterSize(r.customer_product_id, r.size, r.custom_item_key) ? '（在庫にないサイズ）' : '')],
+          ['股下', formatInseamCm(r.inseam_cm)],
+          ['洗濯回数', r.wash_count == null ? '' : String(r.wash_count)],
+          ['商品枝番号', r.branch_no || ''],
+          ['ラベル替え', r.relabel_needed ? 'あり' : ''],
+          ['区分', r.contract_service_type || r.issued_snapshot?.contract?.service_type || ''],
+          ['所有区分', r.issued_snapshot?.unit?.ownership || ''],
+          ['登録区分', r.relation_type],
+          ['適用契約', r.contract_name],
           ['開始日', r.issued_date],
           ['終了日', r.returned_date || (r.relation_type === '着用登録' ? '着用登録中' : '貸与中')],
           ['返却メモ', r.return_notes]
@@ -2507,6 +2521,14 @@
     }
     if (b.id === 'issue-new-toggle') showIssueForm('new');
     if (b.id === 'issue-existing-toggle') showIssueForm('existing');
+    if (b.dataset.detailLoan) {
+      const loan = activeLoans.find((x) => x.id === Number(b.dataset.detailLoan));
+      if (loan) openDetail('loans', loan);
+    }
+    if (b.dataset.detailUnit) {
+      const unit = unassignedUnits.find((x) => x.id === Number(b.dataset.detailUnit));
+      if (unit) openDetail('units', unit);
+    }
     if (b.dataset.returnLoan) {
       const loan = activeLoans.find((x) => x.id === Number(b.dataset.returnLoan));
       if (loan) openEditor('loan', loan, loan.relation_type === '着用登録' ? 'unassign' : 'return');
