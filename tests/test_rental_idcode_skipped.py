@@ -202,12 +202,15 @@ class IdcodeSkippedRecordTest(unittest.TestCase):
         with r.connection(self.path) as c:
             barcodes = {item[0] for item in c.execute('SELECT barcode FROM units')}
             mapped = {
-                item['old_product_code']
-                for item in c.execute('SELECT old_product_code FROM legacy_idcode_product_map')
+                item['old_product_code']: dict(item)
+                for item in c.execute(
+                    'SELECT old_product_code, customer_product_id, custom_item_key FROM legacy_idcode_product_map'
+                )
             }
         self.assertEqual(barcodes, {'KEEP1'})
         self.assertIn('OP1', mapped)
-        self.assertNotIn('OPOLD', mapped)
+        self.assertEqual(mapped['OPOLD']['customer_product_id'], 0)
+        self.assertEqual(mapped['OPOLD']['custom_item_key'], idcode.SKIP_PRODUCT)
 
     def test_all_skip_can_commit_and_records_rows(self):
         rows = [
@@ -224,8 +227,11 @@ class IdcodeSkippedRecordTest(unittest.TestCase):
         self.assertEqual([row['barcode'] for row in self._skipped_rows()], ['ALL1', 'ALL2'])
         with r.connection(self.path) as c:
             self.assertEqual(c.execute('SELECT COUNT(*) FROM units').fetchone()[0], 0)
-            mapped = list(c.execute('SELECT old_product_code FROM legacy_idcode_product_map'))
-        self.assertEqual(mapped, [])
+            mapped = {
+                item['old_product_code']: item['custom_item_key']
+                for item in c.execute('SELECT old_product_code, custom_item_key FROM legacy_idcode_product_map')
+            }
+        self.assertEqual(mapped, {'OP1': idcode.SKIP_PRODUCT, 'OPOLD': idcode.SKIP_PRODUCT})
 
     def test_same_customer_barcode_upserts_without_duplicate(self):
         first = _xlsx([

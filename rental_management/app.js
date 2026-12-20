@@ -4581,6 +4581,9 @@
         ledger_filename: keptLedgerName,
         inseam_overrides: idcodeInseamOverrides,
       };
+      if (reuseMap) {
+        body.save_maps = true;
+      }
       if (reuseMap && idcodePreview) {
         body.product_map = idcodePreview.product_map || {};
         body.size_map = idcodePreview.size_map || {};

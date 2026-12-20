@@ -209,7 +209,7 @@ def _optional_contract_id(value):
 
 
 def is_skip_choice(value):
-    """今回限りの「取り込まない」指定か。生の値と parse 済みの (None, SKIP_PRODUCT) の両方を見る。"""
+    """「取り込まない」指定か。生の値と parse 済みの (None, SKIP_PRODUCT) の両方を見る。"""
     if value == SKIP_PRODUCT:
         return True
     if isinstance(value, str) and value.strip() == SKIP_PRODUCT:
@@ -428,6 +428,9 @@ def load_product_map(c, customer_id=None):
     for row in rows:
         custom = (row['custom_item_key'] or '') if custom_col else ''
         contract_id = _map_contract_id(row, columns)
+        if custom == SKIP_PRODUCT:
+            result[(row['customer_id'], row['old_product_code'])] = (None, SKIP_PRODUCT)
+            continue
         if rental.is_custom_item_key(custom):
             result[(row['customer_id'], row['old_product_code'])] = (contract_id, custom)
             continue
@@ -566,6 +569,20 @@ def save_maps(c, product_map, size_map):
         if hid is None:
             continue
         if is_skip_choice(raw) or is_skip_choice(hid):
+            if not has_custom:
+                continue
+            if has_contract:
+                c.execute(
+                    'INSERT INTO legacy_idcode_product_map(customer_id,old_product_code,customer_product_id,custom_item_key,contract_id,updated_at) VALUES(?,?,?,?,?,?) '
+                    'ON CONFLICT(customer_id,old_product_code) DO UPDATE SET customer_product_id=excluded.customer_product_id,custom_item_key=excluded.custom_item_key,contract_id=excluded.contract_id,updated_at=excluded.updated_at',
+                    (cid, code, 0, SKIP_PRODUCT, None, now),
+                )
+            else:
+                c.execute(
+                    'INSERT INTO legacy_idcode_product_map(customer_id,old_product_code,customer_product_id,custom_item_key,updated_at) VALUES(?,?,?,?,?) '
+                    'ON CONFLICT(customer_id,old_product_code) DO UPDATE SET customer_product_id=excluded.customer_product_id,custom_item_key=excluded.custom_item_key,updated_at=excluded.updated_at',
+                    (cid, code, 0, SKIP_PRODUCT, now),
+                )
             continue
         stored_contract = contract_id if has_contract else None
         if rental.is_custom_item_key(hid):
@@ -2281,7 +2298,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
             custom_names.setdefault((int(row['customer_id']), row['item_key']), row['display_name'])
         for (cid, code), stored in stored_products.items():
             contract_id, hid = stored if isinstance(stored, tuple) else (None, stored)
-            if rental.is_custom_item_key(hid) or (isinstance(hid, int) and hid > 0):
+            if is_skip_choice(hid) or rental.is_custom_item_key(hid) or (isinstance(hid, int) and hid > 0):
                 product_map.setdefault((cid, '', code), (contract_id, hid))
         for key, value in stored_sizes.items():
             size_map.setdefault(key, value)
@@ -2690,6 +2707,23 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
     )
 
 
+def maps_from_body(body):
+    """apply / preview 保存用。(cid, code) -> choice と (cid, code, old_size) -> size。"""
+    product_map = {}
+    for key, value in (body.get('product_map') or {}).items():
+        parsed = parse_product_key(key)
+        choice = parse_choice(value)
+        if parsed and choice:
+            cid, _service, code = parsed
+            product_map[(cid, code)] = choice
+    size_map = {}
+    for key, size in (body.get('size_map') or {}).items():
+        if isinstance(key, str) and key.count('|') >= 2:
+            cid_s, code, old = key.split('|', 2)
+            size_map[(int(cid_s), code, old)] = size
+    return product_map, size_map
+
+
 def preview(path, data, body, *, org=None):
     table, file_digest, file_miss = _preview_idcode_table(body)
     product_info, product_digest, product_miss = _preview_optional_parsed(
@@ -2726,6 +2760,10 @@ def preview(path, data, body, *, org=None):
     with rental.connection(path) as c:
         plan['handles'] = load_contract_choices(c, data)
         plan['contracts'] = load_customer_contracts(c, data)
+        if body.get('save_maps'):
+            product_map, size_map = maps_from_body(body)
+            save_maps(c, product_map, size_map)
+            c.commit()
     return plan
 
 
@@ -2876,18 +2914,7 @@ def apply(path, data, user, body, *, backup_dir, org=None):
             if actions or skipped_records:
                 save_skipped_records(c, skipped_records)
             # persist maps from body
-            product_map = {}
-            for key, value in (body.get('product_map') or {}).items():
-                parsed = parse_product_key(key)
-                choice = parse_choice(value)
-                if parsed and choice:
-                    cid, _service, code = parsed
-                    product_map[(cid, code)] = choice
-            size_map = {}
-            for key, size in (body.get('size_map') or {}).items():
-                if isinstance(key, str) and key.count('|') >= 2:
-                    cid_s, code, old = key.split('|', 2)
-                    size_map[(int(cid_s), code, old)] = size
+            product_map, size_map = maps_from_body(body)
             save_maps(c, product_map, size_map)
             c.commit()
         except Exception:

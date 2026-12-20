@@ -51,7 +51,7 @@
 
 - `units` に `inseam_cm` / `wash_count` / `branch_no` / `relabel_needed` を追加。
 - `unit_legacy` に識別コード取込の控え（JSON）。`legacy_idcode_product_map` / `legacy_idcode_size_map` で旧商品・サイズ対応を記憶。
-- 識別コードマスタ取り込みは管理者のみ（`/api/rental/idcode_import_*`）。プレビューで商品対応を確認してから確定。
+- 識別コードマスタ取り込みは管理者のみ（`/api/rental/idcode_import_*`）。プレビューで商品対応を確認してから確定。「プレビューを更新」で商品・取り込まない・サイズ対応を記憶する。
 
 ## スキーマ6（管理番号を任意に）
 
