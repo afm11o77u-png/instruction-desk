@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261220_uniform_status_tabs">
+  <link rel="stylesheet" href="/rental/style.css?v=20261221_wearer_roster">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261213_ws_registry">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -27,7 +27,8 @@
         </button>
         <div id="customer-nav">
           <a data-tab="home" href="/rental">概要</a>
-          <a data-tab="uniforms" href="/rental/uniforms">着用者・制服</a>
+          <a data-tab="uniforms" href="/rental/uniforms">バーコード発行</a>
+          <a data-tab="wearers_roster" href="/rental/wearers">着用者一覧</a>
         </div>
         <a id="menu-legacy-import" href="#legacy-import" hidden>データ取込</a>
       </nav>
@@ -38,7 +39,7 @@
         <div>
           <p class="eyebrow">UNIFORM MANAGEMENT</p>
           <h1>ユニフォーム管理</h1>
-          <p>顧客を選んでから、契約と着用者・制服を確認します。</p>
+          <p>顧客を選んでから、契約とバーコード発行・着用者一覧を確認します。</p>
         </div>
       </div>
       <div class="foundation-note">顧客・商品は現在の在庫管理から参照します。ここでの個体登録・貸与・返却だけでは、在庫数量は変わりません。</div>
@@ -190,6 +191,7 @@
             </div>
             <label>検索<input id="search" type="search" placeholder="名前・番号などを入力"></label>
             <label>状態<select id="status"></select></label>
+            <button id="wearer-roster-excel" type="button" hidden>Excel出力</button>
             <span id="result-count" role="status"></span>
           </div>
           <div class="wearers-split">
@@ -249,6 +251,14 @@
               </table>
             </div>
           </section>
+          <section id="wearers-roster-panel" class="wearers-roster-panel" hidden>
+            <div class="table-wrap wearers-roster-wrap">
+              <table>
+                <thead id="wearers-roster-head"></thead>
+                <tbody id="wearers-roster-rows"></tbody>
+              </table>
+            </div>
+          </section>
           <button type="button" id="idcode-skipped-open" hidden>旧データ未取込（0件）</button>
           <div id="units-print-bar" class="units-print-bar" hidden>
             <button id="print-labels" type="button">ラベル印刷</button>
@@ -278,6 +288,23 @@
         <button id="submit" class="primary">保存する</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="wearer-roster-dialog" aria-labelledby="wearer-roster-dialog-title">
+    <div class="dialog-header">
+      <div>
+        <p class="eyebrow">WEARER ROSTER</p>
+        <h2 id="wearer-roster-dialog-title">着用者のバーコード</h2>
+      </div>
+      <button id="wearer-roster-dialog-close" type="button">閉じる</button>
+    </div>
+    <div id="wearer-roster-dialog-info" class="wearer-roster-dialog-info"></div>
+    <div id="wearer-roster-status-tabs" class="uniforms-status-tabs">
+      <button type="button" data-roster-status="in_use" class="active">使用中（0）</button>
+      <button type="button" data-roster-status="unreturned">未返却（0）</button>
+      <button type="button" data-roster-status="returned">返却済（0）</button>
+    </div>
+    <div id="wearer-roster-dialog-loans" class="table-wrap"></div>
   </dialog>
 
   <dialog id="detail">
@@ -418,7 +445,7 @@
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261207_idcode2"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
-  <script src="/rental/app.js?v=20261221_wearer_department_product_name"></script>
+  <script src="/rental/app.js?v=20261221_wearer_roster"></script>
   <script src="/workspace-switcher.js?v=20261213_ws_registry"></script>
   <script src="/view-as-banner.js"></script>
 </body>

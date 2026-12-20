@@ -251,7 +251,7 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261221_wearer_department_product_name'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261221_wearer_roster'))
   assert.ok(HTML_RAW.includes('id="wearer-department-wrap"'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
 
@@ -271,7 +271,7 @@ async function boot(search) {
   assert.ok(activeText.includes('作業ズボン'), activeText)
   assert.ok(activeText.includes('ラベル替え'), activeText)
   assert.ok(activeText.includes('枝番 B1'), activeText)
-  assert.ok(activeText.includes('洗濯 0'), activeText)
+  assert.ok(!activeText.includes('洗濯 0'), activeText)
   assert.ok(!activeText.includes('P1 /'), activeText)
   assert.ok(!activeText.includes('/ 紺 /'), activeText)
   assert.ok(!activeText.includes('加工なし'), activeText)

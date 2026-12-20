@@ -6,7 +6,9 @@
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   }[c]));
   function pageModeFromLocation() {
-    return /^\/rental\/uniforms\/?$/.test(location.pathname) ? 'uniforms' : 'overview';
+    if (/^\/rental\/uniforms\/?$/.test(location.pathname)) return 'uniforms';
+    if (/^\/rental\/wearers\/?$/.test(location.pathname)) return 'wearers';
+    return 'overview';
   }
   let pageMode = pageModeFromLocation();
 
@@ -85,28 +87,44 @@
   let wearerDepartments = [];
   let wearerDepartmentUnassigned = 0;
   let wearerListDefaultsPending = false;
+  let rosterRows = [];
+  let rosterProducts = [];
+  let rosterStatusTab = 'in_use';
+  let rosterDialogWearer = null;
+  let rosterDialogLoans = [];
 
   const titles = {
     contracts: '契約台帳',
-    uniforms: '着用者・制服',
+    uniforms: 'バーコード発行',
+    wearers_roster: '着用者一覧',
     wearers: '着用者台帳',
     units: '制服個体台帳',
     loans: '貸与・着用登録'
   };
-  const single = { contracts: 'contract', wearers: 'wearer', units: 'unit', uniforms: 'wearer' };
+  const single = { contracts: 'contract', wearers: 'wearer', units: 'unit', uniforms: 'wearer', wearers_roster: 'wearer' };
   const descriptions = {
     contracts: '顧客の契約期間と、制服ごとの貸与枚数を管理します。',
-    uniforms: '着用者を選び、使っている制服の確認・貸与・バーコード発行・返却を行います。'
+    uniforms: '着用者を選び、使っている制服の確認・貸与・バーコード発行・返却を行います。',
+    wearers_roster: '着用者ごとの使用中制服をサイズ表形式で確認し、Excel出力できます。'
   };
+  function isWearerWorkspace() {
+    return pageMode === 'uniforms' || pageMode === 'wearers';
+  }
+  function isRosterPage() {
+    return pageMode === 'wearers';
+  }
   function defaultTab() {
-    return pageMode === 'uniforms' ? 'uniforms' : 'home';
+    if (pageMode === 'uniforms') return 'uniforms';
+    if (pageMode === 'wearers') return 'wearers_roster';
+    return 'home';
   }
   function normalizeTab(next) {
     if (pageMode === 'uniforms') return 'uniforms';
+    if (pageMode === 'wearers') return 'wearers_roster';
     return next === 'home' ? next : defaultTab();
   }
   function ledgerEntity() {
-    return tab === 'uniforms' ? 'wearers' : tab;
+    return tab === 'uniforms' || tab === 'wearers_roster' ? 'wearers' : tab;
   }
 
   function isNumericInseam(value) {
@@ -427,10 +445,13 @@
   }
 
   function syncUrl(mode = 'replace') {
-    const url = new URL(pageMode === 'uniforms' ? '/rental/uniforms' : '/rental', location.origin);
+    const url = new URL(
+      pageMode === 'uniforms' ? '/rental/uniforms' : pageMode === 'wearers' ? '/rental/wearers' : '/rental',
+      location.origin
+    );
     if (selectedCustomerId) {
       url.searchParams.set('customer_id', String(selectedCustomerId));
-      if (pageMode !== 'uniforms') url.searchParams.set('tab', tab);
+      if (!isWearerWorkspace()) url.searchParams.set('tab', tab);
     }
     const next = url.pathname + url.search + (showImport() ? '#legacy-import' : '');
     const current = location.pathname + location.search + location.hash;
@@ -445,6 +466,7 @@
     const customerId = raw && /^\d+$/.test(raw) ? Number(raw) : null;
     const importing = location.hash === '#legacy-import';
     if (pageMode === 'uniforms') return { customerId, tab: 'uniforms', importing };
+    if (pageMode === 'wearers') return { customerId, tab: 'wearers_roster', importing };
     return { customerId, tab: normalizeTab(q.get('tab') || defaultTab()), importing };
   }
 
@@ -1117,8 +1139,10 @@
     const id = selectedCustomerId;
     const home = document.querySelector('.rental-menu [data-tab="home"]');
     const uniforms = document.querySelector('.rental-menu [data-tab="uniforms"]');
+    const roster = document.querySelector('.rental-menu [data-tab="wearers_roster"]');
     if (home) home.setAttribute('href', id ? `/rental?customer_id=${id}&tab=home` : '/rental');
     if (uniforms) uniforms.setAttribute('href', id ? `/rental/uniforms?customer_id=${id}` : '/rental/uniforms');
+    if (roster) roster.setAttribute('href', id ? `/rental/wearers?customer_id=${id}` : '/rental/wearers');
     const legacy = $('#menu-legacy-import');
     if (legacy) legacy.setAttribute('href', legacyImportHref());
   }
@@ -1183,8 +1207,14 @@
       if (lead) lead.textContent = overviewIdentity.lead;
       return;
     }
-    document.title = '着用者・制服 | 指示書デスク';
-    if (h1) h1.textContent = '着用者・制服';
+    if (pageMode === 'wearers') {
+      document.title = '着用者一覧 | 指示書デスク';
+      if (h1) h1.textContent = '着用者一覧';
+      if (lead) lead.textContent = descriptions.wearers_roster;
+      return;
+    }
+    document.title = 'バーコード発行 | 指示書デスク';
+    if (h1) h1.textContent = 'バーコード発行';
     if (lead) lead.textContent = descriptions.uniforms;
   }
 
@@ -1221,7 +1251,7 @@
     const btn = $('#wearer-site-btn');
     const pop = $('#wearer-site-pop');
     if (!wrap) return;
-    const show = tab === 'uniforms' && !!selectedCustomerId && !$('#ledger').hidden;
+    const show = (tab === 'uniforms' || tab === 'wearers_roster') && !!selectedCustomerId && !$('#ledger').hidden;
     wrap.hidden = !show;
     if (!show) {
       if (pop) pop.hidden = true;
@@ -1327,7 +1357,7 @@
     const btn = $('#wearer-department-btn');
     const pop = $('#wearer-department-pop');
     if (!wrap) return;
-    const show = tab === 'uniforms' && !!selectedCustomerId && !$('#ledger').hidden;
+    const show = (tab === 'uniforms' || tab === 'wearers_roster') && !!selectedCustomerId && !$('#ledger').hidden;
     wrap.hidden = !show;
     if (!show) {
       if (pop) pop.hidden = true;
@@ -1413,6 +1443,8 @@
     const hasCustomer = !!selectedCustomerId;
     const importing = showImport();
     const uniformsPage = pageMode === 'uniforms';
+    const rosterPage = pageMode === 'wearers';
+    const wearerWorkspace = uniformsPage || rosterPage;
     const workspace = $('#customer-workspace');
     if (workspace) workspace.hidden = importing;
     const empty = $('#customer-empty');
@@ -1442,29 +1474,30 @@
       }
     }
     syncSharedContractLink();
-    if (uniformsPage) {
+    if (wearerWorkspace) {
       const shared = $('#shared-contracts-open');
       if (shared) shared.hidden = true;
     }
     syncNavLinks();
     syncPageIdentity();
     document.querySelectorAll('.rental-menu [data-tab]').forEach((b) => {
-      const active = !importing && (uniformsPage ? b.dataset.tab === 'uniforms' : b.dataset.tab === tab);
+      const active = !importing && (wearerWorkspace ? b.dataset.tab === tab : b.dataset.tab === tab);
       b.classList.toggle('active', active);
       if (active) b.setAttribute('aria-current', 'page');
       else b.removeAttribute('aria-current');
     });
-    const showHome = hasCustomer && !uniformsPage && tab === 'home';
-    const showLedger = hasCustomer && (uniformsPage || tab !== 'home');
+    const showHome = hasCustomer && !wearerWorkspace && tab === 'home';
+    const showLedger = hasCustomer && (wearerWorkspace || tab !== 'home');
     $('#home').hidden = !showHome;
     $('#ledger').hidden = !showLedger;
     if (showLedger) {
       $('#ledger-title').textContent = titles[tab];
       $('#ledger-description').textContent = descriptions[tab];
       $('#create').textContent = tab === 'uniforms' ? '着用者を登録' : titles[tab].replace('台帳', '') + 'を登録';
-      $('#create').hidden = !catalog.canWrite;
+      $('#create').hidden = rosterPage || !catalog.canWrite;
       const states = {
-        uniforms: ['在籍', '休止', '退職']
+        uniforms: ['在籍', '休止', '退職'],
+        wearers_roster: ['在籍', '休止', '退職']
       }[tab] || [];
       const currentStatus = $('#status').value;
       $('#status').innerHTML = '<option value="">すべて</option>' + states.map((x) => `<option>${x}</option>`).join('');
@@ -1476,6 +1509,7 @@
     }
     syncStructurePanel();
     syncUniformsChrome();
+    syncWearerRosterChrome();
     syncUnitsPrintBar();
     syncWearerSitePicker();
     syncWearerDepartmentPicker();
@@ -1495,6 +1529,26 @@
       if (tab === 'home') {
         const s = await records('summary');
         if (current === ticket) renderSummary($('#summary'), s);
+        await structureJob;
+        return;
+      }
+      if (tab === 'wearers_roster') {
+        const query = new URLSearchParams({
+          customer_id: String(cid()),
+          q: $('#search').value,
+          status: $('#status').value,
+          site_id: wearerListSiteId(),
+          department: wearerListDepartment()
+        });
+        const result = await api('/api/rental/wearer_roster?' + query);
+        if (current !== ticket) return;
+        rememberWearerSiteCounts(result);
+        rememberWearerDepartmentCandidates(result);
+        rosterRows = result.rows || [];
+        rosterProducts = result.products || [];
+        total = result.total || rosterRows.length;
+        renderWearerRoster();
+        $('#result-count').textContent = total.toLocaleString() + '件';
         await structureJob;
         return;
       }
@@ -1542,7 +1596,12 @@
     const siteSearch = $('#wearer-site-search');
     if (siteSearch) siteSearch.value = '';
     resetWearerDepartmentFilter();
-    if (tab === 'uniforms') {
+    rosterRows = [];
+    rosterProducts = [];
+    rosterStatusTab = 'in_use';
+    rosterDialogWearer = null;
+    rosterDialogLoans = [];
+    if (tab === 'uniforms' || tab === 'wearers_roster') {
       assignDefaultWearerSite();
       wearerListDefaultsPending = true;
     } else if ($('#status')) {
@@ -1595,7 +1654,7 @@
   }
 
   function switchPageMode(nextMode) {
-    const next = nextMode === 'uniforms' ? 'uniforms' : 'overview';
+    const next = nextMode === 'uniforms' || nextMode === 'wearers' ? nextMode : 'overview';
     const modeChanged = pageMode !== next;
     pageMode = next;
     tab = defaultTab();
@@ -1845,7 +1904,7 @@
           return `<tr class="${muted ? 'uniform-row-muted' : ''}">
             <td class="check-cell"><label class="unit-check"><input type="checkbox" data-unit-check value="${l.unit_id}" aria-label="選択"></label></td>
             <td>${esc(l.barcode)}${statusBadge}</td>
-            <td class="wrap">${esc(uniformListProductName(l.customer_product_id, l.product_id, l.contract_display_name, l.custom_item_name))}${l.relabel_needed ? '<small>ラベル替え</small>' : ''}${l.branch_no ? '<small>枝番 ' + esc(l.branch_no) + '</small>' : ''}${inseamSmallHtml(l.inseam_cm)}${l.wash_count != null ? '<small>洗濯 ' + esc(l.wash_count) + '</small>' : ''}</td>
+            <td class="wrap">${esc(uniformListProductName(l.customer_product_id, l.product_id, l.contract_display_name, l.custom_item_name))}${l.relabel_needed ? '<small>ラベル替え</small>' : ''}${l.branch_no ? '<small>枝番 ' + esc(l.branch_no) + '</small>' : ''}${inseamSmallHtml(l.inseam_cm)}</td>
             <td>${sizeWithBadge(l.size, l.customer_product_id, l.custom_item_key)}</td>
             <td><span class="badge">${esc(serviceType || '—')}</span></td>
             <td><button type="button" data-detail-loan="${l.id}">詳細</button>
@@ -1855,6 +1914,173 @@
         }).join('') + '</tbody></table>'
       : `<p class="empty muted">${emptyText}</p>`;
     if (issue) { issue.hidden = true; issue.innerHTML = ''; }
+  }
+
+  function rosterContractLabel(row) {
+    const contracts = row?.contracts || [];
+    if (!contracts.length) return '未設定';
+    return contracts.map((k) => (k.name || '') + (k.service_type ? '（' + k.service_type + '）' : '')).join('、');
+  }
+
+  function rosterStaffCode(row) {
+    return String(row?.staff_code || '').trim() || String(row?.employee_code || '').trim() || '—';
+  }
+
+  function syncWearerRosterChrome() {
+    const rosterPage = tab === 'wearers_roster' && !!selectedCustomerId && !$('#ledger').hidden;
+    const split = document.querySelector('.wearers-split');
+    const panel = $('#wearers-roster-panel');
+    const excel = $('#wearer-roster-excel');
+    const pagination = document.querySelector('.wearers-list .pagination');
+    if (split) split.hidden = rosterPage;
+    if (panel) panel.hidden = !rosterPage;
+    if (excel) excel.hidden = !rosterPage;
+    if (pagination) pagination.hidden = rosterPage;
+  }
+
+  function renderWearerRoster() {
+    const head = $('#wearers-roster-head');
+    const body = $('#wearers-roster-rows');
+    if (!head || !body) return;
+    const products = rosterProducts || [];
+    head.innerHTML = '<tr><th>社員番号</th><th>名前</th><th>在籍状態</th><th>利用契約</th>'
+      + products.map((p) => '<th>' + esc(p.name) + '（サイズ）</th><th>枚数</th>').join('')
+      + '</tr>';
+    const colspan = 4 + products.length * 2;
+    body.innerHTML = rosterRows.length
+      ? rosterRows.map((r) => {
+        const byKey = new Map((r.items || []).map((item) => [item.key, item]));
+        const unreturned = Number(r.unreturned_count || 0);
+        const productCells = products.map((p) => {
+          const item = byKey.get(p.key);
+          if (!item) return '<td></td><td class="roster-count"></td>';
+          return '<td>' + esc(item.size_label || '') + '</td><td class="roster-count">' + esc(item.count) + '</td>';
+        }).join('');
+        return `<tr data-roster-wearer="${r.id}" tabindex="0">`
+          + `<td>${esc(rosterStaffCode(r))}</td>`
+          + `<td class="roster-name"><strong>${esc(r.name)}</strong>`
+          + (r.kana ? '<small>' + esc(r.kana) + '</small>' : '')
+          + (unreturned ? '<span class="badge unreturned-badge">未返却 ' + esc(unreturned) + '</span>' : '')
+          + `</td>`
+          + `<td>${esc(r.status || '')}</td>`
+          + `<td>${esc(rosterContractLabel(r))}</td>`
+          + productCells
+          + '</tr>';
+      }).join('')
+      : `<tr><td colspan="${colspan}" class="empty">該当する着用者はいません。</td></tr>`;
+  }
+
+  function rosterLoansForStatus(kind) {
+    return (rosterDialogLoans || []).filter((l) => loanStatusKind(l) === kind);
+  }
+
+  function renderWearerRosterDialog() {
+    const info = $('#wearer-roster-dialog-info');
+    const tabs = $('#wearer-roster-status-tabs');
+    const loansBox = $('#wearer-roster-dialog-loans');
+    const title = $('#wearer-roster-dialog-title');
+    const w = rosterDialogWearer;
+    if (!info || !loansBox || !w) return;
+    if (title) title.textContent = w.name || '着用者のバーコード';
+    const siteName = catalog.sites.find((s) => s.id === w.site_id)?.name || '';
+    info.innerHTML = `<div class="facts">
+        <div><dt>名前</dt><dd>${esc(w.name || '')}</dd></div>
+        <div><dt>社員番号</dt><dd>${esc(rosterStaffCode(w))}</dd></div>
+        <div><dt>拠点</dt><dd>${esc(siteName || '—')}</dd></div>
+        <div><dt>部署</dt><dd>${esc(w.department || '—')}</dd></div>
+        <div><dt>在籍状態</dt><dd>${esc(w.status || '')}</dd></div>
+        <div><dt>利用契約</dt><dd>${esc(rosterContractLabel(w))}</dd></div>
+        <div><dt>特記</dt><dd>${esc(w.notes || '—')}</dd></div>
+      </div>`
+      + (catalog.canWrite ? `<div class="uniforms-actions"><button type="button" data-edit-wearer="${w.id}">着用者を編集</button></div>` : '');
+    const inUse = rosterLoansForStatus('in_use');
+    const unreturned = rosterLoansForStatus('unreturned');
+    const returned = rosterLoansForStatus('returned');
+    if (tabs) {
+      tabs.querySelectorAll('[data-roster-status]').forEach((btn) => {
+        const kind = btn.dataset.rosterStatus;
+        const count = kind === 'unreturned' ? unreturned.length : kind === 'returned' ? returned.length : inUse.length;
+        const label = kind === 'unreturned' ? '未返却' : kind === 'returned' ? '返却済' : '使用中';
+        btn.textContent = label + '（' + count + '）';
+        btn.classList.toggle('active', kind === rosterStatusTab);
+      });
+    }
+    const visible = rosterStatusTab === 'unreturned' ? unreturned : rosterStatusTab === 'returned' ? returned : inUse;
+    const emptyText = rosterStatusTab === 'unreturned'
+      ? '未返却の制服はありません。'
+      : rosterStatusTab === 'returned'
+        ? '返却済の制服はありません。'
+        : 'いま使っている制服はありません。';
+    loansBox.innerHTML = visible.length
+      ? `<table><thead><tr><th>バーコード</th><th>商品</th><th>サイズ</th><th>区分</th><th>洗濯回数</th><th>股下</th><th>枝番</th><th>ラベル替え</th><th>開始日</th><th>返却日</th></tr></thead><tbody>`
+        + visible.map((l) => {
+          const kind = loanStatusKind(l);
+          const serviceType = l.contract_service_type || l.issued_snapshot?.contract?.service_type || '';
+          const statusBadge = kind === 'unreturned'
+            ? '<span class="badge unreturned-badge">未返却</span>'
+            : kind === 'returned'
+              ? (l.unit_status === '廃棄' ? '<span class="badge discarded-badge">廃棄</span>' : '<span class="badge returned-badge">返却済</span>')
+              : '';
+          const wash = l.wash_count == null ? '0' : String(l.wash_count);
+          return `<tr class="${kind === 'in_use' ? '' : 'uniform-row-muted'}">
+            <td>${esc(l.barcode)}${statusBadge}</td>
+            <td class="wrap">${esc(productLabel(l.customer_product_id, l.product_id, l.contract_display_name, l.custom_item_name))}</td>
+            <td>${sizeWithBadge(l.size, l.customer_product_id, l.custom_item_key)}</td>
+            <td><span class="badge">${esc(serviceType || '—')}</span></td>
+            <td>${esc(wash)}</td>
+            <td>${esc(formatInseamCm(l.inseam_cm) || '—')}</td>
+            <td>${esc(l.branch_no || '—')}</td>
+            <td>${l.relabel_needed ? 'あり' : 'なし'}</td>
+            <td>${esc(l.issued_date || '')}</td>
+            <td>${esc(l.returned_date || '—')}</td>
+          </tr>`;
+        }).join('') + '</tbody></table>'
+      : `<p class="empty muted">${emptyText}</p>`;
+  }
+
+  async function openWearerRosterDialog(id) {
+    const wearerId = Number(id);
+    if (!wearerId) return;
+    const dlg = $('#wearer-roster-dialog');
+    if (!dlg) return;
+    rosterStatusTab = 'in_use';
+    const detail = await records('wearers', { id: wearerId });
+    rosterDialogWearer = detail.rows[0] || rosterRows.find((r) => Number(r.id) === wearerId) || null;
+    if (!rosterDialogWearer) return;
+    const loans = await records('loans', { wearer_id: wearerId, page: 1 });
+    rosterDialogLoans = loans.rows || [];
+    renderWearerRosterDialog();
+    if (!dlg.open) dlg.showModal();
+  }
+
+  async function exportWearerRosterExcel() {
+    if (!selectedCustomerId) return;
+    const query = new URLSearchParams({
+      customer_id: String(cid()),
+      q: $('#search').value,
+      status: $('#status').value,
+      site_id: wearerListSiteId(),
+      department: wearerListDepartment()
+    });
+    const response = await fetch('/api/rental/wearer_roster.xlsx?' + query, { cache: 'no-store' });
+    if (!response.ok) {
+      let message = 'Excelを出力できませんでした。';
+      try {
+        const result = await response.json();
+        if (result && result.error) message = result.error;
+      } catch (e) {}
+      throw Error(message);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const customer = selectedCustomer();
+    a.href = url;
+    a.download = ((customer && customer.name) || '顧客') + '_着用者一覧.xlsx';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   }
 
   function renderUnassignedPanel() {
@@ -2686,16 +2912,26 @@
   });
 
   document.addEventListener('click', (e) => {
-    const b = e.target.closest('button, tr[data-pick-customer], tr[data-select-wearer]');
+    const b = e.target.closest('button, tr[data-pick-customer], tr[data-select-wearer], tr[data-roster-wearer]');
     if (!b) return;
     if (b.dataset.tab) changeTab(b.dataset.tab);
     if (b.dataset.detail) openDetail(Number(b.dataset.detail), ledgerEntity());
     if (b.matches && b.matches('tr[data-select-wearer]') && !e.target.closest('button, a, input, select, textarea')) {
       selectWearer(b.dataset.selectWearer);
     }
+    if (b.matches && b.matches('tr[data-roster-wearer]') && !e.target.closest('button, a, input, select, textarea')) {
+      openWearerRosterDialog(b.dataset.rosterWearer).catch(error);
+    }
     if (b.dataset.editWearer) {
-      const row = rows.find((x) => x.id === Number(b.dataset.editWearer)) || selectedWearer;
+      const row = rows.find((x) => x.id === Number(b.dataset.editWearer))
+        || selectedWearer
+        || (rosterDialogWearer && Number(rosterDialogWearer.id) === Number(b.dataset.editWearer) ? rosterDialogWearer : null)
+        || rosterRows.find((x) => x.id === Number(b.dataset.editWearer));
       if (row) openEditor('wearer', row);
+    }
+    if (b.dataset.rosterStatus) {
+      rosterStatusTab = b.dataset.rosterStatus;
+      renderWearerRosterDialog();
     }
     if (b.id === 'issue-new-toggle') showIssueForm('new');
     if (b.id === 'issue-existing-toggle') showIssueForm('existing');
@@ -2734,9 +2970,15 @@
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
     const row = e.target && e.target.closest ? e.target.closest('tr[data-select-wearer]') : null;
-    if (!row || e.target !== row) return;
+    if (row && e.target === row) {
+      e.preventDefault();
+      selectWearer(row.dataset.selectWearer);
+      return;
+    }
+    const rosterRow = e.target && e.target.closest ? e.target.closest('tr[data-roster-wearer]') : null;
+    if (!rosterRow || e.target !== rosterRow) return;
     e.preventDefault();
-    selectWearer(row.dataset.selectWearer);
+    openWearerRosterDialog(rosterRow.dataset.rosterWearer).catch(error);
   });
 
   $('#create').onclick = () => {
@@ -2749,12 +2991,19 @@
     e.preventDefault();
     openLegacyImport();
   });
-  document.querySelectorAll('.rental-menu a[data-tab="home"], .rental-menu a[data-tab="uniforms"]').forEach((link) => {
+  document.querySelectorAll('.rental-menu a[data-tab="home"], .rental-menu a[data-tab="uniforms"], .rental-menu a[data-tab="wearers_roster"]').forEach((link) => {
     link.addEventListener('click', (e) => {
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       e.preventDefault();
-      switchPageMode(link.dataset.tab === 'uniforms' ? 'uniforms' : 'overview');
+      const tabName = link.dataset.tab;
+      switchPageMode(tabName === 'uniforms' ? 'uniforms' : tabName === 'wearers_roster' ? 'wearers' : 'overview');
     });
+  });
+  $('#wearer-roster-excel')?.addEventListener('click', () => {
+    exportWearerRosterExcel().catch(error);
+  });
+  $('#wearer-roster-dialog-close')?.addEventListener('click', () => {
+    $('#wearer-roster-dialog')?.close();
   });
   $('#search').oninput = (e) => {
     if (e.isComposing) return;

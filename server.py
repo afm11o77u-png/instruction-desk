@@ -1169,8 +1169,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     _loc='/rental/uniforms'
                     if re.fullmatch(r'\d+', _cid or ''): _loc+='?customer_id='+_cid
                     return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': _loc})
-            if path in ('/rental','/rental/uniforms','/rental/app.js','/rental/style.css') and not save and not legacy and not reset:
-                files={'/rental':('index.html','text/html; charset=utf-8'),'/rental/uniforms':('index.html','text/html; charset=utf-8'),'/rental/app.js':('app.js','application/javascript; charset=utf-8'),'/rental/style.css':('style.css','text/css; charset=utf-8')}
+            if path in ('/rental','/rental/uniforms','/rental/wearers','/rental/app.js','/rental/style.css') and not save and not legacy and not reset:
+                files={'/rental':('index.html','text/html; charset=utf-8'),'/rental/uniforms':('index.html','text/html; charset=utf-8'),'/rental/wearers':('index.html','text/html; charset=utf-8'),'/rental/app.js':('app.js','application/javascript; charset=utf-8'),'/rental/style.css':('style.css','text/css; charset=utf-8')}
                 name,ctype=files[path]
                 return self.reply(200,(ROOT/'rental_management'/name).read_bytes(),ctype)
             if migration.is_busy():return self.reply(503, {'error':'データ移行中です。完了してからレンタル管理を開いてください。'})
@@ -1249,6 +1249,11 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if path=='/api/rental/catalog':
                     data['user']={'name':user['name'],'role':user['role'],'manage':bool(user['manage']),'canImport':can_import}
                     return self.reply(200,data)
+                if path=='/api/rental/wearer_roster':
+                    return self.reply(200,rental_management.wearer_roster(RENTAL_DB,data,params),headers={'Cache-Control':'no-store'})
+                if path=='/api/rental/wearer_roster.xlsx':
+                    code,blob,ctype,headers=rental_management.wearer_roster_xlsx(RENTAL_DB,data,params)
+                    return self.reply(code,blob,ctype,headers)
                 return self.reply(200,rental_management.get(RENTAL_DB,data,params))
             except PermissionError as e:return self.reply(403,{'error':str(e)})
             except (ValueError,TypeError,KeyError) as e:return self.reply(400,{'error':str(e) if isinstance(e,ValueError) else '入力内容を確認してください。'})
@@ -1592,7 +1597,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             return self.reply(200, certificate.read_bytes(), 'application/x-x509-ca-cert', {
                 'Content-Disposition': 'attachment; filename="instruction-desk-root.cer"',
             })
-        if path in ('/rental','/rental/uniforms','/rental/app.js','/rental/style.css','/api/rental/catalog','/api/rental/records','/api/rental/organization'):return self.serve_rental(path)
+        if path in ('/rental','/rental/uniforms','/rental/wearers','/rental/app.js','/rental/style.css','/api/rental/catalog','/api/rental/records','/api/rental/organization','/api/rental/wearer_roster','/api/rental/wearer_roster.xlsx'):return self.serve_rental(path)
         if path == '/api/contact-note': return self.serve_personal_note(shared=True)
         if path == '/api/personal-formats': return self.serve_personal_formats()
         if path == '/api/personal-note': return self.serve_personal_note()

@@ -1,0 +1,263 @@
+"""着用者一覧APIとExcel出力（ダミーデータのみ）。"""
+from __future__ import annotations
+
+import io
+import json
+import sqlite3
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.parse import quote, unquote
+from urllib.request import Request, urlopen
+
+from http.server import ThreadingHTTPServer
+from openpyxl import load_workbook
+
+import rental_management
+import server
+import test_web_request_settings as fixtures
+from rental_management import service as r
+
+
+class WearerRosterServiceTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = Path(self.temp.name) / 'rental.sqlite3'
+        r.initialize(self.path)
+        self.owner = dict(id=1, name='主管理者', role='owner', manage=0, must_change=0)
+        self.data = dict(
+            customers=[dict(id=1, name='ダミー顧客甲')],
+            products=[
+                dict(id=1, code='A01', name='白衣', color='白', sizes=['M', 'L']),
+                dict(id=2, code='B01', name='パンツ', color='紺', sizes=['M']),
+            ],
+            handles=[
+                dict(id=10, customer_id=1, product_id=1, embroidery=''),
+                dict(id=11, customer_id=1, product_id=2, embroidery=''),
+            ],
+            sites=[dict(id='site-a', customer_id=1, name='本店')],
+            presets=[],
+            productDisplay={'1': dict(display_name='作業白衣')},
+        )
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def save(self, body):
+        return r.save(self.path, self.data, self.owner, body)
+
+    def roster(self, **params):
+        query = dict(customer_id=1, **params)
+        return r.wearer_roster(self.path, self.data, query)
+
+    def issue(self, wearer, contract, barcode, size, hid=10, wash=0):
+        unit = self.save(dict(
+            entity='unit', customer_id=1, barcode=barcode, customer_product_id=hid,
+            size=size, status='待機', wash_count=wash,
+        ))['id']
+        self.save(dict(
+            entity='loan', action='issue', unit_id=unit, wearer_id=wearer,
+            contract_id=contract, issued_date='2026-11-01',
+        ))
+        return unit
+
+    def test_size_counts_mixed_sizes_unreturned_and_department(self):
+        contract = self.save(dict(
+            entity='contract', customer_id=1, name='夏契約', kind='個人レンタル',
+            service_type='レンタル', start_date='2026-01-01', end_date='', active=True,
+            lines=[dict(customer_product_id=10, quantity=5), dict(customer_product_id=11, quantity=2)],
+        ))['id']
+        sales = self.save(dict(
+            entity='wearer', customer_id=1, employee_code='E1', staff_code='S001',
+            name='営業太郎', kana='エイギョウタロウ', department='営業部',
+            site_id='site-a', status='在籍', contract_ids=[contract], notes='特記あり',
+        ))['id']
+        office = self.save(dict(
+            entity='wearer', customer_id=1, employee_code='E2', staff_code='S002',
+            name='総務花子', kana='ソウムハナコ', department='総務部',
+            site_id='site-a', status='在籍', contract_ids=[contract],
+        ))['id']
+        self.issue(sales, contract, 'BC-M1', 'M', wash=2)
+        self.issue(sales, contract, 'BC-M2', 'M', wash=0)
+        self.issue(sales, contract, 'BC-L1', 'L', wash=1)
+        pants = self.issue(sales, contract, 'BC-P1', 'M', hid=11)
+        missing = self.issue(sales, contract, 'BC-U1', 'M')
+        with sqlite3.connect(self.path) as conn:
+            conn.execute('UPDATE units SET unreturned=1 WHERE barcode=?', ('BC-U1',))
+        self.issue(office, contract, 'BC-O1', 'M')
+
+        all_rows = self.roster()
+        self.assertEqual(all_rows['total'], 2)
+        self.assertEqual([p['name'] for p in all_rows['products']], ['パンツ', '作業白衣'])
+        by_name = {row['name']: row for row in all_rows['rows']}
+        sales_row = by_name['営業太郎']
+        self.assertEqual(sales_row['unreturned_count'], 1)
+        items = {item['name']: item for item in sales_row['items']}
+        self.assertEqual(items['作業白衣']['count'], 3)
+        self.assertEqual(items['作業白衣']['size_label'], 'L(1), M(2)')
+        self.assertEqual(items['パンツ']['count'], 1)
+        self.assertEqual(items['パンツ']['size_label'], 'M')
+        self.assertEqual(by_name['総務花子']['unreturned_count'], 0)
+
+        sales_only = self.roster(department='営業部', status='在籍', site_id='site-a')
+        self.assertEqual([row['name'] for row in sales_only['rows']], ['営業太郎'])
+        self.assertEqual(sales_only['departments'], ['営業部', '総務部'])
+        self.assertEqual(sales_only['department_unassigned_count'], 0)
+        self.assertIn('site_counts', sales_only)
+        self.assertEqual(sales_only['products'][0]['name'], 'パンツ')
+
+        listed = r.get(self.path, self.data, dict(
+            entity='wearers', customer_id=1, department='営業部', status='在籍', site_id='site-a',
+        ))
+        self.assertEqual({row['name'] for row in listed['rows']}, {'営業太郎'})
+        self.assertEqual(listed['departments'], sales_only['departments'])
+
+        code, blob, ctype, headers = r.wearer_roster_xlsx(
+            self.path, self.data, dict(customer_id=1, department='営業部', site_id='site-a', status='在籍'),
+        )
+        self.assertEqual(code, 200)
+        self.assertIn('spreadsheetml', ctype)
+        self.assertIn("filename*=UTF-8''", headers['Content-Disposition'])
+        self.assertIn('着用者一覧.xlsx', unquote(headers['Content-Disposition']))
+        wb = load_workbook(io.BytesIO(blob))
+        ws = wb.active
+        self.assertIn('ダミー顧客甲', str(ws['A1'].value))
+        self.assertIn('本店', str(ws['A1'].value))
+        self.assertIn('営業部', str(ws['A1'].value))
+        headers_row = [cell.value for cell in ws[2]]
+        self.assertEqual(headers_row[:6], ['社員番号', '氏名', 'フリガナ', '在籍状態', '利用契約', '未返却件数'])
+        self.assertIn('作業白衣', headers_row)
+        self.assertIn('枚数', headers_row)
+        values = [cell.value for cell in ws[3]]
+        self.assertEqual(values[0], 'S001')
+        self.assertEqual(values[1], '営業太郎')
+        self.assertEqual(values[2], 'エイギョウタロウ')
+        self.assertEqual(values[5], 1)
+        coat_idx = headers_row.index('作業白衣')
+        self.assertEqual(values[coat_idx], 'L(1), M(2)')
+        self.assertEqual(values[coat_idx + 1], 3)
+        self.assertTrue(ws['A2'].border.left.style)
+        self.assertGreaterEqual(ws.column_dimensions['B'].width, 8)
+        self.assertGreaterEqual(ws.column_dimensions['G'].width, 8)
+        self.assertEqual(pants, pants)
+        self.assertEqual(missing, missing)
+
+    def test_web_display_name_beats_stock_name(self):
+        self.assertEqual(r.roster_product_name(self.data, 1, ''), '作業白衣')
+        self.assertEqual(r.roster_product_name(dict(self.data, productDisplay={}), 1, ''), '白衣')
+        self.assertEqual(r.roster_product_name(self.data, 0, 'カスタム品'), 'カスタム品')
+        self.assertEqual(r.format_roster_size_cell([dict(size='L', count=3)]), 'L')
+        self.assertEqual(r.format_roster_size_cell([dict(size='M', count=2), dict(size='L', count=1)]), 'M(2), L(1)')
+
+
+class WearerRosterHttpTest(unittest.TestCase):
+    def setUp(self):
+        self.fixture = fixtures.SettingsTest()
+        self.fixture.setUp()
+        self.fixture.save()
+        self.root = Path(self.fixture.tmp.name)
+        self.desk = self.root / 'desk.sqlite3'
+        target = sqlite3.connect(self.desk)
+        self.fixture.c.backup(target)
+        target.close()
+        self.rental = self.root / 'rental.sqlite3'
+        rental_management.initialize(self.rental)
+        owner = dict(id=1, name='主管理者', role='owner', manage=0, must_change=0)
+        desk = sqlite3.connect(self.desk)
+        desk.row_factory = sqlite3.Row
+        try:
+            data = rental_management.catalog(desk, self.fixture.path, owner)
+            writable = dict(data, sharedContracts=False)
+            rental_management.save(self.rental, writable, owner, dict(
+                entity='contract', customer_id=1, name='通常契約', kind='個人レンタル',
+                start_date='2026-01-01', end_date='', active=True,
+                lines=[dict(customer_product_id=10, quantity=3)],
+            ))
+            contract = rental_management.get(self.rental, data, dict(entity='contracts', customer_id=1))['rows'][0]['id']
+            wearer = rental_management.save(self.rental, data, owner, dict(
+                entity='wearer', customer_id=1, employee_code='E1', staff_code='S001',
+                name='ダミー太郎', kana='ダミータロウ', department='営業部', status='在籍',
+                contract_ids=[contract],
+            ))['id']
+            unit = rental_management.save(self.rental, data, owner, dict(
+                entity='unit', customer_id=1, barcode='BC-HTTP', customer_product_id=10,
+                size='M', status='待機',
+            ))['id']
+            rental_management.save(self.rental, data, owner, dict(
+                entity='loan', action='issue', unit_id=unit, wearer_id=wearer,
+                contract_id=contract, issued_date='2026-11-01',
+            ))
+        finally:
+            desk.close()
+
+        class Handler(server.Handler):
+            def session_user(self, c, apply_view_as=True):
+                self.real_user = None
+                self.view_as = None
+                role = self.headers.get('X-Test-Role')
+                ids = {'owner': 1, 'sales': 2, 'warehouse': 4, 'floor': 5}
+                user = dict(id=ids.get(role, 1), name='検証者', role=role, manage=0, must_change=0) if role else None
+                self.real_user = user
+                return user
+
+            def log_message(self, *args):
+                pass
+
+        self.http = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.host = '127.0.0.1:' + str(self.http.server_address[1])
+        self.url = 'http://' + self.host
+        self.patches = [
+            patch.object(server, 'DB', self.desk),
+            patch.object(server, 'STOCK_DB', self.fixture.path),
+            patch.object(server, 'RENTAL_DB', self.rental),
+            patch.object(server, 'ALLOWED_HOSTS', {self.host}),
+            patch.object(server, 'ALLOWED_ORIGINS', {self.url}),
+        ]
+        for p in self.patches:
+            p.start()
+        self.thread = threading.Thread(target=self.http.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.http.shutdown()
+        self.http.server_close()
+        self.thread.join()
+        for p in reversed(self.patches):
+            p.stop()
+        self.fixture.tearDown()
+
+    def request(self, path, role='owner'):
+        headers = {'X-Test-Role': role} if role else {}
+        req = Request(self.url + path, headers=headers)
+        try:
+            with urlopen(req, timeout=5) as response:
+                return response.status, response.headers, response.read()
+        except HTTPError as e:
+            return e.code, e.headers, e.read()
+
+    def test_roster_page_and_api_open_for_sales_and_warehouse(self):
+        for role in ('sales', 'warehouse', 'owner'):
+            code, _, body = self.request('/rental/wearers?customer_id=1', role)
+            self.assertEqual(code, 200, role)
+            self.assertIn('着用者一覧'.encode(), body)
+            code, _, body = self.request('/api/rental/wearer_roster?customer_id=1&department=' + quote('営業部'), role)
+            self.assertEqual(code, 200, role)
+            payload = json.loads(body)
+            self.assertEqual(payload['total'], 1)
+            self.assertEqual(payload['rows'][0]['name'], 'ダミー太郎')
+            self.assertTrue(payload['products'])
+            code, headers, blob = self.request('/api/rental/wearer_roster.xlsx?customer_id=1', role)
+            self.assertEqual(code, 200, role)
+            self.assertIn('spreadsheetml', headers.get('Content-Type', ''))
+            self.assertIn("filename*=UTF-8''", headers.get('Content-Disposition', ''))
+            wb = load_workbook(io.BytesIO(blob))
+            self.assertEqual(wb.active['B3'].value, 'ダミー太郎')
+        self.assertEqual(self.request('/api/rental/wearer_roster?customer_id=1', 'floor')[0], 403)
+        self.assertEqual(self.request('/rental/wearers', None)[0], 401)
+
+
+if __name__ == '__main__':
+    unittest.main()

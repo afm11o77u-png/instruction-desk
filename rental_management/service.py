@@ -1155,6 +1155,305 @@ def _idcode_skipped_page(c,where,args,params):
     return dict(rows=rows,total=int(customer_total),page=1,pageSize=len(rows))
 
 
+def _roster_product_key(customer_product_id, product_id, custom_item_key):
+    custom=(custom_item_key or '').strip()
+    if is_custom_item_key(custom):
+        return custom
+    hid=int(customer_product_id or 0)
+    if hid:
+        return 'h:'+str(hid)
+    pid=int(product_id or 0)
+    if pid:
+        return 'p:'+str(pid)
+    return 'unknown'
+
+
+def roster_product_name(data, product_id, custom_item_name):
+    """着用者一覧の商品名。WEB表示名→在庫商品名→カスタム品目名。"""
+    pid=int(product_id or 0)
+    web=''
+    if pid:
+        entry=(data.get('productDisplay') or {}).get(str(pid)) or {}
+        web=str(entry.get('display_name') or '').strip()
+    if web:
+        return web
+    product=next((p for p in (data.get('products') or []) if p.get('id')==pid), None) if pid else None
+    stock=str((product or {}).get('name') or '').strip()
+    if stock:
+        return stock
+    custom=str(custom_item_name or '').strip()
+    if custom:
+        return custom
+    return '商品 #'+(str(pid) if pid else '未確認')
+
+
+def format_roster_size_cell(sizes):
+    items=[item for item in (sizes or []) if item and str(item.get('size') or '').strip()]
+    if not items:
+        return ''
+    if len(items)==1:
+        return str(items[0]['size'])
+    return ', '.join(str(item['size'])+'('+str(int(item['count']))+')' for item in items)
+
+
+def _wearer_roster_filters(data, params):
+    cid=params.get('customer_id')
+    if cid in (None, ''):
+        raise ValueError('顧客を選んでください。')
+    allowed=[scope(data, int(cid))]
+    placeholder=','.join('?' for _ in allowed) or 'NULL'
+    where='t.customer_id IN ('+placeholder+')'
+    args=list(allowed)
+    scope_where,scope_args=where,list(args)
+    search=str(params.get('q','')).strip()[:200]
+    status=params.get('status','')
+    if search:
+        columns=['employee_code','name','kana','department','staff_code','notes']
+        where+=' AND ('+' OR '.join('instr(lower(t.'+col+'),lower(?))>0' for col in columns)+')'
+        args.extend([search]*len(columns))
+    if status:
+        where+=' AND t.status=?'
+        args.append(status)
+    where,args=_apply_wearer_site_filter(where,args,params.get('site_id'))
+    dept_where,dept_args=scope_where,list(scope_args)
+    if status:
+        dept_where+=' AND t.status=?'
+        dept_args.append(status)
+    dept_where,dept_args=_apply_wearer_site_filter(dept_where,dept_args,params.get('site_id'))
+    where,args=_apply_wearer_department_filter(where,args,params.get('department'))
+    return where,args,scope_where,scope_args,dept_where,dept_args,allowed[0]
+
+
+def wearer_roster(path, data, params):
+    """着用者一覧（サイズ表形式）。絞り込みは list_records('wearers') と同じ条件。"""
+    where,args,scope_where,scope_args,dept_where,dept_args,customer_id=_wearer_roster_filters(data, params)
+    with connection(path) as c:
+        wearers=[dict(r) for r in c.execute(
+            'SELECT t.* FROM wearers t WHERE '+where+' ORDER BY t.name, t.kana, t.id',
+            args,
+        )]
+        ids=[row['id'] for row in wearers]
+        contracts_by={}
+        in_use_by={}
+        unreturned_by={}
+        if ids:
+            placeholders=','.join('?' for _ in ids)
+            for row in c.execute(
+                'SELECT w.wearer_id,k.id,k.name,k.service_type FROM wearer_contracts w '
+                'JOIN contracts k ON k.id=w.contract_id WHERE w.wearer_id IN ('+placeholders+') ORDER BY k.id',
+                ids,
+            ):
+                contracts_by.setdefault(row['wearer_id'], []).append(dict(id=row['id'], name=row['name'], service_type=row['service_type']))
+            for row in c.execute(
+                'SELECT l.wearer_id,u.customer_product_id,u.product_id,u.size,u.custom_item_key,u.custom_item_name '
+                'FROM loans l JOIN units u ON u.id=l.unit_id '
+                'WHERE l.wearer_id IN ('+placeholders+') AND l.returned_date IS NULL AND IFNULL(u.unreturned,0)=0',
+                ids,
+            ):
+                in_use_by.setdefault(row['wearer_id'], []).append(dict(row))
+            for row in c.execute(
+                'SELECT l.wearer_id, count(*) AS n FROM loans l JOIN units u ON u.id=l.unit_id '
+                'WHERE l.wearer_id IN ('+placeholders+') AND l.returned_date IS NULL AND IFNULL(u.unreturned,0)=1 '
+                'GROUP BY l.wearer_id',
+                ids,
+            ):
+                unreturned_by[row['wearer_id']]=int(row['n'])
+        product_order=[]
+        product_seen=set()
+        rows=[]
+        for wearer in wearers:
+            grouped={}
+            for unit in in_use_by.get(wearer['id'], []):
+                key=_roster_product_key(unit.get('customer_product_id'), unit.get('product_id'), unit.get('custom_item_key'))
+                name=roster_product_name(data, unit.get('product_id'), unit.get('custom_item_name'))
+                bucket=grouped.setdefault(key, dict(key=key, name=name, sizes={}, count=0))
+                size=str(unit.get('size') or '').strip() or '（未設定）'
+                bucket['sizes'][size]=bucket['sizes'].get(size, 0)+1
+                bucket['count']+=1
+                if key not in product_seen:
+                    product_seen.add(key)
+                    product_order.append(dict(key=key, name=name))
+            items=[]
+            for key, bucket in grouped.items():
+                sizes=[dict(size=size, count=count) for size, count in sorted(bucket['sizes'].items(), key=lambda item: item[0])]
+                items.append(dict(key=key, name=bucket['name'], sizes=sizes, count=bucket['count'], size_label=format_roster_size_cell(sizes)))
+            items.sort(key=lambda item: (item['name'], item['key']))
+            rows.append(dict(
+                id=wearer['id'],
+                customer_id=wearer['customer_id'],
+                staff_code=wearer.get('staff_code') or '',
+                employee_code=wearer.get('employee_code') or '',
+                name=wearer.get('name') or '',
+                kana=wearer.get('kana') or '',
+                status=wearer.get('status') or '',
+                site_id=wearer.get('site_id'),
+                department=wearer.get('department') or '',
+                notes=wearer.get('notes') or '',
+                contracts=contracts_by.get(wearer['id'], []),
+                unreturned_count=unreturned_by.get(wearer['id'], 0),
+                items=items,
+                version=wearer.get('version'),
+            ))
+        product_order.sort(key=lambda item: (item['name'], item['key']))
+        departments,unassigned=wearer_department_candidates(c, dept_where, dept_args)
+        customer=next((x for x in (data.get('customers') or []) if x.get('id')==customer_id), None)
+        return dict(
+            rows=rows,
+            total=len(rows),
+            products=product_order,
+            departments=departments,
+            department_unassigned_count=unassigned,
+            site_counts=wearer_site_counts(c, scope_where, scope_args),
+            customer_id=customer_id,
+            customer_name=(customer or {}).get('name') or '',
+        )
+
+
+def _roster_site_label(data, site_id):
+    if site_id in (None, ''):
+        return ''
+    if str(site_id)=='__unassigned__':
+        return '拠点未設定'
+    site=next((s for s in (data.get('sites') or []) if str(s.get('id'))==str(site_id)), None)
+    return (site or {}).get('name') or str(site_id)
+
+
+def _roster_department_label(department):
+    if department in (None, '', 'all'):
+        return ''
+    if str(department)=='__empty__':
+        return '未設定'
+    return str(department).strip()
+
+
+def wearer_roster_xlsx(path, data, params):
+    """着用者一覧をサイズ表形式の xlsx にする。"""
+    import io
+    from urllib.parse import quote
+    import openpyxl
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    roster=wearer_roster(path, data, params)
+    customer_name=roster.get('customer_name') or '顧客'
+    products=roster.get('products') or []
+    rows=roster.get('rows') or []
+
+    wb=openpyxl.Workbook()
+    ws=wb.active
+    ws.title='着用者一覧'
+
+    headers=['社員番号','氏名','フリガナ','在籍状態','利用契約','未返却件数']
+    for product in products:
+        headers.extend([product.get('name') or '', '枚数'])
+    ncols=len(headers)
+
+    title_bits=[customer_name]
+    site_label=_roster_site_label(data, params.get('site_id'))
+    if site_label:
+        title_bits.append(site_label)
+    dept_label=_roster_department_label(params.get('department'))
+    if dept_label:
+        title_bits.append(dept_label)
+    status=str(params.get('status') or '').strip()
+    if status:
+        title_bits.append(status)
+    title=' / '.join(title_bits)+' 着用者一覧（'+str(len(rows))+'名）'
+
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=max(1, ncols))
+    tcell=ws.cell(1, 1, title)
+    tcell.font=Font(name='Yu Gothic', size=13, bold=True, color='184E2C')
+    tcell.alignment=Alignment(vertical='center', horizontal='left')
+    ws.row_dimensions[1].height=24
+
+    thin=Side(style='thin', color='888888')
+    thick=Side(style='medium', color='1F4F37')
+    border=Border(left=thin, right=thin, top=thin, bottom=thin)
+    prod_start=7
+    prod_end=6+len(products)*2
+
+    def _cell_border(ci):
+        if prod_start<=ci<=prod_end:
+            is_size=((ci-prod_start)%2==0)
+            return Border(
+                left=thick if is_size else thin,
+                right=thin if is_size else thick,
+                top=thin,
+                bottom=thin,
+            )
+        return border
+
+    head_fill=PatternFill('solid', fgColor='1F4F37')
+    head_font=Font(name='Yu Gothic', size=10, bold=True, color='FFFFFF')
+    zebra_fill=PatternFill('solid', fgColor='F4F8F5')
+    body_font=Font(name='Yu Gothic', size=10)
+    bold_font=Font(name='Yu Gothic', size=10, bold=True)
+
+    ws.row_dimensions[2].height=22
+    for ci, header in enumerate(headers, start=1):
+        cell=ws.cell(2, ci, header)
+        cell.font=head_font
+        cell.fill=head_fill
+        cell.border=_cell_border(ci)
+        cell.alignment=Alignment(horizontal='center', vertical='center', wrap_text=True)
+
+    for ri, row in enumerate(rows, start=1):
+        rnum=ri+2
+        ws.row_dimensions[rnum].height=20
+        contracts='、'.join(
+            ((k.get('name') or '')+(' / '+k['service_type'] if k.get('service_type') else '')).strip(' /')
+            for k in (row.get('contracts') or [])
+        ) or '未設定'
+        staff=str(row.get('staff_code') or '').strip() or str(row.get('employee_code') or '').strip()
+        by_key={item['key']: item for item in (row.get('items') or [])}
+        vals=[staff, row.get('name') or '', row.get('kana') or '', row.get('status') or '', contracts, int(row.get('unreturned_count') or 0)]
+        for product in products:
+            item=by_key.get(product.get('key'))
+            if item:
+                vals.append(item.get('size_label') or format_roster_size_cell(item.get('sizes')))
+                vals.append(int(item.get('count') or 0))
+            else:
+                vals.extend(['', ''])
+        is_zebra=(ri%2==0)
+        for ci, val in enumerate(vals, start=1):
+            cell=ws.cell(rnum, ci, val)
+            cell.border=_cell_border(ci)
+            cell.font=bold_font if ci==2 or (prod_start<=ci<=prod_end and val not in ('', None)) else body_font
+            if ci in (1, 4, 6) or prod_start<=ci<=prod_end:
+                cell.alignment=Alignment(horizontal='center', vertical='center')
+            else:
+                cell.alignment=Alignment(horizontal='left', vertical='center')
+            if is_zebra:
+                cell.fill=zebra_fill
+
+    for ci in range(1, ncols+1):
+        letter=get_column_letter(ci)
+        width=8
+        for cell in ws[letter]:
+            if cell.value in (None, ''):
+                continue
+            width=max(width, min(42, len(str(cell.value))+2))
+        ws.column_dimensions[letter].width=width
+
+    ws.page_setup.orientation=ws.ORIENTATION_LANDSCAPE
+    ws.page_setup.paperSize=ws.PAPERSIZE_A4
+    ws.sheet_properties.pageSetUpPr.fitToPage=True
+    ws.page_setup.fitToWidth=1
+    ws.page_setup.fitToHeight=0
+    ws.print_title_rows='1:2'
+
+    buf=io.BytesIO()
+    wb.save(buf)
+    safe_name=''.join(ch for ch in customer_name if ch not in '\\/:*?"<>|')[:60] or '着用者一覧'
+    fname=safe_name+'_着用者一覧.xlsx'
+    return (
+        200,
+        buf.getvalue(),
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        {'Content-Disposition': "attachment; filename*=UTF-8''"+quote(fname)},
+    )
+
+
 RESET_CONFIRM='全消去'
 _RESET_DELETE_ORDER=('loans','unit_legacy','units','wearer_contracts','wearer_legacy','wearers','legacy_idcode_skipped_records')
 _RESET_OPTIONAL_TABLES=frozenset({'unit_legacy','wearer_legacy','legacy_idcode_skipped_records'})
