@@ -20,7 +20,8 @@ HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 CSS = (ROOT / 'rental_management' / 'style.css').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_uniform_status_tabs_dom.js'
-APP_VERSION = '20261220_uniform_status_tabs'
+APP_VERSION = '20261220_idcode_import_update'
+STYLE_VERSION = '20261220_uniform_status_tabs'
 ID_HEADERS = list(idcode.REQUIRED_HEADERS)
 
 
@@ -345,7 +346,7 @@ class UniformStatusTabsTest(unittest.TestCase):
 
     def test_cache_version_and_hidden_unassigned_panel(self):
         self.assertIn(f'/rental/app.js?v={APP_VERSION}', HTML)
-        self.assertIn(f'/rental/style.css?v={APP_VERSION}', HTML)
+        self.assertIn(f'/rental/style.css?v={STYLE_VERSION}', HTML)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', HTML)
         self.assertIn('id="uniforms-status-tabs"', HTML)
         self.assertIn('id="unassigned-panel"', HTML)
