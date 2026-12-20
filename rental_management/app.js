@@ -27,6 +27,7 @@
   let deptExcluded = new Set();
   let idcodePreview = null;
   let idcodePreviewDirty = false;
+  let idcodeSplitSiteKeys = [];
   let idcodeFile = null;
   let idcodeRaw = '';
   let idcodeB64File = null;
@@ -4080,7 +4081,7 @@
       : '';
     const groups = (p.product_groups || []).map((g) => {
       const key = idcodeGroupKey(g);
-      const sizeKey = g.customer_id + '|' + g.old_product_code;
+      const sizeKey = idcodeSizePrefix(g);
       const keepOld = p.keep_old_size || '__keep_old__';
       const sizes = (g.sizes || []).map((s) => {
         if (!s.needs_pick) return `<div class="muted">${esc(s.old_size || '(空)')} → ${esc(s.size || '')}</div>`;
@@ -4107,12 +4108,22 @@
         : g.is_custom
         ? '<div class="muted">Excelのサイズをそのまま取り込み（空欄は空のまま）</div>'
         : sizes;
+      const siteBadge = g.site_split
+        ? `<span class="idcode-site-badge">拠点: ${esc(g.site_name || '拠点未設定')}</span>`
+        : '';
+      const splitBtn = (!g.site_split && Number(g.site_count) >= 2)
+        ? `<button type="button" data-idcode-split-site="${esc(idcodeBaseKey(g))}">拠点別に分ける</button>`
+        : '';
+      const mergeBtn = g.site_split
+        ? `<button type="button" data-idcode-merge-site="${esc(idcodeBaseKey(g))}">まとめる</button>`
+        : '';
       return `<div class="legacy-import-map-row">
-        <div><strong>${esc(g.customer_name)}</strong><small>${esc(g.old_product_code)} ${esc(g.old_product_name || '')}${kind ? '・' + esc(kind) : ''}・${g.count}件</small>${idcodePriceSummaryHtml(g)}</div>
+        <div><strong>${esc(g.customer_name)}</strong>${siteBadge}<small>${esc(g.old_product_code)} ${esc(g.old_product_name || '')}${kind ? '・' + esc(kind) : ''}・${g.count}件</small>${idcodePriceSummaryHtml(g)}</div>
         <div>${esc(idcodeMappingLabel(g))}</div>
         <div class="idcode-map-actions">
           <button type="button" data-idcode-product="${esc(key)}" data-idcode-cid="${g.customer_id}">商品を選ぶ</button>
           <button type="button" data-idcode-detail="${esc(key)}">内訳</button>
+          ${splitBtn}${mergeBtn}
         </div>
         <div class="wide">${sizeHtml}</div>
       </div>`;
@@ -4219,11 +4230,21 @@
         applyIdcodeLocalSize(sel.getAttribute('data-idcode-size'), sel.value);
       });
     });
+    out.querySelectorAll('[data-idcode-split-site]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        splitIdcodeSiteGroup(btn.getAttribute('data-idcode-split-site'));
+      });
+    });
+    out.querySelectorAll('[data-idcode-merge-site]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        mergeIdcodeSiteGroup(btn.getAttribute('data-idcode-merge-site'));
+      });
+    });
     $('#idcode-import-apply')?.addEventListener('click', runIdcodeApply);
     $('#idcode-import-refresh')?.addEventListener('click', () => runIdcodePreview(true));
     $('#idcode-import-refresh-top')?.addEventListener('click', () => runIdcodePreview(true));
     $('#idcode-import-clear')?.addEventListener('click', () => {
-      idcodePreview = null; idcodePreviewDirty = false;
+      idcodePreview = null; idcodePreviewDirty = false; idcodeSplitSiteKeys = [];
       idcodeFile = null; idcodeRaw = ''; idcodeB64File = null;
       idcodeProductFile = null; idcodeProductRaw = ''; idcodeProductB64File = null;
       idcodeContractFile = null; idcodeContractRaw = ''; idcodeContractB64File = null;
@@ -4314,12 +4335,29 @@
     }).join('');
   }
 
-  function idcodeGroupKey(g) {
+  const IDCODE_SITE_SEP = '@@site@@';
+
+  function idcodeBaseKey(g) {
+    if (g?.base_key) return String(g.base_key);
     const service = String(g?.service_label || '');
     const code = String(g?.old_product_code ?? '');
     return service
       ? String(g.customer_id) + '|' + service + '|' + code
       : String(g.customer_id) + '|' + code;
+  }
+
+  function idcodeGroupKey(g) {
+    const base = idcodeBaseKey(g);
+    if (g?.site_split) return base + IDCODE_SITE_SEP + String(g.site_id || '');
+    return base;
+  }
+
+  function idcodeSizePrefix(g) {
+    const code = String(g?.old_product_code ?? '');
+    if (g?.site_split) {
+      return String(g.customer_id) + '|' + code + IDCODE_SITE_SEP + String(g.site_id || '');
+    }
+    return String(g.customer_id) + '|' + code;
   }
 
   function compareIdcodeChoices(a, b) {
@@ -4422,7 +4460,9 @@
   function clearIdcodeGroupSizeMap(mapKey) {
     const group = idcodeProductGroup(mapKey);
     if (!group || !idcodePreview) return;
-    const prefix = `${group.customer_id}|${group.old_product_code}|`;
+    const prefix = group.site_split
+      ? `${idcodeSizePrefix(group)}|`
+      : `${group.customer_id}|${group.old_product_code}|`;
     const sizeMap = idcodePreview.size_map || {};
     Object.keys(sizeMap).forEach((key) => {
       if (String(key).startsWith(prefix)) delete sizeMap[key];
@@ -4437,7 +4477,8 @@
     const codePart = productName ? code + ' ' + productName : code;
     const kind = String(g.service_label || '').trim();
     const count = Number(g.count);
-    const lines = ['対象：' + (g.customer_name ?? '') + ' ／ ' + codePart + (kind ? '・' + kind : '') + '・' + (Number.isFinite(count) ? count : 0) + '件'];
+    const sitePart = g.site_split ? ' ／ 拠点: ' + (g.site_name || '拠点未設定') : '';
+    const lines = ['対象：' + (g.customer_name ?? '') + ' ／ ' + codePart + (kind ? '・' + kind : '') + sitePart + '・' + (Number.isFinite(count) ? count : 0) + '件'];
     const selected = String(g.selected_label ?? '').trim();
     if (selected) lines.push('現在：' + selected);
     return lines.join('\n');
@@ -4524,9 +4565,17 @@
       const oldSize = key.slice(last + 1);
       const sep = prefix.indexOf('|');
       const cid = sep >= 0 ? prefix.slice(0, sep) : prefix;
-      const code = sep >= 0 ? prefix.slice(sep + 1) : '';
+      const codePart = sep >= 0 ? prefix.slice(sep + 1) : '';
+      const siteSep = codePart.indexOf(IDCODE_SITE_SEP);
+      const code = siteSep >= 0 ? codePart.slice(0, siteSep) : codePart;
+      const siteId = siteSep >= 0 ? codePart.slice(siteSep + IDCODE_SITE_SEP.length) : null;
       for (const group of (idcodePreview.product_groups || [])) {
         if (String(group.customer_id) !== String(cid) || String(group.old_product_code) !== String(code)) continue;
+        if (siteId != null) {
+          if (!group.site_split || String(group.site_id || '') !== String(siteId)) continue;
+        } else if (group.site_split) {
+          continue;
+        }
         const row = (group.sizes || []).find((item) => String(item?.old_size ?? '') === oldSize);
         if (row) row.size = value;
       }
@@ -4538,6 +4587,45 @@
   function markIdcodePreviewDirty() {
     idcodePreviewDirty = true;
     renderIdcodePreview();
+  }
+
+  function currentIdcodeSplitSiteKeys() {
+    return Array.isArray(idcodeSplitSiteKeys) ? idcodeSplitSiteKeys.slice() : [];
+  }
+
+  function stripIdcodeSiteMapKeys(baseKey) {
+    if (!idcodePreview) return;
+    const marker = String(baseKey || '') + IDCODE_SITE_SEP;
+    const productMap = idcodePreview.product_map || {};
+    Object.keys(productMap).forEach((key) => {
+      if (String(key).startsWith(marker)) delete productMap[key];
+    });
+    idcodePreview.product_map = productMap;
+    const group = (idcodePreview.product_groups || []).find((g) => idcodeBaseKey(g) === String(baseKey || ''));
+    if (!group) return;
+    const sizePrefix = String(group.customer_id) + '|' + String(group.old_product_code) + IDCODE_SITE_SEP;
+    const sizeMap = idcodePreview.size_map || {};
+    Object.keys(sizeMap).forEach((key) => {
+      if (String(key).startsWith(sizePrefix)) delete sizeMap[key];
+    });
+    idcodePreview.size_map = sizeMap;
+  }
+
+  async function splitIdcodeSiteGroup(baseKey) {
+    const key = String(baseKey || '');
+    if (!key) return;
+    const next = new Set(currentIdcodeSplitSiteKeys());
+    next.add(key);
+    idcodeSplitSiteKeys = [...next];
+    await runIdcodePreview(true);
+  }
+
+  async function mergeIdcodeSiteGroup(baseKey) {
+    const key = String(baseKey || '');
+    if (!key) return;
+    idcodeSplitSiteKeys = currentIdcodeSplitSiteKeys().filter((item) => item !== key);
+    stripIdcodeSiteMapKeys(key);
+    await runIdcodePreview(true);
   }
 
   function idcodeCacheMiss(result) {
@@ -4583,6 +4671,7 @@
       };
       if (reuseMap) {
         body.save_maps = true;
+        body.split_site_keys = currentIdcodeSplitSiteKeys();
       }
       if (reuseMap && idcodePreview) {
         body.product_map = idcodePreview.product_map || {};
@@ -4610,6 +4699,7 @@
       }
       if (idcodeCacheMiss(result)) throw Error('プレビュー用のファイルキャッシュが見つかりません。もう一度プレビューしてください。');
       idcodePreview = result;
+      idcodeSplitSiteKeys = Array.isArray(result.split_site_keys) ? result.split_site_keys.slice() : [];
       idcodePreview._raw = keptRaw;
       idcodePreview._name = keptName;
       idcodePreview._productRaw = keptProductRaw;
@@ -4624,6 +4714,7 @@
     } catch (err) {
       idcodePreview = null;
       idcodePreviewDirty = false;
+      idcodeSplitSiteKeys = [];
       idcodeBusy = false;
       renderIdcodePreview();
       error(err);
@@ -4650,12 +4741,14 @@
         contract_file_hash: idcodePreview.contract_file_hash || '',
         product_map: idcodePreview.product_map || {},
         size_map: idcodePreview.size_map || {},
+        split_site_keys: currentIdcodeSplitSiteKeys(),
         inseam_overrides: idcodeInseamOverrides,
         expected: { import_new: n.import_new || 0, import_update: 0, errors: n.errors || 0 }
       });
       notice('識別コードを取り込みました（' + (result.saved || 0) + '件）。');
       idcodePreview = null;
       idcodePreviewDirty = false;
+      idcodeSplitSiteKeys = [];
       renderIdcodePreview();
       await refresh();
     } catch (err) {
@@ -4685,6 +4778,7 @@
       legacyPreview = null;
       idcodePreview = null;
       idcodePreviewDirty = false;
+      idcodeSplitSiteKeys = [];
       renderLegacyPreview();
       renderIdcodePreview();
       const d = result.deleted || {};
@@ -4718,22 +4812,22 @@
 
   $('#idcode-import-file')?.addEventListener('change', () => {
     idcodeFile = $('#idcode-import-file').files?.[0] || null;
-    idcodeRaw = ''; idcodeB64File = null; idcodePreview = null; idcodePreviewDirty = false;
+    idcodeRaw = ''; idcodeB64File = null; idcodePreview = null; idcodePreviewDirty = false; idcodeSplitSiteKeys = [];
     idcodeInseamOverrides = {}; renderIdcodePreview();
   });
   $('#idcode-product-file')?.addEventListener('change', () => {
     idcodeProductFile = $('#idcode-product-file').files?.[0] || null;
-    idcodeProductRaw = ''; idcodeProductB64File = null; idcodePreview = null; idcodePreviewDirty = false;
+    idcodeProductRaw = ''; idcodeProductB64File = null; idcodePreview = null; idcodePreviewDirty = false; idcodeSplitSiteKeys = [];
     idcodeInseamOverrides = {}; renderIdcodePreview();
   });
   $('#idcode-contract-file')?.addEventListener('change', () => {
     idcodeContractFile = $('#idcode-contract-file').files?.[0] || null;
-    idcodeContractRaw = ''; idcodeContractB64File = null; idcodePreview = null; idcodePreviewDirty = false;
+    idcodeContractRaw = ''; idcodeContractB64File = null; idcodePreview = null; idcodePreviewDirty = false; idcodeSplitSiteKeys = [];
     idcodeInseamOverrides = {}; renderIdcodePreview();
   });
   $('#idcode-ledger-file')?.addEventListener('change', () => {
     idcodeLedgerFile = $('#idcode-ledger-file').files?.[0] || null;
-    idcodeLedgerRaw = ''; idcodeLedgerB64File = null; idcodePreview = null; idcodePreviewDirty = false;
+    idcodeLedgerRaw = ''; idcodeLedgerB64File = null; idcodePreview = null; idcodePreviewDirty = false; idcodeSplitSiteKeys = [];
     idcodeInseamOverrides = {}; renderIdcodePreview();
   });
   $('#idcode-detail-close')?.addEventListener('click', () => $('#idcode-detail')?.close());
