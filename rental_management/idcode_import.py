@@ -745,10 +745,25 @@ def _save_product_site_choice(c, cid, code, site_id, raw, now):
     )
 
 
+def product_pairs_from_plan(plan):
+    """今回のファイルに登場する (customer_id, old_product_code)。"""
+    pairs = set()
+    for group in (plan or {}).get('product_groups') or []:
+        try:
+            cid = int(group.get('customer_id'))
+        except (TypeError, ValueError):
+            continue
+        code = str(group.get('old_product_code') or '')
+        if code:
+            pairs.add((cid, code))
+    return pairs
+
+
 def save_maps(
     c, product_map, size_map, *,
     site_product_map=None, site_size_map=None,
     split_site_keys=None, split_site_keys_specified=False,
+    file_pairs=None,
 ):
     now = datetime.now().isoformat(timespec='seconds')
     rental._ensure_idcode_site_map_tables(c)
@@ -857,7 +872,10 @@ def save_maps(
                 else:
                     keep_pairs.add((cid, rest))
         saved_pairs = load_saved_site_split_pairs(c)
+        current_pairs = set(file_pairs or ())
         for cid, code in saved_pairs:
+            if (cid, code) not in current_pairs:
+                continue
             if (cid, code) in keep_pairs:
                 continue
             c.execute(
@@ -3192,6 +3210,7 @@ def preview(path, data, body, *, org=None):
                 c, product_map, size_map,
                 site_product_map=site_product_map, site_size_map=site_size_map,
                 split_site_keys=split_keys, split_site_keys_specified=split_specified,
+                file_pairs=product_pairs_from_plan(plan),
             )
             c.commit()
     return plan
@@ -3352,6 +3371,7 @@ def apply(path, data, user, body, *, backup_dir, org=None):
                 c, product_map, size_map,
                 site_product_map=site_product_map, site_size_map=site_size_map,
                 split_site_keys=split_keys, split_site_keys_specified=split_specified,
+                file_pairs=product_pairs_from_plan(plan),
             )
             c.commit()
         except Exception:

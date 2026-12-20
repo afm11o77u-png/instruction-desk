@@ -295,6 +295,62 @@ class IdcodeSiteSplitTest(unittest.TestCase):
         self.assertFalse(op1[0]['site_split'])
         self.assertEqual(restored['split_site_keys'], [])
 
+    def _site_map_counts(self, code):
+        with r.connection(self.path) as c:
+            products = c.execute(
+                'SELECT COUNT(*) FROM legacy_idcode_product_site_map WHERE old_product_code=?',
+                (code,),
+            ).fetchone()[0]
+            sizes = c.execute(
+                'SELECT COUNT(*) FROM legacy_idcode_size_site_map WHERE old_product_code=?',
+                (code,),
+            ).fetchone()[0]
+        return products, sizes
+
+    def test_other_file_save_keeps_unrelated_site_maps(self):
+        self._preview(self._rows('A'), save_maps=True, **self._split_maps('1|OP1'))
+        self.assertEqual(self._site_map_counts('OP1'), (3, 2))
+
+        other_rows = [
+            _id_row(MasterCode='B1', KID='KA', 商品コード='OP2', サイズ='M', 登録年月日='2024-02-01'),
+        ]
+        other, other_blob = self._preview(
+            other_rows,
+            product_map={'1|OP2': f'{self.contract1}|10'},
+            size_map={'1|OP2|M': 'M'},
+            split_site_keys=[],
+            save_maps=True,
+        )
+        self.assertEqual([g['old_product_code'] for g in other['product_groups']], ['OP2'])
+        self.assertEqual(self._site_map_counts('OP1'), (3, 2))
+
+        applied = idcode.apply(
+            self.path, self.data, self.owner,
+            dict(
+                confirm=True, file=_b64(other_blob), filename='id.xlsx',
+                file_hash=other['file_hash'], product_file_hash='',
+                product_map=other['product_map'], size_map=other['size_map'],
+                split_site_keys=[],
+                expected=dict(
+                    import_new=other['counts']['import_new'],
+                    import_update=0,
+                    errors=other['counts']['errors'],
+                ),
+            ),
+            backup_dir=self.backup,
+        )
+        self.assertEqual(applied['saved'], 1)
+        self.assertEqual(self._site_map_counts('OP1'), (3, 2))
+
+        restored, _blob = self._preview(self._rows('C'))
+        self.assertEqual(restored['split_site_keys'], ['1|OP1'])
+        groups = {g['site_id']: g for g in restored['product_groups'] if g['old_product_code'] == 'OP1'}
+        self.assertEqual(set(groups), {'site-a', 'site-b', ''})
+        self.assertTrue(all(g['site_split'] for g in groups.values()))
+        self.assertEqual(groups['site-a']['customer_product_id'], 10)
+        self.assertEqual(groups['site-b']['customer_product_id'], 11)
+        self.assertTrue(groups['']['excluded'])
+
 
 if __name__ == '__main__':
     unittest.main()
