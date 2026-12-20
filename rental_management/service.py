@@ -140,6 +140,7 @@ def _migrate_schema7_unit_fields(c):
     _ensure_idcode_skipped_table(c)
     _ensure_idcode_ignored_kids_table(c)
     _ensure_idcode_site_map_tables(c)
+    _ensure_idcode_service_map_tables(c)
 
 
 def _ensure_idcode_site_map_tables(c):
@@ -161,6 +162,38 @@ def _ensure_idcode_site_map_tables(c):
         size TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         PRIMARY KEY(customer_id, old_product_code, site_id, old_size)
+    )""")
+
+
+def _ensure_idcode_service_map_tables(c):
+    """区分付きの旧商品対応。既存の区分なし表はそのまま残す。"""
+    c.execute("""CREATE TABLE IF NOT EXISTS legacy_idcode_product_service_map(
+        customer_id INTEGER NOT NULL,
+        service_label TEXT NOT NULL,
+        old_product_code TEXT NOT NULL,
+        customer_product_id INTEGER NOT NULL,
+        custom_item_key TEXT NOT NULL DEFAULT '',
+        contract_id INTEGER,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY(customer_id, service_label, old_product_code)
+    )""")
+    c.execute("""CREATE TABLE IF NOT EXISTS legacy_idcode_product_site_service_map(
+        customer_id INTEGER NOT NULL,
+        service_label TEXT NOT NULL,
+        old_product_code TEXT NOT NULL,
+        site_id TEXT NOT NULL,
+        customer_product_id INTEGER NOT NULL,
+        custom_item_key TEXT NOT NULL DEFAULT '',
+        contract_id INTEGER,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY(customer_id, service_label, old_product_code, site_id)
+    )""")
+    c.execute("""CREATE TABLE IF NOT EXISTS legacy_idcode_site_split_service(
+        customer_id INTEGER NOT NULL,
+        service_label TEXT NOT NULL,
+        old_product_code TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY(customer_id, service_label, old_product_code)
     )""")
 
 
@@ -284,6 +317,7 @@ def initialize(path):
                 _ensure_idcode_skipped_table(c)
                 _ensure_idcode_ignored_kids_table(c)
                 _ensure_idcode_site_map_tables(c)
+                _ensure_idcode_service_map_tables(c)
                 unit_cols={r[1] for r in c.execute('PRAGMA table_info(units)')}
                 for name in ('custom_item_key','custom_item_name'):
                     if name not in unit_cols:
