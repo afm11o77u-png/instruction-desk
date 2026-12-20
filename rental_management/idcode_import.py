@@ -969,20 +969,6 @@ def _keep_split_triples(split_site_keys):
     return keep
 
 
-def _remaining_site_maps_for_code(c, cid, code):
-    unlabeled = c.execute(
-        'SELECT 1 FROM legacy_idcode_product_site_map WHERE customer_id=? AND old_product_code=? LIMIT 1',
-        (cid, code),
-    ).fetchone()
-    if unlabeled:
-        return True
-    labeled = c.execute(
-        'SELECT 1 FROM legacy_idcode_product_site_service_map WHERE customer_id=? AND old_product_code=? LIMIT 1',
-        (cid, code),
-    ).fetchone()
-    return bool(labeled)
-
-
 def save_maps(
     c, product_map, size_map, *,
     site_product_map=None, site_size_map=None,
@@ -1128,7 +1114,7 @@ def save_maps(
                 (cid, code),
             )
         for cid, code in current_codes:
-            if _remaining_site_maps_for_code(c, cid, code):
+            if (cid, code) in keep_codes:
                 continue
             c.execute(
                 'DELETE FROM legacy_idcode_size_site_map WHERE customer_id=? AND old_product_code=?',
