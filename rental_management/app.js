@@ -4258,7 +4258,7 @@
       ? `<p class="idcode-apply-block-reason">${esc(applyReason)}</p>`
       : '';
     out.innerHTML = `
-      <p class="legacy-import-summary">総行 ${n.rows || 0} ／ 取込 ${n.import_new || 0} ／ 削除 ${n.deleted || 0} ／ 衝突 ${n.skip_conflict || 0} ／ 取り込まない ${n.skip_excluded || 0} ／ エラー ${n.errors || 0} ／ 未対応商品 ${n.unresolved_products || 0}・サイズ ${n.unresolved_sizes || 0} ／ 在庫にないサイズで取り込む：${n.off_master_size || 0}枚</p>
+      <p class="legacy-import-summary">総行 ${n.rows || 0} ／ 取込 ${n.import_new || 0} ／ 更新 ${n.import_update || 0} ／ 削除 ${n.deleted || 0} ／ 衝突 ${n.skip_conflict || 0} ／ 取り込まない ${n.skip_excluded || 0} ／ エラー ${n.errors || 0} ／ 未対応商品 ${n.unresolved_products || 0}・サイズ ${n.unresolved_sizes || 0} ／ 在庫にないサイズで取り込む：${n.off_master_size || 0}枚</p>
       ${dirtyNotice}
       <h3>旧商品コードの対応</h3>
       <div class="legacy-import-map">${groups || '<p class="muted">ありません。</p>'}</div>
@@ -4904,7 +4904,7 @@
         size_map: idcodePreview.size_map || {},
         split_site_keys: currentIdcodeSplitSiteKeys(),
         inseam_overrides: idcodeInseamOverrides,
-        expected: { import_new: n.import_new || 0, import_update: 0, errors: n.errors || 0 }
+        expected: { import_new: n.import_new || 0, import_update: n.import_update || 0, errors: n.errors || 0 }
       });
       notice('識別コードを取り込みました（' + (result.saved || 0) + '件）。');
       idcodePreview = null;
