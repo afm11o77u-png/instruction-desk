@@ -251,7 +251,7 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261221_wearer_roster'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261221_wearer_loans_fast'))
   assert.ok(HTML_RAW.includes('id="wearer-department-wrap"'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
 

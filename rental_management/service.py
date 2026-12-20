@@ -345,6 +345,52 @@ def connection(path):
     finally:c.close()
 
 
+def _stock_customers(stock):
+    path=Path(stock)
+    if not path.exists():return []
+    with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)) as s:
+        return [dict(id=r[0],name=r[1] or '') for r in s.execute('SELECT id,name FROM customers WHERE active=1 ORDER BY name')]
+
+
+def visible_customers(desk,stock,user):
+    """閲覧できる顧客だけを返す。商品マスタや契約同期は行わない。"""
+    import web_requests
+    import web_request_organizations as org
+    if not can_open(user):raise PermissionError('レンタル管理を開く権限がありません。')
+    customers=_stock_customers(stock)
+    if user['role']!='owner' and not user['manage'] and user['role']!='warehouse':
+        assigned=org.staff_ids(org.read(desk),user['id'])
+        customers=[x for x in customers if x['id'] in assigned or web_requests.permitted(web_requests.read_config(desk,x['id']),user)]
+    return customers
+
+
+def _contract_display_sources(desk,customers):
+    """貸与一覧の contract_display_name 用。全商品マスタは読まない。"""
+    import web_requests
+    presets=[]
+    for customer in customers:
+        cfg=web_requests.read_config(desk,customer['id'])['draft']
+        for dep in cfg['departments']:
+            for k in dep['contracts']:
+                if k['active']:
+                    presets.append(dict(ref=str(customer['id'])+':'+dep['id']+':'+k['id'],customer_id=customer['id'],name=k['name'],department=dep['name'],kind=k['kind'],lines=[dict(customer_product_id=u['customer_product_id'],quantity=None if k.get('service_type') in ('CL','クリーニングのみ') else u['default_qty'],display_name=u.get('display_name') or '') for u in k['uniforms'] if u['active'] and u['customer_product_id']]))
+    from common_contracts import records
+    allowed={x['id'] for x in customers}
+    return records(desk,allowed),presets
+
+
+def wearer_loans_scope(desk,stock,user,params=None):
+    """着用者1人の貸与一覧向け。許可顧客の確認と表示名だけを用意する。"""
+    customers=visible_customers(desk,stock,user)
+    data=dict(customers=customers,common_contracts=[],presets=[])
+    allowed=list(customers)
+    cid=(params or {}).get('customer_id')
+    if cid:
+        allowed=[x for x in customers if x['id']==scope(data,int(cid))]
+    data['common_contracts'],data['presets']=_contract_display_sources(desk,allowed)
+    return data
+
+
 def catalog(desk,stock,user,*,can_import=False):
     import web_requests
     import web_request_cleaning_fees as cleaning_fees
@@ -352,9 +398,8 @@ def catalog(desk,stock,user,*,can_import=False):
     import web_request_product_display as product_display
     if not can_open(user):raise PermissionError('レンタル管理を開く権限がありません。')
     data=web_requests.catalog(stock)
-    if user['role']!='owner' and not user['manage'] and user['role']!='warehouse':
-        assigned=org.staff_ids(org.read(desk),user['id'])
-        data['customers']=[x for x in data['customers'] if x['id'] in assigned or web_requests.permitted(web_requests.read_config(desk,x['id']),user)]
+    allowed_ids={x['id'] for x in visible_customers(desk,stock,user)}
+    data['customers']=[x for x in data['customers'] if x['id'] in allowed_ids]
     allowed={x['id'] for x in data['customers']}
     with closing(sqlite3.connect(stock.resolve().as_uri()+'?mode=ro',uri=True)) as s:
         s.row_factory=sqlite3.Row
