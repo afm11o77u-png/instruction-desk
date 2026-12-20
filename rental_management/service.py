@@ -945,6 +945,33 @@ def _apply_wearer_site_filter(where, args, site_id):
     return where+' AND t.site_id = ?', args+[site_id]
 
 
+def wearer_department_candidates(c, where, args):
+    """部署絞り込み前の顧客・拠点・状態範囲から、部署候補と未設定件数を返す。"""
+    departments=[]
+    for row in c.execute(
+        "SELECT DISTINCT TRIM(t.department) AS department FROM wearers t WHERE "+where
+        +" AND TRIM(IFNULL(t.department,''))!='' ORDER BY TRIM(t.department)",
+        args,
+    ):
+        departments.append(row['department'])
+    unassigned=c.execute(
+        "SELECT count(*) FROM wearers t WHERE "+where+" AND TRIM(IFNULL(t.department,''))=''",
+        args,
+    ).fetchone()[0]
+    return departments, int(unassigned)
+
+
+def _apply_wearer_department_filter(where, args, department):
+    if department in (None, ''):return where, args
+    if not isinstance(department, str):department=str(department)
+    department=department.strip()
+    if not department or department=='all':return where, args
+    if len(department)>200:raise ValueError('部署を確認してください。')
+    if department=='__empty__':
+        return where+" AND TRIM(IFNULL(t.department,''))=''", args
+    return where+" AND TRIM(IFNULL(t.department,''))=?", args+[department]
+
+
 def get(path,data,params):
     entity=params.get('entity','summary');cid=params.get('customer_id');allowed=[x['id'] for x in data['customers']]
     if cid:allowed=[scope(data,int(cid))]
@@ -1023,6 +1050,7 @@ def get(path,data,params):
             if columns:where+=' AND ('+' OR '.join('instr(lower(t.'+col+'),lower(?))>0' for col in columns)+')';args.extend([search]*len(columns))
         if status and entity=='wearers':where+=' AND t.status=?';args.append(status)
         if entity=='wearers':where,args=_apply_wearer_site_filter(where,args,params.get('site_id'))
+        if entity=='wearers':where,args=_apply_wearer_department_filter(where,args,params.get('department'))
         if status and entity=='units':
             if status in ('貸与中','着用登録中'):
                 where+=" AND EXISTS(SELECT 1 FROM loans z WHERE z.unit_id=t.id AND z.returned_date IS NULL AND z.relation_type=?)";args.append('貸与' if status=='貸与中' else '着用登録')
@@ -1097,7 +1125,16 @@ def get(path,data,params):
             if is_custom_item_key(row.get('custom_item_key') or '') and custom_name:
                 row['contract_display_name']=custom_name
         result=dict(rows=rows,total=total,page=page,pageSize=limit)
-        if entity=='wearers':result['site_counts']=wearer_site_counts(c,scope_where,scope_args)
+        if entity=='wearers':
+            result['site_counts']=wearer_site_counts(c,scope_where,scope_args)
+            dept_where,dept_args=scope_where,list(scope_args)
+            if status:
+                dept_where+=' AND t.status=?'
+                dept_args.append(status)
+            dept_where,dept_args=_apply_wearer_site_filter(dept_where,dept_args,params.get('site_id'))
+            departments,unassigned=wearer_department_candidates(c,dept_where,dept_args)
+            result['departments']=departments
+            result['department_unassigned_count']=unassigned
         return result
 
 

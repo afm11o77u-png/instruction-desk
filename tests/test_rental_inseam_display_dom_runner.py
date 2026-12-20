@@ -32,7 +32,7 @@ def _ensure_jsdom() -> None:
 
 class InseamDisplayDomTest(unittest.TestCase):
     def test_inseam_display_helpers_and_cache_version(self):
-        self.assertIn('/rental/app.js?v=20261220_idcode_import_update', HTML)
+        self.assertIn('/rental/app.js?v=20261221_wearer_department_product_name', HTML)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', HTML)
         self.assertIn('function formatInseamCm(value)', APP)
         self.assertIn("['股下', formatInseamCm(r.inseam_cm)]", APP)

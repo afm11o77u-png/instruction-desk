@@ -76,9 +76,14 @@
   let structureView = 'all';
   let structureCategoryKey = null;
   const WEARER_UNASSIGNED_SITE = '__unassigned__';
+  const WEARER_DEPARTMENT_ALL = 'all';
+  const WEARER_DEPARTMENT_EMPTY = '__empty__';
   let wearerSiteId = '';
   let wearerSiteUnassigned = 0;
   let wearerSiteCountsLoaded = false;
+  let wearerDepartment = WEARER_DEPARTMENT_ALL;
+  let wearerDepartments = [];
+  let wearerDepartmentUnassigned = 0;
   let wearerListDefaultsPending = false;
 
   const titles = {
@@ -375,6 +380,11 @@
     }
     if (!hasStockProduct(hid, pid) && name) return name;
     return '商品 #' + (pid || h?.product_id || '未確認');
+  }
+  function uniformListProductName(hid, pid, contractDisplayName, customItemName) {
+    const name = String(resolveProductName(hid, pid, contractDisplayName, customItemName) || '').trim();
+    if (name) return name;
+    return '商品 #' + (pid || '未確認');
   }
   function notice(message) {
     $('#notice').textContent = message;
@@ -1244,6 +1254,7 @@
     pop.hidden = !open;
     if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (open) {
+      setWearerDepartmentPop(false);
       const search = $('#wearer-site-search');
       if (search) search.value = '';
       renderWearerSiteOptions();
@@ -1270,13 +1281,132 @@
   function selectWearerSite(nextId) {
     if (!nextId || nextId === wearerSiteId) return;
     wearerSiteId = nextId;
+    resetWearerDepartmentFilter();
     page = 1;
     selectedWearerId = null;
     selectedWearer = null;
     activeLoans = [];
     renderUniformsPanel();
     syncWearerSitePicker();
+    syncWearerDepartmentPicker();
     refresh();
+  }
+
+  function resetWearerDepartmentFilter() {
+    wearerDepartment = WEARER_DEPARTMENT_ALL;
+    wearerDepartments = [];
+    wearerDepartmentUnassigned = 0;
+    const pop = $('#wearer-department-pop');
+    if (pop) pop.hidden = true;
+    const search = $('#wearer-department-search');
+    if (search) search.value = '';
+  }
+
+  function wearerDepartmentChoices() {
+    const choices = [{ id: WEARER_DEPARTMENT_ALL, name: 'すべて' }];
+    (wearerDepartments || []).forEach((name) => {
+      const label = String(name || '').trim();
+      if (label) choices.push({ id: label, name: label });
+    });
+    if (wearerDepartmentUnassigned >= 1) choices.push({ id: WEARER_DEPARTMENT_EMPTY, name: '未設定' });
+    return choices;
+  }
+
+  function wearerDepartmentButtonName() {
+    if (!wearerDepartment || wearerDepartment === WEARER_DEPARTMENT_ALL) return 'すべて';
+    if (wearerDepartment === WEARER_DEPARTMENT_EMPTY) return '未設定';
+    return wearerDepartment;
+  }
+
+  function wearerListDepartment() {
+    return wearerDepartment || WEARER_DEPARTMENT_ALL;
+  }
+
+  function syncWearerDepartmentPicker() {
+    const wrap = $('#wearer-department-wrap');
+    const btn = $('#wearer-department-btn');
+    const pop = $('#wearer-department-pop');
+    if (!wrap) return;
+    const show = tab === 'uniforms' && !!selectedCustomerId && !$('#ledger').hidden;
+    wrap.hidden = !show;
+    if (!show) {
+      if (pop) pop.hidden = true;
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    if (btn) {
+      btn.textContent = '部署：' + wearerDepartmentButtonName() + ' ▾';
+      btn.setAttribute('aria-expanded', pop && !pop.hidden ? 'true' : 'false');
+    }
+  }
+
+  function renderWearerDepartmentOptions() {
+    const box = $('#wearer-department-options');
+    const input = $('#wearer-department-search');
+    if (!box) return;
+    const term = normalize(input?.value || '');
+    const choices = wearerDepartmentChoices().filter((c) => !term || normalize(c.name).includes(term));
+    box.innerHTML = choices.length
+      ? choices.map((c) =>
+        `<div role="option" data-wearer-department="${esc(c.id)}" aria-selected="${c.id === wearerDepartment}">${esc(c.name)}</div>`
+      ).join('')
+      : '<div class="customer-no-match" role="status">一致する部署がありません</div>';
+  }
+
+  function setWearerDepartmentPop(open) {
+    const pop = $('#wearer-department-pop');
+    const btn = $('#wearer-department-btn');
+    if (!pop) return;
+    if (open) setWearerSitePop(false);
+    pop.hidden = !open;
+    if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+      const search = $('#wearer-department-search');
+      if (search) search.value = '';
+      renderWearerDepartmentOptions();
+      search?.focus();
+    }
+  }
+
+  function rememberWearerDepartmentCandidates(result) {
+    const names = Array.isArray(result && result.departments) ? result.departments : [];
+    wearerDepartments = names.map((name) => String(name || '').trim()).filter(Boolean);
+    const raw = Number(result && result.department_unassigned_count);
+    wearerDepartmentUnassigned = Number.isFinite(raw) && raw > 0 ? raw : 0;
+    syncWearerDepartmentPicker();
+    const pop = $('#wearer-department-pop');
+    if (pop && !pop.hidden) renderWearerDepartmentOptions();
+  }
+
+  function wearerMatchesDepartmentFilter(wearer) {
+    if (!wearer) return false;
+    const selected = wearerListDepartment();
+    if (selected === WEARER_DEPARTMENT_ALL) return true;
+    const dept = String(wearer.department || '').trim();
+    if (selected === WEARER_DEPARTMENT_EMPTY) return !dept;
+    return dept === selected;
+  }
+
+  async function selectWearerDepartment(nextId) {
+    const next = nextId || WEARER_DEPARTMENT_ALL;
+    if (next === wearerDepartment) return;
+    wearerDepartment = next;
+    page = 1;
+    syncWearerDepartmentPicker();
+    await refresh();
+    if (selectedWearerId && (!selectedWearer || !wearerMatchesDepartmentFilter(selectedWearer)
+      || !rows.some((r) => Number(r.id) === Number(selectedWearerId)))) {
+      selectedWearerId = null;
+      selectedWearer = null;
+      activeLoans = [];
+      renderUniformsPanel();
+      const current = ++ticket;
+      try {
+        await refreshUniformsExtras(current);
+      } catch (e) {
+        if (current === ticket) error(e);
+      }
+    }
   }
 
   function syncWorkspaceChrome() {
@@ -1348,6 +1478,7 @@
     syncUniformsChrome();
     syncUnitsPrintBar();
     syncWearerSitePicker();
+    syncWearerDepartmentPicker();
   }
 
   async function refresh() {
@@ -1369,10 +1500,16 @@
       }
       const entity = ledgerEntity();
       const query = { page, q: $('#search').value, status: $('#status').value };
-      if (tab === 'uniforms') query.site_id = wearerListSiteId();
+      if (tab === 'uniforms') {
+        query.site_id = wearerListSiteId();
+        query.department = wearerListDepartment();
+      }
       const result = await records(entity, query);
       if (current !== ticket) return;
-      if (entity === 'wearers') rememberWearerSiteCounts(result);
+      if (entity === 'wearers') {
+        rememberWearerSiteCounts(result);
+        rememberWearerDepartmentCandidates(result);
+      }
       rows = result.rows;
       total = result.total;
       renderRows();
@@ -1404,6 +1541,7 @@
     if (pop) pop.hidden = true;
     const siteSearch = $('#wearer-site-search');
     if (siteSearch) siteSearch.value = '';
+    resetWearerDepartmentFilter();
     if (tab === 'uniforms') {
       assignDefaultWearerSite();
       wearerListDefaultsPending = true;
@@ -1707,7 +1845,7 @@
           return `<tr class="${muted ? 'uniform-row-muted' : ''}">
             <td class="check-cell"><label class="unit-check"><input type="checkbox" data-unit-check value="${l.unit_id}" aria-label="選択"></label></td>
             <td>${esc(l.barcode)}${statusBadge}</td>
-            <td class="wrap">${esc(productLabel(l.customer_product_id, l.product_id, l.contract_display_name, l.custom_item_name))}${l.relabel_needed ? '<small>ラベル替え</small>' : ''}${l.branch_no ? '<small>枝番 ' + esc(l.branch_no) + '</small>' : ''}${inseamSmallHtml(l.inseam_cm)}${l.wash_count != null ? '<small>洗濯 ' + esc(l.wash_count) + '</small>' : ''}</td>
+            <td class="wrap">${esc(uniformListProductName(l.customer_product_id, l.product_id, l.contract_display_name, l.custom_item_name))}${l.relabel_needed ? '<small>ラベル替え</small>' : ''}${l.branch_no ? '<small>枝番 ' + esc(l.branch_no) + '</small>' : ''}${inseamSmallHtml(l.inseam_cm)}${l.wash_count != null ? '<small>洗濯 ' + esc(l.wash_count) + '</small>' : ''}</td>
             <td>${sizeWithBadge(l.size, l.customer_product_id, l.custom_item_key)}</td>
             <td><span class="badge">${esc(serviceType || '—')}</span></td>
             <td><button type="button" data-detail-loan="${l.id}">詳細</button>
@@ -3372,7 +3510,9 @@
     e.stopPropagation();
     const pop = $('#wearer-site-pop');
     if (!pop) return;
-    setWearerSitePop(pop.hidden);
+    const open = pop.hidden;
+    if (open) setWearerDepartmentPop(false);
+    setWearerSitePop(open);
   });
   $('#wearer-site-search')?.addEventListener('input', () => renderWearerSiteOptions());
   $('#wearer-site-options')?.addEventListener('click', (e) => {
@@ -3382,18 +3522,34 @@
     setWearerSitePop(false);
     if (next && next !== wearerSiteId) selectWearerSite(next);
   });
+  $('#wearer-department-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const pop = $('#wearer-department-pop');
+    if (!pop) return;
+    setWearerDepartmentPop(pop.hidden);
+  });
+  $('#wearer-department-search')?.addEventListener('input', () => renderWearerDepartmentOptions());
+  $('#wearer-department-options')?.addEventListener('click', (e) => {
+    const opt = e.target?.closest?.('[data-wearer-department]');
+    if (!opt) return;
+    const next = opt.getAttribute('data-wearer-department') || '';
+    setWearerDepartmentPop(false);
+    if (next && next !== wearerDepartment) selectWearerDepartment(next);
+  });
   document.addEventListener('click', (e) => {
     const wrap = $('#wearer-site-wrap');
     const pop = $('#wearer-site-pop');
-    if (!wrap || !pop || pop.hidden) return;
-    if (wrap.contains(e.target)) return;
-    setWearerSitePop(false);
+    if (wrap && pop && !pop.hidden && !wrap.contains(e.target)) setWearerSitePop(false);
+    const deptWrap = $('#wearer-department-wrap');
+    const deptPop = $('#wearer-department-pop');
+    if (deptWrap && deptPop && !deptPop.hidden && !deptWrap.contains(e.target)) setWearerDepartmentPop(false);
   });
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     const pop = $('#wearer-site-pop');
-    if (!pop || pop.hidden) return;
-    setWearerSitePop(false);
+    if (pop && !pop.hidden) setWearerSitePop(false);
+    const deptPop = $('#wearer-department-pop');
+    if (deptPop && !deptPop.hidden) setWearerDepartmentPop(false);
   });
 
   document.addEventListener('click', (e) => {

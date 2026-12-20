@@ -200,7 +200,7 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_idcode_import_update'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261221_wearer_department_product_name'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20261220_uniform_status_tabs'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(HTML_RAW.includes('id="uniforms-status-tabs"'))
