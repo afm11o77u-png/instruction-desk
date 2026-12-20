@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_idcode_size_map_clear.js'
-APP_VERSION = '20261220_idcode_size_keep_picker_card'
+APP_VERSION = '20261220_idcode_batch_preview_cache'
 
 
 def _ensure_jsdom() -> None:

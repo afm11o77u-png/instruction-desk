@@ -7,8 +7,9 @@ import io
 import json
 import math
 import re
+import threading
 import unicodedata
-from collections import Counter
+from collections import Counter, OrderedDict
 from datetime import date, datetime
 from pathlib import Path
 
@@ -70,6 +71,89 @@ MAX_REQUEST_BYTES = max(
     int(4 * legacy.MAX_BYTES * 4 / 3) + 500_000,
     int((3 * MASTER_FILE_MAX_BYTES + legacy.MAX_BYTES) * 4 / 3) + 500_000,
 )
+# パース済み Excel はプロセス内だけに置き、ディスクへは書かない。
+_PREVIEW_PARSE_CACHE_MAX = 8
+_preview_parse_cache = OrderedDict()
+_preview_parse_lock = threading.Lock()
+
+
+def clear_preview_parse_cache():
+    with _preview_parse_lock:
+        _preview_parse_cache.clear()
+
+
+def _preview_cache_get(kind, digest):
+    if not digest:
+        return None
+    key = (kind, digest)
+    with _preview_parse_lock:
+        if key not in _preview_parse_cache:
+            return None
+        _preview_parse_cache.move_to_end(key)
+        return _preview_parse_cache[key]
+
+
+def _preview_cache_put(kind, digest, value):
+    if not digest:
+        return
+    key = (kind, digest)
+    with _preview_parse_lock:
+        _preview_parse_cache[key] = value
+        _preview_parse_cache.move_to_end(key)
+        while len(_preview_parse_cache) > _PREVIEW_PARSE_CACHE_MAX:
+            _preview_parse_cache.popitem(last=False)
+
+
+def _body_hash(body, key):
+    value = body.get(key)
+    return value if isinstance(value, str) else ''
+
+
+def _preview_idcode_table(body):
+    raw = body.get('file')
+    digest = _body_hash(body, 'file_hash')
+    if raw:
+        blob, _sheet, table = legacy.read_table(
+            raw, body.get('filename', ''),
+            required=REQUIRED_HEADERS, optional=(), preferred_sheet=IDCODE_SHEET, label='識別コードマスタ',
+            max_rows=IDCODE_MAX_ROWS,
+            max_bytes=MASTER_FILE_MAX_BYTES,
+            size_label='識別コードマスタ',
+        )
+        digest = legacy.file_hash(blob)
+        _preview_cache_put('idcode', digest, table)
+        return table, digest, False
+    if digest:
+        table = _preview_cache_get('idcode', digest)
+        if table is None:
+            return None, digest, True
+        return table, digest, False
+    blob, _sheet, table = legacy.read_table(
+        raw, body.get('filename', ''),
+        required=REQUIRED_HEADERS, optional=(), preferred_sheet=IDCODE_SHEET, label='識別コードマスタ',
+        max_rows=IDCODE_MAX_ROWS,
+        max_bytes=MASTER_FILE_MAX_BYTES,
+        size_label='識別コードマスタ',
+    )
+    digest = legacy.file_hash(blob)
+    _preview_cache_put('idcode', digest, table)
+    return table, digest, False
+
+
+def _preview_optional_parsed(kind, raw, filename, digest, parser, empty):
+    digest = digest if isinstance(digest, str) else ''
+    if raw:
+        blob, parsed = parser(raw, filename)
+        file_digest = legacy.file_hash(blob) if blob else ''
+        if file_digest:
+            _preview_cache_put(kind, file_digest, parsed)
+        return parsed, file_digest, False
+    if digest:
+        parsed = _preview_cache_get(kind, digest)
+        if parsed is None:
+            return empty, digest, True
+        return parsed, digest, False
+    return empty, '', False
 
 
 def master_upload_text_limit():
@@ -2607,16 +2691,21 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
 
 
 def preview(path, data, body, *, org=None):
-    blob, _sheet, table = legacy.read_table(
-        body.get('file'), body.get('filename', ''),
-        required=REQUIRED_HEADERS, optional=(), preferred_sheet=IDCODE_SHEET, label='識別コードマスタ',
-        max_rows=IDCODE_MAX_ROWS,
-        max_bytes=MASTER_FILE_MAX_BYTES,
-        size_label='識別コードマスタ',
+    table, file_digest, file_miss = _preview_idcode_table(body)
+    product_info, product_digest, product_miss = _preview_optional_parsed(
+        'product', body.get('product_file'), body.get('product_filename', ''),
+        _body_hash(body, 'product_file_hash'), parse_product_master, {},
     )
-    product_blob, product_info = parse_product_master(body.get('product_file'), body.get('product_filename', ''))
-    contract_blob, kid_types = parse_contract_types(body.get('contract_file'), body.get('contract_filename', ''))
-    ledger_blob, ledger_index = parse_customer_ledger(body.get('ledger_file'), body.get('ledger_filename', ''))
+    kid_types, contract_digest, contract_miss = _preview_optional_parsed(
+        'contract', body.get('contract_file'), body.get('contract_filename', ''),
+        _body_hash(body, 'contract_file_hash'), parse_contract_types, {},
+    )
+    ledger_index, ledger_digest, ledger_miss = _preview_optional_parsed(
+        'ledger', body.get('ledger_file'), body.get('ledger_filename', ''),
+        _body_hash(body, 'ledger_file_hash'), parse_customer_ledger, None,
+    )
+    if file_miss or product_miss or contract_miss or ledger_miss:
+        return {'cache_miss': True}
     names = (product_info or {}).get('names') or {}
     plan = build_plan(
         path, data, table, names,
@@ -2629,10 +2718,10 @@ def preview(path, data, body, *, org=None):
     )
     plan.pop('actions', None)
     plan.pop('skipped_records', None)
-    plan['file_hash'] = legacy.file_hash(blob)
-    plan['product_file_hash'] = legacy.file_hash(product_blob) if product_blob else ''
-    plan['contract_file_hash'] = legacy.file_hash(contract_blob) if contract_blob else ''
-    plan['ledger_file_hash'] = legacy.file_hash(ledger_blob) if ledger_blob else ''
+    plan['file_hash'] = file_digest
+    plan['product_file_hash'] = product_digest
+    plan['contract_file_hash'] = contract_digest
+    plan['ledger_file_hash'] = ledger_digest
     plan['max_bytes'] = MASTER_FILE_MAX_BYTES
     with rental.connection(path) as c:
         plan['handles'] = load_contract_choices(c, data)

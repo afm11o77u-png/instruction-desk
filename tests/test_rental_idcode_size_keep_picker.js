@@ -162,8 +162,8 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_idcode_size_keep_picker_card'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261220_idcode_size_keep_picker_card'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_idcode_batch_preview_cache'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261220_idcode_batch_preview_cache'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(CSS.includes('.legacy-import-map{display:grid;gap:12px;margin:12px 0}'))
   assert.ok(CSS.includes('padding:12px 14px;border:1px solid #c9dad0;border-radius:10px;background:#fbfdfb'))
@@ -211,8 +211,15 @@ async function boot() {
   assert.deepStrictEqual(llCodes, ['MC-LL1', 'MC-LL2'])
   $('#idcode-detail-close').click()
 
+  const postedBeforeSize = posted.length
   llSelect.value = '__keep_old__'
   llSelect.dispatchEvent(new window.Event('change', { bubbles: true }))
+  await settle()
+  assert.strictEqual(posted.length, postedBeforeSize)
+  const llSelectAfter = document.querySelector('[data-idcode-size="1|OLD-01|LL"]')
+  assert.ok(llSelectAfter)
+  assert.strictEqual(llSelectAfter.value, '__keep_old__')
+  $('#idcode-import-refresh').click()
   await settle()
   const sent = posted[posted.length - 1]
   assert.strictEqual(sent.size_map['1|OLD-01|LL'], '__keep_old__')

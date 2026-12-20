@@ -26,14 +26,19 @@
   let deptBusy = false;
   let deptExcluded = new Set();
   let idcodePreview = null;
+  let idcodePreviewDirty = false;
   let idcodeFile = null;
   let idcodeRaw = '';
+  let idcodeB64File = null;
   let idcodeProductFile = null;
   let idcodeProductRaw = '';
+  let idcodeProductB64File = null;
   let idcodeContractFile = null;
   let idcodeContractRaw = '';
+  let idcodeContractB64File = null;
   let idcodeLedgerFile = null;
   let idcodeLedgerRaw = '';
+  let idcodeLedgerB64File = null;
   let idcodeBusy = false;
   let idcodeInseamOverrides = {};
   let idcodePickTarget = null;
@@ -4112,14 +4117,22 @@
         <div class="wide">${sizeHtml}</div>
       </div>`;
     }).join('');
+    const dirtyNotice = idcodePreviewDirty
+      ? `<div class="idcode-preview-dirty">
+          <p>未反映の変更があります。プレビューを更新してから取り込んでください。</p>
+          <button type="button" class="primary idcode-preview-refresh-hot" id="idcode-import-refresh-top">プレビューを更新</button>
+        </div>`
+      : '';
+    const refreshClass = idcodePreviewDirty ? ' class="primary idcode-preview-refresh-hot"' : '';
     out.innerHTML = `
       <p class="legacy-import-summary">総行 ${n.rows || 0} ／ 取込 ${n.import_new || 0} ／ 削除 ${n.deleted || 0} ／ 衝突 ${n.skip_conflict || 0} ／ 取り込まない ${n.skip_excluded || 0} ／ エラー ${n.errors || 0} ／ 未対応商品 ${n.unresolved_products || 0}・サイズ ${n.unresolved_sizes || 0} ／ 在庫にないサイズで取り込む：${n.off_master_size || 0}枚</p>
+      ${dirtyNotice}
       <h3>旧商品コードの対応</h3>
       <div class="legacy-import-map">${groups || '<p class="muted">ありません。</p>'}</div>
       <details${errors.length ? ' open' : ''}><summary>エラー行（${n.errors || 0}）${summaryBtn}${ignoredBtn}${inseamBtn}</summary>${errTable}</details>
       <div class="legacy-import-actions">
-        <button type="button" class="primary" id="idcode-import-apply" ${p.can_apply && !idcodeBusy ? '' : 'disabled'}>この内容で取り込む</button>
-        <button type="button" id="idcode-import-refresh">プレビューを更新</button>
+        <button type="button" class="primary" id="idcode-import-apply" ${p.can_apply && !idcodeBusy && !idcodePreviewDirty ? '' : 'disabled'}>この内容で取り込む</button>
+        <button type="button" id="idcode-import-refresh"${refreshClass}>プレビューを更新</button>
         <button type="button" id="idcode-import-clear">やめる</button>
       </div>`;
     out.querySelectorAll('[data-idcode-product]').forEach((btn) => {
@@ -4203,16 +4216,18 @@
     });
     out.querySelectorAll('[data-idcode-size]').forEach((sel) => {
       sel.addEventListener('change', () => {
-        idcodePreview.size_map = idcodePreview.size_map || {};
-        idcodePreview.size_map[sel.getAttribute('data-idcode-size')] = sel.value;
-        runIdcodePreview(true);
+        applyIdcodeLocalSize(sel.getAttribute('data-idcode-size'), sel.value);
       });
     });
     $('#idcode-import-apply')?.addEventListener('click', runIdcodeApply);
     $('#idcode-import-refresh')?.addEventListener('click', () => runIdcodePreview(true));
+    $('#idcode-import-refresh-top')?.addEventListener('click', () => runIdcodePreview(true));
     $('#idcode-import-clear')?.addEventListener('click', () => {
-      idcodePreview = null; idcodeFile = null; idcodeRaw = ''; idcodeProductFile = null; idcodeProductRaw = '';
-      idcodeContractFile = null; idcodeContractRaw = ''; idcodeLedgerFile = null; idcodeLedgerRaw = '';
+      idcodePreview = null; idcodePreviewDirty = false;
+      idcodeFile = null; idcodeRaw = ''; idcodeB64File = null;
+      idcodeProductFile = null; idcodeProductRaw = ''; idcodeProductB64File = null;
+      idcodeContractFile = null; idcodeContractRaw = ''; idcodeContractB64File = null;
+      idcodeLedgerFile = null; idcodeLedgerRaw = ''; idcodeLedgerB64File = null;
       idcodeInseamOverrides = {};
       const a = $('#idcode-import-file'); if (a) a.value = '';
       const b = $('#idcode-product-file'); if (b) b.value = '';
@@ -4453,43 +4468,160 @@
     return btoa(binary);
   }
 
+  async function cachedIdcodeB64(file, currentFile, currentRaw) {
+    if (!file) return { file: currentFile, raw: currentRaw || '' };
+    if (currentFile === file && currentRaw) return { file: currentFile, raw: currentRaw };
+    return { file, raw: await fileToB64(file) };
+  }
+
+  function idcodeFindChoice(contractId, token) {
+    const wanted = String(token ?? '');
+    const contracts = idcodePreview?.contracts || [];
+    const contract = contracts.find((ct) => Number(ct.contract_id) === Number(contractId));
+    const fromContract = (contract?.products || []).find((h) => String(idcodeChoiceToken(h)) === wanted);
+    if (fromContract) return fromContract;
+    return (idcodePreview?.handles || []).find((h) => {
+      if (h?.is_custom) return String(h.custom_item_key || '') === wanted;
+      return String(h.customer_product_id ?? h.id ?? '') === wanted;
+    }) || null;
+  }
+
+  function applyIdcodeLocalSkip(mapKey) {
+    const group = idcodeProductGroup(mapKey);
+    if (!group) return;
+    group.excluded = true;
+    group.is_custom = false;
+    group.custom_item_key = '';
+    group.customer_product_id = null;
+    delete group.contract_id;
+    group.selected_label = '取り込まない';
+    group.sizes = [];
+  }
+
+  function applyIdcodeLocalProduct(mapKey, contractId, productId) {
+    const group = idcodeProductGroup(mapKey);
+    if (!group) return;
+    const token = String(productId ?? '');
+    const choice = idcodeFindChoice(contractId, token);
+    const custom = !!(choice?.is_custom || token.startsWith('cl:'));
+    group.excluded = false;
+    group.is_custom = custom;
+    group.custom_item_key = custom ? String(choice?.custom_item_key || token) : '';
+    group.customer_product_id = custom ? 0 : (Number(productId) || 0);
+    if (Number.isInteger(Number(contractId)) && Number(contractId) > 0) group.contract_id = Number(contractId);
+    else delete group.contract_id;
+    group.selected_label = choice ? idcodeChoiceText(choice) : String(group.selected_label || '');
+  }
+
+  function applyIdcodeLocalSize(sizeKey, value) {
+    if (!idcodePreview) return;
+    const key = String(sizeKey || '');
+    idcodePreview.size_map = idcodePreview.size_map || {};
+    idcodePreview.size_map[key] = value;
+    const last = key.lastIndexOf('|');
+    if (last > 0) {
+      const prefix = key.slice(0, last);
+      const oldSize = key.slice(last + 1);
+      const sep = prefix.indexOf('|');
+      const cid = sep >= 0 ? prefix.slice(0, sep) : prefix;
+      const code = sep >= 0 ? prefix.slice(sep + 1) : '';
+      for (const group of (idcodePreview.product_groups || [])) {
+        if (String(group.customer_id) !== String(cid) || String(group.old_product_code) !== String(code)) continue;
+        const row = (group.sizes || []).find((item) => String(item?.old_size ?? '') === oldSize);
+        if (row) row.size = value;
+      }
+    }
+    idcodePreviewDirty = true;
+    renderIdcodePreview();
+  }
+
+  function markIdcodePreviewDirty() {
+    idcodePreviewDirty = true;
+    renderIdcodePreview();
+  }
+
+  function idcodeCacheMiss(result) {
+    return !!(result && result.cache_miss);
+  }
+
   async function runIdcodePreview(reuseMap) {
     if (idcodeBusy) return;
     try {
       if (!idcodeFile && !idcodePreview) throw Error('識別コードマスタを選んでください。');
       if (idcodeFile && idcodeFile.size > 15000000) throw Error('識別コードマスタは15MB以下にしてください。');
       idcodeBusy = true;
-      if (idcodeFile) idcodeRaw = await fileToB64(idcodeFile);
-      if (idcodeProductFile) idcodeProductRaw = await fileToB64(idcodeProductFile);
-      if (idcodeContractFile) idcodeContractRaw = await fileToB64(idcodeContractFile);
-      if (idcodeLedgerFile) idcodeLedgerRaw = await fileToB64(idcodeLedgerFile);
+      const cachedFile = await cachedIdcodeB64(idcodeFile, idcodeB64File, idcodeRaw);
+      idcodeB64File = cachedFile.file;
+      idcodeRaw = cachedFile.raw;
+      const cachedProduct = await cachedIdcodeB64(idcodeProductFile, idcodeProductB64File, idcodeProductRaw);
+      idcodeProductB64File = cachedProduct.file;
+      idcodeProductRaw = cachedProduct.raw;
+      const cachedContract = await cachedIdcodeB64(idcodeContractFile, idcodeContractB64File, idcodeContractRaw);
+      idcodeContractB64File = cachedContract.file;
+      idcodeContractRaw = cachedContract.raw;
+      const cachedLedger = await cachedIdcodeB64(idcodeLedgerFile, idcodeLedgerB64File, idcodeLedgerRaw);
+      idcodeLedgerB64File = cachedLedger.file;
+      idcodeLedgerRaw = cachedLedger.raw;
+      const keptRaw = idcodeRaw || idcodePreview?._raw || '';
+      const keptName = idcodeFile?.name || idcodePreview?._name || 'idcode.xlsx';
+      const keptProductRaw = idcodeProductRaw || idcodePreview?._productRaw || '';
+      const keptProductName = idcodeProductFile?.name || idcodePreview?._productName || '';
+      const keptContractRaw = idcodeContractRaw || idcodePreview?._contractRaw || '';
+      const keptContractName = idcodeContractFile?.name || idcodePreview?._contractName || '';
+      const keptLedgerRaw = idcodeLedgerRaw || idcodePreview?._ledgerRaw || '';
+      const keptLedgerName = idcodeLedgerFile?.name || idcodePreview?._ledgerName || '';
       const body = {
-        file: idcodeRaw || idcodePreview?._raw,
-        filename: idcodeFile?.name || idcodePreview?._name || 'idcode.xlsx',
-        product_file: idcodeProductRaw || idcodePreview?._productRaw || '',
-        product_filename: idcodeProductFile?.name || idcodePreview?._productName || '',
-        contract_file: idcodeContractRaw || idcodePreview?._contractRaw || '',
-        contract_filename: idcodeContractFile?.name || idcodePreview?._contractName || '',
-        ledger_file: idcodeLedgerRaw || idcodePreview?._ledgerRaw || '',
-        ledger_filename: idcodeLedgerFile?.name || idcodePreview?._ledgerName || '',
+        file: keptRaw,
+        filename: keptName,
+        product_file: keptProductRaw,
+        product_filename: keptProductName,
+        contract_file: keptContractRaw,
+        contract_filename: keptContractName,
+        ledger_file: keptLedgerRaw,
+        ledger_filename: keptLedgerName,
         inseam_overrides: idcodeInseamOverrides,
       };
       if (reuseMap && idcodePreview) {
         body.product_map = idcodePreview.product_map || {};
         body.size_map = idcodePreview.size_map || {};
       }
-      idcodePreview = await api('/api/rental/idcode_import_preview', body);
-      idcodePreview._raw = body.file;
-      idcodePreview._name = body.filename;
-      idcodePreview._productRaw = body.product_file;
-      idcodePreview._productName = body.product_filename;
-      idcodePreview._contractRaw = body.contract_file;
-      idcodePreview._contractName = body.contract_filename;
-      idcodePreview._ledgerRaw = body.ledger_file;
-      idcodePreview._ledgerName = body.ledger_filename;
+      let result;
+      if (reuseMap && idcodePreview?.file_hash) {
+        const hashBody = {
+          ...body,
+          file: '',
+          product_file: '',
+          contract_file: '',
+          ledger_file: '',
+          file_hash: idcodePreview.file_hash,
+          product_file_hash: idcodePreview.product_file_hash || '',
+          contract_file_hash: idcodePreview.contract_file_hash || '',
+          ledger_file_hash: idcodePreview.ledger_file_hash || '',
+        };
+        result = await api('/api/rental/idcode_import_preview', hashBody);
+        if (idcodeCacheMiss(result)) {
+          result = await api('/api/rental/idcode_import_preview', body);
+        }
+      } else {
+        result = await api('/api/rental/idcode_import_preview', body);
+      }
+      if (idcodeCacheMiss(result)) throw Error('プレビュー用のファイルキャッシュが見つかりません。もう一度プレビューしてください。');
+      idcodePreview = result;
+      idcodePreview._raw = keptRaw;
+      idcodePreview._name = keptName;
+      idcodePreview._productRaw = keptProductRaw;
+      idcodePreview._productName = keptProductName;
+      idcodePreview._contractRaw = keptContractRaw;
+      idcodePreview._contractName = keptContractName;
+      idcodePreview._ledgerRaw = keptLedgerRaw;
+      idcodePreview._ledgerName = keptLedgerName;
+      idcodePreviewDirty = false;
+      idcodeBusy = false;
       renderIdcodePreview();
     } catch (err) {
       idcodePreview = null;
+      idcodePreviewDirty = false;
+      idcodeBusy = false;
       renderIdcodePreview();
       error(err);
     } finally {
@@ -4498,7 +4630,7 @@
   }
 
   async function runIdcodeApply() {
-    if (idcodeBusy || !idcodePreview) return;
+    if (idcodeBusy || !idcodePreview || idcodePreviewDirty) return;
     const n = idcodePreview.counts || {};
     idcodeBusy = true;
     try {
@@ -4520,6 +4652,7 @@
       });
       notice('識別コードを取り込みました（' + (result.saved || 0) + '件）。');
       idcodePreview = null;
+      idcodePreviewDirty = false;
       renderIdcodePreview();
       await refresh();
     } catch (err) {
@@ -4548,6 +4681,7 @@
       if (input) input.value = '';
       legacyPreview = null;
       idcodePreview = null;
+      idcodePreviewDirty = false;
       renderLegacyPreview();
       renderIdcodePreview();
       const d = result.deleted || {};
@@ -4581,19 +4715,23 @@
 
   $('#idcode-import-file')?.addEventListener('change', () => {
     idcodeFile = $('#idcode-import-file').files?.[0] || null;
-    idcodeRaw = ''; idcodePreview = null; idcodeInseamOverrides = {}; renderIdcodePreview();
+    idcodeRaw = ''; idcodeB64File = null; idcodePreview = null; idcodePreviewDirty = false;
+    idcodeInseamOverrides = {}; renderIdcodePreview();
   });
   $('#idcode-product-file')?.addEventListener('change', () => {
     idcodeProductFile = $('#idcode-product-file').files?.[0] || null;
-    idcodeProductRaw = ''; idcodePreview = null; idcodeInseamOverrides = {}; renderIdcodePreview();
+    idcodeProductRaw = ''; idcodeProductB64File = null; idcodePreview = null; idcodePreviewDirty = false;
+    idcodeInseamOverrides = {}; renderIdcodePreview();
   });
   $('#idcode-contract-file')?.addEventListener('change', () => {
     idcodeContractFile = $('#idcode-contract-file').files?.[0] || null;
-    idcodeContractRaw = ''; idcodePreview = null; idcodeInseamOverrides = {}; renderIdcodePreview();
+    idcodeContractRaw = ''; idcodeContractB64File = null; idcodePreview = null; idcodePreviewDirty = false;
+    idcodeInseamOverrides = {}; renderIdcodePreview();
   });
   $('#idcode-ledger-file')?.addEventListener('change', () => {
     idcodeLedgerFile = $('#idcode-ledger-file').files?.[0] || null;
-    idcodeLedgerRaw = ''; idcodePreview = null; idcodeInseamOverrides = {}; renderIdcodePreview();
+    idcodeLedgerRaw = ''; idcodeLedgerB64File = null; idcodePreview = null; idcodePreviewDirty = false;
+    idcodeInseamOverrides = {}; renderIdcodePreview();
   });
   $('#idcode-detail-close')?.addEventListener('click', () => $('#idcode-detail')?.close());
   $('#idcode-skipped-open')?.addEventListener('click', () => {
@@ -4625,10 +4763,11 @@
     idcodePreview.product_map = idcodePreview.product_map || {};
     idcodePreview.product_map[idcodePickTarget] = '__skip__';
     clearIdcodeGroupSizeMap(idcodePickTarget);
+    applyIdcodeLocalSkip(idcodePickTarget);
     idcodePickTarget = null;
     idcodePickCustomerId = null;
     $('#idcode-product-pick')?.close();
-    runIdcodePreview(true);
+    markIdcodePreviewDirty();
   });
   document.addEventListener('click', (e) => {
     const btn = e.target?.closest?.('[data-idcode-hid]');
@@ -4643,10 +4782,11 @@
       idcodePreview.product_map[idcodePickTarget] = productId;
     }
     clearIdcodeGroupSizeMap(idcodePickTarget);
+    applyIdcodeLocalProduct(idcodePickTarget, contractId, productId);
     idcodePickTarget = null;
     idcodePickCustomerId = null;
     $('#idcode-product-pick')?.close();
-    runIdcodePreview(true);
+    markIdcodePreviewDirty();
   });
 
   bindStructureHeight();
