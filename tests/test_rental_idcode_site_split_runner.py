@@ -10,7 +10,8 @@ HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 CSS = (ROOT / 'rental_management' / 'style.css').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_idcode_site_split.js'
-APP_VERSION = '20261220_idcode_unresolved_mark'
+APP_VERSION = '20261220_idcode_empty_size_v2'
+STYLE_VERSION = '20261220_idcode_unresolved_mark'
 
 
 def _ensure_jsdom() -> None:
@@ -35,7 +36,7 @@ def _ensure_jsdom() -> None:
 class IdcodeSiteSplitDomTest(unittest.TestCase):
     def test_markup_cache_version_and_split_controls(self):
         self.assertIn(f'/rental/app.js?v={APP_VERSION}', HTML)
-        self.assertIn(f'/rental/style.css?v={APP_VERSION}', HTML)
+        self.assertIn(f'/rental/style.css?v={STYLE_VERSION}', HTML)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', HTML)
         self.assertIn('拠点別に分ける', APP)
         self.assertIn('まとめる', APP)

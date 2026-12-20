@@ -162,7 +162,7 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_idcode_unresolved_mark'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_idcode_empty_size_v2'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20261220_idcode_unresolved_mark'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(CSS.includes('.legacy-import-map{display:grid;gap:12px;margin:12px 0}'))

@@ -44,6 +44,8 @@ class OffMasterSizeTest(unittest.TestCase):
         self.assertEqual(row['size'], 'LL')
         self.assertTrue(r.is_off_master_size(self.data, 10, 'LL'))
         self.assertFalse(r.is_off_master_size(self.data, 10, 'M'))
+        self.assertTrue(r.is_off_master_size(self.data, 10, ''))
+        self.assertFalse(r.is_off_master_size(self.data, 0, ''))
 
     def test_summary_counts_off_master_size(self):
         self.save(dict(

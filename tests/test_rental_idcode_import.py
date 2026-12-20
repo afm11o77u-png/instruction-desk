@@ -2231,7 +2231,7 @@ class IdcodeImportLimitTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         app = (root / 'rental_management' / 'app.js').read_text(encoding='utf-8')
         html = (root / 'rental_management' / 'index.html').read_text(encoding='utf-8')
-        self.assertIn('/rental/app.js?v=20261220_idcode_unresolved_mark', html)
+        self.assertIn('/rental/app.js?v=20261220_idcode_empty_size_v2', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertIn('idcodeFile.size > 15000000', app)
         self.assertIn('識別コードマスタは15MB以下にしてください。', app)
@@ -2820,7 +2820,9 @@ class IdcodeSizeResolveTest(unittest.TestCase):
         self.assertEqual(idcode.resolve_size(product, 'LL', idcode.KEEP_OLD_SIZE), idcode.KEEP_OLD_SIZE)
         self.assertEqual(idcode.resolve_size(product, 'LL', 'S'), idcode.KEEP_OLD_SIZE)
         self.assertEqual(idcode.resolve_size(product, 'LL', ''), idcode.KEEP_OLD_SIZE)
-        self.assertEqual(idcode.resolve_size(product, '', idcode.KEEP_OLD_SIZE), '')
+        self.assertEqual(idcode.resolve_size(product, '', idcode.KEEP_OLD_SIZE), idcode.KEEP_OLD_SIZE)
+        self.assertEqual(idcode.resolve_size(product, '', ''), '')
+        self.assertEqual(idcode.resolve_size(product, '', None), '')
         self.assertEqual(idcode.resolve_size(product, '', 'S'), '')
 
     def test_build_plan_stale_keep_old_or_foreign_size_resolves_to_stock(self):
