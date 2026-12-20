@@ -515,7 +515,9 @@ def product_sizes(data,customer_product_id):
 
 def is_off_master_size(data,customer_product_id,size):
     size=(size or '').strip()
-    if not size:return False
+    if not size:
+        try:return int(customer_product_id or 0)>0
+        except (TypeError,ValueError):return False
     return size not in product_sizes(data,customer_product_id)
 
 

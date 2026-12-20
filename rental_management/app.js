@@ -148,18 +148,24 @@
   function isOffMasterSize(customerProductId, size, customItemKey) {
     if (String(customItemKey || '').trim()) return false;
     const value = String(size || '').trim();
-    if (!value) return false;
+    if (!value) return Number(customerProductId) > 0;
     const h = catalog.handles.find((x) => x.id === Number(customerProductId));
     const p = catalog.products.find((x) => x.id === h?.product_id);
     if (!p) return true;
     return !(p.sizes || []).includes(value);
   }
 
+  function sizeDisplayText(size, customerProductId, customItemKey) {
+    const value = String(size || '').trim();
+    if (!value && isOffMasterSize(customerProductId, size, customItemKey)) return '（未設定）';
+    return size;
+  }
+
   function sizeWithBadge(size, customerProductId, customItemKey) {
     const badge = isOffMasterSize(customerProductId, size, customItemKey)
       ? ' <span class="badge alert-badge">在庫にないサイズ</span>'
       : '';
-    return esc(size) + badge;
+    return esc(sizeDisplayText(size, customerProductId, customItemKey)) + badge;
   }
 
   function offMasterSizeFieldsHtml() {
@@ -2257,7 +2263,7 @@
         html = facts([
           ['管理番号', r.asset_code], ['個体バーコード', r.barcode], ['顧客', customerName(r.customer_id)],
           ['制服', productLabel(r.customer_product_id, r.product_id, r.contract_display_name, r.custom_item_name)],
-          ['サイズ', r.size + (isOffMasterSize(r.customer_product_id, r.size, r.custom_item_key) ? '（在庫にないサイズ）' : '')],
+          ['サイズ', sizeDisplayText(r.size, r.customer_product_id, r.custom_item_key) + (isOffMasterSize(r.customer_product_id, r.size, r.custom_item_key) ? '（在庫にないサイズ）' : '')],
           ['股下', formatInseamCm(r.inseam_cm)],
           ['洗濯回数', r.wash_count == null ? '' : String(r.wash_count)],
           ['商品枝番号', r.branch_no || ''],

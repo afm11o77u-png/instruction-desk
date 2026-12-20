@@ -1303,6 +1303,8 @@ def resolve_size(product, old_size, size_map_entry):
 
     明示的な在庫サイズ割り当ては維持する。KEEP_OLD_SIZE や現在の商品に無いサイズが
     size_map に残っていても、旧サイズが在庫サイズに一致すればそちらを返す。
+    元サイズが空のときは初回自動判定では未選択のままにし、KEEP_OLD_SIZE が
+    明示されたときだけ旧サイズのままを返す。
     """
     sizes = list((product or {}).get('sizes') or [])
     if size_map_entry and size_map_entry != KEEP_OLD_SIZE and size_map_entry in sizes:
@@ -1312,6 +1314,8 @@ def resolve_size(product, old_size, size_map_entry):
         for size in sizes:
             if normalize_size(size) == old_n:
                 return size
+    if size_map_entry == KEEP_OLD_SIZE:
+        return KEEP_OLD_SIZE
     return KEEP_OLD_SIZE if clip_size(old_size) else ''
 
 
@@ -3176,7 +3180,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
 
             contract_id = None
             product_ref = custom_key or hid
-            size_ready = bool(custom_key) or bool(size)
+            size_ready = bool(custom_key) or bool(size) or (bool(hid) and size_choice == KEEP_OLD_SIZE)
             if product_ref and size_ready and loan_mode in ('active', 'closed'):
                 if specified_contract:
                     contract_id, miss_reason = specified_contract_choice(
@@ -3221,7 +3225,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
             actions.append(dict(
                 row=row_no,
                 kind='new',
-                ready=bool(custom_key) or bool(hid and size),
+                ready=bool(custom_key) or bool(hid and (size or size_choice == KEEP_OLD_SIZE)),
                 off_master=False if custom_key else size_choice == KEEP_OLD_SIZE,
                 payload=dict(
                     customer_id=cid,
