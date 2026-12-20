@@ -3,6 +3,7 @@ from datetime import date,datetime
 from pathlib import Path
 import copy
 import json
+import math
 import sqlite3
 import uuid
 
@@ -341,19 +342,44 @@ def organization_structure(desk,stock,user,customer_id):
     return dict(customer_id=cid,nodes=nodes)
 
 
-def optional_inseam(value):
+def _finite_inseam_number(value):
+    number=float(value)
+    if not math.isfinite(number):raise ValueError('股下を確認してください。')
+    return number
+
+
+def optional_inseam_number(value):
     if value in (None,''):return None
     if isinstance(value,bool):raise ValueError('股下を確認してください。')
     if isinstance(value,(int,float)):
-        if value!=value:raise ValueError('股下を確認してください。')  # NaN
-        return float(value)
+        return _finite_inseam_number(value)
     if not isinstance(value,str):raise ValueError('股下を確認してください。')
     text_value=value.strip()
     if not text_value:return None
     try:
-        return float(text_value)
+        return _finite_inseam_number(text_value)
     except ValueError as error:
         raise ValueError('股下を確認してください。') from error
+
+
+def optional_inseam(value,allow_text=True):
+    if not allow_text:return optional_inseam_number(value)
+    if value in (None,''):return None
+    if isinstance(value,bool):raise ValueError('股下を確認してください。')
+    if isinstance(value,(int,float)):
+        return _finite_inseam_number(value)
+    if not isinstance(value,str):raise ValueError('股下を確認してください。')
+    text_value=value.strip()
+    if not text_value:return None
+    try:
+        number=float(text_value)
+    except ValueError:
+        number=None
+    if number is not None:
+        if not math.isfinite(number):raise ValueError('股下を確認してください。')
+        return number
+    if len(text_value)>80:raise ValueError('股下を確認してください。')
+    return text_value
 
 
 def optional_wash_count(value):

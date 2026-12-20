@@ -316,7 +316,7 @@ async function chooseFile(window, $) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_idcode_error_bulk'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_idcode_inseam_text_and_return_flag'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
 
   const kidState = { mode: 'kid', ignored: false, ignoredCalls: [], previewBodies: [] }

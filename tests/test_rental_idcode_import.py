@@ -455,7 +455,7 @@ class Schema7AndIdcodeTest(unittest.TestCase):
         self.assertEqual(missing['contract_names'], [])
         self.assertEqual(missing['product_label'], 'OP1 → P1 / 白衣WEB')
         self.assertEqual(missing['count'], 1)
-        for reason in ('KIDが空です', '返却フラグの値が解釈できません'):
+        for reason in ('KIDが空です', '返却フラグの値が解釈できません（値: 9）'):
             item = next(row for row in summary if row['reason'] == reason)
             self.assertEqual(item['count'], 1)
             self.assertEqual(item['customer_name'], '')
@@ -590,15 +590,20 @@ class Schema7AndIdcodeTest(unittest.TestCase):
             ),
         ]
         blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
-        invalid = idcode.preview(self.path, self.data, dict(
+        unfixed = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='id.xlsx',
+            product_map={'1|OP1': 10}, size_map={'1|OP1|M': 'M'},
+        ))
+        self.assertEqual(unfixed['counts']['errors'], 1)
+        self.assertEqual(unfixed['errors'][0]['reason'], '総丈が数値ではありません')
+        text_override = idcode.preview(self.path, self.data, dict(
             file=_b64(blob), filename='id.xlsx',
             product_map={'1|OP1': 10}, size_map={'1|OP1|M': 'M'},
             inseam_overrides={'INS1': {'target': 'inseam', 'value': '78cm'}},
         ))
-        self.assertEqual(invalid['counts']['errors'], 1)
-        self.assertEqual(invalid['errors'][0]['reason'], '総丈が数値ではありません')
-        self.assertEqual(invalid['errors'][0]['inseam'], '78cm')
-        self.assertEqual(invalid['inseam_overrides']['INS1'], {'target': 'inseam', 'value': '78cm'})
+        self.assertEqual(text_override['counts']['errors'], 0)
+        self.assertEqual(text_override['counts']['import_new'], 1)
+        self.assertEqual(text_override['inseam_overrides']['INS1'], {'target': 'inseam', 'value': '78cm'})
         plan = idcode.preview(self.path, self.data, dict(
             file=_b64(blob), filename='id.xlsx',
             product_map={'1|OP1': 10}, size_map={'1|OP1|M': 'M'},
@@ -656,6 +661,65 @@ class Schema7AndIdcodeTest(unittest.TestCase):
             unit = dict(c.execute("SELECT inseam_cm, notes FROM units WHERE barcode='NOTE1'").fetchone())
         self.assertIsNone(unit['inseam_cm'])
         self.assertEqual(unit['notes'], '78cm')
+
+    def test_inseam_override_text_value_imports_as_string(self):
+        rows = [
+            _id_row(
+                MasterCode='TXT1', KID='K1', 商品コード='OP1', サイズ='M',
+                総丈='袖10丈3詰', 登録年月日='2024-01-01',
+            ),
+        ]
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        unfixed = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='id.xlsx',
+            product_map={'1|OP1': 10}, size_map={'1|OP1|M': 'M'},
+        ))
+        self.assertEqual(unfixed['counts']['errors'], 1)
+        self.assertEqual(unfixed['errors'][0]['reason'], '総丈が数値ではありません')
+        self.assertEqual(unfixed['errors'][0]['inseam'], '袖10丈3詰')
+        plan = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='id.xlsx',
+            product_map={'1|OP1': 10}, size_map={'1|OP1|M': 'M'},
+            inseam_overrides={'TXT1': {'target': 'inseam', 'value': '袖10丈3詰'}},
+        ))
+        self.assertEqual(plan['counts']['errors'], 0)
+        self.assertEqual(plan['counts']['import_new'], 1)
+        result = idcode.apply(
+            self.path, self.data, self.owner,
+            dict(
+                confirm=True, file=_b64(blob), filename='id.xlsx',
+                file_hash=plan['file_hash'], product_file_hash='',
+                product_map=plan['product_map'], size_map=plan['size_map'],
+                inseam_overrides={'TXT1': {'target': 'inseam', 'value': '袖10丈3詰'}},
+                expected=dict(import_new=1, import_update=0, errors=0),
+            ),
+            backup_dir=self.backup,
+        )
+        self.assertEqual(result['saved'], 1)
+        with r.connection(self.path) as c:
+            unit = dict(c.execute("SELECT inseam_cm, notes FROM units WHERE barcode='TXT1'").fetchone())
+        self.assertEqual(unit['inseam_cm'], '袖10丈3詰')
+        self.assertEqual(unit['notes'], '')
+
+    def test_invalid_return_flag_reason_includes_actual_value(self):
+        rows = [
+            _id_row(MasterCode='FLAG4', KID='K1', 商品コード='OP1', サイズ='M', 返却フラグ='4', 登録年月日='2024-01-01'),
+            _id_row(MasterCode='FLAG4B', KID='K1', 商品コード='OP1', サイズ='M', 返却フラグ='4', 登録年月日='2024-01-02'),
+            _id_row(MasterCode='FLAGX', KID='K1', 商品コード='OP1', サイズ='M', 返却フラグ='X', 登録年月日='2024-01-03'),
+        ]
+        blob = _xlsx(rows, idcode.IDCODE_SHEET, ID_HEADERS)
+        plan = idcode.preview(self.path, self.data, dict(
+            file=_b64(blob), filename='id.xlsx',
+            product_map={'1|OP1': 10}, size_map={'1|OP1|M': 'M'},
+        ))
+        self.assertEqual(plan['counts']['errors'], 3)
+        reasons = [item['reason'] for item in plan['errors']]
+        self.assertEqual(reasons.count('返却フラグの値が解釈できません（値: 4）'), 2)
+        self.assertEqual(reasons.count('返却フラグの値が解釈できません（値: X）'), 1)
+        summary = {item['reason']: item for item in plan['error_summary']}
+        self.assertEqual(summary['返却フラグの値が解釈できません（値: 4）']['count'], 2)
+        self.assertEqual(summary['返却フラグの値が解釈できません（値: X）']['count'], 1)
+        self.assertEqual(summary['返却フラグの値が解釈できません（値: 4）']['lines'][0]['reason'], '返却フラグの値が解釈できません（値: 4）')
 
     def test_error_rows_truncate_at_error_detail_limit(self):
         self.assertEqual(idcode.ERROR_DETAIL_LIMIT, 500)
@@ -2022,7 +2086,7 @@ class IdcodeImportLimitTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         app = (root / 'rental_management' / 'app.js').read_text(encoding='utf-8')
         html = (root / 'rental_management' / 'index.html').read_text(encoding='utf-8')
-        self.assertIn('/rental/app.js?v=20261220_idcode_error_bulk', html)
+        self.assertIn('/rental/app.js?v=20261220_idcode_inseam_text_and_return_flag', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertIn('idcodeFile.size > 15000000', app)
         self.assertIn('識別コードマスタは15MB以下にしてください。', app)

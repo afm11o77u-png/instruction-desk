@@ -2286,7 +2286,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                         continue
             else:
                 try:
-                    inseam_cm = rental.optional_inseam('' if inseam_raw in (None, '') else inseam_raw)
+                    inseam_cm = rental.optional_inseam_number('' if inseam_raw in (None, '') else inseam_raw)
                 except ValueError:
                     errors.append(error_item(row_no, '総丈が数値ではありません', **detail))
                     continue
@@ -2381,7 +2381,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                 loan_mode = 'active'
                 relabel = True
             else:
-                errors.append(error_item(row_no, '返却フラグの値が解釈できません', **detail))
+                errors.append(error_item(row_no, f'返却フラグの値が解釈できません（値: {return_flag}）', **detail))
                 continue
 
             contract_id = None

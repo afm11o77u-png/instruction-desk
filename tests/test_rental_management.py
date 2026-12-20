@@ -115,5 +115,25 @@ class RentalTest(unittest.TestCase):
         self.assertEqual(len(self.get('wearers')['rows']),50);self.assertEqual(len(self.get('wearers',page='2')['rows']),3)
         self.assertEqual(self.get('wearers',q='E52')['total'],1);self.assertEqual(self.get('wearers',q='%')['total'],0)
         self.assertEqual(self.get('wearers',q="' OR 1=1")['total'],0)
+    def test_unit_inseam_accepts_text_and_resaves(self):
+        self.assertIsNone(r.optional_inseam_number(''))
+        self.assertEqual(r.optional_inseam_number('72.5'),72.5)
+        with self.assertRaises(ValueError):r.optional_inseam_number('袖10丈3詰')
+        with self.assertRaises(ValueError):r.optional_inseam_number('nan')
+        with self.assertRaises(ValueError):r.optional_inseam_number('inf')
+        self.assertEqual(r.optional_inseam('  袖10丈3詰  '),'袖10丈3詰')
+        self.assertEqual(r.optional_inseam('78'),78.0)
+        with self.assertRaises(ValueError):r.optional_inseam('x'*81)
+        unit_id=self.save(dict(entity='unit',customer_id=1,barcode='INSEAMTXT',customer_product_id=10,size='M',status='待機',inseam_cm='袖10丈3詰'))
+        saved=self.get('units',id=unit_id)['rows'][0]
+        self.assertEqual(saved['inseam_cm'],'袖10丈3詰')
+        self.save(dict(saved,entity='unit',notes='再保存'))
+        again=self.get('units',id=unit_id)['rows'][0]
+        self.assertEqual(again['inseam_cm'],'袖10丈3詰')
+        self.assertEqual(again['notes'],'再保存')
+        self.save(dict(again,entity='unit',inseam_cm='  股下直し  '))
+        self.assertEqual(self.get('units',id=unit_id)['rows'][0]['inseam_cm'],'股下直し')
+        numeric_id=self.save(dict(entity='unit',customer_id=1,barcode='INSEAMNUM',customer_product_id=10,size='M',status='待機',inseam_cm='72'))
+        self.assertEqual(self.get('units',id=numeric_id)['rows'][0]['inseam_cm'],72)
 
 if __name__=='__main__':unittest.main()
