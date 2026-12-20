@@ -4632,12 +4632,48 @@
     return !!(result && result.cache_miss);
   }
 
+  function setIdcodeImportControl(selector, disabled, label) {
+    const btn = $(selector);
+    if (!btn) return;
+    btn.disabled = !!disabled;
+    if (label != null) btn.textContent = label;
+  }
+
+  function markIdcodePreviewBusyButtons() {
+    setIdcodeImportControl('#idcode-import-preview', true, 'プレビュー作成中…');
+    setIdcodeImportControl('#idcode-import-refresh', true, '更新中…');
+    setIdcodeImportControl('#idcode-import-refresh-top', true, '更新中…');
+    setIdcodeImportControl('#idcode-import-apply', true);
+    setIdcodeImportControl('#idcode-import-clear', true);
+  }
+
+  function markIdcodeApplyBusyButtons() {
+    setIdcodeImportControl('#idcode-import-apply', true, '取り込み中…');
+    setIdcodeImportControl('#idcode-import-preview', true);
+    setIdcodeImportControl('#idcode-import-refresh', true);
+    setIdcodeImportControl('#idcode-import-refresh-top', true);
+    setIdcodeImportControl('#idcode-import-clear', true);
+  }
+
+  function restoreIdcodeBusyButtons() {
+    setIdcodeImportControl('#idcode-import-preview', false, 'プレビュー');
+    setIdcodeImportControl('#idcode-import-refresh', false, 'プレビューを更新');
+    setIdcodeImportControl('#idcode-import-refresh-top', false, 'プレビューを更新');
+    const apply = $('#idcode-import-apply');
+    if (apply) {
+      apply.textContent = 'この内容で取り込む';
+      apply.disabled = !(idcodePreview && idcodePreview.can_apply && !idcodePreviewDirty && !idcodeBusy);
+    }
+    setIdcodeImportControl('#idcode-import-clear', false);
+  }
+
   async function runIdcodePreview(reuseMap) {
     if (idcodeBusy) return;
     try {
       if (!idcodeFile && !idcodePreview) throw Error('識別コードマスタを選んでください。');
       if (idcodeFile && idcodeFile.size > 15000000) throw Error('識別コードマスタは15MB以下にしてください。');
       idcodeBusy = true;
+      markIdcodePreviewBusyButtons();
       const cachedFile = await cachedIdcodeB64(idcodeFile, idcodeB64File, idcodeRaw);
       idcodeB64File = cachedFile.file;
       idcodeRaw = cachedFile.raw;
@@ -4720,6 +4756,7 @@
       error(err);
     } finally {
       idcodeBusy = false;
+      restoreIdcodeBusyButtons();
     }
   }
 
@@ -4727,6 +4764,7 @@
     if (idcodeBusy || !idcodePreview || idcodePreviewDirty) return;
     const n = idcodePreview.counts || {};
     idcodeBusy = true;
+    markIdcodeApplyBusyButtons();
     try {
       const result = await api('/api/rental/idcode_import', {
         confirm: true,
@@ -4756,6 +4794,7 @@
     } finally {
       idcodeBusy = false;
       renderIdcodePreview();
+      restoreIdcodeBusyButtons();
     }
   }
 
