@@ -701,8 +701,46 @@ def load_saved_site_split_service_pairs(c):
     return pairs
 
 
+def load_saved_site_split_service_state(c):
+    """区分付きの拠点別分割状態。(customer_id, service_label, old_product_code)。"""
+    rental._ensure_idcode_service_map_tables(c)
+    pairs = set()
+    columns = {row[1] for row in c.execute('PRAGMA table_info(legacy_idcode_site_split_service)')}
+    if not columns:
+        return pairs
+    for row in c.execute(
+        'SELECT customer_id, service_label, old_product_code FROM legacy_idcode_site_split_service'
+    ):
+        pairs.add((int(row[0]), row[1] or '', row[2]))
+    return pairs
+
+
 def _codes_with_service_site_maps(service_pairs):
     return {(cid, code) for cid, _service, code in service_pairs}
+
+
+def _saved_site_split_for_service(
+    cid, service, code, *,
+    service_state, service_state_codes,
+    product_service_pairs, product_service_codes,
+    unlabeled_pairs,
+):
+    """初回プレビューで、この区分を拠点別に分けるか。区分付き状態を優先する。"""
+    triple = (cid, service, code)
+    pair = (cid, code)
+    if triple in service_state:
+        return True
+    if pair in service_state_codes:
+        return False
+    if triple in product_service_pairs:
+        return True
+    if pair in product_service_codes:
+        return False
+    return pair in unlabeled_pairs
+
+
+def _split_kept_for_triple(cid, service, code, keep_triples):
+    return (cid, service, code) in keep_triples or (cid, '', code) in keep_triples
 
 
 def _normalize_ignored_kid(kid):
@@ -1084,6 +1122,21 @@ def save_maps(
     if split_site_keys_specified:
         keep_triples = _keep_split_triples(split_site_keys)
         current_triples, current_codes = _file_pair_triples(file_pairs)
+        for cid, service, code in current_triples:
+            if _split_kept_for_triple(cid, service, code, keep_triples):
+                c.execute(
+                    'INSERT INTO legacy_idcode_site_split_service('
+                    'customer_id,service_label,old_product_code,updated_at) VALUES(?,?,?,?) '
+                    'ON CONFLICT(customer_id, service_label, old_product_code) DO UPDATE SET '
+                    'updated_at=excluded.updated_at',
+                    (cid, service, code, now),
+                )
+            else:
+                c.execute(
+                    'DELETE FROM legacy_idcode_site_split_service '
+                    'WHERE customer_id=? AND service_label=? AND old_product_code=?',
+                    (cid, service, code),
+                )
         saved_service_pairs = load_saved_site_split_service_pairs(c)
         for cid, service, code in saved_service_pairs:
             if (cid, service, code) not in current_triples:
@@ -2855,6 +2908,8 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         saved_split_pairs = load_saved_site_split_pairs(c)
         saved_split_service_pairs = load_saved_site_split_service_pairs(c)
         saved_split_service_codes = _codes_with_service_site_maps(saved_split_service_pairs)
+        saved_split_service_state = load_saved_site_split_service_state(c)
+        saved_split_service_state_codes = _codes_with_service_site_maps(saved_split_service_state)
         contract_types = {
             int(row['id']): row['service_type']
             for row in c.execute('SELECT id, service_type FROM contracts')
@@ -3012,12 +3067,14 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
             base_tuple = (cid, service, old_product)
             base_sites.setdefault(base_tuple, set()).add(site_id)
             if requested_split_keys is None:
-                if (cid, service, old_product) in saved_split_service_pairs:
-                    site_split = True
-                elif (cid, old_product) in saved_split_service_codes:
-                    site_split = False
-                else:
-                    site_split = (cid, old_product) in saved_split_pairs
+                site_split = _saved_site_split_for_service(
+                    cid, service, old_product,
+                    service_state=saved_split_service_state,
+                    service_state_codes=saved_split_service_state_codes,
+                    product_service_pairs=saved_split_service_pairs,
+                    product_service_codes=saved_split_service_codes,
+                    unlabeled_pairs=saved_split_pairs,
+                )
             else:
                 site_split = is_split_base_key(cid, service, old_product, requested_split_keys)
             key = (cid, service, old_product, site_id) if site_split else (cid, service, old_product)

@@ -144,18 +144,28 @@ class IdcodeServiceMapTest(unittest.TestCase):
         with sqlite3.connect(legacy_path) as c:
             c.execute('DROP TABLE IF EXISTS legacy_idcode_product_service_map')
             c.execute('DROP TABLE IF EXISTS legacy_idcode_product_site_service_map')
+            c.execute('DROP TABLE IF EXISTS legacy_idcode_site_split_service')
             c.commit()
         r.initialize(legacy_path)
         with r.connection(legacy_path) as c:
             names = {row[0] for row in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             self.assertIn('legacy_idcode_product_service_map', names)
             self.assertIn('legacy_idcode_product_site_service_map', names)
+            self.assertIn('legacy_idcode_site_split_service', names)
             old_pk = [row[1] for row in c.execute('PRAGMA table_info(legacy_idcode_product_map)')]
             self.assertEqual(old_pk[:2], ['customer_id', 'old_product_code'])
+            site_size_pk = [
+                row[1] for row in c.execute('PRAGMA table_info(legacy_idcode_size_site_map)') if row[5]
+            ]
+            self.assertEqual(site_size_pk, ['customer_id', 'old_product_code', 'site_id', 'old_size'])
             service_pk = [
                 row[1] for row in c.execute('PRAGMA table_info(legacy_idcode_product_service_map)') if row[5]
             ]
             self.assertEqual(service_pk, ['customer_id', 'service_label', 'old_product_code'])
+            split_pk = [
+                row[1] for row in c.execute('PRAGMA table_info(legacy_idcode_site_split_service)') if row[5]
+            ]
+            self.assertEqual(split_pk, ['customer_id', 'service_label', 'old_product_code'])
 
     def test_saving_rental_choice_does_not_apply_to_unselected_cl(self):
         plan, _blob = self._preview(
@@ -397,6 +407,131 @@ class IdcodeServiceMapTest(unittest.TestCase):
         self.assertEqual(len(self._groups(again, 'レンタル')), 1)
         self.assertFalse(self._groups(again, 'レンタル')[0]['site_split'])
         self.assertNotIn('1|OP1@@site@@site-a|M', again['size_map'])
+
+    def _assert_unselected_site_split_restores_only(self, split_service, other_service, prefix):
+        split_key = f'1|{split_service}|OP1'
+        other_key = f'1|{other_service}|OP1'
+        size_map = {
+            '1|OP1@@site@@site-a|M': 'M',
+            '1|OP1@@site@@site-b|M': 'L',
+        }
+        saved, _blob = self._preview(
+            self._mixed_rows(prefix + 'S'),
+            size_map=size_map,
+            split_site_keys=[split_key],
+            save_maps=True,
+        )
+        self.assertEqual(saved['split_site_keys'], [split_key])
+        self.assertEqual(len(self._groups(saved, split_service)), 2)
+        self.assertTrue(all(g['site_split'] for g in self._groups(saved, split_service)))
+        self.assertEqual(len(self._groups(saved, other_service)), 1)
+        self.assertFalse(self._groups(saved, other_service)[0]['site_split'])
+        self.assertGreaterEqual(saved['counts']['unresolved_products'], 1)
+        with r.connection(self.path) as c:
+            split_rows = {
+                (row['service_label'], row['old_product_code'])
+                for row in c.execute(
+                    'SELECT service_label, old_product_code FROM legacy_idcode_site_split_service'
+                )
+            }
+            products = c.execute(
+                'SELECT COUNT(*) FROM legacy_idcode_product_site_service_map WHERE old_product_code=?',
+                ('OP1',),
+            ).fetchone()[0]
+            sizes = {
+                (row['site_id'], row['old_size']): row['size']
+                for row in c.execute(
+                    'SELECT site_id, old_size, size FROM legacy_idcode_size_site_map '
+                    'WHERE old_product_code=?',
+                    ('OP1',),
+                )
+            }
+        self.assertEqual(split_rows, {(split_service, 'OP1')})
+        self.assertEqual(products, 0)
+        self.assertEqual(sizes.get(('site-a', 'M')), 'M')
+        self.assertEqual(sizes.get(('site-b', 'M')), 'L')
+
+        restored, _blob = self._preview(self._mixed_rows(prefix + 'R'))
+        self.assertEqual(restored['split_site_keys'], [split_key])
+        split_groups = {g['site_id']: g for g in self._groups(restored, split_service)}
+        other_groups = self._groups(restored, other_service)
+        self.assertEqual(set(split_groups), {'site-a', 'site-b'})
+        self.assertTrue(all(g['site_split'] for g in split_groups.values()))
+        self.assertEqual(len(other_groups), 1)
+        self.assertFalse(other_groups[0]['site_split'])
+        self.assertEqual(other_groups[0]['base_key'], other_key)
+        self.assertEqual(restored['size_map'].get('1|OP1@@site@@site-a|M'), 'M')
+        self.assertEqual(restored['size_map'].get('1|OP1@@site@@site-b|M'), 'L')
+
+        merged, _blob = self._preview(
+            self._mixed_rows(prefix + 'M'),
+            size_map={'1|OP1|M': 'M'},
+            split_site_keys=[],
+            save_maps=True,
+        )
+        self.assertEqual(merged['split_site_keys'], [])
+        self.assertEqual(len(self._groups(merged, split_service)), 1)
+        self.assertFalse(self._groups(merged, split_service)[0]['site_split'])
+        with r.connection(self.path) as c:
+            remaining_sizes = c.execute(
+                'SELECT COUNT(*) FROM legacy_idcode_size_site_map WHERE old_product_code=?',
+                ('OP1',),
+            ).fetchone()[0]
+            remaining_splits = c.execute(
+                'SELECT COUNT(*) FROM legacy_idcode_site_split_service WHERE old_product_code=?',
+                ('OP1',),
+            ).fetchone()[0]
+        self.assertEqual(remaining_sizes, 0)
+        self.assertEqual(remaining_splits, 0)
+
+    def test_rental_only_unselected_site_sizes_do_not_split_cl_on_restore(self):
+        self._assert_unselected_site_split_restores_only('レンタル', 'CL', 'A')
+
+    def test_cl_only_unselected_site_sizes_do_not_split_rental_on_restore(self):
+        self._assert_unselected_site_split_restores_only('CL', 'レンタル', 'B')
+
+    def test_unlabeled_saved_site_maps_still_restore_without_service_split_state(self):
+        now = '2026-01-01T00:00:00'
+        with r.connection(self.path) as c:
+            c.execute('DELETE FROM legacy_idcode_site_split_service')
+            c.execute(
+                'INSERT INTO legacy_idcode_product_site_map('
+                'customer_id,old_product_code,site_id,customer_product_id,custom_item_key,contract_id,updated_at) '
+                'VALUES(?,?,?,?,?,?,?)',
+                (1, 'OP1', 'site-a', 10, '', self.rental_id, now),
+            )
+            c.execute(
+                'INSERT INTO legacy_idcode_product_site_map('
+                'customer_id,old_product_code,site_id,customer_product_id,custom_item_key,contract_id,updated_at) '
+                'VALUES(?,?,?,?,?,?,?)',
+                (1, 'OP1', 'site-b', 10, '', self.rental_id, now),
+            )
+            c.execute(
+                'INSERT INTO legacy_idcode_size_site_map('
+                'customer_id,old_product_code,site_id,old_size,size,updated_at) VALUES(?,?,?,?,?,?)',
+                (1, 'OP1', 'site-a', 'M', 'M', now),
+            )
+            c.execute(
+                'INSERT INTO legacy_idcode_size_site_map('
+                'customer_id,old_product_code,site_id,old_size,size,updated_at) VALUES(?,?,?,?,?,?)',
+                (1, 'OP1', 'site-b', 'M', 'L', now),
+            )
+            c.commit()
+            labeled = c.execute('SELECT COUNT(*) FROM legacy_idcode_site_split_service').fetchone()[0]
+        self.assertEqual(labeled, 0)
+
+        restored, _blob = self._preview(self._mixed_rows('L'), size_map={'1|OP1|M': 'M'})
+        self.assertEqual(set(restored['split_site_keys']), {'1|レンタル|OP1', '1|CL|OP1'})
+        rental_groups = {g['site_id']: g for g in self._groups(restored, 'レンタル')}
+        cl_groups = {g['site_id']: g for g in self._groups(restored, 'CL')}
+        self.assertEqual(set(rental_groups), {'site-a', 'site-b'})
+        self.assertEqual(set(cl_groups), {'site-a', 'site-b'})
+        self.assertTrue(all(g['site_split'] for g in rental_groups.values()))
+        self.assertTrue(all(g['site_split'] for g in cl_groups.values()))
+        self.assertEqual(rental_groups['site-a']['customer_product_id'], 10)
+        self.assertEqual(rental_groups['site-a']['contract_id'], self.rental_id)
+        self.assertEqual(restored['size_map'].get('1|OP1@@site@@site-a|M'), 'M')
+        self.assertEqual(restored['size_map'].get('1|OP1@@site@@site-b|M'), 'L')
 
 
 if __name__ == '__main__':

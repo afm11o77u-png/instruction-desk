@@ -188,6 +188,13 @@ def _ensure_idcode_service_map_tables(c):
         updated_at TEXT NOT NULL,
         PRIMARY KEY(customer_id, service_label, old_product_code, site_id)
     )""")
+    c.execute("""CREATE TABLE IF NOT EXISTS legacy_idcode_site_split_service(
+        customer_id INTEGER NOT NULL,
+        service_label TEXT NOT NULL,
+        old_product_code TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY(customer_id, service_label, old_product_code)
+    )""")
 
 
 def _ensure_idcode_ignored_kids_table(c):
