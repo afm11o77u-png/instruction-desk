@@ -677,8 +677,8 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     assert.strictEqual(ok.$('#structure-panel').hidden, true)
     assert.ok(ok.$('.rental-menu [data-tab="uniforms"]').classList.contains('active'))
     assert.strictEqual(ok.$('.rental-menu [data-tab="uniforms"]').getAttribute('aria-current'), 'page')
-    assert.strictEqual(ok.document.title, '着用者・制服 | 指示書デスク')
-    assert.strictEqual(ok.$('h1').textContent, '着用者・制服')
+    assert.strictEqual(ok.document.title, 'バーコード発行 | 指示書デスク')
+    assert.strictEqual(ok.$('h1').textContent, 'バーコード発行')
     assert.ok(ok.$('.page-title p:not(.eyebrow)').textContent.includes('着用者'))
     assert.ok(ok.state.recordCalls.some((c) => c.entity === 'wearers' && c.customerId === '1'))
     assert.strictEqual(ok.$('.rental-menu [data-tab="home"]').getAttribute('href'), '/rental?customer_id=1&tab=home')
@@ -880,7 +880,7 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     assert.strictEqual(uniformsBare.$('#menu-customer-value').textContent, '未選択')
   }
 
-  // q: 概要と着用者・制服は通常クリックで画面内切替。修飾キーと中クリックはページ遷移のまま
+  // q: 概要とバーコード発行は通常クリックで画面内切替。修飾キーと中クリックはページ遷移のまま
   {
     const ctx = await boot('/rental?customer_id=1&tab=home')
     await settle()
@@ -902,8 +902,8 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     assert.ok(!ctx.window.location.search.includes('tab='))
     assert.strictEqual(ctx.$('#ledger').hidden, false)
     assert.strictEqual(ctx.$('#home').hidden, true)
-    assert.strictEqual(ctx.document.title, '着用者・制服 | 指示書デスク')
-    assert.strictEqual(ctx.$('h1').textContent, '着用者・制服')
+    assert.strictEqual(ctx.document.title, 'バーコード発行 | 指示書デスク')
+    assert.strictEqual(ctx.$('h1').textContent, 'バーコード発行')
     assert.ok(ctx.$('.page-title > div > p:not(.eyebrow)').textContent.includes('使っている制服'))
     assert.ok(ctx.$('.rental-menu [data-tab="uniforms"]').classList.contains('active'))
 
@@ -934,8 +934,8 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     assert.strictEqual(ctx.window.location.pathname, '/rental/uniforms')
     assert.strictEqual(ctx.$('#ledger').hidden, false)
     assert.strictEqual(ctx.$('#home').hidden, true)
-    assert.strictEqual(ctx.document.title, '着用者・制服 | 指示書デスク')
-    assert.strictEqual(ctx.$('h1').textContent, '着用者・制服')
+    assert.strictEqual(ctx.document.title, 'バーコード発行 | 指示書デスク')
+    assert.strictEqual(ctx.$('h1').textContent, 'バーコード発行')
 
     ctx.window.history.back()
     await settle()
@@ -950,7 +950,7 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     ctx.window.history.forward()
     await settle()
     assert.strictEqual(ctx.window.location.pathname, '/rental/uniforms')
-    assert.strictEqual(ctx.document.title, '着用者・制服 | 指示書デスク')
+    assert.strictEqual(ctx.document.title, 'バーコード発行 | 指示書デスク')
     assert.strictEqual(ctx.$('#home').hidden, true)
 
     const ctrl = new ctx.window.MouseEvent('click', {

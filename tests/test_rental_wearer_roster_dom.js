@@ -1,0 +1,336 @@
+'use strict'
+/**
+ * バーコード発行／着用者一覧のタブとサイズ表・ポップアップ（jsdom・ダミー応答のみ）。
+ */
+const assert = require('assert')
+const fs = require('fs')
+const path = require('path')
+const { JSDOM } = require('jsdom')
+
+const ROOT = path.join(__dirname, '..')
+const APP = fs.readFileSync(path.join(ROOT, 'rental_management/app.js'), 'utf8')
+const HTML_RAW = fs.readFileSync(path.join(ROOT, 'rental_management/index.html'), 'utf8')
+const HTML = HTML_RAW.replace(/<script[\s\S]*?<\/script>/g, '')
+
+const customers = [{ id: 1, name: 'ダミー顧客甲', kana: 'ダミーコウ' }]
+const sites = [{ id: 'site-a', customer_id: 1, name: '本店' }]
+const products = [{ id: 1, code: 'P1', name: '作業ズボン', color: '紺', sizes: ['M', 'L'] }]
+const handles = [{ id: 10, customer_id: 1, product_id: 1, embroidery: '' }]
+const wearer = {
+  id: 7,
+  customer_id: 1,
+  name: 'ダミー太郎',
+  employee_code: 'E1',
+  staff_code: 'S001',
+  kana: 'ダミータロウ',
+  department: '営業部',
+  status: '在籍',
+  site_id: 'site-a',
+  notes: '特記メモ',
+  contracts: [{ id: 1, name: '夏契約', service_type: 'レンタル' }],
+  contract_ids: [1],
+  loan_count: 2,
+  version: 1,
+}
+const loans = [
+  {
+    id: 70,
+    unit_id: 700,
+    barcode: 'BC-IN',
+    asset_code: 'RU-00000700',
+    customer_id: 1,
+    customer_product_id: 10,
+    product_id: 1,
+    size: 'M',
+    inseam_cm: 72,
+    wash_count: 0,
+    branch_no: 'B1',
+    relabel_needed: true,
+    unreturned: 0,
+    unit_status: '貸与中',
+    issued_snapshot: null,
+    contract_id: 1,
+    contract_name: '夏契約',
+    contract_service_type: 'レンタル',
+    contract_display_name: '作業ズボン',
+    custom_item_key: '',
+    custom_item_name: '',
+    relation_type: '貸与',
+    wearer_name: 'ダミー太郎',
+    employee_code: 'E1',
+    issued_date: '2026-01-15',
+    returned_date: null,
+    return_notes: '',
+  },
+  {
+    id: 71,
+    unit_id: 701,
+    barcode: 'BC-UNRET',
+    asset_code: 'RU-00000701',
+    customer_id: 1,
+    customer_product_id: 10,
+    product_id: 1,
+    size: 'L',
+    inseam_cm: null,
+    wash_count: 4,
+    branch_no: '',
+    relabel_needed: false,
+    unreturned: 1,
+    unit_status: '貸与中',
+    issued_snapshot: null,
+    contract_id: 1,
+    contract_name: '夏契約',
+    contract_service_type: 'レンタル',
+    contract_display_name: '作業ズボン',
+    custom_item_key: '',
+    custom_item_name: '',
+    relation_type: '貸与',
+    wearer_name: 'ダミー太郎',
+    employee_code: 'E1',
+    issued_date: '2026-01-20',
+    returned_date: null,
+    return_notes: '',
+  },
+  {
+    id: 72,
+    unit_id: 702,
+    barcode: 'BC-RET',
+    asset_code: 'RU-00000702',
+    customer_id: 1,
+    customer_product_id: 10,
+    product_id: 1,
+    size: 'M',
+    inseam_cm: 70,
+    wash_count: 1,
+    branch_no: '',
+    relabel_needed: false,
+    unreturned: 0,
+    unit_status: '待機',
+    issued_snapshot: null,
+    contract_id: 1,
+    contract_name: '夏契約',
+    contract_service_type: 'レンタル',
+    contract_display_name: '作業ズボン',
+    custom_item_key: '',
+    custom_item_name: '',
+    relation_type: '貸与',
+    wearer_name: 'ダミー太郎',
+    employee_code: 'E1',
+    issued_date: '2025-12-01',
+    returned_date: '2026-01-10',
+    return_notes: '',
+  },
+]
+const rosterPayload = {
+  rows: [{
+    id: 7,
+    staff_code: 'S001',
+    employee_code: 'E1',
+    name: 'ダミー太郎',
+    kana: 'ダミータロウ',
+    status: '在籍',
+    site_id: 'site-a',
+    department: '営業部',
+    notes: '特記メモ',
+    contracts: [{ id: 1, name: '夏契約', service_type: 'レンタル' }],
+    unreturned_count: 1,
+    items: [{
+      key: 'h:10',
+      name: '作業ズボン',
+      sizes: [{ size: 'L', count: 1 }, { size: 'M', count: 2 }],
+      count: 3,
+      size_label: 'L(1), M(2)',
+    }],
+  }],
+  total: 1,
+  products: [{ key: 'h:10', name: '作業ズボン' }],
+  departments: ['営業部'],
+  department_unassigned_count: 0,
+  site_counts: { sites: [{ site_id: 'site-a', active: 1 }], unassigned: 0 },
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms))
+}
+
+async function settle() {
+  for (let i = 0; i < 20; i++) {
+    await sleep(10)
+    await new Promise((r) => setImmediate(r))
+  }
+}
+
+function makeFetch(state) {
+  return async (url) => {
+    const u = typeof url === 'string' ? url : String(url)
+    state.calls.push(u)
+    if (u.startsWith('/api/rental/catalog')) {
+      return {
+        ok: true,
+        json: async () => ({
+          customers,
+          products,
+          handles,
+          sites,
+          presets: [],
+          common_contracts: [],
+          sharedContracts: true,
+          canWrite: state.canWrite !== false,
+          canImport: false,
+          user: { name: 'テスト' },
+        }),
+      }
+    }
+    if (u.startsWith('/api/rental/wearer_roster.xlsx')) {
+      state.xlsxCalls.push(u)
+      return {
+        ok: true,
+        blob: async () => ({ type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+        json: async () => ({}),
+      }
+    }
+    if (u.startsWith('/api/rental/wearer_roster')) {
+      state.rosterCalls.push(u)
+      return { ok: true, json: async () => rosterPayload }
+    }
+    if (u.startsWith('/api/rental/records?')) {
+      const q = new URL(u, 'http://local').searchParams
+      const entity = q.get('entity')
+      if (entity === 'wearers' && q.get('id')) {
+        return { ok: true, json: async () => ({ rows: [wearer], total: 1, page: 1, pageSize: 50 }) }
+      }
+      if (entity === 'wearers') {
+        return {
+          ok: true,
+          json: async () => ({
+            rows: [wearer],
+            total: 1,
+            page: 1,
+            pageSize: 50,
+            site_counts: { sites: [{ site_id: 'site-a', active: 1 }], unassigned: 0 },
+            departments: ['営業部'],
+            department_unassigned_count: 0,
+          }),
+        }
+      }
+      if (entity === 'loans') {
+        return { ok: true, json: async () => ({ rows: loans, total: loans.length, page: 1, pageSize: 500 }) }
+      }
+      return { ok: true, json: async () => ({ rows: [], total: 0, page: 1, pageSize: 50 }) }
+    }
+    return { ok: false, json: async () => ({ error: 'unexpected ' + u }) }
+  }
+}
+
+async function boot(search, { canWrite = true } = {}) {
+  const state = { calls: [], rosterCalls: [], xlsxCalls: [], canWrite }
+  const dom = new JSDOM(HTML, { url: 'http://local' + search, runScripts: 'outside-only' })
+  const { window } = dom
+  window.HTMLDialogElement.prototype.showModal = function showModal() { this.open = true }
+  window.HTMLDialogElement.prototype.close = function close() {
+    this.open = false
+    this.dispatchEvent(new window.Event('close'))
+  }
+  window.confirm = () => true
+  window.fetch = makeFetch(state)
+  window.URL.createObjectURL = () => 'blob:dummy'
+  window.URL.revokeObjectURL = () => {}
+  const applyUrl = (url) => {
+    dom.reconfigure({ url: new URL(url, 'http://local').href })
+  }
+  window.history.replaceState = (_a, _b, url) => applyUrl(url)
+  window.history.pushState = (_a, _b, url) => applyUrl(url)
+  new window.Function(APP).call(window)
+  await settle()
+  return { window, document: window.document, state, $: (s) => window.document.querySelector(s) }
+}
+
+;(async () => {
+  assert.ok(HTML_RAW.includes('>バーコード発行</a>'))
+  assert.ok(HTML_RAW.includes('>着用者一覧</a>'))
+  assert.ok(HTML_RAW.includes('data-tab="wearers_roster"'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261221_wearer_roster'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261221_wearer_roster'))
+  assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
+
+  const uniforms = await boot('/rental/uniforms?customer_id=1')
+  assert.strictEqual(uniforms.$('.rental-menu [data-tab="uniforms"]').textContent, 'バーコード発行')
+  assert.strictEqual(uniforms.$('.rental-menu [data-tab="wearers_roster"]').textContent, '着用者一覧')
+  assert.strictEqual(uniforms.$('h1').textContent, 'バーコード発行')
+  uniforms.document.querySelector('[data-select-wearer="7"]').click()
+  await settle()
+  const activeText = uniforms.$('#uniforms-active').textContent
+  assert.ok(activeText.includes('BC-IN'), activeText)
+  assert.ok(!activeText.includes('洗濯 0'), activeText)
+  assert.ok(!activeText.includes('洗濯 4'), activeText)
+  assert.ok(activeText.includes('ラベル替え'), activeText)
+  assert.ok(activeText.includes('枝番 B1'), activeText)
+  uniforms.$('#uniforms-active [data-detail-loan="70"]').click()
+  await settle()
+  assert.ok(uniforms.$('#detail-body').textContent.includes('洗濯回数'))
+
+  const roster = await boot('/rental/wearers?customer_id=1')
+  const { $, document, state } = roster
+  assert.strictEqual($('#error').textContent, '', $('#error').textContent)
+  assert.strictEqual(document.title, '着用者一覧 | 指示書デスク')
+  assert.strictEqual($('h1').textContent, '着用者一覧')
+  assert.ok($('.rental-menu [data-tab="wearers_roster"]').classList.contains('active'))
+  assert.strictEqual($('#wearers-roster-panel').hidden, false)
+  assert.strictEqual($('#wearer-roster-excel').hidden, false)
+  assert.ok(state.rosterCalls.length >= 1)
+  const head = [...document.querySelectorAll('#wearers-roster-head th')].map((th) => th.textContent)
+  assert.deepStrictEqual(head, ['社員番号', '名前', '在籍状態', '利用契約', '作業ズボン（サイズ）', '枚数'])
+  assert.ok(!head.includes('部署'))
+  const rowText = $('#wearers-roster-rows').textContent
+  assert.ok(rowText.includes('S001'), rowText)
+  assert.ok(rowText.includes('ダミー太郎'), rowText)
+  assert.ok(rowText.includes('ダミータロウ'), rowText)
+  assert.ok(rowText.includes('未返却 1'), rowText)
+  assert.ok(rowText.includes('L(1), M(2)'), rowText)
+  assert.ok(rowText.includes('3'), rowText)
+  assert.ok(rowText.includes('夏契約（レンタル）'), rowText)
+
+  document.querySelector('[data-roster-wearer="7"]').click()
+  await settle()
+  assert.strictEqual($('#wearer-roster-dialog').open, true)
+  const info = $('#wearer-roster-dialog-info').textContent
+  assert.ok(info.includes('ダミー太郎'), info)
+  assert.ok(info.includes('S001'), info)
+  assert.ok(info.includes('本店'), info)
+  assert.ok(info.includes('営業部'), info)
+  assert.ok(info.includes('特記メモ'), info)
+  assert.ok($('#wearer-roster-dialog-info [data-edit-wearer="7"]'))
+  const loanText = $('#wearer-roster-dialog-loans').textContent
+  assert.ok(loanText.includes('BC-IN'), loanText)
+  assert.ok(loanText.includes('P1 / 作業ズボン / 紺 / 加工なし'), loanText)
+  assert.ok(loanText.includes('0'), loanText)
+  assert.ok(!loanText.includes('BC-UNRET'), loanText)
+  assert.ok($('#wearer-roster-status-tabs').textContent.includes('使用中（1）'))
+  assert.ok($('#wearer-roster-status-tabs').textContent.includes('未返却（1）'))
+  assert.ok($('#wearer-roster-status-tabs').textContent.includes('返却済（1）'))
+
+  $('#wearer-roster-status-tabs [data-roster-status="unreturned"]').click()
+  await settle()
+  const unret = $('#wearer-roster-dialog-loans').textContent
+  assert.ok(unret.includes('BC-UNRET'), unret)
+  assert.ok(unret.includes('未返却'), unret)
+  assert.ok(unret.includes('4'), unret)
+  assert.ok(!unret.includes('BC-IN'), unret)
+
+  $('#wearer-roster-status-tabs [data-roster-status="returned"]').click()
+  await settle()
+  const returned = $('#wearer-roster-dialog-loans').textContent
+  assert.ok(returned.includes('BC-RET'), returned)
+  assert.ok(returned.includes('返却済'), returned)
+  assert.ok(returned.includes('2026-01-10'), returned)
+
+  const readonly = await boot('/rental/wearers?customer_id=1', { canWrite: false })
+  readonly.document.querySelector('[data-roster-wearer="7"]').click()
+  await settle()
+  assert.ok(!readonly.$('#wearer-roster-dialog-info [data-edit-wearer]'))
+
+  console.log('ok')
+})().catch((err) => {
+  console.error(err)
+  process.exit(1)
+})

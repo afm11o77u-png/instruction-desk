@@ -1,2 +1,2 @@
 """Rental foundation. Dedicated database; inventory is read-only."""
-from .service import can_open, can_write, initialize, catalog, get, save, organization_structure, reset_wearers_units
+from .service import can_open, can_write, initialize, catalog, get, save, organization_structure, reset_wearers_units, wearer_roster, wearer_roster_xlsx
