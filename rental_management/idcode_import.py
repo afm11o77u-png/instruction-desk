@@ -21,6 +21,8 @@ EXTERNAL_PREFIX = 'oldmc:'
 KID_PREFIX = 'oldkid:'
 KEEP_OLD_SIZE = '__keep_old__'
 SKIP_PRODUCT = '__skip__'
+SITE_KEY_SEP = '@@site@@'
+UNSET_SITE_NAME = '拠点未設定'
 IDCODE_SHEET = 'dbo_M_識別コードマスタ'
 PRODUCT_SHEET = 'dbo_M_商品マスタ'
 REQUIRED_HEADERS = (
@@ -174,12 +176,63 @@ def service_matches(label, service_type):
     return service_label_of(service_type) == label
 
 
+def split_site_token(code):
+    """旧商品コードから拠点付き接尾辞を外す。(code, site_id or None)。"""
+    text = str(code or '')
+    if SITE_KEY_SEP not in text:
+        return text, None
+    base, site_id = text.rsplit(SITE_KEY_SEP, 1)
+    return base, site_id
+
+
+def site_product_map_key(cid, service, code, site_id):
+    return product_map_key(cid, service, code) + SITE_KEY_SEP + str(site_id or '')
+
+
+def site_size_map_key(cid, code, site_id, old_size):
+    return f'{cid}|{code}{SITE_KEY_SEP}{site_id or ""}|{old_size}'
+
+
+def wearer_site_id(wearer):
+    return str((wearer or {}).get('site_id') or '')
+
+
+def parse_split_site_keys(raw):
+    if raw is None:
+        return None
+    if not isinstance(raw, (list, tuple, set)):
+        return set()
+    keys = set()
+    for item in raw:
+        text = str(item or '').strip()
+        if text:
+            keys.add(text)
+    return keys
+
+
+def split_keys_from_saved_pairs(pairs, groups_or_rows):
+    """保存済み (cid, code) から、今回の基本キー集合を作る。"""
+    keys = set()
+    for cid, service, code in groups_or_rows:
+        if (cid, code) in pairs:
+            keys.add(product_map_key(cid, service, code))
+    return keys
+
+
+def is_split_base_key(cid, service, code, split_keys):
+    if not split_keys:
+        return False
+    return product_map_key(cid, service, code) in split_keys or f'{cid}|{code}' in split_keys
+
+
 def parse_product_key(key):
     """(customer_id, service_label, old_product_code)。区分なしは従来の customer|code。"""
     if isinstance(key, (list, tuple)):
         if len(key) == 2:
             return (int(key[0]), '', str(key[1]))
         if len(key) == 3:
+            return (int(key[0]), str(key[1]), str(key[2]))
+        if len(key) == 4:
             return (int(key[0]), str(key[1]), str(key[2]))
         return None
     if not isinstance(key, str) or '|' not in key:
@@ -297,6 +350,40 @@ def product_map_key(cid, service, code):
     if service:
         return f'{cid}|{service}|{code}'
     return f'{cid}|{code}'
+
+
+def parse_product_key_site(key):
+    """(customer_id, service_label, old_product_code, site_id or None)。"""
+    if isinstance(key, (list, tuple)) and len(key) == 4:
+        try:
+            return (int(key[0]), str(key[1]), str(key[2]), str(key[3] or ''))
+        except (TypeError, ValueError):
+            return None
+    parsed = parse_product_key(key)
+    if not parsed:
+        return None
+    cid, service, code = parsed
+    base, site_id = split_site_token(code)
+    return (cid, service, base, site_id)
+
+
+def parse_size_map_key(key):
+    """(customer_id, old_product_code, old_size, site_id or None)。"""
+    if isinstance(key, (list, tuple)):
+        if len(key) == 3:
+            return (int(key[0]), str(key[1]), str(key[2]), None)
+        if len(key) == 4:
+            return (int(key[0]), str(key[1]), str(key[2]), str(key[3] or ''))
+        return None
+    if not isinstance(key, str) or key.count('|') < 2:
+        return None
+    cid_s, code, old = key.split('|', 2)
+    try:
+        cid = int(cid_s)
+    except ValueError:
+        return None
+    base, site_id = split_site_token(code)
+    return (cid, base, old, site_id)
 
 
 def parse_contract_types(raw, filename=''):
@@ -470,6 +557,61 @@ def load_size_map(c):
     return {(r['customer_id'], r['old_product_code'], r['old_size']): r['size'] for r in rows}
 
 
+def _choice_from_map_row(row, columns):
+    custom = (row['custom_item_key'] or '') if 'custom_item_key' in columns else ''
+    contract_id = _map_contract_id(row, columns)
+    if custom == SKIP_PRODUCT:
+        return (None, SKIP_PRODUCT)
+    if rental.is_custom_item_key(custom):
+        return (contract_id, custom)
+    hid = int(row['customer_product_id'] or 0)
+    if hid > 0:
+        return (contract_id, hid)
+    return None
+
+
+def load_product_site_map(c):
+    rental._ensure_idcode_site_map_tables(c)
+    columns = {row[1] for row in c.execute('PRAGMA table_info(legacy_idcode_product_site_map)')}
+    if not columns:
+        return {}
+    rows = c.execute(
+        'SELECT customer_id,old_product_code,site_id,customer_product_id,custom_item_key,contract_id '
+        'FROM legacy_idcode_product_site_map'
+    ).fetchall()
+    result = {}
+    for row in rows:
+        choice = _choice_from_map_row(row, columns)
+        if choice:
+            result[(row['customer_id'], row['old_product_code'], row['site_id'] or '')] = choice
+    return result
+
+
+def load_size_site_map(c):
+    rental._ensure_idcode_site_map_tables(c)
+    rows = c.execute(
+        'SELECT customer_id,old_product_code,site_id,old_size,size FROM legacy_idcode_size_site_map'
+    ).fetchall()
+    return {
+        (r['customer_id'], r['old_product_code'], r['site_id'] or '', r['old_size']): r['size']
+        for r in rows
+    }
+
+
+def load_saved_site_split_pairs(c):
+    rental._ensure_idcode_site_map_tables(c)
+    pairs = set()
+    for row in c.execute(
+        'SELECT DISTINCT customer_id, old_product_code FROM legacy_idcode_product_site_map'
+    ):
+        pairs.add((int(row[0]), row[1]))
+    for row in c.execute(
+        'SELECT DISTINCT customer_id, old_product_code FROM legacy_idcode_size_site_map'
+    ):
+        pairs.add((int(row[0]), row[1]))
+    return pairs
+
+
 def _normalize_ignored_kid(kid):
     text = normalize_text(kid)
     if not text:
@@ -559,8 +701,72 @@ def normalize_inseam_overrides(raw):
     return result
 
 
-def save_maps(c, product_map, size_map):
+def _save_product_site_choice(c, cid, code, site_id, raw, now):
+    contract_id, hid = _split_saved_choice(raw)
+    if hid is None:
+        return
+    site_id = str(site_id or '')
+    if is_skip_choice(raw) or is_skip_choice(hid):
+        c.execute(
+            'INSERT INTO legacy_idcode_product_site_map('
+            'customer_id,old_product_code,site_id,customer_product_id,custom_item_key,contract_id,updated_at) '
+            'VALUES(?,?,?,?,?,?,?) '
+            'ON CONFLICT(customer_id, old_product_code, site_id) DO UPDATE SET '
+            'customer_product_id=excluded.customer_product_id,custom_item_key=excluded.custom_item_key,'
+            'contract_id=excluded.contract_id,updated_at=excluded.updated_at',
+            (cid, code, site_id, 0, SKIP_PRODUCT, None, now),
+        )
+        return
+    if rental.is_custom_item_key(hid):
+        c.execute(
+            'INSERT INTO legacy_idcode_product_site_map('
+            'customer_id,old_product_code,site_id,customer_product_id,custom_item_key,contract_id,updated_at) '
+            'VALUES(?,?,?,?,?,?,?) '
+            'ON CONFLICT(customer_id, old_product_code, site_id) DO UPDATE SET '
+            'customer_product_id=excluded.customer_product_id,custom_item_key=excluded.custom_item_key,'
+            'contract_id=excluded.contract_id,updated_at=excluded.updated_at',
+            (cid, code, site_id, 0, hid, contract_id, now),
+        )
+        return
+    try:
+        number = int(hid)
+    except (TypeError, ValueError):
+        return
+    if number <= 0:
+        return
+    c.execute(
+        'INSERT INTO legacy_idcode_product_site_map('
+        'customer_id,old_product_code,site_id,customer_product_id,custom_item_key,contract_id,updated_at) '
+        'VALUES(?,?,?,?,?,?,?) '
+        'ON CONFLICT(customer_id, old_product_code, site_id) DO UPDATE SET '
+        'customer_product_id=excluded.customer_product_id,custom_item_key=excluded.custom_item_key,'
+        'contract_id=excluded.contract_id,updated_at=excluded.updated_at',
+        (cid, code, site_id, number, '', contract_id, now),
+    )
+
+
+def product_pairs_from_plan(plan):
+    """今回のファイルに登場する (customer_id, old_product_code)。"""
+    pairs = set()
+    for group in (plan or {}).get('product_groups') or []:
+        try:
+            cid = int(group.get('customer_id'))
+        except (TypeError, ValueError):
+            continue
+        code = str(group.get('old_product_code') or '')
+        if code:
+            pairs.add((cid, code))
+    return pairs
+
+
+def save_maps(
+    c, product_map, size_map, *,
+    site_product_map=None, site_size_map=None,
+    split_site_keys=None, split_site_keys_specified=False,
+    file_pairs=None,
+):
     now = datetime.now().isoformat(timespec='seconds')
+    rental._ensure_idcode_site_map_tables(c)
     columns = {row[1] for row in c.execute('PRAGMA table_info(legacy_idcode_product_map)')}
     has_custom = 'custom_item_key' in columns
     has_contract = 'contract_id' in columns
@@ -633,6 +839,53 @@ def save_maps(c, product_map, size_map):
             'ON CONFLICT(customer_id,old_product_code,old_size) DO UPDATE SET size=excluded.size,updated_at=excluded.updated_at',
             (cid, code, old_size, size, now),
         )
+    for (cid, code, site_id), raw in (site_product_map or {}).items():
+        _save_product_site_choice(c, cid, code, site_id, raw, now)
+    for (cid, code, site_id, old_size), size in (site_size_map or {}).items():
+        if not size:
+            continue
+        c.execute(
+            'INSERT INTO legacy_idcode_size_site_map('
+            'customer_id,old_product_code,site_id,old_size,size,updated_at) VALUES(?,?,?,?,?,?) '
+            'ON CONFLICT(customer_id, old_product_code, site_id, old_size) DO UPDATE SET '
+            'size=excluded.size,updated_at=excluded.updated_at',
+            (cid, code, str(site_id or ''), old_size, size, now),
+        )
+    if split_site_keys_specified:
+        keep_pairs = set()
+        for key in split_site_keys or []:
+            parsed = parse_product_key_site(key)
+            if parsed:
+                keep_pairs.add((parsed[0], parsed[2]))
+                continue
+            text = str(key or '')
+            if '|' in text:
+                cid_s, rest = text.split('|', 1)
+                try:
+                    cid = int(cid_s)
+                except ValueError:
+                    continue
+                if '|' in rest:
+                    _service, code = rest.split('|', 1)
+                    code, _site = split_site_token(code)
+                    keep_pairs.add((cid, code))
+                else:
+                    keep_pairs.add((cid, rest))
+        saved_pairs = load_saved_site_split_pairs(c)
+        current_pairs = set(file_pairs or ())
+        for cid, code in saved_pairs:
+            if (cid, code) not in current_pairs:
+                continue
+            if (cid, code) in keep_pairs:
+                continue
+            c.execute(
+                'DELETE FROM legacy_idcode_product_site_map WHERE customer_id=? AND old_product_code=?',
+                (cid, code),
+            )
+            c.execute(
+                'DELETE FROM legacy_idcode_size_site_map WHERE customer_id=? AND old_product_code=?',
+                (cid, code),
+            )
 
 
 def customer_product_label(data, hid):
@@ -2262,12 +2515,72 @@ def _detail_line(wearer, kid, master, old_size, cells, ledger):
     )
 
 
-def build_plan(path, data, table, product_names, *, product_map=None, size_map=None, kid_types=None, org=None, ledger=None, inseam_overrides=None):
+def _split_incoming_product_maps(raw):
+    unsplit = {}
+    site_map = {}
+    for key, value in (raw or {}).items():
+        parsed = parse_product_key_site(key)
+        if not parsed:
+            continue
+        cid, service, code, site_id = parsed
+        if site_id is None:
+            unsplit[product_map_key(cid, service, code) if not isinstance(key, (list, tuple)) else key] = value
+            if isinstance(key, (list, tuple)):
+                unsplit[key] = value
+        else:
+            site_map[(cid, code, site_id)] = value
+    # 文字列キーは元のまま渡し、normalize_product_map に任せる。
+    cleaned = {}
+    for key, value in (raw or {}).items():
+        parsed = parse_product_key_site(key)
+        if parsed and parsed[3] is None:
+            cleaned[key] = value
+    return cleaned, site_map
+
+
+def _split_incoming_size_maps(raw):
+    unsplit = {}
+    site_map = {}
+    for key, value in (raw or {}).items():
+        parsed = parse_size_map_key(key)
+        if not parsed:
+            unsplit[key] = value
+            continue
+        cid, code, old, site_id = parsed
+        if site_id is None:
+            unsplit[key] = value
+        else:
+            site_map[(cid, code, site_id, old)] = value
+    return unsplit, site_map
+
+
+def lookup_site_choice(site_product_map, product_map, cid, service, code, site_id):
+    found = site_product_map.get((cid, code, site_id))
+    if found is not None:
+        return found
+    return lookup_choice(product_map, cid, service, code)
+
+
+def lookup_site_size(site_size_map, size_map, cid, code, site_id, old_size):
+    found = site_size_map.get((cid, code, site_id, old_size))
+    if found:
+        return found
+    return size_map.get((cid, code, old_size), '')
+
+
+def build_plan(path, data, table, product_names, *, product_map=None, size_map=None, kid_types=None, org=None, ledger=None, inseam_overrides=None, split_site_keys=None, split_site_keys_specified=False):
     kid_types = kid_types or {}
-    product_map = normalize_product_map(product_map)
+    cleaned_product_map, incoming_site_products = _split_incoming_product_maps(product_map)
+    product_map = normalize_product_map(cleaned_product_map)
+    site_product_map = {}
+    for key, value in incoming_site_products.items():
+        choice = parse_choice(value)
+        if choice:
+            site_product_map[key] = choice
     inseam_overrides = normalize_inseam_overrides(inseam_overrides)
+    cleaned_size_map, incoming_site_sizes = _split_incoming_size_maps(size_map)
     normalized_size = {}
-    for key, value in (size_map or {}).items():
+    for key, value in cleaned_size_map.items():
         if isinstance(key, str) and key.count('|') >= 2:
             cid_s, code, old = key.split('|', 2)
             normalized_size[(int(cid_s), code, old)] = value
@@ -2276,6 +2589,8 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         else:
             normalized_size[key] = value
     size_map = normalized_size
+    site_size_map = dict(incoming_site_sizes)
+    requested_split_keys = parse_split_site_keys(split_site_keys) if split_site_keys_specified else None
 
     master_counts = Counter()
     for _row_no, cells in table:
@@ -2289,6 +2604,9 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
     with rental.connection(path) as c:
         stored_products = load_product_map(c)
         stored_sizes = load_size_map(c)
+        stored_site_products = load_product_site_map(c)
+        stored_site_sizes = load_size_site_map(c)
+        saved_split_pairs = load_saved_site_split_pairs(c)
         custom_names = {}
         for row in c.execute(
             'SELECT ct.customer_id, cl.item_key, cl.display_name '
@@ -2302,7 +2620,14 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                 product_map.setdefault((cid, '', code), (contract_id, hid))
         for key, value in stored_sizes.items():
             size_map.setdefault(key, value)
+        for key, stored in stored_site_products.items():
+            contract_id, hid = stored if isinstance(stored, tuple) else (None, stored)
+            if is_skip_choice(hid) or rental.is_custom_item_key(hid) or (isinstance(hid, int) and hid > 0):
+                site_product_map.setdefault(key, (contract_id, hid))
+        for key, value in stored_site_sizes.items():
+            site_size_map.setdefault(key, value)
         normalize_company_contract_map(c, data, product_map)
+        normalize_company_contract_map(c, data, site_product_map)
         content_index = content_contract_groups(c, data)
 
         wearers_by_kid = _wearers_by_kid(c)
@@ -2328,6 +2653,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         skipped_records = []
         today = date.today().isoformat()
         groups = {}
+        base_sites = {}
 
         for row_no, cells in table:
             if legacy.is_deleted(cells.get('削除フラグ')):
@@ -2420,8 +2746,18 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
 
             cid = wearer['customer_id']
             service = kid_service_label(kid_types, kid)
-            key = (cid, service, old_product)
-            groups.setdefault(key, dict(count=0, old_sizes=set(), rows=[], size_rows={}, lines=[], size_lines={}))
+            site_id = wearer_site_id(wearer)
+            base_tuple = (cid, service, old_product)
+            base_sites.setdefault(base_tuple, set()).add(site_id)
+            if requested_split_keys is None:
+                site_split = (cid, old_product) in saved_split_pairs
+            else:
+                site_split = is_split_base_key(cid, service, old_product, requested_split_keys)
+            key = (cid, service, old_product, site_id) if site_split else (cid, service, old_product)
+            groups.setdefault(key, dict(
+                count=0, old_sizes=set(), rows=[], size_rows={}, lines=[], size_lines={},
+                site_split=site_split, site_id=site_id if site_split else '',
+            ))
             groups[key]['count'] += 1
             groups[key]['old_sizes'].add(old_size)
             groups[key]['rows'].append(row_no)
@@ -2430,7 +2766,12 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
             groups[key]['lines'].append(line)
             groups[key]['size_lines'].setdefault(old_size, []).append(line)
 
-            choice = lookup_choice(product_map, cid, service, old_product)
+            if site_split:
+                choice = lookup_site_choice(site_product_map, product_map, cid, service, old_product, site_id)
+                if choice:
+                    site_product_map.setdefault((cid, old_product, site_id), choice)
+            else:
+                choice = lookup_choice(product_map, cid, service, old_product)
             if is_skip_choice(choice):
                 skip_excluded += 1
                 skipped_records.append(dict(
@@ -2465,10 +2806,21 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                 if not h or not p:
                     hid = None
                 else:
-                    size_choice = resolve_size(p, old_size, size_map.get((cid, old_product, old_size)))
+                    if site_split:
+                        inherited_size = size_map.get((cid, old_product, old_size))
+                        if inherited_size:
+                            site_size_map.setdefault((cid, old_product, site_id, old_size), inherited_size)
+                    mapped_size = (
+                        lookup_site_size(site_size_map, size_map, cid, old_product, site_id, old_size)
+                        if site_split else size_map.get((cid, old_product, old_size))
+                    )
+                    size_choice = resolve_size(p, old_size, mapped_size)
                     size = unit_size_from_choice(old_size, size_choice)
                     if size_choice:
-                        size_map[(cid, old_product, old_size)] = size_choice
+                        if site_split:
+                            site_size_map[(cid, old_product, site_id, old_size)] = size_choice
+                        else:
+                            size_map[(cid, old_product, old_size)] = size_choice
 
             loan_mode = 'active'
             relabel = False
@@ -2571,8 +2923,44 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
     product_groups = []
     unresolved_products = 0
     unresolved_sizes = 0
-    for (cid, service, code), info in sorted(groups.items(), key=lambda x: (x[0][0], x[0][1], x[0][2])):
-        choice = lookup_choice(product_map, cid, service, code)
+    resolved_split_keys = []
+
+    def _group_sort_key(item):
+        key = item[0]
+        cid, service, code = key[0], key[1], key[2]
+        site_id = key[3] if len(key) > 3 else ''
+        return (cid, service, code, site_id)
+
+    def _site_fields(cid, service, code, info):
+        site_split = bool(info.get('site_split'))
+        site_id = str(info.get('site_id') or '') if site_split else ''
+        site_count = len(base_sites.get((cid, service, code), set()))
+        if site_split:
+            site_name = _wearer_site_name(data, org, {'site_id': site_id}) if site_id else UNSET_SITE_NAME
+            if site_id and not site_name:
+                site_name = site_id
+        else:
+            site_name = ''
+        base_key = product_map_key(cid, service, code)
+        if site_split and base_key not in resolved_split_keys:
+            resolved_split_keys.append(base_key)
+        return dict(
+            base_key=base_key,
+            site_split=site_split,
+            site_id=site_id,
+            site_name=site_name,
+            site_count=site_count,
+        )
+
+    for group_key, info in sorted(groups.items(), key=_group_sort_key):
+        cid, service, code = group_key[0], group_key[1], group_key[2]
+        site_id = group_key[3] if len(group_key) > 3 else ''
+        site_split = bool(info.get('site_split'))
+        if site_split:
+            choice = lookup_site_choice(site_product_map, product_map, cid, service, code, site_id)
+        else:
+            choice = lookup_choice(product_map, cid, service, code)
+        site_fields = _site_fields(cid, service, code, info)
         if is_skip_choice(choice):
             group = dict(
                 customer_id=cid,
@@ -2588,6 +2976,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                 sizes=[],
                 lines=info['lines'][:DETAIL_LIMIT],
                 excluded=True,
+                **site_fields,
             )
             if ledger is not None:
                 group['unit_price1_summary'] = summarize_prices(info['lines'], 'unit_price1')
@@ -2620,10 +3009,16 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                 unresolved_products += 1
                 hid = None
             for old_size in sorted(info['old_sizes']):
-                mapped = size_map.get((cid, code, old_size), '')
+                mapped = (
+                    lookup_site_size(site_size_map, size_map, cid, code, site_id, old_size)
+                    if site_split else size_map.get((cid, code, old_size), '')
+                )
                 resolved = resolve_size(product, old_size, mapped) if product else ''
                 if resolved:
-                    size_map[(cid, code, old_size)] = resolved
+                    if site_split:
+                        site_size_map[(cid, code, site_id, old_size)] = resolved
+                    else:
+                        size_map[(cid, code, old_size)] = resolved
                 if product and not resolved:
                     unresolved_sizes += 1
                 stock = list(product.get('sizes') or []) if product else []
@@ -2659,6 +3054,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
             selected_label=selected,
             sizes=size_choices,
             lines=info['lines'][:DETAIL_LIMIT],
+            **site_fields,
         )
         if group_contract:
             group['contract_id'] = group_contract
@@ -2694,10 +3090,39 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         counts=counts,
         product_groups=product_groups,
         product_map={
-            product_map_key(cid, service, code): serialize_choice(choice)
-            for (cid, service, code), choice in product_map.items() if choice and choice[1]
+            **{
+                product_map_key(cid, service, code): serialize_choice(choice)
+                for (cid, service, code), choice in product_map.items() if choice and choice[1]
+            },
+            **{
+                site_product_map_key(
+                    group['customer_id'], group.get('service_label') or '',
+                    group['old_product_code'], group.get('site_id') or '',
+                ): serialize_choice(
+                    lookup_site_choice(
+                        site_product_map, product_map,
+                        group['customer_id'], group.get('service_label') or '',
+                        group['old_product_code'], group.get('site_id') or '',
+                    )
+                )
+                for group in product_groups
+                if group.get('site_split') and serialize_choice(
+                    lookup_site_choice(
+                        site_product_map, product_map,
+                        group['customer_id'], group.get('service_label') or '',
+                        group['old_product_code'], group.get('site_id') or '',
+                    )
+                )
+            },
         },
-        size_map={f'{cid}|{code}|{old}': size for (cid, code, old), size in size_map.items() if size},
+        size_map={
+            **{f'{cid}|{code}|{old}': size for (cid, code, old), size in size_map.items() if size},
+            **{
+                site_size_map_key(cid, code, site_id, old): size
+                for (cid, code, site_id, old), size in site_size_map.items() if size
+            },
+        },
+        split_site_keys=resolved_split_keys,
         keep_old_size=KEEP_OLD_SIZE,
         ledger_loaded=ledger is not None,
         ignored_kids=sorted(ignored_kids),
@@ -2710,18 +3135,34 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
 def maps_from_body(body):
     """apply / preview 保存用。(cid, code) -> choice と (cid, code, old_size) -> size。"""
     product_map = {}
+    site_product_map = {}
     for key, value in (body.get('product_map') or {}).items():
-        parsed = parse_product_key(key)
+        parsed = parse_product_key_site(key)
         choice = parse_choice(value)
         if parsed and choice:
-            cid, _service, code = parsed
-            product_map[(cid, code)] = choice
+            cid, _service, code, site_id = parsed
+            if site_id is None:
+                product_map[(cid, code)] = choice
+            else:
+                site_product_map[(cid, code, site_id)] = choice
     size_map = {}
+    site_size_map = {}
     for key, size in (body.get('size_map') or {}).items():
-        if isinstance(key, str) and key.count('|') >= 2:
-            cid_s, code, old = key.split('|', 2)
-            size_map[(int(cid_s), code, old)] = size
-    return product_map, size_map
+        parsed = parse_size_map_key(key)
+        if not parsed:
+            continue
+        cid, code, old, site_id = parsed
+        if site_id is None:
+            size_map[(cid, code, old)] = size
+        else:
+            site_size_map[(cid, code, site_id, old)] = size
+    return product_map, size_map, site_product_map, site_size_map
+
+
+def _split_site_request(body):
+    specified = isinstance(body, dict) and 'split_site_keys' in body
+    keys = parse_split_site_keys(body.get('split_site_keys')) if specified else None
+    return specified, keys
 
 
 def preview(path, data, body, *, org=None):
@@ -2741,6 +3182,7 @@ def preview(path, data, body, *, org=None):
     if file_miss or product_miss or contract_miss or ledger_miss:
         return {'cache_miss': True}
     names = (product_info or {}).get('names') or {}
+    split_specified, split_keys = _split_site_request(body)
     plan = build_plan(
         path, data, table, names,
         product_map=body.get('product_map'),
@@ -2749,6 +3191,8 @@ def preview(path, data, body, *, org=None):
         org=org,
         ledger=ledger_index,
         inseam_overrides=body.get('inseam_overrides'),
+        split_site_keys=split_keys,
+        split_site_keys_specified=split_specified,
     )
     plan.pop('actions', None)
     plan.pop('skipped_records', None)
@@ -2761,8 +3205,13 @@ def preview(path, data, body, *, org=None):
         plan['handles'] = load_contract_choices(c, data)
         plan['contracts'] = load_customer_contracts(c, data)
         if body.get('save_maps'):
-            product_map, size_map = maps_from_body(body)
-            save_maps(c, product_map, size_map)
+            product_map, size_map, site_product_map, site_size_map = maps_from_body(body)
+            save_maps(
+                c, product_map, size_map,
+                site_product_map=site_product_map, site_size_map=site_size_map,
+                split_site_keys=split_keys, split_site_keys_specified=split_specified,
+                file_pairs=product_pairs_from_plan(plan),
+            )
             c.commit()
     return plan
 
@@ -2885,11 +3334,14 @@ def apply(path, data, user, body, *, backup_dir, org=None):
     if (body.get('contract_file_hash') or '') != contract_digest:
         raise ValueError('旧契約マスタがプレビュー時と違います。もう一度プレビューしてください。')
     names = (product_info or {}).get('names') or {}
+    split_specified, split_keys = _split_site_request(body)
     plan = build_plan(
         path, data, table, names,
         product_map=body.get('product_map'), size_map=body.get('size_map'), kid_types=kid_types,
         org=org,
         inseam_overrides=body.get('inseam_overrides'),
+        split_site_keys=split_keys,
+        split_site_keys_specified=split_specified,
     )
     if plan['counts']['unresolved_products'] or plan['counts']['unresolved_sizes']:
         raise ValueError('商品またはサイズの対応が未設定です。')
@@ -2914,8 +3366,13 @@ def apply(path, data, user, body, *, backup_dir, org=None):
             if actions or skipped_records:
                 save_skipped_records(c, skipped_records)
             # persist maps from body
-            product_map, size_map = maps_from_body(body)
-            save_maps(c, product_map, size_map)
+            product_map, size_map, site_product_map, site_size_map = maps_from_body(body)
+            save_maps(
+                c, product_map, size_map,
+                site_product_map=site_product_map, site_size_map=site_size_map,
+                split_site_keys=split_keys, split_site_keys_specified=split_specified,
+                file_pairs=product_pairs_from_plan(plan),
+            )
             c.commit()
         except Exception:
             c.rollback()

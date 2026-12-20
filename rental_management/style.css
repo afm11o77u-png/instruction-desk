@@ -197,6 +197,8 @@ label.off-master-size.checklabel input{width:auto;max-width:none}
 #legacy-customer-pick-list button,#idcode-product-pick-list button{text-align:left}
 #idcode-product-pick-list button{line-height:1.45;white-space:normal;overflow-wrap:anywhere}
 .idcode-map-actions{display:flex;flex-wrap:wrap;gap:6px}
+.idcode-site-badge{display:inline-block;margin:4px 0 0 8px;padding:1px 8px;border-radius:999px;background:#e7f2ea;color:#215c38;font-size:12px;font-weight:bold;vertical-align:middle}
+.idcode-map-actions [data-idcode-split-site],.idcode-map-actions [data-idcode-merge-site]{border-color:#7aa88a}
 .idcode-price{margin-top:2px;font-size:12px;line-height:1.35}
 .idcode-price .muted{display:block;font-size:12px}
 #idcode-detail{width:min(980px,calc(100vw - 32px));padding:16px}

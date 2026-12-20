@@ -139,6 +139,29 @@ def _migrate_schema7_unit_fields(c):
     )""")
     _ensure_idcode_skipped_table(c)
     _ensure_idcode_ignored_kids_table(c)
+    _ensure_idcode_site_map_tables(c)
+
+
+def _ensure_idcode_site_map_tables(c):
+    c.execute("""CREATE TABLE IF NOT EXISTS legacy_idcode_product_site_map(
+        customer_id INTEGER NOT NULL,
+        old_product_code TEXT NOT NULL,
+        site_id TEXT NOT NULL,
+        customer_product_id INTEGER NOT NULL,
+        custom_item_key TEXT NOT NULL DEFAULT '',
+        contract_id INTEGER,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY(customer_id, old_product_code, site_id)
+    )""")
+    c.execute("""CREATE TABLE IF NOT EXISTS legacy_idcode_size_site_map(
+        customer_id INTEGER NOT NULL,
+        old_product_code TEXT NOT NULL,
+        site_id TEXT NOT NULL,
+        old_size TEXT NOT NULL,
+        size TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY(customer_id, old_product_code, site_id, old_size)
+    )""")
 
 
 def _ensure_idcode_ignored_kids_table(c):
@@ -260,6 +283,7 @@ def initialize(path):
                     c.execute('ALTER TABLE legacy_idcode_product_map ADD COLUMN contract_id INTEGER')
                 _ensure_idcode_skipped_table(c)
                 _ensure_idcode_ignored_kids_table(c)
+                _ensure_idcode_site_map_tables(c)
                 unit_cols={r[1] for r in c.execute('PRAGMA table_info(units)')}
                 for name in ('custom_item_key','custom_item_name'):
                     if name not in unit_cols:
