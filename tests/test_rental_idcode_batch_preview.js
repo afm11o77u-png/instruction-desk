@@ -187,7 +187,7 @@ function mapRows(document) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_idcode_batch_preview_cache'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261220_idcode_save_maps_on_preview'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20261220_idcode_batch_preview_cache'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(APP.includes('idcodePreviewDirty'))
@@ -216,6 +216,7 @@ function mapRows(document) {
   await settle()
   assert.strictEqual($('#error').textContent, '', $('#error').textContent)
   assert.strictEqual(posted.length, 1)
+  assert.ok(!posted[0].save_maps)
   assert.ok(posted[0].file.length > 0)
   assert.ok(posted[0].product_file.length > 0)
   assert.strictEqual(conversions, 2)
@@ -289,6 +290,7 @@ function mapRows(document) {
   assert.strictEqual(posted.length, 2)
   assert.strictEqual(posted[1].file, '')
   assert.strictEqual(posted[1].product_file, '')
+  assert.strictEqual(posted[1].save_maps, true)
   assert.strictEqual(posted[1].file_hash, 'hash-idcode')
   assert.strictEqual(posted[1].product_file_hash, 'hash-product')
   assert.strictEqual(posted[1].product_map['1|レンタル|OLD-01'], '5|11')
@@ -321,8 +323,10 @@ function mapRows(document) {
   await settle()
   assert.strictEqual(posted.length, 4)
   assert.strictEqual(posted[2].file, '')
+  assert.strictEqual(posted[2].save_maps, true)
   assert.strictEqual(posted[2].file_hash, 'hash-idcode')
   assert.ok(posted[3].file.length > 0)
+  assert.strictEqual(posted[3].save_maps, true)
   assert.ok(posted[3].product_file.length > 0)
   assert.strictEqual(posted[3].product_map['1|レンタル|OLD-01'], '5|11')
   assert.strictEqual(conversions, 2)
