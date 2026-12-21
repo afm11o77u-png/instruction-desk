@@ -103,7 +103,7 @@ const SPLIT_CATEGORIES=[['desk','指示書デスク','指示書・履歴・ひ�
 function splitLabel(key){return (SPLIT_CATEGORIES.find(c=>c[0]===key)||[key,key])[1]}
 function openSplitBackup(){
  if(currentUser?.role!=='owner')return;
- repairDialog.innerHTML=`<div class="dialoghead"><div><h2>メニュー別バックアップ・復元</h2><p>主管理者専用 ／ 会社PCでダウンロードしたZIPを自宅PCで復元できます（逆も可）。</p></div><button type="button" id="repair-close">閉じる</button></div><div class="repairbody"><div class="repairtools"><button type="button" id="repair-home">管理・修正に戻る</button><button type="button" id="split-all">5つすべてダウンロード</button></div><table class="splittable"><tbody>${SPLIT_CATEGORIES.map(([k,l,d])=>`<tr><th>${esc(l)}</th><td>${esc(d)}</td><td><button type="button" data-split-export="${k}">ダウンロード</button></td><td><button type="button" data-split-restore="${k}">ZIPから復元</button></td></tr>`).join('')}</tbody></table><input type="file" id="split-file" accept=".zip" hidden><p>復元はその区分だけを置き換えます。復元前に、このPCの現在のデータを data/backups に自動で保存します。</p><p id="repair-message" role="status"></p></div>`;
+ repairDialog.innerHTML=`<div class="dialoghead"><div><h2>メニュー別バックアップ・復元</h2><p>主管理者専用 ／ 会社PCでダウンロードしたZIPを自宅PCで復元できます（逆も可）。</p></div><button type="button" id="repair-close">閉じる</button></div><div class="repairbody"><div class="repairtools"><button type="button" id="repair-home">管理・修正に戻る</button><button type="button" id="split-all">5つすべてダウンロード</button></div><table class="splittable"><tbody>${SPLIT_CATEGORIES.map(([k,l,d])=>`<tr><th>${esc(l)}</th><td>${esc(d)}</td><td><button type="button" data-split-export="${k}">ダウンロード</button></td><td><button type="button" data-split-restore="${k}">ZIPから復元</button></td></tr>`).join('')}</tbody></table><input type="file" id="split-file" accept=".zip" hidden><p>復元はその区分だけを置き換えます。復元前に、このPCの現在のデータを data/backups に自動で保存します。</p><section class="rental-customer-backup" id="rental-customer-backup"><h3>ユニフォーム管理（顧客別・抽出と取り込み）</h3><p>選んだ顧客のユニフォーム管理だけをZIPにします。取り込みは、その顧客の分だけを置き換えます。</p><label>顧客<select id="rental-customer"><option value="">読み込み中…</option></select></label><div class="repairtools"><button type="button" id="rental-export">選択した顧客を抽出（ZIP）</button><button type="button" id="rental-import">ZIPから取り込み</button></div><input type="file" id="rental-file" accept=".zip,application/zip" hidden></section><p id="repair-message" role="status"></p></div>`;
  repairDialog.querySelector('#repair-close').onclick=closeRepair;
  repairDialog.querySelector('#repair-home').onclick=()=>{if(!repairBusy)openRepair()};
  repairDialog.querySelectorAll('[data-split-export]').forEach(b=>b.onclick=()=>repairRun(()=>exportSplitBackup(b.dataset.splitExport)));
@@ -111,6 +111,11 @@ function openSplitBackup(){
  const input=repairDialog.querySelector('#split-file');let target='';
  repairDialog.querySelectorAll('[data-split-restore]').forEach(b=>b.onclick=()=>{target=b.dataset.splitRestore;input.value='';input.click()});
  input.onchange=()=>{const file=input.files[0];if(file)repairRun(()=>restoreSplitBackup(target,file))};
+ const rentalInput=repairDialog.querySelector('#rental-file');
+ repairDialog.querySelector('#rental-export').onclick=()=>repairRun(exportRentalCustomer);
+ repairDialog.querySelector('#rental-import').onclick=()=>{rentalInput.value='';rentalInput.click()};
+ rentalInput.onchange=()=>{const file=rentalInput.files&&rentalInput.files[0];if(file)repairRun(()=>restoreRentalCustomer(file))};
+ repairRun(loadRentalCustomerOptions);
 }
 async function exportSplitBackup(key){
  repairMessage(`「${splitLabel(key)}」を書き出し中です…`);
@@ -134,6 +139,42 @@ async function restoreSplitBackup(key,file){
  const r=await api('/api/migration/split-restore',{data,filename:file.name,category:key,confirm:true});
  repairMessage(`「${r.label}」を復元しました。安全バックアップ：${(r.safetyBackup||[]).join('、')}`);
  if(key==='users')setTimeout(()=>location.reload(),1500);
+}
+async function loadRentalCustomerOptions(){
+ const sel=repairDialog.querySelector('#rental-customer');
+ if(!sel)return;
+ const data=await api('/api/migration/rental-customers');
+ const rows=data.customers||[];
+ sel.innerHTML=rows.length?rows.map(c=>`<option value="${c.id}">${esc(c.name)}（着用者${c.wearers}・個体${c.units}）</option>`).join(''):'<option value="">顧客がありません</option>';
+}
+async function exportRentalCustomer(){
+ const id=repairDialog.querySelector('#rental-customer').value;
+ if(!id)throw Error('抽出する顧客を選んでください。');
+ repairMessage('選択した顧客のユニフォーム管理を書き出し中です…');
+ const r=await fetch('/api/migration/rental-export?customer_id='+encodeURIComponent(id));
+ if(!r.ok){let msg='書き出せませんでした。';try{msg=(await r.json()).error||msg}catch{}throw Error(msg)}
+ const blob=await r.blob();
+ const header=(r.headers.get('Content-Disposition')||'').match(/filename=\"([^\"]+)\"/);
+ const name=header?header[1]:`rental-customer-${id}.zip`;
+ const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),15000);
+ repairMessage('ダウンロードしました：'+name);
+}
+function rentalRestoreConfirmText(info){
+ const inc=info.incoming||{},cur=info.current||{};
+ const name=info.customerName||'顧客';
+ const src=info.sourceCustomerName&&info.sourceCustomerName!==name?`（ZIPの顧客名：${info.sourceCustomerName}）`:'';
+ const skipped=info.skippedLoans?`\n契約が一致しない貸与：${info.skippedLoans}件は取り込みません。`:'';
+ return `「${name}」${src}のユニフォーム管理を、このZIPの内容で置き換えます。\n着用者：${inc.wearers??0}件（現在 ${cur.wearers??0}件）\n個体：${inc.units??0}件（現在 ${cur.units??0}件）\n貸与：${inc.loans??0}件（現在 ${cur.loans??0}件）\n履歴：${inc.events??0}件（現在 ${cur.events??0}件）\n会社専用表示名：${inc.displayNames??0}件（現在 ${cur.displayNames??0}件）\n未一致の契約：${info.unmatchedContracts||0}件${skipped}\n\n他の顧客・指示書・在庫は変更しません。現在のデータは自動で保存されます。よろしいですか？`;
+}
+async function restoreRentalCustomer(file){
+ repairMessage('ZIPを確認しています…');
+ const data=await migrationFileToBase64(file);
+ const info=await api('/api/migration/rental-inspect',{data,filename:file.name});
+ if(!confirm(rentalRestoreConfirmText(info)))return;
+ repairMessage('取り込んでいます…');
+ const r=await api('/api/migration/rental-restore',{data,filename:file.name,confirm:true});
+ const backups=(r.safetyBackup||[]).join('、')||'（なし）';
+ repairMessage(`「${r.customerName||info.customerName}」のユニフォーム管理を反映しました。安全バックアップ：${backups}`);
 }
 async function exportMigrationBackup(){
  if(currentUser?.role!=='owner')return;
