@@ -159,11 +159,27 @@ const rosterPayload = {
       count: 3,
       size_label: 'L(1), M(2)',
     }],
+  }, {
+    id: 8,
+    staff_code: 'S002',
+    employee_code: 'E2',
+    name: 'ダミー花子',
+    kana: '',
+    status: '在籍',
+    site_id: 'site-a',
+    department: '',
+    notes: '',
+    contracts: [{ id: 1, name: '夏契約', service_type: 'レンタル' }],
+    unreturned_count: 0,
+    items: [],
   }],
-  total: 1,
-  products: [{ key: 'h:10', name: '作業ズボン' }],
+  total: 2,
+  products: [
+    { key: 'h:10', name: '作業ズボン' },
+    { key: 'h:11', name: '作業白衣' },
+  ],
   departments: ['営業部'],
-  department_unassigned_count: 0,
+  department_unassigned_count: 1,
   site_counts: { sites: [{ site_id: 'site-a', active: 1 }], unassigned: 0 },
 }
 
@@ -267,8 +283,8 @@ async function boot(search, { canWrite = true } = {}) {
   assert.ok(HTML_RAW.includes('>バーコード発行</a>'))
   assert.ok(HTML_RAW.includes('>着用者一覧</a>'))
   assert.ok(HTML_RAW.includes('data-tab="wearers_roster"'))
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261222_dept_default_sticky_actions'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261222_dept_default_sticky_actions'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261222_roster_table_layout'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261222_roster_table_layout'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(CSS.includes('position:sticky'))
   assert.ok(CSS.includes('right:0'))
@@ -301,14 +317,48 @@ async function boot(search, { canWrite = true } = {}) {
   assert.strictEqual($('#wearers-roster-panel').hidden, false)
   assert.strictEqual($('#wearer-roster-excel').hidden, false)
   assert.ok(state.rosterCalls.length >= 1)
+  const headerRows = [...document.querySelectorAll('#wearers-roster-head tr')]
+  assert.strictEqual(headerRows.length, 2)
+  const topHead = [...headerRows[0].querySelectorAll('th')]
+  assert.deepStrictEqual(topHead.map((th) => th.textContent), ['名前', '在籍状態', '利用契約', '作業ズボン', '作業白衣', '操作'])
+  assert.strictEqual(topHead[0].rowSpan, 2)
+  assert.strictEqual(topHead[1].rowSpan, 2)
+  assert.strictEqual(topHead[2].rowSpan, 2)
+  assert.strictEqual(topHead[3].colSpan, 2)
+  assert.ok(topHead[3].classList.contains('roster-product-group'))
+  assert.strictEqual(topHead[4].colSpan, 2)
+  assert.ok(topHead[4].classList.contains('roster-product-group'))
+  assert.ok(topHead[4].classList.contains('product-group-alt'))
+  assert.strictEqual(topHead[5].rowSpan, 2)
+  assert.ok(topHead[5].classList.contains('roster-actions-head'))
+  const subHead = [...headerRows[1].querySelectorAll('th')]
+  assert.deepStrictEqual(subHead.map((th) => th.textContent), ['サイズ', '枚数', 'サイズ', '枚数'])
+  assert.ok(subHead[0].classList.contains('roster-subhead'))
+  assert.ok(subHead[0].classList.contains('roster-size-col'))
+  assert.ok(subHead[1].classList.contains('roster-count-col'))
+  assert.ok(subHead[2].classList.contains('product-group-alt'))
+  assert.ok(subHead[3].classList.contains('product-group-alt'))
+  const headText = $('#wearers-roster-head').textContent
+  assert.ok(!headText.includes('（サイズ）'), headText)
   const head = [...document.querySelectorAll('#wearers-roster-head th')].map((th) => th.textContent)
-  assert.deepStrictEqual(head, ['名前', '在籍状態', '利用契約', '作業ズボン（サイズ）', '枚数', '操作'])
   const actionHead = document.querySelector('#wearers-roster-head th.roster-actions-head')
   assert.ok(actionHead)
   assert.strictEqual(actionHead.textContent, '操作')
   assert.ok(!head.includes('社員番号'))
   assert.ok(!head.includes('部署'))
   const row = document.querySelector('[data-roster-wearer="7"]')
+  const nameCell = row.querySelector('td.roster-name')
+  const deptEl = nameCell.querySelector('.roster-dept')
+  assert.ok(deptEl)
+  assert.strictEqual(deptEl.textContent, '営業部')
+  assert.strictEqual(nameCell.querySelector('strong').textContent, 'ダミー太郎')
+  assert.ok(deptEl.compareDocumentPosition(nameCell.querySelector('strong')) & roster.window.Node.DOCUMENT_POSITION_FOLLOWING)
+  const noDeptRow = document.querySelector('[data-roster-wearer="8"]')
+  assert.ok(noDeptRow)
+  assert.ok(!noDeptRow.querySelector('.roster-dept'))
+  assert.strictEqual(noDeptRow.querySelector('td.roster-name strong').textContent, 'ダミー花子')
+  assert.ok(row.querySelector('td.roster-size-col'))
+  assert.ok(row.querySelector('td.roster-count-col'))
   const rowText = $('#wearers-roster-rows').textContent
   assert.ok(!rowText.includes('S001'), rowText)
   assert.ok(rowText.includes('ダミー太郎'), rowText)
