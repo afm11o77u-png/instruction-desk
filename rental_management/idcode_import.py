@@ -13,7 +13,7 @@ from collections import Counter, OrderedDict
 from datetime import date, datetime
 from pathlib import Path
 
-import web_request_product_display as product_display
+import product_display as customer_product_display
 from rental_management import legacy_import as legacy
 from rental_management import service as rental
 
@@ -1175,13 +1175,45 @@ def save_maps(
             )
 
 
+def _shared_display_name(data, handle):
+    if not handle:
+        return ''
+    return customer_product_display.lookup(
+        data.get('customerProductDisplay'), handle.get('customer_id'), handle.get('id'),
+    )
+
+
+def _contract_display_fallback(data, handle):
+    if not handle:
+        return ''
+    return customer_product_display.lookup(
+        data.get('customerProductDisplayFallback'), handle.get('customer_id'), handle.get('id'),
+    )
+
+
+def resolved_handle_name(data, handle, product=None):
+    """共通表示名 → 契約別表示名 → WEB表示名 → 在庫商品名。"""
+    if product is None and handle:
+        product = next((x for x in data.get('products') or [] if x['id'] == handle.get('product_id')), None)
+    web = ''
+    if handle:
+        web = (data.get('productDisplay') or {}).get(str(handle.get('product_id')), {}).get('display_name') or ''
+    elif product:
+        web = (data.get('productDisplay') or {}).get(str(product.get('id')), {}).get('display_name') or ''
+    return customer_product_display.resolve_name(
+        _shared_display_name(data, handle),
+        _contract_display_fallback(data, handle),
+        web,
+        (product or {}).get('name') or '',
+    )
+
+
 def customer_product_label(data, hid):
     h = next((x for x in data['handles'] if x['id'] == hid), None)
     p = next((x for x in data['products'] if h and x['id'] == h['product_id']), None)
     if not p:
         return '商品 #' + str(hid)
-    web = (data.get('productDisplay') or {}).get(str(p['id']), {}).get('display_name') or ''
-    name = product_display.resolve_name('', web, p.get('name') or '')
+    name = resolved_handle_name(data, h, p)
     return (p.get('code') or '') + ' / ' + name
 
 
@@ -1405,11 +1437,7 @@ def _choice_fields(data, handle):
     product = None
     if handle:
         product = next((x for x in data['products'] if x['id'] == handle['product_id']), None)
-    web = ''
-    if handle:
-        web = (data.get('productDisplay') or {}).get(str(handle['product_id']), {}).get('display_name') or ''
-    stock_name = (product or {}).get('name') or ''
-    name = product_display.resolve_name('', web, stock_name) if (product or web or stock_name) else ''
+    name = resolved_handle_name(data, handle, product) if (handle or product) else ''
     if handle and not name:
         name = '商品 #' + str(handle['id'])
     return dict(
@@ -3556,7 +3584,59 @@ def _split_site_request(body):
     return specified, keys
 
 
-def preview(path, data, body, *, org=None):
+def _display_names_from_body(body):
+    raw = (body or {}).get('display_names')
+    if raw in (None, ''):
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError('表示名を確認してください。')
+    nested = {}
+    for key, value in raw.items():
+        if isinstance(value, dict):
+            nested[str(key)] = value
+            continue
+        text = str(key)
+        if '|' in text:
+            cid, hid = text.split('|', 1)
+            nested.setdefault(str(cid), {})[str(hid)] = value
+            continue
+        raise ValueError('表示名を確認してください。')
+    return nested
+
+
+def _save_display_names(desk, body):
+    if desk is None:
+        return
+    nested = _display_names_from_body(body)
+    if not nested:
+        return
+    customer_product_display.save_nested(desk, nested)
+    desk.commit()
+
+
+def _refresh_group_display_labels(plan, data):
+    """保存後の共通表示名で、対応付け表示と商品候補の名前を付け直す。"""
+    contract_names = {
+        int(ct['contract_id']): ct.get('name') or ''
+        for ct in (plan.get('contracts') or [])
+        if ct.get('contract_id')
+    }
+    for group in plan.get('product_groups') or []:
+        if group.get('excluded') or group.get('is_custom'):
+            continue
+        hid = group.get('customer_product_id')
+        if not hid:
+            continue
+        selected = _product_choice_text(data, hid)
+        contract_id = group.get('contract_id')
+        if contract_id and selected:
+            contract_name = contract_names.get(int(contract_id)) or ''
+            if contract_name:
+                selected = contract_name + ' ／ ' + selected
+        group['selected_label'] = selected
+
+
+def preview(path, data, body, *, org=None, desk=None):
     table, file_digest, file_miss = _preview_idcode_table(body)
     product_info, product_digest, product_miss = _preview_optional_parsed(
         'product', body.get('product_file'), body.get('product_filename', ''),
@@ -3604,6 +3684,19 @@ def preview(path, data, body, *, org=None):
                 file_pairs=product_pairs_from_plan(plan),
             )
             c.commit()
+            _save_display_names(desk, body)
+            if desk is not None:
+                ids = sorted({int(g['customer_id']) for g in (plan.get('product_groups') or []) if g.get('customer_id')})
+                nested = customer_product_display.read_nested(desk, ids) if ids else {}
+                data['customerProductDisplay'] = nested
+                plan['customerProductDisplay'] = nested
+                plan['handles'] = load_contract_choices(c, data)
+                plan['contracts'] = load_customer_contracts(c, data)
+                _refresh_group_display_labels(plan, data)
+        elif desk is not None:
+            ids = sorted({int(g['customer_id']) for g in (plan.get('product_groups') or []) if g.get('customer_id')})
+            if ids:
+                plan['customerProductDisplay'] = customer_product_display.read_nested(desk, ids)
     return plan
 
 
@@ -3736,7 +3829,7 @@ def _insert_unit_and_loan(c, data, user, item):
     return unit_id
 
 
-def apply(path, data, user, body, *, backup_dir, org=None):
+def apply(path, data, user, body, *, backup_dir, org=None, desk=None):
     if body.get('confirm') is not True:
         raise ValueError('プレビューを確認してから取り込んでください。')
     blob, _sheet, table = legacy.read_table(
@@ -3776,6 +3869,7 @@ def apply(path, data, user, body, *, backup_dir, org=None):
     actions = plan['actions']
     skipped_records = plan.get('skipped_records') or []
     if not actions and not skipped_records:
+        _save_display_names(desk, body)
         return dict(
             ok=True, saved=0, counts=plan['counts'], file_hash=digest,
             product_file_hash=product_digest, contract_file_hash=contract_digest, backup='',
@@ -3804,6 +3898,7 @@ def apply(path, data, user, body, *, backup_dir, org=None):
         except Exception:
             c.rollback()
             raise
+    _save_display_names(desk, body)
     return dict(
         ok=True, saved=len(actions), counts=plan['counts'], file_hash=digest,
         product_file_hash=product_digest, contract_file_hash=contract_digest, backup=backup_path,

@@ -453,11 +453,26 @@
     );
   }
 
-  function resolveCustomerProductName(contractDisplayName, productDisplayName, stockName) {
-    for (const value of [contractDisplayName, productDisplayName, stockName]) {
+  function resolveCustomerProductName(contractDisplayName, productDisplayName, stockName, sharedDisplayName) {
+    for (const value of [sharedDisplayName, contractDisplayName, productDisplayName, stockName]) {
       if (typeof value === 'string' && value.trim()) return value.trim();
     }
     return '';
+  }
+
+  function lookupCustomerProductDisplay(catalog, customerId, customerProductId) {
+    const maps = (catalog && catalog.customerProductDisplay) || {};
+    if (!customerProductId) return '';
+    const hid = String(customerProductId);
+    if (customerId != null && customerId !== '') {
+      const bucket = maps[String(customerId)] || maps[customerId];
+      if (bucket && typeof bucket === 'object') {
+        const nested = bucket[hid] || bucket[customerProductId] || '';
+        if (typeof nested === 'string' && nested.trim()) return nested.trim();
+      }
+    }
+    const flat = maps[hid] || maps[customerProductId] || '';
+    return typeof flat === 'string' ? flat.trim() : '';
   }
 
   function prepareUnitFields(unit, catalogCustomer, catalog) {
@@ -472,7 +487,18 @@
       (catalog.productDisplay && product && catalog.productDisplay[String(product.id)]
         ? catalog.productDisplay[String(product.id)].display_name
         : '') || '';
-    const contractName = unit.contract_display_name || unit.product_display_name || '';
+    const sharedName = lookupCustomerProductDisplay(
+      catalog,
+      unit.customer_id || (handle && handle.customer_id) || (catalogCustomer && catalogCustomer.id),
+      unit.customer_product_id,
+    );
+    const fallbackMaps = (catalog && catalog.customerProductDisplayFallback) || {};
+    const fallbackName = lookupCustomerProductDisplay(
+      { customerProductDisplay: fallbackMaps },
+      unit.customer_id || (handle && handle.customer_id) || (catalogCustomer && catalogCustomer.id),
+      unit.customer_product_id,
+    );
+    const contractName = unit.contract_display_name || unit.product_display_name || fallbackName || '';
     const inseamRaw = unit.inseam_cm;
     const inseam =
       inseamRaw === null || inseamRaw === undefined || inseamRaw === ''
@@ -483,7 +509,7 @@
       employee_code: unit.wearer_employee_code || '',
       wearer_name: unit.wearer_name || '',
       department: unit.wearer_department || '',
-      product_name: resolveCustomerProductName(contractName, webName, (product && product.name) || ''),
+      product_name: resolveCustomerProductName(contractName, webName, (product && product.name) || '', sharedName),
       product_code: (product && product.code) || '',
       color: (product && product.color) || '',
       embroidery: (handle && handle.embroidery) || '',
@@ -978,6 +1004,7 @@
     barcodeLabelPrintHtml: barcodeLabelPrintHtml,
     prepareUnitFields: prepareUnitFields,
     resolveCustomerProductName: resolveCustomerProductName,
+    lookupCustomerProductDisplay: lookupCustomerProductDisplay,
     analyzePrintJobs: analyzePrintJobs,
     openBarcodeLabelPrint: openBarcodeLabelPrint,
     mountCompanyBarcodeLabel: mountCompanyBarcodeLabel,

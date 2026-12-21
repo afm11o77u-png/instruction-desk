@@ -388,6 +388,7 @@ def wearer_loans_scope(desk,stock,user,params=None):
     if cid:
         allowed=[x for x in customers if x['id']==scope(data,int(cid))]
     data['common_contracts'],data['presets']=_contract_display_sources(desk,allowed)
+    _attach_product_display_maps(desk, data, [x['id'] for x in allowed])
     return data
 
 
@@ -396,6 +397,7 @@ def catalog(desk,stock,user,*,can_import=False):
     import web_request_cleaning_fees as cleaning_fees
     import web_request_organizations as org
     import web_request_product_display as product_display
+    import product_display as customer_product_display
     if not can_open(user):raise PermissionError('レンタル管理を開く権限がありません。')
     data=web_requests.catalog(stock)
     allowed_ids={x['id'] for x in visible_customers(desk,stock,user)}
@@ -423,7 +425,9 @@ def catalog(desk,stock,user,*,can_import=False):
     data['presets']=presets;data['canWrite']=can_write(user);data['canImport']=bool(can_import)
     data['cleaningFeeServiceTypes']=list(cleaning_fees.FEE_SERVICE_TYPES)
     product_display.schema(desk)
+    customer_product_display.schema(desk)
     data['productDisplay']=product_display.read_map(desk,[p['id'] for p in data['products']])
+    _attach_product_display_maps(desk, data, [x['id'] for x in data['customers']])
     department_orders={}
     for customer in data['customers']:
         try:
@@ -1311,9 +1315,72 @@ def _roster_product_key(customer_product_id, product_id, custom_item_key):
     return 'unknown'
 
 
-def roster_product_name(data, product_id, custom_item_name):
-    """着用者一覧の商品名。WEB表示名→在庫商品名→カスタム品目名。"""
+def _attach_product_display_maps(desk, data, customer_ids):
+    """顧客別の共通表示名と、WEB依頼契約の代表表示名フォールバックを載せる。"""
+    import product_display as customer_product_display
+    customer_product_display.schema(desk)
+    ids=[]
+    for item in customer_ids or []:
+        if isinstance(item, dict):
+            ids.append(int(item['id']))
+        else:
+            ids.append(int(item))
+    nested=customer_product_display.read_nested(desk, ids)
+    data['customerProductDisplay']=nested
+    fallback={}
+    def remember(cid, hid, name):
+        name=str(name or '').strip()
+        if not cid or not hid or not name:
+            return
+        bucket=fallback.setdefault(str(int(cid)), {})
+        key=str(int(hid))
+        if key not in bucket:
+            bucket[key]=name
+    for customer in data.get('customers') or []:
+        cid=customer.get('id')
+        try:
+            import web_requests
+            cfg=web_requests.read_config(desk, cid)['draft']
+        except Exception:
+            cfg={}
+        for dep in (cfg or {}).get('departments') or []:
+            for contract in dep.get('contracts') or []:
+                for uniform in contract.get('uniforms') or []:
+                    remember(cid, uniform.get('customer_product_id'), uniform.get('display_name'))
+    for entry in data.get('common_contracts') or []:
+        cid=entry.get('customer_id')
+        if not cid:
+            ref=str(entry.get('ref') or '')
+            cid=int(ref.split(':', 1)[0]) if ref.split(':', 1)[0].isdigit() else None
+        for uniform in ((entry.get('contract') or {}).get('uniforms') or []):
+            remember(cid, uniform.get('customer_product_id'), uniform.get('display_name'))
+    for preset in data.get('presets') or []:
+        cid=preset.get('customer_id')
+        for line in preset.get('lines') or []:
+            remember(cid, line.get('customer_product_id'), line.get('display_name'))
+    data['customerProductDisplayFallback']=fallback
+    return data
+
+
+def _map_lookup(maps, customer_id, customer_product_id):
+    import product_display as customer_product_display
+    return customer_product_display.lookup(maps, customer_id, customer_product_id)
+
+
+def roster_product_name(data, product_id, custom_item_name, customer_product_id=None, customer_id=None):
+    """着用者一覧の商品名。共通表示名→契約別表示名→WEB表示名→在庫商品名→カスタム品目名。"""
     pid=int(product_id or 0)
+    hid=int(customer_product_id or 0)
+    cid=customer_id
+    if cid in (None, '') and hid:
+        handle=next((h for h in (data.get('handles') or []) if h.get('id')==hid), None)
+        cid=(handle or {}).get('customer_id')
+    shared=_map_lookup(data.get('customerProductDisplay'), cid, hid) if hid else ''
+    if shared:
+        return shared
+    contract=_map_lookup(data.get('customerProductDisplayFallback'), cid, hid) if hid else ''
+    if contract:
+        return contract
     web=''
     if pid:
         entry=(data.get('productDisplay') or {}).get(str(pid)) or {}
@@ -1408,7 +1475,10 @@ def wearer_roster(path, data, params):
             grouped={}
             for unit in in_use_by.get(wearer['id'], []):
                 key=_roster_product_key(unit.get('customer_product_id'), unit.get('product_id'), unit.get('custom_item_key'))
-                name=roster_product_name(data, unit.get('product_id'), unit.get('custom_item_name'))
+                name=roster_product_name(
+                    data, unit.get('product_id'), unit.get('custom_item_name'),
+                    unit.get('customer_product_id'), wearer.get('customer_id'),
+                )
                 bucket=grouped.setdefault(key, dict(key=key, name=name, sizes={}, count=0))
                 size=str(unit.get('size') or '').strip() or '（未設定）'
                 bucket['sizes'][size]=bucket['sizes'].get(size, 0)+1

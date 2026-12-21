@@ -1250,8 +1250,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                         rental_legacy.attach_department_libraries(data, c)
                         return self.reply(200,rental_dept.apply(c,RENTAL_DB,data,real,body,org=org))
                     if path=='/api/rental/idcode_import_preview':
-                        return self.reply(200,rental_idcode.preview(RENTAL_DB,data,body,org=org))
-                    return self.reply(200,rental_idcode.apply(RENTAL_DB,data,real,body,backup_dir=ROOT/'data'/'backups',org=org))
+                        return self.reply(200,rental_idcode.preview(RENTAL_DB,data,body,org=org,desk=c))
+                    return self.reply(200,rental_idcode.apply(RENTAL_DB,data,real,body,backup_dir=ROOT/'data'/'backups',org=org,desk=c))
                 if save:
                     if not rental_management.can_write(user):return self.reply(403, {'error':'登録・貸与を行う権限がありません。'})
                     length=int(self.headers.get('Content-Length') or 0)

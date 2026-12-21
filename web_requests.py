@@ -3,6 +3,7 @@ import web_request_inheritance as inheritance
 import web_request_organizations as organizations
 import web_request_department_registry as department_registry
 import web_request_product_display as product_display
+import product_display as customer_product_display
 import auth
 import unicodedata
 import json
@@ -28,6 +29,7 @@ def schema(c):
     department_registry.schema(c)
     organizations.schema(c)
     product_display.schema(c)
+    customer_product_display.schema(c)
     inheritance.schema(c)
     import web_request_cleaning_fees as cleaning_fees
     cleaning_fees.schema(c)
@@ -162,7 +164,49 @@ def state(c,path,user=None,preview_account_id=None,preview_page_id=None,preview_
     data['productDisplay']=product_display.read_map(c,[p['id'] for p in data['products']])
     data['productOrder']=product_display.read_order(c,[x['id'] for x in data['customers']])
     data['assignedCustomerIds']=sorted({x['customer_id'] for x in profiles if user and user['id'] in (x['draft'].get('primary_user_id'),x['draft'].get('backup_user_id'))}|assigned)
+    _fill_shared_display_names(c, data)
     return data
+
+
+def _profile_display_configs(profile):
+    configs=[]
+    if isinstance(profile.get('draft'), dict):
+        configs.append(profile['draft'])
+    publication=profile.get('publication')
+    if isinstance(publication, dict) and isinstance(publication.get('config'), dict):
+        configs.append(publication['config'])
+    live=profile.get('live')
+    if isinstance(live, dict) and isinstance(live.get('config'), dict):
+        configs.append(live['config'])
+    parent=profile.get('parent_config')
+    if isinstance(parent, dict):
+        configs.append(parent)
+    return configs
+
+
+def _fill_shared_display_names(c, data):
+    """空欄の uniforms[].display_name に顧客別の共通表示名を補完する。既存入力は上書きしない。"""
+    customer_product_display.schema(c)
+    cache={}
+    def names_of(cid):
+        if cid not in cache:
+            cache[cid]=customer_product_display.read_map(c, cid)
+        return cache[cid]
+    for profile in data.get('profiles') or []:
+        names=names_of(profile.get('customer_id'))
+        for cfg in _profile_display_configs(profile):
+            customer_product_display.fill_empty_uniform_names(cfg, names)
+    for profile in data.get('scopeProfiles') or []:
+        names=names_of(profile.get('customer_id'))
+        for cfg in _profile_display_configs(profile):
+            customer_product_display.fill_empty_uniform_names(cfg, names)
+    for library in data.get('departmentLibraries') or []:
+        names=names_of(library.get('customer_id'))
+        if isinstance(library.get('draft'), dict):
+            customer_product_display.fill_empty_uniform_names(library['draft'], names)
+        publication=library.get('publication')
+        if isinstance(publication, dict) and isinstance(publication.get('config'), dict):
+            customer_product_display.fill_empty_uniform_names(publication['config'], names)
 
 def has_library(c,cid):
     return c.execute('SELECT 1 FROM web_request_department_library WHERE customer_id=?',(cid,)).fetchone() is not None

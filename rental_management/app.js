@@ -29,6 +29,7 @@
   let deptExcluded = new Set();
   let idcodePreview = null;
   let idcodePreviewDirty = false;
+  let idcodeDisplayNameEdits = {};
   let idcodeSplitSiteKeys = [];
   let idcodeFile = null;
   let idcodeRaw = '';
@@ -390,6 +391,29 @@
   function hasStockProduct(hid, pid) {
     return Number(hid) > 0 || Number(pid) > 0;
   }
+  function lookupDisplayMap(maps, hid, customerId) {
+    if (!maps || !hid) return '';
+    const handle = catalog.handles.find((x) => Number(x.id) === Number(hid));
+    const cid = customerId || handle?.customer_id;
+    if (window.lookupCustomerProductDisplay) {
+      return window.lookupCustomerProductDisplay({ customerProductDisplay: maps }, cid, hid);
+    }
+    if (cid != null && cid !== '') {
+      const bucket = maps[String(cid)] || maps[cid];
+      if (bucket && typeof bucket === 'object') {
+        const nested = bucket[String(hid)] || bucket[hid] || '';
+        if (String(nested).trim()) return String(nested).trim();
+      }
+    }
+    const flat = maps[String(hid)] || maps[hid] || '';
+    return typeof flat === 'string' ? flat.trim() : '';
+  }
+  function sharedProductDisplayName(hid, customerId) {
+    return lookupDisplayMap(catalog.customerProductDisplay, hid, customerId);
+  }
+  function fallbackProductDisplayName(hid, customerId) {
+    return lookupDisplayMap(catalog.customerProductDisplayFallback, hid, customerId);
+  }
   function resolveProductName(hid, pid, contractDisplayName, customItemName) {
     const custom = String(customItemName || '').trim();
     const named = String(contractDisplayName || '').trim();
@@ -398,10 +422,12 @@
     const p = catalog.products.find((x) => x.id === (pid || h?.product_id));
     const web = (catalog.productDisplay && p && catalog.productDisplay[String(p.id)]?.display_name) || '';
     const stock = p?.name || '';
+    const shared = sharedProductDisplayName(hid, h?.customer_id);
+    const fallback = named || fallbackProductDisplayName(hid, h?.customer_id);
     if (window.resolveCustomerProductName) {
-      return window.resolveCustomerProductName(contractDisplayName || '', web, stock) || custom;
+      return window.resolveCustomerProductName(fallback, web, stock, shared) || custom;
     }
-    return named || web.trim() || stock || custom;
+    return shared || fallback || web.trim() || stock || custom;
   }
   function productLabel(hid, pid, contractDisplayName, customItemName) {
     const h = catalog.handles.find((x) => x.id === hid);
@@ -2056,24 +2082,33 @@
     const body = $('#wearers-roster-rows');
     if (!head || !body) return;
     const products = rosterProducts || [];
-    head.innerHTML = '<tr><th>名前</th><th>在籍状態</th><th>利用契約</th>'
-      + products.map((p) => '<th>' + esc(p.name) + '（サイズ）</th><th>枚数</th>').join('')
-      + '<th class="roster-actions-head">操作</th></tr>';
+    const groupClass = (index) => (index % 2 === 1 ? ' product-group-alt' : '');
+    head.innerHTML = '<tr>'
+      + '<th rowspan="2">名前</th><th rowspan="2">在籍状態</th><th rowspan="2">利用契約</th>'
+      + products.map((p, i) => '<th colspan="2" class="roster-product-group' + groupClass(i) + '">' + esc(p.name) + '</th>').join('')
+      + '<th rowspan="2" class="roster-actions-head">操作</th></tr>'
+      + '<tr>'
+      + products.map((_, i) => '<th class="roster-subhead roster-size-col' + groupClass(i) + '">サイズ</th><th class="roster-subhead roster-count-col' + groupClass(i) + '">枚数</th>').join('')
+      + '</tr>';
     const colspan = 4 + products.length * 2;
     body.innerHTML = rosterRows.length
       ? rosterRows.map((r) => {
         const byKey = new Map((r.items || []).map((item) => [item.key, item]));
         const unreturned = Number(r.unreturned_count || 0);
-        const productCells = products.map((p) => {
+        const department = String(r.department || '').trim();
+        const productCells = products.map((p, i) => {
           const item = byKey.get(p.key);
-          if (!item) return '<td></td><td class="roster-count"></td>';
-          return '<td>' + esc(item.size_label || '') + '</td><td class="roster-count">' + esc(item.count) + '</td>';
+          const alt = groupClass(i);
+          if (!item) return '<td class="roster-size-col' + alt + '"></td><td class="roster-count roster-count-col' + alt + '"></td>';
+          return '<td class="roster-size-col' + alt + '">' + esc(item.size_label || '') + '</td><td class="roster-count roster-count-col' + alt + '">' + esc(item.count) + '</td>';
         }).join('');
         const editBtn = catalog.canWrite
           ? `<button type="button" data-edit-wearer="${r.id}">編集</button>`
           : '';
         return `<tr data-roster-wearer="${r.id}" tabindex="0">`
-          + `<td class="roster-name"><strong>${esc(r.name)}</strong>`
+          + `<td class="roster-name">`
+          + (department ? `<span class="roster-dept">${esc(department)}</span>` : '')
+          + `<strong>${esc(r.name)}</strong>`
           + (r.kana ? '<small>' + esc(r.kana) + '</small>' : '')
           + (unreturned ? '<span class="badge unreturned-badge">未返却 ' + esc(unreturned) + '</span>' : '')
           + `</td>`
@@ -4862,6 +4897,7 @@
         ? 'legacy-import-map-row idcode-map-row-unresolved'
         : 'legacy-import-map-row';
       const labelClass = productUnresolved ? ' class="idcode-map-label-unresolved"' : '';
+      const displayField = idcodeDisplayNameFieldHtml(g);
       return `<div class="${rowClass}">
         <div><strong>${esc(g.customer_name)}</strong>${siteBadge}<small>${esc(g.old_product_code)} ${esc(g.old_product_name || '')}${kind ? '・' + esc(kind) : ''}・${g.count}件</small>${idcodePriceSummaryHtml(g)}</div>
         <div${labelClass}>${esc(idcodeMappingLabel(g))}</div>
@@ -4870,7 +4906,7 @@
           <button type="button" data-idcode-detail="${esc(key)}">内訳</button>
           ${splitBtn}${mergeBtn}
         </div>
-        <div class="wide">${sizeHtml}</div>
+        <div class="wide">${displayField}${sizeHtml}</div>
       </div>`;
     }).join('');
     const dirtyNotice = idcodePreviewDirty
@@ -4990,11 +5026,20 @@
         mergeIdcodeSiteGroup(btn.getAttribute('data-idcode-merge-site'));
       });
     });
+    out.querySelectorAll('[data-idcode-display-name]').forEach((input) => {
+      input.addEventListener('input', () => {
+        applyIdcodeDisplayNameEdit(
+          Number(input.getAttribute('data-idcode-display-cid')),
+          Number(input.getAttribute('data-idcode-display-hid')),
+          input.value,
+        );
+      });
+    });
     $('#idcode-import-apply')?.addEventListener('click', runIdcodeApply);
     $('#idcode-import-refresh')?.addEventListener('click', () => runIdcodePreview(true));
     $('#idcode-import-refresh-top')?.addEventListener('click', () => runIdcodePreview(true));
     $('#idcode-import-clear')?.addEventListener('click', () => {
-      idcodePreview = null; idcodePreviewDirty = false; idcodeSplitSiteKeys = [];
+      idcodePreview = null; idcodePreviewDirty = false; idcodeSplitSiteKeys = []; idcodeDisplayNameEdits = {};
       idcodeFile = null; idcodeRaw = ''; idcodeB64File = null;
       idcodeProductFile = null; idcodeProductRaw = ''; idcodeProductB64File = null;
       idcodeContractFile = null; idcodeContractRaw = ''; idcodeContractB64File = null;
@@ -5169,6 +5214,108 @@
       && (customerId == null || Number(ct.customer_id) === Number(customerId))
     );
     return String(found?.name || '').trim();
+  }
+
+  function idcodeDisplayNameKey(customerId, hid) {
+    return String(customerId) + '|' + String(hid);
+  }
+
+  function idcodeStockProductName(hid, customerId) {
+    const handle = (catalog.handles || []).find((h) =>
+      Number(h.id) === Number(hid) && (customerId == null || Number(h.customer_id) === Number(customerId))
+    ) || (idcodePreview?.handles || []).find((h) =>
+      Number(h.customer_product_id ?? h.id) === Number(hid)
+      && (customerId == null || Number(h.customer_id) === Number(customerId))
+    );
+    const pid = handle?.product_id;
+    const product = (catalog.products || []).find((p) => Number(p.id) === Number(pid));
+    return String(product?.name || handle?.name || '').trim();
+  }
+
+  function idcodeInitialDisplayName(customerId, hid) {
+    const shared = sharedProductDisplayName(hid, customerId);
+    if (shared) return shared;
+    const previewMaps = idcodePreview?.customerProductDisplay;
+    if (previewMaps) {
+      const fromPreview = lookupDisplayMap(previewMaps, hid, customerId);
+      if (fromPreview) return fromPreview;
+    }
+    return fallbackProductDisplayName(hid, customerId);
+  }
+
+  function idcodeCurrentDisplayName(customerId, hid) {
+    const key = idcodeDisplayNameKey(customerId, hid);
+    if (Object.prototype.hasOwnProperty.call(idcodeDisplayNameEdits, key)) {
+      return idcodeDisplayNameEdits[key];
+    }
+    return idcodeInitialDisplayName(customerId, hid);
+  }
+
+  function idcodeDisplayNameFieldHtml(g) {
+    if (!g || g.excluded || g.is_custom) return '';
+    const hid = Number(g.customer_product_id);
+    if (!hid) return '';
+    const value = idcodeCurrentDisplayName(g.customer_id, hid);
+    const placeholder = idcodeStockProductName(hid, g.customer_id) || '在庫の商品名';
+    return `<label class="idcode-display-name">表示名（ユニフォーム管理・WEB依頼共通）
+      <input type="text" maxlength="100" data-idcode-display-name="${esc(idcodeDisplayNameKey(g.customer_id, hid))}" data-idcode-display-cid="${esc(g.customer_id)}" data-idcode-display-hid="${esc(hid)}" value="${esc(value)}" placeholder="${esc(placeholder)}">
+    </label>`;
+  }
+
+  function applyIdcodeDisplayNameEdit(customerId, hid, value) {
+    if (!customerId || !hid) return;
+    const key = idcodeDisplayNameKey(customerId, hid);
+    idcodeDisplayNameEdits[key] = String(value ?? '');
+    document.querySelectorAll(`[data-idcode-display-name="${key}"]`).forEach((input) => {
+      if (input.value !== idcodeDisplayNameEdits[key]) input.value = idcodeDisplayNameEdits[key];
+    });
+    idcodePreviewDirty = true;
+    const apply = $('#idcode-import-apply');
+    if (apply) apply.disabled = true;
+    const refresh = $('#idcode-import-refresh');
+    if (refresh) refresh.classList.add('primary', 'idcode-preview-refresh-hot');
+    if (!document.querySelector('.idcode-preview-dirty')) {
+      const host = $('#idcode-import-result');
+      const summary = host?.querySelector('.legacy-import-summary');
+      if (summary) {
+        summary.insertAdjacentHTML('afterend', `<div class="idcode-preview-dirty">
+          <p>未反映の変更があります。プレビューを更新してから取り込んでください。</p>
+          <button type="button" class="primary idcode-preview-refresh-hot" id="idcode-import-refresh-top">プレビューを更新</button>
+        </div>`);
+        $('#idcode-import-refresh-top')?.addEventListener('click', () => runIdcodePreview(true));
+      }
+    }
+  }
+
+  function idcodeDisplayNamesPayload() {
+    const nested = {};
+    const seen = new Set();
+    for (const group of (idcodePreview?.product_groups || [])) {
+      if (group?.excluded || group?.is_custom) continue;
+      const hid = Number(group.customer_product_id);
+      const cid = Number(group.customer_id);
+      if (!hid || !cid) continue;
+      const key = idcodeDisplayNameKey(cid, hid);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      nested[String(cid)] = nested[String(cid)] || {};
+      nested[String(cid)][String(hid)] = idcodeCurrentDisplayName(cid, hid);
+    }
+    return nested;
+  }
+
+  function rememberSavedIdcodeDisplayNames(nested) {
+    if (!nested || typeof nested !== 'object') return;
+    catalog.customerProductDisplay = catalog.customerProductDisplay || {};
+    Object.keys(nested).forEach((cid) => {
+      const bucket = nested[cid] || {};
+      catalog.customerProductDisplay[String(cid)] = catalog.customerProductDisplay[String(cid)] || {};
+      Object.keys(bucket).forEach((hid) => {
+        const name = String(bucket[hid] || '').trim();
+        if (name) catalog.customerProductDisplay[String(cid)][String(hid)] = name;
+        else delete catalog.customerProductDisplay[String(cid)][String(hid)];
+      });
+    });
   }
 
   function idcodeMappingLabel(g) {
@@ -5458,6 +5605,7 @@
       if (reuseMap) {
         body.save_maps = true;
         body.split_site_keys = currentIdcodeSplitSiteKeys();
+        body.display_names = idcodeDisplayNamesPayload();
       }
       if (reuseMap && idcodePreview) {
         body.product_map = idcodePreview.product_map || {};
@@ -5485,6 +5633,11 @@
       }
       if (idcodeCacheMiss(result)) throw Error('プレビュー用のファイルキャッシュが見つかりません。もう一度プレビューしてください。');
       idcodePreview = result;
+      if (reuseMap) {
+        rememberSavedIdcodeDisplayNames(body.display_names);
+        if (result.customerProductDisplay) catalog.customerProductDisplay = result.customerProductDisplay;
+        idcodeDisplayNameEdits = {};
+      }
       idcodeSplitSiteKeys = Array.isArray(result.split_site_keys) ? result.split_site_keys.slice() : [];
       idcodePreview._raw = keptRaw;
       idcodePreview._name = keptName;
@@ -5529,6 +5682,7 @@
         contract_file_hash: idcodePreview.contract_file_hash || '',
         product_map: idcodePreview.product_map || {},
         size_map: idcodePreview.size_map || {},
+        display_names: idcodeDisplayNamesPayload(),
         split_site_keys: currentIdcodeSplitSiteKeys(),
         inseam_overrides: idcodeInseamOverrides,
         expected: { import_new: n.import_new || 0, import_update: n.import_update || 0, errors: n.errors || 0 }
