@@ -1456,6 +1456,16 @@ def wearer_import_contract_ids(c, data, customer_id, department, site_id=None, o
     )
 
 
+def target_wearer_contract_ids(c, data, customer_id, department, site_id=None, org=None, wearer_id=None):
+    """着用者の目標利用契約。部署一致の有効契約＋使用中CL貸与の契約。
+
+    着用者取込の更新と同じルールで、他部署のレンタル／リースや返却済CLは含めない。
+    """
+    return wearer_import_contract_ids(
+        c, data, customer_id, department, site_id=site_id, org=org, wearer_id=wearer_id,
+    )
+
+
 def _department_tools():
     from rental_management import legacy_department_import as department_import
     return department_import

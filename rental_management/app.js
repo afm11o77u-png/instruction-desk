@@ -2068,10 +2068,12 @@
     const split = document.querySelector('.wearers-split');
     const panel = $('#wearers-roster-panel');
     const excel = $('#wearer-roster-excel');
+    const syncBtn = $('#wearer-contract-sync');
     const pagination = document.querySelector('.wearers-list .pagination');
     if (split) split.hidden = rosterPage;
     if (panel) panel.hidden = !rosterPage;
     if (excel) excel.hidden = !rosterPage;
+    if (syncBtn) syncBtn.hidden = !rosterPage || !catalog.canWrite;
     if (pagination) pagination.hidden = rosterPage;
   }
 
@@ -3244,6 +3246,15 @@
   });
   $('#wearer-roster-excel')?.addEventListener('click', () => {
     exportWearerRosterExcel().catch(error);
+  });
+  $('#wearer-contract-sync')?.addEventListener('click', () => {
+    previewWearerContractSync().catch(error);
+  });
+  $('#wearer-contract-sync-close')?.addEventListener('click', () => {
+    $('#wearer-contract-sync-dialog')?.close();
+  });
+  $('#wearer-contract-sync-run')?.addEventListener('click', () => {
+    runWearerContractSync().catch(error);
   });
   $('#wearer-roster-dialog-close')?.addEventListener('click', () => {
     $('#wearer-roster-dialog')?.close();
@@ -5688,6 +5699,90 @@
       idcodeBusy = false;
       renderIdcodePreview();
       restoreIdcodeBusyButtons();
+    }
+  }
+
+  let wearerContractSyncBusy = false;
+  let wearerContractSyncPreview = null;
+
+  function wearerContractSyncUrl() {
+    return '/api/rental/customers/' + encodeURIComponent(String(cid() || '')) + '/sync-wearer-contracts';
+  }
+
+  function contractSyncLines(names) {
+    const list = Array.isArray(names) ? names : [];
+    if (!list.length) return '<span class="roster-contract-line">未設定</span>';
+    return list.map((name) => `<span class="roster-contract-line">${esc(name)}</span>`).join('');
+  }
+
+  function renderWearerContractSyncPreview(result) {
+    wearerContractSyncPreview = result || null;
+    const summary = $('#wearer-contract-sync-summary');
+    const box = $('#wearer-contract-sync-changes');
+    const run = $('#wearer-contract-sync-run');
+    const total = Number(result?.total_wearers || 0);
+    const changed = Number(result?.changed_count || 0);
+    const added = Number(result?.added_links || 0);
+    const removed = Number(result?.removed_links || 0);
+    if (summary) {
+      summary.textContent = changed
+        ? ('対象' + total + '名中、' + changed + '名の利用契約を更新します（追加' + added + '件／削除' + removed + '件）')
+        : '変更が必要な着用者はいません。';
+    }
+    const rows = Array.isArray(result?.changes) ? result.changes : [];
+    if (box) {
+      box.innerHTML = rows.length
+        ? rows.map((row) => (
+          '<article class="wearer-contract-sync-change">'
+          + '<h3>' + esc(row.name || '') + '</h3>'
+          + '<p class="muted">' + esc(row.department || '部署未設定') + '</p>'
+          + '<div class="wearer-contract-sync-cols">'
+          + '<div><strong>変更前</strong>' + contractSyncLines(row.before_contracts) + '</div>'
+          + '<div class="wearer-contract-sync-arrow" aria-hidden="true">→</div>'
+          + '<div><strong>変更後</strong>' + contractSyncLines(row.after_contracts) + '</div>'
+          + '</div></article>'
+        )).join('')
+        : '';
+      if (result?.changes_truncated) {
+        box.innerHTML += '<p class="muted">変更がある着用者のうち、先頭' + rows.length + '名だけ表示しています。</p>';
+      }
+    }
+    if (run) {
+      run.hidden = !changed;
+      run.disabled = !changed || wearerContractSyncBusy;
+    }
+  }
+
+  async function previewWearerContractSync() {
+    if (!catalog.canWrite || !cid() || wearerContractSyncBusy) return;
+    wearerContractSyncBusy = true;
+    try {
+      const result = await api(wearerContractSyncUrl(), { dry_run: true });
+      renderWearerContractSyncPreview(result);
+      $('#wearer-contract-sync-dialog')?.showModal();
+    } finally {
+      wearerContractSyncBusy = false;
+      const run = $('#wearer-contract-sync-run');
+      if (run && wearerContractSyncPreview) {
+        run.disabled = !Number(wearerContractSyncPreview.changed_count || 0);
+      }
+    }
+  }
+
+  async function runWearerContractSync() {
+    if (!catalog.canWrite || !cid() || wearerContractSyncBusy) return;
+    if (!Number(wearerContractSyncPreview?.changed_count || 0)) return;
+    wearerContractSyncBusy = true;
+    const run = $('#wearer-contract-sync-run');
+    if (run) run.disabled = true;
+    try {
+      const result = await api(wearerContractSyncUrl(), { dry_run: false });
+      $('#wearer-contract-sync-dialog')?.close();
+      wearerContractSyncPreview = null;
+      await refresh();
+      notice('利用契約を再同期しました（更新' + (result.changed_count || 0) + '名／追加' + (result.added_links || 0) + '件／削除' + (result.removed_links || 0) + '件）。');
+    } finally {
+      wearerContractSyncBusy = false;
     }
   }
 

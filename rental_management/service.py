@@ -1712,3 +1712,94 @@ def reset_wearers_units(path,body,*,backup_dir,user,view_as=None):
             c.rollback()
             raise
     return dict(ok=True,deleted=deleted,backup=backup_file.name)
+
+
+SYNC_WEARER_CONTRACT_CHANGE_LIMIT=500
+
+
+def _contract_names_for_ids(c,contract_ids):
+    if not contract_ids:return []
+    placeholders=','.join('?' for _ in contract_ids)
+    names={int(row['id']):row['name'] for row in c.execute('SELECT id,name FROM contracts WHERE id IN ('+placeholders+')',tuple(contract_ids))}
+    return [names.get(int(contract_id),str(contract_id)) for contract_id in contract_ids]
+
+
+def _current_wearer_contract_ids(c,wearer_id):
+    return [int(row[0]) for row in c.execute(
+        'SELECT contract_id FROM wearer_contracts WHERE wearer_id=? ORDER BY contract_id',
+        (wearer_id,),
+    )]
+
+
+def replace_wearer_contracts(c,wearer_id,contract_ids,now):
+    """着用者の利用契約を目標集合へ置き換え、主契約と更新日時を揃える。"""
+    c.execute('DELETE FROM wearer_contracts WHERE wearer_id=?',(wearer_id,))
+    if contract_ids:
+        c.executemany('INSERT INTO wearer_contracts VALUES(?,?)',[(wearer_id,k) for k in contract_ids])
+    primary=contract_ids[0] if contract_ids else None
+    c.execute('UPDATE wearers SET contract_id=?,version=version+1,updated_at=? WHERE id=?',(primary,now,wearer_id))
+
+
+def sync_wearer_contracts(path,data,user,customer_id,body,*,org=None):
+    """選択中顧客の着用者全員の利用契約を、部署一致＋使用中CLへ再同期する。"""
+    from rental_management.legacy_import import target_wearer_contract_ids
+    if not can_write(user):raise PermissionError('登録・貸与を行う権限がありません。')
+    if not isinstance(body,dict):raise ValueError('入力を確認してください。')
+    dry_run=body.get('dry_run')
+    if type(dry_run) is not bool:raise ValueError('プレビューか実行かを確認してください。')
+    cid=scope(data,customer_id)
+    changes=[]
+    changed_count=0;unchanged_count=0;added_links=0;removed_links=0
+    with connection(path) as c:
+        if not dry_run:c.execute('BEGIN IMMEDIATE')
+        try:
+            wearers=[dict(row) for row in c.execute(
+                'SELECT id,name,department,site_id,contract_id FROM wearers WHERE customer_id=? ORDER BY id',
+                (cid,),
+            )]
+            pending=[]
+            for wearer in wearers:
+                current=_current_wearer_contract_ids(c,wearer['id'])
+                target=target_wearer_contract_ids(
+                    c,data,cid,wearer.get('department') or '',
+                    site_id=wearer.get('site_id'),org=org,wearer_id=wearer['id'],
+                )
+                current_set=set(current);target_set=set(target)
+                primary=target[0] if target else None
+                if current_set==target_set and wearer.get('contract_id')==primary:
+                    unchanged_count+=1
+                    continue
+                added=len(target_set-current_set);removed=len(current_set-target_set)
+                added_links+=added;removed_links+=removed;changed_count+=1
+                change=dict(
+                    wearer_id=wearer['id'],
+                    name=wearer.get('name') or '',
+                    department=wearer.get('department') or '',
+                    before_contracts=_contract_names_for_ids(c,current),
+                    after_contracts=_contract_names_for_ids(c,target),
+                )
+                if len(changes)<SYNC_WEARER_CONTRACT_CHANGE_LIMIT:changes.append(change)
+                pending.append((wearer['id'],target,current,change))
+            if not dry_run:
+                now=datetime.now().isoformat(timespec='seconds')
+                for wearer_id,target,current,change in pending:
+                    replace_wearer_contracts(c,wearer_id,target,now)
+                    emit(c,cid,'wearer',wearer_id,'利用契約再同期',user,dict(
+                        before_contract_ids=current,after_contract_ids=target,
+                        before_contracts=change['before_contracts'],after_contracts=change['after_contracts'],
+                    ))
+                if pending:
+                    emit(c,cid,'customer',cid,'利用契約再同期',user,dict(
+                        changed_count=changed_count,unchanged_count=unchanged_count,
+                        added_links=added_links,removed_links=removed_links,total_wearers=len(wearers),
+                    ))
+                c.commit()
+        except Exception:
+            if not dry_run:c.rollback()
+            raise
+    return dict(
+        ok=True,dry_run=dry_run,total_wearers=changed_count+unchanged_count,
+        changed_count=changed_count,unchanged_count=unchanged_count,
+        added_links=added_links,removed_links=removed_links,
+        changes=changes,changes_truncated=changed_count>len(changes),
+    )
