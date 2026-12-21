@@ -314,7 +314,19 @@
     if (unassigned) unassigned.hidden = true;
     const reg = $('#register-unassigned');
     if (reg) reg.hidden = !show || !catalog.canWrite;
+    syncIssueNewButton();
     syncIdcodeSkippedButton();
+  }
+
+  function syncIssueNewButton() {
+    const wrap = $('#uniforms-list-actions');
+    const btn = $('#issue-new-toggle');
+    if (!wrap) return;
+    const show = tab === 'uniforms' && !!selectedCustomerId && !!catalog.canWrite;
+    wrap.hidden = !show;
+    if (!btn) return;
+    btn.disabled = false;
+    btn.title = selectedWearerId ? '選択中の着用者へ新しい制服を登録します' : '着用者を選んでから新規登録できます';
   }
 
   function syncIdcodeSkippedButton() {
@@ -1370,12 +1382,13 @@
   }
 
   function wearerDepartmentChoices() {
-    const choices = [{ id: WEARER_DEPARTMENT_ALL, name: 'すべて' }];
+    const choices = [];
     (wearerDepartments || []).forEach((name) => {
       const label = String(name || '').trim();
       if (label) choices.push({ id: label, name: label });
     });
     if (wearerDepartmentUnassigned >= 1) choices.push({ id: WEARER_DEPARTMENT_EMPTY, name: '未設定' });
+    choices.push({ id: WEARER_DEPARTMENT_ALL, name: 'すべて' });
     return choices;
   }
 
@@ -1906,6 +1919,7 @@
       if (tabs) tabs.hidden = true;
       active.innerHTML = '<p class="empty muted">左の一覧から着用者をクリックしてください。</p>';
       if (issue) { issue.hidden = true; issue.innerHTML = ''; }
+      syncIssueNewButton();
       return;
     }
     const w = selectedWearer;
@@ -1919,10 +1933,10 @@
       + ' · ネーム色 ' + colorLabel(w.effective_name_color, w.effective_name_color_source);
     actions.innerHTML = (catalog.canWrite
       ? `<button type="button" data-edit-wearer="${w.id}">着用者を編集</button>`
-        + `<button type="button" class="primary" id="issue-new-toggle">新しい制服を渡す</button>`
         + `<button type="button" id="issue-existing-toggle">既存個体を渡す</button>`
       : '')
       + (w.status === '退職' ? '<span class="badge alert-badge">退職者の返却待ちを確認</span>' : '');
+    syncIssueNewButton();
     const inUse = loansForStatusTab('in_use');
     const unreturned = loansForStatusTab('unreturned');
     const returned = loansForStatusTab('returned');
@@ -1969,14 +1983,18 @@
     if (issue) { issue.hidden = true; issue.innerHTML = ''; }
   }
 
-  function rosterContractLabel(row) {
+  function rosterContractLines(row) {
     const contracts = row?.contracts || [];
-    if (!contracts.length) return '未設定';
-    return contracts.map((k) => (k.name || '') + (k.service_type ? '（' + k.service_type + '）' : '')).join('、');
+    if (!contracts.length) return ['未設定'];
+    return contracts.map((k) => (k.name || '') + (k.service_type ? '（' + k.service_type + '）' : ''));
   }
 
-  function rosterStaffCode(row) {
-    return String(row?.staff_code || '').trim() || String(row?.employee_code || '').trim() || '—';
+  function rosterContractHtml(row) {
+    return rosterContractLines(row).map((line) => `<span class="roster-contract-line">${esc(line)}</span>`).join('');
+  }
+
+  function rosterContractLabel(row) {
+    return rosterContractLines(row).join('\n');
   }
 
   function syncWearerRosterChrome() {
@@ -1996,9 +2014,9 @@
     const body = $('#wearers-roster-rows');
     if (!head || !body) return;
     const products = rosterProducts || [];
-    head.innerHTML = '<tr><th>社員番号</th><th>名前</th><th>在籍状態</th><th>利用契約</th>'
+    head.innerHTML = '<tr><th>名前</th><th>在籍状態</th><th>利用契約</th>'
       + products.map((p) => '<th>' + esc(p.name) + '（サイズ）</th><th>枚数</th>').join('')
-      + '</tr>';
+      + '<th>操作</th></tr>';
     const colspan = 4 + products.length * 2;
     body.innerHTML = rosterRows.length
       ? rosterRows.map((r) => {
@@ -2009,15 +2027,18 @@
           if (!item) return '<td></td><td class="roster-count"></td>';
           return '<td>' + esc(item.size_label || '') + '</td><td class="roster-count">' + esc(item.count) + '</td>';
         }).join('');
+        const editBtn = catalog.canWrite
+          ? `<button type="button" data-edit-wearer="${r.id}">編集</button>`
+          : '';
         return `<tr data-roster-wearer="${r.id}" tabindex="0">`
-          + `<td>${esc(rosterStaffCode(r))}</td>`
           + `<td class="roster-name"><strong>${esc(r.name)}</strong>`
           + (r.kana ? '<small>' + esc(r.kana) + '</small>' : '')
           + (unreturned ? '<span class="badge unreturned-badge">未返却 ' + esc(unreturned) + '</span>' : '')
           + `</td>`
           + `<td>${esc(r.status || '')}</td>`
-          + `<td>${esc(rosterContractLabel(r))}</td>`
+          + `<td class="roster-contracts">${rosterContractHtml(r)}</td>`
           + productCells
+          + `<td class="roster-actions"><button type="button" data-roster-detail="${r.id}">詳細</button>${editBtn}</td>`
           + '</tr>';
       }).join('')
       : `<tr><td colspan="${colspan}" class="empty">該当する着用者はいません。</td></tr>`;
@@ -2028,24 +2049,12 @@
   }
 
   function renderWearerRosterDialog() {
-    const info = $('#wearer-roster-dialog-info');
     const tabs = $('#wearer-roster-status-tabs');
     const loansBox = $('#wearer-roster-dialog-loans');
     const title = $('#wearer-roster-dialog-title');
     const w = rosterDialogWearer;
-    if (!info || !loansBox || !w) return;
+    if (!loansBox || !w) return;
     if (title) title.textContent = w.name || '着用者のバーコード';
-    const siteName = catalog.sites.find((s) => s.id === w.site_id)?.name || '';
-    info.innerHTML = `<div class="facts">
-        <div><dt>名前</dt><dd>${esc(w.name || '')}</dd></div>
-        <div><dt>社員番号</dt><dd>${esc(rosterStaffCode(w))}</dd></div>
-        <div><dt>拠点</dt><dd>${esc(siteName || '—')}</dd></div>
-        <div><dt>部署</dt><dd>${esc(w.department || '—')}</dd></div>
-        <div><dt>在籍状態</dt><dd>${esc(w.status || '')}</dd></div>
-        <div><dt>利用契約</dt><dd>${esc(rosterContractLabel(w))}</dd></div>
-        <div><dt>特記</dt><dd>${esc(w.notes || '—')}</dd></div>
-      </div>`
-      + (catalog.canWrite ? `<div class="uniforms-actions"><button type="button" data-edit-wearer="${w.id}">着用者を編集</button></div>` : '');
     const inUse = rosterLoansForStatus('in_use');
     const unreturned = rosterLoansForStatus('unreturned');
     const returned = rosterLoansForStatus('returned');
@@ -2092,12 +2101,10 @@
   }
 
   function showWearerRosterDialogLoading() {
-    const info = $('#wearer-roster-dialog-info');
     const loansBox = $('#wearer-roster-dialog-loans');
     const title = $('#wearer-roster-dialog-title');
     const tabs = $('#wearer-roster-status-tabs');
     if (title) title.textContent = '読み込み中...';
-    if (info) info.innerHTML = '<p class="empty muted">読み込み中...</p>';
     if (tabs) {
       tabs.querySelectorAll('[data-roster-status]').forEach((btn) => {
         const kind = btn.dataset.rosterStatus;
@@ -2134,6 +2141,63 @@
     }
     rosterDialogLoans = view.loans || [];
     renderWearerRosterDialog();
+  }
+
+  function wearerDetailFactsHtml(w) {
+    const siteName = catalog.sites.find((s) => s.id === w.site_id)?.name || '';
+    const nameLabel = String(w.name_label || '').trim() ? w.name_label : '未確認';
+    return `<div class="facts">
+        <div><dt>名前</dt><dd>${esc(w.name || '')}</dd></div>
+        <div><dt>フリガナ</dt><dd>${esc(w.kana || '—')}</dd></div>
+        <div><dt>社員番号</dt><dd>${esc(String(w.staff_code || '').trim() || '—')}</dd></div>
+        <div><dt>管理番号</dt><dd>${esc(String(w.employee_code || '').trim() || '—')}</dd></div>
+        <div><dt>拠点</dt><dd>${esc(siteName || '—')}</dd></div>
+        <div><dt>部署</dt><dd>${esc(w.department || '—')}</dd></div>
+        <div><dt>在籍状態</dt><dd>${esc(w.status || '')}</dd></div>
+        <div><dt>利用契約</dt><dd>${rosterContractHtml(w)}</dd></div>
+        <div><dt>バーコード色</dt><dd>${esc(colorLabel(w.effective_barcode_color, w.effective_barcode_color_source))}</dd></div>
+        <div><dt>ネーム色</dt><dd>${esc(colorLabel(w.effective_name_color, w.effective_name_color_source))}</dd></div>
+        <div><dt>ネームラベル出力名</dt><dd>${esc(nameLabel)}</dd></div>
+        <div><dt>入社日</dt><dd>${esc(w.joined_date || '—')}</dd></div>
+        <div><dt>開始日</dt><dd>${esc(w.service_start_date || w.joined_date || '—')}</dd></div>
+        <div><dt>退職日</dt><dd>${esc(w.left_date || '—')}</dd></div>
+        <div><dt>サイズ情報</dt><dd>${esc(w.size_notes || '—')}</dd></div>
+        <div><dt>特記</dt><dd>${esc(w.notes || '—')}</dd></div>
+      </div>`;
+  }
+
+  async function loadFullWearer(wearerId) {
+    const cached = cachedWearerView(wearerId);
+    if (cached && cached.wearer) return cached.wearer;
+    const detailResult = await records('wearers', { id: wearerId });
+    return detailResult.rows[0] || rosterRows.find((r) => Number(r.id) === Number(wearerId)) || null;
+  }
+
+  async function openWearerRosterDetail(id) {
+    const wearerId = Number(id);
+    if (!wearerId) return;
+    const dlg = $('#wearer-roster-detail-dialog');
+    const body = $('#wearer-roster-detail-body');
+    const title = $('#wearer-roster-detail-title');
+    if (!dlg || !body) return;
+    if (title) title.textContent = '読み込み中...';
+    body.innerHTML = '<p class="empty muted">読み込み中...</p>';
+    if (!dlg.open) dlg.showModal();
+    const wearer = await loadFullWearer(wearerId);
+    if (!wearer) {
+      dlg.close();
+      throw Error('着用者を確認できません。');
+    }
+    if (title) title.textContent = wearer.name || '着用者の詳細';
+    body.innerHTML = wearerDetailFactsHtml(wearer);
+  }
+
+  async function openWearerRosterEditor(id) {
+    const wearerId = Number(id);
+    if (!wearerId || !catalog.canWrite) return;
+    const wearer = await loadFullWearer(wearerId);
+    if (!wearer) throw Error('着用者を確認できません。');
+    openEditor('wearer', wearer);
   }
 
   async function exportWearerRosterExcel() {
@@ -2196,7 +2260,7 @@
     }
     box.hidden = false;
     if (mode === 'new') {
-      box.innerHTML = `<h4>新しい制服を渡す</h4>
+      box.innerHTML = `<h4>新規登録</h4>
         <form id="issue-new-form" class="fields">
           <label>適用する契約<select name="contract_id" required>${contracts.map((k) => `<option value="${k.id}" data-service="${esc(k.service_type)}" data-ownership="${esc(k.default_ownership || '')}">${esc(k.name)} / ${esc(k.service_type)}</option>`).join('')}</select></label>
           <label>開始日<input name="issued_date" type="date" value="${today()}" required></label>
@@ -2210,19 +2274,23 @@
           <p id="issue-form-error" class="form-error" role="alert"></p>
         </form>`;
       const form = $('#issue-new-form');
+      const productSelect = form.querySelector('[name=customer_product_id]');
+      const sizeSelect = form.querySelector('[name=size]');
+      const contractSelect = form.querySelector('[name=contract_id]');
+      const ownershipSelect = form.querySelector('[name=ownership]');
       const syncSize = () => {
-        const h = catalog.handles.find((x) => x.id === Number(form.customer_product_id.value));
+        const h = catalog.handles.find((x) => x.id === Number(productSelect.value));
         const p = catalog.products.find((x) => x.id === h?.product_id);
-        fillSizeOptions(form.size, p);
+        fillSizeOptions(sizeSelect, p);
         syncOffMasterSizeFields(form);
       };
       const syncOwn = () => {
-        const opt = form.contract_id.selectedOptions[0];
-        if (opt?.dataset.ownership) form.ownership.value = opt.dataset.ownership;
+        const opt = contractSelect.selectedOptions[0];
+        if (opt?.dataset.ownership) ownershipSelect.value = opt.dataset.ownership;
       };
-      form.customer_product_id.onchange = syncSize;
-      form.size.onchange = () => syncOffMasterSizeFields(form);
-      form.contract_id.onchange = syncOwn;
+      productSelect.onchange = syncSize;
+      sizeSelect.onchange = () => syncOffMasterSizeFields(form);
+      contractSelect.onchange = syncOwn;
       syncSize(); syncOwn();
       $('#issue-cancel').onclick = () => { box.hidden = true; box.innerHTML = ''; };
       form.onsubmit = async (e) => {
@@ -3005,18 +3073,35 @@
     if (b.matches && b.matches('tr[data-roster-wearer]') && !e.target.closest('button, a, input, select, textarea')) {
       openWearerRosterDialog(b.dataset.rosterWearer).catch(error);
     }
+    if (b.dataset.rosterDetail) {
+      e.stopPropagation();
+      openWearerRosterDetail(b.dataset.rosterDetail).catch(error);
+      return;
+    }
     if (b.dataset.editWearer) {
-      const row = rows.find((x) => x.id === Number(b.dataset.editWearer))
+      e.stopPropagation();
+      const wearerId = Number(b.dataset.editWearer);
+      const row = rows.find((x) => x.id === wearerId)
         || selectedWearer
-        || (rosterDialogWearer && Number(rosterDialogWearer.id) === Number(b.dataset.editWearer) ? rosterDialogWearer : null)
-        || rosterRows.find((x) => x.id === Number(b.dataset.editWearer));
-      if (row) openEditor('wearer', row);
+        || (rosterDialogWearer && Number(rosterDialogWearer.id) === wearerId ? rosterDialogWearer : null);
+      if (row) {
+        openEditor('wearer', row);
+        return;
+      }
+      openWearerRosterEditor(wearerId).catch(error);
+      return;
     }
     if (b.dataset.rosterStatus) {
       rosterStatusTab = b.dataset.rosterStatus;
       renderWearerRosterDialog();
     }
-    if (b.id === 'issue-new-toggle') showIssueForm('new');
+    if (b.id === 'issue-new-toggle') {
+      if (!selectedWearer) {
+        notice('左の一覧から着用者を選んでから新規登録してください。');
+        return;
+      }
+      showIssueForm('new');
+    }
     if (b.id === 'issue-existing-toggle') showIssueForm('existing');
     if (b.dataset.detailLoan) {
       const loan = activeLoans.find((x) => x.id === Number(b.dataset.detailLoan));
@@ -3087,6 +3172,9 @@
   });
   $('#wearer-roster-dialog-close')?.addEventListener('click', () => {
     $('#wearer-roster-dialog')?.close();
+  });
+  $('#wearer-roster-detail-close')?.addEventListener('click', () => {
+    $('#wearer-roster-detail-dialog')?.close();
   });
   $('#search').oninput = (e) => {
     if (e.isComposing) return;

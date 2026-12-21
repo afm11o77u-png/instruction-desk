@@ -424,6 +424,13 @@ def catalog(desk,stock,user,*,can_import=False):
     data['cleaningFeeServiceTypes']=list(cleaning_fees.FEE_SERVICE_TYPES)
     product_display.schema(desk)
     data['productDisplay']=product_display.read_map(desk,[p['id'] for p in data['products']])
+    department_orders={}
+    for customer in data['customers']:
+        try:
+            department_orders[int(customer['id'])]=customer_department_orders(desk, customer['id'])
+        except Exception:
+            department_orders[int(customer['id'])]=dict(all=[], sites={})
+    data['department_orders']=department_orders
     return data
 
 
@@ -990,7 +997,89 @@ def _apply_wearer_site_filter(where, args, site_id):
     return where+' AND t.site_id = ?', args+[site_id]
 
 
-def wearer_department_candidates(c, where, args):
+def _named_department_list(cfg):
+    names=[]
+    seen=set()
+    for dep in (cfg or {}).get('departments') or []:
+        if not isinstance(dep, dict):
+            continue
+        name=str(dep.get('name') or '').strip()
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        names.append(name)
+    return names
+
+
+def customer_department_orders(desk, customer_id):
+    """概要の部署一覧順。all は会社／ライブラリ順、sites は拠点ごとの割当順。"""
+    import web_requests
+    import web_request_organizations as org
+    import web_request_department_registry as registry
+    import web_request_inheritance as inheritance
+    from common_contracts import _uses_department_library
+
+    customer_id=int(customer_id)
+    base=web_requests.read_config(desk, customer_id)
+    organization=org.read(desk)
+    sites=[n for n in organization.get('nodes') or [] if n.get('customer_id')==customer_id and n.get('kind')=='site']
+    library_on=_uses_department_library(desk, customer_id)
+    if library_on:
+        source=registry.library(desk, base).get('draft') or {}
+    else:
+        source=(base or {}).get('draft') or {}
+    all_names=_named_department_list(source)
+    by_site={}
+    for site in sites:
+        try:
+            if library_on:
+                cfg=registry.configuration(desk, base, organization, site)
+            else:
+                cfg=inheritance.resolve(desk, base, organization, site['id'])[0]
+            by_site[str(site['id'])]=_named_department_list(cfg)
+        except Exception:
+            by_site[str(site['id'])]=list(all_names)
+    return dict(all=all_names, sites=by_site)
+
+
+def overview_department_names(data, customer_id, site_id=None):
+    orders=(data or {}).get('department_orders') or {}
+    if customer_id in (None, ''):
+        return []
+    try:
+        key=int(customer_id)
+    except (TypeError, ValueError):
+        key=customer_id
+    entry=orders.get(key) or orders.get(str(key)) or {}
+    site=str(site_id or '').strip()
+    if site and site not in ('__unassigned__', 'all'):
+        names=(entry.get('sites') or {}).get(site)
+        if names is not None:
+            return [str(name).strip() for name in names if str(name or '').strip()]
+    return [str(name).strip() for name in (entry.get('all') or []) if str(name or '').strip()]
+
+
+def sort_departments_by_overview(names, overview):
+    present=[]
+    seen=set()
+    for name in names or []:
+        label=str(name or '').strip()
+        if not label or label in seen:
+            continue
+        seen.add(label)
+        present.append(label)
+    ordered=[]
+    used=set()
+    for name in overview or []:
+        label=str(name or '').strip()
+        if label and label in seen and label not in used:
+            ordered.append(label)
+            used.add(label)
+    extras=sorted(label for label in present if label not in used)
+    return ordered+extras
+
+
+def wearer_department_candidates(c, where, args, data=None, customer_id=None, site_id=None):
     """部署絞り込み前の顧客・拠点・状態範囲から、部署候補と未設定件数を返す。"""
     departments=[]
     for row in c.execute(
@@ -999,6 +1088,10 @@ def wearer_department_candidates(c, where, args):
         args,
     ):
         departments.append(row['department'])
+    departments=sort_departments_by_overview(
+        departments,
+        overview_department_names(data, customer_id, site_id),
+    )
     unassigned=c.execute(
         "SELECT count(*) FROM wearers t WHERE "+where+" AND TRIM(IFNULL(t.department,''))=''",
         args,
@@ -1177,7 +1270,12 @@ def get(path,data,params):
                 dept_where+=' AND t.status=?'
                 dept_args.append(status)
             dept_where,dept_args=_apply_wearer_site_filter(dept_where,dept_args,params.get('site_id'))
-            departments,unassigned=wearer_department_candidates(c,dept_where,dept_args)
+            departments,unassigned=wearer_department_candidates(
+                c, dept_where, dept_args,
+                data=data,
+                customer_id=params.get('customer_id') or (allowed[0] if len(allowed)==1 else None),
+                site_id=params.get('site_id'),
+            )
             result['departments']=departments
             result['department_unassigned_count']=unassigned
         return result
@@ -1340,7 +1438,12 @@ def wearer_roster(path, data, params):
                 version=wearer.get('version'),
             ))
         product_order.sort(key=lambda item: (item['name'], item['key']))
-        departments,unassigned=wearer_department_candidates(c, dept_where, dept_args)
+        departments,unassigned=wearer_department_candidates(
+            c, dept_where, dept_args,
+            data=data,
+            customer_id=customer_id,
+            site_id=params.get('site_id'),
+        )
         customer=next((x for x in (data.get('customers') or []) if x.get('id')==customer_id), None)
         return dict(
             rows=rows,
@@ -1445,7 +1548,7 @@ def wearer_roster_xlsx(path, data, params):
     for ri, row in enumerate(rows, start=1):
         rnum=ri+2
         ws.row_dimensions[rnum].height=20
-        contracts='、'.join(
+        contracts='\n'.join(
             ((k.get('name') or '')+(' / '+k['service_type'] if k.get('service_type') else '')).strip(' /')
             for k in (row.get('contracts') or [])
         ) or '未設定'
@@ -1465,7 +1568,9 @@ def wearer_roster_xlsx(path, data, params):
             cell.border=_cell_border(ci)
             cell.font=bold_font if ci==2 or (prod_start<=ci<=prod_end and val not in ('', None)) else body_font
             if ci in (1, 4, 6) or prod_start<=ci<=prod_end:
-                cell.alignment=Alignment(horizontal='center', vertical='center')
+                cell.alignment=Alignment(horizontal='center', vertical='center', wrap_text=True)
+            elif ci==5:
+                cell.alignment=Alignment(horizontal='left', vertical='center', wrap_text=True)
             else:
                 cell.alignment=Alignment(horizontal='left', vertical='center')
             if is_zebra:

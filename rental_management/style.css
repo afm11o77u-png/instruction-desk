@@ -235,6 +235,8 @@ button.danger:hover:not(:disabled){background:#fdecea}
 
 .wearers-split{display:grid;grid-template-columns:minmax(260px,340px) minmax(0,1fr);gap:16px;align-items:start}
 .wearers-list{min-width:0;min-height:0}
+.uniforms-list-actions{display:flex;justify-content:flex-start;margin:0 0 10px}
+.uniforms-list-actions[hidden]{display:none!important}
 .wearers-list .table-wrap{max-height:calc(100dvh - 280px);overflow:auto}
 .wearers-list .pagination{margin:12px 0 0}
 .wearers-list table{table-layout:fixed;font-size:13px}
@@ -253,14 +255,21 @@ button.danger:hover:not(:disabled){background:#fdecea}
 .wearers-roster-wrap th,.wearers-roster-wrap td{white-space:nowrap}
 .wearers-roster-wrap .roster-name{white-space:normal;min-width:10rem}
 .wearers-roster-wrap .roster-count{text-align:center}
+.wearers-roster-wrap .roster-contracts{white-space:normal;min-width:8rem}
+.roster-contract-line{display:block}
+.wearers-roster-wrap .roster-actions{white-space:nowrap}
+.wearers-roster-wrap .roster-actions button{margin-right:6px}
+.wearers-roster-wrap .roster-actions button:last-child{margin-right:0}
 #wearers-roster-rows tr[data-roster-wearer]{cursor:pointer}
 #wearers-roster-rows tr[data-roster-wearer]:hover{background:#e7f3ea}
 #wearers-roster-rows tr[data-roster-wearer]:focus{outline:2px solid #287050;outline-offset:-2px}
 #wearer-roster-excel{align-self:end}
-.wearer-roster-dialog-info{padding:18px 26px 8px}
-#wearer-roster-status-tabs{padding:0 26px}
-#wearer-roster-dialog-loans{margin:0 26px 24px}
+#wearer-roster-status-tabs{padding:16px 26px 0}
+#wearer-roster-dialog-loans{margin:12px 26px 24px}
 #wearer-roster-dialog{max-width:1100px}
+.wearer-roster-detail-body{padding:18px 26px 24px}
+.wearer-roster-detail-body .roster-contract-line{display:block}
+#wearer-roster-detail-dialog{max-width:760px}
 @media(max-width:960px){
   .wearers-split{grid-template-columns:minmax(0,1fr)}
   .wearers-list .table-wrap,.wearers-split>.uniforms-panel{max-height:none}
