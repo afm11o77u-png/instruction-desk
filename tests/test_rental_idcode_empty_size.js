@@ -192,7 +192,7 @@ async function boot(url) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261222_roster_ui_dept_order'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261222_roster_table_layout'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
 
   const helperSrc = APP.match(/function isOffMasterSize\(customerProductId, size, customItemKey\) \{[\s\S]*?\n  function sizeWithBadge\(size, customerProductId, customItemKey\) \{[\s\S]*?\n  \}/)

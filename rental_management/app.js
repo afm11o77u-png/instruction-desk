@@ -2014,24 +2014,33 @@
     const body = $('#wearers-roster-rows');
     if (!head || !body) return;
     const products = rosterProducts || [];
-    head.innerHTML = '<tr><th>名前</th><th>在籍状態</th><th>利用契約</th>'
-      + products.map((p) => '<th>' + esc(p.name) + '（サイズ）</th><th>枚数</th>').join('')
-      + '<th>操作</th></tr>';
+    const groupClass = (index) => (index % 2 === 1 ? ' product-group-alt' : '');
+    head.innerHTML = '<tr>'
+      + '<th rowspan="2">名前</th><th rowspan="2">在籍状態</th><th rowspan="2">利用契約</th>'
+      + products.map((p, i) => '<th colspan="2" class="roster-product-group' + groupClass(i) + '">' + esc(p.name) + '</th>').join('')
+      + '<th rowspan="2" class="roster-actions-head">操作</th></tr>'
+      + '<tr>'
+      + products.map((_, i) => '<th class="roster-subhead roster-size-col' + groupClass(i) + '">サイズ</th><th class="roster-subhead roster-count-col' + groupClass(i) + '">枚数</th>').join('')
+      + '</tr>';
     const colspan = 4 + products.length * 2;
     body.innerHTML = rosterRows.length
       ? rosterRows.map((r) => {
         const byKey = new Map((r.items || []).map((item) => [item.key, item]));
         const unreturned = Number(r.unreturned_count || 0);
-        const productCells = products.map((p) => {
+        const department = String(r.department || '').trim();
+        const productCells = products.map((p, i) => {
           const item = byKey.get(p.key);
-          if (!item) return '<td></td><td class="roster-count"></td>';
-          return '<td>' + esc(item.size_label || '') + '</td><td class="roster-count">' + esc(item.count) + '</td>';
+          const alt = groupClass(i);
+          if (!item) return '<td class="roster-size-col' + alt + '"></td><td class="roster-count roster-count-col' + alt + '"></td>';
+          return '<td class="roster-size-col' + alt + '">' + esc(item.size_label || '') + '</td><td class="roster-count roster-count-col' + alt + '">' + esc(item.count) + '</td>';
         }).join('');
         const editBtn = catalog.canWrite
           ? `<button type="button" data-edit-wearer="${r.id}">編集</button>`
           : '';
         return `<tr data-roster-wearer="${r.id}" tabindex="0">`
-          + `<td class="roster-name"><strong>${esc(r.name)}</strong>`
+          + `<td class="roster-name">`
+          + (department ? `<span class="roster-dept">${esc(department)}</span>` : '')
+          + `<strong>${esc(r.name)}</strong>`
           + (r.kana ? '<small>' + esc(r.kana) + '</small>' : '')
           + (unreturned ? '<span class="badge unreturned-badge">未返却 ' + esc(unreturned) + '</span>' : '')
           + `</td>`
