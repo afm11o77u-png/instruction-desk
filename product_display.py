@@ -222,7 +222,9 @@ def apply_shared_uniform_names(cfg, names):
 
 def save_customer_request(c, user, d, handles):
     """③の表示名保存。customer_id と display_name があるとき顧客別共通表示名へ書く。"""
-    if not (user and (user.get('role') == 'owner' or user.get('manage'))):
+    # session_user() は sqlite3.Row を返す。Row には .get がないので辞書に揃える。
+    u = dict(user) if user is not None else {}
+    if not (u.get('role') == 'owner' or u.get('manage')):
         raise PermissionError('表示名・写真の設定は主管理者・管理者が行ってください。')
     raw_cid = d.get('customer_id')
     if type(raw_cid) is int:
