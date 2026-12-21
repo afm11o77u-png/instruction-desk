@@ -15,11 +15,13 @@ const HTML = HTML_RAW.replace(/<script[\s\S]*?<\/script>/g, '')
 const customers = [
   { id: 1, name: 'ダミー顧客甲', kana: 'ダミーコウ' },
   { id: 2, name: 'ダミー顧客乙', kana: 'ダミーオツ' },
+  { id: 3, name: 'ダミー顧客丙', kana: 'ダミーヘイ' },
 ]
 const sites = [
   { id: 'site-a', customer_id: 1, name: '本店' },
   { id: 'site-b', customer_id: 1, name: '札幌店' },
   { id: 'site-d', customer_id: 2, name: '函館店' },
+  { id: 'site-e', customer_id: 3, name: '旭川店' },
 ]
 const products = [{ id: 1, code: 'P1', name: '作業ズボン', color: '紺', sizes: ['M'] }]
 const handles = [{ id: 10, customer_id: 1, product_id: 1, embroidery: '' }]
@@ -66,6 +68,22 @@ const wearers = [
     department: '',
     status: '在籍',
     site_id: 'site-a',
+    notes: '',
+    contracts: [],
+    contract_ids: [],
+    loan_count: 0,
+    version: 1,
+  },
+  {
+    id: 10,
+    customer_id: 3,
+    name: 'ダミー未設定',
+    employee_code: 'E10',
+    staff_code: '',
+    kana: '',
+    department: '',
+    status: '在籍',
+    site_id: 'site-e',
     notes: '',
     contracts: [],
     contract_ids: [],
@@ -124,6 +142,10 @@ async function settle() {
 
 function listCalls(state) {
   return state.recordCalls.filter((c) => c.entity === 'wearers' && !c.id)
+}
+
+function rosterCalls(state) {
+  return state.rosterCalls
 }
 
 function optionNames(document) {
@@ -195,7 +217,9 @@ function makeFetch(state) {
         status: q.get('status'),
         siteId: q.get('site_id'),
         department: q.get('department'),
+        q: q.get('q'),
       }
+      state.rosterCalls.push(call)
       const extra = departmentPayload(call)
       const rows = filteredWearers(call).map((w) => ({
         ...w,
@@ -267,7 +291,7 @@ function makeFetch(state) {
 }
 
 async function boot(search) {
-  const state = { calls: [], recordCalls: [] }
+  const state = { calls: [], recordCalls: [], rosterCalls: [] }
   const dom = new JSDOM(HTML, { url: 'http://local' + search, runScripts: 'outside-only' })
   const { window } = dom
   window.HTMLDialogElement.prototype.showModal = function showModal() { this.open = true }
@@ -296,11 +320,21 @@ async function boot(search) {
   const { $, document, state, window } = ctx
   assert.strictEqual($('#ledger').hidden, false)
   assert.strictEqual($('#wearer-department-wrap').hidden, false)
-  assert.strictEqual($('#wearer-department-btn').textContent, '部署：すべて ▾')
+  assert.strictEqual($('#wearer-department-btn').textContent, '部署：総務部 ▾')
   const first = listCalls(state).at(-1)
-  assert.strictEqual(first.department, 'all')
+  assert.strictEqual(first.department, '総務部')
   assert.strictEqual(first.siteId, 'site-a')
   assert.strictEqual(first.page, '1')
+  assert.ok(listCalls(state).some((c) => c.department === 'all'))
+  assert.ok(document.querySelector('[data-select-wearer="8"]'))
+  assert.ok(!document.querySelector('[data-select-wearer="7"]'))
+  assert.ok(!document.querySelector('[data-select-wearer="9"]'))
+
+  $('#wearer-department-btn').click()
+  document.querySelector('#wearer-department-options [data-wearer-department="all"]').click()
+  await settle()
+  assert.strictEqual($('#wearer-department-btn').textContent, '部署：すべて ▾')
+  assert.strictEqual(listCalls(state).at(-1).department, 'all')
 
   document.querySelector('[data-select-wearer="7"]').click()
   await settle()
@@ -321,6 +355,32 @@ async function boot(search) {
   const detail = $('#detail-body').textContent
   assert.ok(detail.includes('P1 / 作業ズボン / 紺 / 加工なし'), detail)
   $('#detail-close').click()
+  await settle()
+
+  $('#search').value = 'ダミー'
+  $('#search').dispatchEvent(new window.Event('input', { bubbles: true }))
+  await settle()
+  await new Promise((r) => setTimeout(r, 300))
+  await settle()
+  assert.strictEqual($('#wearer-department-btn').textContent, '部署：すべて ▾')
+  assert.strictEqual(listCalls(state).at(-1).department, 'all')
+  $('#search').value = ''
+  $('#search').dispatchEvent(new window.Event('input', { bubbles: true }))
+  await settle()
+  await new Promise((r) => setTimeout(r, 300))
+  await settle()
+  assert.strictEqual($('#wearer-department-btn').textContent, '部署：すべて ▾')
+
+  document.querySelector('.rental-menu [data-tab="wearers_roster"]').click()
+  await settle()
+  assert.strictEqual($('#wearer-department-btn').textContent, '部署：すべて ▾')
+  assert.strictEqual(rosterCalls(state).at(-1).department, 'all')
+  document.querySelector('.rental-menu [data-tab="uniforms"]').click()
+  await settle()
+  assert.strictEqual($('#wearer-department-btn').textContent, '部署：すべて ▾')
+  assert.strictEqual(listCalls(state).at(-1).department, 'all')
+
+  document.querySelector('[data-select-wearer="7"]').click()
   await settle()
 
   $('#wearer-department-btn').click()
@@ -388,8 +448,21 @@ async function boot(search) {
   assert.ok(!listCalls(home.state).length)
 
   const roster = await boot('/rental/wearers?customer_id=1')
+  assert.strictEqual(roster.$('#wearer-department-btn').textContent, '部署：総務部 ▾')
+  assert.strictEqual(rosterCalls(roster.state).at(-1).department, '総務部')
+  assert.ok(roster.document.querySelector('[data-roster-wearer="8"]'))
+  assert.ok(!roster.document.querySelector('[data-roster-wearer="7"]'))
   roster.$('#wearer-department-btn').click()
   assert.deepStrictEqual(optionNames(roster.document).map((x) => x.name), ['総務部', '営業部', '未設定', 'すべて'])
+
+  const unassignedOnly = await boot('/rental/uniforms?customer_id=3')
+  assert.strictEqual(unassignedOnly.$('#wearer-department-btn').textContent, '部署：未設定 ▾')
+  assert.strictEqual(listCalls(unassignedOnly.state).at(-1).department, '__empty__')
+  assert.ok(unassignedOnly.document.querySelector('[data-select-wearer="10"]'))
+
+  const emptyCustomer = await boot('/rental/uniforms?customer_id=2')
+  assert.strictEqual(emptyCustomer.$('#wearer-department-btn').textContent, '部署：すべて ▾')
+  assert.strictEqual(listCalls(emptyCustomer.state).at(-1).department, 'all')
 
   console.log('ok')
 })().catch((err) => {

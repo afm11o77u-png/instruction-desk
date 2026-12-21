@@ -262,14 +262,17 @@ button.danger:hover:not(:disabled){background:#fdecea}
 .wearers-roster-wrap th.roster-subhead,.wearers-roster-wrap .roster-size-col,.wearers-roster-wrap .roster-count-col{text-align:center;padding:6px 6px}
 .wearers-roster-wrap th.roster-product-group,.wearers-roster-wrap th.roster-size-col,.wearers-roster-wrap td.roster-size-col{border-left:2px solid #c9d8cf}
 .wearers-roster-wrap th.roster-count-col,.wearers-roster-wrap td.roster-count-col{border-left:1px solid #e3ebe5}
-.wearers-roster-wrap th.roster-actions-head,.wearers-roster-wrap td.roster-actions{border-left:2px solid #c9d8cf}
 .wearers-roster-wrap .product-group-alt{background:rgba(35,108,74,0.04)}
 .wearers-roster-wrap .roster-actions{white-space:nowrap}
 .wearers-roster-wrap .roster-actions button{margin-right:6px}
 .wearers-roster-wrap .roster-actions button:last-child{margin-right:0}
+.wearers-roster-wrap th.roster-actions-head,.wearers-roster-wrap td.roster-actions{position:sticky;right:0;z-index:2;border-left:2px solid #c9d8cf;box-shadow:-4px 0 8px -4px rgba(0,0,0,.12)}
+.wearers-roster-wrap th.roster-actions-head{z-index:3;background:#eef4ef}
+.wearers-roster-wrap td.roster-actions{background:#fff}
 #wearers-roster-rows tr[data-roster-wearer]{cursor:pointer}
 #wearers-roster-rows tr[data-roster-wearer]:hover{background:#e7f3ea}
 #wearers-roster-rows tr[data-roster-wearer]:hover td{background:#e7f3ea}
+#wearers-roster-rows tr[data-roster-wearer]:hover td.roster-actions{background:#e7f3ea}
 #wearers-roster-rows tr[data-roster-wearer]:focus{outline:2px solid #287050;outline-offset:-2px}
 #wearer-roster-excel{align-self:end}
 #wearer-roster-status-tabs{padding:16px 26px 0}
