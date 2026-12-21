@@ -212,26 +212,45 @@ function printedDoc(doc) {
   if (preview && !preview.hidden) doc.querySelector('#list-preview-print').click()
   const frame = doc.querySelector('#customer-list-frame')
   assert.ok(frame)
-  assert.strictEqual(frame.style.width, '190mm')
-  assert.strictEqual(frame.style.height, '277mm')
+  assert.strictEqual(frame.style.width, '196mm')
+  assert.strictEqual(frame.style.height, '283mm')
   frame.contentWindow.print = () => {}
   return frame.contentDocument
 }
 
 function assertPrintTableFitsPage(doc) {
   const css = doc.querySelector('style').textContent.replace(/\s+/g, '')
-  assert.ok(css.includes('@page{size:A4portrait;margin:10mm}'))
+  assert.ok(css.includes('@page{size:A4portrait;margin:7mm}'))
   assert.ok(css.includes('box-sizing:border-box'))
-  assert.ok(css.includes('body{width:190mm;max-width:100%'))
-  assert.ok(css.includes('table{width:calc(100%-1px);border-collapse:collapse;table-layout:fixed}'))
-  assert.ok(css.includes('col.name{width:60%}'))
-  assert.ok(css.includes('col.place{width:40%}'))
+  assert.ok(css.includes('body{width:196mm;max-width:100%'))
+  assert.ok(css.includes('.sheet{height:283mm;overflow:hidden;display:flex;flex-direction:column}'))
+  assert.ok(css.includes('table{width:100%;border-collapse:collapse;table-layout:fixed}'))
+  assert.ok(css.includes('col.name{width:64%}'))
+  assert.ok(css.includes('col.place{width:36%}'))
+  assert.ok(css.includes('border:0.6ptsolid#3e5649'))
   assert.ok(css.includes('overflow-wrap:anywhere'))
   assert.ok(css.includes('word-break:break-all'))
+  assert.ok(css.includes('.title{font-size:13pt'))
+  assert.ok(css.includes('.date{font-size:9.5pt'))
   assert.ok(!css.includes('min-width'))
   assert.ok(!css.includes('text-overflow'))
+  assert.ok(!css.includes('th.banner'))
+  assert.strictEqual(doc.querySelectorAll('.sheet').length, 1)
   assert.strictEqual(doc.querySelectorAll('col.name').length, doc.querySelectorAll('table').length)
   assert.strictEqual(doc.querySelectorAll('col.place').length, doc.querySelectorAll('table').length)
+}
+
+function dummyCustomers(count) {
+  return Array.from({length: count}, (_, i) => ({id: 'c-d' + i, name: 'ダミー顧客' + String(i + 1).padStart(2, '0')}))
+}
+
+function previewNames(root) {
+  return [...root.querySelectorAll('tbody tr')].map((tr) => tr.querySelector('td .edit, td').textContent.replace(/×/g, '').trim())
+}
+
+function expectedCellPt(mm) {
+  const t = (mm - 3.5) / (14 - 3.5)
+  return Math.round(Math.min(11, Math.max(6, 6 + 5 * t)) * 10) / 10
 }
 
 ;(async () => {
@@ -613,11 +632,16 @@ function assertPrintTableFitsPage(doc) {
       assert.strictEqual(doc.querySelector('#customer-list-frame'), null)
       const sheet = doc.querySelector('#list-preview-page')
       assert.strictEqual(sheet.querySelector('.title').textContent, '石狩倉庫2F 顧客一覧')
+      assert.strictEqual(sheet.querySelector('.title').getAttribute('contenteditable'), 'true')
+      assert.strictEqual(sheet.querySelector('.date').getAttribute('contenteditable'), 'true')
+      assert.strictEqual(sheet.querySelectorAll('table').length, 2)
       assert.strictEqual(sheet.querySelectorAll('tbody tr').length, 2)
-      assert.strictEqual(sheet.querySelectorAll('.list-col-x').length, 2)
+      assert.strictEqual(sheet.querySelectorAll('.list-col-x').length, 4)
       const slider = doc.querySelector('#list-row-height')
-      assert.strictEqual(slider.value, '10.3')
-      assert.strictEqual(sheet.dataset.cellPt, '14')
+      assert.strictEqual(slider.min, '3.5')
+      assert.strictEqual(slider.max, '14')
+      assert.strictEqual(slider.value, '14')
+      assert.strictEqual(sheet.dataset.cellPt, '11')
       const setMm = (mm) => {
         slider.value = String(mm)
         slider.dispatchEvent(new page.window.Event('input', {bubbles: true}))
@@ -626,28 +650,29 @@ function assertPrintTableFitsPage(doc) {
       const mid = Number(sheet.dataset.cellPt)
       setMm(6.2)
       const low = Number(sheet.dataset.cellPt)
-      assert.ok(low < mid && mid < 14, low + ',' + mid)
-      assert.ok(Math.abs(mid / 14 - 8.2 / 10.3) < 0.02, mid)
-      assert.ok(Math.abs(low / 14 - 6.2 / 10.3) < 0.02, low)
+      assert.ok(low < mid && mid < 11, low + ',' + mid)
+      assert.strictEqual(mid, expectedCellPt(8.2))
+      assert.strictEqual(low, expectedCellPt(6.2))
       setMm(16)
-      assert.strictEqual(sheet.dataset.cellPt, '14')
-      setMm(5.2)
-      assert.ok(Number(sheet.dataset.cellPt) >= 7)
+      assert.strictEqual(sheet.dataset.cellPt, '11')
+      setMm(3.5)
+      assert.ok(Number(sheet.dataset.cellPt) >= 6)
       assert.strictEqual(sheet.querySelector('.title').style.fontSize, '')
       assert.strictEqual(sheet.querySelector('.date').style.fontSize, '')
       doc.querySelector('#list-preview-reset').click()
       assert.strictEqual(sheet.querySelectorAll('tbody tr').length, 2)
-      assert.strictEqual(slider.value, '10.3')
-      assert.strictEqual(sheet.dataset.cellPt, '14')
+      assert.strictEqual(slider.value, '14')
+      assert.strictEqual(sheet.dataset.cellPt, '11')
       doc.querySelector('#list-row-dec').click()
-      assert.strictEqual(slider.value, '9.8')
-      assert.ok(Number(sheet.dataset.cellPt) < 14)
+      assert.strictEqual(slider.value, '13.5')
+      assert.ok(Number(sheet.dataset.cellPt) < 11)
       doc.querySelector('#list-row-inc').click()
-      assert.strictEqual(slider.value, '10.3')
-      assert.strictEqual(sheet.dataset.cellPt, '14')
+      assert.strictEqual(slider.value, '14')
+      assert.strictEqual(sheet.dataset.cellPt, '11')
       const gone = [...sheet.querySelectorAll('tbody tr')].find((tr) => tr.textContent.includes('ダミー消す'))
       gone.querySelector('.list-row-x').click()
       assert.strictEqual(sheet.querySelectorAll('tbody tr').length, 1)
+      assert.strictEqual(sheet.querySelectorAll('table').length, 1)
       assert.ok(!sheet.textContent.includes('ダミー消す'))
       sheet.querySelector('.title').textContent = '仮の見出し'
       sheet.querySelector('.date').textContent = '2099/01/02'
@@ -663,8 +688,9 @@ function assertPrintTableFitsPage(doc) {
       assert.ok(shown.querySelector('tbody td').innerHTML.includes('ダミー残す<br>改行'))
       assert.ok(!shown.body.textContent.includes('ダミー消す'))
       assert.ok(css.includes('font-size:' + pt + 'pt'))
-      assert.ok(css.includes('.title{font-size:18pt'))
-      assert.ok(css.includes('.date{font-size:14pt'))
+      assert.ok(css.includes('.title{font-size:13pt'))
+      assert.ok(css.includes('.date{font-size:9.5pt'))
+      assertPrintTableFitsPage(shown)
       assert.strictEqual(shown.querySelector('button'), null)
       assert.ok(!shown.documentElement.innerHTML.includes('×'))
       assert.ok(!shown.documentElement.innerHTML.includes('contenteditable'))
@@ -693,10 +719,158 @@ function assertPrintTableFitsPage(doc) {
       doc.querySelector('#customer-list-print').click()
       assert.strictEqual(sheet.querySelector('.title').textContent, '石狩倉庫2F 顧客一覧')
       assert.strictEqual(sheet.querySelectorAll('tbody tr').length, 2)
-      assert.strictEqual(sheet.querySelectorAll('.list-col-x').length, 2)
+      assert.strictEqual(sheet.querySelectorAll('table').length, 2)
+      assert.strictEqual(sheet.querySelectorAll('.list-col-x').length, 4)
       assert.strictEqual(keep.textContent, 'ダミー残す')
       assert.strictEqual(drop.textContent, 'ダミー消す')
       assert.strictEqual(posts().length, beforePosts)
+    } finally {
+      if (prevCustomers === undefined) delete host.customers
+      else host.customers = prevCustomers
+    }
+  }
+  {
+    // 2件以上は左右2段組。前半が左、後半が右で、両方に列見出しがある。
+    const host = ishikari.data.blocks[0]
+    const prevCustomers = host.customers
+    host.customers = [
+      {id: 'c-a', name: 'ダミーあさ'},
+      {id: 'c-b', name: 'ダミーなつ'},
+      {id: 'c-c', name: 'ダミーそら'},
+      {id: 'c-d', name: 'ダミーうみ'},
+    ]
+    try {
+      const ordered = warehouseCustomerRows([{text: '石狩ダミー', customers: host.customers}]).rows.map((row) => row.name)
+      const split = Math.ceil(ordered.length / 2)
+      const page = mount('')
+      await settle()
+      const doc = page.window.document
+      doc.querySelector('#customer-list-print').click()
+      const sheet = doc.querySelector('#list-preview-page')
+      const tables = [...sheet.querySelectorAll('table')]
+      assert.strictEqual(tables.length, 2)
+      assert.ok(sheet.querySelector('.cols'))
+      assert.deepStrictEqual(previewNames(tables[0]), ordered.slice(0, split))
+      assert.deepStrictEqual(previewNames(tables[1]), ordered.slice(split))
+      assert.strictEqual(tables[0].querySelectorAll('th.col').length, 2)
+      assert.strictEqual(tables[1].querySelectorAll('th.col').length, 2)
+      assert.strictEqual(tables[0].querySelector('th.col').textContent.replace('×', ''), '顧客名')
+      assert.strictEqual(tables[1].querySelector('th.col').textContent.replace('×', ''), '顧客名')
+      const shown = printedDoc(doc)
+      const printed = [...shown.querySelectorAll('table')]
+      assert.strictEqual(printed.length, 2)
+      assert.ok(shown.querySelector('.cols'))
+      assert.deepStrictEqual(previewNames(printed[0]), ordered.slice(0, split))
+      assert.deepStrictEqual(previewNames(printed[1]), ordered.slice(split))
+      assert.strictEqual(printed[0].querySelectorAll('th.col').length, 2)
+      assert.strictEqual(printed[1].querySelectorAll('th.col').length, 2)
+      assertPrintTableFitsPage(shown)
+      const css = shown.querySelector('style').textContent.replace(/\s+/g, '')
+      assert.ok(css.includes('grid-template-columns:1fr1fr'))
+      assert.ok(css.includes('gap:3.5mm'))
+    } finally {
+      if (prevCustomers === undefined) delete host.customers
+      else host.customers = prevCustomers
+    }
+  }
+  {
+    // 件数が多いときは行高と文字を自動で小さくし、A4縦1枚の印刷CSSを出す。
+    const host = ishikari.data.blocks[0]
+    const prevCustomers = host.customers
+    try {
+      for (const count of [40, 80]) {
+        host.customers = dummyCustomers(count)
+        const page = mount('')
+        await settle()
+        const doc = page.window.document
+        doc.querySelector('#customer-list-print').click()
+        const sheet = doc.querySelector('#list-preview-page')
+        const slider = doc.querySelector('#list-row-height')
+        const rowMm = Number(slider.value)
+        const cellPt = Number(sheet.dataset.cellPt)
+        const perCol = Math.ceil(count / 2)
+        const fitted = Math.min(14, Math.max(3.5, Math.round((274 / (perCol + 1)) * 10) / 10))
+        assert.strictEqual(rowMm, fitted, count + ':' + rowMm)
+        assert.ok(rowMm < 14, count + ':' + rowMm)
+        assert.ok(cellPt < 11, count + ':' + cellPt)
+        assert.strictEqual(cellPt, expectedCellPt(rowMm))
+        assert.strictEqual(sheet.querySelectorAll('table').length, 2)
+        assert.strictEqual(sheet.querySelectorAll('tbody tr').length, count)
+        const shown = printedDoc(doc)
+        const css = shown.querySelector('style').textContent.replace(/\s+/g, '')
+        assert.ok(css.includes('@page{size:A4portrait;margin:7mm}'))
+        assert.ok(css.includes('.sheet{height:283mm;overflow:hidden;display:flex;flex-direction:column}'))
+        assert.ok(css.includes('height:' + rowMm + 'mm'))
+        assert.ok(css.includes('font-size:' + cellPt + 'pt'))
+        assert.strictEqual(shown.querySelectorAll('.sheet').length, 1)
+        assert.strictEqual(shown.querySelectorAll('table').length, 2)
+        assertPrintTableFitsPage(shown)
+        doc.querySelector('#list-preview-close').click()
+      }
+      host.customers = dummyCustomers(80)
+      const page = mount('')
+      await settle()
+      const doc = page.window.document
+      doc.querySelector('#customer-list-print').click()
+      const row80 = Number(doc.querySelector('#list-row-height').value)
+      const pt80 = Number(doc.querySelector('#list-preview-page').dataset.cellPt)
+      doc.querySelector('#list-preview-close').click()
+      host.customers = dummyCustomers(40)
+      const page40 = mount('')
+      await settle()
+      page40.window.document.querySelector('#customer-list-print').click()
+      const row40 = Number(page40.window.document.querySelector('#list-row-height').value)
+      const pt40 = Number(page40.window.document.querySelector('#list-preview-page').dataset.cellPt)
+      assert.ok(row80 < row40, row80 + ',' + row40)
+      assert.ok(pt80 < pt40, pt80 + ',' + pt40)
+    } finally {
+      if (prevCustomers === undefined) delete host.customers
+      else host.customers = prevCustomers
+    }
+  }
+  {
+    // 2段組プレビューの編集・行削除・列削除は、左右の順番を保ったまま印刷HTMLへ戻る。
+    const host = ishikari.data.blocks[0]
+    const prevCustomers = host.customers
+    host.customers = [
+      {id: 'c-a', name: 'ダミーあさ'},
+      {id: 'c-b', name: 'ダミーなつ'},
+      {id: 'c-c', name: 'ダミーそら'},
+      {id: 'c-d', name: 'ダミーうみ'},
+    ]
+    try {
+      const ordered = warehouseCustomerRows([{text: '石狩ダミー', customers: host.customers}]).rows.map((row) => row.name)
+      const page = mount('')
+      await settle()
+      const doc = page.window.document
+      doc.querySelector('#customer-list-print').click()
+      const sheet = doc.querySelector('#list-preview-page')
+      const tables = [...sheet.querySelectorAll('table')]
+      assert.strictEqual(tables.length, 2)
+      tables[0].querySelector('tbody .edit').textContent = 'ダミー左編集'
+      tables[1].querySelector('tbody tr td:nth-child(2) .edit').textContent = '右の場所'
+      const rightDrop = tables[1].querySelector('tbody tr')
+      const dropped = rightDrop.querySelector('td .edit').textContent
+      rightDrop.querySelector('.list-row-x').click()
+      assert.ok(!sheet.textContent.includes(dropped))
+      const remain = ordered.filter((name) => name !== dropped)
+      remain[0] = 'ダミー左編集'
+      const rightPlace = [...sheet.querySelectorAll('table')][1].querySelector('tbody tr td:nth-child(2) .edit')
+      if (rightPlace) rightPlace.textContent = '右の場所'
+      const placeX = [...sheet.querySelectorAll('table')][1].querySelector('.list-col-x[data-idx="1"]')
+      placeX.click()
+      assert.strictEqual(sheet.querySelectorAll('table').length, 2)
+      assert.strictEqual(sheet.querySelectorAll('th.col').length, 2)
+      assert.ok(sheet.querySelector('col.only'))
+      const shown = printedDoc(doc)
+      assert.strictEqual(shown.querySelectorAll('table').length, 2)
+      assert.deepStrictEqual(previewNames(shown.querySelectorAll('table')[0]), remain.slice(0, Math.ceil(remain.length / 2)))
+      assert.deepStrictEqual(previewNames(shown.querySelectorAll('table')[1]), remain.slice(Math.ceil(remain.length / 2)))
+      assert.ok(shown.body.textContent.includes('ダミー左編集'))
+      assert.ok(!shown.body.textContent.includes(dropped))
+      assert.ok(!shown.body.textContent.includes('在庫場所'))
+      assert.ok(!shown.body.textContent.includes('石狩ダミー'))
+      assert.strictEqual(shown.querySelectorAll('col.only').length, 2)
     } finally {
       if (prevCustomers === undefined) delete host.customers
       else host.customers = prevCustomers
