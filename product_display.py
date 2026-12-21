@@ -166,6 +166,19 @@ def save_nested(c, nested):
     return out
 
 
+def _shared_name_of(names, hid):
+    if hid in (None, '', 0) or not names:
+        return ''
+    try:
+        key = str(int(hid))
+    except (TypeError, ValueError):
+        return ''
+    shared = names.get(key)
+    if shared is None:
+        shared = names.get(int(hid)) if str(hid).isdigit() else None
+    return shared.strip() if isinstance(shared, str) else ''
+
+
 def fill_empty_uniform_names(cfg, names):
     """uniforms[].display_name が空欄のときだけ共通表示名を補完する。既存入力は残す。"""
     if not isinstance(cfg, dict) or not names:
@@ -182,16 +195,67 @@ def fill_empty_uniform_names(cfg, names):
                 current = uniform.get('display_name')
                 if isinstance(current, str) and current.strip():
                     continue
-                hid = uniform.get('customer_product_id')
-                if hid in (None, '', 0):
-                    continue
-                try:
-                    key = str(int(hid))
-                except (TypeError, ValueError):
-                    continue
-                shared = names.get(key)
-                if shared is None:
-                    shared = names.get(int(hid)) if str(hid).isdigit() else None
-                if isinstance(shared, str) and shared.strip():
-                    uniform['display_name'] = shared.strip()
+                shared = _shared_name_of(names, uniform.get('customer_product_id'))
+                if shared:
+                    uniform['display_name'] = shared
     return cfg
+
+
+def apply_shared_uniform_names(cfg, names):
+    """共通表示名がある制服は、既存の display_name があってもレスポンス上で上書きする。"""
+    if not isinstance(cfg, dict) or not names:
+        return cfg
+    for dep in cfg.get('departments') or []:
+        if not isinstance(dep, dict):
+            continue
+        for contract in dep.get('contracts') or []:
+            if not isinstance(contract, dict):
+                continue
+            for uniform in contract.get('uniforms') or []:
+                if not isinstance(uniform, dict):
+                    continue
+                shared = _shared_name_of(names, uniform.get('customer_product_id'))
+                if shared:
+                    uniform['display_name'] = shared
+    return cfg
+
+
+def save_customer_request(c, user, d, handles):
+    """③の表示名保存。customer_id と display_name があるとき顧客別共通表示名へ書く。"""
+    if not (user and (user.get('role') == 'owner' or user.get('manage'))):
+        raise PermissionError('表示名・写真の設定は主管理者・管理者が行ってください。')
+    raw_cid = d.get('customer_id')
+    if type(raw_cid) is int:
+        cid = raw_cid
+    elif isinstance(raw_cid, str) and raw_cid.isdigit():
+        cid = int(raw_cid)
+    else:
+        raise ValueError('会社を選んでください。')
+    name = clean_name(d.get('display_name'))
+    customer_handles = [h for h in (handles or []) if h.get('customer_id') == cid]
+    hid = d.get('customer_product_id')
+    pid = d.get('product_id')
+    if hid not in (None, ''):
+        try:
+            hid = int(hid)
+        except (TypeError, ValueError) as e:
+            raise ValueError('商品ハンドルを確認してください。') from e
+        if not any(h.get('id') == hid for h in customer_handles):
+            raise ValueError('この顧客の制服を選んでください。')
+        targets = [hid]
+    elif pid not in (None, ''):
+        try:
+            pid = int(pid)
+        except (TypeError, ValueError) as e:
+            raise ValueError('商品を選んでください。') from e
+        targets = [h['id'] for h in customer_handles if h.get('product_id') == pid]
+        if not targets:
+            raise ValueError('この顧客の制服を選んでください。')
+    else:
+        raise ValueError('商品を選んでください。')
+    save_map(c, cid, {target: name for target in targets})
+    c.commit()
+    nested = read_nested(c, cid)
+    if str(cid) not in nested:
+        nested[str(cid)] = {}
+    return nested

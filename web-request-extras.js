@@ -1,4 +1,4 @@
-/* WEB依頼：商品ごとのWEB表示名・写真（WEB依頼の設定 ②）と、依頼画面の「＋ 制服を追加」（手入力）。
+/* WEB依頼：顧客別の共通表示名・写真（WEB依頼の設定 ③）と、依頼画面の「＋ 制服を追加」（手入力）。
    request-web.html は変更せず、この JS で画面を組み立てる。 */
 (function (root, factory) {
   const api = factory();
@@ -11,9 +11,10 @@
   const MANUAL_LIMITS = { name: 100, code: 60, color: 40, size: 40, processing: 200, note: 300 };
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-  /* 顧客向けの商品名：契約の表示名 → 商品のWEB表示名 → 在庫の商品名 */
-  function resolveName(contractName, productName, stockName) {
-    for (const v of [contractName, productName, stockName]) if (typeof v === 'string' && v.trim()) return v.trim();
+  /* 顧客向けの商品名：顧客別共通表示名 → 旧契約別表示名 → 旧全顧客共通WEB表示名 → 在庫の商品名 */
+  function resolveName(sharedName, contractName, productName, stockName) {
+    const values = arguments.length >= 4 ? [sharedName, contractName, productName, stockName] : [sharedName, contractName, productName];
+    for (const v of values) if (typeof v === 'string' && v.trim()) return v.trim();
     return '';
   }
   function photoUrl(productId, display) {
@@ -86,7 +87,22 @@
       for (const k of Object.keys(v)) if (k !== 'uniforms') walk(v[k]);
     };
     for (const p of [...(data.profiles || []), ...(data.scopeProfiles || [])]) if (p && p.customer_id === cid) walk(p);
+    const shared = (data.customerProductDisplay || {})[String(cid)] || {};
+    for (const hid of Object.keys(shared)) {
+      const pid = handles.get(Number(hid));
+      if (Number.isInteger(pid)) ids.add(pid);
+    }
     return ids;
+  }
+
+  function customerSharedName(data, cid, productId) {
+    const maps = (data.customerProductDisplay || {})[String(cid)] || {};
+    for (const h of data.handles || []) {
+      if (h.customer_id !== cid || h.product_id !== productId) continue;
+      const name = maps[String(h.id)] || maps[h.id];
+      if (typeof name === 'string' && name.trim()) return name.trim();
+    }
+    return '';
   }
 
   /* ---------- 画面（ブラウザーのみ） ---------- */
@@ -109,7 +125,7 @@
     sec = document.createElement('section');
     sec.id = 'web-product-display';
     sec.className = 'request-record web-product-display';
-    sec.innerHTML = '<h3>制服の表示名・写真</h3><p class="small">お客さんの依頼画面に出す商品名と写真を、商品ごとに設定します。同じ商品を使うすべての会社で共通です。↑↓で依頼画面の並び順（左上から右へ）を変えられます（会社ごと）。表示名が空欄のときは在庫の商品名、写真がないときは今のイラストを表示します。社内の画面・指示書・在庫は元の商品名のままです。</p><input id="web-product-display-search" type="search" placeholder="商品名・品番で絞り込み" aria-label="商品を絞り込み"><div id="web-product-display-list"></div>';
+    sec.innerHTML = '<h3>制服の表示名・写真</h3><p class="small">この会社専用の商品表示名です。ユニフォーム管理とWEB依頼で共通です。↑↓で依頼画面の並び順（左上から右へ）を変えられます（会社ごと）。表示名が空欄のときは従来のWEB表示名、それもなければ在庫の商品名を使います。写真がないときは今のイラストを表示します。</p><input id="web-product-display-search" type="search" placeholder="商品名・品番で絞り込み" aria-label="商品を絞り込み"><div id="web-product-display-list"></div>';
     anchor.after(sec);
     sec.querySelector('#web-product-display-search').oninput = renderProductSection;
     sec.addEventListener('click', onProductClick);
@@ -160,13 +176,15 @@
     const ids = usedProductIds(data, cid);
     const term = ($('#web-product-display-search').value || '').trim().toLowerCase();
     const display = data.productDisplay || {};
-    const rows = orderedProducts(data, cid, ids).filter((p) => !term || (p.name + ' ' + p.code + ' ' + ((display[p.id] || {}).display_name || '')).toLowerCase().includes(term));
+    const rows = orderedProducts(data, cid, ids).filter((p) => !term || (p.name + ' ' + p.code + ' ' + customerSharedName(data, cid, p.id) + ' ' + ((display[p.id] || {}).display_name || '')).toLowerCase().includes(term));
     const list = sec.querySelector('#web-product-display-list');
     if (!ids.size) { list.innerHTML = '<p class="small">この会社の契約に制服がまだありません。制服は「顧客・契約管理」で契約に登録します。</p>'; return; }
     list.innerHTML = rows.map((p) => {
       const pd = display[p.id] || {};
       const url = photoUrl(p.id, pd);
-      return `<div class="web-product-row" data-product="${p.id}"><div class="web-product-order"><button type="button" data-order-up="${p.id}" aria-label="上へ" title="上へ">↑</button><button type="button" data-order-down="${p.id}" aria-label="下へ" title="下へ">↓</button></div><div class="web-product-thumb">${url ? `<img src="${esc(url)}" alt="${esc(p.name)}の写真">` : '<span>写真なし</span>'}</div><div class="web-product-main"><div class="web-product-original"><small>在庫の商品名</small><strong>${esc(p.name)}</strong><span>${esc(p.code || '品番なし')}${p.color ? ' · ' + esc(p.color) : ''}</span></div><label>WEB表示名<input data-display-name="${p.id}" maxlength="120" value="${esc(pd.display_name || '')}" placeholder="${esc(p.name)}"></label><div class="web-product-actions"><button type="button" class="primary" data-save-display="${p.id}">表示名を保存</button><label class="web-product-upload">写真を選ぶ<input type="file" accept="image/jpeg,image/png,image/webp" data-photo="${p.id}" hidden></label>${url ? `<button type="button" data-remove-photo="${p.id}">写真を外す</button>` : ''}<button type="button" data-sample-photo="${p.id}">見本画像から選ぶ</button></div></div></div>`;
+      const shared = customerSharedName(data, cid, p.id);
+      const placeholder = (pd.display_name || '').trim() || p.name;
+      return `<div class="web-product-row" data-product="${p.id}"><div class="web-product-order"><button type="button" data-order-up="${p.id}" aria-label="上へ" title="上へ">↑</button><button type="button" data-order-down="${p.id}" aria-label="下へ" title="下へ">↓</button></div><div class="web-product-thumb">${url ? `<img src="${esc(url)}" alt="${esc(p.name)}の写真">` : '<span>写真なし</span>'}</div><div class="web-product-main"><div class="web-product-original"><small>在庫の商品名</small><strong>${esc(p.name)}</strong><span>${esc(p.code || '品番なし')}${p.color ? ' · ' + esc(p.color) : ''}</span></div><label>この会社専用の表示名<input data-display-name="${p.id}" maxlength="100" value="${esc(shared)}" placeholder="${esc(placeholder)}"></label><div class="web-product-actions"><button type="button" class="primary" data-save-display="${p.id}">表示名を保存</button><label class="web-product-upload">写真を選ぶ<input type="file" accept="image/jpeg,image/png,image/webp" data-photo="${p.id}" hidden></label>${url ? `<button type="button" data-remove-photo="${p.id}">写真を外す</button>` : ''}<button type="button" data-sample-photo="${p.id}">見本画像から選ぶ</button></div></div></div>`;
     }).join('') || '<p class="small">該当する商品がありません。</p>';
     const btns = list.querySelectorAll('.web-product-order');
     btns.forEach((g, i) => { g.firstChild.disabled = i === 0; g.lastChild.disabled = i === btns.length - 1; });
@@ -187,6 +205,25 @@
       d.notify(e.message);
     }
   }
+  async function saveCustomerDisplay(pid, displayName, row) {
+    const d = desk();
+    const cid = Number(($('#org-root-customer') || {}).value);
+    if (!cid) return d.notify('会社を選んでください。');
+    if (row) row.classList.add('busy');
+    try {
+      const result = await postDisplay({ customer_id: cid, product_id: pid, display_name: displayName });
+      const data = d.getData();
+      data.customerProductDisplay = data.customerProductDisplay || {};
+      const nested = result.customerProductDisplay || {};
+      data.customerProductDisplay[String(cid)] = nested[String(cid)] || {};
+      if (row) row.classList.remove('busy');
+      renderProductSection();
+      d.notify('表示名を保存しました。');
+    } catch (e) {
+      if (row) row.classList.remove('busy');
+      d.notify(e.message);
+    }
+  }
   function onProductClick(e) {
     const b = e.target.closest('button');
     if (!b) return;
@@ -195,7 +232,7 @@
     } else if (b.dataset.saveDisplay) {
       const pid = Number(b.dataset.saveDisplay);
       const input = document.querySelector(`[data-display-name="${pid}"]`);
-      saveDisplay(pid, { display_name: input ? input.value : '' }, b.closest('.web-product-row'));
+      saveCustomerDisplay(pid, input ? input.value : '', b.closest('.web-product-row'));
     } else if (b.dataset.samplePhoto) {
       openSamplePicker(Number(b.dataset.samplePhoto), b.closest('.web-product-row'));
     } else if (b.dataset.removePhoto) {
@@ -317,5 +354,5 @@
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else setTimeout(start);
   }
 
-  return { PHOTO_MAX, PHOTO_TYPES, resolveName, photoUrl, resolvePhoto, checkPhotoFile, validateManualItem, itemLineHtml, cartLineHtml, usedProductIds, renderProductSection, syncManualEntry };
+  return { PHOTO_MAX, PHOTO_TYPES, resolveName, photoUrl, resolvePhoto, checkPhotoFile, validateManualItem, itemLineHtml, cartLineHtml, usedProductIds, customerSharedName, renderProductSection, syncManualEntry };
 });
