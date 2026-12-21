@@ -15,6 +15,7 @@ import picking_sorter
 import picking_merge_queue
 import placement
 import split_backup
+import rental_backup
 import shipping
 import names
 import name_source
@@ -1693,6 +1694,35 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             except Exception:
                 import traceback; traceback.print_exc()
                 return self.reply(500, {'error': 'バックアップを作成できませんでした。'})
+        if path == '/api/migration/rental-customers':
+            try:
+                with connect() as c:
+                    u = self.session_user(c)
+                    migration.owner_guard(u)
+                return self.reply(200, rental_backup.list_customers(DATA))
+            except (migration.MigrationError, rental_backup.RentalBackupError) as e:
+                msg = str(e)
+                return self.reply(403 if ('主管理者' in msg or 'ログイン' in msg) else 400, {'error': msg})
+            except Exception:
+                import traceback; traceback.print_exc()
+                return self.reply(500, {'error': '顧客一覧を読み取れませんでした。'})
+        if path == '/api/migration/rental-export':
+            try:
+                from urllib.parse import urlparse as _rup, parse_qs as _rpq
+                raw_id = (_rpq(_rup(self.path).query).get('customer_id') or [''])[0]
+                with connect() as c:
+                    u = self.session_user(c)
+                    migration.owner_guard(u)
+                    actor = {'id': u['id'], 'name': u['name'], 'login': u['login']}
+                dest = rental_backup.export_customer(DATA, raw_id, actor=actor)
+                _split_audit(actor, 'ユニフォーム管理の抽出', dest.name)
+                return self.reply_file(200, dest, 'application/zip', {'Content-Disposition': f'attachment; filename="{dest.name}"'})
+            except (migration.MigrationError, rental_backup.RentalBackupError) as e:
+                msg = str(e)
+                return self.reply(403 if ('主管理者' in msg or 'ログイン' in msg) else 400, {'error': msg})
+            except Exception:
+                import traceback; traceback.print_exc()
+                return self.reply(500, {'error': 'ユニフォーム管理の抽出に失敗しました。'})
         if path == '/api/migration/export':
             try:
                 with connect() as c:
@@ -2159,7 +2189,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             return self.reply(200, {'ok': True, 'notes': notes, 'history': target.history(DATA)})
         try:
             n=int(self.headers.get('Content-Length','0'))
-            limit=400000000 if route in ('/api/migration/split-restore','/api/migration/split-inspect') else 80000000 if route in ('/api/migration/inspect','/api/migration/restore') else 14000000 if route in ('/api/placements','/api/placements/save','/api/name-labels','/api/name-labels/save','/api/name-source/import','/api/name-source/import-json','/api/size-sheets/save','/api/size-sheets/xlsx') else 12000000 if route in ('/api/shipments/import','/api/shipment-list/import','/api/shipment-contract/import') else 9000000 if route in ('/api/templates/import',) else 1000000
+            limit=400000000 if route in ('/api/migration/split-restore','/api/migration/split-inspect','/api/migration/rental-restore','/api/migration/rental-inspect') else 80000000 if route in ('/api/migration/inspect','/api/migration/restore') else 14000000 if route in ('/api/placements','/api/placements/save','/api/name-labels','/api/name-labels/save','/api/name-source/import','/api/name-source/import-json','/api/size-sheets/save','/api/size-sheets/xlsx') else 12000000 if route in ('/api/shipments/import','/api/shipment-list/import','/api/shipment-contract/import') else 9000000 if route in ('/api/templates/import',) else 1000000
             if route == '/api/kintai/leave-balance': limit=15000000
             if n>limit: raise ValueError('データが大きすぎます。')
             d=json.loads(self.rfile.read(n))
@@ -2195,6 +2225,48 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 except Exception:
                     import traceback; traceback.print_exc()
                     return self.reply(500, {'error': '復元処理でエラーが発生しました。復元前の安全バックアップは data/backups にあります。'})
+                finally:
+                    if upload:
+                        try: upload.unlink()
+                        except OSError: pass
+            if route in ('/api/migration/rental-inspect','/api/migration/rental-restore'):
+                upload = None
+                try:
+                    with connect() as c:
+                        u = self.session_user(c)
+                        migration.owner_guard(u)
+                    raw = d.get('data')
+                    if not isinstance(raw, str) or not raw:
+                        raise rental_backup.RentalBackupError('バックアップZIPを選んでください。')
+                    name = str(d.get('filename') or '')
+                    if name and not name.lower().endswith('.zip'):
+                        raise rental_backup.RentalBackupError('ユニフォーム管理のZIP（.zip）を選んでください。')
+                    try:
+                        blob = base64.b64decode(raw)
+                    except Exception as e:
+                        raise rental_backup.RentalBackupError('ZIPを読めませんでした。') from e
+                    if len(blob) > 400000000:
+                        raise rental_backup.RentalBackupError('ZIPが大きすぎます。')
+                    with tempfile.NamedTemporaryFile(prefix='rental-upload-', suffix='.zip', delete=False) as tmp:
+                        tmp.write(blob)
+                        upload = Path(tmp.name)
+                    if route == '/api/migration/rental-inspect':
+                        return self.reply(200, rental_backup.inspect(upload, DATA))
+                    if d.get('confirm') is not True:
+                        raise rental_backup.RentalBackupError('取り込むには、置き換えることに同意してください。')
+                    result = rental_backup.restore(upload, DATA)
+                    _split_audit(
+                        {'id': u['id'], 'name': u['name'], 'login': u['login']},
+                        'ユニフォーム管理の取り込み',
+                        f"顧客 {result.get('customerId')} {result.get('customerName') or ''}",
+                    )
+                    return self.reply(200, result)
+                except (migration.MigrationError, rental_backup.RentalBackupError) as e:
+                    msg = str(e)
+                    return self.reply(403 if ('主管理者' in msg or 'ログイン' in msg) else 400, {'error': msg})
+                except Exception:
+                    import traceback; traceback.print_exc()
+                    return self.reply(500, {'error': '取り込み処理でエラーが発生しました。復元前の安全バックアップは data/backups にあります。'})
                 finally:
                     if upload:
                         try: upload.unlink()

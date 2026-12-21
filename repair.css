@@ -28,3 +28,5 @@
 #repairdesk .mig-match-summary{margin:0;font-weight:700;color:#24352e}
 #repairdesk .mig-match-details{margin-top:8px}
 #repairdesk .mig-match-details summary{cursor:pointer;font-weight:700;color:#8a2f1a}
+#repairdesk .rental-customer-backup{margin-top:18px;padding-top:14px;border-top:1px solid #dce5df}
+#repairdesk .rental-customer-backup h3{margin-top:0}
