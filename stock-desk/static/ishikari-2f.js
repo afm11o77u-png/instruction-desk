@@ -787,23 +787,41 @@ if(deleteBtn)deleteBtn.addEventListener('click',async()=>{
 });
 function escHtml(s){return String(s??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))}
 function listDate(d){const p=n=>String(n).padStart(2,'0');return d.getFullYear()+'/'+p(d.getMonth()+1)+'/'+p(d.getDate())}
-// 初期の行高は、14pt・上下 padding 2.2mm・line-height 約 1.2 の印刷行と揃える（1pt=25.4/72mm → 10.3mm）。文字は 7pt〜14pt。
-const LIST_FONT_PT=14,LIST_FONT_MIN_PT=7,LIST_ROW_MM=10.3,LIST_ROW_MIN=5.2,LIST_ROW_MAX=18,LIST_ROW_STEP=0.5;
-const LIST_CSS='@page{size:A4 portrait;margin:10mm}*{box-sizing:border-box}html,body{margin:0;padding:0;width:100%}html{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{width:190mm;max-width:100%;color:#173028;font-family:"Meiryo",sans-serif}.sheet+.sheet{break-before:page;page-break-before:always}table{width:calc(100% - 1px);border-collapse:collapse;table-layout:fixed}col.name{width:60%}col.place{width:40%}col.only{width:100%}thead{display:table-header-group}tr,th,td{break-inside:avoid;page-break-inside:avoid;overflow-wrap:anywhere;word-break:break-all}th.banner{border:none;background:transparent;padding:0 0 4mm;font-weight:400;text-align:left}th.banner .title{font-size:18pt;font-weight:700;line-height:1.3}th.banner .date{font-size:14pt;line-height:1.3;margin-top:1mm}th.col,td{border:1px solid #3e5649;padding:2.2mm 3mm;text-align:left;vertical-align:top}th.col{font-size:14pt;font-weight:700;background:#d7ebdf}td{font-size:14pt;font-weight:400}tbody tr:nth-child(even) td{background:#e5f3ea}';
+// A4縦・余白7mmの印刷可能領域は 196mm × 283mm。ヘッダー約9mmを除いた表エリアに、見出し行＋データ行を収める。
+const LIST_FONT_PT=11,LIST_FONT_MIN_PT=6,LIST_ROW_MIN=3.5,LIST_ROW_MAX=14,LIST_ROW_STEP=0.5,LIST_LINE=1.15;
+const LIST_SHEET_MM=283,LIST_HEAD_MM=9,LIST_TABLE_MM=LIST_SHEET_MM-LIST_HEAD_MM;
 function normalizeRowMm(mm){
   const n=Number(mm);
-  if(!Number.isFinite(n))return LIST_ROW_MM;
+  if(!Number.isFinite(n))return LIST_ROW_MAX;
   return Math.min(LIST_ROW_MAX,Math.max(LIST_ROW_MIN,Math.round(n*10)/10));
 }
+function listUsesTwoCols(rows){
+  return Array.isArray(rows)&&rows.length>=2&&!rows.some(row=>row&&row.span);
+}
+function listPerCol(rows){
+  const list=Array.isArray(rows)?rows:[];
+  if(!listUsesTwoCols(list))return Math.max(list.length,1);
+  return Math.ceil(list.length/2);
+}
+function fitListRowMm(rows){
+  const perCol=Math.max(1,listPerCol(rows));
+  return normalizeRowMm(LIST_TABLE_MM/(perCol+1));
+}
 function listCellPt(rowMm){
-  const raw=LIST_FONT_PT*(normalizeRowMm(rowMm)/LIST_ROW_MM);
+  const mm=normalizeRowMm(rowMm);
+  const t=(mm-LIST_ROW_MIN)/(LIST_ROW_MAX-LIST_ROW_MIN);
+  const raw=LIST_FONT_MIN_PT+(LIST_FONT_PT-LIST_FONT_MIN_PT)*t;
   return Math.round(Math.min(LIST_FONT_PT,Math.max(LIST_FONT_MIN_PT,raw))*10)/10;
 }
-function listPadY(rowMm){return Math.round(2.2*(normalizeRowMm(rowMm)/LIST_ROW_MM)*100)/100}
-function listMetricCss(rowMm){
+function listPadY(rowMm){
   const mm=normalizeRowMm(rowMm);
-  if(Math.abs(mm-LIST_ROW_MM)<0.001)return '';
-  return 'th.col,td{font-size:'+listCellPt(mm)+'pt;height:'+mm+'mm;padding:'+listPadY(mm)+'mm 3mm}';
+  const lineMm=listCellPt(mm)*LIST_LINE*25.4/72;
+  const borderMm=0.6*25.4/72*2;
+  return Math.round(Math.max(0.15,(mm-lineMm-borderMm)/2)*100)/100;
+}
+function listPrintCss(rowMm){
+  const mm=normalizeRowMm(rowMm),pt=listCellPt(mm),pad=listPadY(mm);
+  return '@page{size:A4 portrait;margin:7mm}*{box-sizing:border-box}html,body{margin:0;padding:0;width:100%}html{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{width:196mm;max-width:100%;color:#173028;font-family:"Meiryo",sans-serif}.sheet{height:283mm;overflow:hidden;display:flex;flex-direction:column}.list-head{display:flex;align-items:baseline;justify-content:space-between;gap:4mm;margin:0 0 2.5mm;flex:none}.list-head .title{font-size:13pt;font-weight:700;line-height:1.2}.list-head .date{font-size:9.5pt;line-height:1.2;white-space:nowrap}.cols{display:grid;grid-template-columns:1fr 1fr;gap:3.5mm;align-items:start;min-height:0;flex:1}table{width:100%;border-collapse:collapse;table-layout:fixed}col.name{width:64%}col.place{width:36%}col.only{width:100%}thead{display:table-header-group}tr,th,td{break-inside:avoid;page-break-inside:avoid;overflow-wrap:anywhere;word-break:break-all}th.col,td{border:0.6pt solid #3e5649;padding:'+pad+'mm 1.8mm;text-align:left;vertical-align:top;font-size:'+pt+'pt;line-height:1.15;height:'+mm+'mm}th.col{font-weight:700;background:#d7ebdf}td{font-weight:400}tbody tr:nth-child(even) td{background:#e5f3ea}';
 }
 function escMultiline(s){return escHtml(s).replace(/\n/g,'<br>')}
 function plainEdit(node){
@@ -828,22 +846,38 @@ function previewModel(page,date){
   const rows=built.empty
     ?[{span:true,cells:[built.emptyText]}]
     :built.rows.map(row=>({span:false,cells:[row.name,row.place]}));
-  return {title:page.name+' 顧客一覧',date,columns,rows,rowMm:LIST_ROW_MM};
+  return {title:page.name+' 顧客一覧',date,columns,rows,rowMm:fitListRowMm(rows)};
 }
-function customerListHtmlFromModel(model){
-  const columns=model.columns.length?model.columns:[{id:'name',text:''}];
-  const n=columns.length;
-  const standard=n===2&&columns[0].id==='name'&&columns[1].id==='place';
-  const colgroup=standard
+function listStandardCols(columns){
+  return columns.length===2&&columns[0].id==='name'&&columns[1].id==='place';
+}
+function listColgroupHtml(columns){
+  return listStandardCols(columns)
     ?'<colgroup><col class="name"><col class="place"></colgroup>'
     :'<colgroup>'+columns.map(()=>'<col class="only">').join('')+'</colgroup>';
+}
+function listTableHtml(columns,rows){
+  const n=columns.length;
   const heads=columns.map(c=>'<th class="col">'+escMultiline(c.text)+'</th>').join('');
-  const rows=model.rows.map(row=>{
+  const body=rows.map(row=>{
     if(row.span)return '<tr><td colspan="'+n+'">'+escMultiline(row.cells[0]||'')+'</td></tr>';
     return '<tr>'+columns.map((c,i)=>'<td>'+escMultiline(row.cells[i]||'')+'</td>').join('')+'</tr>';
   }).join('');
-  const sheet='<section class="sheet"><table>'+colgroup+'<thead><tr><th class="banner" colspan="'+n+'"><div class="title">'+escMultiline(model.title)+'</div><div class="date">'+escMultiline(model.date)+'</div></th></tr><tr>'+heads+'</tr></thead><tbody>'+rows+'</tbody></table></section>';
-  return '<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>顧客一覧</title><style>'+LIST_CSS+listMetricCss(model.rowMm)+'</style></head><body>'+sheet+'</body></html>';
+  return '<table>'+listColgroupHtml(columns)+'<thead><tr>'+heads+'</tr></thead><tbody>'+body+'</tbody></table>';
+}
+function listSplitRows(rows){
+  if(!listUsesTwoCols(rows))return [rows];
+  const split=Math.ceil(rows.length/2);
+  return [rows.slice(0,split),rows.slice(split)];
+}
+function customerListHtmlFromModel(model){
+  const columns=model.columns.length?model.columns:[{id:'name',text:''}];
+  const parts=listSplitRows(model.rows);
+  const tables=parts.map(part=>listTableHtml(columns,part)).join('');
+  const body=parts.length>1?'<div class="cols">'+tables+'</div>':tables;
+  const rowMm=model.rowMm!=null?model.rowMm:fitListRowMm(model.rows);
+  const sheet='<section class="sheet"><header class="list-head"><div class="title">'+escMultiline(model.title)+'</div><div class="date">'+escMultiline(model.date)+'</div></header>'+body+'</section>';
+  return '<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>顧客一覧</title><style>'+listPrintCss(rowMm)+'</style></head><body>'+sheet+'</body></html>';
 }
 function applyListRowHeight(mm){
   const v=normalizeRowMm(mm);
@@ -857,25 +891,20 @@ function applyListRowHeight(mm){
   page.dataset.rowMm=String(v);
   page.dataset.cellPt=String(pt);
   page.style.setProperty('--list-cell-pt',pt+'pt');
-  if(Math.abs(v-LIST_ROW_MM)<0.001){page.style.removeProperty('--list-row-h');page.style.removeProperty('--list-pad-y')}
-  else{page.style.setProperty('--list-row-h',v+'mm');page.style.setProperty('--list-pad-y',listPadY(v)+'mm')}
+  page.style.setProperty('--list-row-h',v+'mm');
+  page.style.setProperty('--list-pad-y',listPadY(v)+'mm');
   return v;
 }
 function stepListRow(delta){
   const slider=$('#list-row-height');
-  applyListRowHeight((slider?Number(slider.value):LIST_ROW_MM)+delta);
+  applyListRowHeight((slider?Number(slider.value):LIST_ROW_MAX)+delta);
 }
 let listBase=null;
-function renderPreview(model){
-  const page=$('#list-preview-page');
-  if(!page)return;
-  const columns=model.columns;
+function previewColNodes(columns){
+  return listStandardCols(columns)?[el('col',{class:'name'}),el('col',{class:'place'})]:columns.map(()=>el('col',{class:'only'}));
+}
+function previewTable(columns,rows,start){
   const n=columns.length;
-  const standard=n===2&&columns[0].id==='name'&&columns[1].id==='place';
-  const cols=standard?[el('col',{class:'name'}),el('col',{class:'place'})]:columns.map(()=>el('col',{class:'only'}));
-  const bannerTh=el('th',{class:'banner',colspan:String(n)},
-    el('div',{class:'title edit',contenteditable:'true',spellcheck:'false',text:model.title}),
-    el('div',{class:'date edit',contenteditable:'true',spellcheck:'false',text:model.date}));
   const headRow=el('tr',{class:'cols'});
   columns.forEach((col,i)=>{
     const th=el('th',{class:'col','data-col':col.id},el('div',{class:'edit',contenteditable:'true',spellcheck:'false',text:col.text}));
@@ -883,8 +912,8 @@ function renderPreview(model){
     headRow.append(th);
   });
   const tbody=el('tbody');
-  model.rows.forEach((row,i)=>{
-    const tr=el('tr',{'data-row':String(i)});
+  rows.forEach((row,i)=>{
+    const tr=el('tr',{'data-row':String(start+i)});
     if(row.span)tr.dataset.span='1';
     const cells=row.span?[row.cells[0]]:(columns.map((col,ci)=>row.cells[ci]));
     cells.forEach(text=>{
@@ -896,15 +925,45 @@ function renderPreview(model){
     if(last)last.append(el('button',{type:'button',class:'list-row-x','aria-label':'行を削除',text:'×'}));
     tbody.append(tr);
   });
-  page.replaceChildren(el('table',{},el('colgroup',{},...cols),el('thead',{},el('tr',{},bannerTh),headRow),tbody));
-  applyListRowHeight(model.rowMm);
+  return el('table',{},el('colgroup',{},...previewColNodes(columns)),el('thead',{},headRow),tbody);
 }
+function renderPreview(model){
+  const page=$('#list-preview-page');
+  if(!page)return;
+  const columns=model.columns;
+  const parts=listSplitRows(model.rows);
+  const tables=parts.map((part,i)=>previewTable(columns,part,i?parts[0].length:0));
+  const body=parts.length>1?el('div',{class:'cols'},...tables):tables[0];
+  page.replaceChildren(el('section',{class:'sheet'},
+    el('header',{class:'list-head'},
+      el('div',{class:'title edit',contenteditable:'true',spellcheck:'false',text:model.title}),
+      el('div',{class:'date edit',contenteditable:'true',spellcheck:'false',text:model.date})),
+    body));
+  applyListRowHeight(model.rowMm!=null?model.rowMm:fitListRowMm(model.rows));
+}
+function previewTables(page){return [...page.querySelectorAll('table')]}
 function readPreview(){
   const page=$('#list-preview-page');
-  const columns=[...page.querySelectorAll('tr.cols th.col')].map(th=>({id:th.dataset.col,text:plainEdit(th.querySelector('.edit'))}));
-  const rows=[...page.querySelectorAll('tbody tr')].map(tr=>({span:tr.dataset.span==='1',cells:[...tr.querySelectorAll('td .edit')].map(plainEdit)}));
+  const tables=previewTables(page);
+  const head=tables[0]||page;
+  const columns=[...head.querySelectorAll('tr.cols th.col')].map(th=>({id:th.dataset.col,text:plainEdit(th.querySelector('.edit'))}));
+  const rows=tables.flatMap(table=>[...table.querySelectorAll('tbody tr')].map(tr=>({span:tr.dataset.span==='1',cells:[...tr.querySelectorAll('td .edit')].map(plainEdit)})));
   const slider=$('#list-row-height');
-  return {title:plainEdit(page.querySelector('.title')),date:plainEdit(page.querySelector('.date')),columns,rows,rowMm:slider?Number(slider.value):LIST_ROW_MM};
+  return {title:plainEdit(page.querySelector('.title')),date:plainEdit(page.querySelector('.date')),columns,rows,rowMm:slider?Number(slider.value):LIST_ROW_MAX};
+}
+function shrinkListPreviewToFit(){
+  const page=$('#list-preview-page');
+  if(!page)return;
+  const sheet=page.querySelector('.sheet')||page;
+  let mm=normalizeRowMm(page.dataset.rowMm);
+  for(let i=0;i<80;i++){
+    const measured=sheet.scrollHeight;
+    const limit=sheet.clientHeight||page.clientHeight;
+    if(!(measured>0&&limit>0))return;
+    if(measured<=limit+1)return;
+    if(mm<=LIST_ROW_MIN)return;
+    mm=applyListRowHeight(mm-0.1);
+  }
 }
 function showListPreview(page,date){
   listBase=previewModel(page,date);
@@ -912,6 +971,7 @@ function showListPreview(page,date){
   if(!box)return;
   box.hidden=false;
   renderPreview(clone(listBase));
+  shrinkListPreviewToFit();
 }
 function closeListPreview(){
   const box=$('#customer-list-preview');
@@ -920,7 +980,7 @@ function closeListPreview(){
   if(page)page.replaceChildren();
   listBase=null;
 }
-function resetListPreview(){if(listBase)renderPreview(clone(listBase))}
+function resetListPreview(){if(listBase){renderPreview(clone(listBase));shrinkListPreviewToFit()}}
 function deletePreviewColumn(index){
   const model=readPreview();
   if(model.columns.length<=1)return;
@@ -956,7 +1016,7 @@ function openCustomerListPrint(html){
   let frame=$('#customer-list-frame');
   if(!frame){
     frame=el('iframe',{id:'customer-list-frame','aria-hidden':'true'});
-    frame.style.cssText='position:fixed;left:0;top:0;width:190mm;height:277mm;border:0;transform:translate(-120%,-120%);pointer-events:none';
+    frame.style.cssText='position:fixed;left:0;top:0;width:196mm;height:283mm;border:0;transform:translate(-120%,-120%);pointer-events:none';
     document.body.append(frame);
   }
   const doc=frame.contentDocument,win=frame.contentWindow;

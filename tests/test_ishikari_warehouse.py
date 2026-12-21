@@ -499,7 +499,9 @@ class WarehousePageTest(unittest.TestCase):
     def test_page_switch_markup_and_syntax(self):
         html = (ROOT / 'stock-desk/static/ishikari-2f.html').read_text(encoding='utf-8')
         js = (ROOT / 'stock-desk/static/ishikari-2f.js').read_text(encoding='utf-8')
-        self.assertIn('ishikari-2f.js?v=20261217_print_edit', html)
+        self.assertIn('ishikari-2f.js?v=20261221_print_onepage', html)
+        self.assertIn('@page{size:A4 portrait;margin:7mm}', js)
+        self.assertIn('LIST_ROW_MIN=3.5,LIST_ROW_MAX=14', js)
         self.assertIn('id="customer-list-print"', html)
         self.assertNotIn('print-customers', html)
         self.assertNotIn('print-customers', js)
