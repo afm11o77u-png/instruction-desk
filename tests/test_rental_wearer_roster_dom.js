@@ -11,6 +11,7 @@ const ROOT = path.join(__dirname, '..')
 const APP = fs.readFileSync(path.join(ROOT, 'rental_management/app.js'), 'utf8')
 const HTML_RAW = fs.readFileSync(path.join(ROOT, 'rental_management/index.html'), 'utf8')
 const HTML = HTML_RAW.replace(/<script[\s\S]*?<\/script>/g, '')
+const CSS = fs.readFileSync(path.join(ROOT, 'rental_management/style.css'), 'utf8')
 
 const customers = [{ id: 1, name: 'ダミー顧客甲', kana: 'ダミーコウ' }]
 const sites = [{ id: 'site-a', customer_id: 1, name: '本店' }]
@@ -266,9 +267,14 @@ async function boot(search, { canWrite = true } = {}) {
   assert.ok(HTML_RAW.includes('>バーコード発行</a>'))
   assert.ok(HTML_RAW.includes('>着用者一覧</a>'))
   assert.ok(HTML_RAW.includes('data-tab="wearers_roster"'))
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261222_roster_ui_dept_order'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261222_roster_ui_dept_order'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261222_dept_default_sticky_actions'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261222_dept_default_sticky_actions'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
+  assert.ok(CSS.includes('position:sticky'))
+  assert.ok(CSS.includes('right:0'))
+  assert.ok(CSS.includes('th.roster-actions-head'))
+  assert.ok(CSS.includes('td.roster-actions'))
+  assert.ok(CSS.includes('#wearers-roster-rows tr[data-roster-wearer]:hover td.roster-actions'))
 
   const uniforms = await boot('/rental/uniforms?customer_id=1')
   assert.strictEqual(uniforms.$('.rental-menu [data-tab="uniforms"]').textContent, 'バーコード発行')
@@ -297,6 +303,9 @@ async function boot(search, { canWrite = true } = {}) {
   assert.ok(state.rosterCalls.length >= 1)
   const head = [...document.querySelectorAll('#wearers-roster-head th')].map((th) => th.textContent)
   assert.deepStrictEqual(head, ['名前', '在籍状態', '利用契約', '作業ズボン（サイズ）', '枚数', '操作'])
+  const actionHead = document.querySelector('#wearers-roster-head th.roster-actions-head')
+  assert.ok(actionHead)
+  assert.strictEqual(actionHead.textContent, '操作')
   assert.ok(!head.includes('社員番号'))
   assert.ok(!head.includes('部署'))
   const row = document.querySelector('[data-roster-wearer="7"]')
@@ -312,7 +321,7 @@ async function boot(search, { canWrite = true } = {}) {
   assert.ok(!row.querySelector('.roster-contracts').textContent.includes('、'))
   assert.strictEqual(row.querySelector('[data-roster-detail="7"]').textContent, '詳細')
   assert.strictEqual(row.querySelector('[data-edit-wearer="7"]').textContent, '編集')
-  const actionCell = row.querySelector('.roster-actions')
+  const actionCell = row.querySelector('td.roster-actions')
   assert.ok(actionCell)
   assert.strictEqual(row.lastElementChild, actionCell)
 

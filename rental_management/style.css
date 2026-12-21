@@ -260,8 +260,12 @@ button.danger:hover:not(:disabled){background:#fdecea}
 .wearers-roster-wrap .roster-actions{white-space:nowrap}
 .wearers-roster-wrap .roster-actions button{margin-right:6px}
 .wearers-roster-wrap .roster-actions button:last-child{margin-right:0}
+.wearers-roster-wrap th.roster-actions-head,.wearers-roster-wrap td.roster-actions{position:sticky;right:0;z-index:2;border-left:1px solid #d5e5da;box-shadow:-4px 0 8px -4px rgba(0,0,0,.12)}
+.wearers-roster-wrap th.roster-actions-head{z-index:3;background:#eef4ef}
+.wearers-roster-wrap td.roster-actions{background:#fff}
 #wearers-roster-rows tr[data-roster-wearer]{cursor:pointer}
 #wearers-roster-rows tr[data-roster-wearer]:hover{background:#e7f3ea}
+#wearers-roster-rows tr[data-roster-wearer]:hover td.roster-actions{background:#e7f3ea}
 #wearers-roster-rows tr[data-roster-wearer]:focus{outline:2px solid #287050;outline-offset:-2px}
 #wearer-roster-excel{align-self:end}
 #wearer-roster-status-tabs{padding:16px 26px 0}

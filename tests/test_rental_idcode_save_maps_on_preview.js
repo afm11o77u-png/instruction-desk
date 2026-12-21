@@ -182,7 +182,7 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261222_roster_ui_dept_order'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261222_dept_default_sticky_actions'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(APP.includes('body.save_maps = true'))
   assert.ok(APP.includes('runIdcodePreview(true)'))

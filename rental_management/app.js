@@ -86,6 +86,7 @@
   let wearerDepartment = WEARER_DEPARTMENT_ALL;
   let wearerDepartments = [];
   let wearerDepartmentUnassigned = 0;
+  let wearerDepartmentTouched = false;
   let wearerListDefaultsPending = false;
   let rosterRows = [];
   let rosterProducts = [];
@@ -1375,6 +1376,7 @@
     wearerDepartment = WEARER_DEPARTMENT_ALL;
     wearerDepartments = [];
     wearerDepartmentUnassigned = 0;
+    wearerDepartmentTouched = false;
     const pop = $('#wearer-department-pop');
     if (pop) pop.hidden = true;
     const search = $('#wearer-department-search');
@@ -1458,6 +1460,35 @@
     if (pop && !pop.hidden) renderWearerDepartmentOptions();
   }
 
+  function fallbackWearerDepartment() {
+    if (wearerDepartments.length) return wearerDepartments[0];
+    if (wearerDepartmentUnassigned >= 1) return WEARER_DEPARTMENT_EMPTY;
+    return WEARER_DEPARTMENT_ALL;
+  }
+
+  function wearerDepartmentAvailable(id) {
+    const selected = id || WEARER_DEPARTMENT_ALL;
+    if (selected === WEARER_DEPARTMENT_ALL) return true;
+    if (selected === WEARER_DEPARTMENT_EMPTY) return wearerDepartmentUnassigned >= 1;
+    return wearerDepartments.includes(selected);
+  }
+
+  function reconcileWearerDepartmentSelection() {
+    const fallback = fallbackWearerDepartment();
+    if (!wearerDepartmentTouched) {
+      if (wearerDepartment === fallback) return false;
+      wearerDepartment = fallback;
+      page = 1;
+      syncWearerDepartmentPicker();
+      return true;
+    }
+    if (wearerDepartmentAvailable(wearerDepartment)) return false;
+    wearerDepartment = fallback;
+    page = 1;
+    syncWearerDepartmentPicker();
+    return true;
+  }
+
   function wearerMatchesDepartmentFilter(wearer) {
     if (!wearer) return false;
     const selected = wearerListDepartment();
@@ -1469,6 +1500,7 @@
 
   async function selectWearerDepartment(nextId) {
     const next = nextId || WEARER_DEPARTMENT_ALL;
+    wearerDepartmentTouched = true;
     if (next === wearerDepartment) return;
     wearerDepartment = next;
     page = 1;
@@ -1595,6 +1627,10 @@
         if (current !== ticket) return;
         rememberWearerSiteCounts(result);
         rememberWearerDepartmentCandidates(result);
+        if (reconcileWearerDepartmentSelection()) {
+          if (current === ticket) await refresh();
+          return;
+        }
         rosterRows = result.rows || [];
         rosterProducts = result.products || [];
         total = result.total || rosterRows.length;
@@ -1614,6 +1650,10 @@
       if (entity === 'wearers') {
         rememberWearerSiteCounts(result);
         rememberWearerDepartmentCandidates(result);
+        if (reconcileWearerDepartmentSelection()) {
+          if (current === ticket) await refresh();
+          return;
+        }
       }
       rows = result.rows;
       total = result.total;
@@ -1640,7 +1680,7 @@
     }
   }
 
-  function resetWorkspaceQueryState() {
+  function resetWorkspaceQueryState({ keepWearerDepartment = false } = {}) {
     clearWearerViewCache();
     selectedWearerId = null;
     selectedWearer = null;
@@ -1655,7 +1695,7 @@
     if (pop) pop.hidden = true;
     const siteSearch = $('#wearer-site-search');
     if (siteSearch) siteSearch.value = '';
-    resetWearerDepartmentFilter();
+    if (!keepWearerDepartment) resetWearerDepartmentFilter();
     rosterRows = [];
     rosterProducts = [];
     rosterStatusTab = 'in_use';
@@ -1707,7 +1747,7 @@
     importOpen = false;
     const tabChanged = next !== tab;
     tab = next;
-    if (tabChanged) resetWorkspaceQueryState();
+    if (tabChanged) resetWorkspaceQueryState({ keepWearerDepartment: true });
     syncUrl(historyMode);
     syncWorkspaceChrome();
     refresh();
@@ -1719,7 +1759,7 @@
     pageMode = next;
     tab = defaultTab();
     importOpen = false;
-    if (modeChanged) resetWorkspaceQueryState();
+    if (modeChanged) resetWorkspaceQueryState({ keepWearerDepartment: true });
     paintCachedStructure();
     syncUrl('push');
     syncWorkspaceChrome();
@@ -2016,7 +2056,7 @@
     const products = rosterProducts || [];
     head.innerHTML = '<tr><th>名前</th><th>在籍状態</th><th>利用契約</th>'
       + products.map((p) => '<th>' + esc(p.name) + '（サイズ）</th><th>枚数</th>').join('')
-      + '<th>操作</th></tr>';
+      + '<th class="roster-actions-head">操作</th></tr>';
     const colspan = 4 + products.length * 2;
     body.innerHTML = rosterRows.length
       ? rosterRows.map((r) => {
