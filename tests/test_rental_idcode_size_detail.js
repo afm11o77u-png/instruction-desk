@@ -175,7 +175,7 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261221_wearer_loans_fast'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261222_roster_ui_dept_order'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
 
   const { window, $, document } = await boot()

@@ -208,8 +208,8 @@ function pinScroll(wrap, value) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261221_wearer_loans_fast'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261221_wearer_roster'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261222_roster_ui_dept_order'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261222_roster_ui_dept_order'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(!HTML_RAW.includes('20261219_wearer_site_picker'))
   assert.ok(!HTML_RAW.includes('20261219_rental_top_nav'))
@@ -270,6 +270,12 @@ function pinScroll(wrap, value) {
   assert.ok(!$('#rows').innerHTML.includes('>選択<'))
   assert.ok($('#uniforms-active').textContent.includes('左の一覧から着用者をクリックしてください。'))
   assert.strictEqual($('#uniforms-wearer-title').textContent, '着用者を選ぶと、使っている制服が表示されます')
+  assert.strictEqual($('#uniforms-list-actions').hidden, false)
+  assert.strictEqual($('#issue-new-toggle').textContent, '新規登録')
+  $('#issue-new-toggle').click()
+  await settle()
+  assert.ok($('#notice').textContent.includes('着用者を選んでから新規登録'), $('#notice').textContent)
+  assert.strictEqual($('#uniforms-issue').hidden, true)
 
   const wrap = document.querySelector('.wearers-list .table-wrap')
   pinScroll(wrap, 180)
@@ -286,8 +292,18 @@ function pinScroll(wrap, value) {
   assert.ok($('#uniforms-wearer-title').textContent.includes('ダミー太郎'))
   assert.ok($('#uniforms-wearer-meta').textContent.includes('夏契約'))
   assert.ok($('#uniforms-active').textContent.includes('BC-7'))
+  assert.strictEqual($('#uniforms-list-actions').hidden, false)
+  assert.strictEqual($('#issue-new-toggle').textContent, '新規登録')
+  assert.ok($('.wearers-list').contains($('#issue-new-toggle')))
+  assert.ok(!$('#uniforms-wearer-actions').textContent.includes('新規登録'))
+  assert.ok(!$('#uniforms-wearer-actions').textContent.includes('新しい制服を渡す'))
   assert.ok($('#uniforms-wearer-actions').textContent.includes('着用者を編集'))
+  assert.ok($('#uniforms-wearer-actions').textContent.includes('既存個体を渡す'))
   assert.strictEqual($('#uniforms-wearer-actions [data-edit-wearer="7"]').textContent, '着用者を編集')
+  $('#issue-new-toggle').click()
+  await settle()
+  assert.ok($('#uniforms-issue').textContent.includes('新規登録'), $('#uniforms-issue').textContent)
+  assert.ok(!$('#uniforms-issue').textContent.includes('新しい制服を渡す'))
 
   $('#search').focus()
   $('#search').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))

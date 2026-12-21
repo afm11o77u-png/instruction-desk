@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261221_wearer_roster">
+  <link rel="stylesheet" href="/rental/style.css?v=20261222_roster_ui_dept_order">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261213_ws_registry">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -196,6 +196,9 @@
           </div>
           <div class="wearers-split">
             <div class="wearers-list">
+              <div id="uniforms-list-actions" class="uniforms-list-actions" hidden>
+                <button type="button" class="primary" id="issue-new-toggle">新規登録</button>
+              </div>
               <div class="table-wrap">
                 <table>
                   <thead id="head"></thead>
@@ -298,13 +301,23 @@
       </div>
       <button id="wearer-roster-dialog-close" type="button">閉じる</button>
     </div>
-    <div id="wearer-roster-dialog-info" class="wearer-roster-dialog-info"></div>
     <div id="wearer-roster-status-tabs" class="uniforms-status-tabs">
       <button type="button" data-roster-status="in_use" class="active">使用中（0）</button>
       <button type="button" data-roster-status="unreturned">未返却（0）</button>
       <button type="button" data-roster-status="returned">返却済（0）</button>
     </div>
     <div id="wearer-roster-dialog-loans" class="table-wrap"></div>
+  </dialog>
+
+  <dialog id="wearer-roster-detail-dialog" aria-labelledby="wearer-roster-detail-title">
+    <div class="dialog-header">
+      <div>
+        <p class="eyebrow">WEARER DETAIL</p>
+        <h2 id="wearer-roster-detail-title">着用者の詳細</h2>
+      </div>
+      <button id="wearer-roster-detail-close" type="button">閉じる</button>
+    </div>
+    <div id="wearer-roster-detail-body" class="wearer-roster-detail-body"></div>
   </dialog>
 
   <dialog id="detail">
@@ -445,7 +458,7 @@
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261207_idcode2"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
-  <script src="/rental/app.js?v=20261221_wearer_loans_fast"></script>
+  <script src="/rental/app.js?v=20261222_roster_ui_dept_order"></script>
   <script src="/workspace-switcher.js?v=20261213_ws_registry"></script>
   <script src="/view-as-banner.js"></script>
 </body>

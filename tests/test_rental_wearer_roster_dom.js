@@ -27,8 +27,22 @@ const wearer = {
   status: '在籍',
   site_id: 'site-a',
   notes: '特記メモ',
-  contracts: [{ id: 1, name: '夏契約', service_type: 'レンタル' }],
-  contract_ids: [1],
+  joined_date: '2024-04-01',
+  service_start_date: '2024-04-15',
+  left_date: '',
+  size_notes: '白衣M',
+  name_label: 'ダミー太郎',
+  barcode_color: '青',
+  name_color: '黒',
+  effective_barcode_color: '青',
+  effective_barcode_color_source: '個人',
+  effective_name_color: '黒',
+  effective_name_color_source: '個人',
+  contracts: [
+    { id: 1, name: '夏契約', service_type: 'レンタル' },
+    { id: 2, name: '冬契約', service_type: 'リース' },
+  ],
+  contract_ids: [1, 2],
   loan_count: 2,
   version: 1,
 }
@@ -132,7 +146,10 @@ const rosterPayload = {
     site_id: 'site-a',
     department: '営業部',
     notes: '特記メモ',
-    contracts: [{ id: 1, name: '夏契約', service_type: 'レンタル' }],
+    contracts: [
+      { id: 1, name: '夏契約', service_type: 'レンタル' },
+      { id: 2, name: '冬契約', service_type: 'リース' },
+    ],
     unreturned_count: 1,
     items: [{
       key: 'h:10',
@@ -249,8 +266,8 @@ async function boot(search, { canWrite = true } = {}) {
   assert.ok(HTML_RAW.includes('>バーコード発行</a>'))
   assert.ok(HTML_RAW.includes('>着用者一覧</a>'))
   assert.ok(HTML_RAW.includes('data-tab="wearers_roster"'))
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261221_wearer_loans_fast'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261221_wearer_roster'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261222_roster_ui_dept_order'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261222_roster_ui_dept_order'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
 
   const uniforms = await boot('/rental/uniforms?customer_id=1')
@@ -279,27 +296,69 @@ async function boot(search, { canWrite = true } = {}) {
   assert.strictEqual($('#wearer-roster-excel').hidden, false)
   assert.ok(state.rosterCalls.length >= 1)
   const head = [...document.querySelectorAll('#wearers-roster-head th')].map((th) => th.textContent)
-  assert.deepStrictEqual(head, ['社員番号', '名前', '在籍状態', '利用契約', '作業ズボン（サイズ）', '枚数'])
+  assert.deepStrictEqual(head, ['名前', '在籍状態', '利用契約', '作業ズボン（サイズ）', '枚数', '操作'])
+  assert.ok(!head.includes('社員番号'))
   assert.ok(!head.includes('部署'))
+  const row = document.querySelector('[data-roster-wearer="7"]')
   const rowText = $('#wearers-roster-rows').textContent
-  assert.ok(rowText.includes('S001'), rowText)
+  assert.ok(!rowText.includes('S001'), rowText)
   assert.ok(rowText.includes('ダミー太郎'), rowText)
   assert.ok(rowText.includes('ダミータロウ'), rowText)
   assert.ok(rowText.includes('未返却 1'), rowText)
   assert.ok(rowText.includes('L(1), M(2)'), rowText)
   assert.ok(rowText.includes('3'), rowText)
-  assert.ok(rowText.includes('夏契約（レンタル）'), rowText)
+  const contractLines = [...row.querySelectorAll('.roster-contract-line')].map((el) => el.textContent)
+  assert.deepStrictEqual(contractLines, ['夏契約（レンタル）', '冬契約（リース）'])
+  assert.ok(!row.querySelector('.roster-contracts').textContent.includes('、'))
+  assert.strictEqual(row.querySelector('[data-roster-detail="7"]').textContent, '詳細')
+  assert.strictEqual(row.querySelector('[data-edit-wearer="7"]').textContent, '編集')
+  const actionCell = row.querySelector('.roster-actions')
+  assert.ok(actionCell)
+  assert.strictEqual(row.lastElementChild, actionCell)
+
+  row.querySelector('[data-roster-detail="7"]').click()
+  await settle()
+  assert.strictEqual($('#wearer-roster-dialog').open, false)
+  assert.strictEqual($('#wearer-roster-detail-dialog').open, true)
+  const detailText = $('#wearer-roster-detail-body').textContent
+  assert.ok(detailText.includes('ダミー太郎'), detailText)
+  assert.ok(detailText.includes('ダミータロウ'), detailText)
+  assert.ok(detailText.includes('S001'), detailText)
+  assert.ok(detailText.includes('E1'), detailText)
+  assert.ok(detailText.includes('本店'), detailText)
+  assert.ok(detailText.includes('営業部'), detailText)
+  assert.ok(detailText.includes('在籍'), detailText)
+  assert.ok(detailText.includes('青'), detailText)
+  assert.ok(detailText.includes('黒'), detailText)
+  assert.ok(detailText.includes('2024-04-01'), detailText)
+  assert.ok(detailText.includes('2024-04-15'), detailText)
+  assert.ok(detailText.includes('白衣M'), detailText)
+  assert.ok(detailText.includes('特記メモ'), detailText)
+  const detailContracts = [...document.querySelectorAll('#wearer-roster-detail-body .roster-contract-line')].map((el) => el.textContent)
+  assert.deepStrictEqual(detailContracts, ['夏契約（レンタル）', '冬契約（リース）'])
+  $('#wearer-roster-detail-close').click()
+  await settle()
+
+  row.querySelector('[data-edit-wearer="7"]').click()
+  await settle()
+  assert.strictEqual($('#wearer-roster-dialog').open, false)
+  assert.strictEqual($('#editor').open, true)
+  assert.strictEqual($('#editor-title').textContent, '着用者を編集')
+  $('#editor-close').click()
+  await settle()
 
   document.querySelector('[data-roster-wearer="7"]').click()
   await settle()
   assert.strictEqual($('#wearer-roster-dialog').open, true)
-  const info = $('#wearer-roster-dialog-info').textContent
-  assert.ok(info.includes('ダミー太郎'), info)
-  assert.ok(info.includes('S001'), info)
-  assert.ok(info.includes('本店'), info)
-  assert.ok(info.includes('営業部'), info)
-  assert.ok(info.includes('特記メモ'), info)
-  assert.ok($('#wearer-roster-dialog-info [data-edit-wearer="7"]'))
+  const dialog = $('#wearer-roster-dialog')
+  const title = $('#wearer-roster-dialog-title')
+  const tabsEl = $('#wearer-roster-status-tabs')
+  const loansEl = $('#wearer-roster-dialog-loans')
+  assert.ok(title.compareDocumentPosition(tabsEl) & roster.window.Node.DOCUMENT_POSITION_FOLLOWING)
+  assert.ok(tabsEl.compareDocumentPosition(loansEl) & roster.window.Node.DOCUMENT_POSITION_FOLLOWING)
+  assert.ok(!dialog.querySelector('[data-edit-wearer]'))
+  assert.ok(!dialog.textContent.includes('着用者を編集'))
+  assert.ok(!$('#wearer-roster-dialog-info'))
   const loanText = $('#wearer-roster-dialog-loans').textContent
   assert.ok(loanText.includes('BC-IN'), loanText)
   assert.ok(loanText.includes('P1 / 作業ズボン / 紺 / 加工なし'), loanText)
@@ -325,9 +384,13 @@ async function boot(search, { canWrite = true } = {}) {
   assert.ok(returned.includes('2026-01-10'), returned)
 
   const readonly = await boot('/rental/wearers?customer_id=1', { canWrite: false })
+  const readonlyRow = readonly.document.querySelector('[data-roster-wearer="7"]')
+  assert.ok(readonlyRow.querySelector('[data-roster-detail="7"]'))
+  assert.ok(!readonlyRow.querySelector('[data-edit-wearer]'))
   readonly.document.querySelector('[data-roster-wearer="7"]').click()
   await settle()
-  assert.ok(!readonly.$('#wearer-roster-dialog-info [data-edit-wearer]'))
+  assert.ok(!readonly.$('#wearer-roster-dialog [data-edit-wearer]'))
+  assert.ok(!readonly.$('#wearer-roster-dialog').textContent.includes('着用者を編集'))
 
   console.log('ok')
 })().catch((err) => {

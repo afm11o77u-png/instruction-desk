@@ -153,7 +153,16 @@ function departmentPayload(call) {
     rows = rows.filter((w) => String(w.site_id) === String(call.siteId))
   }
   if (call.status) rows = rows.filter((w) => w.status === call.status)
-  const names = [...new Set(rows.map((w) => String(w.department || '').trim()).filter(Boolean))].sort()
+  const names = [...new Set(rows.map((w) => String(w.department || '').trim()).filter(Boolean))]
+  names.sort((a, b) => {
+    const order = ['総務部', '営業部']
+    const ai = order.indexOf(a)
+    const bi = order.indexOf(b)
+    if (ai === -1 && bi === -1) return a.localeCompare(b, 'ja')
+    if (ai === -1) return 1
+    if (bi === -1) return -1
+    return ai - bi
+  })
   const unassigned = rows.filter((w) => !String(w.department || '').trim()).length
   return { departments: names, department_unassigned_count: unassigned }
 }
@@ -176,6 +185,34 @@ function makeFetch(state) {
           canWrite: true,
           canImport: false,
           user: { name: 'テスト' },
+        }),
+      }
+    }
+    if (u.startsWith('/api/rental/wearer_roster')) {
+      const q = new URL(u, 'http://local').searchParams
+      const call = {
+        customerId: q.get('customer_id'),
+        status: q.get('status'),
+        siteId: q.get('site_id'),
+        department: q.get('department'),
+      }
+      const extra = departmentPayload(call)
+      const rows = filteredWearers(call).map((w) => ({
+        ...w,
+        items: [],
+        unreturned_count: 0,
+      }))
+      return {
+        ok: true,
+        json: async () => ({
+          rows,
+          total: rows.length,
+          products: [],
+          site_counts: {
+            sites: [{ site_id: 'site-a', active: 3 }, { site_id: 'site-b', active: 0 }],
+            unassigned: 0,
+          },
+          ...extra,
         }),
       }
     }
@@ -251,7 +288,7 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261221_wearer_loans_fast'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261222_roster_ui_dept_order'))
   assert.ok(HTML_RAW.includes('id="wearer-department-wrap"'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
 
@@ -289,10 +326,10 @@ async function boot(search) {
   $('#wearer-department-btn').click()
   assert.strictEqual($('#wearer-department-pop').hidden, false)
   assert.deepStrictEqual(optionNames(document), [
-    { id: 'all', name: 'すべて' },
-    { id: '営業部', name: '営業部' },
     { id: '総務部', name: '総務部' },
+    { id: '営業部', name: '営業部' },
     { id: '__empty__', name: '未設定' },
+    { id: 'all', name: 'すべて' },
   ])
   $('#wearer-department-search').value = '総'
   $('#wearer-department-search').dispatchEvent(new window.Event('input', { bubbles: true }))
@@ -309,7 +346,7 @@ async function boot(search) {
   assert.strictEqual($('#uniforms-wearer-title').textContent, '着用者を選ぶと、使っている制服が表示されます')
 
   $('#wearer-department-btn').click()
-  assert.deepStrictEqual(optionNames(document).map((x) => x.name), ['すべて', '営業部', '総務部', '未設定'])
+  assert.deepStrictEqual(optionNames(document).map((x) => x.name), ['総務部', '営業部', '未設定', 'すべて'])
   document.querySelector('#wearer-department-options [data-wearer-department="__empty__"]').click()
   await settle()
   assert.strictEqual(listCalls(state).at(-1).department, '__empty__')
@@ -349,6 +386,10 @@ async function boot(search) {
   const home = await boot('/rental?customer_id=1')
   assert.strictEqual(home.$('#wearer-department-wrap').hidden, true)
   assert.ok(!listCalls(home.state).length)
+
+  const roster = await boot('/rental/wearers?customer_id=1')
+  roster.$('#wearer-department-btn').click()
+  assert.deepStrictEqual(optionNames(roster.document).map((x) => x.name), ['総務部', '営業部', '未設定', 'すべて'])
 
   console.log('ok')
 })().catch((err) => {
