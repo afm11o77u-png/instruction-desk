@@ -26,6 +26,16 @@ def _desk():
     return c
 
 
+def _login_row(**fields):
+    """session_user と同じく、row_factory=sqlite3.Row で取った行。"""
+    conn = sqlite3.connect(':memory:')
+    conn.row_factory = sqlite3.Row
+    columns = ', '.join('? AS %s' % name for name in fields)
+    row = conn.execute('SELECT %s' % columns, tuple(fields.values())).fetchone()
+    conn.close()
+    return row
+
+
 class SharedProductDisplayStoreTest(unittest.TestCase):
     def setUp(self):
         self.c = _desk()
@@ -178,6 +188,50 @@ class SharedProductDisplayRosterAndIdcodeTest(unittest.TestCase):
         self._issue(1, 10, 'BC-S')
         roster = r.wearer_roster(self.path, self.data, dict(customer_id=1))
         self.assertEqual(roster['products'][0]['name'], '取込で付けた白衣')
+
+
+class SharedProductDisplayCustomerRequestRowUserTest(unittest.TestCase):
+    """ログイン利用者は sqlite3.Row。表示名保存の権限チェックで .get すると接続が切れる。"""
+
+    def setUp(self):
+        self.c = _desk()
+        self.handles = [
+            dict(id=10, customer_id=1, product_id=1, embroidery=''),
+            dict(id=11, customer_id=1, product_id=1, embroidery=''),
+            dict(id=20, customer_id=2, product_id=2, embroidery=''),
+        ]
+        self.body = dict(customer_id=1, product_id=1, display_name='甲の共通白衣')
+
+    def tearDown(self):
+        self.c.close()
+
+    def test_owner_row_can_save_display_name(self):
+        owner = _login_row(id=1, name='主管理者', role='owner', manage=0, must_change=0)
+        self.assertIsInstance(owner, sqlite3.Row)
+        nested = shared.save_customer_request(self.c, owner, self.body, self.handles)
+        self.assertEqual(nested['1']['10'], '甲の共通白衣')
+        self.assertEqual(nested['1']['11'], '甲の共通白衣')
+        self.assertEqual(shared.read_map(self.c, 1)['10'], '甲の共通白衣')
+        self.assertEqual(shared.read_map(self.c, 2), {})
+
+    def test_manager_row_can_save_display_name(self):
+        manager = _login_row(id=2, name='管理者', role='sales', manage=1, must_change=0)
+        self.assertIsInstance(manager, sqlite3.Row)
+        nested = shared.save_customer_request(self.c, manager, self.body, self.handles)
+        self.assertEqual(nested['1']['10'], '甲の共通白衣')
+
+    def test_sales_row_is_forbidden(self):
+        sales = _login_row(id=3, name='担当', role='sales', manage=0, must_change=0)
+        self.assertIsInstance(sales, sqlite3.Row)
+        with self.assertRaises(PermissionError) as caught:
+            shared.save_customer_request(self.c, sales, self.body, self.handles)
+        self.assertIn('主管理者・管理者', str(caught.exception))
+        self.assertEqual(shared.read_map(self.c, 1), {})
+
+    def test_dict_owner_still_saves(self):
+        owner = dict(id=1, name='主管理者', role='owner', manage=0, must_change=0)
+        nested = shared.save_customer_request(self.c, owner, self.body, self.handles)
+        self.assertEqual(nested['1']['10'], '甲の共通白衣')
 
 
 class SharedProductDisplayWebRequestTest(unittest.TestCase):
@@ -351,7 +405,17 @@ class SharedProductDisplayApiTest(unittest.TestCase):
                 self.view_as = None
                 role = self.headers.get('X-Test-Role')
                 manage = 1 if role == 'admin' else 0
-                user = dict(id=1, name='検証者', role='owner' if role == 'owner' else 'sales', manage=manage, must_change=0) if role else None
+                if not role:
+                    user = None
+                else:
+                    # 本番の session_user() と同じく sqlite3.Row を返す。
+                    user = _login_row(
+                        id=1,
+                        name='検証者',
+                        role='owner' if role == 'owner' else 'sales',
+                        manage=manage,
+                        must_change=0,
+                    )
                 self.real_user = user
                 return user
 
@@ -432,6 +496,14 @@ class SharedProductDisplayApiTest(unittest.TestCase):
             customer_id=1, product_id=1, display_name='担当者は不可',
         ))
         self.assertEqual(code, 403)
+        self.assertIn('主管理者・管理者', self.json.loads(body)['error'])
+
+        code, body = self.request('/api/web-request/product-display', 'admin', dict(
+            customer_id=1, product_id=1, display_name='管理者の共通白衣',
+        ))
+        self.assertEqual(code, 200, body)
+        saved = self.json.loads(body)
+        self.assertEqual(saved['customerProductDisplay']['1']['10'], '管理者の共通白衣')
 
         code, body = self.request('/api/web-request/product-display', body=dict(
             customer_id=1, product_id=1, display_name='',
