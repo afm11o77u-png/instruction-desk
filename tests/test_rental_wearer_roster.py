@@ -149,6 +149,10 @@ class WearerRosterServiceTest(unittest.TestCase):
         self.assertEqual(r.roster_product_name(self.data, 1, ''), '作業白衣')
         self.assertEqual(r.roster_product_name(dict(self.data, productDisplay={}), 1, ''), '白衣')
         self.assertEqual(r.roster_product_name(self.data, 0, 'カスタム品'), 'カスタム品')
+        shared = dict(self.data, customerProductDisplay={'1': {'10': '共通白衣'}})
+        self.assertEqual(r.roster_product_name(shared, 1, '', 10, 1), '共通白衣')
+        fallback = dict(self.data, customerProductDisplayFallback={'1': {'10': '契約白衣'}})
+        self.assertEqual(r.roster_product_name(fallback, 1, '', 10, 1), '契約白衣')
         self.assertEqual(r.format_roster_size_cell([dict(size='L', count=3)]), 'L')
         self.assertEqual(r.format_roster_size_cell([dict(size='M', count=2), dict(size='L', count=1)]), 'M(2), L(1)')
 

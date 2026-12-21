@@ -136,6 +136,14 @@ function checksumHI123() {
   assert.strictEqual(mapped.product_code, 'A01')
   assert.strictEqual(mapped.embroidery, '刺')
   assert.strictEqual(mapped.unit_barcode, 'BC1')
+  assert.strictEqual(api.resolveCustomerProductName('契約名', 'WEB名', '在庫名', '共通名'), '共通名')
+  const sharedMapped = api.prepareUnitFields(unit, { id: 1, name: '顧客X' }, {
+    products: [{ id: 1, code: 'A01', name: '白衣', color: '白' }],
+    handles: [{ id: 10, customer_id: 1, product_id: 1, embroidery: '刺' }],
+    productDisplay: { 1: { display_name: 'WEB白衣' } },
+    customerProductDisplay: { 1: { 10: '共通白衣' } },
+  })
+  assert.strictEqual(sharedMapped.product_name, '共通白衣')
 
   const html = api.barcodeLabelPrintHtml(layout, [fields])
   assert.ok(html.includes('@page'))

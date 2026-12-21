@@ -209,7 +209,7 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261222_roster_table_layout'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261222_shared_product_display'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(APP.includes('function formatInseamCm(value)'))
   assert.ok(APP.includes("['股下', formatInseamCm(r.inseam_cm)]"))
