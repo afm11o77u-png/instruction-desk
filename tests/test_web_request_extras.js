@@ -3,10 +3,15 @@ const assert = require('assert')
 const path = require('path')
 const X = require(path.join(__dirname, '..', 'web-request-extras.js'))
 
-// 表示名：契約の表示名 → 商品のWEB表示名 → 在庫の商品名
+// 表示名：契約の表示名 → 商品のWEB表示名 → 在庫の商品名（従来の3引数）
 assert.strictEqual(X.resolveName('', '', '在庫名'), '在庫名')
 assert.strictEqual(X.resolveName('', ' WEB名 ', '在庫名'), 'WEB名')
 assert.strictEqual(X.resolveName('契約名', 'WEB名', '在庫名'), '契約名')
+// 顧客別共通表示名 → 旧契約別表示名 → 旧全顧客共通WEB表示名 → 在庫商品名
+assert.strictEqual(X.resolveName('共通名', '契約名', 'WEB名', '在庫名'), '共通名')
+assert.strictEqual(X.resolveName('', '契約名', 'WEB名', '在庫名'), '契約名')
+assert.strictEqual(X.resolveName('', '', ' WEB名 ', '在庫名'), 'WEB名')
+assert.strictEqual(X.resolveName('', '', '', '在庫名'), '在庫名')
 assert.strictEqual(X.resolvePhoto('', 5, { photo_version: 2 }), '/api/web-request/product-photo/5?v=2')
 assert.strictEqual(X.resolvePhoto('data:image/jpeg;base64,AA', 5, { photo_version: 2 }), '/api/web-request/product-photo/5?v=2')  // 契約の写真は使わない
 assert.strictEqual(X.resolvePhoto('', 5, { photo_version: 0 }), '')
@@ -47,6 +52,11 @@ const data = {
   scopeProfiles: [{ customer_id: 1, live: { departments: [{ contracts: [{ uniforms: [{ product_id: 103 }] }] }] } }],
 }
 assert.deepStrictEqual([...X.usedProductIds(data, 1)].sort(), [101, 103])
+data.customerProductDisplay = { '1': { '14': '取込で付けた帽子' } }
+data.handles.push({ id: 14, customer_id: 1, product_id: 104 })
+assert.deepStrictEqual([...X.usedProductIds(data, 1)].sort(), [101, 103, 104])
+assert.strictEqual(X.customerSharedName(data, 1, 104), '取込で付けた帽子')
+assert.strictEqual(X.customerSharedName(data, 1, 101), '')
 console.log('ok')
 
 // 「＋ 制服を追加」の案内は最初から表示（フォーム内で重複させない）
@@ -59,4 +69,8 @@ console.log('ok')
   assert.ok(!src.includes('契約外'))
   // 左の契約の制服一覧（#products）の下に置く
   assert.ok(src.includes("const items = $('#products');"))
+  assert.ok(src.includes('この会社専用の表示名'))
+  assert.ok(src.includes('maxlength="100"'))
+  assert.ok(src.includes('customer_id: cid'))
+  assert.ok(src.includes('ユニフォーム管理とWEB依頼で共通'))
 }

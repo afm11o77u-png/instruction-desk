@@ -30,6 +30,7 @@ import name_setup
 import web_requests
 import web_request_entries
 import web_request_product_display
+import product_display as customer_product_display
 import customer_accounts
 import personal_notes
 import personal_formats
@@ -45,7 +46,7 @@ DB = DATA / 'instructions.sqlite3'
 STOCK_DB = DATA / 'stock.sqlite3'
 RENTAL_DB = DATA / 'rental.sqlite3'
 VIEW_AS_HTML_INJECT = '<link rel="stylesheet" href="/view-as.css"><script src="/view-as-banner.js"></script>'
-REQUEST_WEB_ASSET_VERSION = '20261213_cleaning_fee_upload_limit'
+REQUEST_WEB_ASSET_VERSION = '20261222_customer_display'
 REQUEST_WEB_VERSIONED_ASSETS = (
     'request-web.css',
     'request-web.js',
@@ -2064,6 +2065,10 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                         for h in data['handles']: owned.setdefault(h['customer_id'], set()).add(h['product_id'])
                         for x in data['customers']: owned.setdefault(x['id'], set())
                         return self.reply(200, {'ok': True, 'order': web_request_product_display.save_order(c, u, d, owned)})
+                    if 'customer_id' in d and 'display_name' in d:
+                        data = web_requests.state(c, STOCK_DB, u)
+                        nested = customer_product_display.save_customer_request(c, u, d, data['handles'])
+                        return self.reply(200, {'ok': True, 'customer_id': d.get('customer_id'), 'customerProductDisplay': nested})
                     product_ids = {p['id'] for p in web_requests.catalog(STOCK_DB)['products']}
                     return self.reply(200, {'ok': True, 'productId': d.get('product_id'), 'display': web_request_product_display.save(c, u, d, product_ids)})
                 except PermissionError as e:

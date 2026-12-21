@@ -17,29 +17,39 @@ window.ContractProducts={syncButton};
 })();
 
 /* WEB依頼から指示書を作成（入力済みで開くだけ。保存は人が確認して行う）。?web_request=依頼番号 / ?open_order=指示書ID */
-(()=>{const q=new URLSearchParams(location.search),rid=q.get('web_request'),oid=q.get('open_order');if(!rid&&!oid)return;
+(()=>{
 const NO_PROCESSING=new Set(['','加工未整理','加工なし']);/* 加工未整理＝在庫管理の保存値で表示は「加工なし」。備考には書かない */
 const TYPE={'新規':'新規','サイズ交換':'サイズ交換','追加・補充':'追加・補充','その他':'その他','破損交換':'消耗・破損交換'};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const get=async u=>{const r=await fetch(u,{headers:{'X-Desk-Request':'1'}});const j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.error||'読み込めませんでした。');return j};
 const ready=()=>{try{return !!(currentUser&&!currentUser.must_change&&typeof openEditor==='function'&&document.querySelector('#editor'))}catch{return false}};
-function build(r){const flags=[],items=[];
+function sharedItemName(r,x,maps,handles){
+  if(!x||x.manual||!x.product_id)return '';
+  const cid=r&&r.customerId,bucket=(maps||{})[String(cid)]||{};
+  if(x.customer_product_id&&bucket[String(x.customer_product_id)])return String(bucket[String(x.customer_product_id)]).trim();
+  for(const h of handles||[]){if(h.customer_id===cid&&h.product_id===x.product_id&&bucket[String(h.id)])return String(bucket[String(h.id)]).trim()}
+  return '';
+}
+function build(r,maps,handles){const flags=[],items=[];
   const type=TYPE[r.requestType];if(!type)flags.push(`受付内容：WEB依頼の「${r.requestType||'未指定'}」に当てはまる項目がありません。選んでください。`);else if(type!==r.requestType)flags.push(`受付内容：WEB依頼の「${r.requestType}」を「${type}」にしました。確認してください。`);
   flags.push(`契約区分：WEB依頼の契約「${r.contract||'未指定'}」からは決められないため空欄です。選んでください。`);
   flags.push('在庫場所・バーコード色・ネームの有無・マーク出荷日・納品方法はWEB依頼にないため空欄です。入力してください。');
   if(!r.customerName)flags.push('顧客名：依頼の顧客が見つかりません。入力してください。');
   for(const x of r.items||[]){const warn=[];if(x.manual||!x.product_id)warn.push('要確認：手入力の制服（商品とひも付いていません）');if(!x.size)warn.push('要確認：サイズ未指定');
     const note=[...warn.map(w=>'【'+w+'】'),x.color,NO_PROCESSING.has(x.embroidery||'')?'':x.embroidery,x.hem_processing?'裾上げあり':'',x.processing,x.note].filter(Boolean).join(' ／ ');
-    if(warn.length)flags.push(`制服「${x.name||'名称なし'}」：${warn.join('、').replace(/要確認：/g,'')}`);
-    const it={name:x.name||'',maker:x.maker||'',sku:x.code||'',size:x.size||'',quantity:x.qty,condition:'新品',stock:'',note};
+    const name=sharedItemName(r,x,maps,handles)||x.name||'';
+    if(warn.length)flags.push(`制服「${name||'名称なし'}」：${warn.join('、').replace(/要確認：/g,'')}`);
+    const it={name,maker:x.maker||'',sku:x.code||'',size:x.size||'',quantity:x.qty,condition:'新品',stock:'',note};
     if(!x.manual&&x.product_id){Object.assign(it,{customer_product_id:x.customer_product_id,product_id:x.product_id,contract_customer_id:r.customerId,department_id:r.departmentId||'',contract_name:r.contract||'',department_name:r.department||'',color:x.color||'',embroidery:x.embroidery||''})}
     items.push(it)}
   const date=String(r.createdAt||'').slice(0,10);
   const notes=[`WEB依頼 ${r.id}${date?'（'+date+' 依頼）':''}`,(r.nodeName||r.organizationPath)?`店舗：${r.organizationPath||r.nodeName}`:'',r.delivery?`希望日：${r.delivery}`:'',r.requesterName?`依頼者：${r.requesterName}`:'',r.notes?`ご連絡：${r.notes}`:''].filter(Boolean).join('\n');
   return {preset:{customer:r.customerName||'',code:r.customerCode||'',employee:r.wearer||'',sex:r.wearerGender||'',department:r.department||'',request:type||'',contract:'',notes,items},flags}}
+window.ContractProducts=Object.assign(window.ContractProducts||{},{build,sharedItemName});
+const q=new URLSearchParams(location.search),rid=q.get('web_request'),oid=q.get('open_order');if(!rid&&!oid)return;
 function banner(r,flags){document.querySelector('#web-request-banner')?.remove();const head=document.querySelector('#editor .dialoghead');if(!head)return;const s=r.sheets||[];const b=document.createElement('div');b.id='web-request-banner';b.className='web-request-banner';b.innerHTML=`<strong>WEB依頼 ${esc(r.id)} から作成中（まだ保存されていません）</strong>${s.length?`<p class="web-request-dup">この依頼には既に指示書があります：${s.map(x=>esc(x.number||'編集中・番号未発行')).join('、')}。重複していないか確認してください。</p>`:''}<ul>${flags.map(f=>`<li>${esc(f)}</li>`).join('')}</ul>`;head.after(b)}
 function cleanup(){document.querySelector('#web-request-banner')?.remove();document.querySelector('#form [name="webRequestId"]')?.remove()}
-async function openRequest(){const r=await get('/api/web-request/requests?id='+encodeURIComponent(rid));const {preset,flags}=build(r);openEditor(null,preset);const input=document.createElement('input');input.type='hidden';input.name='webRequestId';input.value=r.id;document.querySelector('#form').append(input);banner(r,flags);try{dirty=true}catch{}document.querySelector('#editor').addEventListener('close',cleanup,{once:true})}
+async function openRequest(){const r=await get('/api/web-request/requests?id='+encodeURIComponent(rid));let maps={},handles=[];try{const settings=await get('/api/web-request/settings');maps=settings.customerProductDisplay||{};handles=settings.handles||[]}catch{}const {preset,flags}=build(r,maps,handles);openEditor(null,preset);const input=document.createElement('input');input.type='hidden';input.name='webRequestId';input.value=r.id;document.querySelector('#form').append(input);banner(r,flags);try{dirty=true}catch{}document.querySelector('#editor').addEventListener('close',cleanup,{once:true})}
 /* 開いたらアドレスから外す（再読み込み・戻るで再度開かない）。依頼とのひも付けはフォームの webRequestId で保持 */
 function dropParams(){try{const u=new URL(location.href);u.searchParams.delete('web_request');u.searchParams.delete('open_order');history.replaceState(history.state,'',u.pathname+u.search+u.hash)}catch{}}
 async function openOrder(){const list=await get('/api/orders');const o=list.find(x=>String(x.id)===String(oid));if(!o)throw Error('指示書が見つかりません。削除されたか、見る権限がありません。');openEditor(o)}

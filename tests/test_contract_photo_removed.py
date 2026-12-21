@@ -13,6 +13,7 @@ class ContractPhotoRemovedTest(unittest.TestCase):
         self.assertNotIn('<img src="${esc(u.photo)}"', js)
         self.assertIn("photo:(pd.photo_version?'/api/web-request/product-photo/'", js)
         self.assertIn('label:has(> #uniform-photo),#photo-preview,#clear-photo{display:none!important}', css)
+        self.assertIn('label:has(> #display-name){display:none!important}', css)
 
 
 if __name__ == '__main__':

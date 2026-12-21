@@ -163,6 +163,7 @@ def state(c,path,user=None,preview_account_id=None,preview_page_id=None,preview_
         if p['customer_id'] in libraries:p['live']=live_config(c,bases[p['customer_id']],org,nodes.get(p.get('node_id')),handles.get(p['customer_id'],{}),products)
     data['productDisplay']=product_display.read_map(c,[p['id'] for p in data['products']])
     data['productOrder']=product_display.read_order(c,[x['id'] for x in data['customers']])
+    data['customerProductDisplay']=customer_product_display.read_nested(c,[x['id'] for x in data['customers']])
     data['assignedCustomerIds']=sorted({x['customer_id'] for x in profiles if user and user['id'] in (x['draft'].get('primary_user_id'),x['draft'].get('backup_user_id'))}|assigned)
     _fill_shared_display_names(c, data)
     return data
@@ -185,7 +186,7 @@ def _profile_display_configs(profile):
 
 
 def _fill_shared_display_names(c, data):
-    """空欄の uniforms[].display_name に顧客別の共通表示名を補完する。既存入力は上書きしない。"""
+    """顧客別共通表示名がある制服は、契約の display_name があってもレスポンス上で上書きする。DBは書き換えない。"""
     customer_product_display.schema(c)
     cache={}
     def names_of(cid):
@@ -195,18 +196,67 @@ def _fill_shared_display_names(c, data):
     for profile in data.get('profiles') or []:
         names=names_of(profile.get('customer_id'))
         for cfg in _profile_display_configs(profile):
-            customer_product_display.fill_empty_uniform_names(cfg, names)
+            customer_product_display.apply_shared_uniform_names(cfg, names)
     for profile in data.get('scopeProfiles') or []:
         names=names_of(profile.get('customer_id'))
         for cfg in _profile_display_configs(profile):
-            customer_product_display.fill_empty_uniform_names(cfg, names)
+            customer_product_display.apply_shared_uniform_names(cfg, names)
     for library in data.get('departmentLibraries') or []:
         names=names_of(library.get('customer_id'))
         if isinstance(library.get('draft'), dict):
-            customer_product_display.fill_empty_uniform_names(library['draft'], names)
+            customer_product_display.apply_shared_uniform_names(library['draft'], names)
         publication=library.get('publication')
         if isinstance(publication, dict) and isinstance(publication.get('config'), dict):
-            customer_product_display.fill_empty_uniform_names(publication['config'], names)
+            customer_product_display.apply_shared_uniform_names(publication['config'], names)
+
+
+def _uniform_store_index(cfg):
+    by_id, by_hid = {}, {}
+    if not isinstance(cfg, dict):
+        return by_id, by_hid
+    for dep in cfg.get('departments') or []:
+        if not isinstance(dep, dict):
+            continue
+        for contract in dep.get('contracts') or []:
+            if not isinstance(contract, dict):
+                continue
+            for uniform in contract.get('uniforms') or []:
+                if not isinstance(uniform, dict):
+                    continue
+                by_id[(dep.get('id'), contract.get('id'), uniform.get('id'))] = uniform
+                hid = uniform.get('customer_product_id')
+                if hid not in (None, '', 0):
+                    by_hid.setdefault((dep.get('id'), contract.get('id'), hid), uniform)
+    return by_id, by_hid
+
+
+def _restore_shared_display_writeback(c, cid, cfg, stored_cfg):
+    """受信した display_name が顧客別共通表示名と同じなら、保存済みの契約表示名を残す。"""
+    if not isinstance(cfg, dict):
+        return cfg
+    names = customer_product_display.read_map(c, cid)
+    if not names:
+        return cfg
+    by_id, by_hid = _uniform_store_index(stored_cfg)
+    for dep in cfg.get('departments') or []:
+        if not isinstance(dep, dict):
+            continue
+        for contract in dep.get('contracts') or []:
+            if not isinstance(contract, dict):
+                continue
+            for uniform in contract.get('uniforms') or []:
+                if not isinstance(uniform, dict):
+                    continue
+                hid = uniform.get('customer_product_id')
+                shared = customer_product_display._shared_name_of(names, hid)
+                incoming = str(uniform.get('display_name') or '').strip()
+                if not shared or incoming != shared:
+                    continue
+                stored = by_id.get((dep.get('id'), contract.get('id'), uniform.get('id')))
+                if stored is None and hid not in (None, '', 0):
+                    stored = by_hid.get((dep.get('id'), contract.get('id'), hid))
+                uniform['display_name'] = (stored.get('display_name') or '') if stored is not None else ''
+    return cfg
 
 def has_library(c,cid):
     return c.execute('SELECT 1 FROM web_request_department_library WHERE customer_id=?',(cid,)).fetchone() is not None
@@ -455,6 +505,7 @@ def save(c,path,d,user=None):
             if not permitted(base,user) and cid not in data['manageCommonCustomerIds']:raise PermissionError('会社の部署を編集する権限がありません。')
             import web_request_cleaning_fees as cleaning_fees
             cfg=validate_config(d.get('config'),data,cid)
+            _restore_shared_display_writeback(c,cid,cfg,department_registry.library(c,base)['draft'])
             c.execute('BEGIN IMMEDIATE')
             try:
                 current=department_registry.library(c,base)
@@ -513,6 +564,7 @@ def save(c,path,d,user=None):
         action=d.get('action')
         if action not in ('save','publish','pause'):raise ValueError('操作を確認してください。')
         cfg=validate_config(d.get('config'),data,cid)
+        _restore_shared_display_writeback(c,cid,cfg,current['draft'])
         if not data['isAdmin']:
             if not cfg['primary_user_id'] and not cfg['backup_user_id']:cfg['primary_user_id']=user['id']
             if user['id'] not in (cfg['primary_user_id'],cfg['backup_user_id']) and cid not in organizations.staff_ids(organizations.read(c),user['id']):raise ValueError('自分を主担当か副担当に設定してください。')
@@ -542,10 +594,14 @@ def save_scope(c,path,d,user):
         if type(d.get('version')) is not int or d['version']!=old['version']:raise ValueError('設定が更新されています。再読込してください。')
         parent,_=inheritance.resolve(c,base,org,node_id,skip_last=True)
         clean_parent=validate_config(parent,data,cid)
-        if validate_config(d.get('parent_config'),data,cid)!=clean_parent:raise ValueError('共通設定または地区設定が更新されています。再読込して確認してください。')
+        incoming_parent=validate_config(d.get('parent_config'),data,cid)
+        _restore_shared_display_writeback(c,cid,incoming_parent,parent)
+        if incoming_parent!=clean_parent:raise ValueError('共通設定または地区設定が更新されています。再読込して確認してください。')
         mode=d.get('inheritance_mode')
         if mode not in ('inherit','custom'):raise ValueError('共通設定を使うか独自設定かを選んでください。')
+        stored_scope,_=inheritance.resolve(c,base,org,node_id)
         config=validate_config(d.get('config'),data,cid)
+        _restore_shared_display_writeback(c,cid,config,stored_scope)
         payload=dict(mode=mode,patch=inheritance.difference(clean_parent,config) if mode=='custom' else {})
         action=d.get('action');publication=old['publication'];status=old['status']
         if action not in ('save','publish','pause'):raise ValueError('操作を確認してください。')
@@ -621,7 +677,9 @@ def save_many(c,path,d,user):
         base=read_config(c,cid)
         source=inheritance.resolve(c,base,org,source_id)[0] if source_id else base['draft']
         departments=validate_config(source,data,cid)['departments']
-        expected=validate_config(dict(default_config(),departments=d.get('expected_departments')),data,cid)['departments']
+        expected_cfg=validate_config(dict(default_config(),departments=d.get('expected_departments')),data,cid)
+        _restore_shared_display_writeback(c,cid,expected_cfg,source)
+        expected=expected_cfg['departments']
         if expected!=departments:raise ValueError('呼び出した設定が別の画面で更新されています。再読込してからやり直してください。')
         selected=d.get('department_ids')
         if selected is not None:

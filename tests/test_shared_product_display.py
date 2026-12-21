@@ -193,12 +193,15 @@ class SharedProductDisplayWebRequestTest(unittest.TestCase):
         profile = next(p for p in state['profiles'] if p['customer_id'] == customer_id)
         return profile['draft']['departments'][0]['contracts'][0]['uniforms'][0]
 
-    def test_empty_display_name_is_filled_without_overwriting(self):
+    def test_shared_name_overwrites_contract_display_name_on_read(self):
         shared.save_map(self.fixture.c, 1, {10: '共通の作業白衣', 11: '共通の別白衣'})
         self.fixture.c.commit()
         state = w.state(self.fixture.c, self.fixture.path, self.fixture.owner)
         named = self._uniform(state)
-        self.assertEqual(named['display_name'], '作業白衣')
+        self.assertEqual(named['display_name'], '共通の作業白衣')
+        self.assertEqual(state['customerProductDisplay']['1']['10'], '共通の作業白衣')
+        stored = w.read_config(self.fixture.c, 1)['draft']['departments'][0]['contracts'][0]['uniforms']
+        self.assertEqual(stored[0]['display_name'], '作業白衣')
 
         cfg = self.fixture.cfg
         cfg['departments'][0]['contracts'][0]['uniforms'][0]['display_name'] = ''
@@ -224,6 +227,32 @@ class SharedProductDisplayWebRequestTest(unittest.TestCase):
         pub = published['profiles'][0]['publication']['config']['departments'][0]['contracts'][0]['uniforms']
         self.assertEqual(pub[0]['display_name'], '共通の作業白衣')
 
+    def test_save_does_not_write_shared_name_back_to_contract(self):
+        self.fixture.save()
+        shared.save_map(self.fixture.c, 1, {10: '共通の作業白衣'})
+        self.fixture.c.commit()
+        filled = w.state(self.fixture.c, self.fixture.path, self.fixture.owner)
+        draft = filled['profiles'][0]['draft']
+        self.assertEqual(draft['departments'][0]['contracts'][0]['uniforms'][0]['display_name'], '共通の作業白衣')
+        self.fixture.save(draft)
+        stored = w.read_config(self.fixture.c, 1)['draft']['departments'][0]['contracts'][0]['uniforms']
+        self.assertEqual(stored[0]['display_name'], '作業白衣')
+        again = w.state(self.fixture.c, self.fixture.path, self.fixture.owner)
+        self.assertEqual(self._uniform(again)['display_name'], '共通の作業白衣')
+
+        cfg = self.fixture.cfg
+        cfg['departments'][0]['contracts'][0]['uniforms'].append(dict(
+            id='u-new', customer_product_id=11, display_name='共通の別白衣', description='',
+            default_qty=1, sort_order=2, photo='', active=True,
+        ))
+        shared.save_map(self.fixture.c, 1, {11: '共通の別白衣'})
+        self.fixture.c.commit()
+        self.fixture.save(cfg)
+        stored = w.read_config(self.fixture.c, 1)['draft']['departments'][0]['contracts'][0]['uniforms']
+        by_hid = {u['customer_product_id']: u['display_name'] for u in stored}
+        self.assertEqual(by_hid[10], '作業白衣')
+        self.assertEqual(by_hid[11], '')
+
     def test_live_empty_name_is_filled(self):
         import test_web_request_live_departments as live_tests
         live = live_tests.LiveDepartmentTest()
@@ -247,6 +276,177 @@ class SharedProductDisplayWebRequestTest(unittest.TestCase):
             self.assertIn('ライブ共通白衣', names)
         finally:
             live.tearDown()
+
+
+class SharedProductDisplayApiTest(unittest.TestCase):
+    def setUp(self):
+        import json
+        import threading
+        from http.server import ThreadingHTTPServer
+        from unittest.mock import patch
+        from urllib.error import HTTPError
+        from urllib.request import Request, urlopen
+
+        import rental_management
+        import server
+
+        self.json = json
+        self.Request = Request
+        self.urlopen = urlopen
+        self.HTTPError = HTTPError
+        self.fixture = fixtures.SettingsTest()
+        self.fixture.setUp()
+        self.fixture.save()
+        self.root = Path(self.fixture.tmp.name)
+        self.desk = self.root / 'desk.sqlite3'
+        target = sqlite3.connect(self.desk)
+        self.fixture.c.backup(target)
+        target.close()
+        self.rental = self.root / 'rental.sqlite3'
+        rental_management.initialize(self.rental)
+        now = '2026-01-01T00:00:00'
+        with r.connection(self.rental) as rc:
+            rc.execute(
+                "INSERT INTO contracts(customer_id,name,kind,start_date,end_date,notes,active,source_ref,version,created_at,updated_at,external_key,service_type) "
+                "VALUES(1,'通常契約','個人レンタル','2026-01-01','','',1,NULL,1,?,?,NULL,'レンタル')",
+                (now, now),
+            )
+            contract_id = rc.execute('SELECT id FROM contracts WHERE customer_id=1').fetchone()[0]
+            rc.execute(
+                'INSERT INTO contract_lines(contract_id,customer_product_id,product_id,quantity) VALUES(?,?,?,?)',
+                (contract_id, 10, 1, 3),
+            )
+            rc.execute(
+                "INSERT INTO wearers(customer_id,employee_code,name,status,version,created_at,updated_at,external_key) "
+                "VALUES(1,'E1','着用者1','在籍',1,?,?,?)",
+                (now, now, 'oldkid:K1'),
+            )
+            wearer_id = rc.execute('SELECT id FROM wearers WHERE customer_id=1').fetchone()[0]
+            rc.execute('UPDATE wearers SET contract_id=? WHERE id=?', (contract_id, wearer_id))
+            rc.execute('INSERT INTO wearer_contracts VALUES(?,?)', (wearer_id, contract_id))
+            rc.commit()
+        seed = dict(
+            customers=[dict(id=1, name='顧客A')],
+            products=[dict(id=1, code='A01', name='白衣', color='白', sizes=['S', 'M'])],
+            handles=[dict(id=10, customer_id=1, product_id=1, embroidery='刺繍A')],
+            sites=[],
+            presets=[],
+            productDisplay={},
+            customerProductDisplay={},
+            customerProductDisplayFallback={},
+            sharedContracts=False,
+        )
+        owner = dict(id=1, name='主管理者', role='owner', manage=0, must_change=0)
+        unit = r.save(self.rental, seed, owner, dict(
+            entity='unit', customer_id=1, barcode='BC-API', customer_product_id=10, size='M', status='待機',
+        ))['id']
+        r.save(self.rental, seed, owner, dict(
+            entity='loan', action='issue', unit_id=unit, wearer_id=wearer_id,
+            contract_id=contract_id, issued_date='2026-11-01',
+        ))
+
+        class Handler(server.Handler):
+            def session_user(self, c, apply_view_as=True):
+                self.real_user = None
+                self.view_as = None
+                role = self.headers.get('X-Test-Role')
+                manage = 1 if role == 'admin' else 0
+                user = dict(id=1, name='検証者', role='owner' if role == 'owner' else 'sales', manage=manage, must_change=0) if role else None
+                self.real_user = user
+                return user
+
+            def log_message(self, *args):
+                pass
+
+        self.http = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.host = '127.0.0.1:' + str(self.http.server_address[1])
+        self.url = 'http://' + self.host
+        self.patches = [
+            patch.object(server, 'DB', self.desk),
+            patch.object(server, 'STOCK_DB', self.fixture.path),
+            patch.object(server, 'RENTAL_DB', self.rental),
+            patch.object(server, 'ALLOWED_HOSTS', {self.host}),
+            patch.object(server, 'ALLOWED_ORIGINS', {self.url}),
+        ]
+        for p in self.patches:
+            p.start()
+        self.thread = threading.Thread(target=self.http.serve_forever, daemon=True)
+        self.thread.start()
+        self.server = server
+        self.rental_management = rental_management
+
+    def tearDown(self):
+        self.http.shutdown()
+        self.http.server_close()
+        self.thread.join()
+        for p in reversed(self.patches):
+            p.stop()
+        self.fixture.tearDown()
+
+    def request(self, path, role='owner', body=None):
+        headers = {'X-Test-Role': role, 'X-Desk-Request': '1'}
+        if body is not None:
+            headers['Content-Type'] = 'application/json'
+        req = self.Request(self.url + path, data=self.json.dumps(body).encode() if body is not None else None, headers=headers)
+        try:
+            with self.urlopen(req, timeout=5) as response:
+                return response.status, response.read()
+        except self.HTTPError as e:
+            return e.code, e.read()
+
+    def test_customer_display_api_saves_without_affecting_other_customer(self):
+        code, body = self.request('/api/web-request/product-display', body=dict(
+            customer_id=1, product_id=1, display_name='甲の共通白衣',
+        ))
+        self.assertEqual(code, 200, body)
+        saved = self.json.loads(body)
+        self.assertEqual(saved['customerProductDisplay']['1']['10'], '甲の共通白衣')
+        self.assertEqual(saved['customerProductDisplay']['1']['11'], '甲の共通白衣')
+
+        desk = sqlite3.connect(self.desk)
+        try:
+            self.assertEqual(shared.read_map(desk, 1)['10'], '甲の共通白衣')
+            self.assertEqual(shared.read_map(desk, 2), {})
+        finally:
+            desk.close()
+
+        code, body = self.request('/api/web-request/settings')
+        self.assertEqual(code, 200, body)
+        state = self.json.loads(body)
+        self.assertEqual(state['customerProductDisplay']['1']['10'], '甲の共通白衣')
+        named = next(p for p in state['profiles'] if p['customer_id'] == 1)
+        self.assertEqual(named['draft']['departments'][0]['contracts'][0]['uniforms'][0]['display_name'], '甲の共通白衣')
+
+        code, body = self.request('/api/rental/catalog')
+        self.assertEqual(code, 200, body)
+        catalog = self.json.loads(body)
+        self.assertEqual(catalog['customerProductDisplay']['1']['10'], '甲の共通白衣')
+        self.assertNotIn('2', catalog.get('customerProductDisplay') or {})
+
+        code, body = self.request('/api/rental/wearer_roster?customer_id=1')
+        self.assertEqual(code, 200, body)
+        roster = self.json.loads(body)
+        self.assertEqual(roster['products'][0]['name'], '甲の共通白衣')
+
+        code, body = self.request('/api/web-request/product-display', 'sales', dict(
+            customer_id=1, product_id=1, display_name='担当者は不可',
+        ))
+        self.assertEqual(code, 403)
+
+        code, body = self.request('/api/web-request/product-display', body=dict(
+            customer_id=1, product_id=1, display_name='',
+        ))
+        self.assertEqual(code, 200, body)
+        cleared = self.json.loads(body)
+        self.assertEqual(cleared['customerProductDisplay'].get('1') or {}, {})
+        desk = sqlite3.connect(self.desk)
+        try:
+            self.assertEqual(shared.read_map(desk, 1), {})
+        finally:
+            desk.close()
+        code, body = self.request('/api/rental/catalog')
+        catalog = self.json.loads(body)
+        self.assertEqual((catalog.get('customerProductDisplay') or {}).get('1') or {}, {})
 
 
 if __name__ == '__main__':
