@@ -1155,7 +1155,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 })
         return self.reply(416, b'', content_type, {'Content-Range': f'bytes */{size}'})
 
-    def serve_rental(self, path, save=False, legacy=False, reset=False):
+    def serve_rental(self, path, save=False, legacy=False, reset=False, sync_wearer_contracts=None):
         with closing(connect()) as c:
             user=self.session_user(c)
             if not user:return self.reply(401, {'error':'ログインしてからレンタル管理を開いてください。'})
@@ -1195,6 +1195,15 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     body=json.loads(self.rfile.read(length))
                     if not isinstance(body,dict):raise ValueError('送信する内容を確認してください。')
                     return self.reply(200,rental_management.reset_wearers_units(RENTAL_DB,body,backup_dir=ROOT/'data'/'backups',user=real,view_as=getattr(self,'view_as',None)))
+                if sync_wearer_contracts is not None:
+                    if not rental_management.can_write(user):return self.reply(403, {'error':'登録・貸与を行う権限がありません。'})
+                    length=int(self.headers.get('Content-Length') or 0)
+                    if not 0<length<=10000:raise ValueError('送信する内容を確認してください。')
+                    body=json.loads(self.rfile.read(length))
+                    if not isinstance(body,dict):raise ValueError('送信する内容を確認してください。')
+                    import web_request_organizations as rental_orgs
+                    org=rental_orgs.read(c)
+                    return self.reply(200,rental_management.sync_wearer_contracts(RENTAL_DB,data,user,sync_wearer_contracts,body,org=org),headers={'Cache-Control':'no-store'})
                 if path=='/api/rental/idcode-import/ignored-kids':
                     if not rental_management.can_write(user):return self.reply(403, {'error':'登録・貸与を行う権限がありません。'})
                     length=int(self.headers.get('Content-Length') or 0)
@@ -2013,6 +2022,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if route in ('/api/rental/legacy_import_preview','/api/rental/legacy_import','/api/rental/legacy_department_import_preview','/api/rental/legacy_department_import','/api/rental/idcode_import_preview','/api/rental/idcode_import'):return self.serve_rental(route,legacy=True)
         if route == '/api/rental/idcode-import/ignored-kids':return self.serve_rental(route)
         if route == '/api/rental/reset_wearers_units':return self.serve_rental(route, reset=True)
+        sync_wearer_contracts=re.fullmatch(r'/api/rental/customers/(\d+)/sync-wearer-contracts', route)
+        if sync_wearer_contracts:return self.serve_rental(route, sync_wearer_contracts=int(sync_wearer_contracts.group(1)))
         if route == '/api/contact-note': return self.serve_personal_note(save=True, shared=True)
         if route == '/api/personal-formats': return self.serve_personal_formats(save=True)
         if route == '/api/personal-note': return self.serve_personal_note(save=True)

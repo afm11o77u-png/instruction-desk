@@ -267,7 +267,18 @@ button.danger:hover:not(:disabled){background:#fdecea}
 #wearers-roster-rows tr[data-roster-wearer]:hover{background:#e7f3ea}
 #wearers-roster-rows tr[data-roster-wearer]:hover td.roster-actions{background:#e7f3ea}
 #wearers-roster-rows tr[data-roster-wearer]:focus{outline:2px solid #287050;outline-offset:-2px}
-#wearer-roster-excel{align-self:end}
+#wearer-roster-excel,#wearer-contract-sync{align-self:end}
+#wearer-contract-sync-dialog{max-width:860px}
+#wearer-contract-sync-body{padding:18px 26px 8px}
+#wearer-contract-sync-summary{margin:0 0 14px}
+#wearer-contract-sync-changes{display:flex;flex-direction:column;gap:12px;max-height:52vh;overflow:auto}
+.wearer-contract-sync-change{border:1px solid #dce6df;border-radius:10px;padding:12px 14px;background:#fff}
+.wearer-contract-sync-change h3{margin:0 0 2px;font-size:15px}
+.wearer-contract-sync-change p{margin:0 0 8px}
+.wearer-contract-sync-cols{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:10px;align-items:start}
+.wearer-contract-sync-cols strong{display:block;font-size:12px;color:#52715f;margin-bottom:4px}
+.wearer-contract-sync-arrow{padding-top:18px;color:#52715f;font-weight:bold}
+@media(max-width:760px){.wearer-contract-sync-cols{grid-template-columns:1fr}.wearer-contract-sync-arrow{padding-top:0}}
 #wearer-roster-status-tabs{padding:16px 26px 0}
 #wearer-roster-dialog-loans{margin:12px 26px 24px}
 #wearer-roster-dialog{max-width:1100px}

@@ -129,7 +129,7 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261222_dept_default_sticky_actions'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261222_sync_wearer_contracts'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(APP.includes('更新 ${n.import_update || 0}'))
   assert.ok(APP.includes('import_update: n.import_update || 0'))
