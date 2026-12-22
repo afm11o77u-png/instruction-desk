@@ -1,4 +1,4 @@
-// サイズ表作成（主管理者・現場３専用）：Excel風のセル入力・一括コピペ・DB保存・Excel出力・現場セット用印刷
+// サイズ表作成（主管理者・現場２・現場３専用）：Excel風のセル入力・一括コピペ・DB保存・Excel出力・現場セット用印刷
 (function(){
 const DEFAULT_ROWS=100;
 const MAX_ROWS=500;
@@ -443,7 +443,7 @@ function ssMount(){
 }
 
 function ssAllowed(){
-  return currentUser && (currentUser.role==='owner' || currentUser.role==='floor3');
+  return currentUser && (currentUser.role==='owner' || currentUser.role==='floor2' || currentUser.role==='floor3');
 }
 
 async function loadSizeSheets(){

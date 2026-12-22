@@ -1,4 +1,4 @@
-"""サイズ表作成（主管理者・現場３専用）。DB保存・一覧・Excel出力を担当。"""
+"""サイズ表作成（主管理者・現場２・現場３専用）。DB保存・一覧・Excel出力を担当。"""
 from __future__ import annotations
 
 import io
@@ -14,8 +14,8 @@ MAX_TEXT = 200
 def _require(user):
     if not user or user['must_change']:
         return 401, {'error': 'ログインし直してください。'}
-    if user['role'] not in ('owner', 'floor3'):
-        return 403, {'error': '主管理者・現場３だけが利用できます。'}
+    if user['role'] not in ('owner', 'floor2', 'floor3'):
+        return 403, {'error': '主管理者・現場２・現場３だけが利用できます。'}
     return None
 
 
