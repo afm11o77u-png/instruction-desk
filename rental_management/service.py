@@ -411,7 +411,7 @@ def _department_orders_for(desk, customers, customer_ids=None):
     return department_orders
 
 
-def catalog(desk,stock,user,*,can_import=False,department_customer_ids=None):
+def catalog(desk,stock,user,*,can_import=False,department_customer_ids=None,contract_master_customer_ids=None):
     import web_requests
     import web_request_cleaning_fees as cleaning_fees
     import web_request_organizations as org
@@ -439,7 +439,15 @@ def catalog(desk,stock,user,*,can_import=False,department_customer_ids=None):
                     presets.append(dict(ref=str(customer['id'])+':'+dep['id']+':'+k['id'],customer_id=customer['id'],name=k['name'],department=dep['name'],kind=k['kind'],lines=[dict(customer_product_id=u['customer_product_id'],quantity=None if k.get('service_type') in ('CL','クリーニングのみ') else u['default_qty'],display_name=u.get('display_name') or '') for u in k['uniforms'] if u['active'] and u['customer_product_id']]))
     from common_contracts import master_records, records
     data['common_contracts']=records(desk,allowed)
-    data['contract_masters']=master_records(desk,allowed)
+    master_ids=allowed
+    if contract_master_customer_ids is not None:
+        wanted=set()
+        for raw in contract_master_customer_ids:
+            try:wanted.add(int(raw))
+            except (TypeError, ValueError):
+                continue
+        master_ids=allowed & wanted
+    data['contract_masters']=master_records(desk,master_ids)
     data['sharedContracts']=True
     data['presets']=presets;data['canWrite']=can_write(user);data['canImport']=bool(can_import)
     data['cleaningFeeServiceTypes']=list(cleaning_fees.FEE_SERVICE_TYPES)

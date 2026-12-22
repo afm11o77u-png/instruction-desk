@@ -208,7 +208,7 @@ function pinScroll(wrap, value) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261223_boot_speed'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261223_catalog_masters'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20261223_site_summary'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(!HTML_RAW.includes('20261219_wearer_site_picker'))
