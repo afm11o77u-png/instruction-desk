@@ -100,6 +100,9 @@ function makeFetch(state) {
       return { ok: true, json: async () => catalogPayload(state, u) }
     }
     if (u.includes('/api/rental/organization?')) {
+      if (state.delayOrg) {
+        await new Promise((resolve) => { state.orgWaiters.push(resolve) })
+      }
       const customerId = new URL(u, 'http://local').searchParams.get('customer_id')
       let nodes = []
       if (Number(customerId) === 1) {
@@ -170,8 +173,10 @@ async function boot(search = '/rental?customer_id=1&tab=home', extra = {}) {
     delaySites: !!extra.delaySites,
     failSites: !!extra.failSites,
     delaySiteId: !!extra.delaySiteId,
+    delayOrg: !!extra.delayOrg,
     siteWaiters: [],
     siteIdWaiters: [],
+    orgWaiters: [],
     lastCustomerId: extra.lastCustomerId || null,
   }
   const dom = new JSDOM(HTML, { url: 'http://local' + search, runScripts: 'outside-only' })
@@ -214,6 +219,44 @@ function companySummaryFetches(state) {
   assert.ok(statValue(bootHome.document, '使用中').includes('5'))
   assert.strictEqual(companySummaryFetches(bootHome.state).length, 0)
   assert.ok(bootHome.state.summaryCalls.some((c) => c.includeSites === '1'))
+  const bootCalls = bootHome.state.calls.filter((u) =>
+    u.startsWith('/api/rental/catalog')
+    || u.includes('/api/rental/organization?')
+    || (u.includes('/api/rental/records?') && u.includes('entity=summary'))
+  )
+  const catalogAt = bootCalls.findIndex((u) => u.startsWith('/api/rental/catalog'))
+  const organizationAt = bootCalls.findIndex((u) => u.includes('/api/rental/organization?'))
+  const prefetchAt = bootCalls.findIndex((u) => u.includes('include_sites=1'))
+  assert.ok(catalogAt >= 0)
+  assert.ok(organizationAt > catalogAt)
+  assert.ok(prefetchAt > organizationAt)
+
+  const delayedOrg = await boot('/rental?customer_id=1&tab=home', { delayOrg: true, skipSettle: true })
+  await settle(8)
+  assert.deepStrictEqual(delayedOrg.state.catalogCalls, [{ customerId: '1', includeSummary: '1' }])
+  assert.ok(delayedOrg.state.calls.some((u) => u.includes('/api/rental/organization?')))
+  assert.ok(!delayedOrg.state.summaryCalls.some((c) => c.includeSites === '1'))
+  assert.ok(statValue(delayedOrg.document, '拠点').includes('2'))
+  delayedOrg.state.orgWaiters.splice(0).forEach((resolve) => resolve())
+  await settle()
+  assert.ok(delayedOrg.state.summaryCalls.some((c) => c.includeSites === '1'))
+  const delayedOrgCalls = delayedOrg.state.calls.filter((u) =>
+    u.includes('/api/rental/organization?')
+    || (u.includes('/api/rental/records?') && u.includes('include_sites=1'))
+  )
+  assert.ok(delayedOrgCalls.findIndex((u) => u.includes('include_sites=1')) > delayedOrgCalls.findIndex((u) => u.includes('/api/rental/organization?')))
+  delayedOrg.$('[data-structure-site="s1"]').click()
+  await settle()
+  assert.ok(delayedOrg.$('#summary .summary-site-caption').textContent.includes('本店の内訳'))
+  delayedOrg.$('[data-structure-site="s1"]').click()
+  await settle()
+  assert.strictEqual(delayedOrg.$('#summary .summary-site-caption'), null)
+  delayedOrg.$('[data-structure-site="s1"]').click()
+  await settle()
+  delayedOrg.$('.rental-structure-root').click()
+  await settle()
+  assert.strictEqual(delayedOrg.$('#summary .summary-site-caption'), null)
+  assert.deepStrictEqual(statLabels(delayedOrg.document)[0], '拠点')
 
   const cached = await boot('/rental?customer_id=1&tab=home')
   const beforeClick = cached.state.summaryCalls.length

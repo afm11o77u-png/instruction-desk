@@ -1797,8 +1797,8 @@
         const s = takeBootHomeSummary(selectedCustomerId) || await records('summary');
         companySummaryCache = s;
         if (current === ticket) renderSummary($('#summary'), s);
-        prefetchSiteSummaries(current, selectedCustomerId);
         await structureJob;
+        if (current === ticket) prefetchSiteSummaries(current, selectedCustomerId);
         return;
       }
       takeBootHomeSummary(null);
