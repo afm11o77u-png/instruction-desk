@@ -418,7 +418,7 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     const size = deep.$('#structure-diagram-size')
     const body = deep.$('#structure-body')
     assert.ok(size)
-    assert.ok(size.compareDocumentPosition(body) & 4) // size precedes body
+    assert.ok(body.contains(size))
     assert.ok(deep.$('#summary .stat-main .stat-breakdown'))
 
     assert.strictEqual(deep.$('.rental-menu [data-tab="home"]').getAttribute('href'), '/rental?customer_id=1&tab=home')

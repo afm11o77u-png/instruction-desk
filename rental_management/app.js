@@ -53,6 +53,8 @@
   let selectedCustomerId = null;
   let importOpen = false;
   let structureContractRef = null;
+  let structureSiteId = null;
+  let companySummaryCache = null;
   const LAST_CUSTOMER_KEY = 'instruction-desk.rental.last-customer-id';
   let tab = defaultTab();
   let page = 1;
@@ -953,8 +955,10 @@
     const childSites = (parentId) => list.filter((n) => n.parent_id === parentId && n.kind === 'site');
     const entries = structureEntriesForCustomer(selectedCustomerId);
     const forNode = (nodeId) => entries.filter((entry) => String(entry.node_id || '') === String(nodeId || ''));
-    const siteItem = (n) =>
-      `<li class="rental-structure-site"><strong>${esc(n.name || '')}</strong>${structureDepsHtml(forNode(n.id))}</li>`;
+    const siteItem = (n) => {
+      const selected = structureSiteId && String(structureSiteId) === String(n.id);
+      return `<li class="rental-structure-site${selected ? ' is-selected' : ''}" data-structure-site="${esc(n.id)}" role="button" tabindex="0" aria-pressed="${selected ? 'true' : 'false'}"><strong>${esc(n.name || '')}</strong>${structureDepsHtml(forNode(n.id))}</li>`;
+    };
     const siteGrid = (items) => items.length
       ? `<ul class="rental-structure-sites">${items.map(siteItem).join('')}</ul>`
       : '';
@@ -987,7 +991,7 @@
       groups.push(categoryBlock(region.name || '', childSites(region.id), forNode(region.id)));
     });
     const rootHtml = root
-      ? `<div class="rental-structure-root"><span class="kind">顧客・会社</span><strong>${esc(root.name || '')}</strong></div>`
+      ? `<div class="rental-structure-root" role="button" tabindex="0" aria-label="会社全体の内訳に戻す"><span class="kind">顧客・会社</span><strong>${esc(root.name || '')}</strong></div>`
       : '';
     return `${rootHtml}<div class="rental-structure-groups">${groups.join('')}</div>`;
   }
@@ -998,6 +1002,65 @@
     structureCategoryKey = null;
     const pop = $('#structure-category-pop');
     if (pop) pop.hidden = true;
+  }
+
+  function resetStructureSiteSummary() {
+    structureSiteId = null;
+    companySummaryCache = null;
+  }
+
+  function structureSiteName(siteId) {
+    const nodes = structureCache?.nodes || [];
+    const node = nodes.find((n) => n.kind === 'site' && String(n.id) === String(siteId));
+    if (node?.name) return node.name;
+    const site = (catalog.sites || []).find((s) => String(s.id) === String(siteId));
+    return site?.name || '';
+  }
+
+  function syncStructureSiteSelection() {
+    document.querySelectorAll('.rental-structure-site').forEach((el) => {
+      const on = !!structureSiteId && el.getAttribute('data-structure-site') === String(structureSiteId);
+      el.classList.toggle('is-selected', on);
+      el.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+
+  function detachStructureHeightFromFrame() {
+    const size = $('#structure-diagram-size');
+    const panel = $('#structure-panel');
+    const body = $('#structure-body');
+    if (!size || !panel || !body) return;
+    if (body.contains(size)) panel.insertBefore(size, body);
+  }
+
+  function placeStructureHeightInFrame() {
+    const body = $('#structure-body');
+    const size = $('#structure-diagram-size');
+    if (!body || !size) return;
+    let head = body.querySelector(':scope > .rental-structure-head');
+    if (!head) {
+      head = document.createElement('div');
+      head.className = 'rental-structure-head';
+      body.insertBefore(head, body.firstChild);
+    }
+    const root = [...body.children].find((el) => el.classList?.contains('rental-structure-root'));
+    if (root && root.parentNode !== head) head.appendChild(root);
+    if (size.parentNode !== head) head.appendChild(size);
+    const placedRoot = head.querySelector('.rental-structure-root');
+    if (placedRoot) {
+      placedRoot.setAttribute('role', 'button');
+      placedRoot.setAttribute('tabindex', '0');
+      placedRoot.setAttribute('aria-label', '会社全体の内訳に戻す');
+    }
+  }
+
+  function setStructureBodyHtml(html) {
+    const body = $('#structure-body');
+    if (!body) return;
+    detachStructureHeightFromFrame();
+    body.innerHTML = html;
+    placeStructureHeightInFrame();
+    syncStructureSiteSelection();
   }
 
   function syncStructureViewBar() {
@@ -1033,7 +1096,7 @@
     const body = $('#structure-body');
     if (!body || !structureVisible()) return;
     if (!structureCache || structureCache.customerId !== selectedCustomerId) return;
-    body.innerHTML = structureHtml(structureCache.nodes || []);
+    setStructureBodyHtml(structureHtml(structureCache.nodes || []));
     syncStructureViewBar();
     renderUnlistedContracts();
   }
@@ -1083,7 +1146,17 @@
 
   function structureBodyIsEmpty() {
     const body = $('#structure-body');
-    return !body || !String(body.innerHTML || '').trim();
+    if (!body) return true;
+    return ![...body.childNodes].some((node) => {
+      if (node.nodeType === 1) {
+        if (node.id === 'structure-diagram-size') return false;
+        if (node.classList?.contains('rental-structure-head')) {
+          return [...node.childNodes].some((child) => child.nodeType !== 1 || child.id !== 'structure-diagram-size');
+        }
+        return true;
+      }
+      return node.nodeType === 3 && String(node.textContent || '').trim();
+    });
   }
 
   function recoverStructureIfStuck() {
@@ -1130,7 +1203,7 @@
       paintStructure();
     } else {
       hideUnlistedContracts();
-      body.innerHTML = '<p class="muted">読み込み中…</p>';
+      setStructureBodyHtml('<p class="muted">読み込み中…</p>');
       if (bar) bar.hidden = true;
     }
     try {
@@ -1155,8 +1228,8 @@
         return;
       }
       structureCache = null;
-      body.innerHTML = `<div class="rental-structure-empty"><p>${esc(e.message || '構成図を読めませんでした。')}</p>`
-        + '<button type="button" data-structure-reload>再読み込み</button></div>';
+      setStructureBodyHtml(`<div class="rental-structure-empty"><p>${esc(e.message || '構成図を読めませんでした。')}</p>`
+        + '<button type="button" data-structure-reload>再読み込み</button></div>');
       if (bar) bar.hidden = true;
     }
   }
@@ -1173,18 +1246,29 @@
     return confirm('保存していない入力を破棄しますか？');
   }
 
-  function renderSummary(target, s) {
+  function renderSummary(target, s, opts = {}) {
     const inUse = s.in_use != null ? s.in_use : (Number(s.loaned || 0) + Number(s.assigned || 0));
     const breakdown = Array.isArray(s.in_use_by_service) ? s.in_use_by_service : [];
-    const items = [
-      ['拠点', s.sites || 0, 'か所'],
-      ['在籍の着用者', s.active_wearers || 0, '人'],
-      ['制服個体', s.units, '枚'],
-      ['使用中', inUse, '枚', breakdown],
-      ['退職者の返却待ち', s.return_pending, '枚'],
-      ['在庫にないサイズ', s.off_master_size || 0, '枚']
-    ];
-    target.innerHTML = items.map(([name, n, unit, lines]) => {
+    const siteName = opts.siteName || '';
+    const items = siteName
+      ? [
+        ['部署', s.departments != null ? s.departments : (s.sites || 0), '部署'],
+        ['在籍の着用者', s.active_wearers || 0, '人'],
+        ['制服個体', s.units, '枚'],
+        ['使用中', inUse, '枚', breakdown],
+        ['退職者の返却待ち', s.return_pending, '枚'],
+        ['在庫にないサイズ', s.off_master_size || 0, '枚']
+      ]
+      : [
+        ['拠点', s.sites || 0, 'か所'],
+        ['在籍の着用者', s.active_wearers || 0, '人'],
+        ['制服個体', s.units, '枚'],
+        ['使用中', inUse, '枚', breakdown],
+        ['退職者の返却待ち', s.return_pending, '枚'],
+        ['在庫にないサイズ', s.off_master_size || 0, '枚']
+      ];
+    const caption = siteName ? `<p class="summary-site-caption">${esc(siteName)}の内訳</p>` : '';
+    target.innerHTML = caption + items.map(([name, n, unit, lines]) => {
       const alert = (name === '退職者の返却待ち' || name === '在庫にないサイズ') && n ? ' alert' : '';
       const detail = Array.isArray(lines) && lines.length
         ? `<ul class="stat-breakdown">${lines.map((x) =>
@@ -1193,6 +1277,30 @@
         : '';
       return `<div class="stat${alert}"><span>${name}</span><div class="stat-main"><strong>${Number(n || 0).toLocaleString()} <small>${unit}</small></strong>${detail}</div></div>`;
     }).join('');
+  }
+
+  async function showCompanySummary() {
+    structureSiteId = null;
+    syncStructureSiteSelection();
+    const current = ticket;
+    const s = companySummaryCache || await records('summary');
+    if (current !== ticket) return;
+    companySummaryCache = s;
+    renderSummary($('#summary'), s);
+  }
+
+  async function selectStructureSite(siteId) {
+    if (!siteId || !selectedCustomerId) return;
+    if (structureSiteId && String(structureSiteId) === String(siteId)) {
+      await showCompanySummary();
+      return;
+    }
+    structureSiteId = String(siteId);
+    syncStructureSiteSelection();
+    const current = ticket;
+    const s = await records('summary', { site_id: structureSiteId });
+    if (current !== ticket || String(structureSiteId) !== String(siteId)) return;
+    renderSummary($('#summary'), s, { siteName: structureSiteName(siteId) || s.site_name || '' });
   }
 
   function bindStructureHeight() {
@@ -1209,6 +1317,7 @@
       max: 1600,
       step: 50
     });
+    placeStructureHeightInFrame();
   }
 
   function syncNavLinks() {
@@ -1636,7 +1745,9 @@
         return;
       }
       if (tab === 'home') {
+        resetStructureSiteSummary();
         const s = await records('summary');
+        companySummaryCache = s;
         if (current === ticket) renderSummary($('#summary'), s);
         await structureJob;
         return;
@@ -1753,6 +1864,7 @@
     if (customerChanged) {
       resetStructureViewState();
       closeStructureContract();
+      resetStructureSiteSummary();
     }
     writeLastCustomerId(customer.id);
     showBootError('');
@@ -1810,6 +1922,7 @@
       resetWorkspaceQueryState();
       resetStructureViewState();
       closeStructureContract();
+      resetStructureSiteSummary();
       showBootError('');
       syncWorkspaceChrome();
       refresh();
@@ -1822,6 +1935,7 @@
       resetWorkspaceQueryState();
       resetStructureViewState();
       closeStructureContract();
+      resetStructureSiteSummary();
       showBootError('指定された顧客を開けません。一覧から選び直してください。');
       syncWorkspaceChrome();
       refresh();
@@ -1841,6 +1955,7 @@
     if (customerChanged) {
       resetStructureViewState();
       closeStructureContract();
+      resetStructureSiteSummary();
     }
     showBootError('');
     paintCachedStructure();
@@ -3948,22 +4063,37 @@
     ensureStructureVisibleAndLoaded();
   });
 
-  $('#structure-body')?.addEventListener('click', (e) => {
-    const contractEl = e.target?.closest?.('[data-structure-ref]');
+  function handleStructureActivate(target) {
+    const contractEl = target?.closest?.('[data-structure-ref]');
     if (contractEl) {
       toggleStructureContract(contractEl.getAttribute('data-structure-ref'));
-      return;
+      return true;
     }
+    const siteEl = target?.closest?.('.rental-structure-site');
+    if (siteEl) {
+      selectStructureSite(siteEl.getAttribute('data-structure-site')).catch(error);
+      return true;
+    }
+    const rootEl = target?.closest?.('.rental-structure-root');
+    if (rootEl) {
+      showCompanySummary().catch(error);
+      return true;
+    }
+    return false;
+  }
+
+  $('#structure-body')?.addEventListener('click', (e) => {
+    if (e.target?.closest?.('#structure-diagram-size')) return;
+    if (handleStructureActivate(e.target)) return;
     if (!e.target?.closest?.('[data-structure-reload]')) return;
     if (!structureVisible()) return;
     renderStructure(ticket, selectedCustomerId);
   });
   $('#structure-body')?.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' && e.key !== ' ') return;
-    const contractEl = e.target?.closest?.('[data-structure-ref]');
-    if (!contractEl) return;
+    if (e.target?.closest?.('#structure-diagram-size')) return;
+    if (!handleStructureActivate(e.target)) return;
     e.preventDefault();
-    toggleStructureContract(contractEl.getAttribute('data-structure-ref'));
   });
   $('#structure-unlisted-contracts')?.addEventListener('click', (e) => {
     const contractEl = e.target?.closest?.('.structure-unlisted-contract');

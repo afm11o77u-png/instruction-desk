@@ -29,11 +29,15 @@ class OrgDiagramHeightControlTest(unittest.TestCase):
 
     def test_rental_slider_above_structure_body(self):
         html = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
-        self.assertLess(html.find('id="structure-diagram-size"'), html.find('id="structure-body"'))
-        self.assertIn('instruction-desk.rental-structure-height', (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8'))
-        self.assertIn('defaultHeight: 520', (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8'))
+        self.assertIn('id="structure-diagram-size"', html)
+        self.assertIn('id="structure-body"', html)
+        app = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
+        self.assertIn('instruction-desk.rental-structure-height', app)
+        self.assertIn('defaultHeight: 520', app)
+        self.assertIn('placeStructureHeightInFrame', app)
         css = (ROOT / 'rental_management' / 'style.css').read_text(encoding='utf-8')
         self.assertIn('height:520px', css)
+        self.assertIn('.rental-structure-head{position:sticky;top:0', css)
         self.assertIn('.stat-main', css)
         self.assertIn('.stat-breakdown{list-style:none;margin:0;padding:0;display:flex;flex-wrap:nowrap', css)
         self.assertIn('.stat-breakdown li{font-size:11px', css)
