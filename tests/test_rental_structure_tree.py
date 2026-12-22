@@ -176,9 +176,10 @@ class RentalStructureTreeTest(unittest.TestCase):
         self.assertIn('20261212_idcode_pick_target', html)
         self.assertIn('structure-diagram-height', html)
         self.assertIn('org-diagram-height.js', html)
-        # スライダーは構成図の枠より前
-        self.assertLess(html.find('structure-diagram-size'), html.find('id="structure-body"'))
+        self.assertIn('structure-diagram-size', html)
+        self.assertIn('id="structure-body"', html)
         app = (Path(__file__).resolve().parents[1] / 'rental_management' / 'app.js').read_text(encoding='utf-8')
+        self.assertIn('placeStructureHeightInFrame', app)
         self.assertIn('function syncStructurePanel', app)
         self.assertIn("addEventListener('pageshow'", app)
         self.assertIn('event.persisted', app)

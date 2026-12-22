@@ -1114,6 +1114,79 @@ def _apply_wearer_department_filter(where, args, department):
     return where+" AND TRIM(IFNULL(t.department,''))=?", args+[department]
 
 
+def _summary_site_id(params):
+    site_id=params.get('site_id')
+    if site_id in (None, ''):return ''
+    if not isinstance(site_id, str):site_id=str(site_id)
+    site_id=site_id.strip()
+    if not site_id:return ''
+    if len(site_id)>200:raise ValueError('拠点を確認してください。')
+    return site_id
+
+
+def _summary_service_breakdown(by_service):
+    # レンタル／リース／CL は0件でも常に出し、クリーニングのみ・その他は1件以上のときだけ
+    always=('レンタル','リース','CL')
+    breakdown=[dict(service_type=service,count=by_service.pop(service,0)) for service in always]
+    for service in SERVICES:
+        if service in always:continue
+        n=by_service.pop(service,0)
+        if n:breakdown.append(dict(service_type=service,count=n))
+    other=sum(by_service.values())
+    if other:breakdown.append(dict(service_type='その他',count=other))
+    return breakdown
+
+
+def _site_summary(c, data, cid, allowed, where, args, site_id):
+    """拠点の概要。会社全体と同じ貸与条件で、その拠点の着用者だけを数える。"""
+    site_args=list(args)+[site_id]
+    wearer_where=where+" AND t.site_id=?"
+    counts={t:c.execute('SELECT count(*) FROM '+t+' t WHERE '+where,args).fetchone()[0] for t in ['contracts','wearers']}
+    counts['wearers']=c.execute('SELECT count(*) FROM wearers t WHERE '+wearer_where,site_args).fetchone()[0]
+    counts['active_wearers']=c.execute("SELECT count(*) FROM wearers t WHERE "+wearer_where+" AND t.status='在籍'",site_args).fetchone()[0]
+    counts['departments']=len(overview_department_names(data, cid, site_id))
+    counts['sites']=counts['departments']
+    counts['loaned']=c.execute(
+        "SELECT count(*) FROM loans t JOIN wearers w ON w.id=t.wearer_id "
+        "WHERE "+where+" AND t.returned_date IS NULL AND t.relation_type='貸与' AND w.site_id=?",
+        site_args,
+    ).fetchone()[0]
+    counts['assigned']=c.execute(
+        "SELECT count(*) FROM loans t JOIN wearers w ON w.id=t.wearer_id "
+        "WHERE "+where+" AND t.returned_date IS NULL AND t.relation_type='着用登録' AND w.site_id=?",
+        site_args,
+    ).fetchone()[0]
+    counts['return_pending']=c.execute(
+        "SELECT count(*) FROM loans t JOIN wearers w ON w.id=t.wearer_id "
+        "WHERE "+where+" AND t.returned_date IS NULL AND t.relation_type='貸与' AND w.status='退職' AND w.site_id=?",
+        site_args,
+    ).fetchone()[0]
+    by_service={}
+    for row in c.execute(
+        "SELECT COALESCE(ct.service_type,'') AS service_type,count(*) AS n "
+        "FROM loans t JOIN wearers w ON w.id=t.wearer_id "
+        "LEFT JOIN contracts ct ON ct.id=t.contract_id "
+        "WHERE "+where+" AND t.returned_date IS NULL AND w.site_id=? "
+        "GROUP BY COALESCE(ct.service_type,'')",
+        site_args,
+    ):
+        by_service[row['service_type'] or '']=int(row['n'])
+    counts['in_use']=counts['loaned']+counts['assigned']
+    counts['in_use_by_service']=_summary_service_breakdown(by_service)
+    unit_rows=c.execute(
+        "SELECT DISTINCT u.id,u.customer_product_id,u.size,u.custom_item_key "
+        "FROM loans t JOIN wearers w ON w.id=t.wearer_id JOIN units u ON u.id=t.unit_id "
+        "WHERE "+where+" AND t.returned_date IS NULL AND w.site_id=?",
+        site_args,
+    ).fetchall()
+    counts['units']=len(unit_rows)
+    counts['off_master_size']=sum(1 for u in unit_rows if counts_as_off_master_size(data,u))
+    site=next((s for s in (data.get('sites') or []) if str(s.get('id'))==site_id and (not allowed or s.get('customer_id') in set(allowed))), None)
+    counts['site_id']=site_id
+    counts['site_name']=(site or {}).get('name') or ''
+    return counts
+
+
 def get(path,data,params):
     entity=params.get('entity','summary');cid=params.get('customer_id');allowed=[x['id'] for x in data['customers']]
     if cid:allowed=[scope(data,int(cid))]
@@ -1124,6 +1197,9 @@ def get(path,data,params):
     scope_where,scope_args=where,list(args)
     with connection(path) as c:
         if entity=='summary':
+            site_id=_summary_site_id(params)
+            if site_id:
+                return _site_summary(c, data, cid, allowed, where, args, site_id)
             counts={t:c.execute('SELECT count(*) FROM '+t+' t WHERE '+where,args).fetchone()[0] for t in ['contracts','wearers','units']}
             counts['active_wearers']=c.execute("SELECT count(*) FROM wearers t WHERE "+where+" AND t.status='在籍'",args).fetchone()[0]
             allowed_set=set(allowed)
@@ -1140,17 +1216,8 @@ def get(path,data,params):
                 args,
             ):
                 by_service[row['service_type'] or '']=int(row['n'])
-            # レンタル／リース／CL は0件でも常に出し、クリーニングのみ・その他は1件以上のときだけ
-            always=('レンタル','リース','CL')
-            breakdown=[dict(service_type=service,count=by_service.pop(service,0)) for service in always]
-            for service in SERVICES:
-                if service in always:continue
-                n=by_service.pop(service,0)
-                if n:breakdown.append(dict(service_type=service,count=n))
-            other=sum(by_service.values())
-            if other:breakdown.append(dict(service_type='その他',count=other))
             counts['in_use']=counts['loaned']+counts['assigned']
-            counts['in_use_by_service']=breakdown
+            counts['in_use_by_service']=_summary_service_breakdown(by_service)
             unit_sizes=c.execute('SELECT customer_product_id,size,custom_item_key FROM units t WHERE '+where,args).fetchall()
             counts['off_master_size']=sum(1 for u in unit_sizes if counts_as_off_master_size(data,u))
             return counts
