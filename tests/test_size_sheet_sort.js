@@ -201,7 +201,8 @@ async function testSizeSort() {
 
 function testVersion() {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
-  assert.ok(html.includes('/size-sheets.js?v=20261217_ss_sort'))
+  assert.ok(html.includes('/size-sheets.js?v=20261222_floor2_ss'))
+  assert.ok(!html.includes('/size-sheets.js?v=20261217_ss_sort'))
   assert.ok(!html.includes('/size-sheets.js?v=20261203_10'))
 }
 
