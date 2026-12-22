@@ -1188,14 +1188,19 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     data=rental_management.wearer_loans_scope(c,STOCK_DB,user,params)
                     return self.reply(200,rental_management.get(RENTAL_DB,data,params))
                 catalog_kwargs={}
-                if path=='/api/rental/records' and not save and not legacy and not reset and params.get('entity')=='summary':
+                summary_request=path=='/api/rental/records' and not save and not legacy and not reset and params.get('entity')=='summary'
+                catalog_summary=path=='/api/rental/catalog' and str(params.get('include_summary') or '') in ('1','true') and params.get('customer_id')
+                if summary_request or catalog_summary:
                     dept_ids=[]
                     raw_cid=params.get('customer_id')
                     if raw_cid not in (None,''):
                         try:dept_ids=[int(raw_cid)]
                         except (TypeError,ValueError):dept_ids=[]
                     catalog_kwargs['department_customer_ids']=dept_ids
-                data=rental_management.catalog(c,STOCK_DB,user,can_import=can_import,**catalog_kwargs)
+                if summary_request:
+                    data=rental_management.summary_catalog(c,STOCK_DB,user,**catalog_kwargs)
+                else:
+                    data=rental_management.catalog(c,STOCK_DB,user,can_import=can_import,**catalog_kwargs)
                 common_contracts.synchronize(RENTAL_DB,data)
                 if reset:
                     if not can_import:return self.reply(403, {'error':'着用者・個体・貸与の全消去は主管理者・管理者が行えます。'})

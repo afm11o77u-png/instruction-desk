@@ -451,12 +451,33 @@ def catalog(desk,stock,user,*,can_import=False,department_customer_ids=None):
     return data
 
 
+def summary_catalog(desk,stock,user,*,department_customer_ids=None):
+    """概要の集計と契約同期に必要な範囲だけを用意する。"""
+    import web_requests
+    import web_request_organizations as org
+    if not can_open(user):raise PermissionError('レンタル管理を開く権限がありません。')
+    data=web_requests.catalog(stock)
+    allowed_ids={x['id'] for x in visible_customers(desk,stock,user)}
+    data['customers']=[x for x in data['customers'] if x['id'] in allowed_ids]
+    allowed={x['id'] for x in data['customers']}
+    with closing(sqlite3.connect(stock.resolve().as_uri()+'?mode=ro',uri=True)) as s:
+        s.row_factory=sqlite3.Row
+        handles=[dict(r) for r in s.execute('SELECT id,customer_id,product_id,embroidery FROM customer_products WHERE active=1')]
+    data['handles']=[x for x in handles if x['customer_id'] in allowed]
+    pids={x['product_id'] for x in data['handles']};data['products']=[x for x in data['products'] if x['id'] in pids]
+    data['sites']=[n for n in org.read(desk)['nodes'] if n['kind']=='site' and n['customer_id'] in allowed]
+    from common_contracts import records
+    data['common_contracts']=records(desk,allowed)
+    data['department_orders']=_department_orders_for(desk, data['customers'], department_customer_ids)
+    return data
+
+
 def organization_structure(desk,stock,user,customer_id):
     """顧客・契約管理の組織構成（会社・カテゴリ・拠点）を読み取り専用で返す。"""
     import web_request_organizations as org
     if not can_open(user):raise PermissionError('レンタル管理を開く権限がありません。')
     if isinstance(customer_id,str) and customer_id.isdigit():customer_id=int(customer_id)
-    data=catalog(desk,stock,user)
+    data=dict(customers=visible_customers(desk,stock,user))
     cid=scope(data,customer_id)
     nodes=[]
     for n in org.read(desk)['nodes']:
