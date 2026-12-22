@@ -60,6 +60,9 @@
   let bootHomeSummary = null;
   let bootHomeSummaryCustomerId = null;
   let bootHomeSummaryPending = false;
+  let contractMastersComplete = false;
+  const contractMasterCustomers = new Set();
+  const contractMasterWaiters = new Map();
   const LAST_CUSTOMER_KEY = 'instruction-desk.rental.last-customer-id';
   let tab = defaultTab();
   let page = 1;
@@ -869,6 +872,7 @@
       return;
     }
     structureContractRef = ref;
+    ensureCustomerContractMasters(selectedCustomerId);
     renderStructureContractDetail();
   }
 
@@ -916,10 +920,67 @@
     return false;
   }
 
+  function catalogMastersArePartial(url) {
+    const q = new URL(url, location.origin).searchParams;
+    return q.get('include_summary') === '1' && !!q.get('customer_id');
+  }
+
+  function rememberCatalogContractMasters(url) {
+    contractMasterCustomers.clear();
+    contractMasterWaiters.clear();
+    if (catalogMastersArePartial(url)) {
+      contractMastersComplete = false;
+      const customerId = Number(new URL(url, location.origin).searchParams.get('customer_id'));
+      if (customerId) contractMasterCustomers.add(customerId);
+      return;
+    }
+    contractMastersComplete = true;
+  }
+
+  function customerContractMastersReady(customerId) {
+    if (!customerId) return true;
+    if (contractMastersComplete) return true;
+    return contractMasterCustomers.has(Number(customerId));
+  }
+
+  function mergeCustomerContractMasters(customerId, rows) {
+    const cid = Number(customerId);
+    const kept = (catalog.contract_masters || []).filter((row) => Number(row.customer_id) !== cid);
+    const added = (rows || []).filter((row) => Number(row.customer_id) === cid);
+    catalog.contract_masters = kept.concat(added);
+    contractMasterCustomers.add(cid);
+  }
+
+  async function ensureCustomerContractMasters(customerId) {
+    const cid = Number(customerId);
+    if (!cid || customerContractMastersReady(cid)) return;
+    if (contractMasterWaiters.has(cid)) return contractMasterWaiters.get(cid);
+    const job = (async () => {
+      try {
+        const payload = await api('/api/rental/catalog?customer_id=' + encodeURIComponent(cid) + '&include_summary=1');
+        mergeCustomerContractMasters(cid, payload.contract_masters || []);
+      } catch (e) {
+        if (Number(selectedCustomerId) === cid) error(e);
+      } finally {
+        contractMasterWaiters.delete(cid);
+      }
+      if (Number(selectedCustomerId) === cid) {
+        renderUnlistedContracts();
+        renderStructureContractDetail();
+      }
+    })();
+    contractMasterWaiters.set(cid, job);
+    return job;
+  }
+
   function renderUnlistedContracts() {
     const box = $('#structure-unlisted-contracts');
     if (!box) return;
     if (!structureVisible() || !structureCache || structureCache.customerId !== selectedCustomerId) {
+      hideUnlistedContracts();
+      return;
+    }
+    if (!customerContractMastersReady(selectedCustomerId)) {
       hideUnlistedContracts();
       return;
     }
@@ -1920,6 +1981,7 @@
     showBootError('');
     syncUrl(historyMode);
     syncWorkspaceChrome();
+    ensureCustomerContractMasters(customer.id);
     refresh();
     return true;
   }
@@ -1938,6 +2000,7 @@
     if (tabChanged) resetWorkspaceQueryState({ keepWearerDepartment: true });
     syncUrl(historyMode);
     syncWorkspaceChrome();
+    if (tab === 'home') ensureCustomerContractMasters(selectedCustomerId);
     refresh();
   }
 
@@ -1951,6 +2014,7 @@
     paintCachedStructure();
     syncUrl('push');
     syncWorkspaceChrome();
+    if (pageMode === 'overview') ensureCustomerContractMasters(selectedCustomerId);
     refresh();
   }
 
@@ -2010,6 +2074,7 @@
     showBootError('');
     paintCachedStructure();
     syncWorkspaceChrome();
+    ensureCustomerContractMasters(customerId);
     refresh();
   }
 
@@ -4065,6 +4130,7 @@
       ? '/api/rental/catalog?customer_id=' + encodeURIComponent(bootCustomerId) + '&include_summary=1'
       : '/api/rental/catalog';
     catalog = await api(catalogUrl);
+    rememberCatalogContractMasters(catalogUrl);
     if (bootCustomerId && catalog.home_summary) {
       bootHomeSummary = catalog.home_summary;
       bootHomeSummaryCustomerId = Number(bootCustomerId);
@@ -4529,6 +4595,7 @@
       clearDeptFiles();
       renderDeptPreview();
       catalog = await api('/api/rental/catalog');
+      rememberCatalogContractMasters('/api/rental/catalog');
       await refresh();
       notice('部署を' + (result.added || 0) + '件追加し、拠点へ' + (result.assigned || 0) + '件割り当てました。');
     } catch (e) {

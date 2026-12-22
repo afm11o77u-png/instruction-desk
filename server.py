@@ -1197,6 +1197,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                         try:dept_ids=[int(raw_cid)]
                         except (TypeError,ValueError):dept_ids=[]
                     catalog_kwargs['department_customer_ids']=dept_ids
+                    if catalog_summary:
+                        catalog_kwargs['contract_master_customer_ids']=dept_ids
                 if summary_request:
                     data=rental_management.summary_catalog(c,STOCK_DB,user,**catalog_kwargs)
                 else:

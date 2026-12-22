@@ -133,6 +133,43 @@ class OverviewBootEquivalenceTest(unittest.TestCase):
         self.assertNotIn('home_summary', payload)
         self.assertEqual({str(k) for k in payload['department_orders']}, {'1', '2'})
 
+    def _seed_customer_two_contracts(self):
+        import web_requests
+        cfg = web_requests.default_config()
+        cfg['primary_user_id'] = 1
+        cfg['departments'] = [dict(
+            id='dep2',
+            name='乙部署',
+            contracts=[
+                dict(
+                    id='k-b', name='乙契約', kind='個人レンタル', default_qty=1, active=True,
+                    service_type='レンタル',
+                    uniforms=[dict(
+                        id='u-b', customer_product_id=20, display_name='帽子', description='',
+                        default_qty=1, sort_order=1, photo='', active=True,
+                    )],
+                ),
+                dict(
+                    id='k-b-stop', name='乙停止契約', kind='個人レンタル', default_qty=1, active=False,
+                    service_type='レンタル',
+                    uniforms=[dict(
+                        id='u-b-stop', customer_product_id=20, display_name='帽子', description='',
+                        default_qty=1, sort_order=1, photo='', active=True,
+                    )],
+                ),
+            ],
+        )]
+        desk = sqlite3.connect(self.desk)
+        desk.row_factory = sqlite3.Row
+        try:
+            with desk:
+                desk.execute(
+                    'INSERT OR REPLACE INTO web_request_customer_settings(customer_id,version,draft,publication,status) VALUES(?,?,?,?,?)',
+                    (2, 1, json.dumps(cfg, ensure_ascii=False), None, 'draft'),
+                )
+        finally:
+            desk.close()
+
     def test_include_summary_catalog_keeps_selected_customer_department_orders(self):
         plain = self.json('/api/rental/catalog')
         bundled = self.json('/api/rental/catalog?customer_id=1&include_summary=1')
@@ -140,10 +177,14 @@ class OverviewBootEquivalenceTest(unittest.TestCase):
         self.assertEqual(bundled['home_summary'], summary)
         self.assertEqual(bundled['department_orders']['1'], plain['department_orders']['1'])
         self.assertEqual(set(bundled['department_orders']), {'1'})
-        skip = {'department_orders', 'home_summary'}
+        skip = {'department_orders', 'home_summary', 'contract_masters'}
         self.assertEqual(
             {k: bundled[k] for k in bundled if k not in skip},
             {k: plain[k] for k in plain if k not in skip},
+        )
+        self.assertEqual(
+            bundled['contract_masters'],
+            [row for row in plain['contract_masters'] if row['customer_id'] == 1],
         )
         with patch.object(r, 'customer_department_orders', wraps=r.customer_department_orders) as orders:
             self.json('/api/rental/catalog?customer_id=1&include_summary=1')
@@ -153,6 +194,70 @@ class OverviewBootEquivalenceTest(unittest.TestCase):
             self.json('/api/rental/catalog')
             called = [call.args[1] for call in orders.call_args_list]
             self.assertEqual(sorted(called), [1, 2])
+
+    def test_include_summary_catalog_masters_match_selected_customer_slice(self):
+        self._seed_customer_two_contracts()
+        plain = self.json('/api/rental/catalog')
+        bundled = self.json('/api/rental/catalog?customer_id=1&include_summary=1')
+        other = self.json('/api/rental/catalog?customer_id=2&include_summary=1')
+        self.assertTrue(any(row['customer_id'] == 1 for row in plain['contract_masters']))
+        self.assertTrue(any(row['customer_id'] == 2 for row in plain['contract_masters']))
+        self.assertEqual(
+            bundled['contract_masters'],
+            [row for row in plain['contract_masters'] if row['customer_id'] == 1],
+        )
+        self.assertEqual(
+            other['contract_masters'],
+            [row for row in plain['contract_masters'] if row['customer_id'] == 2],
+        )
+        self.assertFalse(any(row['customer_id'] != 1 for row in bundled['contract_masters']))
+        skip = {'department_orders', 'home_summary', 'contract_masters'}
+        self.assertEqual(
+            {k: bundled[k] for k in bundled if k not in skip},
+            {k: plain[k] for k in plain if k not in skip},
+        )
+        self.assertEqual(bundled['home_summary'], self.json('/api/rental/records?entity=summary&customer_id=1'))
+        self.assertEqual(self.json('/api/rental/catalog?include_summary=1')['contract_masters'], plain['contract_masters'])
+        self.assertEqual(self.json('/api/rental/catalog?customer_id=1')['contract_masters'], plain['contract_masters'])
+        with patch.object(common_contracts, 'master_records', wraps=common_contracts.master_records) as masters:
+            self.json('/api/rental/catalog?customer_id=1&include_summary=1')
+            called = [set(call.args[1]) for call in masters.call_args_list]
+            self.assertEqual(called, [{1}])
+            masters.reset_mock()
+            self.json('/api/rental/catalog')
+            called = [set(call.args[1]) for call in masters.call_args_list]
+            self.assertEqual(called, [{1, 2}])
+
+    def test_include_summary_catalog_still_synchronizes(self):
+        with patch.object(server.common_contracts, 'synchronize', wraps=common_contracts.synchronize) as sync:
+            self.json('/api/rental/catalog?customer_id=1&include_summary=1')
+            self.assertTrue(sync.called)
+
+    def test_catalog_permission_errors_stay_the_same(self):
+        for path in (
+            '/api/rental/catalog',
+            '/api/rental/catalog?customer_id=1&include_summary=1',
+            '/api/rental/catalog?customer_id=2&include_summary=1',
+        ):
+            code, body = self.request(path, None)
+            self.assertEqual(code, 401)
+            self.assertEqual(json.loads(body)['error'], 'ログインしてからレンタル管理を開いてください。')
+            code, body = self.request(path, 'floor')
+            self.assertEqual(code, 403)
+            self.assertEqual(json.loads(body)['error'], 'レンタル管理を利用する権限がありません。')
+
+    def test_sales_cannot_read_invisible_customer_masters(self):
+        self._seed_customer_two_contracts()
+        sales = self.json('/api/rental/catalog?customer_id=1&include_summary=1', 'sales')
+        self.assertEqual({row['customer_id'] for row in sales['contract_masters']}, {1})
+        hidden = self.json('/api/rental/catalog?customer_id=2&include_summary=1', 'sales')
+        self.assertNotIn('home_summary', hidden)
+        self.assertEqual(hidden['contract_masters'], [])
+        self.assertFalse(any(row['customer_id'] == 2 for row in hidden['contract_masters']))
+        self.assertEqual([x['id'] for x in hidden['customers']], [1])
+        plain = self.json('/api/rental/catalog', 'sales')
+        self.assertEqual({row['customer_id'] for row in plain['contract_masters']}, {1})
+        self.assertEqual(self.request('/api/rental/records?entity=summary&customer_id=2', 'sales')[0], 403)
 
 
 if __name__ == '__main__':
