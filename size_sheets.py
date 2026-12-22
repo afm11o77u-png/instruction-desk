@@ -9,6 +9,20 @@ from urllib.parse import quote
 MAX_ROWS = 500
 MAX_PRODUCTS = 30
 MAX_TEXT = 200
+MAX_LOGS = 5000
+LOG_ACTION_LABELS = {
+    'create': '新規作成',
+    'update': '更新',
+    'delete': '削除',
+}
+ROW_FIELD_LABELS = (
+    ('customer', '顧客'),
+    ('department', '部署'),
+    ('managementNo', '管理番号'),
+    ('name', '氏名'),
+    ('employeeCode', '社員コード'),
+    ('note', '備考'),
+)
 
 
 def _require(user):
@@ -31,6 +45,22 @@ def schema(c):
             updated_at TEXT NOT NULL DEFAULT '',
             updated_by TEXT NOT NULL DEFAULT ''
         )'''
+    )
+    c.execute(
+        '''CREATE TABLE IF NOT EXISTS size_sheet_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sheet_id INTEGER,
+            sheet_title TEXT NOT NULL DEFAULT '',
+            action TEXT NOT NULL,
+            actor_id INTEGER,
+            actor_name TEXT NOT NULL DEFAULT '',
+            actor_login TEXT NOT NULL DEFAULT '',
+            at TEXT NOT NULL DEFAULT '',
+            changes_json TEXT NOT NULL DEFAULT '[]'
+        )'''
+    )
+    c.execute(
+        'CREATE INDEX IF NOT EXISTS size_sheet_logs_sheet_id ON size_sheet_logs(sheet_id, id DESC)'
     )
 
 
@@ -117,6 +147,220 @@ def _parse_json(text, fallback):
         return fallback
 
 
+def _user_val(user, key, default=''):
+    if user is None:
+        return default
+    try:
+        val = user[key]
+    except (KeyError, IndexError, TypeError):
+        return default
+    return default if val is None else val
+
+
+def _actor_fields(user):
+    actor_id = _user_val(user, 'id', None)
+    try:
+        actor_id = int(actor_id) if actor_id is not None and actor_id != '' else None
+    except (TypeError, ValueError):
+        actor_id = None
+    name = _clean(_user_val(user, 'name', ''), 80)
+    login = _clean(_user_val(user, 'login', ''), 80)
+    if login.startswith('*name:'):
+        login = ''
+    if not name:
+        name = login
+    return actor_id, name, login
+
+
+def _change(place, before, after):
+    return {
+        'place': place,
+        'before': '' if before is None else str(before),
+        'after': '' if after is None else str(after),
+    }
+
+
+def _row_ident(row):
+    if not row:
+        return ''
+    mgmt = _clean(row.get('managementNo'), 60)
+    name = _clean(row.get('name'), 100)
+    if mgmt and name:
+        return f'{mgmt} {name}'
+    return mgmt or name
+
+
+def _row_place(idx, before_row, after_row):
+    n = idx + 1
+    ident = _row_ident(after_row) or _row_ident(before_row)
+    if ident:
+        mgmt = _clean((after_row or before_row or {}).get('managementNo'), 60)
+        if mgmt:
+            return f'{n}行目（管理番号 {ident}）'
+        return f'{n}行目（{ident}）'
+    return f'{n}行目'
+
+
+def _row_summary(row):
+    if not row:
+        return ''
+    ident = _row_ident(row)
+    customer = _clean(row.get('customer'), 100)
+    if ident and customer:
+        return f'{ident} / {customer}'
+    return ident or customer or ('入力あり' if _is_filled_row(row) else '')
+
+
+def _prod_label(products, idx):
+    if isinstance(products, list) and idx < len(products) and products[idx]:
+        return str(products[idx])
+    return f'商品{idx + 1}'
+
+
+def _cell_list(row, key, count):
+    raw = (row or {}).get(key) if row else None
+    out = []
+    for i in range(count):
+        if isinstance(raw, list) and i < len(raw):
+            out.append(_clean(raw[i], 60 if key == 'items' else 20))
+        else:
+            out.append('')
+    return out
+
+
+def _diff_row_fields(changes, idx, before_row, after_row, products):
+    place = _row_place(idx, before_row, after_row)
+    for key, label in ROW_FIELD_LABELS:
+        before = _clean((before_row or {}).get(key) if before_row else '', 200)
+        after = _clean((after_row or {}).get(key) if after_row else '', 200)
+        if before != after:
+            changes.append(_change(f'{place}の {label}', before, after))
+    prod_count = max(
+        len(products or []),
+        len((before_row or {}).get('items') or []) if before_row else 0,
+        len((after_row or {}).get('items') or []) if after_row else 0,
+        len((before_row or {}).get('qtys') or []) if before_row else 0,
+        len((after_row or {}).get('qtys') or []) if after_row else 0,
+    )
+    before_items = _cell_list(before_row, 'items', prod_count)
+    after_items = _cell_list(after_row, 'items', prod_count)
+    before_qtys = _cell_list(before_row, 'qtys', prod_count)
+    after_qtys = _cell_list(after_row, 'qtys', prod_count)
+    for i in range(prod_count):
+        prod = _prod_label(products, i)
+        row_head = f'{idx + 1}行目'
+        if before_items[i] != after_items[i]:
+            changes.append(_change(f'{row_head}の {prod} サイズ', before_items[i], after_items[i]))
+        if before_qtys[i] != after_qtys[i]:
+            changes.append(_change(f'{row_head}の {prod} 数量', before_qtys[i], after_qtys[i]))
+
+
+def diff_sheet_snapshots(before, after):
+    before = before or {}
+    after = after or {}
+    changes = []
+    if (before.get('title') or '') != (after.get('title') or ''):
+        changes.append(_change('シート名', before.get('title') or '', after.get('title') or ''))
+    if (before.get('customer') or '') != (after.get('customer') or ''):
+        changes.append(_change('顧客名', before.get('customer') or '', after.get('customer') or ''))
+    bp = list(before.get('products') or [])
+    ap = list(after.get('products') or [])
+    for i in range(max(len(bp), len(ap))):
+        if i >= len(bp):
+            changes.append(_change(f'商品列 {i + 1} を追加', '', ap[i]))
+        elif i >= len(ap):
+            changes.append(_change(f'商品列 {i + 1} を削除', bp[i], ''))
+        elif bp[i] != ap[i]:
+            changes.append(_change(f'商品列 {i + 1} の列名', bp[i], ap[i]))
+    br = list(before.get('rows') or [])
+    ar = list(after.get('rows') or [])
+    products_for_cells = ap or bp
+    for i in range(max(len(br), len(ar))):
+        b = br[i] if i < len(br) else None
+        a = ar[i] if i < len(ar) else None
+        if b is None and a is not None:
+            changes.append(_change(f'{i + 1}行目を追加', '', _row_summary(a)))
+            _diff_row_fields(changes, i, None, a, products_for_cells)
+        elif a is None and b is not None:
+            changes.append(_change(f'{i + 1}行目を削除', _row_summary(b), ''))
+            _diff_row_fields(changes, i, b, None, products_for_cells)
+        else:
+            _diff_row_fields(changes, i, b, a, products_for_cells)
+    return changes
+
+
+def _snapshot_from_row(row):
+    products = _normalize_products(_parse_json(row['products_json'], []))
+    rows = _trim_trailing_empty(_normalize_rows(_parse_json(row['rows_json'], []), len(products)))
+    return {
+        'title': row['title'] or '',
+        'customer': row['customer'] or '',
+        'products': products,
+        'rows': rows,
+    }
+
+
+def _empty_snapshot():
+    return {'title': '', 'customer': '', 'products': [], 'rows': []}
+
+
+def _trim_logs(c):
+    c.execute(
+        'DELETE FROM size_sheet_logs WHERE id NOT IN ('
+        'SELECT id FROM size_sheet_logs ORDER BY id DESC LIMIT ?)',
+        (MAX_LOGS,),
+    )
+
+
+def _append_log(c, *, sheet_id, sheet_title, action, user, at, changes):
+    actor_id, actor_name, actor_login = _actor_fields(user)
+    c.execute(
+        'INSERT INTO size_sheet_logs('
+        'sheet_id, sheet_title, action, actor_id, actor_name, actor_login, at, changes_json'
+        ') VALUES(?,?,?,?,?,?,?,?)',
+        (
+            sheet_id,
+            sheet_title or '',
+            action,
+            actor_id,
+            actor_name,
+            actor_login,
+            at,
+            json.dumps(changes or [], ensure_ascii=False),
+        ),
+    )
+    _trim_logs(c)
+
+
+def _present_log(row):
+    changes = _parse_json(row['changes_json'], [])
+    if not isinstance(changes, list):
+        changes = []
+    clean_changes = []
+    for item in changes:
+        if not isinstance(item, dict):
+            continue
+        clean_changes.append({
+            'place': str(item.get('place') or ''),
+            'before': '' if item.get('before') is None else str(item.get('before')),
+            'after': '' if item.get('after') is None else str(item.get('after')),
+        })
+    action = row['action'] or ''
+    return {
+        'id': row['id'],
+        'sheetId': row['sheet_id'],
+        'sheetTitle': row['sheet_title'] or '',
+        'action': action,
+        'actionLabel': LOG_ACTION_LABELS.get(action, action),
+        'actorId': row['actor_id'],
+        'actorName': row['actor_name'] or '',
+        'actorLogin': row['actor_login'] or '',
+        'at': row['at'] or '',
+        'changeCount': len(clean_changes),
+        'changes': clean_changes,
+    }
+
+
 def list_sheets(handler, c):
     blocked = _require(handler.user)
     if blocked:
@@ -187,19 +431,32 @@ def save_sheet(handler, c, d):
     actor = _clean(handler.user['name'] or handler.user['login'], 80)
     pj = json.dumps(products, ensure_ascii=False)
     rj = json.dumps(rows, ensure_ascii=False)
+    after = {'title': title, 'customer': customer, 'products': products, 'rows': rows}
     sid = d.get('id')
     if sid:
         try:
             sid = int(sid)
         except (TypeError, ValueError):
             return 400, {'error': 'サイズ表IDが不正です。'}
-        exists = c.execute('SELECT id FROM size_sheets WHERE id=?', (sid,)).fetchone()
+        exists = c.execute('SELECT * FROM size_sheets WHERE id=?', (sid,)).fetchone()
         if not exists:
             return 404, {'error': 'サイズ表が見つかりません。'}
+        before = _snapshot_from_row(exists)
+        changes = diff_sheet_snapshots(before, after)
         c.execute(
             'UPDATE size_sheets SET title=?, customer=?, products_json=?, rows_json=?, updated_at=?, updated_by=? WHERE id=?',
             (title, customer, pj, rj, now, actor, sid),
         )
+        if changes:
+            _append_log(
+                c,
+                sheet_id=sid,
+                sheet_title=title,
+                action='update',
+                user=handler.user,
+                at=now,
+                changes=changes,
+            )
     else:
         cur = c.execute(
             'INSERT INTO size_sheets(title, customer, products_json, rows_json, created_at, updated_at, updated_by) '
@@ -207,6 +464,15 @@ def save_sheet(handler, c, d):
             (title, customer, pj, rj, now, now, actor),
         )
         sid = cur.lastrowid
+        _append_log(
+            c,
+            sheet_id=sid,
+            sheet_title=title,
+            action='create',
+            user=handler.user,
+            at=now,
+            changes=diff_sheet_snapshots(_empty_snapshot(), after),
+        )
     return get_sheet(handler, c, sid)
 
 
@@ -219,11 +485,52 @@ def delete_sheet(handler, c, d):
         sid = int((d or {}).get('id'))
     except (TypeError, ValueError):
         return 400, {'error': '削除するサイズ表を選んでください。'}
-    row = c.execute('SELECT id FROM size_sheets WHERE id=?', (sid,)).fetchone()
+    row = c.execute('SELECT * FROM size_sheets WHERE id=?', (sid,)).fetchone()
     if not row:
         return 404, {'error': 'サイズ表が見つかりません。'}
+    snap = _snapshot_from_row(row)
+    filled = sum(1 for item in snap['rows'] if _is_filled_row(item))
+    now = datetime.now().isoformat(timespec='seconds')
+    changes = [
+        _change('シート名', snap['title'], ''),
+        _change('行数', str(filled), ''),
+        _change('商品列数', str(len(snap['products'])), ''),
+    ]
+    if snap['customer']:
+        changes.insert(1, _change('顧客名', snap['customer'], ''))
     c.execute('DELETE FROM size_sheets WHERE id=?', (sid,))
+    _append_log(
+        c,
+        sheet_id=sid,
+        sheet_title=snap['title'],
+        action='delete',
+        user=handler.user,
+        at=now,
+        changes=changes,
+    )
     return 200, {'ok': True}
+
+
+def list_logs(handler, c, sheet_id=None):
+    blocked = _require(handler.user)
+    if blocked:
+        return blocked
+    schema(c)
+    if sheet_id not in (None, ''):
+        try:
+            sid = int(sheet_id)
+        except (TypeError, ValueError):
+            return 400, {'error': 'サイズ表IDが不正です。'}
+        rows = c.execute(
+            'SELECT * FROM size_sheet_logs WHERE sheet_id=? ORDER BY id DESC LIMIT ?',
+            (sid, MAX_LOGS),
+        ).fetchall()
+    else:
+        rows = c.execute(
+            'SELECT * FROM size_sheet_logs ORDER BY id DESC LIMIT ?',
+            (MAX_LOGS,),
+        ).fetchall()
+    return 200, {'logs': [_present_log(r) for r in rows]}
 
 
 def export_xlsx(handler, c, d):
