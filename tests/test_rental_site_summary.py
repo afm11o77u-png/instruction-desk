@@ -124,6 +124,11 @@ class SiteSummaryTest(unittest.TestCase):
         self.assertEqual(again['units'], company['units'])
         self.assertEqual(again['in_use'], company['in_use'])
 
+        bundled = r.get(self.path, self.data, dict(entity='summary', customer_id=1, include_sites=1))
+        self.assertEqual({k: bundled[k] for k in company}, company)
+        self.assertEqual(bundled['site_summaries']['s1'], home_sum)
+        self.assertEqual(bundled['site_summaries']['s2'], branch_sum)
+
 
 if __name__ == '__main__':
     unittest.main()

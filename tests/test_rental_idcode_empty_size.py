@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_idcode_empty_size.js'
-APP_VERSION = '20261223_site_summary'
+APP_VERSION = '20261223_home_summary'
 ID_HEADERS = list(idcode.REQUIRED_HEADERS)
 
 

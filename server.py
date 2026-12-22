@@ -1187,7 +1187,15 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if path=='/api/rental/records' and not save and not legacy and not reset and params.get('entity')=='loans' and params.get('wearer_id'):
                     data=rental_management.wearer_loans_scope(c,STOCK_DB,user,params)
                     return self.reply(200,rental_management.get(RENTAL_DB,data,params))
-                data=rental_management.catalog(c,STOCK_DB,user,can_import=can_import)
+                catalog_kwargs={}
+                if path=='/api/rental/records' and not save and not legacy and not reset and params.get('entity')=='summary':
+                    dept_ids=[]
+                    raw_cid=params.get('customer_id')
+                    if raw_cid not in (None,''):
+                        try:dept_ids=[int(raw_cid)]
+                        except (TypeError,ValueError):dept_ids=[]
+                    catalog_kwargs['department_customer_ids']=dept_ids
+                data=rental_management.catalog(c,STOCK_DB,user,can_import=can_import,**catalog_kwargs)
                 common_contracts.synchronize(RENTAL_DB,data)
                 if reset:
                     if not can_import:return self.reply(403, {'error':'着用者・個体・貸与の全消去は主管理者・管理者が行えます。'})
@@ -1261,6 +1269,13 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     return self.reply(200,result)
                 if path=='/api/rental/catalog':
                     data['user']={'name':user['name'],'role':user['role'],'manage':bool(user['manage']),'canImport':can_import}
+                    if str(params.get('include_summary') or '') in ('1','true') and params.get('customer_id'):
+                        try:
+                            home_cid=int(params.get('customer_id'))
+                            if home_cid in {x['id'] for x in data['customers']}:
+                                data['home_summary']=rental_management.get(RENTAL_DB,data,dict(entity='summary',customer_id=home_cid))
+                        except (TypeError,ValueError,PermissionError):
+                            pass
                     return self.reply(200,data)
                 if path=='/api/rental/wearer_roster':
                     return self.reply(200,rental_management.wearer_roster(RENTAL_DB,data,params),headers={'Cache-Control':'no-store'})

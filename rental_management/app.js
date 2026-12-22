@@ -55,6 +55,11 @@
   let structureContractRef = null;
   let structureSiteId = null;
   let companySummaryCache = null;
+  let siteSummaryCache = { customerId: null, bySite: {} };
+  let siteSummaryEpoch = 0;
+  let bootHomeSummary = null;
+  let bootHomeSummaryCustomerId = null;
+  let bootHomeSummaryPending = false;
   const LAST_CUSTOMER_KEY = 'instruction-desk.rental.last-customer-id';
   let tab = defaultTab();
   let page = 1;
@@ -1007,6 +1012,43 @@
   function resetStructureSiteSummary() {
     structureSiteId = null;
     companySummaryCache = null;
+    siteSummaryCache = { customerId: null, bySite: {} };
+    siteSummaryEpoch += 1;
+  }
+
+  function cachedSiteSummary(siteId) {
+    if (!selectedCustomerId || Number(siteSummaryCache.customerId) !== Number(selectedCustomerId)) return null;
+    return siteSummaryCache.bySite[String(siteId)] || null;
+  }
+
+  function rememberSiteSummaries(customerId, payload) {
+    const map = payload && payload.site_summaries;
+    if (!map || typeof map !== 'object') return;
+    siteSummaryCache = { customerId: Number(customerId), bySite: map };
+  }
+
+  async function prefetchSiteSummaries(current, customerId) {
+    if (!customerId) return;
+    const epoch = siteSummaryEpoch;
+    try {
+      const payload = await records('summary', { include_sites: '1' });
+      if (epoch !== siteSummaryEpoch || current !== ticket) return;
+      if (Number(customerId) !== Number(selectedCustomerId)) return;
+      rememberSiteSummaries(customerId, payload);
+    } catch (_) {
+      /* 裏の取得失敗は出さず、拠点クリック時に取り直す */
+    }
+  }
+
+  function takeBootHomeSummary(customerId) {
+    const summary = bootHomeSummary;
+    const owner = bootHomeSummaryCustomerId;
+    const pending = bootHomeSummaryPending;
+    bootHomeSummary = null;
+    bootHomeSummaryCustomerId = null;
+    bootHomeSummaryPending = false;
+    if (!pending || !summary || Number(owner) !== Number(customerId)) return null;
+    return summary;
   }
 
   function structureSiteName(siteId) {
@@ -1298,6 +1340,11 @@
     structureSiteId = String(siteId);
     syncStructureSiteSelection();
     const current = ticket;
+    const cached = cachedSiteSummary(siteId);
+    if (cached) {
+      renderSummary($('#summary'), cached, { siteName: structureSiteName(siteId) || cached.site_name || '' });
+      return;
+    }
     const s = await records('summary', { site_id: structureSiteId });
     if (current !== ticket || String(structureSiteId) !== String(siteId)) return;
     renderSummary($('#summary'), s, { siteName: structureSiteName(siteId) || s.site_name || '' });
@@ -1741,17 +1788,20 @@
     if (!bootError) clearError();
     try {
       if (!selectedCustomerId) {
+        takeBootHomeSummary(null);
         await structureJob;
         return;
       }
       if (tab === 'home') {
         resetStructureSiteSummary();
-        const s = await records('summary');
+        const s = takeBootHomeSummary(selectedCustomerId) || await records('summary');
         companySummaryCache = s;
         if (current === ticket) renderSummary($('#summary'), s);
+        prefetchSiteSummaries(current, selectedCustomerId);
         await structureJob;
         return;
       }
+      takeBootHomeSummary(null);
       if (tab === 'wearers_roster') {
         const query = new URLSearchParams({
           customer_id: String(cid()),
@@ -4009,9 +4059,19 @@
   }
 
   async function loadCatalog() {
-    catalog = await api('/api/rental/catalog');
+    const intent = locationIntent();
+    const bootCustomerId = intent.customerId || readLastCustomerId();
+    const catalogUrl = bootCustomerId
+      ? '/api/rental/catalog?customer_id=' + encodeURIComponent(bootCustomerId) + '&include_summary=1'
+      : '/api/rental/catalog';
+    catalog = await api(catalogUrl);
+    if (bootCustomerId && catalog.home_summary) {
+      bootHomeSummary = catalog.home_summary;
+      bootHomeSummaryCustomerId = Number(bootCustomerId);
+      bootHomeSummaryPending = true;
+    }
     $('#user-name').textContent = catalog.user?.name || '';
-    const { customerId, tab: requestedTab, importing } = locationIntent();
+    const { customerId, tab: requestedTab, importing } = intent;
     const wantImport = importing && !!catalog.canImport;
     let promptCustomer = false;
     if (customerId) {
