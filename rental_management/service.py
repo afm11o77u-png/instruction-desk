@@ -392,7 +392,26 @@ def wearer_loans_scope(desk,stock,user,params=None):
     return data
 
 
-def catalog(desk,stock,user,*,can_import=False):
+def _department_orders_for(desk, customers, customer_ids=None):
+    department_orders={}
+    wanted=None
+    if customer_ids is not None:
+        wanted=set()
+        for raw in customer_ids:
+            try:wanted.add(int(raw))
+            except (TypeError, ValueError):
+                continue
+    for customer in customers:
+        cid=int(customer['id'])
+        if wanted is not None and cid not in wanted:continue
+        try:
+            department_orders[cid]=customer_department_orders(desk, cid)
+        except Exception:
+            department_orders[cid]=dict(all=[], sites={})
+    return department_orders
+
+
+def catalog(desk,stock,user,*,can_import=False,department_customer_ids=None):
     import web_requests
     import web_request_cleaning_fees as cleaning_fees
     import web_request_organizations as org
@@ -428,13 +447,7 @@ def catalog(desk,stock,user,*,can_import=False):
     customer_product_display.schema(desk)
     data['productDisplay']=product_display.read_map(desk,[p['id'] for p in data['products']])
     _attach_product_display_maps(desk, data, [x['id'] for x in data['customers']])
-    department_orders={}
-    for customer in data['customers']:
-        try:
-            department_orders[int(customer['id'])]=customer_department_orders(desk, customer['id'])
-        except Exception:
-            department_orders[int(customer['id'])]=dict(all=[], sites={})
-    data['department_orders']=department_orders
+    data['department_orders']=_department_orders_for(desk, data['customers'], department_customer_ids)
     return data
 
 
@@ -1124,6 +1137,26 @@ def _summary_site_id(params):
     return site_id
 
 
+def _include_sites(params):
+    return str((params or {}).get('include_sites') or '').strip() in ('1', 'true', 'yes')
+
+
+def _customer_site_summaries(c, data, cid, allowed, where, args):
+    allowed_set=set(allowed)
+    cid_int=None
+    if cid not in (None, ''):
+        try:cid_int=int(cid)
+        except (TypeError, ValueError):cid_int=None
+    result={}
+    for site in data.get('sites') or []:
+        if site.get('customer_id') not in allowed_set:continue
+        if cid_int is not None and site.get('customer_id')!=cid_int:continue
+        sid=str(site.get('id') or '')
+        if not sid:continue
+        result[sid]=_site_summary(c, data, cid, allowed, where, args, sid)
+    return result
+
+
 def _summary_service_breakdown(by_service):
     # レンタル／リース／CL は0件でも常に出し、クリーニングのみ・その他は1件以上のときだけ
     always=('レンタル','リース','CL')
@@ -1220,6 +1253,9 @@ def get(path,data,params):
             counts['in_use_by_service']=_summary_service_breakdown(by_service)
             unit_sizes=c.execute('SELECT customer_product_id,size,custom_item_key FROM units t WHERE '+where,args).fetchall()
             counts['off_master_size']=sum(1 for u in unit_sizes if counts_as_off_master_size(data,u))
+            if _include_sites(params):
+                counts=dict(counts)
+                counts['site_summaries']=_customer_site_summaries(c, data, cid, allowed, where, args)
             return counts
         if entity=='customer_counts':
             def by_customer(sql,params=()):
