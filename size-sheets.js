@@ -36,7 +36,9 @@ let ssState={
   products:['商品1','商品2','商品3'],
   rows:[],
   savedList:[],
-  dirty:false
+  dirty:false,
+  updatedAt:'',
+  updatedBy:''
 };
 
 let ssUndoStack=[];
@@ -253,6 +255,10 @@ function ssMount(){
       <span class="ss-tab-hint">サイズ順タブは現場セット用に左の商品列から若い順で並べ替え・印刷できます</span>
     </div>
     <p id="ssstatus">セルに直接入力、または Excel から複数セルをコピーして貼り付け（Ctrl+V）できます。</p>
+    <div id="sslastsavedbar">
+      <span id="sslastsaved"></span>
+      <button type="button" id="sslogs">変更ログ</button>
+    </div>
     <div class="sswrap" id="sssizewrap"><table id="sstable"></table></div>
     <div id="sssortedview" hidden>
       <div class="ss-sort-bar">
@@ -308,6 +314,23 @@ function ssMount(){
     document.body.append(pr);
   }
 
+  if(!document.getElementById('sslogdialog')){
+    const dlg=document.createElement('dialog');
+    dlg.id='sslogdialog';
+    dlg.innerHTML=`
+      <div class="dialoghead">
+        <h2>変更ログ</h2>
+        <button type="button" class="quiet" id="sslogclose">閉じる ×</button>
+      </div>
+      <div class="ss-log-toolbar">
+        <label><input type="radio" name="sslogscope" value="sheet" checked> このサイズ表</label>
+        <label><input type="radio" name="sslogscope" value="all"> 全サイズ表</label>
+      </div>
+      <div id="ssloglist"></div>
+    `;
+    document.body.append(dlg);
+  }
+
   $('#sslist').onchange=ssSelectSaved;
   $('#sstitle').oninput=e=>{
     if(!e.isComposing)ssNormalizeEl(e.target);
@@ -322,6 +345,11 @@ function ssMount(){
   $('#sssave').onclick=ssSave;
   $('#ssnew').onclick=ssNewSheet;
   $('#ssdel').onclick=ssDelete;
+  $('#sslogs').onclick=ssOpenLogs;
+  $('#sslogclose').onclick=()=>{const dlg=document.getElementById('sslogdialog');if(dlg&&dlg.open)dlg.close()};
+  document.querySelectorAll('input[name="sslogscope"]').forEach(el=>{
+    el.onchange=()=>ssLoadLogs();
+  });
   $('#ssundo').onclick=ssUndo;
   $('#ssredo').onclick=ssRedo;
   $('#ssaddprod').onclick=ssAddProduct;
@@ -478,9 +506,16 @@ async function ssRefreshList(){
   if(!sel)return;
   sel.innerHTML='<option value="">（新規シート）</option>'+ssState.savedList.map(s=>{
     const dt=(s.updatedAt||'').replace('T',' ').slice(0,16);
-    return `<option value="${s.id}">${ssEsc(s.title)}（${s.rowCount}名 / ${ssEsc(dt)}）</option>`;
+    const who=s.updatedBy?` / ${ssEsc(s.updatedBy)}`:'';
+    return `<option value="${s.id}">${ssEsc(s.title)}（${s.rowCount}名 / ${ssEsc(dt)}${who}）</option>`;
   }).join('');
   sel.value=ssState.id?String(ssState.id):'';
+  const current=ssState.savedList.find(s=>s.id===ssState.id);
+  if(current){
+    ssState.updatedAt=current.updatedAt||ssState.updatedAt||'';
+    ssState.updatedBy=current.updatedBy||ssState.updatedBy||'';
+  }
+  ssRenderLastSaved();
 }
 
 function ssSyncControls(){
@@ -511,6 +546,82 @@ function ssUpdateStatus(){
   }
   const delProd=document.getElementById('ssdelprod');
   if(delProd)delProd.disabled=ssState.products.length<=1;
+  ssRenderLastSaved();
+}
+
+function ssFormatWhen(at){
+  return String(at||'').replace('T',' ').slice(0,16);
+}
+
+function ssRenderLastSaved(){
+  const el=document.getElementById('sslastsaved');
+  if(!el)return;
+  if(ssState.id&&(ssState.updatedBy||ssState.updatedAt)){
+    const who=ssState.updatedBy||'';
+    const when=ssFormatWhen(ssState.updatedAt);
+    el.textContent=who&&when?`最後に保存：${who}（${when}）`:who?`最後に保存：${who}`:`最後に保存：${when}`;
+  }else{
+    el.textContent='';
+  }
+}
+
+function ssLogVal(v){
+  return v?ssEsc(v):'（空欄）';
+}
+
+function ssActorLabel(log){
+  const name=log.actorName||'';
+  const login=log.actorLogin||'';
+  if(name&&login)return `${name}（${login}）`;
+  return name||login||'';
+}
+
+async function ssOpenLogs(){
+  const dlg=document.getElementById('sslogdialog');
+  if(!dlg)return;
+  const sheetRadio=dlg.querySelector('input[name="sslogscope"][value="sheet"]');
+  const allRadio=dlg.querySelector('input[name="sslogscope"][value="all"]');
+  if(sheetRadio)sheetRadio.disabled=!ssState.id;
+  if(!ssState.id&&allRadio)allRadio.checked=true;
+  else if(ssState.id&&sheetRadio)sheetRadio.checked=true;
+  if(typeof dlg.showModal==='function')dlg.showModal();
+  else dlg.setAttribute('open','');
+  await ssLoadLogs();
+}
+
+async function ssLoadLogs(){
+  const list=document.getElementById('ssloglist');
+  if(!list)return;
+  const scope=(document.querySelector('input[name="sslogscope"]:checked')||{}).value||'sheet';
+  const useSheet=scope!=='all'&&ssState.id;
+  const url=useSheet?`/api/size-sheets/logs?sheet_id=${Number(ssState.id)}`:'/api/size-sheets/logs';
+  list.textContent='読み込んでいます。';
+  try{
+    const r=await api(url);
+    const logs=Array.isArray(r.logs)?r.logs:[];
+    if(!logs.length){
+      list.textContent='変更ログはありません。';
+      return;
+    }
+    list.innerHTML=logs.map(log=>{
+      const when=ssEsc(ssFormatWhen(log.at));
+      const action=ssEsc(log.actionLabel||log.action||'');
+      const who=ssEsc(ssActorLabel(log));
+      const title=ssEsc(log.sheetTitle||'');
+      const count=Number(log.changeCount||0);
+      const rows=(log.changes||[]).map(ch=>`<tr><td>${ssEsc(ch.place||'')}</td><td>${ssLogVal(ch.before)}</td><td>${ssLogVal(ch.after)}</td></tr>`).join('');
+      return `<details class="ss-log-item"><summary>${when}　${action}　${who}　${title}　変更${count}件</summary>
+        <table class="ss-log-table"><thead><tr><th>場所</th><th>変更前</th><th>変更後</th></tr></thead><tbody>${rows||'<tr><td colspan="3">（空欄）</td></tr>'}</tbody></table>
+      </details>`;
+    }).join('');
+  }catch(e){
+    list.textContent=e.message||'変更ログを読み込めませんでした。';
+  }
+}
+
+async function ssRefreshLogsIfOpen(){
+  const dlg=document.getElementById('sslogdialog');
+  if(dlg&&(dlg.open||dlg.hasAttribute('open')))await ssLoadLogs();
 }
 
 function ssCols(){
@@ -1306,7 +1417,7 @@ async function ssSelectSaved(){
     return;
   }
   if(!val){
-    ssState={id:null,title:'',customer:'',products:['商品1','商品2','商品3'],rows:[],savedList:ssState.savedList,dirty:false};
+    ssState={id:null,title:'',customer:'',products:['商品1','商品2','商品3'],rows:[],savedList:ssState.savedList,dirty:false,updatedAt:'',updatedBy:''};
     ssEnsureRows(DEFAULT_ROWS);
     ssClearHistory();
     ssSyncControls();ssRenderTable();ssUpdateStatus();
@@ -1319,6 +1430,8 @@ async function ssSelectSaved(){
     ssState.customer=r.customer||'';
     ssState.products=r.products&&r.products.length?r.products:['商品1','商品2','商品3'];
     ssState.rows=Array.isArray(r.rows)?r.rows:[];
+    ssState.updatedAt=r.updatedAt||'';
+    ssState.updatedBy=r.updatedBy||'';
     ssEnsureRows(Math.max(DEFAULT_ROWS,ssState.rows.length+20));
     ssState.dirty=false;
     ssClearHistory();
@@ -1331,6 +1444,8 @@ function ssNewSheet(){
   ssState.id=null;ssState.title='';ssState.customer='';
   ssState.products=['商品1','商品2','商品3'];
   ssState.rows=[];
+  ssState.updatedAt='';
+  ssState.updatedBy='';
   ssEnsureRows(DEFAULT_ROWS);
   ssState.dirty=false;
   ssClearHistory();
@@ -1352,9 +1467,13 @@ async function ssSave(){
     ssState.id=saved.id;
     ssState.title=saved.title;
     ssState.customer=saved.customer;
+    ssState.updatedAt=saved.updatedAt||'';
+    ssState.updatedBy=saved.updatedBy||'';
     ssState.dirty=false;
     await ssRefreshList();
     ssSyncControls();
+    ssRenderLastSaved();
+    await ssRefreshLogsIfOpen();
     toast('サイズ表を保存しました。');
   }catch(e){toast(e.message)}
 }
@@ -1367,9 +1486,12 @@ async function ssDelete(){
     ssState.id=null;ssState.title='';ssState.customer='';
     ssState.products=['商品1','商品2','商品3'];
     ssState.rows=[];ssEnsureRows(DEFAULT_ROWS);ssState.dirty=false;
+    ssState.updatedAt='';
+    ssState.updatedBy='';
     ssClearHistory();
     await ssRefreshList();
     ssSyncControls();ssRenderTable();ssUpdateStatus();
+    await ssRefreshLogsIfOpen();
     toast('削除しました。');
   }catch(e){toast(e.message)}
 }

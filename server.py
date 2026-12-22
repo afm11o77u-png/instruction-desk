@@ -1915,6 +1915,12 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 else:
                     result = name_source.list_api_keys(self, c)
             return self.reply(*result)
+        if path == '/api/size-sheets/logs':
+            from urllib.parse import parse_qs, urlparse
+            raw_id = (parse_qs(urlparse(self.path).query).get('sheet_id') or [None])[0]
+            with connect() as c:
+                result = size_sheets.list_logs(self, c, raw_id)
+            return self.reply(*result)
         if path == '/api/size-sheets' or re.fullmatch(r'/api/size-sheets/\d+', path):
             with connect() as c:
                 if path == '/api/size-sheets':
