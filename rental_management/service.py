@@ -5,6 +5,7 @@ import copy
 import json
 import math
 import sqlite3
+import threading
 import uuid
 
 KINDS=['個人レンタル','リース','販売','その他']
@@ -26,6 +27,7 @@ CREATE TABLE IF NOT EXISTS loans(id INTEGER PRIMARY KEY,customer_id INTEGER NOT 
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_loan ON loans(unit_id) WHERE returned_date IS NULL;
 CREATE INDEX IF NOT EXISTS loans_wearer ON loans(wearer_id,returned_date,id);
 CREATE INDEX IF NOT EXISTS loans_customer ON loans(customer_id,returned_date,id);
+CREATE INDEX IF NOT EXISTS loans_unit ON loans(unit_id, id);
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,entity TEXT NOT NULL,entity_id INTEGER NOT NULL,action TEXT NOT NULL,actor TEXT NOT NULL,at TEXT NOT NULL,payload TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS events_entity ON events(entity,entity_id,id);
 CREATE INDEX IF NOT EXISTS events_customer ON events(customer_id,id);
@@ -616,9 +618,32 @@ def wants_off_master_size(d):
     return (d or {}).get('allow_off_master_size') in (1,'1',True,'true')
 
 
+_product_size_maps=threading.local()
+
+
+def _first_by_id(rows):
+    by_id={}
+    for row in rows:
+        ident=row['id']
+        if ident not in by_id:by_id[ident]=row
+    return by_id
+
+
+def _product_size_maps_for(data):
+    handles=data['handles'];products=data['products']
+    cached=getattr(_product_size_maps,'entry',None)
+    if cached is not None and cached[0] is handles and cached[1] is products:
+        return cached[2],cached[3]
+    handle_by_id=_first_by_id(handles)
+    product_by_id=_first_by_id(products)
+    _product_size_maps.entry=(handles,products,handle_by_id,product_by_id)
+    return handle_by_id,product_by_id
+
+
 def product_sizes(data,customer_product_id):
-    h=next((x for x in data['handles'] if x['id']==customer_product_id),None)
-    p=next((x for x in data['products'] if h and x['id']==h['product_id']),None)
+    handle_by_id,product_by_id=_product_size_maps_for(data)
+    h=handle_by_id.get(customer_product_id)
+    p=product_by_id.get(h['product_id']) if h else None
     return list(p.get('sizes') or []) if p else []
 
 
@@ -1348,14 +1373,16 @@ def get(path,data,params):
         if params.get('record_id') and entity=='events':
             if params.get('record_type') not in ('contract','wearer','unit'):raise ValueError('履歴の対象を確認してください。')
             where+=' AND t.entity=? AND t.entity_id=?';args.extend([params['record_type'],int(params['record_id'])])
-        total=c.execute('SELECT count(*) FROM '+table+' t WHERE '+where,args).fetchone()[0]
+        from_table=table+' t'
+        if entity=='loans' and params.get('wearer_id'):from_table='loans t INDEXED BY loans_wearer'
+        total=c.execute('SELECT count(*) FROM '+from_table+' WHERE '+where,args).fetchone()[0]
         page=max(1,int(params.get('page',1)));limit=50
         if entity=='loans' and params.get('wearer_id'):limit=500
         joins='';extra=''
         if entity=='units':joins=' LEFT JOIN loans l ON l.unit_id=t.id AND l.returned_date IS NULL LEFT JOIN wearers w ON w.id=l.wearer_id';extra=',l.id AS loan_id,l.wearer_id,l.relation_type,w.name AS wearer_name,w.employee_code AS wearer_employee_code,w.department AS wearer_department,w.site_id AS wearer_site_id,w.name_label AS wearer_name_label'
         if entity=='wearers':extra=',(SELECT count(*) FROM loans l JOIN units u ON u.id=l.unit_id WHERE l.wearer_id=t.id AND l.returned_date IS NULL AND IFNULL(u.unreturned,0)=0) AS loan_count'
         if entity=='loans':joins=' JOIN units u ON u.id=t.unit_id JOIN wearers w ON w.id=t.wearer_id JOIN contracts k ON k.id=t.contract_id';extra=',u.asset_code,u.barcode,u.product_id,u.customer_product_id,u.size,u.inseam_cm,u.wash_count,u.branch_no,u.relabel_needed,u.unreturned,u.status AS unit_status,u.custom_item_key,u.custom_item_name,w.name AS wearer_name,w.employee_code,w.name_label AS wearer_name_label,k.name AS contract_name,k.service_type AS contract_service_type'
-        rows=[dict(r) for r in c.execute('SELECT t.*'+extra+' FROM '+table+' t'+joins+' WHERE '+where+' ORDER BY t.id DESC LIMIT ? OFFSET ?',(*args,limit,(page-1)*limit))]
+        rows=[dict(r) for r in c.execute('SELECT t.*'+extra+' FROM '+from_table+joins+' WHERE '+where+' ORDER BY t.id DESC LIMIT ? OFFSET ?',(*args,limit,(page-1)*limit))]
         display_by_ref={}
         for entry in data.get('common_contracts') or []:
             uniforms={}
