@@ -32,7 +32,7 @@ const wearers = [
     effective_barcode_color_source: '未設定',
     effective_name_color: '',
     effective_name_color_source: '未設定',
-    contracts: [{ id: 1, name: '夏契約', service_type: 'レンタル' }],
+    contracts: [{ id: 1, name: '夏契約', service_type: 'レンタル', customer_product_ids: [] }],
     contract_ids: [1],
     loan_count: 3,
     version: 1,
@@ -53,7 +53,7 @@ const wearers = [
     effective_barcode_color_source: '未設定',
     effective_name_color: '',
     effective_name_color_source: '未設定',
-    contracts: [{ id: 2, name: '冬契約', service_type: 'レンタル' }],
+    contracts: [{ id: 2, name: '冬契約', service_type: 'レンタル', customer_product_ids: [] }],
     contract_ids: [2],
     loan_count: 1,
     version: 1,
@@ -218,8 +218,8 @@ function pinScroll(wrap, value) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_barcode_issue_buttons'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_barcode_issue_buttons'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_issue_new_contract_products'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_issue_new_contract_products'))
   assert.ok(!HTML_RAW.includes('id="uniforms-list-actions"'))
   assert.ok(!HTML_RAW.includes('id="issue-new-toggle"'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
@@ -331,13 +331,15 @@ function pinScroll(wrap, value) {
   assert.ok(!$('#uniforms-issue').textContent.includes('新規登録'), $('#uniforms-issue').textContent)
   assert.ok(!$('#uniforms-issue').textContent.includes('新しい制服を渡す'))
   assert.ok($('#issue-new-form'))
-  assert.ok($('#issue-new-form [name=contract_id]'))
+  assert.strictEqual($('#issue-new-form [name=contract_id]'), null)
   assert.ok($('#issue-new-form [name=issued_date]'))
   assert.ok($('#issue-new-form [name=customer_product_id]'))
   assert.ok($('#issue-new-form [name=size]'))
-  assert.ok($('#issue-new-form [name=ownership]'))
-  assert.ok($('#issue-new-form [name=barcode]'))
+  assert.strictEqual($('#issue-new-form [name=ownership]'), null)
+  assert.strictEqual($('#issue-new-form [name=barcode]'), null)
   assert.ok($('#issue-new-form [name=notes]'))
+  assert.ok(!$('#uniforms-issue').textContent.includes('適用する契約'))
+  assert.ok(!$('#uniforms-issue').textContent.includes('所有区分'))
   assert.strictEqual($('#issue-new-form button[type=submit]').textContent, '登録して渡す')
   assert.ok(!$('#uniforms-issue').textContent.includes('既存個体を渡す'))
 
