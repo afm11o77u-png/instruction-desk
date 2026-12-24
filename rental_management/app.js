@@ -2379,9 +2379,11 @@
       + '</th>';
   }
 
-  function rosterInseamHtml(row) {
+  function rosterInseamHtml(row, productKey) {
+    const selectedKey = String(row?.inseam_product_key || '');
+    if (!selectedKey || selectedKey !== String(productKey || '')) return '';
     const formatted = formatInseamCm(row?.inseam_cm);
-    return formatted ? '<small class="roster-inseam">股下 ' + esc(formatted) + '</small>' : '';
+    return formatted ? '<small class="roster-inseam">' + esc(formatted) + '</small>' : '';
   }
 
   function renderWearerRoster() {
@@ -2407,7 +2409,7 @@
           const item = byKey.get(p.key);
           const alt = groupClass(i);
           if (!item) return '<td class="roster-size-col' + alt + '"></td><td class="roster-count roster-count-col' + alt + '"></td>';
-          return '<td class="roster-size-col' + alt + '">' + esc(item.size_label || '') + '</td><td class="roster-count roster-count-col' + alt + '">' + esc(item.count) + '</td>';
+          return '<td class="roster-size-col' + alt + '">' + esc(item.size_label || '') + rosterInseamHtml(r, p.key) + '</td><td class="roster-count roster-count-col' + alt + '">' + esc(item.count) + '</td>';
         }).join('');
         const editBtn = catalog.canWrite
           ? `<button type="button" data-edit-wearer="${r.id}">編集</button>`
@@ -2417,7 +2419,6 @@
           + (department ? `<span class="roster-dept">${esc(department)}</span>` : '')
           + `<strong>${esc(r.name)}</strong>`
           + (r.kana ? '<small>' + esc(r.kana) + '</small>' : '')
-          + rosterInseamHtml(r)
           + (unreturned ? '<span class="badge unreturned-badge">未返却 ' + esc(unreturned) + '</span>' : '')
           + `</td>`
           + `<td>${esc(r.status || '')}</td>`

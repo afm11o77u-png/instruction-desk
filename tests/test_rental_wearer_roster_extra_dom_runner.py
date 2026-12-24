@@ -1,4 +1,4 @@
-"""着用者一覧の股下・品番リンクとバーコード一覧の洗濯回数列の DOM テスト実行。"""
+"""着用者一覧の総丈・品番リンクとバーコード一覧の股下・洗濯回数列の DOM テスト実行。"""
 from __future__ import annotations
 
 import subprocess

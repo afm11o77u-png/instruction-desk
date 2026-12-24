@@ -1,6 +1,6 @@
 'use strict'
 /**
- * 着用者一覧の股下・品番リンクと、バーコード一覧の洗濯回数列（jsdom・ダミー応答のみ）。
+ * 着用者一覧の総丈・品番リンクと、バーコード一覧の股下・洗濯回数列（jsdom・ダミー応答のみ）。
  */
 const assert = require('assert')
 const fs = require('fs')
@@ -40,6 +40,7 @@ const rosterPayload = {
     contracts: [{ id: 1, name: '夏契約', service_type: 'レンタル' }],
     unreturned_count: 0,
     inseam_cm: 76,
+    inseam_product_key: 'h:10',
     items: [
       {
         key: 'h:10',
@@ -80,6 +81,7 @@ const rosterPayload = {
     contracts: [{ id: 1, name: '夏契約', service_type: 'レンタル' }],
     unreturned_count: 0,
     inseam_cm: null,
+    inseam_product_key: '',
     items: [{
       key: 'h:10',
       name: '作業ズボン',
@@ -192,11 +194,13 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261224_wearer_roster_nowash'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261224_wearer_roster_nowash'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261224_wearer_roster_inseam_size'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261224_wearer_roster_inseam_size'))
   assert.ok(CSS.includes('th.roster-product-group'))
   assert.ok(CSS.includes('max-width:10rem'))
   assert.ok(CSS.includes('.roster-product-code'))
+  assert.ok(CSS.includes('.roster-inseam'))
+  assert.ok(CSS.includes('max-width:100%'))
   assert.ok(CSS.includes('overflow-wrap:anywhere'))
   assert.ok(!CSS.includes('roster-product-code') || !/\.roster-product-code\{[^}]*min-width:\s*\d/.test(CSS))
   assert.ok(APP.includes("closest('button, a, input, select, textarea')"))
@@ -224,18 +228,31 @@ async function boot(search) {
 
   const row = document.querySelector('[data-roster-wearer="7"]')
   const nameCell = row.querySelector('td.roster-name')
-  assert.ok(nameCell.textContent.includes('股下 76cm'), nameCell.textContent)
+  assert.ok(!nameCell.textContent.includes('股下'), nameCell.textContent)
+  assert.ok(!nameCell.textContent.includes('76cm'), nameCell.textContent)
+  assert.ok(!nameCell.querySelector('.roster-inseam'))
   const sizeCells = [...row.querySelectorAll('td.roster-size-col')]
-  assert.strictEqual(sizeCells[0].textContent, 'M')
+  assert.ok(sizeCells[0].textContent.startsWith('M'), sizeCells[0].textContent)
+  const pantsInseam = sizeCells[0].querySelector('small.roster-inseam')
+  assert.ok(pantsInseam)
+  assert.strictEqual(pantsInseam.textContent, '76cm')
+  assert.ok(!pantsInseam.textContent.includes('股下'))
+  assert.strictEqual(sizeCells[0].querySelectorAll('.roster-inseam').length, 1)
   assert.strictEqual(sizeCells[1].textContent, 'M(2)')
+  assert.ok(!sizeCells[1].querySelector('.roster-inseam'))
   assert.strictEqual(sizeCells[2].textContent, 'F')
+  assert.ok(!sizeCells[2].querySelector('.roster-inseam'))
+  assert.strictEqual(row.querySelectorAll('.roster-inseam').length, 1)
+  assert.ok(!$('#wearers-roster-rows').textContent.includes('股下'))
   assert.ok(!row.querySelector('.roster-wash'))
   assert.ok(!$('#wearers-roster-rows').textContent.includes('3 / 5'))
   assert.ok(!APP.includes('rosterWashHtml'))
   assert.ok(!APP.includes('roster-wash'))
+  assert.ok(!APP.includes("'股下 ' + esc(formatted)"))
 
   const other = document.querySelector('[data-roster-wearer="8"]')
   assert.ok(!other.querySelector('td.roster-name').textContent.includes('股下'))
+  assert.ok(!other.querySelector('.roster-inseam'))
   const otherSizes = [...other.querySelectorAll('td.roster-size-col')]
   assert.strictEqual(otherSizes[0].textContent, 'M')
   assert.ok(!other.querySelector('.roster-wash'))
@@ -251,10 +268,13 @@ async function boot(search) {
   assert.strictEqual($('#wearer-roster-dialog').open, true)
   const dialogHeads = [...document.querySelectorAll('#wearer-roster-dialog-loans thead th')].map((th) => th.textContent)
   assert.ok(dialogHeads.includes('洗濯回数'), dialogHeads.join(','))
+  assert.ok(dialogHeads.includes('股下'), dialogHeads.join(','))
   const dialogRows = [...document.querySelectorAll('#wearer-roster-dialog-loans tbody tr')]
   assert.strictEqual(dialogRows.length, 1)
   const washIndex = dialogHeads.indexOf('洗濯回数')
+  const inseamIndex = dialogHeads.indexOf('股下')
   assert.strictEqual(dialogRows[0].children[washIndex].textContent, '7')
+  assert.strictEqual(dialogRows[0].children[inseamIndex].textContent, '76cm')
   assert.ok($('#wearer-roster-dialog-loans').textContent.includes('BC-IN'))
 
   console.log('ok')

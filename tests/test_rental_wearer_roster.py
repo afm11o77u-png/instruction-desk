@@ -213,7 +213,11 @@ class WearerRosterServiceTest(unittest.TestCase):
         self.assertEqual({item['name'] for item in by_name['総務花子']['items']}, {'作業白衣'})
         self.assertNotIn('パンツ', {item['name'] for item in by_name['総務花子']['items']})
         self.assertEqual(sales['inseam_cm'], 76)
+        self.assertEqual(sales['inseam_product_key'], 'h:11')
+        pants_item = next(item for item in sales['items'] if item['key'] == sales['inseam_product_key'])
+        self.assertEqual(pants_item['name'], 'パンツ')
         self.assertIsNone(by_name['総務花子']['inseam_cm'])
+        self.assertEqual(by_name['総務花子']['inseam_product_key'], '')
         products = {p['name']: p for p in roster['products']}
         self.assertEqual(products['作業白衣']['code'], 'A01')
         self.assertEqual(products['パンツ']['code'], 'B01')
@@ -252,6 +256,7 @@ class WearerRosterServiceTest(unittest.TestCase):
         self.issue(wearer, contract, 'BC-NEW', 'L', issued='2026-11-15')
         roster = self.roster()
         self.assertEqual(roster['rows'][0]['inseam_cm'], 72)
+        self.assertEqual(roster['rows'][0]['inseam_product_key'], 'h:10')
 
         same_day = self.save(dict(
             entity='wearer', customer_id=1, employee_code='E3', staff_code='S003',
@@ -262,6 +267,23 @@ class WearerRosterServiceTest(unittest.TestCase):
         self.issue(same_day, contract, 'BC-D2', 'L', inseam=80, issued='2026-11-01')
         same = next(row for row in self.roster()['rows'] if row['name'] == '同日花子')
         self.assertEqual(same['inseam_cm'], 80)
+        self.assertEqual(same['inseam_product_key'], 'h:10')
+
+    def test_inseam_product_key_follows_selected_barcode(self):
+        units = [
+            dict(inseam_cm=70, issued_date='2026-10-01', loan_id=1, customer_product_id=10, product_id=1, custom_item_key=''),
+            dict(inseam_cm='', issued_date='2026-11-20', loan_id=9, customer_product_id=10, product_id=1, custom_item_key=''),
+            dict(inseam_cm=76, issued_date='2026-11-01', loan_id=5, customer_product_id=11, product_id=2, custom_item_key=''),
+            dict(inseam_cm=80, issued_date='2026-11-01', loan_id=4, customer_product_id=10, product_id=1, custom_item_key=''),
+        ]
+        self.assertEqual(r.pick_roster_inseam(units), 76)
+        self.assertEqual(r.roster_inseam_product_key(units), 'h:11')
+        self.assertEqual(r.roster_inseam_product_key(units), r._roster_product_key(11, 2, ''))
+        self.assertEqual(r.pick_roster_inseam([]), None)
+        self.assertEqual(r.roster_inseam_product_key([]), '')
+        self.assertEqual(r.roster_inseam_product_key([
+            dict(inseam_cm=None, issued_date='2026-12-01', loan_id=3, customer_product_id=10, product_id=1, custom_item_key=''),
+        ]), '')
 
 
 class WearerRosterHttpTest(unittest.TestCase):
