@@ -16,8 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 CSS = (ROOT / 'rental_management' / 'style.css').read_text(encoding='utf-8')
-APP_VERSION = '20261225_wearer_leave'
-STYLE_VERSION = '20261225_wearer_roster_focus'
+APP_VERSION = '20261225_barcode_issue_buttons'
+STYLE_VERSION = '20261225_barcode_issue_buttons'
 
 
 class ListColumnSortApiTest(unittest.TestCase):
