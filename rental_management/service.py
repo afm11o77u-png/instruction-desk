@@ -81,6 +81,70 @@ def _backup_before_schema7(path):
     _backup_rental(path,'rental-before-schema7')
 
 
+IDCODE_LOAN_ISSUED_FROM_ACQUIRED='idcode_loan_issued_from_acquired'
+
+
+def _idcode_imported_loans_for_issued_date_fix(c):
+    """取り込みで作った貸与だけを返す。画面発行や取り込み以外の個体は含めない。"""
+    return list(c.execute(
+        "SELECT l.id AS loan_id, IFNULL(u.acquired_date,'') AS acquired_date "
+        "FROM loans l "
+        "JOIN units u ON u.id=l.unit_id "
+        "WHERE IFNULL(u.external_key,'') LIKE 'oldmc:%' "
+        "AND EXISTS ("
+        "SELECT 1 FROM events e "
+        "WHERE e.entity='loan' AND e.entity_id=l.id AND e.action='取込'"
+        ")"
+    ))
+
+
+def _fix_idcode_loan_issued_dates(path):
+    """識別コード取込の貸与開始日を、個体の登録年月日へ一度だけ揃える。"""
+    with closing(sqlite3.connect(path,timeout=15)) as probe:
+        probe.row_factory=sqlite3.Row
+        marked=probe.execute(
+            "SELECT value FROM rental_meta WHERE key=?",
+            (IDCODE_LOAN_ISSUED_FROM_ACQUIRED,),
+        ).fetchone()
+        if marked:
+            return
+        tables={r[0] for r in probe.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not {'loans','units','events','rental_meta'}<=tables:
+            return
+        rows=_idcode_imported_loans_for_issued_date_fix(probe)
+    if rows:
+        _backup_rental(path,'rental-before-idcode-issued-date')
+    now=datetime.now().isoformat(timespec='seconds')
+    with closing(sqlite3.connect(path,timeout=15)) as c:
+        c.row_factory=sqlite3.Row
+        c.execute('PRAGMA foreign_keys=ON')
+        try:
+            c.execute('BEGIN IMMEDIATE')
+            try:
+                marked=c.execute(
+                    "SELECT value FROM rental_meta WHERE key=?",
+                    (IDCODE_LOAN_ISSUED_FROM_ACQUIRED,),
+                ).fetchone()
+                if marked:
+                    c.rollback()
+                    return
+                for row in _idcode_imported_loans_for_issued_date_fix(c):
+                    c.execute(
+                        'UPDATE loans SET issued_date=?, updated_at=? WHERE id=?',
+                        (row['acquired_date'] or '', now, row['loan_id']),
+                    )
+                c.execute(
+                    'INSERT OR REPLACE INTO rental_meta(key,value) VALUES(?,?)',
+                    (IDCODE_LOAN_ISSUED_FROM_ACQUIRED,'1'),
+                )
+                c.commit()
+            except Exception:
+                c.rollback()
+                raise
+        finally:
+            c.execute('PRAGMA foreign_keys=ON')
+
+
 def _migrate_optional_employee_code(c):
     """空の管理番号が複数あっても保存できるよう、顧客内一意を部分インデックスに切り替える。
 
@@ -342,6 +406,7 @@ def initialize(path):
                 raise
         finally:
             c.execute('PRAGMA foreign_keys=ON')
+    _fix_idcode_loan_issued_dates(path)
 
 
 @contextmanager
