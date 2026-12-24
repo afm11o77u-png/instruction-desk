@@ -20,7 +20,7 @@ INSERT OR IGNORE INTO rental_meta VALUES('schema_version','1');
 CREATE TABLE IF NOT EXISTS contracts(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL,start_date TEXT NOT NULL,end_date TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',active INTEGER NOT NULL DEFAULT 1,source_ref TEXT UNIQUE,version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE);
 CREATE INDEX IF NOT EXISTS contracts_customer ON contracts(customer_id,active,id);
 CREATE TABLE IF NOT EXISTS contract_lines(id INTEGER PRIMARY KEY,contract_id INTEGER NOT NULL REFERENCES contracts(id),customer_product_id INTEGER NOT NULL,product_id INTEGER NOT NULL,quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 999),UNIQUE(contract_id,customer_product_id));
-CREATE TABLE IF NOT EXISTS wearers(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,employee_code TEXT NOT NULL DEFAULT '',name TEXT NOT NULL,kana TEXT NOT NULL DEFAULT '',site_id TEXT,department TEXT NOT NULL DEFAULT '',contract_id INTEGER REFERENCES contracts(id),status TEXT NOT NULL DEFAULT '在籍',joined_date TEXT NOT NULL DEFAULT '',left_date TEXT NOT NULL DEFAULT '',size_notes TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE,kana_reading TEXT);
+CREATE TABLE IF NOT EXISTS wearers(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,employee_code TEXT NOT NULL DEFAULT '',name TEXT NOT NULL,kana TEXT NOT NULL DEFAULT '',site_id TEXT,department TEXT NOT NULL DEFAULT '',contract_id INTEGER REFERENCES contracts(id),status TEXT NOT NULL DEFAULT '在籍',joined_date TEXT NOT NULL DEFAULT '',left_date TEXT NOT NULL DEFAULT '',size_notes TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE,kana_reading TEXT,leave_scheduled_date TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS wearers_customer ON wearers(customer_id,status,id);
 CREATE UNIQUE INDEX IF NOT EXISTS wearers_customer_employee_code ON wearers(customer_id, employee_code) WHERE IFNULL(employee_code,'') != '';
 CREATE TABLE IF NOT EXISTS units(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,asset_code TEXT NOT NULL UNIQUE,barcode TEXT NOT NULL UNIQUE,customer_product_id INTEGER NOT NULL,product_id INTEGER NOT NULL,size TEXT NOT NULL,status TEXT NOT NULL DEFAULT '待機',acquired_date TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE,inseam_cm REAL,wash_count INTEGER NOT NULL DEFAULT 0,branch_no TEXT NOT NULL DEFAULT '',relabel_needed INTEGER NOT NULL DEFAULT 0,unreturned INTEGER NOT NULL DEFAULT 0);
@@ -79,6 +79,175 @@ def _backup_before_schema6(path):
 
 def _backup_before_schema7(path):
     _backup_rental(path,'rental-before-schema7')
+
+
+LEAVE_APPLY_ACTOR={'name':'退社予定'}
+
+
+def _today_iso(today=None):
+    if today is None:return date.today().isoformat()
+    if isinstance(today,date):return today.isoformat()
+    return day(today,'日付',True)
+
+
+def _wearers_have_leave_scheduled_date(c):
+    cols={r[1] for r in c.execute('PRAGMA table_info(wearers)')}
+    return 'leave_scheduled_date' in cols
+
+
+def _ensure_leave_scheduled_date(path):
+    """既存DBへ退社予定日の列を足す。追加前にバックアップする。"""
+    with closing(sqlite3.connect(path,timeout=15)) as probe:
+        tables={r[0] for r in probe.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if 'wearers' not in tables:return
+        if _wearers_have_leave_scheduled_date(probe):return
+    _backup_rental(path,'rental-before-leave-scheduled-date')
+    with closing(sqlite3.connect(path,timeout=15)) as c:
+        c.execute('PRAGMA foreign_keys=ON')
+        if not _wearers_have_leave_scheduled_date(c):
+            c.execute("ALTER TABLE wearers ADD COLUMN leave_scheduled_date TEXT NOT NULL DEFAULT ''")
+            c.commit()
+
+
+def _due_leave_wearer_ids(c,today):
+    if not _wearers_have_leave_scheduled_date(c):return []
+    return [int(r[0]) for r in c.execute(
+        "SELECT id FROM wearers WHERE IFNULL(leave_scheduled_date,'')!='' AND leave_scheduled_date<=?",
+        (today,),
+    )]
+
+
+def _mark_wearer_unreturned_units(c,wearer_id,now):
+    """貸与・着用登録のうち、未返却かつまだ未返却印のない個体だけを未返却にする。"""
+    unit_ids=[int(r[0]) for r in c.execute(
+        'SELECT l.unit_id FROM loans l JOIN units u ON u.id=l.unit_id '
+        'WHERE l.wearer_id=? AND l.returned_date IS NULL AND IFNULL(u.unreturned,0)=0',
+        (wearer_id,),
+    )]
+    for unit_id in unit_ids:
+        c.execute(
+            'UPDATE units SET unreturned=1,version=version+1,updated_at=? WHERE id=? AND IFNULL(unreturned,0)=0',
+            (now,unit_id),
+        )
+    return unit_ids
+
+
+def _clear_leave_schedule(c,wearer_id,now):
+    c.execute(
+        "UPDATE wearers SET leave_scheduled_date='',version=version+1,updated_at=? WHERE id=?",
+        (now,wearer_id),
+    )
+
+
+def _apply_wearer_leave_now(c,wearer,left_date,user,now):
+    c.execute(
+        "UPDATE wearers SET status='退職',left_date=?,leave_scheduled_date='',version=version+1,updated_at=? WHERE id=?",
+        (left_date,now,wearer['id']),
+    )
+    unit_ids=_mark_wearer_unreturned_units(c,wearer['id'],now)
+    emit(c,wearer['customer_id'],'wearer',wearer['id'],'退社',user,dict(
+        left_date=left_date,unreturned_unit_ids=unit_ids,status='退職',
+    ))
+    return unit_ids
+
+
+def apply_due_wearer_leaves(path,today=None):
+    """予定日が今日以前の退社予定を反映する。対象がなければ書き込まない。"""
+    today=_today_iso(today)
+    with closing(sqlite3.connect(path,timeout=15)) as probe:
+        probe.row_factory=sqlite3.Row
+        tables={r[0] for r in probe.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if 'wearers' not in tables:return dict(ok=True,applied=0)
+        due=_due_leave_wearer_ids(probe,today)
+    if not due:return dict(ok=True,applied=0)
+    _backup_rental(path,'rental-before-scheduled-leave')
+    now=datetime.now().isoformat(timespec='seconds')
+    applied=0
+    with connection(path) as c:
+        c.execute('BEGIN IMMEDIATE')
+        try:
+            for wearer_id in _due_leave_wearer_ids(c,today):
+                row=c.execute('SELECT * FROM wearers WHERE id=?',(wearer_id,)).fetchone()
+                if not row:continue
+                wearer=dict(row)
+                scheduled=str(wearer.get('leave_scheduled_date') or '')
+                if not scheduled or scheduled>today:continue
+                if wearer.get('status')=='退職':
+                    _clear_leave_schedule(c,wearer_id,now)
+                    emit(c,wearer['customer_id'],'wearer',wearer_id,'退社予定取消',LEAVE_APPLY_ACTOR,dict(
+                        leave_scheduled_date=scheduled,reason='already_left',
+                    ))
+                else:
+                    _apply_wearer_leave_now(c,wearer,scheduled,LEAVE_APPLY_ACTOR,now)
+                applied+=1
+            c.commit()
+        except Exception:
+            c.rollback()
+            raise
+    return dict(ok=True,applied=applied)
+
+
+def wearer_leave(path,data,user,body):
+    """着用者一覧の退社。今日以前なら退職と未返却、未来なら予定だけ保存する。"""
+    if not can_write(user):raise PermissionError('登録・貸与を行う権限がありません。')
+    if not isinstance(body,dict):raise ValueError('入力を確認してください。')
+    apply_due_wearer_leaves(path)
+    action=body.get('action') or 'leave'
+    if action not in ('leave','cancel'):raise ValueError('操作を確認してください。')
+    with connection(path) as c:
+        wearer=existing(c,'wearers',body.get('wearer_id'),data)
+        version(wearer,body)
+        cid=scope(data,body.get('customer_id') or wearer['customer_id'])
+        if wearer['customer_id']!=cid:raise ValueError('登録後の顧客は変更できません。')
+        scheduled=str(wearer.get('leave_scheduled_date') or '')
+        if action=='cancel':
+            if wearer.get('status')=='退職':raise ValueError('すでに退職している着用者です。')
+            if not scheduled:raise ValueError('取り消す退社予定がありません。')
+        else:
+            if wearer.get('status')=='退職':raise ValueError('すでに退職している着用者です。')
+            left=day(body.get('left_date',''),'退社日',True)
+    if action=='cancel':
+        _backup_rental(path,'rental-before-wearer-leave')
+        now=datetime.now().isoformat(timespec='seconds')
+        with connection(path) as c:
+            c.execute('BEGIN IMMEDIATE')
+            try:
+                wearer=existing(c,'wearers',body.get('wearer_id'),data)
+                version(wearer,body)
+                scheduled=str(wearer.get('leave_scheduled_date') or '')
+                if wearer.get('status')=='退職':raise ValueError('すでに退職している着用者です。')
+                if not scheduled:raise ValueError('取り消す退社予定がありません。')
+                _clear_leave_schedule(c,wearer['id'],now)
+                emit(c,wearer['customer_id'],'wearer',wearer['id'],'退社予定取消',user,dict(leave_scheduled_date=scheduled))
+                c.commit()
+            except Exception:
+                c.rollback()
+                raise
+        return dict(ok=True,id=wearer['id'],status=wearer['status'],leave_scheduled_date='')
+    today=_today_iso()
+    _backup_rental(path,'rental-before-wearer-leave')
+    now=datetime.now().isoformat(timespec='seconds')
+    with connection(path) as c:
+        c.execute('BEGIN IMMEDIATE')
+        try:
+            wearer=existing(c,'wearers',body.get('wearer_id'),data)
+            version(wearer,body)
+            if wearer.get('status')=='退職':raise ValueError('すでに退職している着用者です。')
+            left=day(body.get('left_date',''),'退社日',True)
+            if left<=today:
+                unit_ids=_apply_wearer_leave_now(c,wearer,left,user,now)
+                c.commit()
+                return dict(ok=True,id=wearer['id'],status='退職',left_date=left,leave_scheduled_date='',unreturned_unit_ids=unit_ids)
+            c.execute(
+                'UPDATE wearers SET leave_scheduled_date=?,version=version+1,updated_at=? WHERE id=?',
+                (left,now,wearer['id']),
+            )
+            emit(c,wearer['customer_id'],'wearer',wearer['id'],'退社予定',user,dict(leave_scheduled_date=left))
+            c.commit()
+            return dict(ok=True,id=wearer['id'],status=wearer['status'],left_date=wearer.get('left_date') or '',leave_scheduled_date=left)
+        except Exception:
+            c.rollback()
+            raise
 
 
 IDCODE_LOAN_ISSUED_FROM_ACQUIRED='idcode_loan_issued_from_acquired'
@@ -407,6 +576,8 @@ def initialize(path):
         finally:
             c.execute('PRAGMA foreign_keys=ON')
     _fix_idcode_loan_issued_dates(path)
+    _ensure_leave_scheduled_date(path)
+    apply_due_wearer_leaves(path)
 
 
 @contextmanager
@@ -1397,6 +1568,8 @@ def _site_summary(c, data, cid, allowed, where, args, site_id):
 
 def get(path,data,params):
     entity=params.get('entity','summary');cid=params.get('customer_id');allowed=[x['id'] for x in data['customers']]
+    if entity in ('wearers','loans'):
+        apply_due_wearer_leaves(path)
     if cid:allowed=[scope(data,int(cid))]
     if entity=='contracts' and str(params.get('view') or '')=='master':
         return _master_contract_page(data,allowed,params)
@@ -1782,6 +1955,7 @@ def _wearer_roster_filters(data, params):
 
 def wearer_roster(path, data, params):
     """着用者一覧（サイズ表形式）。絞り込みは list_records('wearers') と同じ条件。"""
+    apply_due_wearer_leaves(path)
     where,args,scope_where,scope_args,dept_where,dept_args,customer_id=_wearer_roster_filters(data, params)
     with connection(path) as c:
         wearers=[dict(r) for r in c.execute(
@@ -1865,6 +2039,8 @@ def wearer_roster(path, data, params):
                 notes=wearer.get('notes') or '',
                 contracts=contracts_by.get(wearer['id'], []),
                 unreturned_count=unreturned_by.get(wearer['id'], 0),
+                leave_scheduled_date=wearer.get('leave_scheduled_date') or '',
+                retired_in_use=bool((wearer.get('status') or '')=='退職' and in_use_units),
                 inseam_cm=pick_roster_inseam(in_use_units),
                 inseam_product_key=roster_inseam_product_key(in_use_units),
                 items=items,
