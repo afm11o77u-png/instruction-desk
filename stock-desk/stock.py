@@ -2886,13 +2886,28 @@ def _stock_lot_filters(args):
     return sql, params, stock_filter
 
 
+def _stock_pin_code(args):
+    return str((args or {}).get('code') or '').strip()
+
+
+def _stock_lot_order_sql(args, ranked=False):
+    pin = _stock_pin_code(args)
+    pin_sql = 'CASE WHEN p.code=? THEN 0 ELSE 1 END, ' if pin else ''
+    if ranked:
+        order = ' ORDER BY ' + pin_sql + 'cr.rk, p.code, p.id, cp.embroidery, l.size_label, l.condition, l.id'
+    else:
+        order = ' ORDER BY ' + pin_sql + 'customer_sort_key(cu.name), cu.name, p.code, p.id, cp.embroidery, l.size_label, l.condition, l.id'
+    return order, ([pin] if pin else [])
+
+
 def stock_query(c, args):
     sql = _STOCK_LOT_SELECT
     where, params, stock_filter = _stock_lot_filters(args)
     sql += where
-    sql += ' ORDER BY customer_sort_key(cu.name), cu.name, p.code, p.id, cp.embroidery, l.size_label, l.condition, l.id'
+    order_sql, order_params = _stock_lot_order_sql(args, ranked=False)
+    sql += order_sql
     lots = []
-    for r in c.execute(sql, params):
+    for r in c.execute(sql, list(params) + order_params):
         loc = {'name': r['location_name'], 'parent_id': r['parent_id']}
         kinds = {m['kind'] for m in c.execute('SELECT DISTINCT kind FROM moves WHERE lot_id=?', (r['id'],))}
         unconsumed = r['qty_remaining'] == r['qty_received']
@@ -2996,10 +3011,11 @@ def stock_lot_page(c, args, lot_limit=None):
         [CONDITION_NEW, CONDITION_USED] + params,
     ).fetchone()
     _customer_rank_table(c)
+    order_sql, order_params = _stock_lot_order_sql(args, ranked=True)
     sql = (_STOCK_LOT_SELECT.replace('WHERE 1=1', 'JOIN temp.stock_customer_rank cr ON cr.customer_id=cu.id\n             WHERE 1=1')
            + where
-           + ' ORDER BY cr.rk, p.code, p.id, cp.embroidery, l.size_label, l.condition, l.id')
-    page_params = list(params)
+           + order_sql)
+    page_params = list(params) + order_params
     if lot_limit is not None and lot_limit >= 0:
         sql += ' LIMIT ?'
         page_params.append(lot_limit)

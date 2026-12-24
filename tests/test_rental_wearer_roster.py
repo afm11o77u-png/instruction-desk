@@ -53,14 +53,17 @@ class WearerRosterServiceTest(unittest.TestCase):
         query = dict(customer_id=1, **params)
         return r.wearer_roster(self.path, self.data, query)
 
-    def issue(self, wearer, contract, barcode, size, hid=10, wash=0):
-        unit = self.save(dict(
+    def issue(self, wearer, contract, barcode, size, hid=10, wash=0, inseam=None, issued='2026-11-01'):
+        payload = dict(
             entity='unit', customer_id=1, barcode=barcode, customer_product_id=hid,
             size=size, status='待機', wash_count=wash,
-        ))['id']
+        )
+        if inseam is not None:
+            payload['inseam_cm'] = inseam
+        unit = self.save(payload)['id']
         self.save(dict(
             entity='loan', action='issue', unit_id=unit, wearer_id=wearer,
-            contract_id=contract, issued_date='2026-11-01',
+            contract_id=contract, issued_date=issued,
         ))
         return unit
 
@@ -155,6 +158,111 @@ class WearerRosterServiceTest(unittest.TestCase):
         self.assertEqual(r.roster_product_name(fallback, 1, '', 10, 1), '契約白衣')
         self.assertEqual(r.format_roster_size_cell([dict(size='L', count=3)]), 'L')
         self.assertEqual(r.format_roster_size_cell([dict(size='M', count=2), dict(size='L', count=1)]), 'M(2), L(1)')
+
+    def test_wash_inseam_and_product_code(self):
+        self.data['products'].append(dict(id=3, code='', name='カスタム相当', color='', sizes=['F']))
+        self.data['handles'].append(dict(id=12, customer_id=1, product_id=3, embroidery=''))
+        contract = self.save(dict(
+            entity='contract', customer_id=1, name='夏契約', kind='個人レンタル',
+            service_type='レンタル', start_date='2026-01-01', end_date='', active=True,
+            lines=[
+                dict(customer_product_id=10, quantity=5),
+                dict(customer_product_id=11, quantity=2),
+                dict(customer_product_id=12, quantity=1),
+            ],
+        ))['id']
+        wearer = self.save(dict(
+            entity='wearer', customer_id=1, employee_code='E1', staff_code='S001',
+            name='営業太郎', kana='エイギョウタロウ', department='営業部',
+            site_id='site-a', status='在籍', contract_ids=[contract],
+        ))['id']
+        other = self.save(dict(
+            entity='wearer', customer_id=1, employee_code='E2', staff_code='S002',
+            name='総務花子', kana='ソウムハナコ', department='総務部',
+            site_id='site-a', status='在籍', contract_ids=[contract],
+        ))['id']
+        self.issue(wearer, contract, 'BC-W0', 'M', wash=0, inseam=70, issued='2026-10-01')
+        self.issue(wearer, contract, 'BC-W3A', 'M', wash=3, issued='2026-10-02')
+        self.issue(wearer, contract, 'BC-W3B', 'L', wash=3, issued='2026-10-03')
+        self.issue(wearer, contract, 'BC-W5', 'L', wash=5, inseam='', issued='2026-11-20')
+        pants = self.issue(wearer, contract, 'BC-P1', 'M', hid=11, wash=2, inseam=76, issued='2026-11-01')
+        self.issue(wearer, contract, 'BC-C1', 'F', hid=12, wash=1, issued='2026-11-02')
+        returned = self.issue(wearer, contract, 'BC-RET', 'M', wash=9, inseam=99, issued='2026-12-01')
+        with sqlite3.connect(self.path) as conn:
+            conn.row_factory = sqlite3.Row
+            returned_loan = conn.execute(
+                'SELECT l.id, l.version FROM loans l JOIN units u ON u.id=l.unit_id WHERE u.barcode=?',
+                ('BC-RET',),
+            ).fetchone()
+        self.save(dict(
+            entity='loan', action='return', id=returned_loan['id'],
+            version=returned_loan['version'], returned_date='2026-12-02',
+        ))
+        missing = self.issue(wearer, contract, 'BC-U1', 'M', wash=8, inseam=88, issued='2026-12-03')
+        with sqlite3.connect(self.path) as conn:
+            conn.execute('UPDATE units SET unreturned=1 WHERE barcode=?', ('BC-U1',))
+        self.issue(other, contract, 'BC-O1', 'M', wash=4, issued='2026-11-01')
+
+        roster = self.roster()
+        by_name = {row['name']: row for row in roster['rows']}
+        sales = by_name['営業太郎']
+        items = {item['name']: item for item in sales['items']}
+        self.assertEqual(items['作業白衣']['wash_label'], '0 / 3 / 5')
+        self.assertEqual(items['作業白衣']['wash_counts'], [0, 3, 5])
+        self.assertEqual(items['パンツ']['wash_label'], '2')
+        self.assertEqual(items['カスタム相当']['wash_label'], '1')
+        self.assertEqual({item['name'] for item in by_name['総務花子']['items']}, {'作業白衣'})
+        self.assertNotIn('パンツ', {item['name'] for item in by_name['総務花子']['items']})
+        self.assertEqual(sales['inseam_cm'], 76)
+        self.assertIsNone(by_name['総務花子']['inseam_cm'])
+        products = {p['name']: p for p in roster['products']}
+        self.assertEqual(products['作業白衣']['code'], 'A01')
+        self.assertEqual(products['パンツ']['code'], 'B01')
+        self.assertEqual(products['カスタム相当']['code'], '')
+
+        code, blob, _, _ = r.wearer_roster_xlsx(self.path, self.data, dict(customer_id=1))
+        self.assertEqual(code, 200)
+        wb = load_workbook(io.BytesIO(blob))
+        headers_row = [cell.value for cell in wb.active[2]]
+        self.assertEqual(headers_row[:6], ['社員番号', '氏名', 'フリガナ', '在籍状態', '利用契約', '未返却件数'])
+        self.assertIn('作業白衣', headers_row)
+        self.assertNotIn('A01', headers_row)
+        self.assertNotIn('B01', headers_row)
+        self.assertNotIn('0 / 3 / 5', headers_row)
+        sheet_text = ' '.join(
+            str(cell.value) for row in wb.active.iter_rows() for cell in row if cell.value is not None
+        )
+        self.assertNotIn('股下', sheet_text)
+        self.assertNotIn('0 / 3 / 5', sheet_text)
+        self.assertEqual(pants, pants)
+        self.assertEqual(returned, returned)
+        self.assertEqual(missing, missing)
+
+    def test_inseam_falls_back_to_older_loan_with_value(self):
+        contract = self.save(dict(
+            entity='contract', customer_id=1, name='夏契約', kind='個人レンタル',
+            service_type='レンタル', start_date='2026-01-01', end_date='', active=True,
+            lines=[dict(customer_product_id=10, quantity=5)],
+        ))['id']
+        wearer = self.save(dict(
+            entity='wearer', customer_id=1, employee_code='E1', staff_code='S001',
+            name='営業太郎', kana='エイギョウタロウ', department='営業部',
+            site_id='site-a', status='在籍', contract_ids=[contract],
+        ))['id']
+        self.issue(wearer, contract, 'BC-OLD', 'M', inseam=72, issued='2026-10-01')
+        self.issue(wearer, contract, 'BC-NEW', 'L', issued='2026-11-15')
+        roster = self.roster()
+        self.assertEqual(roster['rows'][0]['inseam_cm'], 72)
+
+        same_day = self.save(dict(
+            entity='wearer', customer_id=1, employee_code='E3', staff_code='S003',
+            name='同日花子', kana='ドウジツハナコ', department='営業部',
+            site_id='site-a', status='在籍', contract_ids=[contract],
+        ))['id']
+        self.issue(same_day, contract, 'BC-D1', 'M', inseam=68, issued='2026-11-01')
+        self.issue(same_day, contract, 'BC-D2', 'L', inseam=80, issued='2026-11-01')
+        same = next(row for row in self.roster()['rows'] if row['name'] == '同日花子')
+        self.assertEqual(same['inseam_cm'], 80)
 
 
 class WearerRosterHttpTest(unittest.TestCase):

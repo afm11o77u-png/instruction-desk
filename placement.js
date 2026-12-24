@@ -382,6 +382,15 @@ async function showKintaiSection(section, reportMonth){
     loadKintai().catch(e=>toast(e.message));
   }
 }
+function stockFrameUrl(){
+  const parent=new URLSearchParams(location.search);
+  const q=new URLSearchParams({embed:'1'});
+  const customerId=String(parent.get('customerId')||'').trim();
+  const code=String(parent.get('code')||'').trim();
+  if(customerId)q.set('customerId',customerId);
+  if(code)q.set('code',code);
+  return '/inventory/?'+q.toString();
+}
 async function showCatalog(which){
   const stockAllowed=currentUser?.role==='owner'||currentUser?.role==='warehouse'||currentUser?.role==='floor3'||!!currentUser?.manage||!!currentUser?.overview;
   const kintaiAllowed=currentUser?.role==='floor3'||currentUser?.role==='owner'||!!currentUser?.manage||!!currentUser?.overview||!!currentUser?.mark_kintai;
@@ -419,7 +428,7 @@ async function showCatalog(which){
   if(which==='stock'){
     syncStockNav('list');
     const frame=$('#stockframe');
-    const want='/inventory/?embed=1';
+    const want=stockFrameUrl();
     if(frame&&frame.getAttribute('src')!==want){frame.src=want;frame.onload=()=>{tellStockFrame(stockSection);frame.onload=null}}
     else tellStockFrame(stockSection);
     return;
