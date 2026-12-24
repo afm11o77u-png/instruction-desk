@@ -264,7 +264,7 @@ button.danger:hover:not(:disabled){background:#fdecea}
 .wearers-roster-wrap th,.wearers-roster-wrap td{white-space:nowrap}
 .wearers-roster-wrap .roster-name{white-space:normal;min-width:10rem;position:relative}
 .wearers-roster-wrap .roster-dept{display:block;font-size:0.75em;color:#5b6b63;line-height:1.2;margin-bottom:2px}
-.wearers-roster-wrap .roster-inseam{display:block;font-size:10px;line-height:1.15;color:#5b6b63;font-weight:normal;margin-top:1px}
+.wearers-roster-wrap .roster-inseam{display:block;font-size:10px;line-height:1.15;color:#5b6b63;font-weight:normal;margin-top:1px;max-width:100%}
 .wearers-roster-wrap .roster-count{text-align:center}
 .wearers-roster-wrap .roster-contracts{white-space:normal;min-width:8rem}
 .roster-contract-line{display:block}

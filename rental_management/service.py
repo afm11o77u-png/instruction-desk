@@ -1616,8 +1616,8 @@ def roster_inseam_present(value):
     return value != ''
 
 
-def pick_roster_inseam(units):
-    """使用中バーコードのうち股下があるものの、開始日が新しく貸与IDが大きい値。"""
+def pick_roster_inseam_unit(units):
+    """使用中バーコードのうち股下があるものの、開始日が新しく貸与IDが大きい個体。"""
     newest=None
     newest_key=None
     for unit in units or []:
@@ -1626,9 +1626,25 @@ def pick_roster_inseam(units):
             continue
         key=(str(unit.get('issued_date') or ''), int(unit.get('loan_id') or 0))
         if newest_key is None or key>newest_key:
-            newest=value
+            newest=unit
             newest_key=key
     return newest
+
+
+def pick_roster_inseam(units):
+    """使用中バーコードのうち股下があるものの、開始日が新しく貸与IDが大きい値。"""
+    unit=pick_roster_inseam_unit(units)
+    return None if unit is None else unit.get('inseam_cm')
+
+
+def roster_inseam_product_key(units):
+    """選ばれた股下バーコードの商品キー。股下がなければ空。"""
+    unit=pick_roster_inseam_unit(units)
+    if unit is None:
+        return ''
+    return _roster_product_key(
+        unit.get('customer_product_id'), unit.get('product_id'), unit.get('custom_item_key'),
+    )
 
 
 def _wearer_roster_filters(data, params):
@@ -1738,6 +1754,7 @@ def wearer_roster(path, data, params):
                 contracts=contracts_by.get(wearer['id'], []),
                 unreturned_count=unreturned_by.get(wearer['id'], 0),
                 inseam_cm=pick_roster_inseam(in_use_units),
+                inseam_product_key=roster_inseam_product_key(in_use_units),
                 items=items,
                 version=wearer.get('version'),
             ))
