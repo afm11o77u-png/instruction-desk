@@ -236,7 +236,7 @@ function assertNoWearerViewError(view, label) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261224_list_column_sort'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_wearer_leave'))
   assert.ok(APP.includes('const view = { wearer, loans: loans.rows || [], complete: true };'))
   assert.ok(APP.includes('loans: await fetchWearerLoans(wearerId)'))
 

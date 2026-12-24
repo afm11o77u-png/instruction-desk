@@ -104,6 +104,7 @@
   let rosterStatusTab = 'in_use';
   let rosterDialogWearer = null;
   let rosterDialogLoans = [];
+  let leaveDialogWearer = null;
   let uniformsWearerSort = { key: '', dir: '' };
   let uniformsLoanSort = { key: '', dir: '' };
   let rosterSort = { key: '', dir: '' };
@@ -2592,6 +2593,86 @@
     return formatted ? '<small class="roster-inseam">' + esc(formatted) + '</small>' : '';
   }
 
+  function todayIsoDate() {
+    const now = new Date();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    return now.getFullYear() + '-' + month + '-' + day;
+  }
+
+  function formatLeaveSchedule(iso) {
+    const matched = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!matched) return '';
+    return Number(matched[2]) + '/' + Number(matched[3]) + ' 退社予定';
+  }
+
+  function rosterStatusHtml(row) {
+    const status = esc(row.status || '');
+    const notes = [];
+    const scheduled = String(row.leave_scheduled_date || '').trim();
+    if (scheduled && row.status !== '退職') {
+      const label = formatLeaveSchedule(scheduled);
+      if (label) notes.push('<small class="roster-status-note">' + esc(label) + '</small>');
+    }
+    if (row.retired_in_use) {
+      notes.push('<small class="roster-status-note">退職・使用中あり</small>');
+    }
+    return status + notes.join('');
+  }
+
+  function closeWearerLeaveDialog() {
+    const dlg = $('#wearer-leave-dialog');
+    if (dlg && dlg.open) dlg.close();
+    leaveDialogWearer = null;
+  }
+
+  function openWearerLeaveDialog(wearerId) {
+    const wearer = listedRosterWearer(wearerId);
+    const dlg = $('#wearer-leave-dialog');
+    if (!wearer || !dlg || !catalog.canWrite || wearer.status === '退職') return;
+    leaveDialogWearer = wearer;
+    const scheduled = String(wearer.leave_scheduled_date || '').trim();
+    $('#wearer-leave-title').textContent = scheduled ? '退社予定' : '退社';
+    $('#wearer-leave-name').textContent = wearer.name || '';
+    $('#wearer-leave-date').value = scheduled || todayIsoDate();
+    $('#wearer-leave-error').textContent = '';
+    const cancelBtn = $('#wearer-leave-cancel-schedule');
+    if (cancelBtn) cancelBtn.hidden = !scheduled;
+    if (!dlg.open) dlg.showModal();
+    $('#wearer-leave-date')?.focus();
+  }
+
+  async function submitWearerLeave(action) {
+    const wearer = leaveDialogWearer;
+    if (!wearer) return;
+    const dateValue = String($('#wearer-leave-date')?.value || '').trim();
+    const errorBox = $('#wearer-leave-error');
+    if (errorBox) errorBox.textContent = '';
+    if (action !== 'cancel' && !dateValue) {
+      if (errorBox) errorBox.textContent = '退社日を指定してください。';
+      return;
+    }
+    const confirmText = action === 'cancel'
+      ? (wearer.name || 'この着用者') + 'の退社予定を取り消します。よろしいですか？'
+      : (wearer.name || 'この着用者') + 'を' + dateValue + '付で退社にします。よろしいですか？';
+    if (!confirm(confirmText)) return;
+    try {
+      await api('/api/rental/wearer_leave', {
+        action,
+        customer_id: cid(),
+        wearer_id: wearer.id,
+        version: wearer.version,
+        left_date: dateValue,
+      });
+      closeWearerLeaveDialog();
+      notice(action === 'cancel' ? '退社予定を取り消しました。' : '退社を保存しました。');
+      await refresh();
+    } catch (e) {
+      if (errorBox) errorBox.textContent = e.message || '処理できませんでした。';
+      else error(e);
+    }
+  }
+
   function renderWearerRoster() {
     const head = $('#wearers-roster-head');
     const body = $('#wearers-roster-rows');
@@ -2624,6 +2705,9 @@
         const editBtn = catalog.canWrite
           ? `<button type="button" data-edit-wearer="${r.id}">編集</button>`
           : '';
+        const leaveBtn = catalog.canWrite && r.status !== '退職'
+          ? `<button type="button" data-leave-wearer="${r.id}">退社</button>`
+          : '';
         return `<tr data-roster-wearer="${r.id}" tabindex="0">`
           + `<td class="roster-name">`
           + (department ? `<span class="roster-dept">${esc(department)}</span>` : '')
@@ -2631,10 +2715,10 @@
           + (r.kana ? '<small>' + esc(r.kana) + '</small>' : '')
           + (unreturned ? '<span class="badge unreturned-badge">未返却 ' + esc(unreturned) + '</span>' : '')
           + `</td>`
-          + `<td>${esc(r.status || '')}</td>`
+          + `<td>${rosterStatusHtml(r)}</td>`
           + `<td class="roster-contracts">${rosterContractHtml(r)}</td>`
           + productCells
-          + `<td class="roster-actions"><button type="button" data-roster-detail="${r.id}">詳細</button>${editBtn}</td>`
+          + `<td class="roster-actions"><button type="button" data-roster-detail="${r.id}">詳細</button>${editBtn}${leaveBtn}</td>`
           + '</tr>';
       }).join('')
       : `<tr><td colspan="${colspan}" class="empty">該当する着用者はいません。</td></tr>`;
@@ -2694,9 +2778,12 @@
             : kind === 'returned'
               ? (l.unit_status === '廃棄' ? '<span class="badge discarded-badge">廃棄</span>' : '<span class="badge returned-badge">返却済</span>')
               : '';
+          const retiredInUseNote = (rosterDialogWearer && rosterDialogWearer.status === '退職' && kind === 'in_use')
+            ? '<small class="roster-status-note">退職・使用中あり</small>'
+            : '';
           const wash = l.wash_count == null ? '0' : String(l.wash_count);
           return `<tr class="${kind === 'in_use' ? '' : 'uniform-row-muted'}">
-            <td>${esc(l.barcode)}${statusBadge}</td>
+            <td>${esc(l.barcode)}${statusBadge}${retiredInUseNote}</td>
             <td class="wrap">${esc(productLabel(l.customer_product_id, l.product_id, l.contract_display_name, l.custom_item_name))}</td>
             <td>${sizeWithBadge(l.size, l.customer_product_id, l.custom_item_key)}</td>
             <td><span class="badge">${esc(serviceType || '—')}</span></td>
@@ -3800,6 +3887,11 @@
       openWearerRosterDetail(b.dataset.rosterDetail).catch(error);
       return;
     }
+    if (b.dataset.leaveWearer) {
+      e.stopPropagation();
+      openWearerLeaveDialog(Number(b.dataset.leaveWearer));
+      return;
+    }
     if (b.dataset.editWearer) {
       e.stopPropagation();
       const wearerId = Number(b.dataset.editWearer);
@@ -3919,6 +4011,19 @@
   });
   $('#wearer-roster-detail-close')?.addEventListener('click', () => {
     $('#wearer-roster-detail-dialog')?.close();
+  });
+  $('#wearer-leave-close')?.addEventListener('click', () => closeWearerLeaveDialog());
+  $('#wearer-leave-dismiss')?.addEventListener('click', () => closeWearerLeaveDialog());
+  $('#wearer-leave-dialog')?.addEventListener('cancel', (e) => {
+    e.preventDefault();
+    closeWearerLeaveDialog();
+  });
+  $('#wearer-leave-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    submitWearerLeave('leave').catch(error);
+  });
+  $('#wearer-leave-cancel-schedule')?.addEventListener('click', () => {
+    submitWearerLeave('cancel').catch(error);
   });
   $('#search').oninput = (e) => {
     if (e.isComposing) return;

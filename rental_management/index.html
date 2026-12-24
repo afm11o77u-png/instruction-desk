@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261224_list_column_sort">
+  <link rel="stylesheet" href="/rental/style.css?v=20261225_wearer_leave">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261213_ws_registry">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -310,6 +310,31 @@
     <div id="wearer-roster-dialog-loans" class="table-wrap"></div>
   </dialog>
 
+  <dialog id="wearer-leave-dialog" aria-labelledby="wearer-leave-title">
+    <div class="dialog-header">
+      <div>
+        <p class="eyebrow">WEARER LEAVE</p>
+        <h2 id="wearer-leave-title">退社</h2>
+      </div>
+      <button id="wearer-leave-close" type="button" aria-label="閉じる">×</button>
+    </div>
+    <form id="wearer-leave-form">
+      <div class="wearer-leave-body">
+        <p id="wearer-leave-name"></p>
+        <label>退社日
+          <input id="wearer-leave-date" type="date" required>
+        </label>
+        <p id="wearer-leave-note" class="muted">指定した日に退職になります。まだ返却していないバーコードは未返却になります。</p>
+        <p id="wearer-leave-error" class="form-error" role="alert"></p>
+      </div>
+      <div class="dialog-footer">
+        <button id="wearer-leave-cancel-schedule" type="button" hidden>予定を取り消す</button>
+        <button id="wearer-leave-dismiss" type="button">キャンセル</button>
+        <button id="wearer-leave-submit" class="primary" type="submit">保存する</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="wearer-roster-detail-dialog" aria-labelledby="wearer-roster-detail-title">
     <div class="dialog-header">
       <div>
@@ -473,7 +498,7 @@
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261222_sync_wearer_contracts"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
-  <script src="/rental/app.js?v=20261224_list_column_sort"></script>
+  <script src="/rental/app.js?v=20261225_wearer_leave"></script>
   <script src="/workspace-switcher.js?v=20261213_ws_registry"></script>
   <script src="/view-as-banner.js"></script>
 </body>
