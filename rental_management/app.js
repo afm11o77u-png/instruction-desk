@@ -2379,11 +2379,6 @@
       + '</th>';
   }
 
-  function rosterWashHtml(item) {
-    const label = String(item?.wash_label || '').trim();
-    return label ? '<small class="roster-wash">' + esc(label) + '</small>' : '';
-  }
-
   function rosterInseamHtml(row) {
     const formatted = formatInseamCm(row?.inseam_cm);
     return formatted ? '<small class="roster-inseam">股下 ' + esc(formatted) + '</small>' : '';
@@ -2412,7 +2407,7 @@
           const item = byKey.get(p.key);
           const alt = groupClass(i);
           if (!item) return '<td class="roster-size-col' + alt + '"></td><td class="roster-count roster-count-col' + alt + '"></td>';
-          return '<td class="roster-size-col' + alt + '">' + esc(item.size_label || '') + rosterWashHtml(item) + '</td><td class="roster-count roster-count-col' + alt + '">' + esc(item.count) + '</td>';
+          return '<td class="roster-size-col' + alt + '">' + esc(item.size_label || '') + '</td><td class="roster-count roster-count-col' + alt + '">' + esc(item.count) + '</td>';
         }).join('');
         const editBtn = catalog.canWrite
           ? `<button type="button" data-edit-wearer="${r.id}">編集</button>`

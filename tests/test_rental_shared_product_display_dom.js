@@ -185,8 +185,8 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261224_wearer_roster_stock'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261224_wearer_roster_stock'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261224_wearer_roster_nowash'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261224_wearer_roster_nowash'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(APP.includes('表示名（ユニフォーム管理・WEB依頼共通）'))
   assert.ok(APP.includes('display_names'))

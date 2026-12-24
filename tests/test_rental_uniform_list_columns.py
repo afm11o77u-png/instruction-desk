@@ -13,8 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_uniform_list_columns_dom.js'
-APP_VERSION = '20261224_wearer_roster_stock'
-STYLE_VERSION = '20261224_wearer_roster_stock'
+APP_VERSION = '20261224_wearer_roster_nowash'
+STYLE_VERSION = '20261224_wearer_roster_nowash'
 
 
 def _ensure_jsdom() -> None:
