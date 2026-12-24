@@ -194,8 +194,8 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261224_wearer_roster_inseam_size'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261224_wearer_roster_inseam_size'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261224_list_column_sort'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261224_list_column_sort'))
   assert.ok(CSS.includes('th.roster-product-group'))
   assert.ok(CSS.includes('max-width:10rem'))
   assert.ok(CSS.includes('.roster-product-code'))

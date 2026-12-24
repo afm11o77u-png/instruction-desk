@@ -104,6 +104,10 @@
   let rosterStatusTab = 'in_use';
   let rosterDialogWearer = null;
   let rosterDialogLoans = [];
+  let uniformsWearerSort = { key: '', dir: '' };
+  let uniformsLoanSort = { key: '', dir: '' };
+  let rosterSort = { key: '', dir: '' };
+  let rosterDialogSort = { key: '', dir: '' };
   const wearerViewCache = new Map();
 
   const titles = {
@@ -1925,6 +1929,10 @@
       if (tab === 'uniforms') {
         query.site_id = wearerListSiteId();
         query.department = wearerListDepartment();
+        if (uniformsWearerSort.key) {
+          query.all = 1;
+          delete query.page;
+        }
       }
       const result = await records(entity, query);
       if (current !== ticket) return;
@@ -1936,8 +1944,14 @@
           return;
         }
       }
-      rows = result.rows;
       total = result.total;
+      if (tab === 'uniforms' && uniformsWearerSort.key) {
+        const sorted = sortUniformWearerRows(result.rows || []);
+        total = sorted.length;
+        rows = sorted.slice((page - 1) * 50, page * 50);
+      } else {
+        rows = result.rows;
+      }
       renderRows();
       $('#result-count').textContent = total.toLocaleString() + '件';
       $('#page-label').textContent = page + ' / ' + Math.max(1, Math.ceil(total / 50));
@@ -1982,6 +1996,10 @@
     rosterStatusTab = 'in_use';
     rosterDialogWearer = null;
     rosterDialogLoans = [];
+    uniformsWearerSort = { key: '', dir: '' };
+    uniformsLoanSort = { key: '', dir: '' };
+    rosterSort = { key: '', dir: '' };
+    rosterDialogSort = { key: '', dir: '' };
     if (tab === 'uniforms' || tab === 'wearers_roster') {
       assignDefaultWearerSite();
       wearerListDefaultsPending = true;
@@ -2119,10 +2137,189 @@
     return bits.length ? '<small>' + bits.join(' / ') + '</small>' : '';
   }
 
+  function sortStateFor(list) {
+    if (list === 'uniforms-wearer') return uniformsWearerSort;
+    if (list === 'uniforms-loan') return uniformsLoanSort;
+    if (list === 'roster') return rosterSort;
+    if (list === 'roster-dialog') return rosterDialogSort;
+    return { key: '', dir: '' };
+  }
+
+  function sortHeadHtml(list, key, label, extraClass = '', extraAttrs = '') {
+    const state = sortStateFor(list);
+    const active = state.key === key;
+    const aria = !active ? 'none' : (state.dir === 'desc' ? 'descending' : 'ascending');
+    const cls = ['sort-head', extraClass, active ? 'is-sorted' : ''].filter(Boolean).join(' ');
+    return `<th class="${cls}" data-sort-list="${esc(list)}" data-sort-key="${esc(key)}" aria-sort="${aria}" tabindex="0"${extraAttrs}>${label}</th>`;
+  }
+
+  function isBlankSortValue(value) {
+    if (value == null) return true;
+    if (typeof value === 'number') return !Number.isFinite(value);
+    return String(value).trim() === '';
+  }
+
+  function wearerNameSortReading(row) {
+    const stored = String(row?.sort_reading || '').trim();
+    if (stored) return stored;
+    return String(row?.kana || '').trim();
+  }
+
+  function naturalSortParts(value) {
+    return String(value || '').trim().split(/(\d+(?:\.\d+)?)/).filter(Boolean).map((part) => (
+      /^\d/.test(part) ? [0, Number(part)] : [1, part.toLocaleLowerCase('ja')]
+    ));
+  }
+
+  function compareNaturalText(a, b) {
+    const left = naturalSortParts(a);
+    const right = naturalSortParts(b);
+    const n = Math.max(left.length, right.length);
+    for (let i = 0; i < n; i++) {
+      if (!left[i]) return -1;
+      if (!right[i]) return 1;
+      if (left[i][0] !== right[i][0]) return left[i][0] - right[i][0];
+      if (left[i][1] < right[i][1]) return -1;
+      if (left[i][1] > right[i][1]) return 1;
+    }
+    return 0;
+  }
+
+  function compareSortValues(a, b, kind) {
+    if (kind === 'number') return Number(a) - Number(b);
+    if (kind === 'date') return String(a).localeCompare(String(b));
+    if (kind === 'size') return compareNaturalText(a, b);
+    if (kind === 'reading') {
+      const reading = String(a.reading || '').localeCompare(String(b.reading || ''), 'ja');
+      if (reading) return reading;
+      const name = String(a.name || '').localeCompare(String(b.name || ''), 'ja');
+      if (name) return name;
+      return (Number(a.id) || 0) - (Number(b.id) || 0);
+    }
+    return String(a).localeCompare(String(b), 'ja');
+  }
+
+  function sortedCopy(rows, getter, kind, dir) {
+    return (rows || []).map((row, index) => ({ row, index })).sort((left, right) => {
+      const a = getter(left.row);
+      const b = getter(right.row);
+      const aEmpty = kind === 'reading' ? isBlankSortValue(a.reading) : isBlankSortValue(a);
+      const bEmpty = kind === 'reading' ? isBlankSortValue(b.reading) : isBlankSortValue(b);
+      if (aEmpty && bEmpty) return left.index - right.index;
+      if (aEmpty) return 1;
+      if (bEmpty) return -1;
+      const cmp = compareSortValues(a, b, kind);
+      if (cmp) return dir === 'desc' ? -cmp : cmp;
+      return left.index - right.index;
+    }).map((item) => item.row);
+  }
+
+  function loanProductSortName(loan) {
+    return uniformListProductName(loan.customer_product_id, loan.product_id, loan.contract_display_name, loan.custom_item_name);
+  }
+
+  function loanServiceType(loan) {
+    return loan.contract_service_type || loan.issued_snapshot?.contract?.service_type || '';
+  }
+
+  function sortUniformWearerRows(list) {
+    if (!uniformsWearerSort.key) return list || [];
+    if (uniformsWearerSort.key === 'name') {
+      return sortedCopy(list, (row) => ({
+        reading: wearerNameSortReading(row),
+        name: row.name || '',
+        id: row.id,
+      }), 'reading', uniformsWearerSort.dir);
+    }
+    if (uniformsWearerSort.key === 'count') {
+      return sortedCopy(list, (row) => row.loan_count, 'number', uniformsWearerSort.dir);
+    }
+    return sortedCopy(list, (row) => row.status || '', 'text', uniformsWearerSort.dir);
+  }
+
+  function sortLoanRows(list, sortState, productNameOf) {
+    if (!sortState.key) return list || [];
+    const dir = sortState.dir;
+    if (sortState.key === 'barcode') return sortedCopy(list, (row) => row.barcode || '', 'text', dir);
+    if (sortState.key === 'product') return sortedCopy(list, (row) => productNameOf(row), 'text', dir);
+    if (sortState.key === 'size') return sortedCopy(list, (row) => row.size || '', 'size', dir);
+    if (sortState.key === 'kind') return sortedCopy(list, (row) => loanServiceType(row), 'text', dir);
+    if (sortState.key === 'wash') return sortedCopy(list, (row) => (row.wash_count == null ? 0 : row.wash_count), 'number', dir);
+    if (sortState.key === 'inseam') return sortedCopy(list, (row) => (isBlankSortValue(row.inseam_cm) ? '' : row.inseam_cm), 'number', dir);
+    if (sortState.key === 'branch') return sortedCopy(list, (row) => row.branch_no || '', 'text', dir);
+    if (sortState.key === 'relabel') return sortedCopy(list, (row) => (row.relabel_needed ? 'あり' : 'なし'), 'text', dir);
+    if (sortState.key === 'issued') return sortedCopy(list, (row) => row.issued_date || '', 'date', dir);
+    if (sortState.key === 'returned') return sortedCopy(list, (row) => row.returned_date || '', 'date', dir);
+    return list || [];
+  }
+
+  function rosterItemFor(row, productKey) {
+    return (row.items || []).find((item) => item.key === productKey) || null;
+  }
+
+  function sortRosterRows(list) {
+    if (!rosterSort.key) return list || [];
+    const dir = rosterSort.dir;
+    if (rosterSort.key === 'name') {
+      return sortedCopy(list, (row) => ({
+        reading: wearerNameSortReading(row),
+        name: row.name || '',
+        id: row.id,
+      }), 'reading', dir);
+    }
+    if (rosterSort.key === 'status') return sortedCopy(list, (row) => row.status || '', 'text', dir);
+    if (rosterSort.key === 'contracts') {
+      return sortedCopy(list, (row) => {
+        const label = rosterContractLabel(row);
+        return label === '未設定' ? '' : label;
+      }, 'text', dir);
+    }
+    if (rosterSort.key.startsWith('size:')) {
+      const productKey = rosterSort.key.slice(5);
+      return sortedCopy(list, (row) => rosterItemFor(row, productKey)?.size_label || '', 'size', dir);
+    }
+    if (rosterSort.key.startsWith('count:')) {
+      const productKey = rosterSort.key.slice(6);
+      return sortedCopy(list, (row) => {
+        const item = rosterItemFor(row, productKey);
+        return item ? item.count : '';
+      }, 'number', dir);
+    }
+    return list || [];
+  }
+
+  function applyListSort(list, key) {
+    const state = sortStateFor(list);
+    if (!state || !key) return;
+    if (state.key === key) state.dir = state.dir === 'asc' ? 'desc' : 'asc';
+    else {
+      state.key = key;
+      state.dir = 'asc';
+    }
+    if (list === 'uniforms-wearer') {
+      page = 1;
+      refresh();
+      return;
+    }
+    if (list === 'uniforms-loan') {
+      renderUniformsPanel();
+      return;
+    }
+    if (list === 'roster') {
+      renderWearerRoster();
+      return;
+    }
+    if (list === 'roster-dialog') renderWearerRosterDialog();
+  }
+
   function renderRows() {
     const scroller = document.querySelector('.wearers-list .table-wrap');
     const scrollTop = scroller ? scroller.scrollTop : 0;
-    $('#head').innerHTML = '<tr><th class="wearer-name">着用者</th><th class="wearer-count">枚数</th><th class="wearer-status">状態</th></tr>';
+    $('#head').innerHTML = '<tr>'
+      + sortHeadHtml('uniforms-wearer', 'name', '着用者', 'wearer-name')
+      + sortHeadHtml('uniforms-wearer', 'count', '枚数', 'wearer-count')
+      + sortHeadHtml('uniforms-wearer', 'status', '状態', 'wearer-status')
+      + '</tr>';
     $('#rows').innerHTML = rows.length
       ? rows.map((r) => {
         const selected = selectedWearerId === r.id;
@@ -2298,14 +2495,23 @@
         btn.classList.toggle('active', kind === uniformStatusTab);
       });
     }
-    const visibleLoans = uniformStatusTab === 'unreturned' ? unreturned : uniformStatusTab === 'returned' ? returned : inUse;
+    const visibleLoans = sortLoanRows(
+      uniformStatusTab === 'unreturned' ? unreturned : uniformStatusTab === 'returned' ? returned : inUse,
+      uniformsLoanSort,
+      loanProductSortName,
+    );
     const emptyText = uniformStatusTab === 'unreturned'
       ? '未返却の制服はありません。'
       : uniformStatusTab === 'returned'
         ? '返却済の制服はありません。'
         : 'いま使っている制服はありません。';
     active.innerHTML = visibleLoans.length
-      ? `<table><thead><tr><th></th><th>バーコード</th><th>商品</th><th>サイズ</th><th>区分</th><th></th></tr></thead><tbody>`
+      ? `<table><thead><tr><th></th>`
+        + sortHeadHtml('uniforms-loan', 'barcode', 'バーコード')
+        + sortHeadHtml('uniforms-loan', 'product', '商品')
+        + sortHeadHtml('uniforms-loan', 'size', 'サイズ')
+        + sortHeadHtml('uniforms-loan', 'kind', '区分')
+        + `<th></th></tr></thead><tbody>`
         + visibleLoans.map((l) => {
           const kind = loanStatusKind(l);
           const retLabel = l.relation_type === '着用登録' ? '着用解除' : '返却';
@@ -2393,15 +2599,19 @@
     const products = rosterProducts || [];
     const groupClass = (index) => (index % 2 === 1 ? ' product-group-alt' : '');
     head.innerHTML = '<tr>'
-      + '<th rowspan="2">名前</th><th rowspan="2">在籍状態</th><th rowspan="2">利用契約</th>'
+      + sortHeadHtml('roster', 'name', '名前', '', ' rowspan="2"')
+      + sortHeadHtml('roster', 'status', '在籍状態', '', ' rowspan="2"')
+      + sortHeadHtml('roster', 'contracts', '利用契約', '', ' rowspan="2"')
       + products.map((p, i) => rosterProductHeadHtml(p, i, groupClass)).join('')
       + '<th rowspan="2" class="roster-actions-head">操作</th></tr>'
       + '<tr>'
-      + products.map((_, i) => '<th class="roster-subhead roster-size-col' + groupClass(i) + '">サイズ</th><th class="roster-subhead roster-count-col' + groupClass(i) + '">枚数</th>').join('')
+      + products.map((p, i) => sortHeadHtml('roster', 'size:' + p.key, 'サイズ', 'roster-subhead roster-size-col' + groupClass(i))
+        + sortHeadHtml('roster', 'count:' + p.key, '枚数', 'roster-subhead roster-count-col' + groupClass(i))).join('')
       + '</tr>';
     const colspan = 4 + products.length * 2;
-    body.innerHTML = rosterRows.length
-      ? rosterRows.map((r) => {
+    const visibleRoster = sortRosterRows(rosterRows);
+    body.innerHTML = visibleRoster.length
+      ? visibleRoster.map((r) => {
         const byKey = new Map((r.items || []).map((item) => [item.key, item]));
         const unreturned = Number(r.unreturned_count || 0);
         const department = String(r.department || '').trim();
@@ -2453,14 +2663,29 @@
         btn.classList.toggle('active', kind === rosterStatusTab);
       });
     }
-    const visible = rosterStatusTab === 'unreturned' ? unreturned : rosterStatusTab === 'returned' ? returned : inUse;
+    const visible = sortLoanRows(
+      rosterStatusTab === 'unreturned' ? unreturned : rosterStatusTab === 'returned' ? returned : inUse,
+      rosterDialogSort,
+      (loan) => productLabel(loan.customer_product_id, loan.product_id, loan.contract_display_name, loan.custom_item_name),
+    );
     const emptyText = rosterStatusTab === 'unreturned'
       ? '未返却の制服はありません。'
       : rosterStatusTab === 'returned'
         ? '返却済の制服はありません。'
         : 'いま使っている制服はありません。';
     loansBox.innerHTML = visible.length
-      ? `<table><thead><tr><th>バーコード</th><th>商品</th><th>サイズ</th><th>区分</th><th>洗濯回数</th><th>股下</th><th>枝番</th><th>ラベル替え</th><th>開始日</th><th>返却日</th></tr></thead><tbody>`
+      ? `<table><thead><tr>`
+        + sortHeadHtml('roster-dialog', 'barcode', 'バーコード')
+        + sortHeadHtml('roster-dialog', 'product', '商品')
+        + sortHeadHtml('roster-dialog', 'size', 'サイズ')
+        + sortHeadHtml('roster-dialog', 'kind', '区分')
+        + sortHeadHtml('roster-dialog', 'wash', '洗濯回数')
+        + sortHeadHtml('roster-dialog', 'inseam', '股下')
+        + sortHeadHtml('roster-dialog', 'branch', '枝番')
+        + sortHeadHtml('roster-dialog', 'relabel', 'ラベル替え')
+        + sortHeadHtml('roster-dialog', 'issued', '開始日')
+        + sortHeadHtml('roster-dialog', 'returned', '返却日')
+        + `</tr></thead><tbody>`
         + visible.map((l) => {
           const kind = loanStatusKind(l);
           const serviceType = l.contract_service_type || l.issued_snapshot?.contract?.service_type || '';
@@ -3555,6 +3780,11 @@
   });
 
   document.addEventListener('click', (e) => {
+    const sortHead = e.target.closest && e.target.closest('th[data-sort-key]');
+    if (sortHead && !e.target.closest('a')) {
+      applyListSort(sortHead.dataset.sortList, sortHead.dataset.sortKey);
+      return;
+    }
     const b = e.target.closest('button, tr[data-pick-customer], tr[data-select-wearer], tr[data-roster-wearer]');
     if (!b) return;
     if (b.dataset.tab) changeTab(b.dataset.tab);
@@ -3636,6 +3866,12 @@
   });
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+    const sortHead = e.target && e.target.closest ? e.target.closest('th[data-sort-key]') : null;
+    if (sortHead && e.target === sortHead) {
+      e.preventDefault();
+      applyListSort(sortHead.dataset.sortList, sortHead.dataset.sortKey);
+      return;
+    }
     const row = e.target && e.target.closest ? e.target.closest('tr[data-select-wearer]') : null;
     if (row && e.target === row) {
       e.preventDefault();

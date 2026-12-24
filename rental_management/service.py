@@ -8,7 +8,7 @@ import sqlite3
 import threading
 import uuid
 
-from .name_reading import estimate_reading, sort_wearers
+from .name_reading import effective_reading, estimate_reading, normalize_reading, sort_wearers
 
 KINDS=['個人レンタル','リース','販売','その他']
 SERVICES=['レンタル','リース','CL','クリーニングのみ']
@@ -1173,6 +1173,11 @@ def sort_departments_by_overview(names, overview):
     return ordered+extras
 
 
+def wearer_name_sort_reading(wearer):
+    """画面の名前並べ替え用。フリガナ優先の読みを五十音向けに揃える。"""
+    return normalize_reading(effective_reading(wearer))
+
+
 def _roster_department_is_all(department):
     if department in (None, ''):
         return True
@@ -1429,6 +1434,7 @@ def get(path,data,params):
         total=c.execute('SELECT count(*) FROM '+from_table+' WHERE '+where,args).fetchone()[0]
         page=max(1,int(params.get('page',1)));limit=50
         if entity=='loans' and params.get('wearer_id'):limit=500
+        wearers_all=entity=='wearers' and not ident and str(params.get('all') or '').strip() in ('1','true')
         joins='';extra=''
         if entity=='units':joins=' LEFT JOIN loans l ON l.unit_id=t.id AND l.returned_date IS NULL LEFT JOIN wearers w ON w.id=l.wearer_id';extra=',l.id AS loan_id,l.wearer_id,l.relation_type,w.name AS wearer_name,w.employee_code AS wearer_employee_code,w.department AS wearer_department,w.site_id AS wearer_site_id,w.name_label AS wearer_name_label'
         if entity=='wearers':extra=',(SELECT count(*) FROM loans l JOIN units u ON u.id=l.unit_id WHERE l.wearer_id=t.id AND l.returned_date IS NULL AND IFNULL(u.unreturned,0)=0) AS loan_count'
@@ -1436,7 +1442,13 @@ def get(path,data,params):
         if entity=='wearers' and not ident:
             matched=[dict(r) for r in c.execute('SELECT t.*'+extra+' FROM '+from_table+joins+' WHERE '+where,args)]
             _fill_missing_kana_readings(c,matched)
-            rows=sort_wearers(matched)[(page-1)*limit:page*limit]
+            matched=sort_wearers(matched)
+            if wearers_all:
+                page=1
+                limit=max(len(matched),1)
+                rows=matched
+            else:
+                rows=matched[(page-1)*limit:page*limit]
         else:
             rows=[dict(r) for r in c.execute('SELECT t.*'+extra+' FROM '+from_table+joins+' WHERE '+where+' ORDER BY t.id DESC LIMIT ? OFFSET ?',(*args,limit,(page-1)*limit))]
             if entity=='wearers':
@@ -1458,7 +1470,7 @@ def get(path,data,params):
         contract_refs={r['id']:r['source_ref'] for r in c.execute('SELECT id,source_ref FROM contracts') if r['source_ref']}
         for row in rows:
             if entity=='wearers':
-                row['contracts']=[dict(r) for r in c.execute('SELECT k.id,k.name,k.service_type,k.barcode_color,k.name_color,k.default_ownership FROM contracts k JOIN wearer_contracts w ON w.contract_id=k.id WHERE w.wearer_id=? ORDER BY k.id',(row['id'],))];row['contract_ids']=[k['id'] for k in row['contracts']];enrich_wearer_colors(row);row.pop('kana_reading',None)
+                row['contracts']=[dict(r) for r in c.execute('SELECT k.id,k.name,k.service_type,k.barcode_color,k.name_color,k.default_ownership FROM contracts k JOIN wearer_contracts w ON w.contract_id=k.id WHERE w.wearer_id=? ORDER BY k.id',(row['id'],))];row['contract_ids']=[k['id'] for k in row['contracts']];enrich_wearer_colors(row);row['sort_reading']=wearer_name_sort_reading(row);row.pop('kana_reading',None)
             if entity=='contracts':
                 row['lines']=[dict(r) for r in c.execute('SELECT * FROM contract_lines WHERE contract_id=? ORDER BY id',(row['id'],))]
                 ref=row.get('source_ref')
@@ -1781,6 +1793,7 @@ def wearer_roster(path, data, params):
                 employee_code=wearer.get('employee_code') or '',
                 name=wearer.get('name') or '',
                 kana=wearer.get('kana') or '',
+                sort_reading=wearer_name_sort_reading(wearer),
                 status=wearer.get('status') or '',
                 site_id=wearer.get('site_id'),
                 department=wearer.get('department') or '',
