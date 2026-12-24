@@ -3033,7 +3033,6 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
             inseam_raw = legacy.cell_text(cells.get('総丈'))
             acquired = legacy.cell_text(cells.get('登録年月日'))
             last_in = legacy.cell_text(cells.get('最終入荷日'))
-            last_out = legacy.cell_text(cells.get('最終出荷日'))
             discarded = legacy.cell_text(cells.get('廃棄日'))
             wearer = wearers_by_kid.get(KID_PREFIX + kid) if kid else None
             detail = dict(
@@ -3104,10 +3103,6 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
             except ValueError:
                 errors.append(error_item(row_no, '廃棄日が日付として解釈できません', **detail))
                 continue
-            try:
-                issued_fallback = legacy.as_day(cells.get('最終出荷日'), '最終出荷日') if last_out not in (None, '') else ''
-            except ValueError:
-                issued_fallback = ''
             try:
                 returned_fallback = legacy.as_day(cells.get('最終入荷日'), '最終入荷日') if last_in not in (None, '') else ''
             except ValueError:
@@ -3211,7 +3206,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
             relabel = False
             unreturned = False
             status = '待機'
-            issued_date = issued_fallback or acquired_date or today
+            issued_date = acquired_date or ''
             returned_date = ''
             if discard_date:
                 status = '廃棄'
@@ -3806,7 +3801,8 @@ def _insert_unit_and_loan(c, data, user, item):
         'INSERT INTO loans(customer_id,unit_id,wearer_id,contract_id,issued_date,returned_date,issued_snapshot,'
         'return_notes,version,created_at,updated_at,relation_type) VALUES(?,?,?,?,?,?,?,?,1,?,?,?)',
         (
-            cid, unit_id, wearer['id'], contract_id, payload.get('issued_date') or date.today().isoformat(),
+            cid, unit_id, wearer['id'], contract_id,
+            payload['issued_date'] if 'issued_date' in payload else date.today().isoformat(),
             returned, json.dumps(snapshot, ensure_ascii=False), '', now, now, relation,
         ),
     ).lastrowid
