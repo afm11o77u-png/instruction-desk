@@ -317,6 +317,10 @@ button.danger:hover:not(:disabled){background:#fdecea}
 @media(max-width:760px){.wearer-contract-sync-cols{grid-template-columns:1fr}.wearer-contract-sync-arrow{padding-top:0}}
 #wearer-roster-status-tabs{padding:16px 26px 0}
 #wearer-roster-dialog-loans{margin:12px 26px 24px}
+#loan-return-confirm{max-width:420px}
+.loan-return-confirm-body{padding:18px 26px 8px}
+.loan-return-confirm-body p{margin:0 0 12px}
+#loan-return-confirm-error{min-height:1.2em}
 #wearer-roster-dialog{max-width:1100px}
 .wearer-roster-detail-body{padding:18px 26px 24px}
 .wearer-roster-detail-body .roster-contract-line{display:block}

@@ -106,6 +106,7 @@
   let rosterStatusTab = 'in_use';
   let rosterDialogWearer = null;
   let rosterDialogLoans = [];
+  let pendingReturnLoan = null;
   let leaveDialogWearer = null;
   let transferDialogWearer = null;
   let transferListRows = [];
@@ -2420,6 +2421,109 @@
     return 'in_use';
   }
 
+  function loanReturnLabel(loan) {
+    return loan && loan.relation_type === '着用登録' ? '着用解除' : '返却';
+  }
+
+  function findLoanById(id) {
+    const ident = Number(id);
+    return (activeLoans || []).find((x) => Number(x.id) === ident)
+      || (rosterDialogLoans || []).find((x) => Number(x.id) === ident)
+      || (detail && detail.entity === 'loans' && Number(detail.row?.id) === ident ? detail.row : null)
+      || null;
+  }
+
+  function loanReturnConfirmMessage(loan) {
+    const unassign = loan && loan.relation_type === '着用登録';
+    if (loanStatusKind(loan) === 'unreturned') {
+      return unassign
+        ? 'このバーコードの着用解除を確定して返却済にしますか？'
+        : 'このバーコードを返却済にしますか？';
+    }
+    return unassign
+      ? 'このバーコードの着用を解除して未返却にしますか？'
+      : 'このバーコードを未返却にしますか？';
+  }
+
+  function closeLoanReturnConfirm() {
+    pendingReturnLoan = null;
+    const dlg = $('#loan-return-confirm');
+    if (dlg && dlg.open) dlg.close();
+  }
+
+  function openLoanReturnConfirm(loan) {
+    if (!catalog.canWrite || !loan) return;
+    if (loanStatusKind(loan) === 'returned') return;
+    pendingReturnLoan = loan;
+    const title = $('#loan-return-confirm-title');
+    const message = $('#loan-return-confirm-message');
+    const err = $('#loan-return-confirm-error');
+    if (title) title.textContent = loanReturnLabel(loan);
+    if (message) message.textContent = loanReturnConfirmMessage(loan);
+    if (err) err.textContent = '';
+    const dlg = $('#loan-return-confirm');
+    if (dlg && !dlg.open) dlg.showModal();
+  }
+
+  async function applyLoanReturnConfirm() {
+    const loan = pendingReturnLoan;
+    if (!loan || busy) return;
+    const kind = loanStatusKind(loan);
+    if (kind === 'returned') {
+      closeLoanReturnConfirm();
+      return;
+    }
+    busy = true;
+    const yes = $('#loan-return-confirm-yes');
+    const no = $('#loan-return-confirm-no');
+    if (yes) yes.disabled = true;
+    if (no) no.disabled = true;
+    const err = $('#loan-return-confirm-error');
+    if (err) err.textContent = '';
+    try {
+      if (kind === 'in_use') {
+        await api('/api/rental/save', {
+          entity: 'loan',
+          action: 'mark_unreturned',
+          id: loan.id,
+          version: loan.version,
+        });
+        if (tab === 'uniforms') uniformStatusTab = 'unreturned';
+        if ($('#wearer-roster-dialog')?.open) rosterStatusTab = 'unreturned';
+        notice(loan.relation_type === '着用登録' ? '着用を解除し、未返却にしました。' : '未返却にしました。');
+      } else {
+        await api('/api/rental/save', {
+          entity: 'loan',
+          action: loan.relation_type === '着用登録' ? 'unassign' : 'return',
+          id: loan.id,
+          version: loan.version,
+          returned_date: today(),
+          return_notes: '',
+        });
+        notice(loan.relation_type === '着用登録' ? '着用登録を解除しました。' : '返却を記録しました。');
+      }
+      const rosterOpen = !!$('#wearer-roster-dialog')?.open;
+      const rosterWearerId = rosterDialogWearer && rosterDialogWearer.id;
+      closeLoanReturnConfirm();
+      await refresh();
+      if (rosterOpen && rosterWearerId) {
+        const view = await loadWearerView(rosterWearerId);
+        rosterDialogWearer = view.wearer || rosterDialogWearer;
+        rosterDialogLoans = view.loans || [];
+        renderWearerRosterDialog();
+        const dlg = $('#wearer-roster-dialog');
+        if (dlg && !dlg.open) dlg.showModal();
+      }
+    } catch (e) {
+      if (err) err.textContent = e.message || '処理できませんでした。';
+      else error(e);
+    } finally {
+      busy = false;
+      if (yes) yes.disabled = false;
+      if (no) no.disabled = false;
+    }
+  }
+
   function loansForStatusTab(kind) {
     return (activeLoans || []).filter((l) => loanStatusKind(l) === kind);
   }
@@ -2956,7 +3060,7 @@
         + sortHeadHtml('roster-dialog', 'relabel', 'ラベル替え')
         + sortHeadHtml('roster-dialog', 'issued', '開始日')
         + sortHeadHtml('roster-dialog', 'returned', '返却日')
-        + `</tr></thead><tbody>`
+        + `<th></th></tr></thead><tbody>`
         + visible.map((l) => {
           const kind = loanStatusKind(l);
           const serviceType = l.contract_service_type || l.issued_snapshot?.contract?.service_type || '';
@@ -2969,6 +3073,9 @@
             ? '<small class="roster-status-note">退職・使用中あり</small>'
             : '';
           const wash = l.wash_count == null ? '0' : String(l.wash_count);
+          const retBtn = catalog.canWrite && kind !== 'returned'
+            ? `<button type="button" data-return-loan="${l.id}">${loanReturnLabel(l)}</button>`
+            : '';
           return `<tr class="${kind === 'in_use' ? '' : 'uniform-row-muted'}">
             <td>${esc(l.barcode)}${statusBadge}${retiredInUseNote}</td>
             <td class="wrap">${esc(productLabel(l.customer_product_id, l.product_id, l.contract_display_name, l.custom_item_name))}</td>
@@ -2980,6 +3087,7 @@
             <td>${l.relabel_needed ? 'あり' : 'なし'}</td>
             <td>${esc(l.issued_date || '')}</td>
             <td>${esc(l.returned_date || '—')}</td>
+            <td>${retBtn}</td>
           </tr>`;
         }).join('') + '</tbody></table>'
       : `<p class="empty muted">${emptyText}</p>`;
@@ -4058,8 +4166,9 @@
       openEditor('loan', null, 'issue', detail.row);
     }
     if (b.id === 'detail-return') {
+      const row = detail.row;
       $('#detail').close();
-      openEditor('loan', detail.row, detail.row.relation_type === '着用登録' ? 'unassign' : 'return');
+      openLoanReturnConfirm(row);
     }
     if (b.id === 'detail-print-label' && detail.entity === 'units') {
       printUnitLabels([detail.row]);
@@ -4248,8 +4357,8 @@
       if (unit) openDetail('units', unit);
     }
     if (b.dataset.returnLoan) {
-      const loan = activeLoans.find((x) => x.id === Number(b.dataset.returnLoan));
-      if (loan) openEditor('loan', loan, loan.relation_type === '着用登録' ? 'unassign' : 'return');
+      const loan = findLoanById(b.dataset.returnLoan);
+      if (loan) openLoanReturnConfirm(loan);
     }
     if (b.dataset.printUnit) {
       const unit = unitPool.find((x) => x.id === Number(b.dataset.printUnit));
@@ -4314,6 +4423,14 @@
   });
   $('#wearer-roster-dialog-close')?.addEventListener('click', () => {
     $('#wearer-roster-dialog')?.close();
+  });
+  $('#loan-return-confirm-no')?.addEventListener('click', () => closeLoanReturnConfirm());
+  $('#loan-return-confirm-yes')?.addEventListener('click', () => {
+    applyLoanReturnConfirm().catch(error);
+  });
+  $('#loan-return-confirm')?.addEventListener('cancel', (e) => {
+    e.preventDefault();
+    closeLoanReturnConfirm();
   });
   $('#wearer-roster-detail-close')?.addEventListener('click', () => {
     $('#wearer-roster-detail-dialog')?.close();
