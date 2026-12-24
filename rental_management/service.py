@@ -1430,7 +1430,7 @@ def get(path,data,params):
             if is_custom_item_key(row.get('custom_item_key') or '') and custom_name:
                 row['contract_display_name']=custom_name
         result=dict(rows=rows,total=total,page=page,pageSize=limit)
-        if entity=='wearers':
+        if entity=='wearers' and not ident:
             result['site_counts']=wearer_site_counts(c,scope_where,scope_args)
             dept_where,dept_args=scope_where,list(scope_args)
             if status:

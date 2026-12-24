@@ -20,7 +20,7 @@ HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 CSS = (ROOT / 'rental_management' / 'style.css').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_uniform_status_tabs_dom.js'
-APP_VERSION = '20261223_catalog_masters'
+APP_VERSION = '20261224_wearer_view'
 STYLE_VERSION = '20261223_site_summary'
 ID_HEADERS = list(idcode.REQUIRED_HEADERS)
 
@@ -351,7 +351,7 @@ class UniformStatusTabsTest(unittest.TestCase):
         self.assertIn('id="uniforms-status-tabs"', HTML)
         self.assertIn('id="unassigned-panel"', HTML)
         self.assertIn('unassigned.hidden = true', APP)
-        self.assertIn("records('loans', { wearer_id: selectedWearerId, page: 1 })", APP)
+        self.assertIn("records('loans', { wearer_id: wearerId, page: 1 })", APP)
         self.assertNotIn("status: '使用中'", APP)
         self.assertIn("['未返却', r.unreturned ? 'あり' : 'なし']", APP)
         self.assertIn('.uniforms-status-tabs', CSS)
