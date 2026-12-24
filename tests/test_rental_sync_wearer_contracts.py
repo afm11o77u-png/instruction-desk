@@ -226,7 +226,7 @@ class SyncWearerContractsHttpTest(unittest.TestCase):
         self.assertFalse(executed['dry_run'])
         html = self.request('/rental/wearers?customer_id=1', 'owner')[1].decode()
         self.assertIn('利用契約を再同期', html)
-        self.assertIn('/rental/app.js?v=20261225_wearer_edit_initial_values', html)
+        self.assertIn('/rental/app.js?v=20261225_contract_pop_issue_popup', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
 
 

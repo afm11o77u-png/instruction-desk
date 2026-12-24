@@ -3274,6 +3274,15 @@
       ).join('');
   }
 
+  function setWearerContractPop(open) {
+    const pop = $('#wearer-contract-pop');
+    const btn = $('#wearer-contract-btn');
+    if (!pop) return;
+    pop.hidden = !open;
+    if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) $('#wearer-contract-search')?.focus();
+  }
+
   async function loadWearerContracts(search = '') {
     const expectedEditor = editor;
     const expectedCustomer = editorCustomer();
@@ -3535,6 +3544,7 @@
           const names = (editor.contractChoices || []).filter((k) => editor.selectedContracts.includes(k.id)).map((k) => k.name);
           selected.textContent = names.length ? names.join('、') : '未選択';
         }
+        setWearerContractPop(false);
       }
       dirty = true;
     } catch (err) {
@@ -3550,10 +3560,20 @@
     if (e.target.closest('#wearer-contract-btn')) {
       const pop = $('#wearer-contract-pop');
       if (!pop) return;
-      pop.hidden = !pop.hidden;
-      $('#wearer-contract-btn')?.setAttribute('aria-expanded', pop.hidden ? 'false' : 'true');
-      if (!pop.hidden) $('#wearer-contract-search')?.focus();
+      setWearerContractPop(pop.hidden);
     }
+  });
+  document.addEventListener('click', (e) => {
+    const pop = $('#wearer-contract-pop');
+    if (!pop || pop.hidden) return;
+    const target = e.target;
+    if (!target || typeof target.closest !== 'function') {
+      setWearerContractPop(false);
+      return;
+    }
+    if (target.closest('#wearer-contract-btn')) return;
+    if (target.closest('#wearer-contract-pop')) return;
+    setWearerContractPop(false);
   });
   $('#edit-form').addEventListener('input', (e) => {
     if (e.target.id === 'wearer-contract-search' && !e.isComposing) {

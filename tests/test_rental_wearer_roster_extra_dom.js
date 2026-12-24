@@ -194,8 +194,8 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_wearer_edit_initial_values'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_wearer_edit_initial_values'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_contract_pop_issue_popup'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_contract_pop_issue_popup'))
   assert.ok(CSS.includes('th.roster-product-group'))
   assert.ok(CSS.includes('max-width:10rem'))
   assert.ok(CSS.includes('.roster-product-code'))

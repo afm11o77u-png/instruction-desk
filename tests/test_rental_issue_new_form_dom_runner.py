@@ -32,8 +32,8 @@ def _ensure_jsdom() -> None:
 
 class IssueNewFormDomTest(unittest.TestCase):
     def test_issue_new_form_markup(self):
-        self.assertIn('/rental/app.js?v=20261225_wearer_edit_initial_values', HTML)
-        self.assertIn('/rental/style.css?v=20261225_wearer_edit_initial_values', HTML)
+        self.assertIn('/rental/app.js?v=20261225_contract_pop_issue_popup', HTML)
+        self.assertIn('/rental/style.css?v=20261225_contract_pop_issue_popup', HTML)
         self.assertIn('id="issue-new-toggle"', APP)
         self.assertNotIn('適用する契約<select name="contract_id"', APP.split('id="issue-new-form"')[1].split('issue-existing-form')[0])
         issue_form = APP.split('id="issue-new-form"', 1)[1].split('issue-existing-form', 1)[0]

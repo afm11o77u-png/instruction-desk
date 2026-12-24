@@ -179,8 +179,8 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_wearer_edit_initial_values'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_wearer_edit_initial_values'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_contract_pop_issue_popup'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_contract_pop_issue_popup'))
 
   const ctx = await boot()
   const { $, document, state, window } = ctx
