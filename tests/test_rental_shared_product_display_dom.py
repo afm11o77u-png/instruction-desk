@@ -32,8 +32,8 @@ def _ensure_jsdom() -> None:
 
 class SharedProductDisplayDomTest(unittest.TestCase):
     def test_markup_and_priority_helpers(self):
-        self.assertIn('/rental/app.js?v=20261225_barcode_issue_buttons', HTML)
-        self.assertIn('/rental/style.css?v=20261225_barcode_issue_buttons', HTML)
+        self.assertIn('/rental/app.js?v=20261225_issue_new_contract_products', HTML)
+        self.assertIn('/rental/style.css?v=20261225_issue_new_contract_products', HTML)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', HTML)
         self.assertIn('表示名（ユニフォーム管理・WEB依頼共通）', APP)
         self.assertIn('customerProductDisplay', APP)

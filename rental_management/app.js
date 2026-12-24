@@ -2968,6 +2968,62 @@
       : '<tr><td colspan="5" class="empty">未割り当ての個体はありません。</td></tr>';
   }
 
+  function issueServiceLabel(serviceType) {
+    return ['CL', 'クリーニングのみ'].includes(serviceType) ? 'CL' : String(serviceType || '').trim();
+  }
+
+  function issueServiceTypeText(types) {
+    const order = ['レンタル', 'リース', 'CL'];
+    const unique = [...new Set((types || []).map(issueServiceLabel).filter(Boolean))];
+    unique.sort((a, b) => {
+      const ai = order.indexOf(a);
+      const bi = order.indexOf(b);
+      return (ai < 0 ? order.length : ai) - (bi < 0 ? order.length : bi) || a.localeCompare(b, 'ja');
+    });
+    return unique.join('・');
+  }
+
+  function wearerIssueProductChoices(wearer) {
+    const byId = new Map();
+    (wearer?.contracts || []).forEach((contract) => {
+      const ids = Array.isArray(contract.customer_product_ids) ? contract.customer_product_ids : [];
+      ids.forEach((hid) => {
+        const id = Number(hid);
+        if (!id) return;
+        if (!byId.has(id)) byId.set(id, []);
+        byId.get(id).push(contract.service_type);
+      });
+    });
+    return [...byId.entries()]
+      .filter(([hid]) => {
+        const h = catalog.handles.find((x) => x.id === hid);
+        return h && h.customer_id === cid() && catalog.products.some((p) => p.id === h.product_id);
+      })
+      .map(([hid, types]) => ({
+        id: hid,
+        label: productLabel(hid),
+        serviceText: issueServiceTypeText(types),
+      }));
+  }
+
+  function wearerIssueProductOptions(wearer) {
+    return '<option value="">制服・加工を選択</option>' + wearerIssueProductChoices(wearer)
+      .map((item) => `<option value="${item.id}">${esc(item.label)}${item.serviceText ? '　' + esc(item.serviceText) : ''}</option>`)
+      .join('');
+  }
+
+  async function wearerForIssueForm() {
+    const listed = selectedWearer;
+    const hasProductIds = (listed?.contracts || []).every((k) => Array.isArray(k.customer_product_ids));
+    if (hasProductIds) return listed;
+    try {
+      const detail = await records('wearers', { id: selectedWearerId });
+      return detail.rows[0] || listed;
+    } catch (_) {
+      return listed;
+    }
+  }
+
   async function showIssueForm(mode) {
     if (!catalog.canWrite || !selectedWearer) return;
     const box = $('#uniforms-issue');
@@ -2979,15 +3035,19 @@
     }
     box.hidden = false;
     if (mode === 'new') {
+      const wearer = await wearerForIssueForm();
+      const issueContracts = wearer.contracts || [];
+      if (!issueContracts.length) {
+        notice('先に着用者へ利用契約を付けてください。');
+        return;
+      }
       box.innerHTML = `<h4>新規発行</h4>
         <form id="issue-new-form" class="fields">
-          <label>適用する契約<select name="contract_id" required>${contracts.map((k) => `<option value="${k.id}" data-service="${esc(k.service_type)}" data-ownership="${esc(k.default_ownership || '')}">${esc(k.name)} / ${esc(k.service_type)}</option>`).join('')}</select></label>
           <label>開始日<input name="issued_date" type="date" value="${today()}" required></label>
-          <label class="wide">商品・加工<select name="customer_product_id" required>${productOptions(cid())}</select></label>
+          <label class="wide">商品・加工<select name="customer_product_id" required>${wearerIssueProductOptions(wearer)}</select></label>
+          <p class="wide muted" id="issue-product-service" hidden></p>
           <label>サイズ<select name="size" required></select></label>
           ${offMasterSizeFieldsHtml()}
-          <label>所有区分<select name="ownership" required>${ownershipOptions()}</select></label>
-          <label>バーコード（空欄なら自動発行）<input name="barcode" maxlength="150" placeholder="空欄で自動"></label>
           <label class="wide">備考<textarea name="notes" rows="2" maxlength="2000"></textarea></label>
           <div class="wide"><button class="primary" type="submit">登録して渡す</button> <button type="button" id="issue-cancel">閉じる</button></div>
           <p id="issue-form-error" class="form-error" role="alert"></p>
@@ -2995,22 +3055,26 @@
       const form = $('#issue-new-form');
       const productSelect = form.querySelector('[name=customer_product_id]');
       const sizeSelect = form.querySelector('[name=size]');
-      const contractSelect = form.querySelector('[name=contract_id]');
-      const ownershipSelect = form.querySelector('[name=ownership]');
-      const syncSize = () => {
-        const h = catalog.handles.find((x) => x.id === Number(productSelect.value));
+      const serviceBox = $('#issue-product-service');
+      const choices = wearerIssueProductChoices(wearer);
+      const syncProduct = () => {
+        const hid = Number(productSelect.value);
+        const h = catalog.handles.find((x) => x.id === hid);
         const p = catalog.products.find((x) => x.id === h?.product_id);
         fillSizeOptions(sizeSelect, p);
         syncOffMasterSizeFields(form);
+        const choice = choices.find((item) => item.id === hid);
+        if (choice && choice.serviceText) {
+          serviceBox.hidden = false;
+          serviceBox.textContent = '区分：' + choice.serviceText;
+        } else {
+          serviceBox.hidden = true;
+          serviceBox.textContent = '';
+        }
       };
-      const syncOwn = () => {
-        const opt = contractSelect.selectedOptions[0];
-        if (opt?.dataset.ownership) ownershipSelect.value = opt.dataset.ownership;
-      };
-      productSelect.onchange = syncSize;
+      productSelect.onchange = syncProduct;
       sizeSelect.onchange = () => syncOffMasterSizeFields(form);
-      contractSelect.onchange = syncOwn;
-      syncSize(); syncOwn();
+      syncProduct();
       $('#issue-cancel').onclick = () => { box.hidden = true; box.innerHTML = ''; };
       form.onsubmit = async (e) => {
         e.preventDefault();
@@ -3022,11 +3086,11 @@
         try {
           const result = await api('/api/rental/save', {
             entity: 'loan', action: 'issue_new', customer_id: cid(),
-            wearer_id: selectedWearerId, contract_id: Number(values.contract_id),
+            wearer_id: selectedWearerId,
             customer_product_id: Number(values.customer_product_id), size: sizePayload.size,
             allow_off_master_size: sizePayload.allow_off_master_size,
-            ownership: values.ownership, issued_date: values.issued_date,
-            barcode: values.barcode || '', notes: values.notes || ''
+            issued_date: values.issued_date,
+            notes: values.notes || ''
           });
           notice('制服を登録し、渡しました。バーコード：' + result.barcode);
           box.hidden = true; box.innerHTML = '';
@@ -3916,7 +3980,7 @@
       renderWearerRosterDialog();
     }
     if (b.id === 'issue-new-toggle') {
-      showIssueForm('new');
+      showIssueForm('new').catch(error);
     }
     if (b.dataset.detailLoan) {
       const loan = activeLoans.find((x) => x.id === Number(b.dataset.detailLoan));

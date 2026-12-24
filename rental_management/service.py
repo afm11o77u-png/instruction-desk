@@ -955,6 +955,11 @@ def is_auto_barcode(value):
     return isinstance(value,str) and len(value)==8 and value.isdigit() and value[0]=='5'
 
 
+def is_issue_sequence_barcode(value):
+    """新規発行の通し番号。80000001以降の8桁数字。5始まりは含めない。"""
+    return isinstance(value,str) and len(value)==8 and value.isdigit() and int(value)>=80000001
+
+
 def next_auto_barcode(c):
     """空欄時の個体バーコード。5始まり8桁（50000001〜59999999）を採番する。"""
     mx=50000000
@@ -968,9 +973,50 @@ def next_auto_barcode(c):
     raise ValueError('自動バーコードの番号枠（50000001〜59999999）がいっぱいです。')
 
 
+def next_issue_auto_barcode(c):
+    """新規発行の個体バーコード。全顧客通しで80000001から1ずつ採番する。"""
+    mx=80000000
+    for (barcode,) in c.execute('SELECT barcode FROM units'):
+        if is_issue_sequence_barcode(barcode):mx=max(mx,int(barcode))
+    nxt=mx+1
+    while nxt<=99999999:
+        code=str(nxt)
+        if not c.execute('SELECT 1 FROM units WHERE barcode=?',(code,)).fetchone():return code
+        nxt+=1
+    raise ValueError('自動バーコードの番号枠（80000001〜99999999）がいっぱいです。')
+
+
 def barcode_for_new_unit(c,value):
     barcode=resolve_unit_barcode(value)
     return barcode if barcode is not None else next_auto_barcode(c)
+
+
+def wearer_contract_ids(c,wearer_id):
+    return [r[0] for r in c.execute('SELECT contract_id FROM wearer_contracts WHERE wearer_id=? ORDER BY contract_id',(wearer_id,))]
+
+
+def wearer_contracts_payload(c,wearer_id):
+    rows=[dict(r) for r in c.execute('SELECT k.id,k.name,k.service_type,k.barcode_color,k.name_color,k.default_ownership FROM contracts k JOIN wearer_contracts w ON w.contract_id=k.id WHERE w.wearer_id=? ORDER BY k.id',(wearer_id,))]
+    for row in rows:
+        row['customer_product_ids']=[r[0] for r in c.execute('SELECT customer_product_id FROM contract_lines WHERE contract_id=? ORDER BY id',(row['id'],))]
+    return rows
+
+
+def resolve_issue_new_contract(c,data,wearer,customer_product_id):
+    ids=wearer_contract_ids(c,wearer['id'])
+    if not ids:raise ValueError('先に着用者へ利用契約を付けてください。')
+    hid=integer(customer_product_id,'商品')
+    for contract_id in ids:
+        if c.execute('SELECT 1 FROM contract_lines WHERE contract_id=? AND customer_product_id=?',(contract_id,hid)).fetchone():
+            return existing(c,'contracts',contract_id,data)
+    raise ValueError('この商品は着用者の利用契約の対象にありません。')
+
+
+def issue_new_ownership(contract):
+    ownership=(contract.get('default_ownership') or '').strip()
+    if ownership in OWNERS and ownership!='未確認':return ownership
+    if contract.get('service_type') in ('CL','クリーニングのみ'):return '顧客所有'
+    return '自社所有'
 
 
 def resolve_color_choice(personal,contracts,key):
@@ -1093,18 +1139,19 @@ def loan_action(c,data,user,d,row,action):
     today=date.today().isoformat()
     if action=='issue_new' and row is None:
         cid=scope(data,d.get('customer_id'))
-        wearer=existing(c,'wearers',d.get('wearer_id'),data);contract=existing(c,'contracts',d.get('contract_id'),data)
-        if wearer['customer_id']!=cid or contract['customer_id']!=cid:raise ValueError('顧客の異なる制服・着用者・契約を組み合わせることはできません。')
+        wearer=existing(c,'wearers',d.get('wearer_id'),data)
+        if wearer['customer_id']!=cid:raise ValueError('顧客の異なる制服・着用者・契約を組み合わせることはできません。')
         size=text(d.get('size',''),'サイズ',40,True);h,p=handle(data,cid,d.get('customer_product_id'),size,allow_off_master_size=wants_off_master_size(d))
-        ownership=d.get('ownership','未確認')
-        if ownership not in OWNERS:raise ValueError('制服の所有区分を確認してください。')
+        contract=resolve_issue_new_contract(c,data,wearer,h['id'])
+        if contract['customer_id']!=cid:raise ValueError('顧客の異なる制服・着用者・契約を組み合わせることはできません。')
+        ownership=issue_new_ownership(contract)
         notes=text(d.get('notes',''),'備考',2000)
-        barcode=barcode_for_new_unit(c,d.get('barcode',''))
+        barcode=next_issue_auto_barcode(c)
         extras=unit_extra_fields(d)
         unit_id=insert_or_update(c,'units',dict(customer_id=cid,asset_code='PENDING-'+uuid.uuid4().hex,barcode=barcode,customer_product_id=h['id'],product_id=p['id'],size=size,status='待機',acquired_date=day(d.get('acquired_date',''),'登録・取得日'),notes=notes,ownership=ownership,**extras),None)
         c.execute('UPDATE units SET asset_code=? WHERE id=?',('RU-'+str(unit_id).zfill(8),unit_id))
         unit=dict(c.execute('SELECT * FROM units WHERE id=?',(unit_id,)).fetchone())
-        emit(c,cid,'unit',unit_id,'登録',user,dict(d,asset_code=unit['asset_code'],barcode=unit['barcode']))
+        emit(c,cid,'unit',unit_id,'登録',user,dict(d,asset_code=unit['asset_code'],barcode=unit['barcode'],contract_id=contract['id'],ownership=ownership))
         loan_kind='assign' if contract['service_type'] in ('CL','クリーニングのみ') else 'issue'
         result=loan_action(c,data,user,dict(d,unit_id=unit_id,wearer_id=wearer['id'],contract_id=contract['id']),None,loan_kind)
         return dict(ok=True,id=result['id'],unit_id=unit_id,asset_code=unit['asset_code'],barcode=unit['barcode'])
@@ -1708,7 +1755,7 @@ def get(path,data,params):
         contract_refs={r['id']:r['source_ref'] for r in c.execute('SELECT id,source_ref FROM contracts') if r['source_ref']}
         for row in rows:
             if entity=='wearers':
-                row['contracts']=[dict(r) for r in c.execute('SELECT k.id,k.name,k.service_type,k.barcode_color,k.name_color,k.default_ownership FROM contracts k JOIN wearer_contracts w ON w.contract_id=k.id WHERE w.wearer_id=? ORDER BY k.id',(row['id'],))];row['contract_ids']=[k['id'] for k in row['contracts']];enrich_wearer_colors(row);row['sort_reading']=wearer_name_sort_reading(row);row.pop('kana_reading',None)
+                row['contracts']=wearer_contracts_payload(c,row['id']);row['contract_ids']=[k['id'] for k in row['contracts']];enrich_wearer_colors(row);row['sort_reading']=wearer_name_sort_reading(row);row.pop('kana_reading',None)
             if entity=='contracts':
                 row['lines']=[dict(r) for r in c.execute('SELECT * FROM contract_lines WHERE contract_id=? ORDER BY id',(row['id'],))]
                 ref=row.get('source_ref')
