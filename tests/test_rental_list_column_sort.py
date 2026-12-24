@@ -17,6 +17,7 @@ HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 CSS = (ROOT / 'rental_management' / 'style.css').read_text(encoding='utf-8')
 APP_VERSION = '20261225_wearer_leave'
+STYLE_VERSION = '20261225_wearer_roster_focus'
 
 
 class ListColumnSortApiTest(unittest.TestCase):
@@ -49,7 +50,7 @@ class ListColumnSortApiTest(unittest.TestCase):
 
     def test_cache_version_and_sort_hooks(self):
         self.assertIn(f'/rental/app.js?v={APP_VERSION}', HTML)
-        self.assertIn(f'/rental/style.css?v={APP_VERSION}', HTML)
+        self.assertIn(f'/rental/style.css?v={STYLE_VERSION}', HTML)
         self.assertIn('data-sort-key', APP)
         self.assertIn("query.all = 1", APP)
         self.assertIn('sortUniformWearerRows', APP)
