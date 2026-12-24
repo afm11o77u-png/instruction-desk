@@ -109,6 +109,8 @@
   let leaveDialogWearer = null;
   let transferDialogWearer = null;
   let transferListRows = [];
+  let unitTransferTarget = null;
+  let unitTransferWearers = [];
   let uniformsWearerSort = { key: '', dir: '' };
   let uniformsLoanSort = { key: '', dir: '' };
   let rosterSort = { key: '', dir: '' };
@@ -344,6 +346,7 @@
     const show = tab === 'uniforms' && !!selectedCustomerId;
     if (panel) panel.hidden = !show;
     if (unassigned) unassigned.hidden = true;
+    syncBarcodeTransferPanel();
     const reg = $('#register-unassigned');
     if (reg) reg.hidden = !show || !catalog.canWrite;
     syncIssueNewButton();
@@ -2573,6 +2576,9 @@
             : kind === 'returned'
               ? (l.unit_status === '廃棄' ? '<span class="badge discarded-badge">廃棄</span>' : '<span class="badge returned-badge">返却済</span>')
               : '';
+          const transferBtn = catalog.canWrite && kind === 'in_use'
+            ? `<button type="button" data-transfer-unit="${l.unit_id}" data-transfer-barcode="${esc(l.barcode)}">異動</button>`
+            : '';
           return `<tr class="${muted ? 'uniform-row-muted' : ''}">
             <td class="check-cell"><label class="unit-check"><input type="checkbox" data-unit-check value="${l.unit_id}" aria-label="選択"></label></td>
             <td>${esc(l.barcode)}${statusBadge}</td>
@@ -2581,6 +2587,7 @@
             <td><span class="badge">${esc(serviceType || '—')}</span></td>
             <td><button type="button" data-detail-loan="${l.id}">詳細</button>
               ${catalog.canWrite && kind !== 'returned' ? `<button type="button" data-return-loan="${l.id}">${retLabel}</button>` : ''}
+              ${transferBtn}
               <button type="button" data-print-unit="${l.unit_id}">ラベル印刷</button></td>
           </tr>`;
         }).join('') + '</tbody></table>'
@@ -2825,28 +2832,36 @@
         const cancelBtn = catalog.canWrite
           ? `<button type="button" data-cancel-transfer="${row.id}">取消</button>`
           : '';
-        return '<tr data-transfer-row="' + esc(String(row.id)) + '">'
+        const unitKind = row.kind === 'unit';
+        return '<tr data-transfer-row="' + esc(String(row.id)) + '" data-transfer-kind="' + esc(row.kind || 'wearer') + '">'
           + '<td>' + esc(row.customer_name || '') + '</td>'
+          + '<td>' + esc(unitKind ? (row.barcode || '') : '') + '</td>'
           + '<td>' + esc(row.wearer_name || '') + '</td>'
+          + '<td>' + esc(unitKind ? (row.from_wearer_name || '') : '') + '</td>'
+          + '<td>' + esc(unitKind ? (row.to_wearer_name || '') : '') + '</td>'
           + '<td>' + esc(row.transfer_date || '') + '</td>'
           + '<td>' + esc(row.from_site_name || '') + '</td>'
           + '<td>' + esc(row.to_site_name || '') + '</td>'
           + '<td>' + cancelBtn + '</td>'
           + '</tr>';
       }).join('')
-      : '<tr><td colspan="6" class="empty">該当する異動はありません。</td></tr>';
+      : '<tr><td colspan="9" class="empty">該当する異動はありません。</td></tr>';
   }
 
-  async function cancelWearerTransfer(transferId) {
-    const row = transferListRows.find((item) => Number(item.id) === Number(transferId));
+  async function cancelWearerTransfer(transferId, kind) {
+    const row = transferListRows.find((item) => Number(item.id) === Number(transferId) && String(item.kind || 'wearer') === String(kind || item.kind || 'wearer'));
     if (!row || !catalog.canWrite) return;
     const scheduled = pageMode !== 'transfers';
+    const unitKind = row.kind === 'unit';
+    const label = unitKind
+      ? ('バーコード ' + (row.barcode || '') + '（' + (row.from_wearer_name || row.wearer_name || '着用者') + ' → ' + (row.to_wearer_name || '') + '）')
+      : (row.wearer_name || 'この着用者');
     const confirmText = scheduled
-      ? (row.wearer_name || 'この着用者') + 'の異動予定を取り消します。よろしいですか？'
-      : (row.wearer_name || 'この着用者') + 'の異動を取り消します。よろしいですか？';
+      ? label + 'の異動予定を取り消します。よろしいですか？'
+      : label + 'の異動を取り消します。よろしいですか？';
     if (!confirm(confirmText)) return;
     try {
-      await api('/api/rental/wearer_transfer', {
+      await api(unitKind ? '/api/rental/unit_transfer' : '/api/rental/wearer_transfer', {
         action: 'cancel',
         transfer_id: Number(row.id),
       });
@@ -2854,6 +2869,159 @@
       await refresh();
     } catch (e) {
       error(e);
+    }
+  }
+
+  function syncBarcodeTransferPanel() {
+    const panel = $('#barcode-transfer-panel');
+    if (!panel) return;
+    const show = tab === 'uniforms' && !!selectedCustomerId && !!catalog.canWrite;
+    panel.hidden = !show;
+  }
+
+  function resetBarcodeTransferLookup() {
+    const found = $('#barcode-transfer-found');
+    const errorBox = $('#barcode-transfer-lookup-error');
+    if (found) found.hidden = true;
+    if (errorBox) errorBox.textContent = '';
+    unitTransferTarget = null;
+  }
+
+  function unitTransferSummaryText(target) {
+    if (!target) return '';
+    const product = productLabel(target.customer_product_id, target.product_id, '', target.custom_item_name);
+    return 'バーコード ' + (target.barcode || '')
+      + ' ／ 商品 ' + product
+      + ' ／ 今の着用者 ' + (target.wearer_name || '')
+      + ' ／ 今の拠点 ' + (target.site_name || '未設定');
+  }
+
+  async function lookupBarcodeTransfer() {
+    const errorBox = $('#barcode-transfer-lookup-error');
+    const found = $('#barcode-transfer-found');
+    const foundText = $('#barcode-transfer-found-text');
+    if (errorBox) errorBox.textContent = '';
+    if (found) found.hidden = true;
+    unitTransferTarget = null;
+    const barcode = String($('#barcode-transfer-code')?.value || '').trim();
+    if (!barcode) {
+      if (errorBox) errorBox.textContent = 'バーコード番号を入力してください。';
+      return;
+    }
+    try {
+      const result = await api('/api/rental/unit_transfer_lookup?' + new URLSearchParams({
+        customer_id: String(cid()),
+        barcode,
+      }));
+      unitTransferTarget = result;
+      if (foundText) foundText.textContent = unitTransferSummaryText(result);
+      if (found) found.hidden = false;
+    } catch (e) {
+      if (errorBox) errorBox.textContent = e.message || '確認できませんでした。';
+    }
+  }
+
+  function unitTransferSiteChoices(customerId) {
+    return (catalog.sites || []).filter((site) => Number(site.customer_id) === Number(customerId));
+  }
+
+  function closeUnitTransferDialog() {
+    const dlg = $('#unit-transfer-dialog');
+    if (dlg && dlg.open) dlg.close();
+  }
+
+  async function loadUnitTransferWearers(siteId) {
+    const select = $('#unit-transfer-wearer');
+    if (select) select.innerHTML = '<option value="">選択してください</option>';
+    unitTransferWearers = [];
+    if (!siteId || !unitTransferTarget) return;
+    const result = await records('wearers', { site_id: siteId, all: 1 });
+    const currentId = Number(unitTransferTarget.wearer_id);
+    unitTransferWearers = (result.rows || []).filter((wearer) => wearer.status !== '退職' && Number(wearer.id) !== currentId);
+    if (select) {
+      select.innerHTML = '<option value="">選択してください</option>'
+        + unitTransferWearers.map((wearer) => '<option value="' + esc(String(wearer.id)) + '">' + esc(wearer.name || '') + '</option>').join('');
+    }
+  }
+
+  async function openUnitTransferDialog(target) {
+    const dlg = $('#unit-transfer-dialog');
+    if (!dlg || !catalog.canWrite || !target) return;
+    if (target.transfer_scheduled_date) {
+      alert('すでに異動予定があります。先に取り消してください。');
+      return;
+    }
+    unitTransferTarget = target;
+    $('#unit-transfer-summary').textContent = unitTransferSummaryText(target);
+    $('#unit-transfer-date').value = todayIsoDate();
+    const siteSelect = $('#unit-transfer-site');
+    const choices = unitTransferSiteChoices(target.customer_id || selectedCustomerId);
+    if (siteSelect) {
+      siteSelect.innerHTML = '<option value="">選択してください</option>'
+        + choices.map((site) => '<option value="' + esc(String(site.id)) + '">' + esc(site.name || '') + '</option>').join('');
+    }
+    $('#unit-transfer-wearer').innerHTML = '<option value="">選択してください</option>';
+    $('#unit-transfer-error').textContent = '';
+    if (!dlg.open) dlg.showModal();
+    $('#unit-transfer-date')?.focus();
+  }
+
+  async function openUnitTransferFromBarcode(barcode, unitId) {
+    try {
+      const result = await api('/api/rental/unit_transfer_lookup?' + new URLSearchParams({
+        customer_id: String(cid()),
+        barcode: String(barcode || ''),
+      }));
+      if (unitId && Number(result.unit_id) !== Number(unitId)) {
+        throw Error('対象が見つかりません。再読込してください。');
+      }
+      await openUnitTransferDialog(result);
+    } catch (e) {
+      error(e);
+    }
+  }
+
+  async function submitUnitTransfer() {
+    const target = unitTransferTarget;
+    if (!target) return;
+    const dateValue = String($('#unit-transfer-date')?.value || '').trim();
+    const siteValue = String($('#unit-transfer-site')?.value || '').trim();
+    const wearerValue = String($('#unit-transfer-wearer')?.value || '').trim();
+    const errorBox = $('#unit-transfer-error');
+    if (errorBox) errorBox.textContent = '';
+    if (!dateValue) {
+      if (errorBox) errorBox.textContent = '異動日を指定してください。';
+      return;
+    }
+    if (!siteValue) {
+      if (errorBox) errorBox.textContent = '異動先の拠点を選択してください。';
+      return;
+    }
+    if (!wearerValue) {
+      if (errorBox) errorBox.textContent = '異動先の着用者を選択してください。';
+      return;
+    }
+    const siteName = (catalog.sites || []).find((site) => String(site.id) === siteValue)?.name || siteValue;
+    const wearerName = unitTransferWearers.find((wearer) => String(wearer.id) === wearerValue)?.name || wearerValue;
+    const confirmText = 'バーコード ' + (target.barcode || '') + 'を' + dateValue + '付で' + siteName + 'の' + wearerName + 'へ異動します。よろしいですか？';
+    if (!confirm(confirmText)) return;
+    try {
+      await api('/api/rental/unit_transfer', {
+        action: 'transfer',
+        customer_id: cid(),
+        unit_id: Number(target.unit_id),
+        barcode: target.barcode,
+        transfer_date: dateValue,
+        to_site_id: siteValue,
+        to_wearer_id: Number(wearerValue),
+      });
+      closeUnitTransferDialog();
+      resetBarcodeTransferLookup();
+      notice('異動を保存しました。');
+      await refresh();
+    } catch (e) {
+      if (errorBox) errorBox.textContent = e.message || '処理できませんでした。';
+      else error(e);
     }
   }
 
@@ -2956,6 +3124,7 @@
         + sortHeadHtml('roster-dialog', 'relabel', 'ラベル替え')
         + sortHeadHtml('roster-dialog', 'issued', '開始日')
         + sortHeadHtml('roster-dialog', 'returned', '返却日')
+        + (catalog.canWrite && rosterStatusTab === 'in_use' ? '<th></th>' : '')
         + `</tr></thead><tbody>`
         + visible.map((l) => {
           const kind = loanStatusKind(l);
@@ -2980,6 +3149,7 @@
             <td>${l.relabel_needed ? 'あり' : 'なし'}</td>
             <td>${esc(l.issued_date || '')}</td>
             <td>${esc(l.returned_date || '—')}</td>
+            ${catalog.canWrite && kind === 'in_use' ? `<td><button type="button" data-transfer-unit="${l.unit_id}" data-transfer-barcode="${esc(l.barcode)}">異動</button></td>` : ''}
           </tr>`;
         }).join('') + '</tbody></table>'
       : `<p class="empty muted">${emptyText}</p>`;
@@ -4218,7 +4388,13 @@
     }
     if (b.dataset.cancelTransfer) {
       e.stopPropagation();
-      cancelWearerTransfer(Number(b.dataset.cancelTransfer)).catch(error);
+      const rowEl = b.closest('[data-transfer-kind]');
+      cancelWearerTransfer(Number(b.dataset.cancelTransfer), rowEl ? rowEl.dataset.transferKind : 'wearer').catch(error);
+      return;
+    }
+    if (b.dataset.transferUnit) {
+      e.stopPropagation();
+      openUnitTransferFromBarcode(b.dataset.transferBarcode, Number(b.dataset.transferUnit)).catch(error);
       return;
     }
     if (b.dataset.editWearer) {
@@ -4347,6 +4523,26 @@
   $('#wearer-transfer-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     submitWearerTransfer().catch(error);
+  });
+  $('#barcode-transfer-lookup-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    lookupBarcodeTransfer().catch(error);
+  });
+  $('#barcode-transfer-open')?.addEventListener('click', () => {
+    openUnitTransferDialog(unitTransferTarget).catch(error);
+  });
+  $('#unit-transfer-close')?.addEventListener('click', () => closeUnitTransferDialog());
+  $('#unit-transfer-dismiss')?.addEventListener('click', () => closeUnitTransferDialog());
+  $('#unit-transfer-dialog')?.addEventListener('cancel', (e) => {
+    e.preventDefault();
+    closeUnitTransferDialog();
+  });
+  $('#unit-transfer-site')?.addEventListener('change', () => {
+    loadUnitTransferWearers($('#unit-transfer-site')?.value || '').catch(error);
+  });
+  $('#unit-transfer-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    submitUnitTransfer().catch(error);
   });
   $('#search').oninput = (e) => {
     if (e.isComposing) return;
