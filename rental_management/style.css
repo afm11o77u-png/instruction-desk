@@ -309,3 +309,7 @@ button.danger:hover:not(:disabled){background:#fdecea}
   .wearers-list .table-wrap,.wearers-split>.uniforms-panel{max-height:none}
   .wearers-split>.uniforms-panel{margin-top:16px}
 }
+th.sort-head{cursor:pointer;user-select:none}
+th.sort-head:hover{background:#e3eee6}
+th.sort-head[aria-sort="ascending"]::after{content:" ▲";font-size:10px}
+th.sort-head[aria-sort="descending"]::after{content:" ▼";font-size:10px}
