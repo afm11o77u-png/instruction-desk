@@ -2892,6 +2892,33 @@
     return detailResult.rows[0] || rosterRows.find((r) => Number(r.id) === Number(wearerId)) || null;
   }
 
+  function dateInputValue(value) {
+    const text = String(value ?? '').trim();
+    if (!text) return '';
+    let match = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!match) match = text.match(/^(\d{4})[/.](\d{1,2})[/.](\d{1,2})/);
+    if (!match) return '';
+    const year = match[1];
+    const month = String(match[2]).padStart(2, '0');
+    const day = String(match[3]).padStart(2, '0');
+    const iso = year + '-' + month + '-' + day;
+    const parsed = new Date(iso + 'T00:00:00Z');
+    if (Number.isNaN(parsed.getTime())) return '';
+    if (parsed.getUTCFullYear() !== Number(year) || (parsed.getUTCMonth() + 1) !== Number(month) || parsed.getUTCDate() !== Number(day)) return '';
+    return iso;
+  }
+
+  function wearerStartDateInputValue(wearer) {
+    const start = String(wearer?.service_start_date ?? '').trim();
+    if (start) return dateInputValue(start);
+    return dateInputValue(wearer?.joined_date);
+  }
+
+  async function loadWearerForEditor(wearerId) {
+    const detailResult = await records('wearers', { id: wearerId });
+    return detailResult.rows[0] || null;
+  }
+
   async function openWearerRosterDetail(id) {
     const wearerId = Number(id);
     if (!wearerId) return;
@@ -2914,9 +2941,7 @@
   async function openWearerRosterEditor(id) {
     const wearerId = Number(id);
     if (!wearerId || !catalog.canWrite) return;
-    const wearer = await loadFullWearer(wearerId);
-    if (!wearer) throw Error('着用者を確認できません。');
-    openEditor('wearer', wearer);
+    await openEditor('wearer', { id: wearerId });
   }
 
   async function exportWearerRosterExcel() {
@@ -3356,6 +3381,16 @@
       location.href = sharedContractUrl(row?.source_ref);
       return;
     }
+    if (entity === 'wearer' && row && row.id) {
+      try {
+        const loaded = await loadWearerForEditor(row.id);
+        if (!loaded) throw Error('着用者を確認できません。');
+        row = loaded;
+      } catch (e) {
+        error(e);
+        return;
+      }
+    }
     lookupTicket++;
     clearTimeout(lookupTimer);
     editor = { entity, row, action, unit };
@@ -3389,8 +3424,8 @@
         + field('部署', 'department', r.department, 'text', 'maxlength="100"')
         + '<div class="wide"><p>利用する契約（複数選択可）</p><div id="wearer-contracts"></div></div>'
         + '<label>在籍状態<select name="status">' + ['在籍', '休止', '退職'].map((x) => '<option>' + x + '</option>').join('') + '</select></label>'
-        + field('開始日', 'service_start_date', r.service_start_date || r.joined_date || '', 'date')
-        + field('退職日', 'left_date', r.left_date, 'date')
+        + field('開始日', 'service_start_date', wearerStartDateInputValue(r), 'date')
+        + field('退職日', 'left_date', dateInputValue(r.left_date), 'date')
         + field('サイズ情報', 'size_notes', r.size_notes, 'text', 'maxlength="500" placeholder="例：白衣M、パンツL"')
         + field('バーコードの色', 'barcode_color', r.barcode_color || '', 'text', 'maxlength="40" placeholder="空欄なら契約の初期値"')
         + field('ネームの色', 'name_color', r.name_color || '', 'text', 'maxlength="40" placeholder="空欄なら契約の初期値"')
@@ -3957,22 +3992,7 @@
     }
     if (b.dataset.editWearer) {
       e.stopPropagation();
-      const wearerId = Number(b.dataset.editWearer);
-      const listed = rows.find((x) => Number(x.id) === wearerId);
-      if (listed && wearerHasFullDetail(listed)) {
-        openEditor('wearer', listed);
-        return;
-      }
-      const cached = cachedWearerView(wearerId);
-      if (cached && cached.complete && cached.wearer) {
-        openEditor('wearer', cached.wearer);
-        return;
-      }
-      if (selectedWearer && Number(selectedWearer.id) === wearerId && wearerHasFullDetail(selectedWearer)) {
-        openEditor('wearer', selectedWearer);
-        return;
-      }
-      openWearerRosterEditor(wearerId).catch(error);
+      openWearerRosterEditor(Number(b.dataset.editWearer)).catch(error);
       return;
     }
     if (b.dataset.rosterStatus) {
