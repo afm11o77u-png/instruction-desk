@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261225_contract_pop_issue_popup">
+  <link rel="stylesheet" href="/rental/style.css?v=20261225_wearer_site_transfer">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261213_ws_registry">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -29,6 +29,8 @@
           <a data-tab="home" href="/rental">概要</a>
           <a data-tab="wearers_roster" href="/rental/wearers">着用者一覧</a>
           <a data-tab="uniforms" href="/rental/uniforms">バーコード発行</a>
+          <a data-tab="transfer_schedules" href="/rental/transfer-schedules">異動予定</a>
+          <a data-tab="transfers" href="/rental/transfers">異動一覧</a>
         </div>
         <a id="menu-legacy-import" href="#legacy-import" hidden>データ取込</a>
       </nav>
@@ -114,6 +116,30 @@
             <button id="wearer-reset-open" class="danger" type="button">着用者・バーコード・貸与を全消去</button>
           </div>
         </section>
+
+      <section id="transfer-workspace" hidden>
+        <div class="section-title">
+          <div>
+            <h2 id="transfer-list-title">異動予定</h2>
+            <p id="transfer-list-lead" class="muted">まだ反映していない異動予定を、閲覧できる顧客分表示します。</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>顧客</th>
+                <th>着用者</th>
+                <th>異動日</th>
+                <th>異動前の拠点</th>
+                <th>異動先の拠点</th>
+                <th>取消</th>
+              </tr>
+            </thead>
+            <tbody id="transfer-list-rows"></tbody>
+          </table>
+        </div>
+      </section>
 
       <section id="customer-workspace" hidden>
         <div id="customer-empty" class="customer-empty">
@@ -318,6 +344,32 @@
     <div id="wearer-roster-dialog-loans" class="table-wrap"></div>
   </dialog>
 
+  <dialog id="wearer-transfer-dialog" aria-labelledby="wearer-transfer-title">
+    <div class="dialog-header">
+      <div>
+        <p class="eyebrow">WEARER TRANSFER</p>
+        <h2 id="wearer-transfer-title">異動</h2>
+      </div>
+      <button id="wearer-transfer-close" type="button" aria-label="閉じる">×</button>
+    </div>
+    <form id="wearer-transfer-form">
+      <div class="wearer-leave-body">
+        <p id="wearer-transfer-name"></p>
+        <label>異動日
+          <input id="wearer-transfer-date" type="date" required>
+        </label>
+        <label>異動先の拠点
+          <select id="wearer-transfer-site" required></select>
+        </label>
+        <p id="wearer-transfer-error" class="form-error" role="alert"></p>
+      </div>
+      <div class="dialog-footer">
+        <button id="wearer-transfer-dismiss" type="button">キャンセル</button>
+        <button id="wearer-transfer-submit" class="primary" type="submit">保存する</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="wearer-leave-dialog" aria-labelledby="wearer-leave-title">
     <div class="dialog-header">
       <div>
@@ -506,7 +558,7 @@
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261222_sync_wearer_contracts"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
-  <script src="/rental/app.js?v=20261225_contract_pop_issue_popup"></script>
+  <script src="/rental/app.js?v=20261225_wearer_site_transfer"></script>
   <script src="/workspace-switcher.js?v=20261213_ws_registry"></script>
   <script src="/view-as-banner.js"></script>
 </body>
