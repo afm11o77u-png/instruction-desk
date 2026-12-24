@@ -562,6 +562,7 @@
     if (tabs) tabs.hidden = true;
     if (active) active.innerHTML = '<p class="empty muted">読み込み中...</p>';
     if (issue) { issue.hidden = true; issue.innerHTML = ''; }
+    closeIssueNewDialog();
   }
   function normalize(s) {
     return String(s).normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim();
@@ -2457,6 +2458,7 @@
       if (tabs) tabs.hidden = true;
       active.innerHTML = '<p class="empty muted">左の一覧から着用者をクリックしてください。</p>';
       if (issue) { issue.hidden = true; issue.innerHTML = ''; }
+      closeIssueNewDialog();
       syncIssueNewButton();
       return;
     }
@@ -2479,6 +2481,7 @@
       if (tabs) tabs.hidden = true;
       active.innerHTML = '<p class="empty muted">読み込み中...</p>';
       if (issue) { issue.hidden = true; issue.innerHTML = ''; }
+      closeIssueNewDialog();
       syncUnitsPrintBar();
       return;
     }
@@ -3024,25 +3027,35 @@
     }
   }
 
+  function closeIssueNewDialog() {
+    const dlg = $('#issue-new-dialog');
+    const body = $('#issue-new-body');
+    if (body) body.innerHTML = '';
+    if (dlg?.open) dlg.close();
+    const box = $('#uniforms-issue');
+    if (box) { box.hidden = true; box.innerHTML = ''; }
+  }
+
   async function showIssueForm(mode) {
     if (!catalog.canWrite || !selectedWearer) return;
     const box = $('#uniforms-issue');
-    if (!box) return;
+    if (box) { box.hidden = true; box.innerHTML = ''; }
     const contracts = selectedWearer.contracts || [];
     if (!contracts.length) {
       notice('先に着用者へ利用契約を付けてください。');
       return;
     }
-    box.hidden = false;
     if (mode === 'new') {
+      const dlg = $('#issue-new-dialog');
+      const body = $('#issue-new-body');
+      if (!dlg || !body) return;
       const wearer = await wearerForIssueForm();
       const issueContracts = wearer.contracts || [];
       if (!issueContracts.length) {
         notice('先に着用者へ利用契約を付けてください。');
         return;
       }
-      box.innerHTML = `<h4>新規発行</h4>
-        <form id="issue-new-form" class="fields">
+      body.innerHTML = `<form id="issue-new-form" class="fields">
           <label>開始日<input name="issued_date" type="date" value="${today()}" required></label>
           <label class="wide">商品・加工<select name="customer_product_id" required>${wearerIssueProductOptions(wearer)}</select></label>
           <p class="wide muted" id="issue-product-service" hidden></p>
@@ -3075,7 +3088,7 @@
       productSelect.onchange = syncProduct;
       sizeSelect.onchange = () => syncOffMasterSizeFields(form);
       syncProduct();
-      $('#issue-cancel').onclick = () => { box.hidden = true; box.innerHTML = ''; };
+      $('#issue-cancel').onclick = () => { closeIssueNewDialog(); };
       form.onsubmit = async (e) => {
         e.preventDefault();
         if (busy) return;
@@ -3092,8 +3105,8 @@
             issued_date: values.issued_date,
             notes: values.notes || ''
           });
+          closeIssueNewDialog();
           notice('制服を登録し、渡しました。バーコード：' + result.barcode);
-          box.hidden = true; box.innerHTML = '';
           await refresh();
           try {
             const unit = (await records('units', { id: result.unit_id })).rows[0];
@@ -3103,7 +3116,10 @@
           $('#issue-form-error').textContent = err.message;
         } finally { busy = false; }
       };
+      if (!dlg.open) dlg.showModal();
     } else {
+      if (!box) return;
+      box.hidden = false;
       box.innerHTML = `<h4>既存個体を渡す</h4>
         <form id="issue-existing-form" class="fields">
           <label>適用する契約<select name="contract_id" required>${contracts.map((k) => `<option value="${k.id}" data-service="${esc(k.service_type)}">${esc(k.name)} / ${esc(k.service_type)}</option>`).join('')}</select></label>
@@ -4060,6 +4076,13 @@
   });
   $('#wearer-roster-detail-close')?.addEventListener('click', () => {
     $('#wearer-roster-detail-dialog')?.close();
+  });
+  $('#issue-new-dialog-close')?.addEventListener('click', () => closeIssueNewDialog());
+  $('#issue-new-dialog')?.addEventListener('close', () => {
+    const body = $('#issue-new-body');
+    if (body) body.innerHTML = '';
+    const box = $('#uniforms-issue');
+    if (box) { box.hidden = true; box.innerHTML = ''; }
   });
   $('#wearer-leave-close')?.addEventListener('click', () => closeWearerLeaveDialog());
   $('#wearer-leave-dismiss')?.addEventListener('click', () => closeWearerLeaveDialog());
