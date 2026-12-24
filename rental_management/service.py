@@ -1608,11 +1608,6 @@ def roster_product_code(data, product_id, customer_product_id=None):
     return str((product or {}).get('code') or '').strip()
 
 
-def format_roster_wash_label(counts):
-    values=sorted({int(c) for c in (counts or []) if c is not None and str(c).strip()!=''})
-    return ' / '.join(str(v) for v in values)
-
-
 def roster_inseam_present(value):
     if value is None:
         return False
@@ -1688,7 +1683,7 @@ def wearer_roster(path, data, params):
                 contracts_by.setdefault(row['wearer_id'], []).append(dict(id=row['id'], name=row['name'], service_type=row['service_type']))
             for row in c.execute(
                 'SELECT l.id AS loan_id,l.issued_date,l.wearer_id,u.customer_product_id,u.product_id,u.size,'
-                'u.custom_item_key,u.custom_item_name,u.wash_count,u.inseam_cm '
+                'u.custom_item_key,u.custom_item_name,u.inseam_cm '
                 'FROM loans l JOIN units u ON u.id=l.unit_id '
                 'WHERE l.wearer_id IN ('+placeholders+') AND l.returned_date IS NULL AND IFNULL(u.unreturned,0)=0',
                 ids,
@@ -1714,23 +1709,19 @@ def wearer_roster(path, data, params):
                     unit.get('customer_product_id'), wearer.get('customer_id'),
                 )
                 code=roster_product_code(data, unit.get('product_id'), unit.get('customer_product_id'))
-                bucket=grouped.setdefault(key, dict(key=key, name=name, code=code, sizes={}, count=0, wash_counts=[]))
+                bucket=grouped.setdefault(key, dict(key=key, name=name, code=code, sizes={}, count=0))
                 size=str(unit.get('size') or '').strip() or '（未設定）'
                 bucket['sizes'][size]=bucket['sizes'].get(size, 0)+1
                 bucket['count']+=1
-                wash=unit.get('wash_count')
-                bucket['wash_counts'].append(0 if wash in (None, '') else int(wash))
                 if key not in product_seen:
                     product_seen.add(key)
                     product_order.append(dict(key=key, name=name, code=code))
             items=[]
             for key, bucket in grouped.items():
                 sizes=[dict(size=size, count=count) for size, count in sorted(bucket['sizes'].items(), key=lambda item: item[0])]
-                wash_counts=sorted(set(bucket['wash_counts']))
                 items.append(dict(
                     key=key, name=bucket['name'], code=bucket.get('code') or '',
                     sizes=sizes, count=bucket['count'], size_label=format_roster_size_cell(sizes),
-                    wash_counts=wash_counts, wash_label=format_roster_wash_label(wash_counts),
                 ))
             items.sort(key=lambda item: (item['name'], item['key']))
             rows.append(dict(

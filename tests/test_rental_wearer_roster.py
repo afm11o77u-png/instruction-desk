@@ -159,7 +159,7 @@ class WearerRosterServiceTest(unittest.TestCase):
         self.assertEqual(r.format_roster_size_cell([dict(size='L', count=3)]), 'L')
         self.assertEqual(r.format_roster_size_cell([dict(size='M', count=2), dict(size='L', count=1)]), 'M(2), L(1)')
 
-    def test_wash_inseam_and_product_code(self):
+    def test_inseam_and_product_code(self):
         self.data['products'].append(dict(id=3, code='', name='カスタム相当', color='', sizes=['F']))
         self.data['handles'].append(dict(id=12, customer_id=1, product_id=3, embroidery=''))
         contract = self.save(dict(
@@ -207,10 +207,9 @@ class WearerRosterServiceTest(unittest.TestCase):
         by_name = {row['name']: row for row in roster['rows']}
         sales = by_name['営業太郎']
         items = {item['name']: item for item in sales['items']}
-        self.assertEqual(items['作業白衣']['wash_label'], '0 / 3 / 5')
-        self.assertEqual(items['作業白衣']['wash_counts'], [0, 3, 5])
-        self.assertEqual(items['パンツ']['wash_label'], '2')
-        self.assertEqual(items['カスタム相当']['wash_label'], '1')
+        for item in sales['items'] + by_name['総務花子']['items']:
+            self.assertNotIn('wash_label', item)
+            self.assertNotIn('wash_counts', item)
         self.assertEqual({item['name'] for item in by_name['総務花子']['items']}, {'作業白衣'})
         self.assertNotIn('パンツ', {item['name'] for item in by_name['総務花子']['items']})
         self.assertEqual(sales['inseam_cm'], 76)

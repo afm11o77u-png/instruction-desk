@@ -272,8 +272,6 @@ button.danger:hover:not(:disabled){background:#fdecea}
 .wearers-roster-wrap th.roster-product-group .roster-product-name{display:block}
 .wearers-roster-wrap th.roster-product-group .roster-product-code{display:block;font-size:10px;font-weight:normal;line-height:1.2;overflow-wrap:anywhere;word-break:break-word;max-width:100%}
 .wearers-roster-wrap th.roster-subhead,.wearers-roster-wrap .roster-size-col,.wearers-roster-wrap .roster-count-col{text-align:center;padding:6px 6px}
-.wearers-roster-wrap td.roster-size-col{position:relative}
-.wearers-roster-wrap .roster-wash{position:absolute;top:1px;right:2px;font-size:9px;line-height:1;color:#5b6b63;font-weight:normal;white-space:nowrap}
 .wearers-roster-wrap th.roster-product-group,.wearers-roster-wrap th.roster-size-col,.wearers-roster-wrap td.roster-size-col{border-left:2px solid #c9d8cf}
 .wearers-roster-wrap th.roster-count-col,.wearers-roster-wrap td.roster-count-col{border-left:1px solid #e3ebe5}
 .wearers-roster-wrap .product-group-alt{background:rgba(35,108,74,0.04)}
