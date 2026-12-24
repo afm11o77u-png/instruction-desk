@@ -541,7 +541,7 @@
     ]);
     const wearer = detail.rows[0] || null;
     if (!wearer) return { wearer: null, loans: [], complete: false };
-    const view = { wearer, loans, complete: true };
+    const view = { wearer, loans: loans.rows || [], complete: true };
     wearerViewCache.set(key, view);
     return view;
   }
