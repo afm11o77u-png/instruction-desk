@@ -137,7 +137,7 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_issue_new_contract_products'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_wearer_edit_initial_values'))
   assert.ok(!CSS.includes('#wearers-roster-rows tr[data-roster-wearer]:focus{outline:2px solid #287050'))
   assert.ok(CSS.includes('#wearers-roster-rows tr[data-roster-wearer]:focus td{box-shadow:inset 0 2px 0 #287050,inset 0 -2px 0 #287050}'))
   assert.ok(CSS.includes('#wearers-roster-rows tr[data-roster-wearer]:hover td{background:#e7f3ea}'))

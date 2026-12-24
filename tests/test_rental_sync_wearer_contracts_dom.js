@@ -144,8 +144,8 @@ async function boot(search, { canWrite = true, preview = null } = {}) {
   assert.ok(HTML_RAW.includes('id="wearer-contract-sync"'))
   assert.ok(HTML_RAW.includes('利用契約を再同期'))
   assert.ok(HTML_RAW.includes('id="wearer-contract-sync-dialog"'))
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_issue_new_contract_products'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_issue_new_contract_products'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_wearer_edit_initial_values'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_wearer_edit_initial_values'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
 
   const uniforms = await boot('/rental/uniforms?customer_id=1')
