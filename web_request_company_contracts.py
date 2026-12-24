@@ -22,18 +22,28 @@ def _uniform_identity(uniform):
     return ('name', str(uniform.get('display_name') or '').strip().casefold())
 
 
+def _qty_key(value):
+    if value in (None, ''):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return value
+
+
 def contract_content_key(contract):
-    """同じ内容の契約かどうか。契約名・取引区分・契約形態・制服で判断する。"""
+    """同じ内容の契約かどうか。契約名・取引区分・契約形態・制服の種類と枚数・標準枚数で判断する。"""
     uniforms = []
     for uniform in (contract or {}).get('uniforms') or []:
         ident = _uniform_identity(uniform)
         if ident:
-            uniforms.append(ident)
+            uniforms.append(ident + (_qty_key(uniform.get('default_qty')),))
     uniforms.sort()
     return (
         str((contract or {}).get('name') or '').strip(),
         str((contract or {}).get('service_type') or 'レンタル'),
         str((contract or {}).get('kind') or ''),
+        _qty_key((contract or {}).get('default_qty')),
         tuple(uniforms),
     )
 

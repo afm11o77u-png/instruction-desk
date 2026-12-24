@@ -173,6 +173,48 @@ class CompanyContractsTest(unittest.TestCase):
         self.assertEqual(stored['departments'][1]['contract_ids'], [shared_id])
         self.assertEqual(len(stored['company_contracts']), 2)
 
+    def test_different_qty_legacy_contracts_stay_separate(self):
+        cfg = web.default_config()
+        cfg['primary_user_id'] = 2
+        three = dummy_contract('k-qty-3', '共通レンタル')
+        two = dummy_contract('k-qty-2', '共通レンタル', [dict(
+            id='k-qty-2-u', customer_product_id=10, display_name='作業白衣', description='',
+            default_qty=2, sort_order=1, photo='', active=True,
+        )])
+        two['default_qty'] = 2
+        cfg['departments'] = [
+            dict(id='dep-a', name='製造部', contracts=[three]),
+            dict(id='dep-b', name='営業部', contracts=[two]),
+        ]
+        self.library_save(cfg)
+        incoming = copy.deepcopy(self.stored_library())
+        incoming['company_contracts'] = []
+        self.library_save(incoming)
+        stored = self.stored_library()
+        self.assertEqual(len(stored['company_contracts']), 2)
+        by_id = {k['id']: k for k in stored['company_contracts']}
+        self.assertEqual(stored['departments'][0]['contract_ids'], ['k-qty-3'])
+        self.assertEqual(stored['departments'][1]['contract_ids'], ['k-qty-2'])
+        self.assertEqual(by_id['k-qty-3']['default_qty'], 3)
+        self.assertEqual(by_id['k-qty-3']['uniforms'][0]['default_qty'], 3)
+        self.assertEqual(by_id['k-qty-2']['default_qty'], 2)
+        self.assertEqual(by_id['k-qty-2']['uniforms'][0]['default_qty'], 2)
+
+        same_contract_qty = dummy_contract('k-uqty-2', '共通レンタル', [dict(
+            id='k-uqty-2-u', customer_product_id=10, display_name='作業白衣', description='',
+            default_qty=2, sort_order=1, photo='', active=True,
+        )])
+        cfg2 = web.default_config()
+        cfg2['primary_user_id'] = 2
+        cfg2['departments'] = [
+            dict(id='dep-a', name='製造部', contracts=[dummy_contract('k-uqty-3', '共通レンタル')]),
+            dict(id='dep-b', name='営業部', contracts=[same_contract_qty]),
+        ]
+        promoted = company.promote_legacy_department_contracts(dict(cfg2, company_contracts=[]))
+        self.assertEqual(len(promoted['company_contracts']), 2)
+        self.assertEqual(promoted['departments'][0]['contract_ids'], ['k-uqty-3'])
+        self.assertEqual(promoted['departments'][1]['contract_ids'], ['k-uqty-2'])
+
     def test_js_promote_keeps_legacy_contracts_with_dummy_data(self):
         import subprocess
         js = Path(__file__).resolve().parents[1].joinpath('request-web.js').read_text(encoding='utf-8')
@@ -201,14 +243,26 @@ const merged={
   company_contracts:[],
   departments:[
     {id:'dep-a',name:'製造部',contracts:[
-      {id:'k-shared-a',name:'共通レンタル',kind:'個人レンタル',service_type:'レンタル',uniforms:[{id:'ua',customer_product_id:10,display_name:'作業白衣'}]}
+      {id:'k-shared-a',name:'共通レンタル',kind:'個人レンタル',service_type:'レンタル',default_qty:3,uniforms:[{id:'ua',customer_product_id:10,display_name:'作業白衣',default_qty:3}]}
     ]},
     {id:'dep-b',name:'営業部',contracts:[
-      {id:'k-shared-b',name:'共通レンタル',kind:'個人レンタル',service_type:'レンタル',uniforms:[{id:'ub',customer_product_id:10,display_name:'作業白衣'}]}
+      {id:'k-shared-b',name:'共通レンタル',kind:'個人レンタル',service_type:'レンタル',default_qty:3,uniforms:[{id:'ub',customer_product_id:10,display_name:'作業白衣',default_qty:3}]}
     ]}
   ]
 };
 promoteLegacyContracts(merged);
+const differentQty={
+  company_contracts:[],
+  departments:[
+    {id:'dep-a',name:'製造部',contracts:[
+      {id:'k-qty-3',name:'共通レンタル',kind:'個人レンタル',service_type:'レンタル',default_qty:3,uniforms:[{id:'u3',customer_product_id:10,display_name:'作業白衣',default_qty:3}]}
+    ]},
+    {id:'dep-b',name:'営業部',contracts:[
+      {id:'k-qty-2',name:'共通レンタル',kind:'個人レンタル',service_type:'レンタル',default_qty:2,uniforms:[{id:'u2',customer_product_id:10,display_name:'作業白衣',default_qty:2}]}
+    ]}
+  ]
+};
+promoteLegacyContracts(differentQty);
 process.stdout.write(JSON.stringify({
   names:cfg.company_contracts.map(k=>k.name),
   fee:cfg.company_contracts.find(k=>k.name==='製造CL').uniforms[0].cleaning_fee,
@@ -216,7 +270,10 @@ process.stdout.write(JSON.stringify({
   depB:cfg.departments[1].contract_ids,
   mergedNames:merged.company_contracts.map(k=>k.name),
   mergedA:merged.departments[0].contract_ids,
-  mergedB:merged.departments[1].contract_ids
+  mergedB:merged.departments[1].contract_ids,
+  differentCount:differentQty.company_contracts.length,
+  differentA:differentQty.departments[0].contract_ids,
+  differentB:differentQty.departments[1].contract_ids
 }));
 '''
         result = subprocess.run(['node', '-e', script], check=True, capture_output=True, text=True, encoding='utf-8')
@@ -228,6 +285,9 @@ process.stdout.write(JSON.stringify({
         self.assertEqual(got['mergedNames'], ['共通レンタル'])
         self.assertEqual(got['mergedA'], got['mergedB'])
         self.assertEqual(len(got['mergedA']), 1)
+        self.assertEqual(got['differentCount'], 2)
+        self.assertEqual(got['differentA'], ['k-qty-3'])
+        self.assertEqual(got['differentB'], ['k-qty-2'])
 
     def test_records_returns_one_row_per_company_contract_without_scope(self):
         import web_request_organizations as org
