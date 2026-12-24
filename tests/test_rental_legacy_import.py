@@ -1716,7 +1716,7 @@ class LegacyImportTest(unittest.TestCase):
         app = (root / 'rental_management' / 'app.js').read_text(encoding='utf-8')
         self.assertNotIn('name="legacy-department-source"', html)
         self.assertNotIn('legacy-dept-source', html)
-        self.assertIn('/rental/app.js?v=20261224_wearer_view', html)
+        self.assertIn('/rental/app.js?v=20261224_wearer_view_gojuon', html)
         self.assertIn('/rental/style.css?v=20261223_site_summary', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertNotIn('legacyDepartmentSource', app)
