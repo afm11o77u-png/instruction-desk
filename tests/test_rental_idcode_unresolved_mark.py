@@ -10,8 +10,8 @@ HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 CSS = (ROOT / 'rental_management' / 'style.css').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_idcode_unresolved_mark.js'
-APP_VERSION = '20261225_barcode_unit_transfer'
-STYLE_VERSION = '20261225_barcode_unit_transfer'
+APP_VERSION = '20261225_uniform_screen_bundle'
+STYLE_VERSION = '20261225_uniform_screen_bundle'
 
 
 def _ensure_jsdom() -> None:

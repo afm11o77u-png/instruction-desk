@@ -269,6 +269,60 @@ def _site_key(value):
     return str(value)
 
 
+def _site_display_name(data,site_id):
+    key=_site_key(site_id)
+    if not key:return ''
+    for site in data.get('sites') or []:
+        if _site_key(site.get('id'))==key:return str(site.get('name') or '')
+    return ''
+
+
+def _wearer_display_name(c,wearer_id):
+    row=c.execute('SELECT name FROM wearers WHERE id=?',(wearer_id,)).fetchone()
+    return (row['name'] if row else '') or ''
+
+
+def loan_transfer_history(c,loan,data):
+    """反映済みで取り消していない異動を古い順に返す。機能追加前の異動は記録がない。"""
+    records=[]
+    wearer_ids=set()
+    if loan.get('wearer_id'):wearer_ids.add(int(loan['wearer_id']))
+    unit_id=loan.get('unit_id')
+    if unit_id and _unit_transfers_ready(c):
+        for row in c.execute(
+            "SELECT * FROM unit_transfers WHERE unit_id=? AND status='applied' ORDER BY transfer_date,id",
+            (unit_id,),
+        ):
+            item=dict(row)
+            wearer_ids.add(int(item['from_wearer_id']))
+            wearer_ids.add(int(item['to_wearer_id']))
+            records.append(dict(
+                kind='unit',id=item['id'],transfer_date=item['transfer_date'],
+                from_wearer_id=item['from_wearer_id'],to_wearer_id=item['to_wearer_id'],
+                from_wearer_name=_wearer_display_name(c,item['from_wearer_id']),
+                to_wearer_name=_wearer_display_name(c,item['to_wearer_id']),
+                from_site_id=item.get('from_site_id'),to_site_id=item.get('to_site_id'),
+                from_site_name=_site_display_name(data,item.get('from_site_id')),
+                to_site_name=_site_display_name(data,item.get('to_site_id')),
+            ))
+    if wearer_ids and _wearer_transfers_ready(c):
+        placeholders=','.join('?' for _ in wearer_ids)
+        for row in c.execute(
+            "SELECT * FROM wearer_transfers WHERE wearer_id IN ("+placeholders+") AND status='applied' ORDER BY transfer_date,id",
+            tuple(wearer_ids),
+        ):
+            item=dict(row)
+            records.append(dict(
+                kind='wearer',id=item['id'],transfer_date=item['transfer_date'],
+                wearer_id=item['wearer_id'],
+                from_site_id=item.get('from_site_id'),to_site_id=item.get('to_site_id'),
+                from_site_name=_site_display_name(data,item.get('from_site_id')),
+                to_site_name=_site_display_name(data,item.get('to_site_id')),
+            ))
+    records.sort(key=lambda item:(item.get('transfer_date') or '',0 if item.get('kind')=='wearer' else 1,item.get('id') or 0))
+    return records
+
+
 def _wearer_transfers_ready(c):
     tables={r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     return 'wearer_transfers' in tables
@@ -1975,7 +2029,6 @@ def loan_action(c,data,user,d,row,action):
         if len({unit['customer_id'],wearer['customer_id'],contract['customer_id']})!=1:raise ValueError('顧客の異なる制服・着用者・契約を組み合わせることはできません。')
         relation_type='着用登録' if action=='assign' else '貸与'
         if (contract['service_type'] in ('CL','クリーニングのみ'))!=(action=='assign'):raise ValueError('クリーニングのみの契約は着用登録、レンタル契約は貸与を選択してください。')
-        if action=='assign' and unit['ownership']=='未確認':raise ValueError('着用登録の前に制服の所有区分を確認してください。')
         links=[r[0] for r in c.execute('SELECT contract_id FROM wearer_contracts WHERE wearer_id=?',(wearer['id'],))]
         if contract['id'] not in links:raise ValueError('着用者の利用契約に、この契約を登録してください。')
         issued=day(d.get('issued_date',today),'開始日',True)
@@ -1990,6 +2043,13 @@ def loan_action(c,data,user,d,row,action):
         ident=c.execute('INSERT INTO loans(customer_id,unit_id,wearer_id,contract_id,issued_date,issued_snapshot,created_at,updated_at,relation_type) VALUES(?,?,?,?,?,?,?,?,?)',(unit['customer_id'],unit['id'],wearer['id'],contract['id'],issued,json.dumps(snapshot,ensure_ascii=False),now,now,relation_type)).lastrowid
         c.execute('UPDATE units SET version=version+1,updated_at=? WHERE id=?',(now,unit['id']))
         emit(c,unit['customer_id'],'unit',unit['id'],relation_type,user,dict(loan_id=ident,wearer_id=wearer['id'],contract_id=contract['id'],date=issued));return dict(ok=True,id=ident)
+    if action=='mark_unreturned' and row:
+        if row['returned_date']:raise ValueError('この貸与は返却済みです。')
+        now=datetime.now().isoformat(timespec='seconds')
+        c.execute('UPDATE units SET unreturned=1,version=version+1,updated_at=? WHERE id=?',(now,row['unit_id']))
+        c.execute('UPDATE loans SET version=version+1,updated_at=? WHERE id=?',(now,row['id']))
+        emit(c,row['customer_id'],'unit',row['unit_id'],'未返却',user,dict(loan_id=row['id'],wearer_id=row['wearer_id']))
+        return dict(ok=True,id=row['id'])
     if action in ('return','unassign') and row:
         if (row['relation_type']=='着用登録')!=(action=='unassign'):raise ValueError('着用登録は着用解除、貸与は返却を選択してください。')
         if row['returned_date']:raise ValueError('この貸与は返却済みです。')
@@ -2539,7 +2599,7 @@ def get(path,data,params):
         joins='';extra=''
         if entity=='units':joins=' LEFT JOIN loans l ON l.unit_id=t.id AND l.returned_date IS NULL LEFT JOIN wearers w ON w.id=l.wearer_id';extra=',l.id AS loan_id,l.wearer_id,l.relation_type,w.name AS wearer_name,w.employee_code AS wearer_employee_code,w.department AS wearer_department,w.site_id AS wearer_site_id,w.name_label AS wearer_name_label'
         if entity=='wearers':extra=',(SELECT count(*) FROM loans l JOIN units u ON u.id=l.unit_id WHERE l.wearer_id=t.id AND l.returned_date IS NULL AND IFNULL(u.unreturned,0)=0) AS loan_count'
-        if entity=='loans':joins=' JOIN units u ON u.id=t.unit_id JOIN wearers w ON w.id=t.wearer_id JOIN contracts k ON k.id=t.contract_id';extra=',u.asset_code,u.barcode,u.product_id,u.customer_product_id,u.size,u.inseam_cm,u.wash_count,u.branch_no,u.relabel_needed,u.unreturned,u.status AS unit_status,u.custom_item_key,u.custom_item_name,w.name AS wearer_name,w.employee_code,w.name_label AS wearer_name_label,k.name AS contract_name,k.service_type AS contract_service_type'
+        if entity=='loans':joins=' JOIN units u ON u.id=t.unit_id JOIN wearers w ON w.id=t.wearer_id JOIN contracts k ON k.id=t.contract_id';extra=',u.asset_code,u.barcode,u.product_id,u.customer_product_id,u.size,u.inseam_cm,u.wash_count,u.branch_no,u.relabel_needed,u.unreturned,u.status AS unit_status,u.custom_item_key,u.custom_item_name,w.name AS wearer_name,w.employee_code,w.name_label AS wearer_name_label,w.notes AS wearer_notes,k.name AS contract_name,k.service_type AS contract_service_type'
         if entity=='wearers' and not ident:
             matched=[dict(r) for r in c.execute('SELECT t.*'+extra+' FROM '+from_table+joins+' WHERE '+where,args)]
             _fill_missing_kana_readings(c,matched)
@@ -2585,6 +2645,7 @@ def get(path,data,params):
                 row['issued_snapshot']=json.loads(row['issued_snapshot']) if ident else None
                 ref=contract_refs.get(row.get('contract_id'))
                 row['contract_display_name']=(display_by_ref.get(ref) or {}).get(row.get('customer_product_id'),'') if ref else ''
+                if ident:row['transfer_records']=loan_transfer_history(c,row,data)
             if entity=='units' and row.get('loan_id'):
                 loan=c.execute('SELECT contract_id FROM loans WHERE id=?',(row['loan_id'],)).fetchone()
                 if loan:
