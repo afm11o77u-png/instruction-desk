@@ -62,7 +62,14 @@ td.check-cell{width:36px;text-align:center;padding-right:4px}
 .uniform-row-muted{opacity:.72;background:#f7f8f6}
 .badge.unreturned-badge{background:#f3ead8;color:#8a5a1d;margin-left:6px}
 .roster-status-note{display:block;margin-top:2px;font-size:11px;line-height:1.3;color:#8a5a1d;font-weight:normal}
-#wearer-leave-dialog,#wearer-transfer-dialog{max-width:420px}
+#wearer-leave-dialog,#wearer-transfer-dialog,#unit-transfer-dialog{max-width:420px}
+.barcode-transfer-panel{background:#fff;border:1px solid #dce6df;border-radius:12px;padding:16px 18px;margin:0 0 18px}
+.barcode-transfer-lookup{display:flex;gap:12px;align-items:end;flex-wrap:wrap}
+.barcode-transfer-lookup label{flex:1;min-width:220px}
+.barcode-transfer-lookup button{flex:none}
+#barcode-transfer-lookup-error:empty,#unit-transfer-error:empty{display:none}
+#barcode-transfer-found{margin-top:12px}
+#barcode-transfer-found p{margin:0 0 10px}
 .wearer-leave-body{padding:18px 26px 8px}
 .wearer-leave-body p{margin:0 0 12px}
 .wearer-leave-body label{margin:0 0 12px}

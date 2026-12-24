@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261225_wearer_site_transfer">
+  <link rel="stylesheet" href="/rental/style.css?v=20261225_barcode_unit_transfer">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261213_ws_registry">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -129,7 +129,10 @@
             <thead>
               <tr>
                 <th>顧客</th>
+                <th>バーコード</th>
                 <th>着用者</th>
+                <th>異動前の着用者</th>
+                <th>異動先の着用者</th>
                 <th>異動日</th>
                 <th>異動前の拠点</th>
                 <th>異動先の拠点</th>
@@ -221,6 +224,25 @@
             <button id="wearer-contract-sync" type="button" hidden>利用契約を再同期</button>
             <span id="result-count" role="status"></span>
           </div>
+          <section id="barcode-transfer-panel" class="barcode-transfer-panel" hidden>
+            <div class="section-title">
+              <div>
+                <h3>バーコードの異動</h3>
+                <p class="muted">バーコード番号を読み取るか、手入力してください。</p>
+              </div>
+            </div>
+            <form id="barcode-transfer-lookup-form" class="barcode-transfer-lookup">
+              <label>バーコード番号
+                <input id="barcode-transfer-code" type="text" maxlength="150" autocomplete="off" placeholder="番号を読み取る、または入力">
+              </label>
+              <button id="barcode-transfer-lookup" class="primary" type="submit">確認</button>
+            </form>
+            <p id="barcode-transfer-lookup-error" class="form-error" role="alert"></p>
+            <div id="barcode-transfer-found" hidden>
+              <p id="barcode-transfer-found-text"></p>
+              <button id="barcode-transfer-open" class="primary" type="button">異動</button>
+            </div>
+          </section>
           <div class="wearers-split">
             <div class="wearers-list">
               <div class="table-wrap">
@@ -366,6 +388,35 @@
       <div class="dialog-footer">
         <button id="wearer-transfer-dismiss" type="button">キャンセル</button>
         <button id="wearer-transfer-submit" class="primary" type="submit">保存する</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="unit-transfer-dialog" aria-labelledby="unit-transfer-title">
+    <div class="dialog-header">
+      <div>
+        <p class="eyebrow">BARCODE TRANSFER</p>
+        <h2 id="unit-transfer-title">バーコードの異動</h2>
+      </div>
+      <button id="unit-transfer-close" type="button" aria-label="閉じる">×</button>
+    </div>
+    <form id="unit-transfer-form">
+      <div class="wearer-leave-body">
+        <p id="unit-transfer-summary"></p>
+        <label>異動日
+          <input id="unit-transfer-date" type="date" required>
+        </label>
+        <label>異動先の拠点
+          <select id="unit-transfer-site" required></select>
+        </label>
+        <label>異動先の着用者
+          <select id="unit-transfer-wearer" required></select>
+        </label>
+        <p id="unit-transfer-error" class="form-error" role="alert"></p>
+      </div>
+      <div class="dialog-footer">
+        <button id="unit-transfer-dismiss" type="button">キャンセル</button>
+        <button id="unit-transfer-submit" class="primary" type="submit">保存する</button>
       </div>
     </form>
   </dialog>
@@ -558,7 +609,7 @@
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261222_sync_wearer_contracts"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
-  <script src="/rental/app.js?v=20261225_wearer_site_transfer"></script>
+  <script src="/rental/app.js?v=20261225_barcode_unit_transfer"></script>
   <script src="/workspace-switcher.js?v=20261213_ws_registry"></script>
   <script src="/view-as-banner.js"></script>
 </body>

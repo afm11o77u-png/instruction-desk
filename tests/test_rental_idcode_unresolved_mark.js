@@ -330,8 +330,8 @@ function applyReason(document) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_wearer_site_transfer'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_wearer_site_transfer'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_barcode_unit_transfer'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_barcode_unit_transfer'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(CSS.includes('.legacy-import-map-row.idcode-map-row-unresolved'))
   assert.ok(CSS.includes('.idcode-map-label-unresolved'))

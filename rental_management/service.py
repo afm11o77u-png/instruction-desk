@@ -38,6 +38,10 @@ CREATE TABLE IF NOT EXISTS wearer_transfers(id INTEGER PRIMARY KEY,wearer_id INT
 CREATE UNIQUE INDEX IF NOT EXISTS wearer_transfers_one_scheduled ON wearer_transfers(wearer_id) WHERE status='scheduled';
 CREATE INDEX IF NOT EXISTS wearer_transfers_status ON wearer_transfers(status,transfer_date,id);
 CREATE INDEX IF NOT EXISTS wearer_transfers_wearer ON wearer_transfers(wearer_id,status,id);
+CREATE TABLE IF NOT EXISTS unit_transfers(id INTEGER PRIMARY KEY,unit_id INTEGER NOT NULL,loan_id INTEGER NOT NULL,barcode TEXT NOT NULL,customer_id INTEGER NOT NULL,transfer_date TEXT NOT NULL,from_wearer_id INTEGER NOT NULL,to_wearer_id INTEGER NOT NULL,from_site_id TEXT,to_site_id TEXT NOT NULL,from_contract_id INTEGER,to_contract_id INTEGER,status TEXT NOT NULL,relabel_set INTEGER NOT NULL DEFAULT 0,version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,applied_at TEXT NOT NULL DEFAULT '');
+CREATE UNIQUE INDEX IF NOT EXISTS unit_transfers_one_scheduled ON unit_transfers(unit_id) WHERE status='scheduled';
+CREATE INDEX IF NOT EXISTS unit_transfers_status ON unit_transfers(status,transfer_date,id);
+CREATE INDEX IF NOT EXISTS unit_transfers_unit ON unit_transfers(unit_id,status,id);
 """
 
 
@@ -197,7 +201,7 @@ def wearer_leave(path,data,user,body):
     if not can_write(user):raise PermissionError('登録・貸与を行う権限がありません。')
     if not isinstance(body,dict):raise ValueError('入力を確認してください。')
     apply_due_wearer_leaves(path)
-    apply_due_wearer_transfers(path)
+    apply_due_transfers(path)
     action=body.get('action') or 'leave'
     if action not in ('leave','cancel'):raise ValueError('操作を確認してください。')
     with connection(path) as c:
@@ -435,6 +439,13 @@ def apply_due_wearer_transfers(path,today=None):
     return dict(ok=True,applied=applied)
 
 
+def apply_due_transfers(path,today=None):
+    """着用者異動とバーコード異動の予定を、同じタイミングで反映する。"""
+    wearer=apply_due_wearer_transfers(path,today)
+    unit=apply_due_unit_transfers(path,today)
+    return dict(ok=True,applied=int(wearer.get('applied') or 0)+int(unit.get('applied') or 0))
+
+
 def _later_applied_transfer(c,transfer):
     applied_at=str(transfer.get('applied_at') or transfer.get('updated_at') or '')
     row=c.execute(
@@ -451,7 +462,7 @@ def wearer_transfer(path,data,user,body):
     if not can_write(user):raise PermissionError('登録・貸与を行う権限がありません。')
     if not isinstance(body,dict):raise ValueError('入力を確認してください。')
     apply_due_wearer_leaves(path)
-    apply_due_wearer_transfers(path)
+    apply_due_transfers(path)
     action=body.get('action') or 'transfer'
     if action not in ('transfer','cancel'):raise ValueError('操作を確認してください。')
     if action=='cancel':
@@ -578,38 +589,475 @@ def _cancel_wearer_transfer(path,data,user,body):
 def wearer_transfer_list(path,data,params):
     """全顧客の異動予定または反映済み異動。閲覧範囲はユニフォーム管理と同じ。"""
     apply_due_wearer_leaves(path)
-    apply_due_wearer_transfers(path)
+    apply_due_transfers(path)
     kind=str((params or {}).get('kind') or 'scheduled')
     if kind not in ('scheduled','applied'):raise ValueError('一覧の種類を確認してください。')
     allowed=[x['id'] for x in (data.get('customers') or [])]
     placeholder=','.join('?' for _ in allowed) or 'NULL'
     with connection(path) as c:
-        if not _wearer_transfers_ready(c):
-            return dict(rows=[],total=0,kind=kind)
         rows=[]
-        for row in c.execute(
-            'SELECT t.*,w.name AS wearer_name,w.status AS wearer_status,w.site_id AS wearer_site_id '
-            'FROM wearer_transfers t JOIN wearers w ON w.id=t.wearer_id '
-            'WHERE t.status=? AND t.customer_id IN ('+placeholder+') '
-            'ORDER BY t.transfer_date,t.id',
-            [kind,*allowed],
-        ):
-            item=dict(row)
-            rows.append(dict(
-                id=item['id'],
-                wearer_id=item['wearer_id'],
-                customer_id=item['customer_id'],
-                customer_name=_customer_name(data,item['customer_id']),
-                wearer_name=item.get('wearer_name') or '',
-                transfer_date=item.get('transfer_date') or '',
-                from_site_id=item.get('from_site_id'),
-                from_site_name=_site_name(data,item.get('from_site_id')),
-                to_site_id=item.get('to_site_id'),
-                to_site_name=_site_name(data,item.get('to_site_id')),
-                status=item.get('status') or '',
-                version=item.get('version'),
-            ))
+        if _wearer_transfers_ready(c):
+            for row in c.execute(
+                'SELECT t.*,w.name AS wearer_name,w.status AS wearer_status,w.site_id AS wearer_site_id '
+                'FROM wearer_transfers t JOIN wearers w ON w.id=t.wearer_id '
+                'WHERE t.status=? AND t.customer_id IN ('+placeholder+') '
+                'ORDER BY t.transfer_date,t.id',
+                [kind,*allowed],
+            ):
+                item=dict(row)
+                rows.append(dict(
+                    id=item['id'],
+                    kind='wearer',
+                    wearer_id=item['wearer_id'],
+                    customer_id=item['customer_id'],
+                    customer_name=_customer_name(data,item['customer_id']),
+                    wearer_name=item.get('wearer_name') or '',
+                    barcode='',
+                    from_wearer_id=item['wearer_id'],
+                    to_wearer_id=item['wearer_id'],
+                    from_wearer_name='',
+                    to_wearer_name='',
+                    transfer_date=item.get('transfer_date') or '',
+                    from_site_id=item.get('from_site_id'),
+                    from_site_name=_site_name(data,item.get('from_site_id')),
+                    to_site_id=item.get('to_site_id'),
+                    to_site_name=_site_name(data,item.get('to_site_id')),
+                    status=item.get('status') or '',
+                    version=item.get('version'),
+                ))
+        if _unit_transfers_ready(c):
+            for row in c.execute(
+                'SELECT t.*,fw.name AS from_wearer_name,tw.name AS to_wearer_name '
+                'FROM unit_transfers t '
+                'JOIN wearers fw ON fw.id=t.from_wearer_id '
+                'JOIN wearers tw ON tw.id=t.to_wearer_id '
+                'WHERE t.status=? AND t.customer_id IN ('+placeholder+') '
+                'ORDER BY t.transfer_date,t.id',
+                [kind,*allowed],
+            ):
+                item=dict(row)
+                rows.append(dict(
+                    id=item['id'],
+                    kind='unit',
+                    wearer_id=item['from_wearer_id'],
+                    unit_id=item['unit_id'],
+                    customer_id=item['customer_id'],
+                    customer_name=_customer_name(data,item['customer_id']),
+                    wearer_name=item.get('from_wearer_name') or '',
+                    barcode=item.get('barcode') or '',
+                    from_wearer_id=item['from_wearer_id'],
+                    to_wearer_id=item['to_wearer_id'],
+                    from_wearer_name=item.get('from_wearer_name') or '',
+                    to_wearer_name=item.get('to_wearer_name') or '',
+                    transfer_date=item.get('transfer_date') or '',
+                    from_site_id=item.get('from_site_id'),
+                    from_site_name=_site_name(data,item.get('from_site_id')),
+                    to_site_id=item.get('to_site_id'),
+                    to_site_name=_site_name(data,item.get('to_site_id')),
+                    status=item.get('status') or '',
+                    version=item.get('version'),
+                ))
+        rows.sort(key=lambda item:(item.get('transfer_date') or '',0 if item.get('kind')=='wearer' else 1,item.get('id') or 0))
         return dict(rows=rows,total=len(rows),kind=kind)
+
+
+def _unit_transfers_ready(c):
+    tables={r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    return 'unit_transfers' in tables
+
+
+def _ensure_unit_transfers(path):
+    """既存DBへバーコード単位の異動記録表を足す。追加前にバックアップする。"""
+    with closing(sqlite3.connect(path,timeout=15)) as probe:
+        tables={r[0] for r in probe.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if 'units' not in tables:return
+        if 'unit_transfers' in tables:return
+    _backup_rental(path,'rental-before-unit-transfers')
+    with closing(sqlite3.connect(path,timeout=15)) as c:
+        c.execute('PRAGMA foreign_keys=ON')
+        c.executescript("""
+CREATE TABLE IF NOT EXISTS unit_transfers(id INTEGER PRIMARY KEY,unit_id INTEGER NOT NULL,loan_id INTEGER NOT NULL,barcode TEXT NOT NULL,customer_id INTEGER NOT NULL,transfer_date TEXT NOT NULL,from_wearer_id INTEGER NOT NULL,to_wearer_id INTEGER NOT NULL,from_site_id TEXT,to_site_id TEXT NOT NULL,from_contract_id INTEGER,to_contract_id INTEGER,status TEXT NOT NULL,relabel_set INTEGER NOT NULL DEFAULT 0,version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,applied_at TEXT NOT NULL DEFAULT '');
+CREATE UNIQUE INDEX IF NOT EXISTS unit_transfers_one_scheduled ON unit_transfers(unit_id) WHERE status='scheduled';
+CREATE INDEX IF NOT EXISTS unit_transfers_status ON unit_transfers(status,transfer_date,id);
+CREATE INDEX IF NOT EXISTS unit_transfers_unit ON unit_transfers(unit_id,status,id);
+""")
+        c.commit()
+
+
+def _scheduled_unit_transfer_row(c,unit_id):
+    if not _unit_transfers_ready(c):return None
+    row=c.execute(
+        "SELECT * FROM unit_transfers WHERE unit_id=? AND status='scheduled'",
+        (unit_id,),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def _unit_by_barcode(c,barcode):
+    code=text(barcode,'バーコード番号',150,True)
+    row=c.execute('SELECT * FROM units WHERE barcode=?',(code,)).fetchone()
+    return dict(row) if row else None
+
+
+def _active_loan_for_unit(c,unit_id):
+    row=c.execute(
+        'SELECT * FROM loans WHERE unit_id=? AND returned_date IS NULL',
+        (unit_id,),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def _unit_in_use(unit,loan):
+    return bool(loan) and not int((unit or {}).get('unreturned') or 0)
+
+
+def _wearer_name(c,wearer_id):
+    row=c.execute('SELECT name FROM wearers WHERE id=?',(wearer_id,)).fetchone()
+    return (row['name'] if row else '') or ''
+
+
+def _unit_product_payload(unit):
+    return dict(
+        customer_product_id=unit.get('customer_product_id'),
+        product_id=unit.get('product_id'),
+        custom_item_key=unit.get('custom_item_key') or '',
+        custom_item_name=unit.get('custom_item_name') or '',
+        size=unit.get('size') or '',
+    )
+
+
+def resolve_unit_transfer_contract(c,wearer,unit,loan,on_date):
+    """異動先の着用者がその商品を使える契約。決められないときは保存しない。"""
+    ids=wearer_contract_ids(c,wearer['id'])
+    if not ids:raise ValueError('異動先の着用者がこの商品を使える契約を決められません。')
+    relation=loan.get('relation_type') or '貸与'
+    custom_key=(unit.get('custom_item_key') or '').strip()
+    for contract_id in ids:
+        row=c.execute('SELECT * FROM contracts WHERE id=?',(contract_id,)).fetchone()
+        if not row:continue
+        contract=dict(row)
+        if contract.get('customer_id')!=wearer.get('customer_id'):continue
+        if not contract.get('active'):continue
+        if on_date<contract['start_date'] or (contract.get('end_date') and on_date>contract['end_date']):
+            continue
+        is_cl=contract.get('service_type') in ('CL','クリーニングのみ')
+        if (relation=='着用登録')!=is_cl:continue
+        if is_custom_item_key(custom_key):
+            if not c.execute('SELECT 1 FROM contract_custom_lines WHERE contract_id=? AND item_key=?',(contract['id'],custom_key)).fetchone():
+                continue
+        elif not c.execute('SELECT 1 FROM contract_lines WHERE contract_id=? AND customer_product_id=?',(contract['id'],unit['customer_product_id'])).fetchone():
+            continue
+        return contract
+    raise ValueError('異動先の着用者がこの商品を使える契約を決められません。')
+
+
+def _destination_wearer_for_unit_transfer(c,data,cid,to_wearer_id,to_site_id,from_wearer_id):
+    wearer=existing(c,'wearers',to_wearer_id,data)
+    if wearer['customer_id']!=cid:raise ValueError('同じ顧客の着用者を選んでください。')
+    if wearer.get('status')=='退職':raise ValueError('退職した着用者へは異動できません。')
+    if int(wearer['id'])==int(from_wearer_id):raise ValueError('今の着用者以外を選んでください。')
+    if _site_key(wearer.get('site_id'))!=_site_key(to_site_id):
+        raise ValueError('選んだ拠点の着用者を選んでください。')
+    return wearer
+
+
+def _lookup_unit_transfer_target(c,data,customer_id,barcode):
+    try:cid=scope(data,int(customer_id))
+    except (TypeError,ValueError):raise ValueError('顧客を確認してください。')
+    unit=_unit_by_barcode(c,barcode)
+    if not unit:raise ValueError('見つからない番号です。')
+    if unit['customer_id']!=cid:raise ValueError('この顧客のバーコードではありません。')
+    loan=_active_loan_for_unit(c,unit['id'])
+    if not _unit_in_use(unit,loan):raise ValueError('使用中でない番号です。')
+    wearer=existing(c,'wearers',loan['wearer_id'],data)
+    scheduled=_scheduled_unit_transfer_row(c,unit['id'])
+    payload=dict(
+        ok=True,
+        unit_id=unit['id'],
+        loan_id=loan['id'],
+        barcode=unit['barcode'],
+        customer_id=cid,
+        wearer_id=wearer['id'],
+        wearer_name=wearer.get('name') or '',
+        site_id=wearer.get('site_id'),
+        site_name=_site_name(data,wearer.get('site_id')),
+        relation_type=loan.get('relation_type') or '',
+        scheduled_transfer_id=scheduled['id'] if scheduled else None,
+        transfer_scheduled_date=(scheduled or {}).get('transfer_date') or '',
+    )
+    payload.update(_unit_product_payload(unit))
+    return payload,unit,loan,wearer
+
+
+def unit_transfer_lookup(path,data,params):
+    """バーコード番号から、使用中の商品・着用者・拠点を返す。"""
+    apply_due_wearer_leaves(path)
+    apply_due_transfers(path)
+    with connection(path) as c:
+        payload,_unit,_loan,_wearer=_lookup_unit_transfer_target(
+            c,data,(params or {}).get('customer_id'),(params or {}).get('barcode') or '',
+        )
+        return payload
+
+
+def _cancel_scheduled_unit_transfer_row(c,transfer,user,now,reason=''):
+    c.execute(
+        "UPDATE unit_transfers SET status='cancelled',version=version+1,updated_at=? WHERE id=? AND status='scheduled'",
+        (now,transfer['id']),
+    )
+    payload=dict(
+        transfer_id=transfer['id'],transfer_date=transfer['transfer_date'],
+        barcode=transfer.get('barcode'),from_wearer_id=transfer.get('from_wearer_id'),
+        to_wearer_id=transfer.get('to_wearer_id'),from_site_id=transfer.get('from_site_id'),
+        to_site_id=transfer.get('to_site_id'),status='cancelled',
+    )
+    if reason:payload['reason']=reason
+    emit(c,transfer['customer_id'],'unit',transfer['unit_id'],'異動予定取消',user,payload)
+
+
+def _apply_unit_transfer_now(c,unit,loan,from_wearer,to_wearer,transfer,user,now):
+    contract=resolve_unit_transfer_contract(c,to_wearer,unit,loan,transfer['transfer_date'])
+    c.execute(
+        'UPDATE loans SET wearer_id=?,contract_id=?,version=version+1,updated_at=? WHERE id=? AND returned_date IS NULL',
+        (to_wearer['id'],contract['id'],now,loan['id']),
+    )
+    relabel_set=0
+    if not int(unit.get('relabel_needed') or 0):
+        c.execute(
+            'UPDATE units SET relabel_needed=1,version=version+1,updated_at=? WHERE id=? AND IFNULL(relabel_needed,0)=0',
+            (now,unit['id']),
+        )
+        relabel_set=1
+    else:
+        c.execute(
+            'UPDATE units SET version=version+1,updated_at=? WHERE id=?',
+            (now,unit['id']),
+        )
+    c.execute(
+        "UPDATE unit_transfers SET status='applied',loan_id=?,from_wearer_id=?,from_site_id=?,from_contract_id=?,to_contract_id=?,relabel_set=?,applied_at=?,version=version+1,updated_at=? WHERE id=?",
+        (loan['id'],from_wearer['id'],from_wearer.get('site_id'),loan.get('contract_id'),contract['id'],relabel_set,now,now,transfer['id']),
+    )
+    emit(c,unit['customer_id'],'unit',unit['id'],'異動',user,dict(
+        transfer_id=transfer['id'],transfer_date=transfer['transfer_date'],
+        barcode=unit.get('barcode'),from_wearer_id=from_wearer['id'],to_wearer_id=to_wearer['id'],
+        from_site_id=from_wearer.get('site_id'),to_site_id=transfer.get('to_site_id'),
+        from_contract_id=loan.get('contract_id'),to_contract_id=contract['id'],
+        status='applied',relabel_set=relabel_set,
+    ))
+    return dict(relabel_set=relabel_set,to_contract_id=contract['id'])
+
+
+def _due_unit_transfer_ids(c,today):
+    if not _unit_transfers_ready(c):return []
+    return [int(r[0]) for r in c.execute(
+        "SELECT id FROM unit_transfers WHERE status='scheduled' AND transfer_date<=? ORDER BY transfer_date,id",
+        (today,),
+    )]
+
+
+def apply_due_unit_transfers(path,today=None):
+    """予定日が今日以前のバーコード異動を反映する。使用中でない、または異動先が退職なら取り消す。"""
+    today=_today_iso(today)
+    with closing(sqlite3.connect(path,timeout=15)) as probe:
+        probe.row_factory=sqlite3.Row
+        tables={r[0] for r in probe.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if 'unit_transfers' not in tables:return dict(ok=True,applied=0)
+        due=_due_unit_transfer_ids(probe,today)
+    if not due:return dict(ok=True,applied=0)
+    _backup_rental(path,'rental-before-scheduled-unit-transfer')
+    now=datetime.now().isoformat(timespec='seconds')
+    applied=0
+    with connection(path) as c:
+        c.execute('BEGIN IMMEDIATE')
+        try:
+            for transfer_id in _due_unit_transfer_ids(c,today):
+                row=c.execute('SELECT * FROM unit_transfers WHERE id=?',(transfer_id,)).fetchone()
+                if not row:continue
+                transfer=dict(row)
+                if transfer.get('status')!='scheduled':continue
+                scheduled=str(transfer.get('transfer_date') or '')
+                if not scheduled or scheduled>today:continue
+                unit_row=c.execute('SELECT * FROM units WHERE id=?',(transfer['unit_id'],)).fetchone()
+                if not unit_row:
+                    _cancel_scheduled_unit_transfer_row(c,transfer,TRANSFER_APPLY_ACTOR,now,reason='missing_unit')
+                    applied+=1
+                    continue
+                unit=dict(unit_row)
+                loan=_active_loan_for_unit(c,unit['id'])
+                if not _unit_in_use(unit,loan) or int(loan['wearer_id'])!=int(transfer['from_wearer_id']):
+                    _cancel_scheduled_unit_transfer_row(c,transfer,TRANSFER_APPLY_ACTOR,now,reason='not_in_use')
+                    applied+=1
+                    continue
+                to_row=c.execute('SELECT * FROM wearers WHERE id=?',(transfer['to_wearer_id'],)).fetchone()
+                if not to_row or dict(to_row).get('status')=='退職':
+                    _cancel_scheduled_unit_transfer_row(c,transfer,TRANSFER_APPLY_ACTOR,now,reason='retired')
+                    applied+=1
+                    continue
+                from_row=c.execute('SELECT * FROM wearers WHERE id=?',(loan['wearer_id'],)).fetchone()
+                if not from_row:
+                    _cancel_scheduled_unit_transfer_row(c,transfer,TRANSFER_APPLY_ACTOR,now,reason='missing_wearer')
+                    applied+=1
+                    continue
+                try:
+                    _apply_unit_transfer_now(
+                        c,unit,loan,dict(from_row),dict(to_row),transfer,TRANSFER_APPLY_ACTOR,now,
+                    )
+                except ValueError:
+                    _cancel_scheduled_unit_transfer_row(c,transfer,TRANSFER_APPLY_ACTOR,now,reason='contract')
+                applied+=1
+            c.commit()
+        except Exception:
+            c.rollback()
+            raise
+    return dict(ok=True,applied=applied)
+
+
+def _later_applied_unit_transfer(c,transfer):
+    applied_at=str(transfer.get('applied_at') or transfer.get('updated_at') or '')
+    row=c.execute(
+        "SELECT id FROM unit_transfers WHERE unit_id=? AND status='applied' AND id!=? AND ("
+        "IFNULL(applied_at,'')>? OR (IFNULL(applied_at,'')=? AND id>?)"
+        ") ORDER BY applied_at,id LIMIT 1",
+        (transfer['unit_id'],transfer['id'],applied_at,applied_at,transfer['id']),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def _unit_transfer_request_target(c,data,body):
+    cid=scope(data,body.get('customer_id'))
+    if body.get('unit_id'):
+        unit=existing(c,'units',body.get('unit_id'),data)
+        if unit['customer_id']!=cid:raise ValueError('登録後の顧客は変更できません。')
+        loan=_active_loan_for_unit(c,unit['id'])
+        if not _unit_in_use(unit,loan):raise ValueError('使用中でない番号です。')
+        wearer=existing(c,'wearers',loan['wearer_id'],data)
+        return cid,unit,loan,wearer
+    _payload,unit,loan,wearer=_lookup_unit_transfer_target(c,data,cid,body.get('barcode') or '')
+    return cid,unit,loan,wearer
+
+
+def unit_transfer(path,data,user,body):
+    """バーコード1枚の異動。今日以前なら登録先とラベル替え、未来なら予定だけ保存する。"""
+    if not can_write(user):raise PermissionError('登録・貸与を行う権限がありません。')
+    if not isinstance(body,dict):raise ValueError('入力を確認してください。')
+    apply_due_wearer_leaves(path)
+    apply_due_transfers(path)
+    action=body.get('action') or 'transfer'
+    if action not in ('transfer','cancel'):raise ValueError('操作を確認してください。')
+    if action=='cancel':
+        return _cancel_unit_transfer(path,data,user,body)
+    with connection(path) as c:
+        cid,unit,loan,wearer=_unit_transfer_request_target(c,data,body)
+        if _scheduled_unit_transfer_row(c,unit['id']):
+            raise ValueError('すでに異動予定があります。先に取り消してください。')
+        transfer_date=day(body.get('transfer_date',''),'異動日',True)
+        to_site=_customer_site_id(data,cid,body.get('to_site_id'))
+        to_wearer=_destination_wearer_for_unit_transfer(c,data,cid,body.get('to_wearer_id'),to_site,wearer['id'])
+        resolve_unit_transfer_contract(c,to_wearer,unit,loan,transfer_date)
+    today=_today_iso()
+    _backup_rental(path,'rental-before-unit-transfer')
+    now=datetime.now().isoformat(timespec='seconds')
+    with connection(path) as c:
+        c.execute('BEGIN IMMEDIATE')
+        try:
+            cid,unit,loan,wearer=_unit_transfer_request_target(c,data,body)
+            if _scheduled_unit_transfer_row(c,unit['id']):
+                raise ValueError('すでに異動予定があります。先に取り消してください。')
+            transfer_date=day(body.get('transfer_date',''),'異動日',True)
+            to_site=_customer_site_id(data,cid,body.get('to_site_id'))
+            to_wearer=_destination_wearer_for_unit_transfer(c,data,cid,body.get('to_wearer_id'),to_site,wearer['id'])
+            contract=resolve_unit_transfer_contract(c,to_wearer,unit,loan,transfer_date)
+            cur=c.execute(
+                'INSERT INTO unit_transfers(unit_id,loan_id,barcode,customer_id,transfer_date,from_wearer_id,to_wearer_id,from_site_id,to_site_id,from_contract_id,to_contract_id,status,relabel_set,version,created_at,updated_at,applied_at) '
+                'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                (unit['id'],loan['id'],unit['barcode'],cid,transfer_date,wearer['id'],to_wearer['id'],wearer.get('site_id'),to_site,loan.get('contract_id'),contract['id'],'scheduled',0,1,now,now,''),
+            )
+            transfer_id=int(cur.lastrowid)
+            transfer=dict(c.execute('SELECT * FROM unit_transfers WHERE id=?',(transfer_id,)).fetchone())
+            if transfer_date<=today:
+                applied=_apply_unit_transfer_now(c,unit,loan,wearer,to_wearer,transfer,user,now)
+                c.commit()
+                return dict(
+                    ok=True,id=transfer_id,kind='unit',unit_id=unit['id'],barcode=unit['barcode'],
+                    status='applied',transfer_date=transfer_date,from_wearer_id=wearer['id'],
+                    to_wearer_id=to_wearer['id'],from_site_id=wearer.get('site_id'),to_site_id=to_site,
+                    relabel_set=applied['relabel_set'],to_contract_id=applied['to_contract_id'],
+                )
+            emit(c,cid,'unit',unit['id'],'異動予定',user,dict(
+                transfer_id=transfer_id,transfer_date=transfer_date,barcode=unit['barcode'],
+                from_wearer_id=wearer['id'],to_wearer_id=to_wearer['id'],
+                from_site_id=wearer.get('site_id'),to_site_id=to_site,status='scheduled',
+            ))
+            c.commit()
+            return dict(
+                ok=True,id=transfer_id,kind='unit',unit_id=unit['id'],barcode=unit['barcode'],
+                status='scheduled',transfer_date=transfer_date,from_wearer_id=wearer['id'],
+                to_wearer_id=to_wearer['id'],from_site_id=wearer.get('site_id'),to_site_id=to_site,
+                relabel_set=0,to_contract_id=contract['id'],
+            )
+        except Exception:
+            c.rollback()
+            raise
+
+
+def _cancel_unit_transfer(path,data,user,body):
+    with connection(path) as c:
+        transfer_id=integer(body.get('transfer_id'),'異動')
+        row=c.execute('SELECT * FROM unit_transfers WHERE id=?',(transfer_id,)).fetchone()
+        if not row:raise ValueError('対象が見つかりません。再読込してください。')
+        transfer=dict(row)
+        scope(data,transfer['customer_id'])
+        if transfer.get('status') not in ('scheduled','applied'):
+            raise ValueError('取り消す異動がありません。')
+    _backup_rental(path,'rental-before-unit-transfer')
+    now=datetime.now().isoformat(timespec='seconds')
+    with connection(path) as c:
+        c.execute('BEGIN IMMEDIATE')
+        try:
+            row=c.execute('SELECT * FROM unit_transfers WHERE id=?',(transfer_id,)).fetchone()
+            if not row:raise ValueError('対象が見つかりません。再読込してください。')
+            transfer=dict(row)
+            scope(data,transfer['customer_id'])
+            unit_row=c.execute('SELECT * FROM units WHERE id=?',(transfer['unit_id'],)).fetchone()
+            if not unit_row:raise ValueError('対象が見つかりません。再読込してください。')
+            unit=dict(unit_row)
+            if transfer.get('status')=='scheduled':
+                _cancel_scheduled_unit_transfer_row(c,transfer,user,now)
+                c.commit()
+                return dict(ok=True,id=transfer['id'],kind='unit',status='cancelled',barcode=unit.get('barcode'))
+            if transfer.get('status')!='applied':
+                raise ValueError('取り消す異動がありません。')
+            if _later_applied_unit_transfer(c,transfer):
+                raise ValueError('先に後の異動を取り消してください。')
+            loan=_active_loan_for_unit(c,unit['id'])
+            if not loan or int(loan['wearer_id'])!=int(transfer['to_wearer_id']):
+                raise ValueError('登録先が異動先の着用者と違うため取り消せません。')
+            from_wearer=existing(c,'wearers',transfer['from_wearer_id'],data)
+            c.execute(
+                'UPDATE loans SET wearer_id=?,contract_id=?,version=version+1,updated_at=? WHERE id=?',
+                (from_wearer['id'],transfer.get('from_contract_id') or loan.get('contract_id'),now,loan['id']),
+            )
+            cleared=0
+            if int(transfer.get('relabel_set') or 0) and int(unit.get('relabel_needed') or 0):
+                c.execute(
+                    'UPDATE units SET relabel_needed=0,version=version+1,updated_at=? WHERE id=? AND IFNULL(relabel_needed,0)=1',
+                    (now,unit['id']),
+                )
+                cleared=1
+            c.execute(
+                "UPDATE unit_transfers SET status='cancelled',version=version+1,updated_at=? WHERE id=?",
+                (now,transfer['id']),
+            )
+            emit(c,transfer['customer_id'],'unit',transfer['unit_id'],'異動取消',user,dict(
+                transfer_id=transfer['id'],transfer_date=transfer['transfer_date'],
+                barcode=transfer.get('barcode'),from_wearer_id=transfer.get('from_wearer_id'),
+                to_wearer_id=transfer.get('to_wearer_id'),status='cancelled',cleared_relabel=cleared,
+            ))
+            c.commit()
+            return dict(ok=True,id=transfer['id'],kind='unit',status='cancelled',barcode=unit.get('barcode'),cleared_relabel=cleared)
+        except Exception:
+            c.rollback()
+            raise
 
 
 IDCODE_LOAN_ISSUED_FROM_ACQUIRED='idcode_loan_issued_from_acquired'
@@ -940,8 +1388,9 @@ def initialize(path):
     _fix_idcode_loan_issued_dates(path)
     _ensure_leave_scheduled_date(path)
     _ensure_wearer_transfers(path)
+    _ensure_unit_transfers(path)
     apply_due_wearer_leaves(path)
-    apply_due_wearer_transfers(path)
+    apply_due_transfers(path)
 
 
 @contextmanager
@@ -1983,7 +2432,7 @@ def get(path,data,params):
     entity=params.get('entity','summary');cid=params.get('customer_id');allowed=[x['id'] for x in data['customers']]
     if entity in ('wearers','loans'):
         apply_due_wearer_leaves(path)
-        apply_due_wearer_transfers(path)
+        apply_due_transfers(path)
     if cid:allowed=[scope(data,int(cid))]
     if entity=='contracts' and str(params.get('view') or '')=='master':
         return _master_contract_page(data,allowed,params)
@@ -2370,7 +2819,7 @@ def _wearer_roster_filters(data, params):
 def wearer_roster(path, data, params):
     """着用者一覧（サイズ表形式）。絞り込みは list_records('wearers') と同じ条件。"""
     apply_due_wearer_leaves(path)
-    apply_due_wearer_transfers(path)
+    apply_due_transfers(path)
     where,args,scope_where,scope_args,dept_where,dept_args,customer_id=_wearer_roster_filters(data, params)
     with connection(path) as c:
         wearers=[dict(r) for r in c.execute(
@@ -2638,8 +3087,8 @@ def wearer_roster_xlsx(path, data, params):
 
 
 RESET_CONFIRM='全消去'
-_RESET_DELETE_ORDER=('loans','unit_legacy','units','wearer_contracts','wearer_legacy','wearers','legacy_idcode_skipped_records')
-_RESET_OPTIONAL_TABLES=frozenset({'unit_legacy','wearer_legacy','legacy_idcode_skipped_records'})
+_RESET_DELETE_ORDER=('unit_transfers','loans','unit_legacy','units','wearer_contracts','wearer_legacy','wearers','legacy_idcode_skipped_records')
+_RESET_OPTIONAL_TABLES=frozenset({'unit_transfers','unit_legacy','wearer_legacy','legacy_idcode_skipped_records'})
 _RESET_COUNT_TABLES=('wearers','units','loans')
 
 
