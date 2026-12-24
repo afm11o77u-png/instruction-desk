@@ -9,6 +9,7 @@ class ContractDragAfterSaveTest(unittest.TestCase):
     def test_draggable_does_not_depend_on_busy(self):
         self.assertIn('dragLocked=inherited()||!draft;', JS)
         self.assertIn('data-dept-contract="${esc(k.id)}" draggable="${!dragLocked}"', JS)
+        self.assertIn('data-company-contract="${esc(k.id)}" draggable="${!dragLocked}"', JS)
         self.assertIn('class="department-drag-handle" draggable="${!dragLocked}"', JS)
         self.assertIn("if(!k||inherited()||busy)return e.preventDefault()", JS)  # 保存中のドラッグは開始時に止める
 

@@ -1362,17 +1362,81 @@ def _contract_site_priority(entry, site_id, org):
     return None
 
 
+def _company_department_contract_keys(data, customer_id, department):
+    """会社契約があるとき、部署名が一致する部署の contract_ids。なければ None。"""
+    import web_request_company_contracts as company
+    key = company.department_name_key(department)
+    if not key:
+        return None
+    libraries = data.get('departmentLibraries') if isinstance(data, dict) else None
+    if not isinstance(libraries, list):
+        return None
+    for lib in libraries:
+        if not isinstance(lib, dict):
+            continue
+        try:
+            if int(lib.get('customer_id')) != int(customer_id):
+                continue
+        except (TypeError, ValueError):
+            continue
+        draft = lib.get('draft') if isinstance(lib.get('draft'), dict) else lib.get('config')
+        if not company.uses_company_contracts(draft):
+            return None
+        found = []
+        seen = set()
+        for dep in draft.get('departments') or []:
+            if not isinstance(dep, dict):
+                continue
+            if company.department_name_key(dep.get('name')) != key:
+                continue
+            for kid in company.contract_ids_of(dep):
+                if kid in seen:
+                    continue
+                seen.add(kid)
+                found.append(kid)
+        return found
+    return None
+
+
 def match_department_contracts(c, data, customer_id, department, site_id=None, org=None):
     """着用者の拠点・部署に一致する有効契約ID。取引区分では絞らない。
 
     同一取引区分では最も具体的な拠点優先度の契約をすべて採用し、
     重複を除いて contract.id 昇順で返す。部署名が空、または該当なしは []。
+    会社契約があるときは、部署名が一致する部署の contract_ids にある会社契約を付ける。
     """
     if not department:
         return []
     key = excel.normalized(department).casefold()
     if not key:
         return []
+    company_keys = _company_department_contract_keys(data, customer_id, department)
+    if company_keys is not None:
+        wanted = set(company_keys)
+        ids = []
+        seen = set()
+        for entry in data.get('common_contracts') or []:
+            if entry.get('customer_id') != customer_id:
+                continue
+            contract = entry.get('contract') or {}
+            if not contract.get('active'):
+                continue
+            contract_key = str(entry.get('contract_key') or contract.get('id') or '')
+            if contract_key not in wanted:
+                continue
+            row = c.execute(
+                'SELECT id FROM contracts WHERE source_ref=? AND customer_id=? AND active=1',
+                (entry['ref'], customer_id),
+            ).fetchone()
+            if not row:
+                continue
+            ident = int(row['id'])
+            if ident in seen:
+                continue
+            seen.add(ident)
+            ids.append(ident)
+        ids.sort()
+        return ids
     scored = []
     for entry in data.get('common_contracts') or []:
         if entry.get('customer_id') != customer_id:

@@ -458,6 +458,8 @@ def catalog(desk,stock,user,*,can_import=False,department_customer_ids=None,cont
     data['productDisplay']=product_display.read_map(desk,[p['id'] for p in data['products']])
     _attach_product_display_maps(desk, data, [x['id'] for x in data['customers']])
     data['department_orders']=_department_orders_for(desk, data['customers'], department_customer_ids)
+    from rental_management.legacy_import import attach_department_libraries
+    attach_department_libraries(data, desk)
     return data
 
 
@@ -479,6 +481,8 @@ def summary_catalog(desk,stock,user,*,department_customer_ids=None):
     from common_contracts import records
     data['common_contracts']=records(desk,allowed)
     data['department_orders']=_department_orders_for(desk, data['customers'], department_customer_ids)
+    from rental_management.legacy_import import attach_department_libraries
+    attach_department_libraries(data, desk)
     return data
 
 

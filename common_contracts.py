@@ -6,20 +6,44 @@ import json
 import sqlite3
 
 
+def _company_contract_rows(cid, cfg):
+    """会社契約があるときは契約ごとに1行。拠点ごとの scope: 行は作らない。"""
+    import web_request_company_contracts as company
+    rows = []
+    for contract in (cfg or {}).get('company_contracts') or []:
+        if not isinstance(contract, dict) or not contract.get('id'):
+            continue
+        ref = company.company_source_ref(cid, contract['id'])
+        shared = {key: copy.deepcopy(value) for key, value in contract.items() if key != 'uniforms'}
+        shared['uniforms'] = [{key: value for key, value in u.items() if key not in ('photo', 'description', '_source')} for u in contract.get('uniforms', [])]
+        rows.append(dict(
+            ref=ref, customer_id=cid, node_id=None, department_id='', contract_key=contract['id'],
+            department='', scope_name='顧客共通', contract=shared,
+        ))
+    return rows
+
+
 def records(c, customer_ids):
     import web_requests as web
     import web_request_inheritance as inheritance
     import web_request_organizations as organizations
+    import web_request_company_contracts as company
     org = organizations.read(c)
     result = []
     for cid in customer_ids:
         base = web.read_config(c, cid)
+        import web_request_department_registry as registry
+        library_on = c.execute("SELECT 1 FROM sqlite_master WHERE name='web_request_department_library'").fetchone() and c.execute('SELECT 1 FROM web_request_department_library WHERE customer_id=?',(cid,)).fetchone()
+        if library_on:
+            lib_cfg = registry.library(c, base)['draft']
+            if company.uses_company_contracts(lib_cfg):
+                result.extend(_company_contract_rows(cid, lib_cfg))
+                continue
         configs = [(None, '顧客共通', base['draft'])]
         for node in org['nodes']:
             if node['customer_id'] == cid and node['kind'] != 'company' and inheritance.record(c, node['id'])['draft']['mode'] == 'custom':
                 configs.append((node['id'], node['name'], inheritance.resolve(c, base, org, node['id'])[0]))
-        import web_request_department_registry as registry
-        if c.execute("SELECT 1 FROM sqlite_master WHERE name='web_request_department_library'").fetchone() and c.execute('SELECT 1 FROM web_request_department_library WHERE customer_id=?',(cid,)).fetchone():
+        if library_on:
             configs=[(None if n['kind']=='company' else n['id'],n['name'],registry.configuration(c,base,org,n)) for n in org['nodes'] if n['customer_id']==cid and organizations.personnel_enabled(org,n)]
         for node_id, scope_name, cfg in configs:
             for dep in cfg.get('departments', []):
@@ -106,6 +130,37 @@ def master_records(c, customer_ids):
             source_cfg = registry.library(c, base)['draft']
         else:
             source_cfg = base['draft']
+        import web_request_company_contracts as company
+        if company.uses_company_contracts(source_cfg):
+            applies_by_contract = {}
+            for dep in (source_cfg or {}).get('departments') or []:
+                if not isinstance(dep, dict):
+                    continue
+                for kid in company.contract_ids_of(dep):
+                    applies_by_contract.setdefault(kid, [])
+            sites = [n for n in nodes if n.get('kind') == 'site']
+            for site in sites:
+                cfg = registry.configuration(c, base, org, site) if library_on else inheritance.resolve(c, base, org, site['id'])[0]
+                seen_here = set()
+                for dep in (cfg or {}).get('departments') or []:
+                    for kid in company.contract_ids_of(dep) or [k.get('id') for k in (dep.get('contracts') or []) if isinstance(k, dict)]:
+                        if not kid or kid in seen_here:
+                            continue
+                        seen_here.add(kid)
+                        applies_by_contract.setdefault(kid, []).append(dict(node_id=site['id'], name=site.get('name') or ''))
+            for contract in source_cfg.get('company_contracts') or []:
+                if not isinstance(contract, dict) or not contract.get('id'):
+                    continue
+                shared = _shared_contract(contract)
+                ref = company.company_source_ref(cid, contract['id'])
+                result.append(dict(
+                    ref=ref, source_ref=ref, customer_id=cid, node_id=None,
+                    department_id='', department='', contract_key=contract['id'],
+                    scope_name='顧客共通', origin='company',
+                    applies=applies_by_contract.get(contract['id'], []),
+                    contract=shared,
+                ))
+            continue
         company_map = _contract_map(source_cfg)
         site_maps = []
         for site in sites:
@@ -287,8 +342,11 @@ def synchronize(path, data):
             for entry in data['common_contracts']:
                 ref = entry['ref']; refs.add(ref); k = entry['contract']
                 row = c.execute('SELECT * FROM contracts WHERE source_ref=?', (ref,)).fetchone()
-                name = f"{entry['department']} / {k['name']}"
-                if entry['node_id']: name = entry['scope_name'] + ' / ' + name
+                if str(ref).split(':')[1:2] == ['company']:
+                    name = k['name']
+                else:
+                    name = f"{entry['department']} / {k['name']}"
+                    if entry['node_id']: name = entry['scope_name'] + ' / ' + name
                 values = dict(customer_id=entry['customer_id'], name=name, kind=k['kind'], start_date=k.get('start_date') or '0001-01-01', end_date=k.get('end_date', ''), notes=k.get('notes', ''), active=int(bool(k['active'])), source_ref=ref, external_key='common:'+ref, service_type=k.get('service_type', 'レンタル'), default_ownership=k.get('default_ownership', '自社所有'), barcode_color=k.get('barcode_color', '') or '', name_color=k.get('name_color', '') or '')
                 valid_handles = {h['id']: h for h in data['handles'] if h['customer_id'] == entry['customer_id']}
                 lines = [(u['customer_product_id'], valid_handles[u['customer_product_id']]['product_id'], (u['default_qty'] or 1)) for u in k['uniforms'] if u['active'] and u.get('customer_product_id') in valid_handles]

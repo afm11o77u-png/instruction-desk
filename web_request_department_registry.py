@@ -11,6 +11,8 @@ def schema(c):
 def library(c,base):
     row=c.execute('SELECT * FROM web_request_department_library WHERE customer_id=?',(base['customer_id'],)).fetchone()
     cfg=json.loads(row['config']) if row else copy.deepcopy(base['draft'])
+    import web_request_company_contracts as company_contracts
+    company_contracts.expand_company_contracts(cfg)
     if not row:
         import web_request_organizations as organizations
         import web_request_inheritance as inheritance

@@ -72,35 +72,57 @@ def apply_uniform_fee(row, raw_uniform, service_type):
         row['cleaning_fee'] = fee
 
 
-def fee_index(cfg):
-    """{(department_id, contract_id, uniform_id): fee|None}。対象区分のみ。"""
-    out = {}
+def _company_mode(cfg):
+    return isinstance(cfg, dict) and isinstance(cfg.get('company_contracts'), list)
+
+
+def _fee_contracts(cfg):
+    """料金の正本。会社契約があるときは会社契約を1件として扱う。"""
+    if _company_mode(cfg):
+        for contract in cfg.get('company_contracts') or []:
+            if isinstance(contract, dict):
+                yield dict(id='', name=''), contract
+        return
     for dep in (cfg or {}).get('departments') or []:
         if not isinstance(dep, dict):
             continue
         for contract in dep.get('contracts') or []:
-            if not isinstance(contract, dict) or not eligible(contract.get('service_type')):
+            if isinstance(contract, dict):
+                yield dep, contract
+
+
+def fee_index(cfg):
+    """{(department_id, contract_id, uniform_id): fee|None}。対象区分のみ。"""
+    out = {}
+    for dep, contract in _fee_contracts(cfg):
+        if not eligible(contract.get('service_type')):
+            continue
+        for uniform in contract.get('uniforms') or []:
+            if not isinstance(uniform, dict) or not uniform.get('id'):
                 continue
-            for uniform in contract.get('uniforms') or []:
-                if not isinstance(uniform, dict) or not uniform.get('id'):
-                    continue
-                key = (dep.get('id'), contract.get('id'), uniform.get('id'))
-                out[key] = uniform['cleaning_fee'] if 'cleaning_fee' in uniform else None
+            key = (dep.get('id'), contract.get('id'), uniform.get('id'))
+            out[key] = uniform['cleaning_fee'] if 'cleaning_fee' in uniform else None
     return out
 
 
 def restore_fees(new_cfg, old_cfg):
     """非管理者が送った料金変更を捨て、保存済みの料金を維持する。"""
     old = fee_index(old_cfg)
-    for dep in new_cfg.get('departments') or []:
-        for contract in dep.get('contracts') or []:
-            for uniform in contract.get('uniforms') or []:
-                key = (dep.get('id'), contract.get('id'), uniform.get('id'))
-                uniform.pop('cleaning_fee', None)
-                if key not in old:
-                    continue
-                if old[key] is not None:
-                    uniform['cleaning_fee'] = old[key]
+    targets = []
+    if _company_mode(new_cfg):
+        targets = [('', contract) for contract in new_cfg.get('company_contracts') or [] if isinstance(contract, dict)]
+    else:
+        for dep in new_cfg.get('departments') or []:
+            for contract in dep.get('contracts') or []:
+                targets.append((dep.get('id'), contract))
+    for dep_id, contract in targets:
+        for uniform in contract.get('uniforms') or []:
+            key = (dep_id, contract.get('id'), uniform.get('id'))
+            uniform.pop('cleaning_fee', None)
+            if key not in old:
+                continue
+            if old[key] is not None:
+                uniform['cleaning_fee'] = old[key]
     return new_cfg
 
 
@@ -110,12 +132,13 @@ def fee_diffs(old_cfg, new_cfg):
     new = fee_index(new_cfg)
     keys = set(old) | set(new)
     meta = {}
-    for dep in (new_cfg or {}).get('departments') or []:
-        for contract in dep.get('contracts') or []:
+    def remember(cfg, overwrite):
+        for dep, contract in _fee_contracts(cfg):
             if not eligible(contract.get('service_type')):
                 continue
             for uniform in contract.get('uniforms') or []:
-                meta[(dep.get('id'), contract.get('id'), uniform.get('id'))] = dict(
+                key = (dep.get('id'), contract.get('id'), uniform.get('id'))
+                row = dict(
                     department_id=dep.get('id') or '',
                     department_name=dep.get('name') or '',
                     contract_id=contract.get('id') or '',
@@ -126,23 +149,10 @@ def fee_diffs(old_cfg, new_cfg):
                     display_name=uniform.get('display_name') or '',
                     product_id=uniform.get('product_id'),
                 )
-    for dep in (old_cfg or {}).get('departments') or []:
-        for contract in dep.get('contracts') or []:
-            if not eligible(contract.get('service_type')):
-                continue
-            for uniform in contract.get('uniforms') or []:
-                key = (dep.get('id'), contract.get('id'), uniform.get('id'))
-                meta.setdefault(key, dict(
-                    department_id=dep.get('id') or '',
-                    department_name=dep.get('name') or '',
-                    contract_id=contract.get('id') or '',
-                    contract_name=contract.get('name') or '',
-                    service_type=contract.get('service_type') or '',
-                    uniform_id=uniform.get('id') or '',
-                    customer_product_id=uniform.get('customer_product_id'),
-                    display_name=uniform.get('display_name') or '',
-                    product_id=uniform.get('product_id'),
-                ))
+                if overwrite or key not in meta:
+                    meta[key] = row
+    remember(new_cfg, True)
+    remember(old_cfg, False)
     changes = []
     for key in sorted(keys, key=lambda x: tuple(str(p) for p in x)):
         before = old.get(key, None) if key in old else None
@@ -234,16 +244,21 @@ def format_fee(value):
 def rows_from_config(cfg, data, customer_id):
     """料金表表示用の行。"""
     rows = []
-    for dep in (cfg or {}).get('departments') or []:
-        for contract in dep.get('contracts') or []:
+    seen = set()
+    for dep, contract in _fee_contracts(cfg):
             if not eligible(contract.get('service_type')):
                 continue
             for uniform in contract.get('uniforms') or []:
                 fee = uniform['cleaning_fee'] if 'cleaning_fee' in uniform else None
+                mark = (contract.get('id'), uniform.get('id'))
+                if _company_mode(cfg):
+                    if mark in seen:
+                        continue
+                    seen.add(mark)
                 rows.append(dict(
                     customer_id=customer_id,
                     department_id=dep.get('id') or '',
-                    department_name=dep.get('name') or '',
+                    department_name=dep.get('name') or ('会社' if _company_mode(cfg) else ''),
                     contract_id=contract.get('id') or '',
                     contract_name=contract.get('name') or '',
                     service_type=contract.get('service_type') or '',
@@ -732,8 +747,7 @@ def import_preview(c, stock_path, d, user, rental_path=None):
     current_fees = _parse_import_current_fees(d.get('current_fees'))
     targets = []
     allowed_products = set()
-    for dep in cfg.get('departments') or []:
-        for contract in dep.get('contracts') or []:
+    for dep, contract in _fee_contracts(cfg):
             if not eligible(contract.get('service_type')):
                 continue
             for uniform in contract.get('uniforms') or []:
