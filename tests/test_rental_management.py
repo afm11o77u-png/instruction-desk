@@ -89,13 +89,16 @@ class RentalTest(unittest.TestCase):
         row=self.get('wearers',id=wearer)['rows'][0]
         with self.assertRaises(ValueError):self.save(dict(row,entity='wearer',contract_ids=[other]))
         self.assertEqual(set(self.get('wearers',id=wearer)['rows'][0]['contract_ids']),{rental,cleaning})
-    def test_wearer_requires_matching_contract_and_known_ownership(self):
+    def test_wearer_requires_matching_contract_and_assigns_unconfirmed_ownership(self):
         k=self.contract();w=self.wearer();u=self.unit()
+        self.assertEqual(self.get('units',id=u)['rows'][0]['ownership'],'未確認')
         row=self.get('wearers',id=w)['rows'][0];self.save(dict(row,entity='wearer',contract_ids=[]))
         with self.assertRaises(ValueError):self.save(dict(entity='loan',action='issue',unit_id=u,wearer_id=w,contract_id=k,issued_date='2026-11-01'))
         row=self.get('contracts',id=k)['rows'][0];self.save(dict(row,entity='contract',active=True,service_type='クリーニングのみ'))
         row=self.get('wearers',id=w)['rows'][0];self.save(dict(row,entity='wearer',contract_ids=[k]))
-        with self.assertRaises(ValueError):self.save(dict(entity='loan',action='assign',unit_id=u,wearer_id=w,contract_id=k,issued_date='2026-11-01'))
+        link=self.save(dict(entity='loan',action='assign',unit_id=u,wearer_id=w,contract_id=k,issued_date='2026-11-01'))
+        self.assertEqual(self.get('loans',id=link)['rows'][0]['relation_type'],'着用登録')
+        self.assertEqual(self.get('units',id=u)['rows'][0]['ownership'],'未確認')
     def test_upgrade_preserves_legacy_records_and_is_repeatable(self):
         legacy=Path(self.temp.name)/'old.sqlite3'
         with sqlite3.connect(legacy) as c:

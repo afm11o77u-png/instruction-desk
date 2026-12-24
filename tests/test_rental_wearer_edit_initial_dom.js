@@ -252,8 +252,8 @@ function assertRegisteredForm($, expectedStart) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_barcode_unit_transfer'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_barcode_unit_transfer'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_uniform_screen_bundle'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_uniform_screen_bundle'))
 
   const uniforms = await boot('/rental/uniforms?customer_id=1')
   uniforms.document.querySelector('[data-select-wearer="7"]').click()
@@ -347,7 +347,9 @@ function assertRegisteredForm($, expectedStart) {
   assert.strictEqual(personalEmpty.$('[name=name_color]').value, '')
 
   const roster = await boot('/rental/wearers?customer_id=1')
-  roster.document.querySelector('[data-edit-wearer="7"]').click()
+  roster.document.querySelector('[data-roster-ops="7"]').click()
+  await settle()
+  roster.document.querySelector('#roster-ops-menu [data-edit-wearer="7"]').click()
   await settle()
   assert.strictEqual(roster.$('#editor').open, true)
   assert.ok(roster.state.detailIds.includes('7'), roster.state.detailIds.join(','))

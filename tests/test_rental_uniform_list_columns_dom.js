@@ -96,6 +96,12 @@ const loans = [
 const loanDetails = {
   70: {
     ...loans[0],
+    wearer_notes: '着用者メモ甲',
+    return_notes: '返却メモは出さない',
+    transfer_records: [
+      { kind: 'wearer', transfer_date: '2021-12-01', from_site_name: '本店', to_site_name: '札幌店' },
+      { kind: 'wearer', transfer_date: '2022-12-01', from_site_name: '札幌店', to_site_name: '旭川店' },
+    ],
     issued_snapshot: {
       wearer: { name: 'ダミー太郎', department: '営業部' },
       unit: { ownership: '自社所有' },
@@ -105,6 +111,8 @@ const loanDetails = {
   71: {
     ...loans[1],
     contract_service_type: 'CL',
+    wearer_notes: '',
+    transfer_records: [],
     issued_snapshot: {
       wearer: { name: 'ダミー太郎', department: '営業部' },
       unit: { ownership: '顧客所有' },
@@ -232,8 +240,8 @@ function headersOf(table) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_barcode_unit_transfer'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_barcode_unit_transfer'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_uniform_screen_bundle'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_uniform_screen_bundle'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(!HTML_RAW.includes('20261220_idcode_empty_size_v2'))
 
@@ -291,8 +299,8 @@ function headersOf(table) {
   assert.ok(rentDetail.includes('ダミー太郎'), rentDetail)
   assert.ok(rentDetail.includes('開始日'), rentDetail)
   assert.ok(rentDetail.includes('2026-01-15'), rentDetail)
-  assert.ok(rentDetail.includes('所有区分'), rentDetail)
-  assert.ok(rentDetail.includes('自社所有'), rentDetail)
+  assert.ok(!rentDetail.includes('所有区分'), rentDetail)
+  assert.ok(!rentDetail.includes('自社所有'), rentDetail)
   assert.ok(rentDetail.includes('区分'), rentDetail)
   assert.ok(rentDetail.includes('レンタル'), rentDetail)
   assert.ok(rentDetail.includes('登録区分'), rentDetail)
@@ -303,7 +311,13 @@ function headersOf(table) {
   assert.ok(rentDetail.includes('B1'), rentDetail)
   assert.ok(rentDetail.includes('ラベル替え'), rentDetail)
   assert.ok(rentDetail.includes('あり'), rentDetail)
-  assert.ok(rentDetail.includes('登録時の情報'), rentDetail)
+  assert.ok(!rentDetail.includes('登録時の情報'), rentDetail)
+  assert.ok(!rentDetail.includes('返却メモ'), rentDetail)
+  assert.ok(!rentDetail.includes('返却メモは出さない'), rentDetail)
+  assert.ok(rentDetail.includes('備考'), rentDetail)
+  assert.ok(rentDetail.includes('着用者メモ甲'), rentDetail)
+  assert.ok(rentDetail.includes('異動の記録'), rentDetail)
+  assert.ok(rentDetail.includes('2021/12/1 本店 → 札幌店 → 2022/12/1 札幌店 → 旭川店'), rentDetail)
   assert.ok(rentDetail.includes('適用契約'), rentDetail)
   assert.ok(rentDetail.includes('夏契約'), rentDetail)
   $('#detail-close').click()
@@ -314,7 +328,8 @@ function headersOf(table) {
   const clDetail = $('#detail-body').textContent
   assert.ok(clDetail.includes('CL'), clDetail)
   assert.ok(clDetail.includes('着用登録'), clDetail)
-  assert.ok(clDetail.includes('顧客所有'), clDetail)
+  assert.ok(!clDetail.includes('所有区分'), clDetail)
+  assert.ok(!clDetail.includes('顧客所有'), clDetail)
   assert.ok(clDetail.includes('在庫にないサイズ'), clDetail)
   assert.ok(clDetail.includes('2026-02-01'), clDetail)
   $('#detail-close').click()

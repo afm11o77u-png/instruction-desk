@@ -175,19 +175,23 @@ async function boot(search, { canWrite = true, rosterPayload, loans } = {}) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_barcode_unit_transfer'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_barcode_unit_transfer'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_uniform_screen_bundle'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_uniform_screen_bundle'))
   assert.ok(HTML_RAW.includes('id="wearer-leave-dialog"'))
   assert.ok(CSS.includes('.roster-status-note'))
 
   const roster = await boot('/rental/wearers?customer_id=1')
   const row = roster.document.querySelector('[data-roster-wearer="7"]')
-  assert.ok(row.querySelector('[data-leave-wearer="7"]'))
-  assert.strictEqual(row.querySelector('[data-leave-wearer="7"]').textContent, '退社')
+  assert.ok(row.querySelector('[data-roster-ops="7"]'))
+  assert.ok(!row.querySelector('[data-leave-wearer]'))
   assert.ok(row.querySelector('[data-roster-detail="7"]'))
-  assert.ok(row.querySelector('[data-edit-wearer="7"]'))
+  row.querySelector('[data-roster-ops="7"]').click()
+  await settle()
+  assert.ok(roster.document.querySelector('#roster-ops-menu [data-leave-wearer="7"]'))
+  assert.strictEqual(roster.document.querySelector('#roster-ops-menu [data-leave-wearer="7"]').textContent, '退社')
+  assert.ok(roster.document.querySelector('#roster-ops-menu [data-edit-wearer="7"]'))
 
-  row.querySelector('[data-leave-wearer="7"]').click()
+  roster.document.querySelector('#roster-ops-menu [data-leave-wearer="7"]').click()
   await settle()
   assert.strictEqual(roster.$('#wearer-roster-dialog').open, false)
   assert.strictEqual(roster.$('#wearer-leave-dialog').open, true)
@@ -224,7 +228,9 @@ async function boot(search, { canWrite = true, rosterPayload, loans } = {}) {
   })
   const scheduledRow = scheduled.document.querySelector('[data-roster-wearer="7"]')
   assert.ok(scheduledRow.textContent.includes('12/28 退社予定'), scheduledRow.textContent)
-  scheduledRow.querySelector('[data-leave-wearer="7"]').click()
+  scheduledRow.querySelector('[data-roster-ops="7"]').click()
+  await settle()
+  scheduled.document.querySelector('#roster-ops-menu [data-leave-wearer="7"]').click()
   await settle()
   assert.strictEqual(scheduled.$('#wearer-leave-date').value, '2026-12-28')
   assert.strictEqual(scheduled.$('#wearer-leave-cancel-schedule').hidden, false)
@@ -244,7 +250,11 @@ async function boot(search, { canWrite = true, rosterPayload, loans } = {}) {
     },
   })
   const retiredRow = retired.document.querySelector('[data-roster-wearer="7"]')
-  assert.ok(!retiredRow.querySelector('[data-leave-wearer]'))
+  retiredRow.querySelector('[data-roster-ops="7"]').click()
+  await settle()
+  assert.ok(!retired.document.querySelector('#roster-ops-menu [data-leave-wearer]'))
+  retired.document.body.click()
+  await settle()
   assert.ok(retiredRow.textContent.includes('退職・使用中あり'), retiredRow.textContent)
   retiredRow.click()
   await settle()
@@ -254,6 +264,7 @@ async function boot(search, { canWrite = true, rosterPayload, loans } = {}) {
 
   const readonly = await boot('/rental/wearers?customer_id=1', { canWrite: false })
   const readonlyRow = readonly.document.querySelector('[data-roster-wearer="7"]')
+  assert.ok(!readonlyRow.querySelector('[data-roster-ops]'))
   assert.ok(!readonlyRow.querySelector('[data-leave-wearer]'))
   assert.ok(!readonlyRow.querySelector('[data-edit-wearer]'))
 

@@ -177,8 +177,8 @@ async function boot(search, { canWrite = true, rosterPayload, transferLists } = 
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_barcode_unit_transfer'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_barcode_unit_transfer'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_uniform_screen_bundle'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_uniform_screen_bundle'))
   assert.ok(HTML_RAW.includes('>異動予定</a>'))
   assert.ok(HTML_RAW.includes('>異動一覧</a>'))
   assert.ok(HTML_RAW.includes('id="wearer-transfer-dialog"'))
@@ -190,8 +190,13 @@ async function boot(search, { canWrite = true, rosterPayload, transferLists } = 
 
   const roster = await boot('/rental/wearers?customer_id=1')
   const row = roster.document.querySelector('[data-roster-wearer="7"]')
-  const leaveBtn = row.querySelector('[data-leave-wearer="7"]')
-  const transferBtn = row.querySelector('[data-transfer-wearer="7"]')
+  assert.ok(row.querySelector('[data-roster-ops="7"]'))
+  assert.ok(!row.querySelector('[data-leave-wearer]'))
+  assert.ok(!row.querySelector('[data-transfer-wearer]'))
+  row.querySelector('[data-roster-ops="7"]').click()
+  await settle()
+  const leaveBtn = roster.document.querySelector('#roster-ops-menu [data-leave-wearer="7"]')
+  const transferBtn = roster.document.querySelector('#roster-ops-menu [data-transfer-wearer="7"]')
   assert.ok(leaveBtn)
   assert.ok(transferBtn)
   assert.strictEqual(transferBtn.textContent, '異動')
@@ -228,7 +233,9 @@ async function boot(search, { canWrite = true, rosterPayload, transferLists } = 
   })
   const scheduledRow = scheduled.document.querySelector('[data-roster-wearer="7"]')
   assert.ok(scheduledRow.textContent.includes('12/28 異動予定'), scheduledRow.textContent)
-  scheduledRow.querySelector('[data-transfer-wearer="7"]').click()
+  scheduledRow.querySelector('[data-roster-ops="7"]').click()
+  await settle()
+  scheduled.document.querySelector('#roster-ops-menu [data-transfer-wearer="7"]').click()
   await settle()
   assert.ok(scheduled.alerts.some((text) => text.includes('先に取り消してください')))
   assert.strictEqual(scheduled.$('#wearer-transfer-dialog').open, false)
@@ -243,9 +250,13 @@ async function boot(search, { canWrite = true, rosterPayload, transferLists } = 
       site_counts: { sites: [{ site_id: 'site-a', active: 1 }], unassigned: 0 },
     },
   })
+  const retiredRow = retired.document.querySelector('[data-roster-wearer="7"]')
+  retiredRow.querySelector('[data-roster-ops="7"]').click()
+  await settle()
   assert.ok(!retired.document.querySelector('[data-transfer-wearer]'))
 
   const readonly = await boot('/rental/wearers?customer_id=1', { canWrite: false })
+  assert.ok(!readonly.document.querySelector('[data-roster-ops]'))
   assert.ok(!readonly.document.querySelector('[data-transfer-wearer]'))
 
   const schedules = await boot('/rental/transfer-schedules')
@@ -272,7 +283,9 @@ async function boot(search, { canWrite = true, rosterPayload, transferLists } = 
   assert.strictEqual(applied.state.transferCalls[0].transfer_id, 31)
 
   const leaveStill = await boot('/rental/wearers?customer_id=1')
-  assert.ok(leaveStill.document.querySelector('[data-leave-wearer="7"]'))
+  leaveStill.document.querySelector('[data-roster-ops="7"]').click()
+  await settle()
+  assert.ok(leaveStill.document.querySelector('#roster-ops-menu [data-leave-wearer="7"]'))
   assert.ok(leaveStill.$('#wearer-leave-dialog'))
 
   console.log('ok')
