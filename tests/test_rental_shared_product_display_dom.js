@@ -185,8 +185,8 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_wearer_site_transfer'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_wearer_site_transfer'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_barcode_return_steps'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_barcode_return_steps'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(APP.includes('表示名（ユニフォーム管理・WEB依頼共通）'))
   assert.ok(APP.includes('display_names'))

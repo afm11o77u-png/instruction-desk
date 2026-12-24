@@ -148,9 +148,13 @@ function makeFetch(state) {
     if (u.startsWith('/api/rental/save')) {
       state.saveCalls.push(u)
       const body = JSON.parse(options.body || '{}')
+      if (body.entity === 'loan' && body.action === 'mark_unreturned') {
+        const rows = state.loans[7] || []
+        if (rows[0]) rows[0] = { ...rows[0], unreturned: 1, returned_date: null }
+      }
       if (body.entity === 'loan' && body.action === 'return') {
         const rows = state.loans[7] || []
-        if (rows[0]) rows[0] = { ...rows[0], returned_date: '2026-12-21', unit_status: '待機' }
+        if (rows[0]) rows[0] = { ...rows[0], returned_date: '2026-12-21', unit_status: '待機', unreturned: 0 }
       }
       return { ok: true, json: async () => ({ ok: true, id: body.id || 1 }) }
     }
@@ -245,7 +249,7 @@ async function boot(search, extra = {}) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_wearer_site_transfer'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_barcode_return_steps'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
 
   const uniforms = await boot('/rental/uniforms?customer_id=1', { loanDelayMs: 80 })
@@ -272,9 +276,9 @@ async function boot(search, extra = {}) {
 
   uniforms.$('#uniforms-active [data-return-loan="70"]').click()
   await settle()
-  const form = uniforms.$('#edit-form')
-  assert.ok(form)
-  form.dispatchEvent(new uniforms.window.Event('submit', { bubbles: true, cancelable: true }))
+  assert.strictEqual(uniforms.$('#loan-return-confirm').open, true)
+  assert.strictEqual(uniforms.$('#editor').open, false)
+  uniforms.$('#loan-return-confirm-yes').click()
   await settle()
   uniforms.document.querySelector('[data-select-wearer="7"]').click()
   await settle()

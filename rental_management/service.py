@@ -1541,6 +1541,13 @@ def loan_action(c,data,user,d,row,action):
         ident=c.execute('INSERT INTO loans(customer_id,unit_id,wearer_id,contract_id,issued_date,issued_snapshot,created_at,updated_at,relation_type) VALUES(?,?,?,?,?,?,?,?,?)',(unit['customer_id'],unit['id'],wearer['id'],contract['id'],issued,json.dumps(snapshot,ensure_ascii=False),now,now,relation_type)).lastrowid
         c.execute('UPDATE units SET version=version+1,updated_at=? WHERE id=?',(now,unit['id']))
         emit(c,unit['customer_id'],'unit',unit['id'],relation_type,user,dict(loan_id=ident,wearer_id=wearer['id'],contract_id=contract['id'],date=issued));return dict(ok=True,id=ident)
+    if action=='mark_unreturned' and row:
+        if row['returned_date']:raise ValueError('この貸与は返却済みです。')
+        now=datetime.now().isoformat(timespec='seconds')
+        c.execute('UPDATE units SET unreturned=1,version=version+1,updated_at=? WHERE id=?',(now,row['unit_id']))
+        c.execute('UPDATE loans SET version=version+1,updated_at=? WHERE id=?',(now,row['id']))
+        emit(c,row['customer_id'],'unit',row['unit_id'],'未返却',user,dict(loan_id=row['id'],wearer_id=row['wearer_id']))
+        return dict(ok=True,id=row['id'])
     if action in ('return','unassign') and row:
         if (row['relation_type']=='着用登録')!=(action=='unassign'):raise ValueError('着用登録は着用解除、貸与は返却を選択してください。')
         if row['returned_date']:raise ValueError('この貸与は返却済みです。')
