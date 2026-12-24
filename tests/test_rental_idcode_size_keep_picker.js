@@ -162,8 +162,8 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_wearer_leave'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_wearer_roster_focus'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_barcode_issue_buttons'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_barcode_issue_buttons'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(CSS.includes('.legacy-import-map{display:grid;gap:12px;margin:12px 0}'))
   assert.ok(CSS.includes('padding:12px 14px;border:1px solid #c9dad0;border-radius:10px;background:#fbfdfb'))

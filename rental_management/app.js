@@ -336,14 +336,13 @@
   }
 
   function syncIssueNewButton() {
-    const wrap = $('#uniforms-list-actions');
     const btn = $('#issue-new-toggle');
-    if (!wrap) return;
-    const show = tab === 'uniforms' && !!selectedCustomerId && !!catalog.canWrite;
-    wrap.hidden = !show;
     if (!btn) return;
+    const show = tab === 'uniforms' && !!selectedCustomerId && !!selectedWearer && !!catalog.canWrite;
+    btn.hidden = !show;
+    if (!show) return;
     btn.disabled = false;
-    btn.title = selectedWearerId ? '選択中の着用者へ新しい制服を登録します' : '着用者を選んでから新規登録できます';
+    btn.title = '選択中の着用者へ新しい制服を発行します';
   }
 
   function syncIdcodeSkippedButton() {
@@ -2472,7 +2471,7 @@
       + ' · ネーム色 ' + colorLabel(w.effective_name_color, w.effective_name_color_source);
     actions.innerHTML = (catalog.canWrite
       ? `<button type="button" data-edit-wearer="${w.id}">着用者を編集</button>`
-        + `<button type="button" id="issue-existing-toggle">既存個体を渡す</button>`
+        + `<button type="button" class="primary" id="issue-new-toggle">新規発行</button>`
       : '')
       + (w.status === '退職' ? '<span class="badge alert-badge">退職者の返却待ちを確認</span>' : '');
     syncIssueNewButton();
@@ -2980,7 +2979,7 @@
     }
     box.hidden = false;
     if (mode === 'new') {
-      box.innerHTML = `<h4>新規登録</h4>
+      box.innerHTML = `<h4>新規発行</h4>
         <form id="issue-new-form" class="fields">
           <label>適用する契約<select name="contract_id" required>${contracts.map((k) => `<option value="${k.id}" data-service="${esc(k.service_type)}" data-ownership="${esc(k.default_ownership || '')}">${esc(k.name)} / ${esc(k.service_type)}</option>`).join('')}</select></label>
           <label>開始日<input name="issued_date" type="date" value="${today()}" required></label>
@@ -3917,13 +3916,8 @@
       renderWearerRosterDialog();
     }
     if (b.id === 'issue-new-toggle') {
-      if (!selectedWearer) {
-        notice('左の一覧から着用者を選んでから新規登録してください。');
-        return;
-      }
       showIssueForm('new');
     }
-    if (b.id === 'issue-existing-toggle') showIssueForm('existing');
     if (b.dataset.detailLoan) {
       const loan = activeLoans.find((x) => x.id === Number(b.dataset.detailLoan));
       if (loan) openDetail('loans', loan);
@@ -3945,15 +3939,6 @@
     if (b.dataset.printUnit) {
       const unit = unitPool.find((x) => x.id === Number(b.dataset.printUnit));
       if (unit) printUnitLabels([unit]);
-    }
-    if (b.dataset.assignUnit && selectedWearerId) {
-      selectedWearerId = selectedWearerId;
-      showIssueForm('existing');
-      setTimeout(() => {
-        const input = document.querySelector('#issue-existing-form [name=code]');
-        const unit = unassignedUnits.find((x) => x.id === Number(b.dataset.assignUnit));
-        if (input && unit) input.value = unit.barcode || unit.asset_code;
-      }, 0);
     }
   });
   document.addEventListener('keydown', (e) => {
