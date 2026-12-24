@@ -1187,6 +1187,9 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if path=='/api/rental/records' and not save and not legacy and not reset and params.get('entity')=='loans' and params.get('wearer_id'):
                     data=rental_management.wearer_loans_scope(c,STOCK_DB,user,params)
                     return self.reply(200,rental_management.get(RENTAL_DB,data,params))
+                if path=='/api/rental/records' and not save and not legacy and not reset and params.get('entity')=='wearers' and params.get('id'):
+                    data=rental_management.wearer_loans_scope(c,STOCK_DB,user,params)
+                    return self.reply(200,rental_management.get(RENTAL_DB,data,params))
                 catalog_kwargs={}
                 summary_request=path=='/api/rental/records' and not save and not legacy and not reset and params.get('entity')=='summary'
                 catalog_summary=path=='/api/rental/catalog' and str(params.get('include_summary') or '') in ('1','true') and params.get('customer_id')

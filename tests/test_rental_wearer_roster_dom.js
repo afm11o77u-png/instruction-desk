@@ -283,7 +283,7 @@ async function boot(search, { canWrite = true } = {}) {
   assert.ok(HTML_RAW.includes('>バーコード発行</a>'))
   assert.ok(HTML_RAW.includes('>着用者一覧</a>'))
   assert.ok(HTML_RAW.includes('data-tab="wearers_roster"'))
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261224_wearer_gojuon'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261224_wearer_view_gojuon'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20261223_site_summary'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(CSS.includes('position:sticky'))

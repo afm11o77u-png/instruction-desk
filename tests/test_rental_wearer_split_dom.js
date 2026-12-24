@@ -27,6 +27,11 @@ const wearers = [
     status: '在籍',
     site_id: 'site-a',
     notes: '',
+    size_notes: '',
+    effective_barcode_color: '',
+    effective_barcode_color_source: '未設定',
+    effective_name_color: '',
+    effective_name_color_source: '未設定',
     contracts: [{ id: 1, name: '夏契約', service_type: 'レンタル' }],
     contract_ids: [1],
     loan_count: 3,
@@ -43,6 +48,11 @@ const wearers = [
     status: '退職',
     site_id: 'site-a',
     notes: '',
+    size_notes: '',
+    effective_barcode_color: '',
+    effective_barcode_color_source: '未設定',
+    effective_name_color: '',
+    effective_name_color_source: '未設定',
     contracts: [{ id: 2, name: '冬契約', service_type: 'レンタル' }],
     contract_ids: [2],
     loan_count: 1,
@@ -208,7 +218,7 @@ function pinScroll(wrap, value) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261224_wearer_gojuon'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261224_wearer_view_gojuon'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20261223_site_summary'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(!HTML_RAW.includes('20261219_wearer_site_picker'))
@@ -285,7 +295,7 @@ function pinScroll(wrap, value) {
   assert.strictEqual(wrap.scrollTop, 180)
   assert.strictEqual(document.querySelector('[data-select-wearer="7"]'), row7)
   assert.strictEqual(listCalls(state).length, listBefore)
-  assert.strictEqual(detailIds(state).at(-1), '7')
+  assert.strictEqual(detailIds(state).length, 0)
   assert.strictEqual(row7.classList.contains('selected-wearer'), true)
   assert.strictEqual(row7.getAttribute('aria-selected'), 'true')
   assert.strictEqual(row8.classList.contains('selected-wearer'), false)
@@ -317,7 +327,7 @@ function pinScroll(wrap, value) {
   assert.strictEqual(wrap.scrollTop, 180)
   assert.strictEqual(document.querySelector('[data-select-wearer="8"]'), row8)
   assert.strictEqual(listCalls(state).length, listBefore)
-  assert.strictEqual(detailIds(state).at(-1), '8')
+  assert.strictEqual(detailIds(state).length, 0)
   assert.strictEqual(row8.classList.contains('selected-wearer'), true)
   assert.strictEqual(row7.classList.contains('selected-wearer'), false)
   assert.ok($('#uniforms-wearer-title').textContent.includes('ダミー次郎'))
