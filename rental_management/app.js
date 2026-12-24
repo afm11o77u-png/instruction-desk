@@ -8,6 +8,8 @@
   function pageModeFromLocation() {
     if (/^\/rental\/uniforms\/?$/.test(location.pathname)) return 'uniforms';
     if (/^\/rental\/wearers\/?$/.test(location.pathname)) return 'wearers';
+    if (/^\/rental\/transfer-schedules\/?$/.test(location.pathname)) return 'transfer_schedules';
+    if (/^\/rental\/transfers\/?$/.test(location.pathname)) return 'transfers';
     return 'overview';
   }
   let pageMode = pageModeFromLocation();
@@ -105,6 +107,8 @@
   let rosterDialogWearer = null;
   let rosterDialogLoans = [];
   let leaveDialogWearer = null;
+  let transferDialogWearer = null;
+  let transferListRows = [];
   let uniformsWearerSort = { key: '', dir: '' };
   let uniformsLoanSort = { key: '', dir: '' };
   let rosterSort = { key: '', dir: '' };
@@ -115,6 +119,8 @@
     contracts: '契約台帳',
     uniforms: 'バーコード発行',
     wearers_roster: '着用者一覧',
+    transfer_schedules: '異動予定',
+    transfers: '異動一覧',
     wearers: '着用者台帳',
     units: '制服個体台帳',
     loans: '貸与・着用登録'
@@ -123,7 +129,9 @@
   const descriptions = {
     contracts: '顧客の契約期間と、制服ごとの貸与枚数を管理します。',
     uniforms: '着用者を選び、使っている制服の確認・貸与・バーコード発行・返却を行います。',
-    wearers_roster: '着用者ごとの使用中制服をサイズ表形式で確認し、Excel出力できます。'
+    wearers_roster: '着用者ごとの使用中制服をサイズ表形式で確認し、Excel出力できます。',
+    transfer_schedules: 'まだ反映していない異動予定を、閲覧できる顧客分表示します。',
+    transfers: '反映済みで取り消していない異動を、閲覧できる顧客分表示します。'
   };
   function isWearerWorkspace() {
     return pageMode === 'uniforms' || pageMode === 'wearers';
@@ -131,14 +139,21 @@
   function isRosterPage() {
     return pageMode === 'wearers';
   }
+  function isTransferPage() {
+    return pageMode === 'transfer_schedules' || pageMode === 'transfers';
+  }
   function defaultTab() {
     if (pageMode === 'uniforms') return 'uniforms';
     if (pageMode === 'wearers') return 'wearers_roster';
+    if (pageMode === 'transfer_schedules') return 'transfer_schedules';
+    if (pageMode === 'transfers') return 'transfers';
     return 'home';
   }
   function normalizeTab(next) {
     if (pageMode === 'uniforms') return 'uniforms';
     if (pageMode === 'wearers') return 'wearers_roster';
+    if (pageMode === 'transfer_schedules') return 'transfer_schedules';
+    if (pageMode === 'transfers') return 'transfers';
     return next === 'home' ? next : defaultTab();
   }
   function ledgerEntity() {
@@ -570,10 +585,14 @@
 
   function syncUrl(mode = 'replace') {
     const url = new URL(
-      pageMode === 'uniforms' ? '/rental/uniforms' : pageMode === 'wearers' ? '/rental/wearers' : '/rental',
+      pageMode === 'uniforms' ? '/rental/uniforms'
+        : pageMode === 'wearers' ? '/rental/wearers'
+        : pageMode === 'transfer_schedules' ? '/rental/transfer-schedules'
+        : pageMode === 'transfers' ? '/rental/transfers'
+        : '/rental',
       location.origin
     );
-    if (selectedCustomerId) {
+    if (selectedCustomerId && !isTransferPage()) {
       url.searchParams.set('customer_id', String(selectedCustomerId));
       if (!isWearerWorkspace()) url.searchParams.set('tab', tab);
     }
@@ -591,6 +610,8 @@
     const importing = location.hash === '#legacy-import';
     if (pageMode === 'uniforms') return { customerId, tab: 'uniforms', importing };
     if (pageMode === 'wearers') return { customerId, tab: 'wearers_roster', importing };
+    if (pageMode === 'transfer_schedules') return { customerId: null, tab: 'transfer_schedules', importing: false };
+    if (pageMode === 'transfers') return { customerId: null, tab: 'transfers', importing: false };
     return { customerId, tab: normalizeTab(q.get('tab') || defaultTab()), importing };
   }
 
@@ -1471,9 +1492,13 @@
     const home = document.querySelector('.rental-menu [data-tab="home"]');
     const uniforms = document.querySelector('.rental-menu [data-tab="uniforms"]');
     const roster = document.querySelector('.rental-menu [data-tab="wearers_roster"]');
+    const transferSchedules = document.querySelector('.rental-menu [data-tab="transfer_schedules"]');
+    const transfers = document.querySelector('.rental-menu [data-tab="transfers"]');
     if (home) home.setAttribute('href', id ? `/rental?customer_id=${id}&tab=home` : '/rental');
     if (uniforms) uniforms.setAttribute('href', id ? `/rental/uniforms?customer_id=${id}` : '/rental/uniforms');
     if (roster) roster.setAttribute('href', id ? `/rental/wearers?customer_id=${id}` : '/rental/wearers');
+    if (transferSchedules) transferSchedules.setAttribute('href', '/rental/transfer-schedules');
+    if (transfers) transfers.setAttribute('href', '/rental/transfers');
     const legacy = $('#menu-legacy-import');
     if (legacy) legacy.setAttribute('href', legacyImportHref());
   }
@@ -1542,6 +1567,18 @@
       document.title = '着用者一覧 | 指示書デスク';
       if (h1) h1.textContent = '着用者一覧';
       if (lead) lead.textContent = descriptions.wearers_roster;
+      return;
+    }
+    if (pageMode === 'transfer_schedules') {
+      document.title = '異動予定 | 指示書デスク';
+      if (h1) h1.textContent = '異動予定';
+      if (lead) lead.textContent = descriptions.transfer_schedules;
+      return;
+    }
+    if (pageMode === 'transfers') {
+      document.title = '異動一覧 | 指示書デスク';
+      if (h1) h1.textContent = '異動一覧';
+      if (lead) lead.textContent = descriptions.transfers;
       return;
     }
     document.title = 'バーコード発行 | 指示書デスク';
@@ -1807,11 +1844,14 @@
     const importing = showImport();
     const uniformsPage = pageMode === 'uniforms';
     const rosterPage = pageMode === 'wearers';
+    const transferPage = isTransferPage();
     const wearerWorkspace = uniformsPage || rosterPage;
+    const transferBox = $('#transfer-workspace');
+    if (transferBox) transferBox.hidden = !transferPage || importing;
     const workspace = $('#customer-workspace');
-    if (workspace) workspace.hidden = importing;
+    if (workspace) workspace.hidden = importing || transferPage;
     const empty = $('#customer-empty');
-    if (empty) empty.hidden = hasCustomer;
+    if (empty) empty.hidden = hasCustomer || transferPage;
     const selectedBox = $('#customer-selected');
     if (selectedBox) selectedBox.hidden = !hasCustomer;
     const legacyBox = $('#legacy-import');
@@ -1849,8 +1889,8 @@
       if (active) b.setAttribute('aria-current', 'page');
       else b.removeAttribute('aria-current');
     });
-    const showHome = hasCustomer && !wearerWorkspace && tab === 'home';
-    const showLedger = hasCustomer && (wearerWorkspace || tab !== 'home');
+    const showHome = hasCustomer && !wearerWorkspace && !transferPage && tab === 'home';
+    const showLedger = hasCustomer && !transferPage && (wearerWorkspace || tab !== 'home');
     $('#home').hidden = !showHome;
     $('#ledger').hidden = !showLedger;
     if (showLedger) {
@@ -1886,6 +1926,12 @@
       : Promise.resolve();
     if (!bootError) clearError();
     try {
+      if (isTransferPage()) {
+        takeBootHomeSummary(null);
+        await refreshTransferList(current);
+        await structureJob;
+        return;
+      }
       if (!selectedCustomerId) {
         takeBootHomeSummary(null);
         await structureJob;
@@ -2057,7 +2103,9 @@
   }
 
   function switchPageMode(nextMode) {
-    const next = nextMode === 'uniforms' || nextMode === 'wearers' ? nextMode : 'overview';
+    const next = nextMode === 'uniforms' || nextMode === 'wearers' || nextMode === 'transfer_schedules' || nextMode === 'transfers'
+      ? nextMode
+      : 'overview';
     const modeChanged = pageMode !== next;
     pageMode = next;
     tab = defaultTab();
@@ -2608,12 +2656,23 @@
     return Number(matched[2]) + '/' + Number(matched[3]) + ' 退社予定';
   }
 
+  function formatTransferSchedule(iso) {
+    const matched = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!matched) return '';
+    return Number(matched[2]) + '/' + Number(matched[3]) + ' 異動予定';
+  }
+
   function rosterStatusHtml(row) {
     const status = esc(row.status || '');
     const notes = [];
     const scheduled = String(row.leave_scheduled_date || '').trim();
     if (scheduled && row.status !== '退職') {
       const label = formatLeaveSchedule(scheduled);
+      if (label) notes.push('<small class="roster-status-note">' + esc(label) + '</small>');
+    }
+    const transferScheduled = String(row.transfer_scheduled_date || '').trim();
+    if (transferScheduled && row.status !== '退職') {
+      const label = formatTransferSchedule(transferScheduled);
       if (label) notes.push('<small class="roster-status-note">' + esc(label) + '</small>');
     }
     if (row.retired_in_use) {
@@ -2675,6 +2734,129 @@
     }
   }
 
+  function wearerTransferSiteChoices(wearer) {
+    const customerId = Number(wearer?.customer_id || selectedCustomerId);
+    const current = String(wearer?.site_id || '');
+    return (catalog.sites || []).filter((site) => Number(site.customer_id) === customerId && String(site.id) !== current);
+  }
+
+  function closeWearerTransferDialog() {
+    const dlg = $('#wearer-transfer-dialog');
+    if (dlg && dlg.open) dlg.close();
+    transferDialogWearer = null;
+  }
+
+  function openWearerTransferDialog(wearerId) {
+    const wearer = listedRosterWearer(wearerId);
+    const dlg = $('#wearer-transfer-dialog');
+    if (!wearer || !dlg || !catalog.canWrite || wearer.status === '退職') return;
+    const scheduled = String(wearer.transfer_scheduled_date || '').trim();
+    if (scheduled) {
+      alert('すでに異動予定があります。先に取り消してください。');
+      return;
+    }
+    transferDialogWearer = wearer;
+    $('#wearer-transfer-name').textContent = wearer.name || '';
+    $('#wearer-transfer-date').value = todayIsoDate();
+    const select = $('#wearer-transfer-site');
+    const choices = wearerTransferSiteChoices(wearer);
+    if (select) {
+      select.innerHTML = '<option value="">選択してください</option>'
+        + choices.map((site) => '<option value="' + esc(String(site.id)) + '">' + esc(site.name || '') + '</option>').join('');
+    }
+    $('#wearer-transfer-error').textContent = '';
+    if (!dlg.open) dlg.showModal();
+    $('#wearer-transfer-date')?.focus();
+  }
+
+  async function submitWearerTransfer() {
+    const wearer = transferDialogWearer;
+    if (!wearer) return;
+    const dateValue = String($('#wearer-transfer-date')?.value || '').trim();
+    const siteValue = String($('#wearer-transfer-site')?.value || '').trim();
+    const errorBox = $('#wearer-transfer-error');
+    if (errorBox) errorBox.textContent = '';
+    if (!dateValue) {
+      if (errorBox) errorBox.textContent = '異動日を指定してください。';
+      return;
+    }
+    if (!siteValue) {
+      if (errorBox) errorBox.textContent = '異動先の拠点を選択してください。';
+      return;
+    }
+    const siteName = (catalog.sites || []).find((site) => String(site.id) === siteValue)?.name || siteValue;
+    const confirmText = (wearer.name || 'この着用者') + 'を' + dateValue + '付で' + siteName + 'へ異動します。よろしいですか？';
+    if (!confirm(confirmText)) return;
+    try {
+      await api('/api/rental/wearer_transfer', {
+        action: 'transfer',
+        customer_id: cid(),
+        wearer_id: wearer.id,
+        version: wearer.version,
+        transfer_date: dateValue,
+        to_site_id: siteValue,
+      });
+      closeWearerTransferDialog();
+      notice('異動を保存しました。');
+      await refresh();
+    } catch (e) {
+      if (errorBox) errorBox.textContent = e.message || '処理できませんでした。';
+      else error(e);
+    }
+  }
+
+  async function refreshTransferList(current) {
+    const kind = pageMode === 'transfers' ? 'applied' : 'scheduled';
+    const result = await api('/api/rental/wearer_transfers?kind=' + encodeURIComponent(kind));
+    if (current !== ticket) return;
+    transferListRows = result.rows || [];
+    const title = $('#transfer-list-title');
+    const lead = $('#transfer-list-lead');
+    if (title) title.textContent = kind === 'applied' ? '異動一覧' : '異動予定';
+    if (lead) lead.textContent = descriptions[kind === 'applied' ? 'transfers' : 'transfer_schedules'];
+    renderTransferList();
+  }
+
+  function renderTransferList() {
+    const body = $('#transfer-list-rows');
+    if (!body) return;
+    body.innerHTML = transferListRows.length
+      ? transferListRows.map((row) => {
+        const cancelBtn = catalog.canWrite
+          ? `<button type="button" data-cancel-transfer="${row.id}">取消</button>`
+          : '';
+        return '<tr data-transfer-row="' + esc(String(row.id)) + '">'
+          + '<td>' + esc(row.customer_name || '') + '</td>'
+          + '<td>' + esc(row.wearer_name || '') + '</td>'
+          + '<td>' + esc(row.transfer_date || '') + '</td>'
+          + '<td>' + esc(row.from_site_name || '') + '</td>'
+          + '<td>' + esc(row.to_site_name || '') + '</td>'
+          + '<td>' + cancelBtn + '</td>'
+          + '</tr>';
+      }).join('')
+      : '<tr><td colspan="6" class="empty">該当する異動はありません。</td></tr>';
+  }
+
+  async function cancelWearerTransfer(transferId) {
+    const row = transferListRows.find((item) => Number(item.id) === Number(transferId));
+    if (!row || !catalog.canWrite) return;
+    const scheduled = pageMode !== 'transfers';
+    const confirmText = scheduled
+      ? (row.wearer_name || 'この着用者') + 'の異動予定を取り消します。よろしいですか？'
+      : (row.wearer_name || 'この着用者') + 'の異動を取り消します。よろしいですか？';
+    if (!confirm(confirmText)) return;
+    try {
+      await api('/api/rental/wearer_transfer', {
+        action: 'cancel',
+        transfer_id: Number(row.id),
+      });
+      notice(scheduled ? '異動予定を取り消しました。' : '異動を取り消しました。');
+      await refresh();
+    } catch (e) {
+      error(e);
+    }
+  }
+
   function renderWearerRoster() {
     const head = $('#wearers-roster-head');
     const body = $('#wearers-roster-rows');
@@ -2710,6 +2892,9 @@
         const leaveBtn = catalog.canWrite && r.status !== '退職'
           ? `<button type="button" data-leave-wearer="${r.id}">退社</button>`
           : '';
+        const transferBtn = catalog.canWrite && r.status !== '退職'
+          ? `<button type="button" data-transfer-wearer="${r.id}">異動</button>`
+          : '';
         return `<tr data-roster-wearer="${r.id}" tabindex="0">`
           + `<td class="roster-name">`
           + (department ? `<span class="roster-dept">${esc(department)}</span>` : '')
@@ -2720,7 +2905,7 @@
           + `<td>${rosterStatusHtml(r)}</td>`
           + `<td class="roster-contracts">${rosterContractHtml(r)}</td>`
           + productCells
-          + `<td class="roster-actions"><button type="button" data-roster-detail="${r.id}">詳細</button>${editBtn}${leaveBtn}</td>`
+          + `<td class="roster-actions"><button type="button" data-roster-detail="${r.id}">詳細</button>${editBtn}${leaveBtn}${transferBtn}</td>`
           + '</tr>';
       }).join('')
       : `<tr><td colspan="${colspan}" class="empty">該当する着用者はいません。</td></tr>`;
@@ -4026,6 +4211,16 @@
       openWearerLeaveDialog(Number(b.dataset.leaveWearer));
       return;
     }
+    if (b.dataset.transferWearer) {
+      e.stopPropagation();
+      openWearerTransferDialog(Number(b.dataset.transferWearer));
+      return;
+    }
+    if (b.dataset.cancelTransfer) {
+      e.stopPropagation();
+      cancelWearerTransfer(Number(b.dataset.cancelTransfer)).catch(error);
+      return;
+    }
     if (b.dataset.editWearer) {
       e.stopPropagation();
       openWearerRosterEditor(Number(b.dataset.editWearer)).catch(error);
@@ -4091,12 +4286,18 @@
     e.preventDefault();
     openLegacyImport();
   });
-  document.querySelectorAll('.rental-menu a[data-tab="home"], .rental-menu a[data-tab="uniforms"], .rental-menu a[data-tab="wearers_roster"]').forEach((link) => {
+  document.querySelectorAll('.rental-menu a[data-tab="home"], .rental-menu a[data-tab="uniforms"], .rental-menu a[data-tab="wearers_roster"], .rental-menu a[data-tab="transfer_schedules"], .rental-menu a[data-tab="transfers"]').forEach((link) => {
     link.addEventListener('click', (e) => {
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       e.preventDefault();
       const tabName = link.dataset.tab;
-      switchPageMode(tabName === 'uniforms' ? 'uniforms' : tabName === 'wearers_roster' ? 'wearers' : 'overview');
+      switchPageMode(
+        tabName === 'uniforms' ? 'uniforms'
+          : tabName === 'wearers_roster' ? 'wearers'
+          : tabName === 'transfer_schedules' ? 'transfer_schedules'
+          : tabName === 'transfers' ? 'transfers'
+          : 'overview'
+      );
     });
   });
   $('#wearer-roster-excel')?.addEventListener('click', () => {
@@ -4136,6 +4337,16 @@
   });
   $('#wearer-leave-cancel-schedule')?.addEventListener('click', () => {
     submitWearerLeave('cancel').catch(error);
+  });
+  $('#wearer-transfer-close')?.addEventListener('click', () => closeWearerTransferDialog());
+  $('#wearer-transfer-dismiss')?.addEventListener('click', () => closeWearerTransferDialog());
+  $('#wearer-transfer-dialog')?.addEventListener('cancel', (e) => {
+    e.preventDefault();
+    closeWearerTransferDialog();
+  });
+  $('#wearer-transfer-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    submitWearerTransfer().catch(error);
   });
   $('#search').oninput = (e) => {
     if (e.isComposing) return;
@@ -4799,6 +5010,14 @@
         await refresh();
         promptCustomer = true;
       }
+    } else if (isTransferPage()) {
+      selectedCustomerId = null;
+      importOpen = false;
+      tab = defaultTab();
+      showBootError('');
+      syncUrl('replace');
+      syncWorkspaceChrome();
+      await refresh();
     } else {
       const saved = readLastCustomerId();
       if (saved && catalog.customers.some((x) => x.id === saved)) {

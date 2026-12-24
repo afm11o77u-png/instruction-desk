@@ -20,8 +20,8 @@ HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 CSS = (ROOT / 'rental_management' / 'style.css').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_uniform_status_tabs_dom.js'
-APP_VERSION = '20261225_contract_pop_issue_popup'
-STYLE_VERSION = '20261225_contract_pop_issue_popup'
+APP_VERSION = '20261225_wearer_site_transfer'
+STYLE_VERSION = '20261225_wearer_site_transfer'
 ID_HEADERS = list(idcode.REQUIRED_HEADERS)
 
 

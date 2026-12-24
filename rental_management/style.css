@@ -62,10 +62,13 @@ td.check-cell{width:36px;text-align:center;padding-right:4px}
 .uniform-row-muted{opacity:.72;background:#f7f8f6}
 .badge.unreturned-badge{background:#f3ead8;color:#8a5a1d;margin-left:6px}
 .roster-status-note{display:block;margin-top:2px;font-size:11px;line-height:1.3;color:#8a5a1d;font-weight:normal}
-#wearer-leave-dialog{max-width:420px}
+#wearer-leave-dialog,#wearer-transfer-dialog{max-width:420px}
 .wearer-leave-body{padding:18px 26px 8px}
 .wearer-leave-body p{margin:0 0 12px}
-#wearer-leave-error{min-height:1.2em}
+.wearer-leave-body label{margin:0 0 12px}
+#wearer-leave-error,#wearer-transfer-error{min-height:1.2em}
+#transfer-workspace{margin-top:8px}
+#transfer-workspace[hidden]{display:none!important}
 .badge.returned-badge{background:#e8eee9;color:#5d7266;margin-left:6px}
 .badge.discarded-badge{background:#f3e4e1;color:#8a3d32;margin-left:6px}
 .uniforms-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:end}
