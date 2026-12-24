@@ -72,6 +72,9 @@ td.check-cell{width:36px;text-align:center;padding-right:4px}
 .uniforms-actions .compact-search{min-width:180px}
 .uniforms-issue{margin-top:16px;padding-top:12px;border-top:1px solid #e3ebe5}
 .uniforms-issue .fields{margin-top:8px}
+#issue-new-dialog{max-width:720px}
+#issue-new-form{padding:24px 26px 8px;margin-bottom:0}
+#issue-new-dialog .form-error{margin:0 26px 18px}
 .uniforms-active table{width:100%}
 #uniforms-active .empty{padding:24px}
 label.off-master-size.checklabel{flex-direction:row;align-items:center;gap:8px}

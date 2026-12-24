@@ -72,6 +72,27 @@ const wearers = [
     loan_count: 0,
     version: 1,
   },
+  {
+    id: 9,
+    customer_id: 1,
+    name: 'ダミー三郎',
+    employee_code: 'E3',
+    staff_code: '',
+    kana: '',
+    department: '製造部',
+    status: '在籍',
+    site_id: 'site-a',
+    notes: '',
+    size_notes: '',
+    effective_barcode_color: '',
+    effective_barcode_color_source: '未設定',
+    effective_name_color: '',
+    effective_name_color_source: '未設定',
+    contracts: [],
+    contract_ids: [],
+    loan_count: 0,
+    version: 1,
+  },
 ]
 
 function sleep(ms) {
@@ -130,7 +151,7 @@ function makeFetch(state) {
             total: wearers.length,
             page: 1,
             pageSize: 50,
-            site_counts: { sites: [{ site_id: 'site-a', active: 2 }], unassigned: 0 },
+            site_counts: { sites: [{ site_id: 'site-a', active: 3 }], unassigned: 0 },
           }),
         }
       }
@@ -153,6 +174,9 @@ function makeFetch(state) {
     if (u === '/api/rental/save') {
       const body = JSON.parse(init.body)
       state.saves.push(body)
+      if (state.failSave) {
+        return { ok: false, json: async () => ({ error: '登録に失敗しました。' }) }
+      }
       return { ok: true, json: async () => ({ ok: true, id: 90, unit_id: 900, barcode: '80000001', asset_code: 'RU-00000900' }) }
     }
     return { ok: false, json: async () => ({ error: 'unexpected ' + u }) }
@@ -160,7 +184,7 @@ function makeFetch(state) {
 }
 
 async function boot() {
-  const state = { saves: [] }
+  const state = { saves: [], failSave: false }
   const dom = new JSDOM(HTML, { url: 'http://local/rental/uniforms?customer_id=1', runScripts: 'outside-only' })
   const { window } = dom
   window.HTMLDialogElement.prototype.showModal = function showModal() { this.open = true }
@@ -179,34 +203,55 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_wearer_edit_initial_values'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_wearer_edit_initial_values'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_contract_pop_issue_popup'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_contract_pop_issue_popup'))
+  assert.ok(HTML_RAW.includes('id="issue-new-dialog"'))
 
   const ctx = await boot()
   const { $, document, state, window } = ctx
   assert.strictEqual($('#error').textContent, '', $('#error').textContent)
+  assert.ok($('#issue-new-dialog'))
+  assert.strictEqual($('#issue-new-dialog').open, false)
 
   document.querySelector('[data-select-wearer="7"]').click()
   await settle()
   $('#issue-new-toggle').click()
   await settle()
 
+  assert.strictEqual($('#issue-new-dialog').open, true)
+  assert.strictEqual($('#issue-new-title').textContent, '新規発行')
+  assert.strictEqual($('#uniforms-issue').hidden, true)
+  assert.strictEqual($('#uniforms-issue').innerHTML, '')
+  assert.ok(!$('#uniforms-issue').querySelector('#issue-new-form'))
+  assert.ok($('#issue-new-dialog').contains($('#issue-new-form')))
+
   const form = $('#issue-new-form')
   assert.ok(form)
   assert.strictEqual(form.querySelector('[name=contract_id]'), null)
   assert.strictEqual(form.querySelector('[name=ownership]'), null)
   assert.strictEqual(form.querySelector('[name=barcode]'), null)
-  assert.ok(!$('#uniforms-issue').textContent.includes('適用する契約'))
-  assert.ok(!$('#uniforms-issue').textContent.includes('所有区分'))
-  assert.ok(!$('#uniforms-issue').textContent.includes('バーコード（空欄なら自動発行）'))
+  assert.ok(!$('#issue-new-dialog').textContent.includes('適用する契約'))
+  assert.ok(!$('#issue-new-dialog').textContent.includes('所有区分'))
+  assert.ok(!$('#issue-new-dialog').textContent.includes('バーコード（空欄なら自動発行）'))
   assert.ok(form.querySelector('[name=issued_date]'))
+  assert.ok(form.querySelector('[name=customer_product_id]'))
+  assert.ok(form.querySelector('[name=size]'))
   assert.ok(form.querySelector('[name=notes]'))
   assert.strictEqual(form.querySelector('button[type=submit]').textContent, '登録して渡す')
-  assert.ok($('#issue-cancel'))
-  assert.ok($('#uniforms-issue').textContent.includes('在庫にないサイズで登録する'))
+  assert.strictEqual($('#issue-cancel').textContent, '閉じる')
+  assert.ok($('#issue-new-dialog').textContent.includes('在庫にないサイズで登録する'))
 
-  const productSelect = form.querySelector('[name=customer_product_id]')
-  const sizeSelect = form.querySelector('[name=size]')
+  $('#issue-cancel').click()
+  await settle()
+  assert.strictEqual($('#issue-new-dialog').open, false)
+  assert.strictEqual(state.saves.length, 0)
+  assert.strictEqual($('#issue-new-form'), null)
+
+  $('#issue-new-toggle').click()
+  await settle()
+  const formAfterReopen = $('#issue-new-form')
+  const productSelect = formAfterReopen.querySelector('[name=customer_product_id]')
+  const sizeSelect = formAfterReopen.querySelector('[name=size]')
   assert.deepStrictEqual(optionValues(productSelect), ['10', '11'])
   assert.ok(!optionValues(productSelect).includes('12'))
   const labels = optionTexts(productSelect)
@@ -231,12 +276,21 @@ async function boot() {
   assert.ok(!$('#issue-product-service').textContent.includes('レンタル'), $('#issue-product-service').textContent)
   assert.deepStrictEqual(optionValues(sizeSelect), ['F', '__off_master__'])
 
+  state.failSave = true
   sizeSelect.value = 'F'
-  form.querySelector('[name=issued_date]').value = '2026-11-01'
-  form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }))
+  formAfterReopen.querySelector('[name=issued_date]').value = '2026-11-01'
+  formAfterReopen.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }))
   await settle()
+  assert.strictEqual($('#issue-new-dialog').open, true)
+  assert.ok($('#issue-new-form'))
+  assert.ok($('#issue-form-error').textContent.includes('登録に失敗しました。'), $('#issue-form-error').textContent)
   assert.strictEqual(state.saves.length, 1)
-  const saved = state.saves[0]
+
+  state.failSave = false
+  formAfterReopen.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }))
+  await settle()
+  assert.strictEqual(state.saves.length, 2)
+  const saved = state.saves[1]
   assert.strictEqual(saved.action, 'issue_new')
   assert.strictEqual(saved.customer_product_id, 11)
   assert.strictEqual(saved.size, 'F')
@@ -244,14 +298,27 @@ async function boot() {
   assert.ok(!Object.prototype.hasOwnProperty.call(saved, 'contract_id'))
   assert.ok(!Object.prototype.hasOwnProperty.call(saved, 'ownership'))
   assert.ok(!Object.prototype.hasOwnProperty.call(saved, 'barcode'))
+  assert.strictEqual($('#issue-new-dialog').open, false)
+  assert.ok($('#notice').textContent.includes('制服を登録し、渡しました。バーコード：80000001'), $('#notice').textContent)
 
   document.querySelector('[data-select-wearer="8"]').click()
   await settle()
   $('#issue-new-toggle').click()
   await settle()
+  assert.strictEqual($('#issue-new-dialog').open, true)
   const otherProducts = optionValues($('#issue-new-form [name=customer_product_id]'))
   assert.deepStrictEqual(otherProducts, ['12'])
   assert.ok(optionTexts($('#issue-new-form [name=customer_product_id]')).some((text) => text.includes('リース')))
+  $('#issue-cancel').click()
+  await settle()
+
+  document.querySelector('[data-select-wearer="9"]').click()
+  await settle()
+  $('#issue-new-toggle').click()
+  await settle()
+  assert.strictEqual($('#issue-new-dialog').open, false)
+  assert.strictEqual($('#issue-new-form'), null)
+  assert.ok($('#notice').textContent.includes('先に着用者へ利用契約を付けてください。'), $('#notice').textContent)
 
   console.log('ok')
 })().catch((err) => {

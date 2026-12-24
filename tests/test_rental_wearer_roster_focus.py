@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 CSS = (ROOT / 'rental_management' / 'style.css').read_text(encoding='utf-8')
-STYLE_VERSION = '20261225_wearer_edit_initial_values'
+STYLE_VERSION = '20261225_contract_pop_issue_popup'
 
 
 class WearerRosterFocusCssTest(unittest.TestCase):
