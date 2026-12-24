@@ -1,5 +1,5 @@
 const $=(s,r=document)=>r.querySelector(s)
-const state={section:'list',setupTab:'customers',mode:'stock',tab:'list',q:'',openingListQ:'',moveQ:'',moveMode:'in',moveTargets:null,moveDraft:{},moveDirty:false,period:{from:'',to:'',customerId:'',productId:'',size:'',spec:'',locationId:'',condition:'',group:'detail'},periodResult:null,history:{from:'',to:'',customerId:'',productId:'',kind:'',condition:'',locationId:'',page:1,pageSize:50},historyResult:null,poQ:'',poStatus:'',poList:null,stopped:false,productSupplierId:'',productCategoryFilter:'',productSort:'',productLimit:200,openingLimit:200,data:null,stock:null,openings:null,stockLotLimit:200,filters:{group:'lot',customerId:'',productId:'',size:'',spec:'',locationId:'',condition:'',stockFilter:''},token:'',opening:{condition:'new'},stockRegisterKind:'opening',openingDirty:false,openingHandleForm:null,editDirty:false,legacyCsv:null}
+const state={section:'list',setupTab:'customers',mode:'stock',tab:'list',q:'',openingListQ:'',moveQ:'',moveMode:'in',moveTargets:null,moveDraft:{},moveDirty:false,period:{from:'',to:'',customerId:'',productId:'',size:'',spec:'',locationId:'',condition:'',group:'detail'},periodResult:null,history:{from:'',to:'',customerId:'',productId:'',kind:'',condition:'',locationId:'',page:1,pageSize:50},historyResult:null,poQ:'',poStatus:'',poList:null,stopped:false,productSupplierId:'',productCategoryFilter:'',productSort:'',productLimit:200,openingLimit:200,data:null,stock:null,openings:null,stockLotLimit:200,stockPinCode:'',filters:{group:'lot',customerId:'',productId:'',size:'',spec:'',locationId:'',condition:'',stockFilter:''},token:'',opening:{condition:'new'},stockRegisterKind:'opening',openingDirty:false,openingHandleForm:null,editDirty:false,legacyCsv:null}
 const CONDITION_OPTS=[['new','新品'],['used','中古']]
 function conditionLabel(code){return code==='used'?'中古':code==='new'?'新品':(code?'未設定':'新品')}
 function conditionQtyText(r){
@@ -801,6 +801,7 @@ async function boot(){
       try{history.replaceState(null,'',location.pathname+(qs?'?'+qs:'')+location.hash)}catch(_){}
     }
     applySectionState(normalizeSection(params.get('section')),loadSetupTab())
+    applyStockListUrlParams()
   }
   const bootP=api('/api/bootstrap')
   if(!state.ready)api('/api/version').then(v=>{const el=$('#ver');if(el&&v&&v.commit)el.textContent=`版 ${v.commit}（起動 ${v.startedAt}）`}).catch(()=>{})
@@ -2515,11 +2516,19 @@ function confirmNormalInbound(){
 const STOCK_LOT_PAGE_SIZE=200
 // 顧客別・商品別・場所別で一度に表示するグループ数（グループの途中では切らない）
 const STOCK_GROUP_PAGE_SIZES={customer:20,product:50,location:5}
+function applyStockListUrlParams(){
+  const params=new URLSearchParams(location.search)
+  const customerId=String(params.get('customerId')||'').trim()
+  const code=String(params.get('code')||'').trim()
+  if(customerId)state.filters.customerId=customerId
+  state.stockPinCode=code
+}
 function stockQuery(){
   const f=state.filters
   const q=new URLSearchParams({group:f.group})
   if(f.group==='lot')q.set('limit',String(state.stockLotLimit||STOCK_LOT_PAGE_SIZE))
   if(f.customerId)q.set('customerId',f.customerId)
+  if(state.stockPinCode)q.set('code',state.stockPinCode)
   if(f.productId)q.set('productId',f.productId)
   if(f.size)q.set('size',f.size)
   if(f.spec)q.set('spec',f.spec)

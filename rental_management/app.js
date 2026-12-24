@@ -2359,6 +2359,36 @@
     if (pagination) pagination.hidden = rosterPage;
   }
 
+  function rosterProductCode(product) {
+    return String(product?.code || '').trim();
+  }
+
+  function rosterProductHeadHtml(product, index, groupClass) {
+    const name = esc(product?.name || '');
+    const code = rosterProductCode(product);
+    let codeHtml = '';
+    if (code) {
+      const href = '/?module=stock&customerId=' + encodeURIComponent(String(selectedCustomerId || ''))
+        + '&code=' + encodeURIComponent(code);
+      codeHtml = '<a class="roster-product-code" href="' + esc(href) + '" target="_blank" rel="noopener noreferrer">'
+        + esc(code) + '</a>';
+    }
+    return '<th colspan="2" class="roster-product-group' + groupClass(index) + '">'
+      + '<span class="roster-product-name">' + name + '</span>'
+      + codeHtml
+      + '</th>';
+  }
+
+  function rosterWashHtml(item) {
+    const label = String(item?.wash_label || '').trim();
+    return label ? '<small class="roster-wash">' + esc(label) + '</small>' : '';
+  }
+
+  function rosterInseamHtml(row) {
+    const formatted = formatInseamCm(row?.inseam_cm);
+    return formatted ? '<small class="roster-inseam">股下 ' + esc(formatted) + '</small>' : '';
+  }
+
   function renderWearerRoster() {
     const head = $('#wearers-roster-head');
     const body = $('#wearers-roster-rows');
@@ -2367,7 +2397,7 @@
     const groupClass = (index) => (index % 2 === 1 ? ' product-group-alt' : '');
     head.innerHTML = '<tr>'
       + '<th rowspan="2">名前</th><th rowspan="2">在籍状態</th><th rowspan="2">利用契約</th>'
-      + products.map((p, i) => '<th colspan="2" class="roster-product-group' + groupClass(i) + '">' + esc(p.name) + '</th>').join('')
+      + products.map((p, i) => rosterProductHeadHtml(p, i, groupClass)).join('')
       + '<th rowspan="2" class="roster-actions-head">操作</th></tr>'
       + '<tr>'
       + products.map((_, i) => '<th class="roster-subhead roster-size-col' + groupClass(i) + '">サイズ</th><th class="roster-subhead roster-count-col' + groupClass(i) + '">枚数</th>').join('')
@@ -2382,7 +2412,7 @@
           const item = byKey.get(p.key);
           const alt = groupClass(i);
           if (!item) return '<td class="roster-size-col' + alt + '"></td><td class="roster-count roster-count-col' + alt + '"></td>';
-          return '<td class="roster-size-col' + alt + '">' + esc(item.size_label || '') + '</td><td class="roster-count roster-count-col' + alt + '">' + esc(item.count) + '</td>';
+          return '<td class="roster-size-col' + alt + '">' + esc(item.size_label || '') + rosterWashHtml(item) + '</td><td class="roster-count roster-count-col' + alt + '">' + esc(item.count) + '</td>';
         }).join('');
         const editBtn = catalog.canWrite
           ? `<button type="button" data-edit-wearer="${r.id}">編集</button>`
@@ -2392,6 +2422,7 @@
           + (department ? `<span class="roster-dept">${esc(department)}</span>` : '')
           + `<strong>${esc(r.name)}</strong>`
           + (r.kana ? '<small>' + esc(r.kana) + '</small>' : '')
+          + rosterInseamHtml(r)
           + (unreturned ? '<span class="badge unreturned-badge">未返却 ' + esc(unreturned) + '</span>' : '')
           + `</td>`
           + `<td>${esc(r.status || '')}</td>`
