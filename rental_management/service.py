@@ -1173,6 +1173,34 @@ def sort_departments_by_overview(names, overview):
     return ordered+extras
 
 
+def _roster_department_is_all(department):
+    if department in (None, ''):
+        return True
+    if not isinstance(department, str):
+        department=str(department)
+    department=department.strip()
+    return (not department) or department=='all'
+
+
+def sort_wearers_by_overview_department(wearers, overview):
+    """部署ごとにまとめ、概要の部署順。未登録は文字順で後ろ、空部署は最後。同部署内は読み順。"""
+    rows=sort_wearers(wearers)
+    names=[]
+    seen=set()
+    for wearer in rows:
+        label=str((wearer or {}).get('department') or '').strip()
+        if label and label not in seen:
+            seen.add(label)
+            names.append(label)
+    rank={name:i for i,name in enumerate(sort_departments_by_overview(names, overview))}
+    empty_rank=len(rank)
+    return sorted(
+        rows,
+        key=lambda wearer: empty_rank if not str((wearer or {}).get('department') or '').strip()
+        else rank[str((wearer or {}).get('department') or '').strip()],
+    )
+
+
 def wearer_department_candidates(c, where, args, data=None, customer_id=None, site_id=None):
     """部署絞り込み前の顧客・拠点・状態範囲から、部署候補と未設定件数を返す。"""
     departments=[]
@@ -1684,7 +1712,13 @@ def wearer_roster(path, data, params):
             args,
         )]
         _fill_missing_kana_readings(c, wearers)
-        wearers=sort_wearers(wearers)
+        if _roster_department_is_all(params.get('department')):
+            wearers=sort_wearers_by_overview_department(
+                wearers,
+                overview_department_names(data, customer_id, params.get('site_id')),
+            )
+        else:
+            wearers=sort_wearers(wearers)
         ids=[row['id'] for row in wearers]
         contracts_by={}
         in_use_by={}
