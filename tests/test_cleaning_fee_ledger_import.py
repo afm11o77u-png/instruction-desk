@@ -741,7 +741,7 @@ class CleaningFeeImportPreviewTest(unittest.TestCase):
         self.assertIn('送信できませんでした。顧客台帳と商品マスタは、それぞれ15MB以下にしてください。', js)
         self.assertNotIn('encodeExcel(ledgerFile)', js)
         self.assertNotIn('encodeExcel(productFile)', js)
-        self.assertIn('20261222_customer_display', server)
+        self.assertIn('20261224_directory_select', server)
         self.assertIn('def web_request_body_limit()', server)
         self.assertIn('max(45_000_000, rental_idcode.MAX_REQUEST_BYTES)', server)
         settings = server[server.index("if route == '/api/web-request/settings':"):server.index("if route=='/api/name-labels/exe':")]
@@ -749,7 +749,7 @@ class CleaningFeeImportPreviewTest(unittest.TestCase):
         self.assertNotIn('12000000', settings)
         self.assertIn('送信内容が大きすぎます。顧客台帳と商品マスタは、それぞれ15MB以下のファイルを選んでください。', settings)
         self.assertNotIn('cleaning-fee-cheatsheet-open', html)
-        self.assertNotIn('20261222_customer_display', html)
+        self.assertIn('request-web.js?v=20261224_directory_select', html)
         subprocess.run(['node', '--check', str(ROOT / 'request-web.js')], check=True)
         start = js.index('function cleaningFeeCheatsheetVisible')
         end = js.index('function toggleCleaningFeeCheatsheet')
