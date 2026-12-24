@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_idcode_error_detail.js'
-APP_VERSION = '20261223_catalog_masters'
+APP_VERSION = '20261224_wearer_gojuon'
 ID_HEADERS = list(idcode.REQUIRED_HEADERS)
 PROD_HEADERS = ['商品コード', '商品名', '削除フラグ']
 

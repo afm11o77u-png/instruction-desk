@@ -8,6 +8,8 @@ import sqlite3
 import threading
 import uuid
 
+from .name_reading import estimate_reading, sort_wearers
+
 KINDS=['個人レンタル','リース','販売','その他']
 SERVICES=['レンタル','リース','CL','クリーニングのみ']
 OWNERS=['自社所有','顧客所有','着用者所有','その他','未確認']
@@ -18,7 +20,7 @@ INSERT OR IGNORE INTO rental_meta VALUES('schema_version','1');
 CREATE TABLE IF NOT EXISTS contracts(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL,start_date TEXT NOT NULL,end_date TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',active INTEGER NOT NULL DEFAULT 1,source_ref TEXT UNIQUE,version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE);
 CREATE INDEX IF NOT EXISTS contracts_customer ON contracts(customer_id,active,id);
 CREATE TABLE IF NOT EXISTS contract_lines(id INTEGER PRIMARY KEY,contract_id INTEGER NOT NULL REFERENCES contracts(id),customer_product_id INTEGER NOT NULL,product_id INTEGER NOT NULL,quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 999),UNIQUE(contract_id,customer_product_id));
-CREATE TABLE IF NOT EXISTS wearers(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,employee_code TEXT NOT NULL DEFAULT '',name TEXT NOT NULL,kana TEXT NOT NULL DEFAULT '',site_id TEXT,department TEXT NOT NULL DEFAULT '',contract_id INTEGER REFERENCES contracts(id),status TEXT NOT NULL DEFAULT '在籍',joined_date TEXT NOT NULL DEFAULT '',left_date TEXT NOT NULL DEFAULT '',size_notes TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE);
+CREATE TABLE IF NOT EXISTS wearers(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,employee_code TEXT NOT NULL DEFAULT '',name TEXT NOT NULL,kana TEXT NOT NULL DEFAULT '',site_id TEXT,department TEXT NOT NULL DEFAULT '',contract_id INTEGER REFERENCES contracts(id),status TEXT NOT NULL DEFAULT '在籍',joined_date TEXT NOT NULL DEFAULT '',left_date TEXT NOT NULL DEFAULT '',size_notes TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE,kana_reading TEXT);
 CREATE INDEX IF NOT EXISTS wearers_customer ON wearers(customer_id,status,id);
 CREATE UNIQUE INDEX IF NOT EXISTS wearers_customer_employee_code ON wearers(customer_id, employee_code) WHERE IFNULL(employee_code,'') != '';
 CREATE TABLE IF NOT EXISTS units(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,asset_code TEXT NOT NULL UNIQUE,barcode TEXT NOT NULL UNIQUE,customer_product_id INTEGER NOT NULL,product_id INTEGER NOT NULL,size TEXT NOT NULL,status TEXT NOT NULL DEFAULT '待機',acquired_date TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE,inseam_cm REAL,wash_count INTEGER NOT NULL DEFAULT 0,branch_no TEXT NOT NULL DEFAULT '',relabel_needed INTEGER NOT NULL DEFAULT 0,unreturned INTEGER NOT NULL DEFAULT 0);
@@ -94,7 +96,8 @@ def _migrate_optional_employee_code(c):
         joined_date TEXT NOT NULL DEFAULT '',left_date TEXT NOT NULL DEFAULT '',size_notes TEXT NOT NULL DEFAULT '',
         notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,
         external_key TEXT UNIQUE,staff_code TEXT NOT NULL DEFAULT '',barcode_color TEXT NOT NULL DEFAULT '',
-        name_color TEXT NOT NULL DEFAULT '',name_label TEXT NOT NULL DEFAULT '',service_start_date TEXT NOT NULL DEFAULT ''
+        name_color TEXT NOT NULL DEFAULT '',name_label TEXT NOT NULL DEFAULT '',service_start_date TEXT NOT NULL DEFAULT '',
+        kana_reading TEXT
     )""")
     present={r[1] for r in c.execute('PRAGMA table_info(wearers_new)')}
     copy_cols=[x for x in cols if x in present]
@@ -264,6 +267,7 @@ def initialize(path):
                         'name_color':"TEXT NOT NULL DEFAULT ''",
                         'name_label':"TEXT NOT NULL DEFAULT ''",
                         'service_start_date':"TEXT NOT NULL DEFAULT ''",
+                        'kana_reading':'TEXT',
                     },
                 }.items():
                     existing_columns={r[1] for r in c.execute('PRAGMA table_info('+table+')')}
@@ -678,6 +682,21 @@ def emit(c,cid,entity,ident,action,user,payload):
     c.execute('INSERT INTO events(customer_id,entity,entity_id,action,actor,at,payload) VALUES(?,?,?,?,?,?,?)',(cid,entity,ident,action,user['name'],datetime.now().isoformat(timespec='seconds'),json.dumps(payload,ensure_ascii=False)))
 
 
+def _estimated_kana_reading(name):
+    return estimate_reading(name) or ''
+
+
+def _fill_missing_kana_readings(c,rows):
+    """推定読みがまだない着用者だけ、一度推定して保存する。フリガナ欄は触らない。"""
+    missing=[row for row in rows if row.get('kana_reading') is None]
+    if not missing:return
+    for row in missing:
+        reading=_estimated_kana_reading(row.get('name') or '')
+        row['kana_reading']=reading
+        c.execute('UPDATE wearers SET kana_reading=? WHERE id=? AND kana_reading IS NULL',(reading,row['id']))
+    c.commit()
+
+
 def insert_or_update(c,table,values,row):
     now=datetime.now().isoformat(timespec='seconds');values=dict(values,updated_at=now)
     if row:
@@ -790,7 +809,7 @@ def save(path,data,user,d):
                     contract=existing(c,'contracts',contract_id,data)
                     if contract['customer_id']!=cid:raise ValueError('同じ顧客の契約を選択してください。')
                 contract_id=contract_ids[0] if contract_ids else None
-                ident=insert_or_update(c,table,dict(customer_id=cid,name=name,employee_code=code,kana=kana,site_id=site,department=department,contract_id=contract_id,status=status,joined_date=joined,left_date=left,size_notes=text(d.get('size_notes',''),'サイズ情報',500),notes=notes,staff_code=staff_code,barcode_color=barcode_color,name_color=name_color,name_label=name_label,service_start_date=service_start),row)
+                ident=insert_or_update(c,table,dict(customer_id=cid,name=name,employee_code=code,kana=kana,site_id=site,department=department,contract_id=contract_id,status=status,joined_date=joined,left_date=left,size_notes=text(d.get('size_notes',''),'サイズ情報',500),notes=notes,staff_code=staff_code,barcode_color=barcode_color,name_color=name_color,name_label=name_label,service_start_date=service_start,kana_reading=_estimated_kana_reading(name)),row)
                 c.execute('DELETE FROM wearer_contracts WHERE wearer_id=?',(ident,))
                 c.executemany('INSERT INTO wearer_contracts VALUES(?,?)',[(ident,k) for k in contract_ids]);snapshot=dict(d,contract_ids=contract_ids,joined_date=joined)
             else:
@@ -942,7 +961,7 @@ def import_wearer_on_connection(c,data,user,d,*,created_at=None,updated_at=None,
     contract_id=contract_ids[0] if contract_ids else None
     now=datetime.now().isoformat(timespec='seconds')
     created=_import_stamp(created_at,'作成日',now);updated=_import_stamp(updated_at,'更新日',now)
-    values=dict(customer_id=cid,name=name,employee_code=code,kana=kana,site_id=site,department=department,contract_id=contract_id,status=status,joined_date=joined,left_date=left,size_notes=text(body.get('size_notes',''),'サイズ情報',500),notes=notes,staff_code=staff_code,barcode_color=barcode_color,name_color=name_color,name_label=name_label,service_start_date=service_start,updated_at=updated)
+    values=dict(customer_id=cid,name=name,employee_code=code,kana=kana,site_id=site,department=department,contract_id=contract_id,status=status,joined_date=joined,left_date=left,size_notes=text(body.get('size_notes',''),'サイズ情報',500),notes=notes,staff_code=staff_code,barcode_color=barcode_color,name_color=name_color,name_label=name_label,service_start_date=service_start,kana_reading=_estimated_kana_reading(name),updated_at=updated)
     if row:
         c.execute('UPDATE wearers SET '+','.join(k+'=?' for k in values)+',version=version+1 WHERE id=?',(*values.values(),row['id']));ident=row['id']
     else:
@@ -1386,7 +1405,14 @@ def get(path,data,params):
         if entity=='units':joins=' LEFT JOIN loans l ON l.unit_id=t.id AND l.returned_date IS NULL LEFT JOIN wearers w ON w.id=l.wearer_id';extra=',l.id AS loan_id,l.wearer_id,l.relation_type,w.name AS wearer_name,w.employee_code AS wearer_employee_code,w.department AS wearer_department,w.site_id AS wearer_site_id,w.name_label AS wearer_name_label'
         if entity=='wearers':extra=',(SELECT count(*) FROM loans l JOIN units u ON u.id=l.unit_id WHERE l.wearer_id=t.id AND l.returned_date IS NULL AND IFNULL(u.unreturned,0)=0) AS loan_count'
         if entity=='loans':joins=' JOIN units u ON u.id=t.unit_id JOIN wearers w ON w.id=t.wearer_id JOIN contracts k ON k.id=t.contract_id';extra=',u.asset_code,u.barcode,u.product_id,u.customer_product_id,u.size,u.inseam_cm,u.wash_count,u.branch_no,u.relabel_needed,u.unreturned,u.status AS unit_status,u.custom_item_key,u.custom_item_name,w.name AS wearer_name,w.employee_code,w.name_label AS wearer_name_label,k.name AS contract_name,k.service_type AS contract_service_type'
-        rows=[dict(r) for r in c.execute('SELECT t.*'+extra+' FROM '+from_table+joins+' WHERE '+where+' ORDER BY t.id DESC LIMIT ? OFFSET ?',(*args,limit,(page-1)*limit))]
+        if entity=='wearers' and not ident:
+            matched=[dict(r) for r in c.execute('SELECT t.*'+extra+' FROM '+from_table+joins+' WHERE '+where,args)]
+            _fill_missing_kana_readings(c,matched)
+            rows=sort_wearers(matched)[(page-1)*limit:page*limit]
+        else:
+            rows=[dict(r) for r in c.execute('SELECT t.*'+extra+' FROM '+from_table+joins+' WHERE '+where+' ORDER BY t.id DESC LIMIT ? OFFSET ?',(*args,limit,(page-1)*limit))]
+            if entity=='wearers':
+                _fill_missing_kana_readings(c,rows)
         display_by_ref={}
         for entry in data.get('common_contracts') or []:
             uniforms={}
@@ -1404,7 +1430,7 @@ def get(path,data,params):
         contract_refs={r['id']:r['source_ref'] for r in c.execute('SELECT id,source_ref FROM contracts') if r['source_ref']}
         for row in rows:
             if entity=='wearers':
-                row['contracts']=[dict(r) for r in c.execute('SELECT k.id,k.name,k.service_type,k.barcode_color,k.name_color,k.default_ownership FROM contracts k JOIN wearer_contracts w ON w.contract_id=k.id WHERE w.wearer_id=? ORDER BY k.id',(row['id'],))];row['contract_ids']=[k['id'] for k in row['contracts']];enrich_wearer_colors(row)
+                row['contracts']=[dict(r) for r in c.execute('SELECT k.id,k.name,k.service_type,k.barcode_color,k.name_color,k.default_ownership FROM contracts k JOIN wearer_contracts w ON w.contract_id=k.id WHERE w.wearer_id=? ORDER BY k.id',(row['id'],))];row['contract_ids']=[k['id'] for k in row['contracts']];enrich_wearer_colors(row);row.pop('kana_reading',None)
             if entity=='contracts':
                 row['lines']=[dict(r) for r in c.execute('SELECT * FROM contract_lines WHERE contract_id=? ORDER BY id',(row['id'],))]
                 ref=row.get('source_ref')
@@ -1602,9 +1628,11 @@ def wearer_roster(path, data, params):
     where,args,scope_where,scope_args,dept_where,dept_args,customer_id=_wearer_roster_filters(data, params)
     with connection(path) as c:
         wearers=[dict(r) for r in c.execute(
-            'SELECT t.* FROM wearers t WHERE '+where+' ORDER BY t.name, t.kana, t.id',
+            'SELECT t.* FROM wearers t WHERE '+where,
             args,
         )]
+        _fill_missing_kana_readings(c, wearers)
+        wearers=sort_wearers(wearers)
         ids=[row['id'] for row in wearers]
         contracts_by={}
         in_use_by={}
