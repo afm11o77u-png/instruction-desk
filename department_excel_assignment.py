@@ -47,7 +47,9 @@ def apply(c, d, data, base, user, validate_config, text):
             if not node or nid not in data['allowedNodeIds'] or not orgs.personnel_enabled(org,node):raise PermissionError('割り当て可能な登録先を選んでください。')
             key=name.casefold()
             if key not in names:
-                names[key]=str(uuid.uuid4());cfg['departments'].append(dict(id=names[key],name=name,contracts=[]));added+=1
+                names[key]=str(uuid.uuid4());row=dict(id=names[key],name=name,contracts=[])
+                if isinstance(cfg.get('company_contracts'),list):row['contract_ids']=[]
+                cfg['departments'].append(row);added+=1
             links.setdefault(nid,set()).add(names[key])
         cfg=validate_config(cfg,data,cid)
         versions=d.get('target_versions')
@@ -86,7 +88,9 @@ def apply_library(c, d, data, base, validate_config, text):
             if not isinstance(row,dict):raise ValueError('取り込み内容を確認してください。')
             name=excel.normalized(text(row.get('name'),'部署名',80,True));key=name.casefold()
             if key in names:skipped+=1;continue
-            names.add(key);cfg['departments'].append(dict(id=str(uuid.uuid4()),name=name,contracts=[]));added+=1
+            names.add(key);row=dict(id=str(uuid.uuid4()),name=name,contracts=[])
+            if isinstance(cfg.get('company_contracts'),list):row['contract_ids']=[]
+            cfg['departments'].append(row);added+=1
         if added:
             cfg=validate_config(cfg,data,cid)
             c.execute('INSERT INTO web_request_department_library VALUES(?,?,?) ON CONFLICT(customer_id) DO UPDATE SET version=excluded.version,config=excluded.config',(cid,lib['version']+1,json.dumps(cfg,ensure_ascii=False)))

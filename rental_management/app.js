@@ -2705,21 +2705,88 @@
     });
   }
 
+  function wearerDepartmentNameKey(name) {
+    return String(name || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+  }
+  function wearerCompanyLibrary(customerId) {
+    return (catalog.departmentLibraries || []).find((lib) => Number(lib.customer_id) === Number(customerId));
+  }
+  function wearerCompanyContractKey(row) {
+    const ref = String(row?.source_ref || '');
+    const parts = ref.split(':');
+    if (parts.length >= 3 && parts[1] === 'company') return parts.slice(2).join(':');
+    return '';
+  }
+  function wearerContractCandidates(rows, department) {
+    const customer = editorCustomer();
+    const lib = wearerCompanyLibrary(customer);
+    const draft = lib?.draft;
+    const companyMode = Array.isArray(draft?.company_contracts)
+      || (catalog.common_contracts || []).some((entry) => Number(entry.customer_id) === Number(customer) && String(entry.ref || '').includes(':company:'));
+    let candidates = (rows || []).filter((k) => {
+      const ref = String(k.source_ref || '');
+      if (ref.startsWith('scope:')) return false;
+      if (companyMode) return !!wearerCompanyContractKey(k) || !ref;
+      return true;
+    });
+    const key = wearerDepartmentNameKey(department);
+    if (companyMode && key && draft) {
+      const dep = (draft.departments || []).find((d) => wearerDepartmentNameKey(d.name) === key);
+      const ids = dep && Array.isArray(dep.contract_ids) ? dep.contract_ids.map(String) : [];
+      if (dep && ids.length) {
+        const wanted = new Set(ids);
+        candidates = candidates.filter((k) => wanted.has(wearerCompanyContractKey(k)));
+      }
+    }
+    return candidates;
+  }
+  function renderWearerContractPicker(rows, search = '') {
+    const box = $('#wearer-contracts');
+    if (!box) return;
+    const selected = editor.row?.customer_id === editorCustomer() ? (editor.row.contract_ids || []) : [];
+    const checked = new Set(editor.selectedContracts || selected);
+    const byId = new Map((rows || []).map((k) => [k.id, k]));
+    for (const k of (editor.row?.customer_id === editorCustomer() ? editor.row.contracts || [] : [])) {
+      if (!byId.has(k.id)) byId.set(k.id, k);
+    }
+    const department = $('[name=department]')?.value || editor.row?.department || '';
+    const candidates = wearerContractCandidates([...byId.values()], department);
+    const candidateIds = new Set(candidates.map((k) => k.id));
+    for (const id of checked) {
+      if (!candidateIds.has(id) && byId.has(id)) candidates.push(byId.get(id));
+    }
+    const term = String(search || $('#wearer-contract-search')?.value || '').normalize('NFKC').toLowerCase();
+    const visible = candidates.filter((k) => !term || `${k.name} ${k.service_type}`.normalize('NFKC').toLowerCase().includes(term));
+    const selectedRows = [...checked].map((id) => byId.get(id)).filter(Boolean);
+    const open = $('#wearer-contract-pop') && !$('#wearer-contract-pop').hidden;
+    box.innerHTML = '<button type="button" id="wearer-contract-btn" aria-expanded="' + (open ? 'true' : 'false') + '">契約を選ぶ ▾</button>'
+      + '<div id="wearer-contract-pop" class="wearer-contract-pop"' + (open ? '' : ' hidden') + '>'
+      + '<input id="wearer-contract-search" type="search" placeholder="契約名を検索" value="' + esc(search || '') + '">'
+      + '<div id="wearer-contract-options">'
+      + (visible.map((k) =>
+        `<label class="contract-check"><input type="checkbox" name="contract_ids" value="${k.id}" ${checked.has(k.id) ? 'checked' : ''}>${esc(k.name)} / ${esc(k.service_type)}</label>`
+      ).join('') || '<p class="muted">該当する契約がありません。</p>')
+      + '</div></div>'
+      + '<p id="wearer-contract-selected" class="muted">' + (selectedRows.length ? selectedRows.map((k) => esc(k.name)).join('、') : '未選択') + '</p>'
+      + [...checked].filter((id) => !visible.some((k) => k.id === id)).map((id) =>
+        `<input type="checkbox" name="contract_ids" value="${id}" checked hidden>`
+      ).join('');
+  }
+
   async function loadWearerContracts(search = '') {
     const expectedEditor = editor;
     const expectedCustomer = editorCustomer();
     const request = ++lookupTicket;
     const selected = editor.row?.customer_id === editorCustomer() ? (editor.row.contract_ids || []) : [];
-    const response = await records('contracts', { customer_id: editorCustomer(), q: search });
+    const response = await records('contracts', { customer_id: editorCustomer() });
     if (editor !== expectedEditor || editorCustomer() !== expectedCustomer || request !== lookupTicket) return;
     const byId = new Map(response.rows.map((k) => [k.id, k]));
     for (const k of (editor.row?.customer_id === editorCustomer() ? editor.row.contracts || [] : [])) {
       if (!byId.has(k.id)) byId.set(k.id, k);
     }
-    const checked = new Set(editor.selectedContracts || selected);
-    $('#wearer-contracts').innerHTML = [...byId.values()].map((k) =>
-      `<label class="contract-check"><input type="checkbox" name="contract_ids" value="${k.id}" ${checked.has(k.id) ? 'checked' : ''}>${esc(k.name)} / ${esc(k.service_type)}</label>`
-    ).join('') || '<p class="muted">該当する契約がありません。</p>';
+    if (!editor.selectedContracts) editor.selectedContracts = selected;
+    editor.contractChoices = [...byId.values()];
+    renderWearerContractPicker(editor.contractChoices, search);
   }
 
   function editorCustomer() {
@@ -2844,8 +2911,7 @@
         + field('フリガナ', 'kana', r.kana, 'text', 'maxlength="100"')
         + '<label>拠点<select name="site_id"></select></label>'
         + field('部署', 'department', r.department, 'text', 'maxlength="100"')
-        + '<label>利用契約を検索<input id="wearer-contract-search" type="search" placeholder="契約名を検索"></label>'
-        + '<div class="wide"><p>利用する契約（複数選択可）</p><div id="wearer-contracts"></div><p class="muted">レンタルとクリーニングの両方を選べます。契約が未登録なら先に契約台帳で登録してください。</p></div>'
+        + '<div class="wide"><p>利用する契約（複数選択可）</p><div id="wearer-contracts"></div></div>'
         + '<label>在籍状態<select name="status">' + ['在籍', '休止', '退職'].map((x) => '<option>' + x + '</option>').join('') + '</select></label>'
         + field('開始日', 'service_start_date', r.service_start_date || r.joined_date || '', 'date')
         + field('退職日', 'left_date', r.left_date, 'date')
@@ -2953,6 +3019,11 @@
           ...(editor.selectedContracts || editor.row?.contract_ids || []).filter((k) => k !== Number(e.target.value)),
           ...(e.target.checked ? [Number(e.target.value)] : [])
         ])];
+        const selected = $('#wearer-contract-selected');
+        if (selected) {
+          const names = (editor.contractChoices || []).filter((k) => editor.selectedContracts.includes(k.id)).map((k) => k.name);
+          selected.textContent = names.length ? names.join('、') : '未選択';
+        }
       }
       dirty = true;
     } catch (err) {
@@ -2965,11 +3036,24 @@
       b.closest('.contract-line').remove();
       dirty = true;
     }
+    if (e.target.closest('#wearer-contract-btn')) {
+      const pop = $('#wearer-contract-pop');
+      if (!pop) return;
+      pop.hidden = !pop.hidden;
+      $('#wearer-contract-btn')?.setAttribute('aria-expanded', pop.hidden ? 'false' : 'true');
+      if (!pop.hidden) $('#wearer-contract-search')?.focus();
+    }
   });
   $('#edit-form').addEventListener('input', (e) => {
     if (e.target.id === 'wearer-contract-search' && !e.isComposing) {
-      clearTimeout(lookupTimer);
-      lookupTimer = setTimeout(() => loadWearerContracts(e.target.value).catch(error), 250);
+      const term = e.target.value;
+      renderWearerContractPicker((editor.contractChoices || []), term);
+      const pop = $('#wearer-contract-pop');
+      if (pop) pop.hidden = false;
+      $('#wearer-contract-search')?.focus();
+    }
+    if (e.target.name === 'department') {
+      loadWearerContracts().catch(error);
     }
   });
   $('#edit-form').addEventListener('input', (e) => {

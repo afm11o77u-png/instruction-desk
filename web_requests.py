@@ -2,6 +2,7 @@
 import web_request_inheritance as inheritance
 import web_request_organizations as organizations
 import web_request_department_registry as department_registry
+import web_request_company_contracts as company_contracts
 import web_request_product_display as product_display
 import product_display as customer_product_display
 import auth
@@ -82,7 +83,11 @@ def default_config():
 def read_config(c,cid):
     row=c.execute('SELECT * FROM web_request_customer_settings WHERE customer_id=?',(cid,)).fetchone()
     if row:
-        return dict(customer_id=cid,version=row['version'],draft=json.loads(row['draft']),publication=json.loads(row['publication']) if row['publication'] else None,status=row['status'])
+        draft=json.loads(row['draft']);company_contracts.expand_company_contracts(draft)
+        publication=json.loads(row['publication']) if row['publication'] else None
+        if isinstance(publication, dict) and isinstance(publication.get('config'), dict):
+            company_contracts.expand_company_contracts(publication['config'])
+        return dict(customer_id=cid,version=row['version'],draft=draft,publication=publication,status=row['status'])
     cfg=default_config()
     # Preserve previous department/uniform settings as drafts requiring handling selection.
     for dep in c.execute('SELECT * FROM web_request_departments WHERE customer_id=?',(cid,)):
@@ -214,19 +219,23 @@ def _uniform_store_index(cfg):
     by_id, by_hid = {}, {}
     if not isinstance(cfg, dict):
         return by_id, by_hid
+    def remember(dep_id, contract):
+        if not isinstance(contract, dict):
+            return
+        for uniform in contract.get('uniforms') or []:
+            if not isinstance(uniform, dict):
+                continue
+            by_id[(dep_id, contract.get('id'), uniform.get('id'))] = uniform
+            hid = uniform.get('customer_product_id')
+            if hid not in (None, '', 0):
+                by_hid.setdefault((dep_id, contract.get('id'), hid), uniform)
+    for contract in cfg.get('company_contracts') or []:
+        remember('', contract)
     for dep in cfg.get('departments') or []:
         if not isinstance(dep, dict):
             continue
         for contract in dep.get('contracts') or []:
-            if not isinstance(contract, dict):
-                continue
-            for uniform in contract.get('uniforms') or []:
-                if not isinstance(uniform, dict):
-                    continue
-                by_id[(dep.get('id'), contract.get('id'), uniform.get('id'))] = uniform
-                hid = uniform.get('customer_product_id')
-                if hid not in (None, '', 0):
-                    by_hid.setdefault((dep.get('id'), contract.get('id'), hid), uniform)
+            remember(dep.get('id'), contract)
     return by_id, by_hid
 
 
@@ -238,24 +247,30 @@ def _restore_shared_display_writeback(c, cid, cfg, stored_cfg):
     if not names:
         return cfg
     by_id, by_hid = _uniform_store_index(stored_cfg)
+    def restore_contract(dep_id, contract):
+        if not isinstance(contract, dict):
+            return
+        for uniform in contract.get('uniforms') or []:
+            if not isinstance(uniform, dict):
+                continue
+            hid = uniform.get('customer_product_id')
+            shared = customer_product_display._shared_name_of(names, hid)
+            incoming = str(uniform.get('display_name') or '').strip()
+            if not shared or incoming != shared:
+                continue
+            stored = by_id.get((dep_id, contract.get('id'), uniform.get('id')))
+            if stored is None:
+                stored = by_id.get(('', contract.get('id'), uniform.get('id')))
+            if stored is None and hid not in (None, '', 0):
+                stored = by_hid.get((dep_id, contract.get('id'), hid)) or by_hid.get(('', contract.get('id'), hid))
+            uniform['display_name'] = (stored.get('display_name') or '') if stored is not None else ''
+    for contract in cfg.get('company_contracts') or []:
+        restore_contract('', contract)
     for dep in cfg.get('departments') or []:
         if not isinstance(dep, dict):
             continue
         for contract in dep.get('contracts') or []:
-            if not isinstance(contract, dict):
-                continue
-            for uniform in contract.get('uniforms') or []:
-                if not isinstance(uniform, dict):
-                    continue
-                hid = uniform.get('customer_product_id')
-                shared = customer_product_display._shared_name_of(names, hid)
-                incoming = str(uniform.get('display_name') or '').strip()
-                if not shared or incoming != shared:
-                    continue
-                stored = by_id.get((dep.get('id'), contract.get('id'), uniform.get('id')))
-                if stored is None and hid not in (None, '', 0):
-                    stored = by_hid.get((dep.get('id'), contract.get('id'), hid))
-                uniform['display_name'] = (stored.get('display_name') or '') if stored is not None else ''
+            restore_contract(dep.get('id'), contract)
     return cfg
 
 def has_library(c,cid):
@@ -330,6 +345,8 @@ def normalize_photo(value):
 
 def validate_config(cfg,data,cid):
     if not isinstance(cfg,dict):raise ValueError('設定を確認してください。')
+    cfg=copy.deepcopy(cfg)
+    company_contracts.promote_legacy_department_contracts(cfg)
     out=default_config()
     staff_ids={x['id'] for x in data['staff']}
     for k in ('primary_user_id','backup_user_id'):
@@ -348,6 +365,63 @@ def validate_config(cfg,data,cid):
         v=text(x.get('id',''),'識別情報',80,True)
         if v in ids:raise ValueError('識別情報が重複しています。')
         ids.add(v);return v
+    def validate_contract(k):
+        if not isinstance(k,dict):raise ValueError('契約の内容を確認してください。')
+        contract=dict(id=ident(k),name=text(k.get('name',''),'契約名',100,True),kind=text(k.get('kind',''),'契約形態',100,True),default_qty=None if k.get('service_type') in ('CL','クリーニングのみ') else number(k.get('default_qty'),'標準枚数',1,999),active=bool(k.get('active')),uniforms=[])
+        from datetime import date
+        service=k.get('service_type','レンタル');ownership=k.get('default_ownership','顧客所有' if service=='クリーニングのみ' else '自社所有')
+        if service not in ('レンタル','リース','CL','クリーニングのみ') or ownership not in ('自社所有','顧客所有','着用者所有','その他','未確認'):raise ValueError('取引区分・所有区分を確認してください。')
+        if service in ('レンタル','リース','CL'):ownership='顧客所有' if service=='CL' else '自社所有'
+        start=text(k.get('start_date',''),'契約開始日',10);end=text(k.get('end_date',''),'契約終了日',10)
+        for value in (start,end):
+            if value:
+                try:
+                    if date.fromisoformat(value).isoformat()!=value:raise ValueError()
+                except ValueError:raise ValueError('契約期間を正しい日付で入力してください。')
+        if start and end and end<start:raise ValueError('契約終了日は開始日以降にしてください。')
+        contract.update(service_type=service,default_ownership=ownership,start_date=start,end_date=end,notes=text(k.get('notes',''),'契約備考',2000),barcode_color=text(k.get('barcode_color',''),'バーコードの色',40),name_color=text(k.get('name_color',''),'ネームの色',40))
+        uniforms=k.get('uniforms',[])
+        if not isinstance(uniforms,list) or len(uniforms)>200:raise ValueError('制服数を確認してください。')
+        seen=set();unlinked_names=set()
+        for u in uniforms:
+            if not isinstance(u,dict):raise ValueError('制服の内容を確認してください。')
+            hid=u.get('customer_product_id')
+            if hid is not None:number(hid,'在庫の制服',1,2147483647)
+            h=handles.get(hid);p=products.get(h['product_id']) if h else None
+            # CLは在庫商品に紐づかない品目（品目名＋料金）を持てる。レンタル・リースは在庫が必須。
+            cl_unlinked=hid is None and service in ('CL','クリーニングのみ')
+            if cl_unlinked:
+                display=text(u.get('display_name',''),'品目名',120,True)
+                name_key=display.casefold()
+                if name_key in unlinked_names:raise ValueError('同じ品目名が重複しています。')
+                unlinked_names.add(name_key)
+                product_id=None;qty=None
+            else:
+                # Legacy unresolved links can remain drafts, but cannot be published.
+                legacy=hid is None and str(u.get('id','')).startswith('legacy-')
+                if not legacy and (not h or not p):raise ValueError('この顧客の在庫に登録された制服を選んでください。')
+                if hid in seen and hid is not None:raise ValueError('同じ契約に同じ制服が重複しています。')
+                display=text(u.get('display_name',''),'表示名',120)
+                product_id=h['product_id'] if h else u.get('product_id')
+                qty=None if service in ('CL','クリーニングのみ') else number(u.get('default_qty'),'契約枚数',1,999)
+            seen.add(hid)
+            hem=bool(u.get('hem_processing'));days=number(u.get('processing_days',0),'加工日数',0,365);days=days if hem else 0
+            if hem and days<1:raise ValueError('裾上げ（他）の加工日数を1日以上で入力してください。')
+            uniform_row=dict(id=ident(u),customer_product_id=hid,product_id=product_id,display_name=display,description=text(u.get('description',''),'説明',1000),default_qty=qty,sort_order=number(u.get('sort_order',0),'表示順',0,9999),photo=normalize_photo(u.get('photo','')),active=bool(u.get('active')),hem_processing=hem,processing_days=days)
+            import web_request_cleaning_fees as cleaning_fees
+            cleaning_fees.apply_uniform_fee(uniform_row,u,service)
+            contract['uniforms'].append(uniform_row)
+        return contract
+    company_mode=isinstance(cfg.get('company_contracts'),list)
+    company_ids=set()
+    if company_mode:
+        company_rows=cfg.get('company_contracts')
+        if len(company_rows)>100:raise ValueError('契約数を確認してください。')
+        out['company_contracts']=[]
+        for k in company_rows:
+            contract=validate_contract(k)
+            out['company_contracts'].append(contract)
+            company_ids.add(contract['id'])
     deps=cfg.get('departments',[])
     if not isinstance(deps,list) or len(deps)>100:raise ValueError('部署数を確認してください。')
     department_names=set()
@@ -358,55 +432,26 @@ def validate_config(cfg,data,cid):
         name_key=' '.join(unicodedata.normalize('NFKC',dep['name']).lower().split())
         if name_key in department_names:raise ValueError('同じ名前の部署が重複しています。部署名を確認してください。')
         department_names.add(name_key)
-        contracts=d.get('contracts',[])
-        if not isinstance(contracts,list) or len(contracts)>100:raise ValueError('契約数を確認してください。')
-        for k in contracts:
-            if not isinstance(k,dict):raise ValueError('契約の内容を確認してください。')
-            contract=dict(id=ident(k),name=text(k.get('name',''),'契約名',100,True),kind=text(k.get('kind',''),'契約形態',100,True),default_qty=None if k.get('service_type') in ('CL','クリーニングのみ') else number(k.get('default_qty'),'標準枚数',1,999),active=bool(k.get('active')),uniforms=[])
-            from datetime import date
-            service=k.get('service_type','レンタル');ownership=k.get('default_ownership','顧客所有' if service=='クリーニングのみ' else '自社所有')
-            if service not in ('レンタル','リース','CL','クリーニングのみ') or ownership not in ('自社所有','顧客所有','着用者所有','その他','未確認'):raise ValueError('取引区分・所有区分を確認してください。')
-            if service in ('レンタル','リース','CL'):ownership='顧客所有' if service=='CL' else '自社所有'
-            start=text(k.get('start_date',''),'契約開始日',10);end=text(k.get('end_date',''),'契約終了日',10)
-            for value in (start,end):
-                if value:
-                    try:
-                        if date.fromisoformat(value).isoformat()!=value:raise ValueError()
-                    except ValueError:raise ValueError('契約期間を正しい日付で入力してください。')
-            if start and end and end<start:raise ValueError('契約終了日は開始日以降にしてください。')
-            contract.update(service_type=service,default_ownership=ownership,start_date=start,end_date=end,notes=text(k.get('notes',''),'契約備考',2000),barcode_color=text(k.get('barcode_color',''),'バーコードの色',40),name_color=text(k.get('name_color',''),'ネームの色',40))
-            uniforms=k.get('uniforms',[])
-            if not isinstance(uniforms,list) or len(uniforms)>200:raise ValueError('制服数を確認してください。')
-            seen=set();unlinked_names=set()
-            for u in uniforms:
-                if not isinstance(u,dict):raise ValueError('制服の内容を確認してください。')
-                hid=u.get('customer_product_id')
-                if hid is not None:number(hid,'在庫の制服',1,2147483647)
-                h=handles.get(hid);p=products.get(h['product_id']) if h else None
-                # CLは在庫商品に紐づかない品目（品目名＋料金）を持てる。レンタル・リースは在庫が必須。
-                cl_unlinked=hid is None and service in ('CL','クリーニングのみ')
-                if cl_unlinked:
-                    display=text(u.get('display_name',''),'品目名',120,True)
-                    name_key=display.casefold()
-                    if name_key in unlinked_names:raise ValueError('同じ品目名が重複しています。')
-                    unlinked_names.add(name_key)
-                    product_id=None;qty=None
-                else:
-                    # Legacy unresolved links can remain drafts, but cannot be published.
-                    legacy=hid is None and str(u.get('id','')).startswith('legacy-')
-                    if not legacy and (not h or not p):raise ValueError('この顧客の在庫に登録された制服を選んでください。')
-                    if hid in seen and hid is not None:raise ValueError('同じ契約に同じ制服が重複しています。')
-                    display=text(u.get('display_name',''),'表示名',120)
-                    product_id=h['product_id'] if h else u.get('product_id')
-                    qty=None if service in ('CL','クリーニングのみ') else number(u.get('default_qty'),'契約枚数',1,999)
-                seen.add(hid)
-                hem=bool(u.get('hem_processing'));days=number(u.get('processing_days',0),'加工日数',0,365);days=days if hem else 0
-                if hem and days<1:raise ValueError('裾上げ（他）の加工日数を1日以上で入力してください。')
-                uniform_row=dict(id=ident(u),customer_product_id=hid,product_id=product_id,display_name=display,description=text(u.get('description',''),'説明',1000),default_qty=qty,sort_order=number(u.get('sort_order',0),'表示順',0,9999),photo=normalize_photo(u.get('photo','')),active=bool(u.get('active')),hem_processing=hem,processing_days=days)
-                import web_request_cleaning_fees as cleaning_fees
-                cleaning_fees.apply_uniform_fee(uniform_row,u,service)
-                contract['uniforms'].append(uniform_row)
-            dep['contracts'].append(contract)
+        if company_mode:
+            raw_ids=d.get('contract_ids')
+            if raw_ids is None:
+                raw_ids=[k.get('id') for k in (d.get('contracts') or []) if isinstance(k,dict)]
+            if not isinstance(raw_ids,list):raise ValueError('契約数を確認してください。')
+            kept_ids=[]
+            seen_ids=set()
+            for kid in raw_ids:
+                if not isinstance(kid,str):
+                    continue
+                kid=kid.strip()
+                if not kid or kid not in company_ids or kid in seen_ids:continue
+                seen_ids.add(kid);kept_ids.append(kid)
+            dep['contract_ids']=kept_ids
+            dep['contracts']=[]
+        else:
+            contracts=d.get('contracts',[])
+            if not isinstance(contracts,list) or len(contracts)>100:raise ValueError('契約数を確認してください。')
+            for k in contracts:
+                dep['contracts'].append(validate_contract(k))
         out['departments'].append(dep)
     return out
 
@@ -492,7 +537,9 @@ def save(c,path,d,user=None):
         for value in names:
             name=text(value,'部署名',80,True);name=department_excel.normalized(name);key=name.casefold()
             if key in known:skipped+=1;continue
-            cfg['departments'].append(dict(id=str(uuid.uuid4()),name=name,contracts=[]));known.add(key);added+=1
+            row=dict(id=str(uuid.uuid4()),name=name,contracts=[])
+            if isinstance(cfg.get('company_contracts'),list):row['contract_ids']=[]
+            cfg['departments'].append(row);known.add(key);added+=1
         if not added:return dict(data,departmentImportResult=dict(added=0,skipped=skipped))
         result=save(c,path,dict(action='department_library',customer_id=cid,version=current['version'],config=cfg),user)
         result['departmentImportResult']=dict(added=added,skipped=skipped)

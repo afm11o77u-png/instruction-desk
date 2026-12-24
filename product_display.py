@@ -183,21 +183,25 @@ def fill_empty_uniform_names(cfg, names):
     """uniforms[].display_name が空欄のときだけ共通表示名を補完する。既存入力は残す。"""
     if not isinstance(cfg, dict) or not names:
         return cfg
+    def fill_contract(contract):
+        if not isinstance(contract, dict):
+            return
+        for uniform in contract.get('uniforms') or []:
+            if not isinstance(uniform, dict):
+                continue
+            current = uniform.get('display_name')
+            if isinstance(current, str) and current.strip():
+                continue
+            shared = _shared_name_of(names, uniform.get('customer_product_id'))
+            if shared:
+                uniform['display_name'] = shared
+    for contract in cfg.get('company_contracts') or []:
+        fill_contract(contract)
     for dep in cfg.get('departments') or []:
         if not isinstance(dep, dict):
             continue
         for contract in dep.get('contracts') or []:
-            if not isinstance(contract, dict):
-                continue
-            for uniform in contract.get('uniforms') or []:
-                if not isinstance(uniform, dict):
-                    continue
-                current = uniform.get('display_name')
-                if isinstance(current, str) and current.strip():
-                    continue
-                shared = _shared_name_of(names, uniform.get('customer_product_id'))
-                if shared:
-                    uniform['display_name'] = shared
+            fill_contract(contract)
     return cfg
 
 
@@ -205,18 +209,22 @@ def apply_shared_uniform_names(cfg, names):
     """共通表示名がある制服は、既存の display_name があってもレスポンス上で上書きする。"""
     if not isinstance(cfg, dict) or not names:
         return cfg
+    def apply_contract(contract):
+        if not isinstance(contract, dict):
+            return
+        for uniform in contract.get('uniforms') or []:
+            if not isinstance(uniform, dict):
+                continue
+            shared = _shared_name_of(names, uniform.get('customer_product_id'))
+            if shared:
+                uniform['display_name'] = shared
+    for contract in cfg.get('company_contracts') or []:
+        apply_contract(contract)
     for dep in cfg.get('departments') or []:
         if not isinstance(dep, dict):
             continue
         for contract in dep.get('contracts') or []:
-            if not isinstance(contract, dict):
-                continue
-            for uniform in contract.get('uniforms') or []:
-                if not isinstance(uniform, dict):
-                    continue
-                shared = _shared_name_of(names, uniform.get('customer_product_id'))
-                if shared:
-                    uniform['display_name'] = shared
+            apply_contract(contract)
     return cfg
 
 
