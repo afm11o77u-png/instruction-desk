@@ -105,8 +105,19 @@ def fee_index(cfg):
     return out
 
 
+def _cfg_for_fee_compare(cfg, other):
+    """古い部署契約から会社契約へ切り替えるとき、料金キーを会社契約側に揃える。"""
+    if _company_mode(other) and not _company_mode(cfg):
+        cfg = copy.deepcopy(cfg or {})
+        cfg['company_contracts'] = list(cfg.get('company_contracts') or [])
+        import web_request_company_contracts as company_contracts
+        company_contracts.promote_legacy_department_contracts(cfg)
+    return cfg
+
+
 def restore_fees(new_cfg, old_cfg):
     """非管理者が送った料金変更を捨て、保存済みの料金を維持する。"""
+    old_cfg = _cfg_for_fee_compare(old_cfg, new_cfg)
     old = fee_index(old_cfg)
     targets = []
     if _company_mode(new_cfg):
@@ -119,15 +130,20 @@ def restore_fees(new_cfg, old_cfg):
         for uniform in contract.get('uniforms') or []:
             key = (dep_id, contract.get('id'), uniform.get('id'))
             uniform.pop('cleaning_fee', None)
+            fee = old[key] if key in old else None
             if key not in old:
-                continue
-            if old[key] is not None:
-                uniform['cleaning_fee'] = old[key]
+                for old_key, old_fee in old.items():
+                    if old_key[1] == contract.get('id') and old_key[2] == uniform.get('id'):
+                        fee = old_fee
+                        break
+            if fee is not None:
+                uniform['cleaning_fee'] = fee
     return new_cfg
 
 
 def fee_diffs(old_cfg, new_cfg):
     """料金が変わった行の一覧（メタ付き）。"""
+    old_cfg = _cfg_for_fee_compare(old_cfg, new_cfg)
     old = fee_index(old_cfg)
     new = fee_index(new_cfg)
     keys = set(old) | set(new)

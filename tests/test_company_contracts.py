@@ -88,6 +88,30 @@ class CompanyContractsTest(unittest.TestCase):
         self.library_save(again)
         self.assertEqual(self.stored_library()['departments'][0]['contract_ids'], ['k-sales'])
 
+    def legacy_two_departments(self):
+        cfg = web.default_config()
+        cfg['primary_user_id'] = 2
+        cfg['departments'] = [
+            dict(id='dep-a', name='製造部', contracts=[
+                dummy_contract('k-a1', '製造レンタル'),
+                dict(
+                    id='k-a2', name='製造CL', kind='その他', active=True, service_type='CL',
+                    uniforms=[dict(
+                        id='k-a2-u', customer_product_id=10, display_name='作業白衣',
+                        description='', default_qty=None, sort_order=1, photo='', active=True,
+                        cleaning_fee=120,
+                    )],
+                ),
+            ]),
+            dict(id='dep-b', name='営業部', contracts=[
+                dummy_contract('k-b1', '営業レンタル', [dict(
+                    id='k-b1-u', customer_product_id=11, display_name='帽子', description='',
+                    default_qty=2, sort_order=1, photo='', active=True,
+                )]),
+            ]),
+        ]
+        return cfg
+
     def test_legacy_config_without_company_contracts_reads_and_saves(self):
         self.f.save()
         loaded = web.read_config(self.f.c, 1)['draft']
@@ -100,6 +124,110 @@ class CompanyContractsTest(unittest.TestCase):
         again = registry.library(self.f.c, web.read_config(self.f.c, 1))['draft']
         self.library_save(again)
         self.assertEqual(self.stored_library()['departments'][0]['contracts'][0]['name'], '通常契約')
+
+    def test_legacy_switch_keeps_department_contracts_when_adding_company_contract(self):
+        self.library_save(self.legacy_two_departments())
+        incoming = copy.deepcopy(self.stored_library())
+        incoming['company_contracts'] = [dummy_contract('k-new', '会社の新規契約')]
+        self.library_save(incoming)
+        stored = self.stored_library()
+        names = {k['name'] for k in stored['company_contracts']}
+        self.assertEqual(names, {'製造レンタル', '製造CL', '営業レンタル', '会社の新規契約'})
+        by_name = {k['name']: k for k in stored['company_contracts']}
+        self.assertEqual(by_name['製造CL']['uniforms'][0]['cleaning_fee'], 120)
+        self.assertEqual(stored['departments'][0]['contract_ids'], ['k-a1', 'k-a2'])
+        self.assertEqual(stored['departments'][1]['contract_ids'], ['k-b1'])
+        self.assertEqual(stored['departments'][0]['contracts'], [])
+        self.assertEqual(stored['departments'][1]['contracts'], [])
+
+    def test_legacy_department_contract_edit_does_not_drop_old_contracts(self):
+        self.library_save(self.legacy_two_departments())
+        incoming = copy.deepcopy(self.stored_library())
+        incoming['company_contracts'] = []
+        incoming['departments'][0]['contracts'][0]['name'] = '製造レンタル・更新'
+        self.library_save(incoming)
+        stored = self.stored_library()
+        names = {k['name'] for k in stored['company_contracts']}
+        self.assertEqual(names, {'製造レンタル・更新', '製造CL', '営業レンタル'})
+        self.assertEqual(stored['departments'][0]['contract_ids'], ['k-a1', 'k-a2'])
+        self.assertEqual(stored['departments'][1]['contract_ids'], ['k-b1'])
+
+    def test_same_legacy_contracts_merge_into_one_company_contract(self):
+        cfg = web.default_config()
+        cfg['primary_user_id'] = 2
+        shared = dummy_contract('k-shared-a', '共通レンタル')
+        copy_b = dummy_contract('k-shared-b', '共通レンタル')
+        cfg['departments'] = [
+            dict(id='dep-a', name='製造部', contracts=[shared, dummy_contract('k-a-only', '製造だけ')]),
+            dict(id='dep-b', name='営業部', contracts=[copy_b]),
+        ]
+        self.library_save(cfg)
+        incoming = copy.deepcopy(self.stored_library())
+        incoming['company_contracts'] = []
+        self.library_save(incoming)
+        stored = self.stored_library()
+        names = [k['name'] for k in stored['company_contracts']]
+        self.assertEqual(sorted(names), ['共通レンタル', '製造だけ'])
+        shared_id = next(k['id'] for k in stored['company_contracts'] if k['name'] == '共通レンタル')
+        self.assertIn(shared_id, stored['departments'][0]['contract_ids'])
+        self.assertEqual(stored['departments'][1]['contract_ids'], [shared_id])
+        self.assertEqual(len(stored['company_contracts']), 2)
+
+    def test_js_promote_keeps_legacy_contracts_with_dummy_data(self):
+        import subprocess
+        js = Path(__file__).resolve().parents[1].joinpath('request-web.js').read_text(encoding='utf-8')
+        start = js.index('function usesCompanyContracts')
+        end = js.index('function companyContractMode')
+        helpers = js[start:end]
+        script = r'''
+const clone=x=>JSON.parse(JSON.stringify(x));
+let seq=0;
+function uid(){seq+=1;return 'new-'+seq}
+''' + helpers + r'''
+const cfg={
+  company_contracts:[],
+  departments:[
+    {id:'dep-a',name:'製造部',contracts:[
+      {id:'k-a1',name:'製造レンタル',kind:'個人レンタル',service_type:'レンタル',uniforms:[{id:'u1',customer_product_id:10,display_name:'作業白衣'}]},
+      {id:'k-a2',name:'製造CL',kind:'その他',service_type:'CL',uniforms:[{id:'u2',customer_product_id:10,display_name:'作業白衣',cleaning_fee:120}]}
+    ]},
+    {id:'dep-b',name:'営業部',contracts:[
+      {id:'k-b1',name:'営業レンタル',kind:'個人レンタル',service_type:'レンタル',uniforms:[{id:'u3',customer_product_id:11,display_name:'帽子'}]}
+    ]}
+  ]
+};
+promoteLegacyContracts(cfg);
+const merged={
+  company_contracts:[],
+  departments:[
+    {id:'dep-a',name:'製造部',contracts:[
+      {id:'k-shared-a',name:'共通レンタル',kind:'個人レンタル',service_type:'レンタル',uniforms:[{id:'ua',customer_product_id:10,display_name:'作業白衣'}]}
+    ]},
+    {id:'dep-b',name:'営業部',contracts:[
+      {id:'k-shared-b',name:'共通レンタル',kind:'個人レンタル',service_type:'レンタル',uniforms:[{id:'ub',customer_product_id:10,display_name:'作業白衣'}]}
+    ]}
+  ]
+};
+promoteLegacyContracts(merged);
+process.stdout.write(JSON.stringify({
+  names:cfg.company_contracts.map(k=>k.name),
+  fee:cfg.company_contracts.find(k=>k.name==='製造CL').uniforms[0].cleaning_fee,
+  depA:cfg.departments[0].contract_ids,
+  depB:cfg.departments[1].contract_ids,
+  mergedNames:merged.company_contracts.map(k=>k.name),
+  mergedA:merged.departments[0].contract_ids,
+  mergedB:merged.departments[1].contract_ids
+}));
+'''
+        result = subprocess.run(['node', '-e', script], check=True, capture_output=True, text=True, encoding='utf-8')
+        got = json.loads(result.stdout)
+        self.assertEqual(got['names'], ['製造レンタル', '製造CL', '営業レンタル'])
+        self.assertEqual(got['fee'], 120)
+        self.assertEqual(got['depA'], ['k-a1', 'k-a2'])
+        self.assertEqual(got['depB'], ['k-b1'])
+        self.assertEqual(got['mergedNames'], ['共通レンタル'])
+        self.assertEqual(got['mergedA'], got['mergedB'])
+        self.assertEqual(len(got['mergedA']), 1)
 
     def test_records_returns_one_row_per_company_contract_without_scope(self):
         import web_request_organizations as org

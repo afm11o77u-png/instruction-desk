@@ -345,6 +345,8 @@ def normalize_photo(value):
 
 def validate_config(cfg,data,cid):
     if not isinstance(cfg,dict):raise ValueError('設定を確認してください。')
+    cfg=copy.deepcopy(cfg)
+    company_contracts.promote_legacy_department_contracts(cfg)
     out=default_config()
     staff_ids={x['id'] for x in data['staff']}
     for k in ('primary_user_id','backup_user_id'):
