@@ -245,8 +245,8 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_uniform_screen_bundle'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_uniform_screen_bundle'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261226_rental_fees2'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261226_rental_fees2'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(APP.includes('拠点別に分ける'))
   assert.ok(APP.includes('まとめる'))

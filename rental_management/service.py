@@ -1443,6 +1443,8 @@ def initialize(path):
     _ensure_leave_scheduled_date(path)
     _ensure_wearer_transfers(path)
     _ensure_unit_transfers(path)
+    from rental_management.rental_fees import ensure_tables as ensure_rental_fee_tables
+    ensure_rental_fee_tables(path)
     apply_due_wearer_leaves(path)
     apply_due_transfers(path)
 
