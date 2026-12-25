@@ -404,5 +404,188 @@ class RentalFeesHttpTest(unittest.TestCase):
         self.assertEqual(code, 403)
 
 
+def _sqlite_row_user(*, role, manage=0, must_change=0, user_id=1, name='検証者'):
+    conn = sqlite3.connect(':memory:')
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        'CREATE TABLE users(id INTEGER, name TEXT, role TEXT, manage INTEGER, must_change INTEGER)'
+    )
+    conn.execute(
+        'INSERT INTO users VALUES (?,?,?,?,?)',
+        (user_id, name, role, manage, must_change),
+    )
+    row = conn.execute('SELECT * FROM users').fetchone()
+    conn.close()
+    return row
+
+
+class RentalFeesCanWriteTest(unittest.TestCase):
+    def test_dict_and_sqlite_row_share_write_rules(self):
+        cases = [
+            dict(role='owner', manage=0, must_change=0, allowed=True),
+            dict(role='sales', manage=0, must_change=0, allowed=True),
+            dict(role='warehouse', manage=1, must_change=0, allowed=True),
+            dict(role='warehouse', manage=0, must_change=0, allowed=False),
+            dict(role='owner', manage=0, must_change=1, allowed=False),
+            dict(role='sales', manage=0, must_change=1, allowed=False),
+        ]
+        for case in cases:
+            payload = dict(id=1, name='検証者', role=case['role'], manage=case['manage'], must_change=case['must_change'])
+            row = _sqlite_row_user(role=case['role'], manage=case['manage'], must_change=case['must_change'])
+            self.assertIsInstance(row, sqlite3.Row)
+            self.assertFalse(hasattr(row, 'get'))
+            self.assertEqual(fees.can_write(payload), case['allowed'], payload)
+            self.assertEqual(fees.can_write(row), case['allowed'], dict(row))
+            self.assertEqual(fees.can_write(payload), r.can_write(payload))
+            self.assertEqual(fees.can_write(row), r.can_write(row))
+        self.assertFalse(fees.can_write(None))
+        self.assertFalse(r.can_write(None))
+
+
+class RentalFeesSqliteRowHttpTest(unittest.TestCase):
+    def setUp(self):
+        self.fixture = fixtures.SettingsTest()
+        self.fixture.setUp()
+        self.root = Path(self.fixture.tmp.name)
+        self.desk = self.root / 'desk.sqlite3'
+        target = sqlite3.connect(self.desk)
+        self.fixture.c.backup(target)
+        target.close()
+        self.rental = self.root / 'rental.sqlite3'
+        rental_management.initialize(self.rental)
+        self.contract_id, self.wearer_id = self._seed_dummy_ledger()
+
+        class Handler(server.Handler):
+            def session_user(self, c, apply_view_as=True):
+                self.real_user = None
+                self.view_as = None
+                role = self.headers.get('X-Test-Role')
+                if not role:
+                    return None
+                manage = int(self.headers.get('X-Test-Manage') or 0)
+                must_change = int(self.headers.get('X-Test-Must-Change') or 0)
+                user = _sqlite_row_user(role=role, manage=manage, must_change=must_change)
+                self.real_user = user
+                return user
+
+            def log_message(self, *args):
+                pass
+
+        self.http = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.host = '127.0.0.1:' + str(self.http.server_address[1])
+        self.url = 'http://' + self.host
+        self.patches = [
+            patch.object(server, 'DB', self.desk),
+            patch.object(server, 'STOCK_DB', self.fixture.path),
+            patch.object(server, 'RENTAL_DB', self.rental),
+            patch.object(server, 'ALLOWED_HOSTS', {self.host}),
+            patch.object(server, 'ALLOWED_ORIGINS', {self.url}),
+        ]
+        for p in self.patches:
+            p.start()
+        self.thread = threading.Thread(target=self.http.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.http.shutdown()
+        self.http.server_close()
+        self.thread.join()
+        for p in reversed(self.patches):
+            p.stop()
+        self.fixture.tearDown()
+
+    def _seed_dummy_ledger(self):
+        now = '2026-12-01T00:00:00'
+        with sqlite3.connect(self.rental) as c:
+            contract_id = c.execute(
+                'INSERT INTO contracts(customer_id, name, kind, start_date, end_date, notes, active, '
+                'version, created_at, updated_at, service_type, default_ownership) '
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+                (1, 'ダミーレンタル', '個人レンタル', '2026-01-01', '', '', 1, 1, now, now, 'レンタル', '自社所有'),
+            ).lastrowid
+            wearer_id = c.execute(
+                'INSERT INTO wearers(customer_id, employee_code, name, status, joined_date, '
+                'service_start_date, department, created_at, updated_at) '
+                'VALUES (?,?,?,?,?,?,?,?,?)',
+                (1, 'D1', 'ダミー着用者', '在籍', '2026-01-01', '2026-01-01', '営業部', now, now),
+            ).lastrowid
+            c.execute(
+                'INSERT INTO wearer_contracts(wearer_id, contract_id) VALUES (?,?)',
+                (wearer_id, contract_id),
+            )
+            c.commit()
+        return int(contract_id), int(wearer_id)
+
+    def request(self, path, role=None, body=None, manage=0, must_change=0):
+        headers = {}
+        if role:
+            headers['X-Test-Role'] = role
+            headers['X-Test-Manage'] = str(manage)
+            headers['X-Test-Must-Change'] = str(must_change)
+        headers['X-Desk-Request'] = '1'
+        if body is not None:
+            headers['Content-Type'] = 'application/json'
+            headers['Origin'] = self.url
+        req = Request(self.url + path, data=json.dumps(body).encode() if body is not None else None, headers=headers)
+        try:
+            with urlopen(req, timeout=5) as response:
+                return response.status, response.read()
+        except HTTPError as err:
+            return err.code, err.read()
+
+    def test_sqlite_row_owner_can_save_all_fee_actions(self):
+        code, body = self.request('/api/rental/rental_fees?customer_id=1&month=2026-12', 'owner')
+        self.assertEqual(code, 200, body)
+        payload = json.loads(body)
+        self.assertTrue(payload['can_write'])
+
+        saves = [
+            dict(action='save_contract_fee', customer_id=1, contract_id=self.contract_id, monthly_fee=31000, month='2026-12'),
+            dict(action='save_wearer_fee', customer_id=1, wearer_id=self.wearer_id, monthly_fee=28000, month='2026-12'),
+            dict(action='save_divisor', customer_id=1, divisor='thirty', month='2026-12'),
+            dict(
+                action='save_period', customer_id=1, wearer_id=self.wearer_id, month='2026-12',
+                start_date='2026-12-10', end_date='2026-12-31',
+            ),
+        ]
+        for item in saves:
+            code, body = self.request('/api/rental/rental_fees', 'owner', item)
+            self.assertEqual(code, 200, (item['action'], body))
+            saved = json.loads(body)
+            self.assertEqual(saved['customer_id'], 1)
+            self.assertIn('saved_at', saved)
+
+        code, body = self.request('/api/rental/rental_fees?customer_id=1&month=2026-12', 'owner')
+        self.assertEqual(code, 200, body)
+        after = json.loads(body)
+        self.assertEqual(after['divisor'], 'thirty')
+        person = next(row for row in after['people'] if row['id'] == self.wearer_id)
+        self.assertEqual(person['wearer_monthly_fee'], 28000)
+        self.assertEqual(person['period_start'], '2026-12-10')
+        self.assertEqual(person['period_end'], '2026-12-31')
+        contract_row = next(row for row in after['rows'] if row['contract_id'] == self.contract_id)
+        self.assertEqual(contract_row['monthly_fee'], 31000)
+
+    def test_sqlite_row_without_write_permission_is_rejected(self):
+        denied = [
+            ('warehouse', 0, 0),
+            ('owner', 0, 1),
+            ('sales', 0, 1),
+        ]
+        body = dict(action='save_contract_fee', customer_id=1, contract_id=self.contract_id, monthly_fee=1, month='2026-12')
+        for role, manage, must_change in denied:
+            code, response = self.request(
+                '/api/rental/rental_fees', role, body, manage=manage, must_change=must_change,
+            )
+            self.assertEqual(code, 403, (role, manage, must_change, response))
+
+        with sqlite3.connect(self.rental) as c:
+            saved = c.execute(
+                'SELECT monthly_fee FROM rental_contract_fees WHERE contract_id=?',
+                (self.contract_id,),
+            ).fetchone()
+        self.assertIsNone(saved)
+
+
 if __name__ == '__main__':
     unittest.main()
