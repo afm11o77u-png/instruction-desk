@@ -6,8 +6,10 @@ import sqlite3
 import subprocess
 import sys
 import unittest
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
+from xml.etree import ElementTree as ET
 
 from openpyxl import load_workbook
 
@@ -86,11 +88,51 @@ def _empty_row():
     }
 
 
-def _load_xlsx(payload):
+def _export_xlsx_bytes(payload):
     exported = size_sheets.export_xlsx(_handler(), None, payload)
     if exported[0] != 200:
         raise AssertionError(exported)
-    return load_workbook(io.BytesIO(exported[1])).active
+    return exported[1]
+
+
+def _load_xlsx(payload):
+    return load_workbook(io.BytesIO(_export_xlsx_bytes(payload))).active
+
+
+def _strike_line_anchors(xlsx_bytes):
+    with zipfile.ZipFile(io.BytesIO(xlsx_bytes)) as zf:
+        names = zf.namelist()
+        if 'xl/drawings/drawing1.xml' not in names:
+            return []
+        root = ET.fromstring(zf.read('xl/drawings/drawing1.xml'))
+    ns = {
+        'xdr': 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing',
+        'a': 'http://schemas.openxmlformats.org/drawingml/2006/main',
+    }
+    anchors = []
+    for anchor in root.findall('xdr:twoCellAnchor', ns):
+        frm = anchor.find('xdr:from', ns)
+        to = anchor.find('xdr:to', ns)
+        path = anchor.find('.//a:path', ns)
+        pts = path.findall('a:moveTo/a:pt', ns) + path.findall('a:lnTo/a:pt', ns) if path is not None else []
+        anchors.append({
+            'editAs': anchor.get('editAs'),
+            'from_col': int(frm.find('xdr:col', ns).text),
+            'from_row': int(frm.find('xdr:row', ns).text),
+            'from_col_off': int(frm.find('xdr:colOff', ns).text),
+            'from_row_off': int(frm.find('xdr:rowOff', ns).text),
+            'to_col': int(to.find('xdr:col', ns).text),
+            'to_row': int(to.find('xdr:row', ns).text),
+            'to_col_off': int(to.find('xdr:colOff', ns).text),
+            'to_row_off': int(to.find('xdr:rowOff', ns).text),
+            'points': [(int(pt.get('x')), int(pt.get('y'))) for pt in pts],
+        })
+    return anchors
+
+
+def _assert_no_font_strike(testcase, ws, row, last_col):
+    for col in range(1, last_col + 1):
+        testcase.assertFalse(bool(ws.cell(row, col).font.strike), f'strike font at r{row}c{col}')
 
 
 class SizeSheetLeaveBlankTest(unittest.TestCase):
@@ -154,14 +196,15 @@ class SizeSheetLeaveBlankTest(unittest.TestCase):
         self.assertEqual(saved['rows'][0]['note'], '退社')
         self.assertFalse(saved['rows'][0]['strike'])
 
-        ws = _load_xlsx(payload)
+        raw = _export_xlsx_bytes(payload)
+        ws = load_workbook(io.BytesIO(raw)).active
         self.assertEqual(ws['F3'].value, '山田')
         self.assertEqual(ws['J3'].value, '退社')
-        self.assertFalse(bool(ws['A3'].font.strike))
-        self.assertFalse(bool(ws['J3'].font.strike))
+        _assert_no_font_strike(self, ws, 3, 10)
+        self.assertEqual(_strike_line_anchors(raw), [])
 
     def test_xlsx_manual_strike_and_blank_rows(self):
-        ws = _load_xlsx({
+        raw = _export_xlsx_bytes({
             'title': '出力確認',
             'products': ['上着'],
             'rows': [
@@ -172,36 +215,49 @@ class SizeSheetLeaveBlankTest(unittest.TestCase):
                 _empty_row(),
             ],
         })
+        ws = load_workbook(io.BytesIO(raw)).active
         self.assertEqual(ws['A1'].value, '出力確認（3名）')
         self.assertEqual(ws.max_row, 6)
 
         self.assertEqual(ws['A3'].value, 1)
         self.assertEqual(ws['F3'].value, '山田')
-        self.assertTrue(ws['A3'].font.strike)
-        self.assertTrue(ws['E3'].font.strike)
+        _assert_no_font_strike(self, ws, 3, 10)
         self.assertTrue(ws['E3'].font.bold)
-        self.assertTrue(ws['J3'].font.strike)
+        self.assertEqual(ws['I3'].value, 'E01')
         self.assertEqual(ws['J3'].value, '退社')
 
         self.assertIsNone(ws['A4'].value)
         self.assertFalse(ws['F4'].value)
-        self.assertFalse(bool(ws['A4'].font.strike))
+        _assert_no_font_strike(self, ws, 4, 10)
 
         self.assertEqual(ws['A5'].value, 2)
         self.assertEqual(ws['F5'].value, '佐藤')
-        self.assertTrue(ws['A5'].font.strike)
-        self.assertTrue(ws['J5'].font.strike)
+        _assert_no_font_strike(self, ws, 5, 10)
         self.assertEqual(ws['J5'].value, '退社 12月')
 
         self.assertEqual(ws['A6'].value, 3)
         self.assertEqual(ws['F6'].value, '鈴木')
-        self.assertFalse(bool(ws['A6'].font.strike))
-        self.assertFalse(bool(ws['E6'].font.strike))
+        _assert_no_font_strike(self, ws, 6, 10)
         self.assertTrue(ws['E6'].font.bold)
         self.assertEqual(ws['J6'].value, '在籍')
 
+        anchors = _strike_line_anchors(raw)
+        self.assertEqual(len(anchors), 2)
+        self.assertEqual([a['from_row'] for a in anchors], [2, 4])
+        for anchor, excel_row in zip(anchors, (3, 5)):
+            self.assertEqual(anchor['editAs'], 'twoCell')
+            self.assertEqual(anchor['from_col'], 0)
+            self.assertEqual(anchor['from_col_off'], 0)
+            self.assertEqual(anchor['from_row'], excel_row - 1)
+            self.assertEqual(anchor['from_row_off'], 0)
+            self.assertEqual(anchor['to_col'], 9)
+            self.assertEqual(anchor['to_col_off'], 0)
+            self.assertEqual(anchor['to_row'], excel_row)
+            self.assertEqual(anchor['to_row_off'], 0)
+            self.assertEqual(anchor['points'], [(0, 500), (1000, 500)])
+
     def test_xlsx_sorted_payload_has_strike_without_blank_rows(self):
-        ws = _load_xlsx({
+        raw = _export_xlsx_bytes({
             'title': '出力確認（サイズ順）',
             'products': ['上着'],
             'rows': [
@@ -209,15 +265,23 @@ class SizeSheetLeaveBlankTest(unittest.TestCase):
                 _row(name='山田', items=['M'], note='退社', strike=True),
             ],
         })
+        ws = load_workbook(io.BytesIO(raw)).active
         self.assertEqual(ws['A1'].value, '出力確認（サイズ順）（2名）')
         self.assertEqual(ws.max_row, 4)
         self.assertEqual(ws['A3'].value, 1)
         self.assertEqual(ws['F3'].value, '鈴木')
-        self.assertFalse(bool(ws['A3'].font.strike))
+        _assert_no_font_strike(self, ws, 3, 10)
         self.assertEqual(ws['A4'].value, 2)
         self.assertEqual(ws['F4'].value, '山田')
-        self.assertTrue(ws['A4'].font.strike)
-        self.assertTrue(ws['J4'].font.strike)
+        _assert_no_font_strike(self, ws, 4, 10)
+        self.assertEqual(ws['J4'].value, '退社')
+
+        anchors = _strike_line_anchors(raw)
+        self.assertEqual(len(anchors), 1)
+        self.assertEqual(anchors[0]['from_row'], 3)
+        self.assertEqual(anchors[0]['to_col'], 9)
+        self.assertEqual(anchors[0]['editAs'], 'twoCell')
+        self.assertEqual(anchors[0]['points'], [(0, 500), (1000, 500)])
 
     def test_leave_blank_jsdom(self):
         _ensure_jsdom()

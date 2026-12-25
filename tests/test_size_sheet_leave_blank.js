@@ -108,11 +108,19 @@ async function mount() {
 function testVersionAndCss() {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
   const css = fs.readFileSync(path.join(ROOT, 'size-sheets.css'), 'utf8')
-  assert.ok(html.includes('/size-sheets.js?v=20261225_ss_strike'))
-  assert.ok(html.includes('/size-sheets.css?v=20261225_ss_strike'))
+  assert.ok(html.includes('/size-sheets.js?v=20261225_ss_line'))
+  assert.ok(html.includes('/size-sheets.css?v=20261225_ss_line'))
   assert.ok(css.includes('#sstable tr.ss-leave'))
   assert.ok(css.includes('#sssortedtable tr.ss-leave'))
   assert.ok(css.includes('.ss-print-table tbody tr.ss-leave td'))
+  assert.ok(!css.includes('line-through'))
+  assert.ok(css.includes('#sstable tr.ss-leave td:not(.ss-note)::after'))
+  assert.ok(css.includes('#sssortedtable tr.ss-leave td:not(.ss-note)::after'))
+  assert.ok(css.includes('#sstable tr.ss-leave td.ss-e::after'))
+  assert.ok(css.includes('#sssortedtable tr.ss-leave td.ss-e::after'))
+  assert.ok(css.includes('.ss-print-table tbody tr.ss-leave td:not(.ssp-note):not(.ssp-chk)::after'))
+  assert.ok(css.includes('.ss-print-table tbody tr.ss-leave td.ssp-code::after'))
+  assert.ok(css.includes('pointer-events:none'))
 }
 
 async function testNoteDoesNotAutoStrike() {
@@ -160,6 +168,9 @@ async function testManualStrikeToggle() {
   doc.getElementById('ssstrike').click()
   assert.ok(rowEl(doc, 0).classList.contains('ss-leave'))
   assert.ok(rowEl(doc, 0).querySelector('td.ss-no'))
+  assert.ok(rowEl(doc, 0).querySelector('td.ss-e'))
+  assert.ok(rowEl(doc, 0).querySelector('td.ss-note'))
+  assert.strictEqual(rowEl(doc, 0).lastElementChild.className, 'ss-note')
   assert.strictEqual(rowEl(doc, 0).querySelectorAll('td').length, rowEl(doc, 2).querySelectorAll('td').length)
   assert.ok(!rowEl(doc, 1).classList.contains('ss-leave'))
   assert.strictEqual(notes(doc)[0], '退社')
@@ -206,6 +217,8 @@ async function testManualStrikeToggle() {
   const leaveSorted = sortedRows.filter((tr) => tr.classList.contains('ss-leave'))
   assert.strictEqual(leaveSorted.length, 2)
   assert.ok(leaveSorted.every((tr) => tr.querySelector('td.ss-no')))
+  assert.ok(leaveSorted.every((tr) => tr.querySelector('td.ss-e') && tr.querySelector('td.ss-note')))
+  assert.ok(leaveSorted.every((tr) => tr.lastElementChild.classList.contains('ss-note')))
   assert.ok(sortedRows.some((tr) => tr.textContent.includes('鈴木') && !tr.classList.contains('ss-leave')))
 
   doc.querySelector('.ss-tab[data-sstab="label"]').click()
@@ -218,12 +231,31 @@ async function testManualStrikeToggle() {
   assert.ok(printHtml.includes('ss-leave'))
   assert.ok(printHtml.includes('山田'))
   const printRows = [...doc.querySelectorAll('#ssprintarea tbody tr')]
-  assert.strictEqual(printRows.filter((tr) => tr.classList.contains('ss-leave')).length, 2)
+  const leavePrintRows = printRows.filter((tr) => tr.classList.contains('ss-leave'))
+  assert.strictEqual(leavePrintRows.length, 2)
+  for (const tr of leavePrintRows) {
+    assert.ok(tr.querySelector('td.ssp-no'))
+    assert.ok(tr.querySelector('td.ssp-code'))
+    assert.ok(tr.querySelector('td.ssp-note'))
+    assert.strictEqual(tr.querySelectorAll('td.ssp-chk').length, 2)
+    const cells = [...tr.children]
+    assert.strictEqual(cells[cells.length - 3].className, 'ssp-note')
+    assert.ok(cells[cells.length - 2].classList.contains('ssp-chk'))
+    assert.ok(cells[cells.length - 1].classList.contains('ssp-chk'))
+  }
+  assert.ok(printRows.filter((tr) => !tr.classList.contains('ss-leave')).every((tr) => !tr.classList.contains('ss-leave')))
 
   doc.querySelector('.ss-tab[data-sstab="sorted"]').click()
   doc.getElementById('ss-sort-print').click()
   const sortedPrintRows = [...doc.querySelectorAll('#ssprintarea tbody tr')]
-  assert.strictEqual(sortedPrintRows.filter((tr) => tr.classList.contains('ss-leave')).length, 2)
+  const leaveSortedPrint = sortedPrintRows.filter((tr) => tr.classList.contains('ss-leave'))
+  assert.strictEqual(leaveSortedPrint.length, 2)
+  for (const tr of leaveSortedPrint) {
+    assert.ok(tr.querySelector('td.ssp-code'))
+    assert.ok(tr.querySelector('td.ssp-note'))
+    assert.strictEqual(tr.querySelectorAll('td.ssp-chk').length, 2)
+  }
+  assert.ok(sortedPrintRows.some((tr) => tr.textContent.includes('鈴木') && !tr.classList.contains('ss-leave')))
 }
 
 async function testInsertBlankRow() {

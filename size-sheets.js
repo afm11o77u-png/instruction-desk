@@ -1499,8 +1499,8 @@ function ssRenderSortedTable(){
       <td>${ssEsc(r.department)}</td>
       <td class="ss-comb-cell">${ssEsc(comb)}</td>
       ${pCells}
-      <td>${ssEsc(r.employeeCode)}</td>
-      <td>${ssEsc(r.note)}</td>
+      <td class="ss-e">${ssEsc(r.employeeCode)}</td>
+      <td class="ss-note">${ssEsc(r.note)}</td>
     </tr>`;
   }).join('')+'</tbody>';
   tbl.innerHTML=thead+tbody;

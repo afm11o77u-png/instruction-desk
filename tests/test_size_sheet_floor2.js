@@ -142,7 +142,7 @@ async function testOtherRoles() {
 
 ;(async () => {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
-  assert.ok(html.includes('/size-sheets.js?v=20261225_ss_strike'))
+  assert.ok(html.includes('/size-sheets.js?v=20261225_ss_line'))
   assert.ok(html.includes('/account.js?v=20261222_floor2_ss'))
   assert.ok(html.includes('/app.js?v=20261222_floor2_ss'))
   await testFloor2MenuAndDesk()
