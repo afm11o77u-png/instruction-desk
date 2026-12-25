@@ -1,4 +1,4 @@
-"""サイズ表の退社行の横線と空白行（ダミーデータのみ）。"""
+"""サイズ表の手動横線と空白行（ダミーデータのみ）。"""
 from __future__ import annotations
 
 import io
@@ -66,6 +66,7 @@ def _row(**kwargs):
         'qtys': ['1'],
         'employeeCode': 'E01',
         'note': '',
+        'strike': False,
     }
     base.update(kwargs)
     return base
@@ -81,6 +82,7 @@ def _empty_row():
         'qtys': [''],
         'employeeCode': '',
         'note': '',
+        'strike': False,
     }
 
 
@@ -102,7 +104,7 @@ class SizeSheetLeaveBlankTest(unittest.TestCase):
         )
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_save_keeps_middle_blank_and_trims_trailing(self):
+    def test_save_keeps_middle_blank_strike_and_trims_trailing(self):
         c = _db()
         h = _handler()
         payload = {
@@ -110,7 +112,7 @@ class SizeSheetLeaveBlankTest(unittest.TestCase):
             'customer': 'ダミー商事',
             'products': ['上着'],
             'rows': [
-                _row(name='山田'),
+                _row(name='山田', strike=True),
                 _empty_row(),
                 _row(managementNo='002', name='佐藤', note='退社 12月'),
                 _empty_row(),
@@ -121,25 +123,51 @@ class SizeSheetLeaveBlankTest(unittest.TestCase):
         self.assertEqual(code, 200, saved)
         self.assertEqual(len(saved['rows']), 3)
         self.assertEqual(saved['rows'][0]['name'], '山田')
+        self.assertTrue(saved['rows'][0]['strike'])
         self.assertEqual(saved['rows'][1]['name'], '')
         self.assertFalse(size_sheets._is_filled_row(saved['rows'][1]))
         self.assertEqual(saved['rows'][2]['name'], '佐藤')
         self.assertEqual(saved['rows'][2]['note'], '退社 12月')
+        self.assertFalse(saved['rows'][2]['strike'])
 
         code, got = size_sheets.get_sheet(h, c, saved['id'])
         self.assertEqual(code, 200)
         self.assertEqual(len(got['rows']), 3)
+        self.assertTrue(got['rows'][0]['strike'])
         self.assertEqual(got['rows'][1]['name'], '')
         self.assertEqual(got['rows'][2]['note'], '退社 12月')
+        self.assertFalse(got['rows'][2]['strike'])
 
-    def test_xlsx_leave_strike_and_blank_rows(self):
+    def test_note_leave_does_not_auto_strike(self):
+        c = _db()
+        h = _handler()
+        payload = {
+            'title': '備考のみ',
+            'customer': 'ダミー商事',
+            'products': ['上着'],
+            'rows': [
+                _row(name='山田', note='退社'),
+            ],
+        }
+        code, saved = size_sheets.save_sheet(h, c, payload)
+        self.assertEqual(code, 200, saved)
+        self.assertEqual(saved['rows'][0]['note'], '退社')
+        self.assertFalse(saved['rows'][0]['strike'])
+
+        ws = _load_xlsx(payload)
+        self.assertEqual(ws['F3'].value, '山田')
+        self.assertEqual(ws['J3'].value, '退社')
+        self.assertFalse(bool(ws['A3'].font.strike))
+        self.assertFalse(bool(ws['J3'].font.strike))
+
+    def test_xlsx_manual_strike_and_blank_rows(self):
         ws = _load_xlsx({
             'title': '出力確認',
             'products': ['上着'],
             'rows': [
-                _row(name='山田', note='退社'),
+                _row(name='山田', note='退社', strike=True),
                 _empty_row(),
-                _row(managementNo='002', name='佐藤', note='退社 12月'),
+                _row(managementNo='002', name='佐藤', note='退社 12月', strike=True),
                 _row(managementNo='003', name='鈴木', note='在籍'),
                 _empty_row(),
             ],
@@ -178,7 +206,7 @@ class SizeSheetLeaveBlankTest(unittest.TestCase):
             'products': ['上着'],
             'rows': [
                 _row(managementNo='003', name='鈴木', items=['S'], note='在籍'),
-                _row(name='山田', items=['M'], note='退社'),
+                _row(name='山田', items=['M'], note='退社', strike=True),
             ],
         })
         self.assertEqual(ws['A1'].value, '出力確認（サイズ順）（2名）')
