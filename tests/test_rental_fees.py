@@ -1,0 +1,344 @@
+"""レンタル料金: 対象者判定・日割り・割り方・料金未設定・消費税（ダミーデータのみ）。"""
+from __future__ import annotations
+
+import json
+import sqlite3
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from http.server import ThreadingHTTPServer
+
+import rental_management
+import server
+import test_web_request_settings as fixtures
+from rental_management import rental_fees as fees
+from rental_management import service as r
+
+
+class RentalFeesCalcTest(unittest.TestCase):
+    def test_inclusive_days_and_prorate_and_tax(self):
+        start, end, days = fees.month_bounds('2026-12')
+        self.assertEqual(days, 31)
+        self.assertEqual(fees.inclusive_days(start, end), 31)
+        self.assertEqual(fees.inclusive_days(fees.parse_iso_day('2026-12-10'), end), 22)
+        self.assertEqual(fees.prorate_amount(31000, 31, 31, full_month=True), 31000)
+        self.assertEqual(fees.prorate_amount(31000, 10, 31, full_month=False), 10000)
+        self.assertEqual(fees.prorate_amount(10000, 10, 31, full_month=False), 3225)
+        self.assertEqual(fees.prorate_amount(10000, 10, 30, full_month=False), 3333)
+        self.assertEqual(fees.prorate_amount(10000, 31, 30, full_month=False), 10000)
+        self.assertEqual(fees.tax_amount(10000), 1000)
+        self.assertEqual(fees.tax_amount(10001), 1000)
+        self.assertEqual(fees.tax_amount(15), 1)
+
+    def test_auto_period_rules(self):
+        start, end, _ = fees.month_bounds('2026-12')
+        self.assertEqual(
+            fees.auto_period({'service_start_date': '2026-12-10'}, start, end),
+            (fees.parse_iso_day('2026-12-10'), end),
+        )
+        self.assertEqual(
+            fees.auto_period({'left_date': '2026-12-10', 'status': '退職'}, start, end),
+            (start, fees.parse_iso_day('2026-12-10')),
+        )
+        self.assertEqual(
+            fees.auto_period({'leave_scheduled_date': '2026-12-20'}, start, end),
+            (start, fees.parse_iso_day('2026-12-20')),
+        )
+        self.assertEqual(
+            fees.auto_period(
+                {'service_start_date': '2026-12-05', 'left_date': '2026-12-20'},
+                start, end,
+            ),
+            (fees.parse_iso_day('2026-12-05'), fees.parse_iso_day('2026-12-20')),
+        )
+        self.assertEqual(
+            fees.auto_period({'service_start_date': '2026-01-01'}, start, end),
+            (start, end),
+        )
+        self.assertEqual(
+            fees.auto_period({'joined_date': '2026-12-08'}, start, end),
+            (fees.parse_iso_day('2026-12-08'), end),
+        )
+
+
+class RentalFeesServiceTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = Path(self.temp.name) / 'rental.sqlite3'
+        r.initialize(self.path)
+        self.owner = dict(id=1, name='主管理者', role='owner', manage=0, must_change=0)
+        self.warehouse = dict(id=2, name='倉庫', role='warehouse', manage=0, must_change=0)
+        self.data = dict(
+            customers=[dict(id=1, name='ダミー顧客甲')],
+            products=[dict(id=1, code='A01', name='白衣', color='白', sizes=['M'])],
+            handles=[dict(id=10, customer_id=1, product_id=1, embroidery='')],
+            sites=[dict(id='site-a', customer_id=1, name='本店')],
+            presets=[],
+            canWrite=True,
+        )
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def save(self, body, user=None):
+        return r.save(self.path, self.data, user or self.owner, body)
+
+    def contract(self, name, service_type='レンタル'):
+        return self.save(dict(
+            entity='contract', customer_id=1, name=name, kind='個人レンタル',
+            service_type=service_type, start_date='2026-01-01', end_date='', active=True,
+            default_ownership='顧客所有' if service_type in ('CL', 'クリーニングのみ') else '自社所有',
+            lines=[dict(customer_product_id=10, quantity=3)],
+        ))['id']
+
+    def wearer(self, name, code, contract_ids, **extra):
+        body = dict(
+            entity='wearer', customer_id=1, employee_code=code, name=name,
+            status=extra.pop('status', '在籍'), contract_ids=contract_ids,
+            site_id='site-a', department=extra.pop('department', '営業部'),
+        )
+        body.update(extra)
+        return self.save(body)['id']
+
+    def state(self, month='2026-12'):
+        return fees.rental_fees_state(self.path, self.data, dict(customer_id=1, month=month))
+
+    def people_by_name(self, payload):
+        return {row['name']: row for row in payload['people']}
+
+    def test_eligibility_pause_leave_month_and_start(self):
+        rental = self.contract('夏レンタル')
+        lease = self.contract('リース契約', 'リース')
+        cleaning = self.contract('CL契約', 'CL')
+        self.wearer('在籍太郎', 'A1', [rental], service_start_date='2026-01-01')
+        self.wearer('休止花子', 'A2', [rental], status='休止', service_start_date='2026-01-01')
+        self.wearer('リース次郎', 'A3', [lease], service_start_date='2026-01-01')
+        self.wearer('CL三郎', 'A4', [cleaning], service_start_date='2026-01-01')
+        self.wearer('当月退職', 'A5', [rental], status='退職', service_start_date='2026-01-01', left_date='2026-12-10')
+        self.wearer('前月退職', 'A6', [rental], status='退職', service_start_date='2026-01-01', left_date='2026-11-30')
+        self.wearer('翌月開始', 'A7', [rental], service_start_date='2027-01-01')
+        self.wearer('レンタルとCL', 'A8', [rental, cleaning], service_start_date='2026-01-01')
+
+        payload = self.state()
+        names = {row['name'] for row in payload['people']}
+        self.assertEqual(names, {'在籍太郎', '当月退職', 'レンタルとCL'})
+        retired = self.people_by_name(payload)['当月退職']
+        self.assertEqual(retired['period_start'], '2026-12-01')
+        self.assertEqual(retired['period_end'], '2026-12-10')
+        self.assertTrue(retired['prorated'])
+        active = self.people_by_name(payload)['在籍太郎']
+        self.assertEqual(active['period_start'], '2026-12-01')
+        self.assertEqual(active['period_end'], '2026-12-31')
+        self.assertFalse(active['prorated'])
+
+    def test_manual_period_overrides_auto_and_divisor_switch(self):
+        rental = self.contract('夏レンタル')
+        wearer_id = self.wearer('途中入社', 'B1', [rental], service_start_date='2026-12-10')
+        fees.save_rental_fees(self.path, self.data, self.owner, dict(
+            action='save_contract_fee', customer_id=1, contract_id=rental, monthly_fee=31000, month='2026-12',
+        ))
+        auto = self.people_by_name(self.state())['途中入社']
+        self.assertEqual(auto['days'], 22)
+        self.assertEqual(auto['amount'], 22000)
+
+        fees.save_rental_fees(self.path, self.data, self.owner, dict(
+            action='save_period', customer_id=1, wearer_id=wearer_id,
+            month='2026-12', start_date='2026-12-01', end_date='2026-12-31',
+        ))
+        manual = self.people_by_name(self.state())['途中入社']
+        self.assertTrue(manual['manual_period'])
+        self.assertEqual(manual['period_start'], '2026-12-01')
+        self.assertEqual(manual['period_end'], '2026-12-31')
+        self.assertEqual(manual['amount'], 31000)
+        self.assertFalse(manual['prorated'])
+
+        fees.save_rental_fees(self.path, self.data, self.owner, dict(
+            action='save_period', customer_id=1, wearer_id=wearer_id,
+            month='2026-12', start_date='2026-12-22', end_date='2026-12-31',
+        ))
+        ten_days = self.state()
+        person = self.people_by_name(ten_days)['途中入社']
+        self.assertEqual(person['days'], 10)
+        self.assertEqual(person['amount'], 10000)
+        self.assertEqual(ten_days['divisor'], 'month_days')
+
+        switched = fees.save_rental_fees(self.path, self.data, self.owner, dict(
+            action='save_divisor', customer_id=1, divisor='thirty', month='2026-12',
+        ))
+        person = self.people_by_name(switched)['途中入社']
+        self.assertEqual(switched['divisor'], 'thirty')
+        self.assertEqual(switched['divisor_days'], 30)
+        self.assertEqual(person['amount'], 10333)
+        again = self.state()
+        self.assertEqual(again['divisor'], 'thirty')
+
+    def test_unset_fee_excluded_from_total_and_tax_truncated(self):
+        rental_a = self.contract('契約A')
+        rental_b = self.contract('契約B')
+        self.wearer('設定済', 'C1', [rental_a], service_start_date='2026-01-01')
+        unset_id = self.wearer('未設定', 'C2', [rental_b], service_start_date='2026-01-01')
+        mixed_id = self.wearer('複数契約', 'C3', [rental_a, rental_b], service_start_date='2026-01-01')
+        fees.save_rental_fees(self.path, self.data, self.owner, dict(
+            action='save_contract_fee', customer_id=1, contract_id=rental_a, monthly_fee=10001, month='2026-12',
+        ))
+        payload = self.state()
+        people = self.people_by_name(payload)
+        self.assertFalse(people['設定済']['fee_unset'])
+        self.assertEqual(people['設定済']['amount'], 10001)
+        self.assertTrue(people['未設定']['fee_unset'])
+        self.assertIsNone(people['未設定']['amount'])
+        self.assertTrue(people['複数契約']['fee_unset'])
+        self.assertEqual(payload['subtotal'], 10001)
+        self.assertEqual(payload['tax'], 1000)
+        self.assertEqual(payload['total'], 11001)
+        detail_names = {person['name'] for row in payload['rows'] for person in row['people']}
+        self.assertIn('未設定', detail_names)
+        self.assertIn('複数契約', detail_names)
+        self.assertNotIn('設定済', detail_names)
+
+        fees.save_rental_fees(self.path, self.data, self.owner, dict(
+            action='save_wearer_fee', customer_id=1, wearer_id=mixed_id, monthly_fee=5000, month='2026-12',
+        ))
+        fees.save_rental_fees(self.path, self.data, self.owner, dict(
+            action='save_contract_fee', customer_id=1, contract_id=rental_b, monthly_fee=10001, month='2026-12',
+        ))
+        after = self.state()
+        people = self.people_by_name(after)
+        self.assertFalse(people['複数契約']['fee_unset'])
+        self.assertEqual(people['複数契約']['monthly_fee'], 5000)
+        self.assertFalse(people['未設定']['fee_unset'])
+        self.assertEqual(after['subtotal'], 10001 + 5000 + 10001)
+        self.assertEqual(after['tax'], fees.tax_amount(after['subtotal']))
+
+        with self.assertRaises(PermissionError):
+            fees.save_rental_fees(self.path, self.data, self.warehouse, dict(
+                action='save_contract_fee', customer_id=1, contract_id=rental_a, monthly_fee=1, month='2026-12',
+            ))
+        self.assertEqual(unset_id, people['未設定']['id'])
+
+    def test_wearer_fee_blank_uses_contract_and_existing_tables_untouched(self):
+        rental = self.contract('夏レンタル')
+        wearer_id = self.wearer('個別月額', 'D1', [rental], service_start_date='2026-12-16')
+        before = sqlite3.connect(self.path)
+        wearer_before = before.execute('SELECT name, status, service_start_date FROM wearers WHERE id=?', (wearer_id,)).fetchone()
+        contract_before = before.execute('SELECT name, service_type FROM contracts WHERE id=?', (rental,)).fetchone()
+        before.close()
+        fees.save_rental_fees(self.path, self.data, self.owner, dict(
+            action='save_contract_fee', customer_id=1, contract_id=rental, monthly_fee=3100, month='2026-12',
+        ))
+        fees.save_rental_fees(self.path, self.data, self.owner, dict(
+            action='save_wearer_fee', customer_id=1, wearer_id=wearer_id, monthly_fee=6200, month='2026-12',
+        ))
+        custom = self.people_by_name(self.state())['個別月額']
+        self.assertEqual(custom['monthly_fee'], 6200)
+        self.assertEqual(custom['days'], 16)
+        self.assertEqual(custom['amount'], 3200)
+        fees.save_rental_fees(self.path, self.data, self.owner, dict(
+            action='save_wearer_fee', customer_id=1, wearer_id=wearer_id, monthly_fee=None, month='2026-12',
+        ))
+        fallback = self.people_by_name(self.state())['個別月額']
+        self.assertIsNone(fallback['wearer_monthly_fee'])
+        self.assertEqual(fallback['monthly_fee'], 3100)
+        after = sqlite3.connect(self.path)
+        self.assertEqual(
+            after.execute('SELECT name, status, service_start_date FROM wearers WHERE id=?', (wearer_id,)).fetchone(),
+            wearer_before,
+        )
+        self.assertEqual(
+            after.execute('SELECT name, service_type FROM contracts WHERE id=?', (rental,)).fetchone(),
+            contract_before,
+        )
+        after.close()
+
+
+class RentalFeesHttpTest(unittest.TestCase):
+    def setUp(self):
+        self.fixture = fixtures.SettingsTest()
+        self.fixture.setUp()
+        self.root = Path(self.fixture.tmp.name)
+        self.desk = self.root / 'desk.sqlite3'
+        target = sqlite3.connect(self.desk)
+        self.fixture.c.backup(target)
+        target.close()
+        self.rental = self.root / 'rental.sqlite3'
+        rental_management.initialize(self.rental)
+
+        class Handler(server.Handler):
+            def session_user(self, c, apply_view_as=True):
+                self.real_user = None
+                self.view_as = None
+                role = self.headers.get('X-Test-Role')
+                user = dict(id=1, name='検証者', role=role, manage=0, must_change=0) if role else None
+                self.real_user = user
+                return user
+
+            def log_message(self, *args):
+                pass
+
+        self.http = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.host = '127.0.0.1:' + str(self.http.server_address[1])
+        self.url = 'http://' + self.host
+        self.patches = [
+            patch.object(server, 'DB', self.desk),
+            patch.object(server, 'STOCK_DB', self.fixture.path),
+            patch.object(server, 'RENTAL_DB', self.rental),
+            patch.object(server, 'ALLOWED_HOSTS', {self.host}),
+            patch.object(server, 'ALLOWED_ORIGINS', {self.url}),
+        ]
+        for p in self.patches:
+            p.start()
+        self.thread = threading.Thread(target=self.http.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.http.shutdown()
+        self.http.server_close()
+        self.thread.join()
+        for p in reversed(self.patches):
+            p.stop()
+        self.fixture.tearDown()
+
+    def request(self, path, role=None, body=None):
+        headers = {}
+        if role:
+            headers['X-Test-Role'] = role
+        headers['X-Desk-Request'] = '1'
+        if body is not None:
+            headers['Content-Type'] = 'application/json'
+            headers['Origin'] = self.url
+        req = Request(self.url + path, data=json.dumps(body).encode() if body is not None else None, headers=headers)
+        try:
+            with urlopen(req, timeout=5) as response:
+                return response.status, response.read()
+        except HTTPError as err:
+            return err.code, err.read()
+
+    def test_page_and_write_permission(self):
+        self.assertEqual(self.request('/rental/rental-fees', None)[0], 401)
+        code, body = self.request('/rental/rental-fees', 'owner')
+        self.assertEqual(code, 200)
+        html = body.decode()
+        self.assertIn('レンタル料金', html)
+        self.assertIn('data-tab="rental_fees"', html)
+        self.assertIn('/rental/rental-fees', html)
+        menu = html.split('id="customer-nav"', 1)[1].split('</div>', 1)[0]
+        self.assertLess(menu.index('異動一覧'), menu.index('レンタル料金'))
+        code, body = self.request('/api/rental/rental_fees?customer_id=1&month=2026-12', 'warehouse')
+        self.assertEqual(code, 200, body)
+        payload = json.loads(body)
+        self.assertEqual(payload['month'], '2026-12')
+        self.assertEqual(payload['divisor'], 'month_days')
+        self.assertFalse(payload['can_write'])
+        code, _ = self.request('/api/rental/rental_fees', 'warehouse', dict(
+            action='save_divisor', customer_id=1, divisor='thirty', month='2026-12',
+        ))
+        self.assertEqual(code, 403)
+
+
+if __name__ == '__main__':
+    unittest.main()

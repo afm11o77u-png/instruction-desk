@@ -247,8 +247,8 @@ async function boot(search, { canWrite = true } = {}) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_uniform_screen_bundle'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_uniform_screen_bundle'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261226_rental_fees'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261226_rental_fees'))
   assert.ok(!HTML_RAW.includes('所有区分'))
   assert.ok(!APP.includes('所有区分'))
   assert.ok(CSS.includes('.roster-ops-menu{position:fixed'))

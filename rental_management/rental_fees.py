@@ -1,0 +1,582 @@
+"""レンタル料金: 契約月額・着用者月額・日割り・消費税。既存の着用者・契約・貸与は変更しない。"""
+from calendar import monthrange
+from contextlib import contextmanager
+from datetime import date, datetime
+import sqlite3
+
+DIVISOR_MONTH_DAYS = 'month_days'
+DIVISOR_THIRTY = 'thirty'
+DIVISORS = (DIVISOR_MONTH_DAYS, DIVISOR_THIRTY)
+FEE_MAX = 99_999_999
+UNSET_LABEL = '料金未設定'
+EMPTY_DEPARTMENT = '部署未設定'
+
+FEE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS rental_fee_settings(
+    customer_id INTEGER PRIMARY KEY,
+    divisor TEXT NOT NULL DEFAULT 'month_days'
+);
+CREATE TABLE IF NOT EXISTS rental_contract_fees(
+    contract_id INTEGER PRIMARY KEY,
+    customer_id INTEGER NOT NULL,
+    monthly_fee INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS rental_contract_fees_customer ON rental_contract_fees(customer_id, contract_id);
+CREATE TABLE IF NOT EXISTS rental_wearer_fees(
+    wearer_id INTEGER PRIMARY KEY,
+    customer_id INTEGER NOT NULL,
+    monthly_fee INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS rental_wearer_fees_customer ON rental_wearer_fees(customer_id, wearer_id);
+CREATE TABLE IF NOT EXISTS rental_fee_periods(
+    customer_id INTEGER NOT NULL,
+    wearer_id INTEGER NOT NULL,
+    month TEXT NOT NULL,
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    PRIMARY KEY(wearer_id, month)
+);
+CREATE INDEX IF NOT EXISTS rental_fee_periods_customer ON rental_fee_periods(customer_id, month, wearer_id);
+"""
+
+
+@contextmanager
+def connection(path):
+    c = sqlite3.connect(path, timeout=15)
+    c.row_factory = sqlite3.Row
+    c.execute('PRAGMA foreign_keys=ON')
+    try:
+        yield c
+    finally:
+        c.close()
+
+
+def can_write(user):
+    return bool(user and not user.get('must_change') and (user.get('role') in ('owner', 'sales') or user.get('manage')))
+
+
+def scope(data, cid):
+    if type(cid) is not int or cid < 1:
+        raise ValueError('顧客を確認してください。')
+    if cid not in {x['id'] for x in data.get('customers') or []}:
+        raise PermissionError('この顧客を扱う権限がありません。')
+    return cid
+
+
+def integer(value, label, minimum=1, maximum=2147483647):
+    if type(value) is not int or not minimum <= value <= maximum:
+        raise ValueError(label + 'を確認してください。')
+    return value
+
+
+def ensure_tables(path):
+    c = sqlite3.connect(path, timeout=15)
+    try:
+        existing = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        needed = {'rental_fee_settings', 'rental_contract_fees', 'rental_wearer_fees', 'rental_fee_periods'}
+        if needed <= existing:
+            return
+        c.executescript(FEE_SCHEMA)
+        c.commit()
+    finally:
+        c.close()
+
+
+def parse_month(value, *, required=False):
+    raw = '' if value is None else str(value).strip()
+    if not raw:
+        if required:
+            raise ValueError('対象月を確認してください。')
+        today = date.today()
+        return f'{today.year:04d}-{today.month:02d}'
+    if len(raw) != 7 or raw[4] != '-':
+        raise ValueError('対象月を確認してください。')
+    try:
+        year = int(raw[:4])
+        month = int(raw[5:])
+        date(year, month, 1)
+    except ValueError:
+        raise ValueError('対象月を確認してください。')
+    return f'{year:04d}-{month:02d}'
+
+
+def month_bounds(month):
+    month = parse_month(month, required=True)
+    year = int(month[:4])
+    mon = int(month[5:])
+    last = monthrange(year, mon)[1]
+    return date(year, mon, 1), date(year, mon, last), last
+
+
+def parse_iso_day(value):
+    raw = str(value or '').strip()
+    if not raw:
+        return None
+    try:
+        parsed = date.fromisoformat(raw)
+    except ValueError:
+        return None
+    if parsed.isoformat() != raw:
+        return None
+    return parsed
+
+
+def in_month(day, month_start, month_end):
+    return bool(day and month_start <= day <= month_end)
+
+
+def wearer_start_date(wearer):
+    return parse_iso_day(wearer.get('service_start_date')) or parse_iso_day(wearer.get('joined_date'))
+
+
+def inclusive_days(start, end):
+    if not start or not end or end < start:
+        return 0
+    return (end - start).days + 1
+
+
+def divisor_days(divisor, month_day_count):
+    if divisor == DIVISOR_THIRTY:
+        return 30
+    return month_day_count
+
+
+def prorate_amount(monthly_fee, days, divisor, *, full_month):
+    if monthly_fee is None:
+        return None
+    fee = int(monthly_fee)
+    if full_month:
+        return fee
+    if days <= 0 or divisor <= 0:
+        return 0
+    if days > divisor:
+        return fee
+    return (fee * days) // divisor
+
+
+def tax_amount(subtotal):
+    return (int(subtotal) * 10) // 100
+
+
+def auto_period(wearer, month_start, month_end):
+    start = wearer_start_date(wearer)
+    left = parse_iso_day(wearer.get('left_date'))
+    scheduled = parse_iso_day(wearer.get('leave_scheduled_date'))
+    start_in = in_month(start, month_start, month_end)
+    left_in = in_month(left, month_start, month_end)
+    scheduled_in = in_month(scheduled, month_start, month_end)
+    if start_in and left_in:
+        return start, left
+    if start_in and scheduled_in and not left_in:
+        return start, scheduled
+    if start_in:
+        return start, month_end
+    if left_in:
+        return month_start, left
+    if scheduled_in:
+        return month_start, scheduled
+    return month_start, month_end
+
+
+def is_full_month(period_start, period_end, month_start, month_end):
+    return period_start == month_start and period_end == month_end
+
+
+def rental_contract_ids(contracts):
+    ids = []
+    for contract in contracts or []:
+        if str(contract.get('service_type') or '') != 'レンタル':
+            continue
+        ident = contract.get('id')
+        if isinstance(ident, int):
+            ids.append(ident)
+    return ids
+
+
+def is_eligible_wearer(wearer, month_start, month_end):
+    if not rental_contract_ids(wearer.get('contracts')):
+        return False
+    status = str(wearer.get('status') or '')
+    if status == '休止':
+        return False
+    start = wearer_start_date(wearer)
+    if start and start > month_end:
+        return False
+    if status == '在籍':
+        return True
+    if status == '退職':
+        return in_month(parse_iso_day(wearer.get('left_date')), month_start, month_end)
+    return False
+
+
+def resolve_monthly_fee(wearer_fee, contract_fees):
+    if wearer_fee is not None:
+        return int(wearer_fee), False
+    if not contract_fees:
+        return None, True
+    if any(fee is None for fee in contract_fees):
+        return None, True
+    unique = set(int(fee) for fee in contract_fees)
+    if len(unique) != 1:
+        return None, True
+    return unique.pop(), False
+
+
+def parse_optional_fee(value, label):
+    if value is None:
+        return None
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return None
+        if not raw.isdigit():
+            raise ValueError(label + 'を確認してください。')
+        value = int(raw)
+    if type(value) is not int or value < 0 or value > FEE_MAX:
+        raise ValueError(label + 'を確認してください。')
+    return value
+
+
+def parse_required_day(value, label):
+    raw = str(value or '').strip()
+    parsed = parse_iso_day(raw)
+    if not parsed:
+        raise ValueError(label + 'は正しい日付を入力してください。')
+    return parsed.isoformat()
+
+
+def _department_label(name):
+    text_name = str(name or '').strip()
+    return text_name or EMPTY_DEPARTMENT
+
+
+def _contract_departments(c, data, customer_id):
+    refs = {
+        int(row['id']): row['source_ref']
+        for row in c.execute(
+            'SELECT id, source_ref FROM contracts WHERE customer_id=?',
+            (customer_id,),
+        )
+    }
+    by_ref = {}
+    for entry in list(data.get('common_contracts') or []) + list(data.get('contract_masters') or []):
+        entry_cid = entry.get('customer_id')
+        if entry_cid not in (None, customer_id):
+            continue
+        ref = entry.get('ref') or entry.get('source_ref')
+        if ref:
+            by_ref[str(ref)] = str(entry.get('department') or '').strip()
+    return {cid: by_ref.get(str(ref or ''), '') for cid, ref in refs.items()}
+
+
+def _load_wearers(c, customer_id):
+    wearers = [dict(row) for row in c.execute(
+        'SELECT id, customer_id, name, employee_code, department, status, joined_date, '
+        'service_start_date, left_date, leave_scheduled_date FROM wearers WHERE customer_id=? ORDER BY id',
+        (customer_id,),
+    )]
+    contracts_by = {}
+    for row in c.execute(
+        'SELECT w.wearer_id, k.id, k.name, k.service_type FROM wearer_contracts w '
+        'JOIN contracts k ON k.id=w.contract_id WHERE k.customer_id=? ORDER BY k.id',
+        (customer_id,),
+    ):
+        contracts_by.setdefault(int(row['wearer_id']), []).append(dict(
+            id=int(row['id']), name=row['name'], service_type=row['service_type'],
+        ))
+    for wearer in wearers:
+        wearer['contracts'] = contracts_by.get(int(wearer['id']), [])
+    return wearers
+
+
+def _load_rental_contracts(c, customer_id):
+    return [dict(row) for row in c.execute(
+        "SELECT id, name, service_type, source_ref FROM contracts "
+        "WHERE customer_id=? AND service_type='レンタル' ORDER BY id",
+        (customer_id,),
+    )]
+
+
+def _settings_divisor(c, customer_id):
+    row = c.execute(
+        'SELECT divisor FROM rental_fee_settings WHERE customer_id=?',
+        (customer_id,),
+    ).fetchone()
+    divisor = (row['divisor'] if row else DIVISOR_MONTH_DAYS) or DIVISOR_MONTH_DAYS
+    return divisor if divisor in DIVISORS else DIVISOR_MONTH_DAYS
+
+
+def _contract_fee_map(c, customer_id):
+    return {
+        int(row['contract_id']): int(row['monthly_fee'])
+        for row in c.execute(
+            'SELECT contract_id, monthly_fee FROM rental_contract_fees WHERE customer_id=?',
+            (customer_id,),
+        )
+    }
+
+
+def _wearer_fee_map(c, customer_id):
+    return {
+        int(row['wearer_id']): int(row['monthly_fee'])
+        for row in c.execute(
+            'SELECT wearer_id, monthly_fee FROM rental_wearer_fees WHERE customer_id=?',
+            (customer_id,),
+        )
+    }
+
+
+def _period_map(c, customer_id, month):
+    return {
+        int(row['wearer_id']): (row['start_date'], row['end_date'])
+        for row in c.execute(
+            'SELECT wearer_id, start_date, end_date FROM rental_fee_periods WHERE customer_id=? AND month=?',
+            (customer_id, month),
+        )
+    }
+
+
+def _person_payload(wearer, *, month_start, month_end, divisor, contract_fee_map, wearer_fee_map, period_map):
+    rental_ids = rental_contract_ids(wearer.get('contracts'))
+    wearer_fee = wearer_fee_map.get(int(wearer['id']))
+    contract_fees = [contract_fee_map.get(cid) for cid in rental_ids]
+    monthly, unset = resolve_monthly_fee(wearer_fee, contract_fees)
+    manual = period_map.get(int(wearer['id']))
+    if manual:
+        period_start = parse_iso_day(manual[0])
+        period_end = parse_iso_day(manual[1])
+        manual_period = True
+    else:
+        period_start, period_end = auto_period(wearer, month_start, month_end)
+        manual_period = False
+    days = inclusive_days(period_start, period_end)
+    full_month = is_full_month(period_start, period_end, month_start, month_end)
+    amount = None if unset else prorate_amount(monthly, days, divisor, full_month=full_month)
+    adjustment = 0 if unset or amount is None or monthly is None else amount - monthly
+    show_detail = (not full_month) or wearer_fee is not None or unset
+    rental_contracts = [
+        dict(id=item['id'], name=item.get('name') or '')
+        for item in wearer.get('contracts') or []
+        if str(item.get('service_type') or '') == 'レンタル'
+    ]
+    return dict(
+        id=int(wearer['id']),
+        name=wearer.get('name') or '',
+        employee_code=wearer.get('employee_code') or '',
+        department=_department_label(wearer.get('department')),
+        status=wearer.get('status') or '',
+        rental_contract_ids=rental_ids,
+        rental_contracts=rental_contracts,
+        wearer_monthly_fee=wearer_fee,
+        monthly_fee=monthly,
+        fee_unset=unset,
+        period_start=period_start.isoformat() if period_start else '',
+        period_end=period_end.isoformat() if period_end else '',
+        manual_period=manual_period,
+        days=days,
+        full_month=full_month,
+        prorated=not full_month,
+        amount=amount,
+        adjustment=adjustment,
+        show_detail=show_detail,
+        billing_contract_id=min(rental_ids) if rental_ids else None,
+    )
+
+
+def rental_fees_state(path, data, params):
+    customer_id = scope(data, int(params.get('customer_id')))
+    month = parse_month(params.get('month'))
+    month_start, month_end, month_day_count = month_bounds(month)
+    ensure_tables(path)
+    with connection(path) as c:
+        divisor_key = _settings_divisor(c, customer_id)
+        divisor = divisor_days(divisor_key, month_day_count)
+        contract_fee_map = _contract_fee_map(c, customer_id)
+        wearer_fee_map = _wearer_fee_map(c, customer_id)
+        period_map = _period_map(c, customer_id, month)
+        contracts = _load_rental_contracts(c, customer_id)
+        contract_by_id = {int(row['id']): row for row in contracts}
+        contract_departments = _contract_departments(c, data, customer_id)
+        people = []
+        for wearer in _load_wearers(c, customer_id):
+            if not is_eligible_wearer(wearer, month_start, month_end):
+                continue
+            people.append(_person_payload(
+                wearer,
+                month_start=month_start,
+                month_end=month_end,
+                divisor=divisor,
+                contract_fee_map=contract_fee_map,
+                wearer_fee_map=wearer_fee_map,
+                period_map=period_map,
+            ))
+
+    groups = {}
+    for person in people:
+        department = person['department']
+        for contract_id in person['rental_contract_ids']:
+            key = (department, contract_id)
+            groups.setdefault(key, []).append(person)
+
+    used_contracts = {contract_id for _, contract_id in groups}
+    for contract in contracts:
+        cid = int(contract['id'])
+        if cid in used_contracts:
+            continue
+        department = _department_label(contract_departments.get(cid))
+        groups.setdefault((department, cid), [])
+
+    rows = []
+    billed_ids = set()
+    tax_base = 0
+    for (department, contract_id), members in groups.items():
+        contract = contract_by_id.get(contract_id) or {}
+        billed = [
+            person for person in members
+            if person['billing_contract_id'] == contract_id and not person['fee_unset']
+        ]
+        for person in billed:
+            if person['id'] not in billed_ids:
+                billed_ids.add(person['id'])
+                tax_base += int(person['amount'] or 0)
+        details = [person for person in members if person['show_detail']]
+        monthly = contract_fee_map.get(contract_id)
+        rows.append(dict(
+            department=department,
+            contract_id=contract_id,
+            contract_name=contract.get('name') or '',
+            monthly_fee=monthly,
+            headcount=len(members),
+            adjustment=sum(int(person['adjustment'] or 0) for person in billed),
+            subtotal=sum(int(person['amount'] or 0) for person in billed),
+            people=details,
+        ))
+
+    def sort_key(row):
+        department = row['department']
+        empty = 1 if department == EMPTY_DEPARTMENT else 0
+        return (empty, department, row['contract_name'], row['contract_id'])
+
+    rows.sort(key=sort_key)
+    tax = tax_amount(tax_base)
+    return dict(
+        customer_id=customer_id,
+        month=month,
+        month_days=month_day_count,
+        divisor=divisor_key,
+        divisor_days=divisor,
+        rows=rows,
+        people=people,
+        subtotal=tax_base,
+        tax=tax,
+        total=tax_base + tax,
+        can_write=bool(data.get('canWrite')),
+    )
+
+
+def _require_write(user):
+    if not can_write(user):
+        raise PermissionError('登録・貸与を行う権限がありません。')
+
+
+def save_rental_fees(path, data, user, body):
+    _require_write(user)
+    if not isinstance(body, dict):
+        raise ValueError('送信する内容を確認してください。')
+    customer_id = scope(data, body.get('customer_id'))
+    action = str(body.get('action') or '')
+    now = datetime.now().isoformat(timespec='seconds')
+    ensure_tables(path)
+    with connection(path) as c:
+        c.execute('BEGIN IMMEDIATE')
+        try:
+            if action == 'save_divisor':
+                divisor = str(body.get('divisor') or '')
+                if divisor not in DIVISORS:
+                    raise ValueError('日割りの割り方を確認してください。')
+                c.execute(
+                    'INSERT INTO rental_fee_settings(customer_id, divisor) VALUES(?,?) '
+                    'ON CONFLICT(customer_id) DO UPDATE SET divisor=excluded.divisor',
+                    (customer_id, divisor),
+                )
+            elif action == 'save_contract_fee':
+                contract_id = integer(body.get('contract_id'), '契約')
+                row = c.execute(
+                    'SELECT id, customer_id, service_type FROM contracts WHERE id=?',
+                    (contract_id,),
+                ).fetchone()
+                if not row or int(row['customer_id']) != customer_id:
+                    raise ValueError('契約を確認してください。')
+                if str(row['service_type'] or '') != 'レンタル':
+                    raise ValueError('レンタル契約の月額だけ登録できます。')
+                fee = parse_optional_fee(body.get('monthly_fee'), '月額')
+                if fee is None:
+                    c.execute(
+                        'DELETE FROM rental_contract_fees WHERE contract_id=? AND customer_id=?',
+                        (contract_id, customer_id),
+                    )
+                else:
+                    c.execute(
+                        'INSERT INTO rental_contract_fees(contract_id, customer_id, monthly_fee) VALUES(?,?,?) '
+                        'ON CONFLICT(contract_id) DO UPDATE SET monthly_fee=excluded.monthly_fee, customer_id=excluded.customer_id',
+                        (contract_id, customer_id, fee),
+                    )
+            elif action == 'save_wearer_fee':
+                wearer_id = integer(body.get('wearer_id'), '着用者')
+                row = c.execute(
+                    'SELECT id, customer_id FROM wearers WHERE id=?',
+                    (wearer_id,),
+                ).fetchone()
+                if not row or int(row['customer_id']) != customer_id:
+                    raise ValueError('着用者を確認してください。')
+                fee = parse_optional_fee(body.get('monthly_fee'), '着用者の月額')
+                if fee is None:
+                    c.execute(
+                        'DELETE FROM rental_wearer_fees WHERE wearer_id=? AND customer_id=?',
+                        (wearer_id, customer_id),
+                    )
+                else:
+                    c.execute(
+                        'INSERT INTO rental_wearer_fees(wearer_id, customer_id, monthly_fee) VALUES(?,?,?) '
+                        'ON CONFLICT(wearer_id) DO UPDATE SET monthly_fee=excluded.monthly_fee, customer_id=excluded.customer_id',
+                        (wearer_id, customer_id, fee),
+                    )
+            elif action == 'save_period':
+                wearer_id = integer(body.get('wearer_id'), '着用者')
+                month = parse_month(body.get('month'), required=True)
+                row = c.execute(
+                    'SELECT id, customer_id FROM wearers WHERE id=?',
+                    (wearer_id,),
+                ).fetchone()
+                if not row or int(row['customer_id']) != customer_id:
+                    raise ValueError('着用者を確認してください。')
+                start_raw = body.get('start_date')
+                end_raw = body.get('end_date')
+                start_empty = start_raw in (None, '')
+                end_empty = end_raw in (None, '')
+                if start_empty and end_empty:
+                    c.execute(
+                        'DELETE FROM rental_fee_periods WHERE wearer_id=? AND month=? AND customer_id=?',
+                        (wearer_id, month, customer_id),
+                    )
+                else:
+                    start = parse_required_day(start_raw, '開始日')
+                    end = parse_required_day(end_raw, '終了日')
+                    if end < start:
+                        raise ValueError('期間の開始日と終了日を確認してください。')
+                    c.execute(
+                        'INSERT INTO rental_fee_periods(customer_id, wearer_id, month, start_date, end_date) '
+                        'VALUES(?,?,?,?,?) ON CONFLICT(wearer_id, month) DO UPDATE SET '
+                        'start_date=excluded.start_date, end_date=excluded.end_date, customer_id=excluded.customer_id',
+                        (customer_id, wearer_id, month, start, end),
+                    )
+            else:
+                raise ValueError('操作を確認してください。')
+            c.commit()
+        except Exception:
+            c.rollback()
+            raise
+    month = parse_month(body.get('month'))
+    state = rental_fees_state(path, data, dict(customer_id=customer_id, month=month))
+    state['saved_at'] = now
+    return state

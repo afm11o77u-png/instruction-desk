@@ -127,8 +127,8 @@ function click(el) {
   const ctx = await boot()
   const { $, document, window } = ctx
 
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261225_uniform_screen_bundle'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261225_uniform_screen_bundle'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261226_rental_fees'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261226_rental_fees'))
 
   document.querySelector('[data-select-wearer="8"]').click()
   await settle()

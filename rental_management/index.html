@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261225_uniform_screen_bundle">
+  <link rel="stylesheet" href="/rental/style.css?v=20261226_rental_fees">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261213_ws_registry">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -31,6 +31,7 @@
           <a data-tab="uniforms" href="/rental/uniforms">バーコード発行</a>
           <a data-tab="transfer_schedules" href="/rental/transfer-schedules">異動予定</a>
           <a data-tab="transfers" href="/rental/transfers">異動一覧</a>
+          <a data-tab="rental_fees" href="/rental/rental-fees">レンタル料金</a>
         </div>
         <a id="menu-legacy-import" href="#legacy-import" hidden>データ取込</a>
       </nav>
@@ -161,6 +162,43 @@
             <a id="shared-contracts-open" class="button" href="/customer-contracts" hidden>顧客・契約管理で開く</a>
           </div>
         </div>
+
+        <section id="rental-fees" hidden>
+          <div class="section-title">
+            <div>
+              <h2>レンタル料金</h2>
+              <p class="muted">部署とレンタル契約ごとの月額、対象月の日割り、合計と消費税を確認します。</p>
+            </div>
+          </div>
+          <div class="rental-fees-toolbar">
+            <label>対象月
+              <input id="rental-fees-month" type="month">
+            </label>
+            <label>日割りの割り方
+              <select id="rental-fees-divisor">
+                <option value="month_days">その月の日数で割る</option>
+                <option value="thirty">30日で割る</option>
+              </select>
+            </label>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th></th>
+                  <th>部署</th>
+                  <th>契約</th>
+                  <th>月額</th>
+                  <th>対象人数</th>
+                  <th>日割りの調整額</th>
+                  <th>小計</th>
+                </tr>
+              </thead>
+              <tbody id="rental-fees-rows"></tbody>
+            </table>
+          </div>
+          <div id="rental-fees-totals" class="rental-fees-totals"></div>
+        </section>
 
         <section id="home">
           <div id="summary" class="stats"></div>
@@ -626,7 +664,7 @@
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261222_sync_wearer_contracts"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
-  <script src="/rental/app.js?v=20261225_uniform_screen_bundle"></script>
+  <script src="/rental/app.js?v=20261226_rental_fees"></script>
   <script src="/workspace-switcher.js?v=20261213_ws_registry"></script>
   <script src="/view-as-banner.js"></script>
 </body>

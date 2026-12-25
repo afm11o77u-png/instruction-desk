@@ -345,3 +345,19 @@ th.sort-head{cursor:pointer;user-select:none}
 th.sort-head:hover{background:#e3eee6}
 th.sort-head[aria-sort="ascending"]::after{content:" ▲";font-size:10px}
 th.sort-head[aria-sort="descending"]::after{content:" ▼";font-size:10px}
+
+.rental-fees-toolbar{display:flex;gap:18px;align-items:end;flex-wrap:wrap;margin:8px 0 18px}
+.rental-fees-toolbar label{min-width:180px}
+.rental-fees-toolbar input,.rental-fees-toolbar select{width:auto;min-width:180px}
+.rental-fees-totals{display:flex;gap:24px;flex-wrap:wrap;justify-content:flex-end;margin:16px 0 8px;padding:14px 16px;background:#fff;border:1px solid #dce6df;border-radius:10px}
+.rental-fees-totals div{min-width:140px}
+.rental-fees-totals dt{font-size:12px;color:#6b8375}
+.rental-fees-totals dd{margin:4px 0 0;font-size:20px;font-weight:bold}
+.rental-fees-detail td{background:#f7faf8;white-space:normal}
+.rental-fees-people{display:grid;gap:10px}
+.rental-fees-person{display:grid;grid-template-columns:minmax(140px,1.4fr) repeat(4,minmax(110px,1fr));gap:10px;align-items:end;padding:10px 0;border-bottom:1px solid #e3ebe5}
+.rental-fees-person:last-child{border-bottom:0}
+.rental-fees-person input{width:100%}
+.rental-fees-unset{color:#943e32;font-weight:bold}
+#rental-fees[hidden]{display:none!important}
+@media(max-width:900px){.rental-fees-person{grid-template-columns:1fr 1fr}}
