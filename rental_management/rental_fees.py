@@ -52,7 +52,8 @@ def connection(path):
 
 
 def can_write(user):
-    return bool(user and not user.get('must_change') and (user.get('role') in ('owner', 'sales') or user.get('manage')))
+    # sqlite3.Row（実ログイン）と辞書のどちらでも同じ判定にする。
+    return bool(user and not user['must_change'] and (user['role'] in ('owner', 'sales') or user['manage']))
 
 
 def scope(data, cid):
