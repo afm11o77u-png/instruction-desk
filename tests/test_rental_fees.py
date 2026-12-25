@@ -64,6 +64,20 @@ class RentalFeesCalcTest(unittest.TestCase):
             fees.auto_period({'joined_date': '2026-12-08'}, start, end),
             (fees.parse_iso_day('2026-12-08'), end),
         )
+        self.assertEqual(
+            fees.auto_period(
+                {'service_start_date': '2026-01-01', 'left_date': '2027-01-15', 'status': '退職'},
+                start, end,
+            ),
+            (start, end),
+        )
+        self.assertEqual(
+            fees.auto_period(
+                {'service_start_date': '2026-12-10', 'left_date': '2027-01-15', 'status': '退職'},
+                start, end,
+            ),
+            (fees.parse_iso_day('2026-12-10'), end),
+        )
 
 
 class RentalFeesServiceTest(unittest.TestCase):
@@ -123,18 +137,43 @@ class RentalFeesServiceTest(unittest.TestCase):
         self.wearer('前月退職', 'A6', [rental], status='退職', service_start_date='2026-01-01', left_date='2026-11-30')
         self.wearer('翌月開始', 'A7', [rental], service_start_date='2027-01-01')
         self.wearer('レンタルとCL', 'A8', [rental, cleaning], service_start_date='2026-01-01')
+        self.wearer('翌月退職', 'A9', [rental], status='退職', service_start_date='2026-01-01', left_date='2027-01-15')
+        self.wearer('退社日なし', 'A10', [rental], status='退職', service_start_date='2026-01-01')
 
         payload = self.state()
         names = {row['name'] for row in payload['people']}
-        self.assertEqual(names, {'在籍太郎', '当月退職', 'レンタルとCL'})
+        self.assertEqual(names, {'在籍太郎', '当月退職', 'レンタルとCL', '翌月退職'})
         retired = self.people_by_name(payload)['当月退職']
         self.assertEqual(retired['period_start'], '2026-12-01')
         self.assertEqual(retired['period_end'], '2026-12-10')
         self.assertTrue(retired['prorated'])
+        later = self.people_by_name(payload)['翌月退職']
+        self.assertEqual(later['period_start'], '2026-12-01')
+        self.assertEqual(later['period_end'], '2026-12-31')
+        self.assertFalse(later['prorated'])
         active = self.people_by_name(payload)['在籍太郎']
         self.assertEqual(active['period_start'], '2026-12-01')
         self.assertEqual(active['period_end'], '2026-12-31')
         self.assertFalse(active['prorated'])
+        self.assertNotIn('前月退職', names)
+        self.assertNotIn('退社日なし', names)
+        self.assertNotIn('休止花子', names)
+        self.assertNotIn('リース次郎', names)
+        self.assertNotIn('翌月開始', names)
+
+        january = self.state('2027-01')
+        january_names = {row['name'] for row in january['people']}
+        self.assertIn('翌月退職', january_names)
+        january_retired = self.people_by_name(january)['翌月退職']
+        self.assertEqual(january_retired['period_start'], '2027-01-01')
+        self.assertEqual(january_retired['period_end'], '2027-01-15')
+        self.assertTrue(january_retired['prorated'])
+        self.assertNotIn('当月退職', january_names)
+
+        february = self.state('2027-02')
+        february_names = {row['name'] for row in february['people']}
+        self.assertNotIn('翌月退職', february_names)
+        self.assertNotIn('当月退職', february_names)
 
     def test_manual_period_overrides_auto_and_divisor_switch(self):
         rental = self.contract('夏レンタル')
@@ -254,6 +293,31 @@ class RentalFeesServiceTest(unittest.TestCase):
             contract_before,
         )
         after.close()
+
+    def test_full_month_wearer_can_receive_wearer_fee(self):
+        rental = self.contract('夏レンタル')
+        wearer_id = self.wearer('満額太郎', 'E1', [rental], service_start_date='2026-01-01')
+        fees.save_rental_fees(self.path, self.data, self.owner, dict(
+            action='save_contract_fee', customer_id=1, contract_id=rental, monthly_fee=8000, month='2026-12',
+        ))
+        before = self.state()
+        person = self.people_by_name(before)['満額太郎']
+        self.assertFalse(person['show_detail'])
+        self.assertTrue(person['full_month'])
+        self.assertIsNone(person['wearer_monthly_fee'])
+        self.assertEqual(person['monthly_fee'], 8000)
+        row = next(item for item in before['rows'] if item['contract_id'] == rental)
+        self.assertEqual([item['name'] for item in row['people']], [])
+        self.assertEqual([item['name'] for item in row['members']], ['満額太郎'])
+
+        fees.save_rental_fees(self.path, self.data, self.owner, dict(
+            action='save_wearer_fee', customer_id=1, wearer_id=wearer_id, monthly_fee=6500, month='2026-12',
+        ))
+        after = self.people_by_name(self.state())['満額太郎']
+        self.assertEqual(after['wearer_monthly_fee'], 6500)
+        self.assertEqual(after['monthly_fee'], 6500)
+        self.assertTrue(after['show_detail'])
+        self.assertEqual(after['amount'], 6500)
 
 
 class RentalFeesHttpTest(unittest.TestCase):

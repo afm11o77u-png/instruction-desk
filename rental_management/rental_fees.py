@@ -165,6 +165,10 @@ def auto_period(wearer, month_start, month_end):
     start_in = in_month(start, month_start, month_end)
     left_in = in_month(left, month_start, month_end)
     scheduled_in = in_month(scheduled, month_start, month_end)
+    if left and left > month_end:
+        if start_in:
+            return start, month_end
+        return month_start, month_end
     if start_in and left_in:
         return start, left
     if start_in and scheduled_in and not left_in:
@@ -205,7 +209,10 @@ def is_eligible_wearer(wearer, month_start, month_end):
     if status == '在籍':
         return True
     if status == '退職':
-        return in_month(parse_iso_day(wearer.get('left_date')), month_start, month_end)
+        left = parse_iso_day(wearer.get('left_date'))
+        if not left:
+            return False
+        return left >= month_start
     return False
 
 
@@ -450,6 +457,7 @@ def rental_fees_state(path, data, params):
             adjustment=sum(int(person['adjustment'] or 0) for person in billed),
             subtotal=sum(int(person['amount'] or 0) for person in billed),
             people=details,
+            members=members,
         ))
 
     def sort_key(row):

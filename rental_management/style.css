@@ -359,5 +359,12 @@ th.sort-head[aria-sort="descending"]::after{content:" ▼";font-size:10px}
 .rental-fees-person:last-child{border-bottom:0}
 .rental-fees-person input{width:100%}
 .rental-fees-unset{color:#943e32;font-weight:bold}
+.rental-fees-pick-bar{margin-top:10px}
+#rental-fees-wearer-pick{max-width:420px}
+.rental-fees-wearer-pick-body{padding:18px 22px 22px;display:grid;gap:12px}
+.rental-fees-wearer-pick-list{display:grid;gap:6px;max-height:240px;overflow:auto}
+.rental-fees-wearer-pick-list button{width:100%;text-align:left}
+.rental-fees-wearer-pick-list small{display:block;color:#778b7e}
+.rental-fees-contract-fallback{display:block;color:#6e8177;font-size:12px;margin-top:4px}
 #rental-fees[hidden]{display:none!important}
 @media(max-width:900px){.rental-fees-person{grid-template-columns:1fr 1fr}}
