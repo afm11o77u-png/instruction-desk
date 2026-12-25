@@ -132,6 +132,22 @@ def _is_filled_row(row: dict) -> bool:
     return any(bool(x) for x in (row.get('qtys') or []))
 
 
+def _note_has_leave(note) -> bool:
+    return '退社' in str(note or '')
+
+
+def _font_with_strike(font):
+    from openpyxl.styles import Font
+    return Font(
+        name=font.name,
+        size=font.size,
+        bold=font.bold,
+        italic=font.italic,
+        color=font.color,
+        strike=True,
+    )
+
+
 def _trim_trailing_empty(rows: list[dict]) -> list[dict]:
     last = -1
     for i, r in enumerate(rows):
@@ -545,7 +561,7 @@ def export_xlsx(handler, c, d):
 
     title = _clean(d.get('title'), 120) or 'サイズ表'
     products = _normalize_products(d.get('products'))
-    rows = [r for r in _normalize_rows(d.get('rows'), len(products)) if _is_filled_row(r)]
+    rows = _trim_trailing_empty(_normalize_rows(d.get('rows'), len(products)))
 
     wb = openpyxl.Workbook()
     ws = wb.active
@@ -559,7 +575,8 @@ def export_xlsx(handler, c, d):
 
     # タイトル行
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=ncols)
-    tcell = ws.cell(1, 1, f'{title}（{len(rows)}名）')
+    filled_count = sum(1 for r in rows if _is_filled_row(r))
+    tcell = ws.cell(1, 1, f'{title}（{filled_count}名）')
     tcell.font = Font(name='Yu Gothic', size=13, bold=True, color='184E2C')
     tcell.alignment = Alignment(vertical='center', horizontal='left')
     ws.row_dimensions[1].height = 24
@@ -598,6 +615,7 @@ def export_xlsx(handler, c, d):
         cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
 
     # データ行
+    person_no = 0
     for ri, row in enumerate(rows, start=1):
         rnum = ri + 2
         ws.row_dimensions[rnum].height = 20
@@ -606,8 +624,15 @@ def export_xlsx(handler, c, d):
         for i in range(len(products)):
             prod_vals.append(row['items'][i] if i < len(row['items']) else '')
             prod_vals.append(row['qtys'][i] if i < len(row['qtys']) else '')
-        vals = [ri, row['customer'], row['department'], row['managementNo'], combined, row['name']] + prod_vals + [row['employeeCode'], row['note']]
+        filled = _is_filled_row(row)
+        if filled:
+            person_no += 1
+            no_val = person_no
+        else:
+            no_val = None
+        vals = [no_val, row['customer'], row['department'], row['managementNo'], combined, row['name']] + prod_vals + [row['employeeCode'], row['note']]
         is_zebra = (ri % 2 == 0)
+        leave = _note_has_leave(row.get('note'))
         for ci, val in enumerate(vals, start=1):
             cell = ws.cell(rnum, ci, val)
             cell.border = _cell_border(ci)
@@ -626,6 +651,8 @@ def export_xlsx(handler, c, d):
                 cell.font = body_font
             if is_zebra and ci != 5:
                 cell.fill = zebra_fill
+            if leave:
+                cell.font = _font_with_strike(cell.font)
 
     # 列幅
     prod_widths = []

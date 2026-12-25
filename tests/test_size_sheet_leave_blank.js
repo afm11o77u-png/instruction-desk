@@ -1,0 +1,355 @@
+'use strict'
+/**
+ * サイズ表の退社行の横線と空白行挿入（jsdom・ダミーデータのみ）。
+ */
+const assert = require('assert')
+const fs = require('fs')
+const path = require('path')
+const {JSDOM} = require('jsdom')
+
+const ROOT = path.join(__dirname, '..')
+
+function setCell(win, row, key, value) {
+  const input = win.document.querySelector(`#sstable input.ss-in[data-r="${row}"][data-k="${key}"]`)
+  assert.ok(input, `${key} row ${row}`)
+  input.value = value
+  input.dispatchEvent(new win.Event('input', {bubbles: true}))
+}
+
+function rowEl(doc, row) {
+  return doc.querySelector(`#sstable tbody tr[data-r="${row}"]`)
+}
+
+function names(doc) {
+  return [...doc.querySelectorAll('#sstable input.ss-in[data-k="name"]')].map((el) => el.value)
+}
+
+function notes(doc) {
+  return [...doc.querySelectorAll('#sstable input.ss-in[data-k="note"]')].map((el) => el.value)
+}
+
+function mouseDown(win, row, col, shift) {
+  const td = win.document.querySelector(`#sstable tbody td[data-r="${row}"][data-c="${col}"]`)
+  assert.ok(td, `cell ${row},${col}`)
+  td.dispatchEvent(new win.MouseEvent('mousedown', {bubbles: true, button: 0, shiftKey: !!shift}))
+}
+
+function undo(win) {
+  win.document.dispatchEvent(new win.KeyboardEvent('keydown', {
+    key: 'z',
+    ctrlKey: true,
+    bubbles: true,
+  }))
+}
+
+function redo(win) {
+  win.document.dispatchEvent(new win.KeyboardEvent('keydown', {
+    key: 'y',
+    ctrlKey: true,
+    bubbles: true,
+  }))
+}
+
+async function mount() {
+  const toasts = []
+  const fetches = []
+  const copies = []
+  const prints = []
+  const hooks = {
+    api: async () => ({sheets: []}),
+    confirm: () => true,
+  }
+  const dom = new JSDOM('<!doctype html><html><body><div id="nameinfodesk"></div><div id="toast"></div></body></html>', {
+    url: 'http://localhost/',
+    runScripts: 'dangerously',
+  })
+  const {window} = dom
+  window.$ = (sel) => window.document.querySelector(sel)
+  window.toast = (msg) => { toasts.push(String(msg || '')) }
+  window.api = (...args) => hooks.api(...args)
+  window.confirm = (...args) => hooks.confirm(...args)
+  window.currentUser = {role: 'owner'}
+  window.print = () => {}
+  window.queuePrint = (rows) => { prints.push(rows) }
+  window.fetch = async (url, opts) => {
+    const body = opts && opts.body ? JSON.parse(opts.body) : null
+    fetches.push({url: String(url), body})
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({}),
+      blob: async () => new window.Blob(['xlsx']),
+    }
+  }
+  Object.defineProperty(window.navigator, 'clipboard', {
+    configurable: true,
+    value: {
+      writeText: async (text) => { copies.push(String(text || '')) },
+    },
+  })
+  window.HTMLCanvasElement.prototype.getContext = () => null
+  window.eval(fs.readFileSync(path.join(ROOT, 'size-sheets.js'), 'utf8'))
+  await window.loadSizeSheets()
+  return {window, hooks, toasts, fetches, copies, prints}
+}
+
+function testVersionAndCss() {
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
+  const css = fs.readFileSync(path.join(ROOT, 'size-sheets.css'), 'utf8')
+  assert.ok(html.includes('/size-sheets.js?v=20261225_ss_leave'))
+  assert.ok(html.includes('/size-sheets.css?v=20261225_ss_leave'))
+  assert.ok(css.includes('#sstable tr.ss-leave'))
+  assert.ok(css.includes('#sssortedtable tr.ss-leave'))
+  assert.ok(css.includes('.ss-print-table tbody tr.ss-leave td'))
+}
+
+async function testLeaveStrikeLive() {
+  const {window} = await mount()
+  const doc = window.document
+  const addBtn = doc.getElementById('ssaddrows')
+  const insertBtn = doc.getElementById('ssinsertrow')
+  assert.ok(insertBtn)
+  assert.strictEqual(addBtn.nextElementSibling, insertBtn)
+  assert.strictEqual(insertBtn.textContent, '行を挿入')
+
+  setCell(window, 0, 'name', '山田')
+  setCell(window, 0, 'note', '退社')
+  setCell(window, 1, 'name', '佐藤')
+  setCell(window, 1, 'note', '退社 12月')
+  setCell(window, 2, 'name', '鈴木')
+  setCell(window, 2, 'note', '在籍')
+
+  assert.ok(rowEl(doc, 0).classList.contains('ss-leave'))
+  assert.ok(rowEl(doc, 1).classList.contains('ss-leave'))
+  assert.ok(!rowEl(doc, 2).classList.contains('ss-leave'))
+  assert.ok(rowEl(doc, 0).querySelector('td.ss-no'))
+  assert.strictEqual(rowEl(doc, 0).querySelectorAll('td').length, rowEl(doc, 2).querySelectorAll('td').length)
+
+  setCell(window, 0, 'note', '復職')
+  assert.ok(!rowEl(doc, 0).classList.contains('ss-leave'))
+  setCell(window, 0, 'note', '退社')
+  assert.ok(rowEl(doc, 0).classList.contains('ss-leave'))
+
+  doc.querySelector('.ss-tab[data-sstab="sorted"]').click()
+  const sortedRows = [...doc.querySelectorAll('#sssortedtable tbody tr')]
+  assert.strictEqual(sortedRows.length, 3)
+  const leaveSorted = sortedRows.filter((tr) => tr.classList.contains('ss-leave'))
+  assert.strictEqual(leaveSorted.length, 2)
+  assert.ok(leaveSorted.every((tr) => tr.querySelector('td.ss-no')))
+  assert.ok(sortedRows.some((tr) => tr.textContent.includes('鈴木') && !tr.classList.contains('ss-leave')))
+
+  doc.querySelector('.ss-tab[data-sstab="label"]').click()
+  assert.strictEqual(doc.querySelectorAll('#sslabeltable tr.ss-leave').length, 0)
+  assert.ok(!doc.getElementById('sslabeltable').innerHTML.includes('ss-leave'))
+
+  doc.querySelector('.ss-tab[data-sstab="size"]').click()
+  doc.getElementById('ssprint').click()
+  const printHtml = doc.getElementById('ssprintarea').innerHTML
+  assert.ok(printHtml.includes('ss-leave'))
+  assert.ok(printHtml.includes('山田'))
+  const printRows = [...doc.querySelectorAll('#ssprintarea tbody tr')]
+  assert.strictEqual(printRows.filter((tr) => tr.classList.contains('ss-leave')).length, 2)
+
+  doc.querySelector('.ss-tab[data-sstab="sorted"]').click()
+  doc.getElementById('ss-sort-print').click()
+  const sortedPrintRows = [...doc.querySelectorAll('#ssprintarea tbody tr')]
+  assert.strictEqual(sortedPrintRows.filter((tr) => tr.classList.contains('ss-leave')).length, 2)
+}
+
+async function testInsertBlankRow() {
+  const {window, toasts} = await mount()
+  const doc = window.document
+  doc.getElementById('ssinsertrow').click()
+  assert.ok(toasts.some((msg) => msg.includes('行を選んで')))
+
+  setCell(window, 0, 'name', '山田')
+  setCell(window, 1, 'name', '佐藤')
+  setCell(window, 2, 'name', '鈴木')
+  assert.deepStrictEqual(names(doc).slice(0, 3), ['山田', '佐藤', '鈴木'])
+
+  const focus = doc.querySelector('#sstable input.ss-in[data-r="1"][data-k="name"]')
+  focus.focus()
+  focus.dispatchEvent(new window.FocusEvent('focusin', {bubbles: true}))
+  doc.getElementById('ssinsertrow').click()
+  assert.deepStrictEqual(names(doc).slice(0, 4), ['山田', '', '佐藤', '鈴木'])
+  assert.strictEqual(notes(doc)[1], '')
+
+  undo(window)
+  assert.deepStrictEqual(names(doc).slice(0, 3), ['山田', '佐藤', '鈴木'])
+  redo(window)
+  assert.deepStrictEqual(names(doc).slice(0, 4), ['山田', '', '佐藤', '鈴木'])
+
+  mouseDown(window, 2, 0, false)
+  mouseDown(window, 3, 1, true)
+  doc.getElementById('ssinsertrow').click()
+  assert.deepStrictEqual(names(doc).slice(0, 5), ['山田', '', '', '佐藤', '鈴木'])
+}
+
+async function testInsertAtMaxRows() {
+  const {window, hooks, toasts} = await mount()
+  const doc = window.document
+  const filled = []
+  for (let i = 0; i < 500; i++) {
+    filled.push({
+      customer: '', department: '', managementNo: '', name: `人${i + 1}`,
+      items: ['', '', ''], qtys: ['', '', ''], employeeCode: '', note: '',
+    })
+  }
+  hooks.api = async (pathName) => {
+    if (String(pathName).startsWith('/api/size-sheets/')) {
+      return {
+        id: 1,
+        title: '上限',
+        customer: '',
+        products: ['商品1', '商品2', '商品3'],
+        rows: filled,
+      }
+    }
+    return {sheets: []}
+  }
+  const list = doc.getElementById('sslist')
+  list.innerHTML = '<option value="">（新規シート）</option><option value="1">上限</option>'
+  list.value = '1'
+  await list.onchange()
+  assert.strictEqual(doc.querySelectorAll('#sstable tbody tr').length, 500)
+
+  const last = doc.querySelector('#sstable input.ss-in[data-r="499"][data-k="name"]')
+  last.focus()
+  last.dispatchEvent(new window.FocusEvent('focusin', {bubbles: true}))
+  doc.getElementById('ssinsertrow').click()
+  assert.ok(toasts.some((msg) => msg.includes('最大500行')))
+  assert.strictEqual(doc.querySelectorAll('#sstable tbody tr').length, 500)
+  assert.strictEqual(names(doc)[499], '人500')
+
+  setCell(window, 499, 'name', '')
+  const target = doc.querySelector('#sstable input.ss-in[data-r="10"][data-k="name"]')
+  target.focus()
+  target.dispatchEvent(new window.FocusEvent('focusin', {bubbles: true}))
+  doc.getElementById('ssinsertrow').click()
+  assert.strictEqual(doc.querySelectorAll('#sstable tbody tr').length, 500)
+  assert.strictEqual(names(doc)[9], '人10')
+  assert.strictEqual(names(doc)[10], '')
+  assert.strictEqual(names(doc)[11], '人11')
+  assert.strictEqual(names(doc)[499], '人499')
+}
+
+async function testSaveReloadAndOutputs() {
+  const {window, hooks, fetches, copies, prints} = await mount()
+  const doc = window.document
+  setCell(window, 0, 'name', '山田')
+  setCell(window, 0, 'note', '退社')
+  setCell(window, 1, 'name', '佐藤')
+  setCell(window, 1, 'item:0', 'M')
+  setCell(window, 2, 'name', '鈴木')
+  setCell(window, 2, 'item:0', 'S')
+
+  const focus = doc.querySelector('#sstable input.ss-in[data-r="1"][data-k="name"]')
+  focus.focus()
+  focus.dispatchEvent(new window.FocusEvent('focusin', {bubbles: true}))
+  doc.getElementById('ssinsertrow').click()
+  assert.deepStrictEqual(names(doc).slice(0, 4), ['山田', '', '佐藤', '鈴木'])
+
+  let saved = null
+  hooks.api = async (pathName, body) => {
+    if (pathName === '/api/size-sheets/save') {
+      saved = body
+      return {
+        id: 7,
+        title: body.title,
+        customer: '',
+        products: body.products,
+        rows: body.rows.filter((row, idx, arr) => {
+          const filled = !!(row.customer || row.department || row.managementNo || row.name || row.employeeCode || row.note || (row.items || []).some(Boolean) || (row.qtys || []).some(Boolean))
+          if (filled) return true
+          return arr.slice(idx + 1).some((later) => !!(later.customer || later.department || later.managementNo || later.name || later.employeeCode || later.note || (later.items || []).some(Boolean) || (later.qtys || []).some(Boolean)))
+        }),
+        updatedAt: '2026-12-25T00:00:00',
+        updatedBy: 'ownerダミー',
+      }
+    }
+    if (String(pathName) === '/api/size-sheets/7') {
+      return {
+        id: 7,
+        title: '空白確認',
+        customer: '',
+        products: ['商品1', '商品2', '商品3'],
+        rows: [
+          {customer: '', department: '', managementNo: '', name: '山田', items: ['', '', ''], qtys: ['', '', ''], employeeCode: '', note: '退社'},
+          {customer: '', department: '', managementNo: '', name: '', items: ['', '', ''], qtys: ['', '', ''], employeeCode: '', note: ''},
+          {customer: '', department: '', managementNo: '', name: '佐藤', items: ['M', '', ''], qtys: ['', '', ''], employeeCode: '', note: ''},
+          {customer: '', department: '', managementNo: '', name: '鈴木', items: ['S', '', ''], qtys: ['', '', ''], employeeCode: '', note: ''},
+        ],
+      }
+    }
+    return {sheets: [{id: 7, title: '空白確認', rowCount: 3, updatedAt: '2026-12-25T00:00:00', updatedBy: 'ownerダミー'}]}
+  }
+  doc.getElementById('sstitle').value = '空白確認'
+  doc.getElementById('sstitle').dispatchEvent(new window.Event('input', {bubbles: true}))
+  await doc.getElementById('sssave').onclick()
+  assert.ok(saved)
+  assert.strictEqual(saved.rows[0].name, '山田')
+  assert.strictEqual(saved.rows[1].name, '')
+  assert.strictEqual(saved.rows[2].name, '佐藤')
+
+  const list = doc.getElementById('sslist')
+  list.innerHTML = '<option value="">（新規シート）</option><option value="7">空白確認</option>'
+  list.value = '7'
+  await list.onchange()
+  assert.deepStrictEqual(names(doc).slice(0, 4), ['山田', '', '佐藤', '鈴木'])
+  assert.ok(rowEl(doc, 0).classList.contains('ss-leave'))
+  assert.ok(!rowEl(doc, 1).classList.contains('ss-leave'))
+
+  await doc.getElementById('ssxlsx').onclick()
+  const normal = fetches.find((item) => item.url === '/api/size-sheets/xlsx' && item.body && !String(item.body.title).includes('サイズ順'))
+  assert.ok(normal)
+  assert.strictEqual(normal.body.rows.length, 4)
+  assert.strictEqual(normal.body.rows[1].name, '')
+  assert.strictEqual(normal.body.rows[3].name, '鈴木')
+  assert.ok(normal.body.rows.every((row, idx) => idx < 4 || !(row.name || row.note)))
+
+  doc.querySelector('.ss-tab[data-sstab="sorted"]').click()
+  const sortedNames = [...doc.querySelectorAll('#sssortedtable tbody tr td:nth-child(4)')].map((td) => td.textContent)
+  assert.deepStrictEqual(sortedNames, ['鈴木', '佐藤', '山田'])
+  assert.strictEqual(doc.querySelectorAll('#sssortedtable tbody tr').length, 3)
+
+  await doc.getElementById('ss-sort-xlsx').onclick()
+  const sorted = fetches.find((item) => item.url === '/api/size-sheets/xlsx' && item.body && String(item.body.title).includes('サイズ順'))
+  assert.ok(sorted)
+  assert.strictEqual(sorted.body.rows.length, 3)
+  assert.ok(sorted.body.rows.every((row) => row.name))
+  assert.deepStrictEqual(sorted.body.rows.map((row) => row.name), ['鈴木', '佐藤', '山田'])
+
+  doc.getElementById('ss-sort-print').click()
+  assert.strictEqual(doc.querySelectorAll('#ssprintarea tbody tr').length, 3)
+
+  doc.querySelector('.ss-tab[data-sstab="size"]').click()
+  await doc.getElementById('sscopy').onclick()
+  assert.ok(copies.length)
+  const copyLines = copies[copies.length - 1].split(/\r?\n/)
+  assert.strictEqual(copyLines.length, 4)
+  assert.ok(!copyLines.slice(1).some((line) => line.split('\t').every((cell) => !cell)))
+
+  doc.getElementById('ssprint').click()
+  assert.strictEqual(doc.querySelectorAll('#ssprintarea tbody tr').length, 3)
+
+  doc.getElementById('ssaddress').click()
+  assert.ok(prints.length)
+  const addressItems = prints[prints.length - 1].filter(Boolean)
+  assert.strictEqual(addressItems.length, 3)
+  assert.ok(addressItems.every((item) => item.employee))
+  const addressHtml = JSON.stringify(prints[prints.length - 1])
+  assert.ok(!addressHtml.includes('ss-leave'))
+  assert.ok(!addressHtml.includes('line-through'))
+}
+
+;(async () => {
+  testVersionAndCss()
+  await testLeaveStrikeLive()
+  await testInsertBlankRow()
+  await testInsertAtMaxRows()
+  await testSaveReloadAndOutputs()
+  console.log('ok')
+})().catch((err) => {
+  console.error(err)
+  process.exit(1)
+})
