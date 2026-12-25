@@ -48,6 +48,7 @@ let ssKeyBound=false;
 let ssSel=null; // { r1, r2, c1, c2 }
 let ssAnchor=null; // { r, c }
 let ssDrag=null; // { startR, startC, active }
+let ssLastRow=null; // 最後に触った行。行挿入の対象に使う
 let ssSort=null; // {key, dir:'asc'|'desc'} 表示だけ。保存しない
 let ssActiveTab='size'; // 'size' | 'sorted' | 'label'
 let ssLblState={
@@ -98,6 +99,7 @@ function ssClearHistory(){
   ssActiveEditKey=null;
   ssSel=null;
   ssAnchor=null;
+  ssLastRow=null;
   ssSort=null;
   ssLblState.selectedProds=null;
   if(ssActiveTab==='label'){
@@ -194,6 +196,17 @@ function ssNormalizeEl(el){
 }
 const ssEmptyRow=pCount=>({customer:'',department:'',managementNo:'',name:'',items:Array(pCount).fill(''),qtys:Array(pCount).fill(''),employeeCode:'',note:''});
 const ssIsFilled=r=>!!(r.customer||r.department||r.managementNo||r.name||r.employeeCode||r.note||(r.items||[]).some(Boolean)||(r.qtys||[]).some(Boolean));
+const ssNoteHasLeave=note=>String(note||'').includes('退社');
+function ssLeaveClass(row){
+  return ssNoteHasLeave(row&&row.note)?'ss-leave':'';
+}
+function ssRowsThroughLastFilled(){
+  let last=-1;
+  for(let i=0;i<ssState.rows.length;i++){
+    if(ssIsFilled(ssState.rows[i]))last=i;
+  }
+  return last>=0?ssState.rows.slice(0,last+1):[];
+}
 
 function ssEnsureRows(minCount){
   const target=Math.min(MAX_ROWS,Math.max(minCount,ssState.rows.length));
@@ -234,6 +247,7 @@ function ssMount(){
       <button type="button" id="ssaddprod">＋商品列を追加</button>
       <button type="button" id="ssdelprod" title="一番右の商品列を削除します">－商品列を減らす</button>
       <button type="button" id="ssaddrows">＋50行追加</button>
+      <button type="button" id="ssinsertrow" title="選んでいる行の上に空白行を1行挿入します">行を挿入</button>
       <button type="button" id="ssprefix" title="範囲選択したセルの先頭に同じ文字を一括追加します">先頭に文字追加</button>
       <button type="button" id="ssreplace" title="範囲選択したセル内の文字を一括置換します (Ctrl+H)">文字を置換</button>
       <button type="button" id="sscopy">表をコピー</button>
@@ -355,6 +369,8 @@ function ssMount(){
   $('#ssaddprod').onclick=ssAddProduct;
   $('#ssdelprod').onclick=ssRemoveLastProduct;
   $('#ssaddrows').onclick=()=>{ssActiveEditKey=null;ssPushUndo();ssEnsureRows(ssState.rows.length+50);ssRenderTable();ssUpdateStatus()};
+  $('#ssinsertrow').addEventListener('mousedown',e=>{e.preventDefault()});
+  $('#ssinsertrow').onclick=ssInsertBlankRow;
   $('#ssprefix').onclick=ssPrependTextToSelection;
   $('#ssreplace').onclick=ssReplaceTextInSelection;
   $('#sscopy').onclick=ssCopyAll;
@@ -408,6 +424,10 @@ function ssMount(){
   const tbl=$('#sstable');
   tbl.addEventListener('input',ssOnInput);
   tbl.addEventListener('compositionend',ssOnInput);
+  tbl.addEventListener('focusin',e=>{
+    const t=e.target;
+    if(t&&t.classList&&t.classList.contains('ss-in'))ssRememberRow(t.dataset.r);
+  });
   tbl.addEventListener('focusout',()=>{ssActiveEditKey=null;});
   tbl.addEventListener('click',ssOnClick);
   tbl.addEventListener('mousedown',ssOnMouseDown);
@@ -737,7 +757,8 @@ function ssRenderTable(){
       }
       return `<td class="${c.cls}" data-r="${ri}" data-c="${ci}"><input type="text" class="ss-in" data-r="${ri}" data-c="${ci}" data-k="${c.key}" value="${ssEsc(ssGetVal(row,c.key))}"></td>`;
     }).join('');
-    return `<tr data-r="${ri}"><td class="ss-no">${ri+1}</td>${cells}</tr>`;
+    const leave=ssLeaveClass(row);
+    return `<tr data-r="${ri}"${leave?` class="${leave}"`:''}><td class="ss-no">${ri+1}</td>${cells}</tr>`;
   }).join('')+'</tbody>';
 
   $('#sstable').innerHTML=thead+tbody;
@@ -759,6 +780,7 @@ function ssSetSelection(r1,r2,c1,c2){
   const ca=Math.max(0,Math.min(cols.length-1,Math.min(c1,c2)));
   const cb=Math.max(0,Math.min(cols.length-1,Math.max(c1,c2)));
   ssSel={r1:ra,r2:rb,c1:ca,c2:cb};
+  ssRememberRow(ra);
   ssApplySelectionUi();
   ssUpdateStatus();
 }
@@ -1075,6 +1097,7 @@ function ssOnMouseDown(e){
   if(!td)return;
   const r=Number(td.dataset.r);
   const c=Number(td.dataset.c);
+  ssRememberRow(r);
   const input=td.querySelector('input.ss-in');
   // すでに編集フォーカス中のセル内クリックはテキストカーソル・文字選択をそのまま許可
   if(!e.shiftKey&&input&&document.activeElement===input){
@@ -1131,6 +1154,7 @@ function ssOnInput(e){
   if(!t.classList.contains('ss-in'))return;
   if(!e.isComposing)ssNormalizeEl(t);
   const r=Number(t.dataset.r);
+  ssRememberRow(r);
   const k=t.dataset.k;
   const row=ssState.rows[r];
   if(!row)return;
@@ -1141,6 +1165,10 @@ function ssOnInput(e){
   if(k==='managementNo'||k==='name'){
     const comb=t.closest('tr')?.querySelector('.ss-comb-cell');
     if(comb)comb.textContent=ssCombine(row.managementNo,row.name);
+  }
+  if(k==='note'){
+    const tr=t.closest('tr');
+    if(tr)tr.classList.toggle('ss-leave',ssNoteHasLeave(row.note));
   }
   ssUpdateStatus();
 }
@@ -1186,6 +1214,48 @@ function ssOnClick(e){
   if(selBtn&&!e.target.closest('input.ss-pname')){
     ssSelectWholeColumn(Number(selBtn.dataset.selCol),e.shiftKey);
   }
+}
+
+function ssRememberRow(r){
+  const n=Number(r);
+  if(Number.isInteger(n)&&n>=0)ssLastRow=n;
+}
+
+function ssSelectedInsertRow(){
+  if(ssSel)return ssSel.r1;
+  const a=document.activeElement;
+  if(a&&a.classList&&a.classList.contains('ss-in')&&a.closest('#sstable')){
+    const r=Number(a.dataset.r);
+    if(Number.isInteger(r)&&r>=0&&r<ssState.rows.length)return r;
+  }
+  if(ssLastRow!=null&&ssLastRow>=0&&ssLastRow<ssState.rows.length)return ssLastRow;
+  return -1;
+}
+
+function ssInsertBlankRow(){
+  const at=ssSelectedInsertRow();
+  if(at<0||at>=ssState.rows.length){
+    toast('行を選んでから操作してください。');
+    return;
+  }
+  if(ssState.rows.length>=MAX_ROWS){
+    const last=ssState.rows[ssState.rows.length-1];
+    if(!last||ssIsFilled(last)){
+      toast(`行数は最大${MAX_ROWS}行までです。`);
+      return;
+    }
+  }
+  ssActiveEditKey=null;
+  ssPushUndo();
+  ssState.rows.splice(at,0,ssEmptyRow(ssState.products.length));
+  if(ssState.rows.length>MAX_ROWS)ssState.rows.pop();
+  ssState.dirty=true;
+  ssSel=null;
+  ssAnchor=null;
+  ssLastRow=at;
+  ssRenderTable();
+  ssUpdateStatus();
+  toast('空白行を挿入しました（Ctrl+Zで戻せます）。');
 }
 
 function ssAddProduct(){
@@ -1380,7 +1450,8 @@ function ssRenderSortedTable(){
     prevFirst=firstKey;
     const comb=ssCombine(r.managementNo,r.name);
     const pCells=prods.map((_,pi)=>`<td class="ss-p ss-sort-size">${ssEsc((r.items||[])[pi]||'')}</td><td class="ss-q ss-sort-qty">${ssEsc((r.qtys||[])[pi]||'')}</td>`).join('');
-    return `<tr${isBreak?' class="ss-sort-break"':''}>
+    const cls=[isBreak?'ss-sort-break':'',ssLeaveClass(r)].filter(Boolean).join(' ');
+    return `<tr${cls?` class="${cls}"`:''}>
       <td class="ss-no">${i+1}</td>
       <td>${ssEsc(r.customer)}</td>
       <td>${ssEsc(r.department)}</td>
@@ -1498,8 +1569,8 @@ async function ssDelete(){
 
 async function ssExportXlsx(opts){
   const isSorted=!!(opts&&opts.sorted);
-  const filled=isSorted?ssGetSortedRows():ssState.rows.filter(ssIsFilled);
-  if(!filled.length){toast('出力するデータがありません。');return}
+  const rows=isSorted?ssGetSortedRows():ssRowsThroughLastFilled();
+  if(!rows.some(ssIsFilled)){toast('出力するデータがありません。');return}
   try{
     const baseTitle=($('#sstitle').value||'').trim()||'サイズ表';
     const res=await fetch('/api/size-sheets/xlsx',{
@@ -1509,7 +1580,7 @@ async function ssExportXlsx(opts){
       body:JSON.stringify({
         title:isSorted?`${baseTitle}（サイズ順）`:baseTitle,
         products:ssState.products,
-        rows:filled
+        rows
       })
     });
     if(!res.ok){
@@ -1550,7 +1621,8 @@ function ssPrint(opts){
     prevFirst=firstKey;
     const comb=ssCombine(r.managementNo,r.name);
     const pCells=prods.map((_,pi)=>`<td class="ssp-size">${ssEsc((r.items||[])[pi]||'')}</td><td class="ssp-qty">${ssEsc((r.qtys||[])[pi]||'')}</td>`).join('');
-    return `<tr${isBreak?' class="ssp-size-break"':''}>
+    const cls=[isBreak?'ssp-size-break':'',ssLeaveClass(r)].filter(Boolean).join(' ');
+    return `<tr${cls?` class="${cls}"`:''}>
       <td class="ssp-no">${i+1}</td>
       <td>${ssEsc(r.customer)}</td>
       <td>${ssEsc(r.department)}</td>
