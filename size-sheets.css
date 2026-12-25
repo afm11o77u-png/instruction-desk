@@ -99,13 +99,16 @@ body:has(#sizesheetdesk:not([hidden])) footer{display:none}
 #sstable td.ss-e input.ss-in{min-width:95px}
 #sstable td.ss-note input.ss-in{min-width:170px}
 #sstable input.ss-in:focus{background:#fffbe6;box-shadow:inset 0 0 0 2px #186438}
-#sstable tr.ss-leave td,
-#sstable tr.ss-leave td.ss-no,
-#sstable tr.ss-leave td.ss-comb-cell,
-#sstable tr.ss-leave input.ss-in,
-#sssortedtable tr.ss-leave td,
-#sssortedtable tr.ss-leave td.ss-no,
-#sssortedtable tr.ss-leave td.ss-comb-cell{text-decoration:line-through}
+#sstable tr.ss-leave td:not(.ss-no),
+#sssortedtable tr.ss-leave td:not(.ss-no){position:relative}
+#sstable tr.ss-leave td:not(.ss-note),
+#sssortedtable tr.ss-leave td:not(.ss-note){overflow:visible}
+#sstable tr.ss-leave td:not(.ss-note)::after,
+#sssortedtable tr.ss-leave td:not(.ss-note)::after{content:"";position:absolute;left:-1px;right:-1px;top:50%;border-top:1.5px solid #1a1a1a;pointer-events:none;z-index:2}
+#sstable tr.ss-leave td.ss-no::after,
+#sssortedtable tr.ss-leave td.ss-no::after{left:0}
+#sstable tr.ss-leave td.ss-e::after,
+#sssortedtable tr.ss-leave td.ss-e::after{right:0}
 
 .ss-phead{display:flex;align-items:center;gap:2px}
 input.ss-pname{width:78px;border:1px solid #b5ccb8;border-radius:4px;padding:2px 4px;font:inherit;font-weight:700;text-align:center;background:#fff;color:#173d27}
@@ -154,5 +157,9 @@ button.ss-pdel:hover{background:#fdeaea;border-radius:3px}
   .ss-print-table td.ssp-code{white-space:nowrap}
   .ss-print-table td.ssp-note{font-size:8.5pt}
   .ss-print-table tbody tr.ssp-size-break td{border-top:2.4px solid #111}
-  .ss-print-table tbody tr.ss-leave td{text-decoration:line-through}
+  .ss-print-table tbody tr.ss-leave td{position:relative}
+  .ss-print-table tbody tr.ss-leave td:not(.ssp-note):not(.ssp-chk){overflow:visible}
+  .ss-print-table tbody tr.ss-leave td:not(.ssp-note):not(.ssp-chk)::after{content:"";position:absolute;left:-1px;right:-1px;top:50%;border-top:1.5px solid #111;pointer-events:none;z-index:1;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .ss-print-table tbody tr.ss-leave td.ssp-no::after{left:0}
+  .ss-print-table tbody tr.ss-leave td.ssp-code::after{right:0}
 }

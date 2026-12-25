@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import zipfile
 from datetime import datetime
 from urllib.parse import quote
 
@@ -140,16 +141,138 @@ def _row_has_strike(row) -> bool:
     return val is True or val == 1
 
 
-def _font_with_strike(font):
-    from openpyxl.styles import Font
-    return Font(
-        name=font.name,
-        size=font.size,
-        bold=font.bold,
-        italic=font.italic,
-        color=font.color,
-        strike=True,
+_DRAWING_NS = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing'
+_REL_NS = 'http://schemas.openxmlformats.org/package/2006/relationships'
+_OFFICE_REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+_DRAWING_REL_TYPE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing'
+_DRAWING_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.drawing+xml'
+
+
+def _strike_line_drawing_xml(strike_rows: list[int], note_col_1based: int) -> str:
+    """横線付き行に、左端から社員番号右端までの一本線を置く drawing XML。"""
+    note_col_0 = note_col_1based - 1
+    anchors = []
+    for i, excel_row in enumerate(strike_rows, start=1):
+        row_0 = excel_row - 1
+        shape_id = i + 1
+        anchors.append(
+            '<xdr:twoCellAnchor editAs="twoCell">'
+            '<xdr:from>'
+            f'<xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff>'
+            f'<xdr:row>{row_0}</xdr:row><xdr:rowOff>0</xdr:rowOff>'
+            '</xdr:from>'
+            '<xdr:to>'
+            f'<xdr:col>{note_col_0}</xdr:col><xdr:colOff>0</xdr:colOff>'
+            f'<xdr:row>{excel_row}</xdr:row><xdr:rowOff>0</xdr:rowOff>'
+            '</xdr:to>'
+            '<xdr:sp>'
+            '<xdr:nvSpPr>'
+            f'<xdr:cNvPr id="{shape_id}" name="横線 {excel_row}"/>'
+            '<xdr:cNvSpPr/>'
+            '</xdr:nvSpPr>'
+            '<xdr:spPr>'
+            '<a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></a:xfrm>'
+            '<a:custGeom>'
+            '<a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/>'
+            '<a:rect l="l" t="t" r="r" b="b"/>'
+            '<a:pathLst>'
+            '<a:path w="1000" h="1000" fill="none" stroke="1">'
+            '<a:moveTo><a:pt x="0" y="500"/></a:moveTo>'
+            '<a:lnTo><a:pt x="1000" y="500"/></a:lnTo>'
+            '</a:path>'
+            '</a:pathLst>'
+            '</a:custGeom>'
+            '<a:noFill/>'
+            '<a:ln w="12700" cap="flat">'
+            '<a:solidFill><a:srgbClr val="1A1A1A"/></a:solidFill>'
+            '<a:prstDash val="solid"/>'
+            '</a:ln>'
+            '</xdr:spPr>'
+            '<xdr:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="ja-JP"/></a:p></xdr:txBody>'
+            '</xdr:sp>'
+            '<xdr:clientData/>'
+            '</xdr:twoCellAnchor>'
+        )
+    return (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<xdr:wsDr xmlns:xdr="{_DRAWING_NS}" '
+        'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        + ''.join(anchors)
+        + '</xdr:wsDr>'
     )
+
+
+def _next_rel_id(rels_xml: str) -> str:
+    used = set()
+    for part in rels_xml.split('Id="')[1:]:
+        used.add(part.split('"', 1)[0])
+    n = 1
+    while f'rId{n}' in used:
+        n += 1
+    return f'rId{n}'
+
+
+def _xlsx_with_strike_lines(xlsx_bytes: bytes, strike_rows: list[int], note_col_1based: int) -> bytes:
+    if not strike_rows:
+        return xlsx_bytes
+
+    src = zipfile.ZipFile(io.BytesIO(xlsx_bytes), 'r')
+    drawing_xml = _strike_line_drawing_xml(strike_rows, note_col_1based)
+    sheet_name = 'xl/worksheets/sheet1.xml'
+    rels_name = 'xl/worksheets/_rels/sheet1.xml.rels'
+    drawing_name = 'xl/drawings/drawing1.xml'
+
+    sheet_xml = src.read(sheet_name).decode('utf-8')
+    if 'xmlns:r=' not in sheet_xml:
+        sheet_xml = sheet_xml.replace(
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"',
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+            f'xmlns:r="{_OFFICE_REL_NS}"',
+            1,
+        )
+
+    if rels_name in src.namelist():
+        rels_xml = src.read(rels_name).decode('utf-8')
+        rel_id = _next_rel_id(rels_xml)
+        rels_xml = rels_xml.replace(
+            '</Relationships>',
+            f'<Relationship Id="{rel_id}" Type="{_DRAWING_REL_TYPE}" Target="../drawings/drawing1.xml"/>'
+            '</Relationships>',
+            1,
+        )
+    else:
+        rel_id = 'rId1'
+        rels_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<Relationships xmlns="{_REL_NS}">'
+            f'<Relationship Id="{rel_id}" Type="{_DRAWING_REL_TYPE}" Target="../drawings/drawing1.xml"/>'
+            '</Relationships>'
+        )
+
+    if '<drawing ' not in sheet_xml:
+        sheet_xml = sheet_xml.replace('</worksheet>', f'<drawing r:id="{rel_id}"/></worksheet>', 1)
+
+    ctypes = src.read('[Content_Types].xml').decode('utf-8')
+    override = f'<Override PartName="/{drawing_name}" ContentType="{_DRAWING_CONTENT_TYPE}"/>'
+    if override not in ctypes:
+        ctypes = ctypes.replace('</Types>', override + '</Types>', 1)
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, 'w', compression=zipfile.ZIP_DEFLATED) as dst:
+        for info in src.infolist():
+            data = src.read(info.filename)
+            if info.filename == sheet_name:
+                data = sheet_xml.encode('utf-8')
+            elif info.filename == '[Content_Types].xml':
+                data = ctypes.encode('utf-8')
+            elif info.filename == rels_name:
+                data = rels_xml.encode('utf-8')
+            dst.writestr(info, data)
+        if rels_name not in src.namelist():
+            dst.writestr(rels_name, rels_xml.encode('utf-8'))
+        dst.writestr(drawing_name, drawing_xml.encode('utf-8'))
+    src.close()
+    return out.getvalue()
 
 
 def _trim_trailing_empty(rows: list[dict]) -> list[dict]:
@@ -628,6 +751,7 @@ def export_xlsx(handler, c, d):
 
     # データ行
     person_no = 0
+    strike_rows = []
     for ri, row in enumerate(rows, start=1):
         rnum = ri + 2
         ws.row_dimensions[rnum].height = 20
@@ -645,6 +769,8 @@ def export_xlsx(handler, c, d):
         vals = [no_val, row['customer'], row['department'], row['managementNo'], combined, row['name']] + prod_vals + [row['employeeCode'], row['note']]
         is_zebra = (ri % 2 == 0)
         leave = _row_has_strike(row)
+        if leave:
+            strike_rows.append(rnum)
         for ci, val in enumerate(vals, start=1):
             cell = ws.cell(rnum, ci, val)
             cell.border = _cell_border(ci)
@@ -663,8 +789,6 @@ def export_xlsx(handler, c, d):
                 cell.font = body_font
             if is_zebra and ci != 5:
                 cell.fill = zebra_fill
-            if leave:
-                cell.font = _font_with_strike(cell.font)
 
     # 列幅
     prod_widths = []
@@ -684,12 +808,13 @@ def export_xlsx(handler, c, d):
 
     buf = io.BytesIO()
     wb.save(buf)
+    xlsx_bytes = _xlsx_with_strike_lines(buf.getvalue(), strike_rows, ncols)
     safe_name = ''.join(ch for ch in title if ch not in '\\/:*?"<>|')[:60] or 'size_sheet'
     stamp = datetime.now().strftime('%Y%m%d')
     fname = f'{safe_name}_{stamp}.xlsx'
     return (
         200,
-        buf.getvalue(),
+        xlsx_bytes,
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         {'Content-Disposition': f"attachment; filename*=UTF-8''{quote(fname)}"},
     )
