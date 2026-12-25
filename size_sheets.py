@@ -119,6 +119,7 @@ def _normalize_rows(raw, product_count: int) -> list[dict]:
             'qtys': qtys,
             'employeeCode': _clean(entry.get('employeeCode'), 60),
             'note': _clean(entry.get('note'), 200),
+            'strike': _row_has_strike(entry),
         }
         out.append(row)
     return out
@@ -132,8 +133,11 @@ def _is_filled_row(row: dict) -> bool:
     return any(bool(x) for x in (row.get('qtys') or []))
 
 
-def _note_has_leave(note) -> bool:
-    return '退社' in str(note or '')
+def _row_has_strike(row) -> bool:
+    if not isinstance(row, dict):
+        return False
+    val = row.get('strike')
+    return val is True or val == 1
 
 
 def _font_with_strike(font):
@@ -269,6 +273,14 @@ def _diff_row_fields(changes, idx, before_row, after_row, products):
             changes.append(_change(f'{row_head}の {prod} サイズ', before_items[i], after_items[i]))
         if before_qtys[i] != after_qtys[i]:
             changes.append(_change(f'{row_head}の {prod} 数量', before_qtys[i], after_qtys[i]))
+    before_strike = _row_has_strike(before_row)
+    after_strike = _row_has_strike(after_row)
+    if before_strike != after_strike:
+        changes.append(_change(
+            f'{place}の 横線',
+            'あり' if before_strike else '',
+            'あり' if after_strike else '',
+        ))
 
 
 def diff_sheet_snapshots(before, after):
@@ -632,7 +644,7 @@ def export_xlsx(handler, c, d):
             no_val = None
         vals = [no_val, row['customer'], row['department'], row['managementNo'], combined, row['name']] + prod_vals + [row['employeeCode'], row['note']]
         is_zebra = (ri % 2 == 0)
-        leave = _note_has_leave(row.get('note'))
+        leave = _row_has_strike(row)
         for ci, val in enumerate(vals, start=1):
             cell = ws.cell(rnum, ci, val)
             cell.border = _cell_border(ci)

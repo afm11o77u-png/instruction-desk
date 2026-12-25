@@ -80,7 +80,8 @@ function ssCloneSnap(){
       items:Array.isArray(r.items)?r.items.slice():[],
       qtys:Array.isArray(r.qtys)?r.qtys.slice():[],
       employeeCode:r.employeeCode||'',
-      note:r.note||''
+      note:r.note||'',
+      strike:!!r.strike
     })),
     sort:ssSort?{key:ssSort.key,dir:ssSort.dir}:null
   };
@@ -154,7 +155,8 @@ function ssApplySnap(snap){
     items:Array.isArray(r.items)?r.items.slice():[],
     qtys:Array.isArray(r.qtys)?r.qtys.slice():[],
     employeeCode:r.employeeCode||'',
-    note:r.note||''
+    note:r.note||'',
+    strike:!!r.strike
   }));
   ssState.dirty=true;
   ssActiveEditKey=null;
@@ -194,11 +196,13 @@ function ssNormalizeEl(el){
   el.value=norm;
   if(s!=null&&e!=null){try{el.setSelectionRange(s,e)}catch(_){}}
 }
-const ssEmptyRow=pCount=>({customer:'',department:'',managementNo:'',name:'',items:Array(pCount).fill(''),qtys:Array(pCount).fill(''),employeeCode:'',note:''});
+const ssEmptyRow=pCount=>({customer:'',department:'',managementNo:'',name:'',items:Array(pCount).fill(''),qtys:Array(pCount).fill(''),employeeCode:'',note:'',strike:false});
 const ssIsFilled=r=>!!(r.customer||r.department||r.managementNo||r.name||r.employeeCode||r.note||(r.items||[]).some(Boolean)||(r.qtys||[]).some(Boolean));
-const ssNoteHasLeave=note=>String(note||'').includes('退社');
+function ssRowHasStrike(row){
+  return !!(row&&row.strike);
+}
 function ssLeaveClass(row){
-  return ssNoteHasLeave(row&&row.note)?'ss-leave':'';
+  return ssRowHasStrike(row)?'ss-leave':'';
 }
 function ssRowsThroughLastFilled(){
   let last=-1;
@@ -218,6 +222,7 @@ function ssEnsureRows(minCount){
     if(!Array.isArray(r.qtys))r.qtys=[];
     while(r.qtys.length<pCount)r.qtys.push('');
     if(r.qtys.length>pCount)r.qtys.length=pCount;
+    r.strike=!!r.strike;
   }
   while(ssState.rows.length<target)ssState.rows.push(ssEmptyRow(pCount));
 }
@@ -248,6 +253,7 @@ function ssMount(){
       <button type="button" id="ssdelprod" title="一番右の商品列を削除します">－商品列を減らす</button>
       <button type="button" id="ssaddrows">＋50行追加</button>
       <button type="button" id="ssinsertrow" title="選んでいる行の上に空白行を1行挿入します">行を挿入</button>
+      <button type="button" id="ssstrike" title="選んでいる行の横線を付け外しします">横線</button>
       <button type="button" id="ssprefix" title="範囲選択したセルの先頭に同じ文字を一括追加します">先頭に文字追加</button>
       <button type="button" id="ssreplace" title="範囲選択したセル内の文字を一括置換します (Ctrl+H)">文字を置換</button>
       <button type="button" id="sscopy">表をコピー</button>
@@ -371,6 +377,8 @@ function ssMount(){
   $('#ssaddrows').onclick=()=>{ssActiveEditKey=null;ssPushUndo();ssEnsureRows(ssState.rows.length+50);ssRenderTable();ssUpdateStatus()};
   $('#ssinsertrow').addEventListener('mousedown',e=>{e.preventDefault()});
   $('#ssinsertrow').onclick=ssInsertBlankRow;
+  $('#ssstrike').addEventListener('mousedown',e=>{e.preventDefault()});
+  $('#ssstrike').onclick=ssToggleStrike;
   $('#ssprefix').onclick=ssPrependTextToSelection;
   $('#ssreplace').onclick=ssReplaceTextInSelection;
   $('#sscopy').onclick=ssCopyAll;
@@ -1166,10 +1174,6 @@ function ssOnInput(e){
     const comb=t.closest('tr')?.querySelector('.ss-comb-cell');
     if(comb)comb.textContent=ssCombine(row.managementNo,row.name);
   }
-  if(k==='note'){
-    const tr=t.closest('tr');
-    if(tr)tr.classList.toggle('ss-leave',ssNoteHasLeave(row.note));
-  }
   ssUpdateStatus();
 }
 
@@ -1230,6 +1234,44 @@ function ssSelectedInsertRow(){
   }
   if(ssLastRow!=null&&ssLastRow>=0&&ssLastRow<ssState.rows.length)return ssLastRow;
   return -1;
+}
+
+function ssSelectedRowRange(){
+  if(ssSel){
+    const r1=Math.max(0,Math.min(ssState.rows.length-1,ssSel.r1));
+    const r2=Math.max(0,Math.min(ssState.rows.length-1,ssSel.r2));
+    return {r1:Math.min(r1,r2),r2:Math.max(r1,r2)};
+  }
+  const a=document.activeElement;
+  if(a&&a.classList&&a.classList.contains('ss-in')&&a.closest('#sstable')){
+    const r=Number(a.dataset.r);
+    if(Number.isInteger(r)&&r>=0&&r<ssState.rows.length)return {r1:r,r2:r};
+  }
+  if(ssLastRow!=null&&ssLastRow>=0&&ssLastRow<ssState.rows.length)return {r1:ssLastRow,r2:ssLastRow};
+  return null;
+}
+
+function ssToggleStrike(){
+  const range=ssSelectedRowRange();
+  if(!range){
+    toast('行を選んでから操作してください。');
+    return;
+  }
+  const rows=[];
+  for(let r=range.r1;r<=range.r2;r++){
+    if(ssState.rows[r])rows.push(ssState.rows[r]);
+  }
+  if(!rows.length){
+    toast('行を選んでから操作してください。');
+    return;
+  }
+  const allStruck=rows.every(ssRowHasStrike);
+  ssActiveEditKey=null;
+  ssPushUndo();
+  for(const row of rows)row.strike=!allStruck;
+  ssState.dirty=true;
+  ssRenderTable();
+  ssUpdateStatus();
 }
 
 function ssInsertBlankRow(){
@@ -1467,15 +1509,16 @@ function ssRenderSortedTable(){
 async function ssCopyAll(opts){
   const isSorted=!!(opts&&opts.sorted);
   const cols=ssCols();
-  const filled=isSorted?ssGetSortedRows():ssState.rows.filter(ssIsFilled);
-  if(!filled.length){toast('コピーするデータがありません。');return}
+  const rows=isSorted?ssGetSortedRows():ssRowsThroughLastFilled();
+  const people=rows.filter(ssIsFilled).length;
+  if(!people){toast('コピーするデータがありません。');return}
   const lines=[cols.map(c=>c.label).join('\t')];
-  for(const row of filled){
+  for(const row of rows){
     lines.push(cols.map(c=>ssGetVal(row,c.key).replace(/[\t\r\n]+/g,' ')).join('\t'));
   }
   try{
     await navigator.clipboard.writeText(lines.join('\r\n'));
-    toast(`${filled.length}名分${isSorted?'（サイズ順）':''}をコピーしました（Excel へ貼り付けできます）。`);
+    toast(`${people}名分${isSorted?'（サイズ順）':''}をコピーしました（Excel へ貼り付けできます）。`);
   }catch(_){
     toast('クリップボードにコピーできませんでした。');
   }
@@ -1600,8 +1643,9 @@ async function ssExportXlsx(opts){
 
 function ssPrint(opts){
   const isSorted=!!(opts&&opts.sorted);
-  const filled=isSorted?ssGetSortedRows():ssState.rows.filter(ssIsFilled);
-  if(!filled.length){toast('印刷するデータがありません。');return}
+  const rows=isSorted?ssGetSortedRows():ssRowsThroughLastFilled();
+  const people=rows.filter(ssIsFilled).length;
+  if(!people){toast('印刷するデータがありません。');return}
   const title=($('#sstitle').value||'').trim()||'サイズ表';
   const now=new Date();
   const stamp=`${now.getFullYear()}/${String(now.getMonth()+1).padStart(2,'0')}/${String(now.getDate()).padStart(2,'0')}`;
@@ -1613,7 +1657,10 @@ function ssPrint(opts){
     +'<th class="ssp-chk-h">セット<br>完了</th><th class="ssp-chk-h">貼り付け<br>完了</th>';
   let prevDept='';
   let prevFirst='';
-  const bodyRows=filled.map((r,i)=>{
+  let personNo=0;
+  const bodyRows=rows.map((r,i)=>{
+    const filled=ssIsFilled(r);
+    if(filled)personNo++;
     const dept=isSorted?ssNormSpace(r.department||'').trim():'';
     const firstKey=isSorted?ssParseSizeKey((r.items||[])[0]).text:'';
     const isBreak=isSorted&&i>0&&(dept!==prevDept||firstKey!==prevFirst);
@@ -1623,7 +1670,7 @@ function ssPrint(opts){
     const pCells=prods.map((_,pi)=>`<td class="ssp-size">${ssEsc((r.items||[])[pi]||'')}</td><td class="ssp-qty">${ssEsc((r.qtys||[])[pi]||'')}</td>`).join('');
     const cls=[isBreak?'ssp-size-break':'',ssLeaveClass(r)].filter(Boolean).join(' ');
     return `<tr${cls?` class="${cls}"`:''}>
-      <td class="ssp-no">${i+1}</td>
+      <td class="ssp-no">${filled?personNo:''}</td>
       <td>${ssEsc(r.customer)}</td>
       <td>${ssEsc(r.department)}</td>
       <td class="ssp-name">${ssEsc(comb)}</td>
@@ -1642,7 +1689,7 @@ function ssPrint(opts){
     <div class="ss-print-doc">
       <div class="ss-print-head">
         <h2>${ssEsc(title)}（${isSorted?'現場セット用・サイズ順':'現場セット用'}）</h2>
-        <span>対象：${filled.length}名 ／ 出力日：${stamp}</span>
+        <span>対象：${people}名 ／ 出力日：${stamp}</span>
       </div>
       <table class="ss-print-table">
         <thead><tr>${headCols}</tr></thead>
