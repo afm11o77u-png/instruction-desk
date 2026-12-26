@@ -229,7 +229,7 @@ class SourceHooksTest(unittest.TestCase):
         self.assertIn('nav-cleaning-fees', html)
         self.assertIn('cleaningfeesdesk', html)
         self.assertIn('cleaning_fees_desk', desk)
-        self.assertIn('20261224_directory_select', server)
+        self.assertIn('20261227_contract_diagram_compact', server)
         self.assertNotIn('cleaning_fee', (ROOT / 'request-web.html').read_text(encoding='utf-8'))
         self.assertIn('data-tab="fees"', js)
         self.assertIn('contracts-nav-fees', js)
