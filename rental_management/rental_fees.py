@@ -488,6 +488,85 @@ def _require_write(user):
         raise PermissionError('登録・貸与を行う権限がありません。')
 
 
+def _wearer_row(c, customer_id, wearer_id):
+    row = c.execute(
+        'SELECT id, customer_id FROM wearers WHERE id=?',
+        (wearer_id,),
+    ).fetchone()
+    if not row or int(row['customer_id']) != customer_id:
+        raise ValueError('着用者を確認してください。')
+    return row
+
+
+def _contract_fallback_fee(c, customer_id, wearer_id):
+    rental_ids = [
+        int(row['id'])
+        for row in c.execute(
+            "SELECT k.id FROM wearer_contracts w "
+            "JOIN contracts k ON k.id=w.contract_id "
+            "WHERE w.wearer_id=? AND k.customer_id=? AND k.service_type='レンタル' "
+            "ORDER BY k.id",
+            (wearer_id, customer_id),
+        )
+    ]
+    fee_map = _contract_fee_map(c, customer_id)
+    monthly, _unset = resolve_monthly_fee(None, [fee_map.get(cid) for cid in rental_ids])
+    return monthly
+
+
+def _apply_wearer_fee(c, customer_id, wearer_id, fee):
+    current = c.execute(
+        'SELECT monthly_fee FROM rental_wearer_fees WHERE wearer_id=? AND customer_id=?',
+        (wearer_id, customer_id),
+    ).fetchone()
+    current_fee = int(current['monthly_fee']) if current else None
+    fallback = _contract_fallback_fee(c, customer_id, wearer_id)
+    if fee is None:
+        if current_fee is None:
+            return
+        c.execute(
+            'DELETE FROM rental_wearer_fees WHERE wearer_id=? AND customer_id=?',
+            (wearer_id, customer_id),
+        )
+        return
+    if fallback is not None and fee == fallback:
+        if current_fee is None:
+            return
+        c.execute(
+            'DELETE FROM rental_wearer_fees WHERE wearer_id=? AND customer_id=?',
+            (wearer_id, customer_id),
+        )
+        return
+    if current_fee == fee:
+        return
+    c.execute(
+        'INSERT INTO rental_wearer_fees(wearer_id, customer_id, monthly_fee) VALUES(?,?,?) '
+        'ON CONFLICT(wearer_id) DO UPDATE SET monthly_fee=excluded.monthly_fee, customer_id=excluded.customer_id',
+        (wearer_id, customer_id, fee),
+    )
+
+
+def _apply_period(c, customer_id, wearer_id, month, start_raw, end_raw):
+    start_empty = start_raw in (None, '')
+    end_empty = end_raw in (None, '')
+    if start_empty and end_empty:
+        c.execute(
+            'DELETE FROM rental_fee_periods WHERE wearer_id=? AND month=? AND customer_id=?',
+            (wearer_id, month, customer_id),
+        )
+        return
+    start = parse_required_day(start_raw, '開始日')
+    end = parse_required_day(end_raw, '終了日')
+    if end < start:
+        raise ValueError('期間の開始日と終了日を確認してください。')
+    c.execute(
+        'INSERT INTO rental_fee_periods(customer_id, wearer_id, month, start_date, end_date) '
+        'VALUES(?,?,?,?,?) ON CONFLICT(wearer_id, month) DO UPDATE SET '
+        'start_date=excluded.start_date, end_date=excluded.end_date, customer_id=excluded.customer_id',
+        (customer_id, wearer_id, month, start, end),
+    )
+
+
 def save_rental_fees(path, data, user, body):
     _require_write(user)
     if not isinstance(body, dict):
@@ -532,53 +611,32 @@ def save_rental_fees(path, data, user, body):
                     )
             elif action == 'save_wearer_fee':
                 wearer_id = integer(body.get('wearer_id'), '着用者')
-                row = c.execute(
-                    'SELECT id, customer_id FROM wearers WHERE id=?',
-                    (wearer_id,),
-                ).fetchone()
-                if not row or int(row['customer_id']) != customer_id:
-                    raise ValueError('着用者を確認してください。')
+                _wearer_row(c, customer_id, wearer_id)
                 fee = parse_optional_fee(body.get('monthly_fee'), '着用者の月額')
-                if fee is None:
-                    c.execute(
-                        'DELETE FROM rental_wearer_fees WHERE wearer_id=? AND customer_id=?',
-                        (wearer_id, customer_id),
-                    )
-                else:
-                    c.execute(
-                        'INSERT INTO rental_wearer_fees(wearer_id, customer_id, monthly_fee) VALUES(?,?,?) '
-                        'ON CONFLICT(wearer_id) DO UPDATE SET monthly_fee=excluded.monthly_fee, customer_id=excluded.customer_id',
-                        (wearer_id, customer_id, fee),
-                    )
+                _apply_wearer_fee(c, customer_id, wearer_id, fee)
             elif action == 'save_period':
                 wearer_id = integer(body.get('wearer_id'), '着用者')
                 month = parse_month(body.get('month'), required=True)
-                row = c.execute(
-                    'SELECT id, customer_id FROM wearers WHERE id=?',
-                    (wearer_id,),
-                ).fetchone()
-                if not row or int(row['customer_id']) != customer_id:
+                _wearer_row(c, customer_id, wearer_id)
+                _apply_period(c, customer_id, wearer_id, month, body.get('start_date'), body.get('end_date'))
+            elif action == 'save_people':
+                month = parse_month(body.get('month'), required=True)
+                people = body.get('people')
+                if not isinstance(people, list):
                     raise ValueError('着用者を確認してください。')
-                start_raw = body.get('start_date')
-                end_raw = body.get('end_date')
-                start_empty = start_raw in (None, '')
-                end_empty = end_raw in (None, '')
-                if start_empty and end_empty:
-                    c.execute(
-                        'DELETE FROM rental_fee_periods WHERE wearer_id=? AND month=? AND customer_id=?',
-                        (wearer_id, month, customer_id),
-                    )
-                else:
-                    start = parse_required_day(start_raw, '開始日')
-                    end = parse_required_day(end_raw, '終了日')
-                    if end < start:
-                        raise ValueError('期間の開始日と終了日を確認してください。')
-                    c.execute(
-                        'INSERT INTO rental_fee_periods(customer_id, wearer_id, month, start_date, end_date) '
-                        'VALUES(?,?,?,?,?) ON CONFLICT(wearer_id, month) DO UPDATE SET '
-                        'start_date=excluded.start_date, end_date=excluded.end_date, customer_id=excluded.customer_id',
-                        (customer_id, wearer_id, month, start, end),
-                    )
+                for item in people:
+                    if not isinstance(item, dict):
+                        raise ValueError('着用者を確認してください。')
+                    wearer_id = integer(item.get('wearer_id'), '着用者')
+                    _wearer_row(c, customer_id, wearer_id)
+                    if item.get('fee_changed'):
+                        fee = parse_optional_fee(item.get('monthly_fee'), '着用者の月額')
+                        _apply_wearer_fee(c, customer_id, wearer_id, fee)
+                    if item.get('period_changed'):
+                        _apply_period(
+                            c, customer_id, wearer_id, month,
+                            item.get('start_date'), item.get('end_date'),
+                        )
             else:
                 raise ValueError('操作を確認してください。')
             c.commit()

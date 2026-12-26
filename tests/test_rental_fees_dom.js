@@ -163,6 +163,29 @@ function feePayload(overrides) {
   }, overrides)
 }
 
+function applyPerson(person, item, contractFee) {
+  if (Number(person.id) !== Number(item.wearer_id)) return person
+  const next = Object.assign({}, person)
+  if (item.fee_changed) {
+    const fee = item.monthly_fee
+    if (fee == null || (person.wearer_monthly_fee == null && Number(fee) === Number(contractFee))) {
+      next.wearer_monthly_fee = null
+      next.monthly_fee = contractFee
+    } else if (Number(fee) === Number(contractFee)) {
+      next.wearer_monthly_fee = null
+      next.monthly_fee = contractFee
+    } else {
+      next.wearer_monthly_fee = fee
+      next.monthly_fee = fee
+    }
+  }
+  if (item.period_changed) {
+    next.period_start = item.start_date
+    next.period_end = item.end_date
+  }
+  return next
+}
+
 function makeFetch(state) {
   return async (url, options) => {
     const u = typeof url === 'string' ? url : String(url)
@@ -189,21 +212,14 @@ function makeFetch(state) {
         const body = options.body ? JSON.parse(options.body) : {}
         state.posts.push(body)
         if (body.action === 'save_divisor') state.payload.divisor = body.divisor
-        if (body.action === 'save_wearer_fee') {
-          const apply = (person) => {
-            if (Number(person.id) !== Number(body.wearer_id)) return person
-            const next = Object.assign({}, person, {
-              wearer_monthly_fee: body.monthly_fee,
-              monthly_fee: body.monthly_fee == null ? person.monthly_fee : body.monthly_fee,
-              show_detail: true,
-            })
-            return next
-          }
-          state.payload.people = (state.payload.people || []).map(apply)
+        if (body.action === 'save_people') {
+          const items = body.people || []
           state.payload.rows = (state.payload.rows || []).map((row) => {
-            const members = (row.members || []).map(apply)
-            const people = members.filter((person) => person.show_detail || (row.people || []).some((item) => Number(item.id) === Number(person.id)))
-            return Object.assign({}, row, { members, people })
+            const members = (row.members || []).map((person) => {
+              const item = items.find((entry) => Number(entry.wearer_id) === Number(person.id))
+              return item ? applyPerson(person, item, row.monthly_fee) : person
+            })
+            return Object.assign({}, row, { members })
           })
         }
         return { ok: true, json: async () => state.payload }
@@ -240,12 +256,14 @@ async function boot(search, { canWrite = true, payload } = {}) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261227_unit_transfer_batch'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261227_unit_transfer_batch'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261227_rental_fees_list'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261227_rental_fees_list'))
   assert.ok(HTML_RAW.includes('>レンタル料金</a>'))
   const menu = HTML_RAW.split('id="customer-nav"')[1].split('</div>')[0]
   assert.ok(menu.indexOf('異動一覧') < menu.indexOf('レンタル料金'))
   assert.ok(CSS.includes('.rental-fees-toolbar'))
+  assert.ok(!HTML_RAW.includes('id="rental-fees-wearer-pick"'))
+  assert.ok(!HTML_RAW.includes('data-rental-fee-pick'))
 
   const empty = await boot('/rental/rental-fees')
   assert.strictEqual(empty.document.title, 'レンタル料金 | 指示書デスク')
@@ -270,60 +288,80 @@ async function boot(search, { canWrite = true, payload } = {}) {
   assert.ok(page.$('#rental-fees-total').textContent.includes('11,001'))
   assert.ok(!page.state.calls.some((c) => String(c.url).startsWith('/api/rental/wearer_roster')))
 
-  page.document.querySelector('[data-rental-fee-toggle]').click()
+  page.document.querySelector('.rental-fees-department').click()
   await settle()
   const opened = page.$('#rental-fees-rows').textContent
+  assert.ok(opened.includes('在籍太郎'))
   assert.ok(opened.includes('途中入社'))
   assert.ok(opened.includes('未設定花子'))
+  assert.ok(opened.includes('満額次郎'))
   assert.ok(opened.includes('料金未設定'))
-  assert.ok(!opened.includes('在籍太郎'))
-  assert.ok(!opened.includes('満額次郎'))
   assert.ok(!opened.includes('別契約三郎'))
-  assert.ok(page.document.querySelector('[data-rental-period-start="2"]'))
-  assert.ok(page.document.querySelector('[data-rental-period-end="2"]'))
-  assert.ok(page.document.querySelector('[data-rental-fee-pick]'))
-  assert.strictEqual(page.$('#rental-fees-wearer-pick').open, false)
+  assert.ok(!opened.includes('この行で確認する対象者はいません。'))
+  assert.ok(!page.document.querySelector('[data-rental-fee-pick]'))
+  assert.ok(!page.$('#rental-fees-wearer-pick'))
+  assert.ok(!opened.includes('着用者を選ぶ'))
+  const headers = Array.from(page.document.querySelectorAll('.rental-fees-people th')).map((th) => th.textContent)
+  assert.deepStrictEqual(headers, ['名前', '管理番号', '開始日', '終了日', '着用者の月額', '金額'])
+  assert.strictEqual(page.document.querySelectorAll('[data-rental-fee-person]').length, 4)
+  assert.strictEqual(page.document.querySelector('[data-rental-wearer-fee="1"]').value, '10001')
+  assert.strictEqual(page.document.querySelector('[data-rental-wearer-fee="2"]').value, '10001')
+  assert.strictEqual(page.document.querySelector('[data-rental-wearer-fee="3"]').value, '')
+  assert.strictEqual(page.document.querySelector('[data-rental-wearer-fee="4"]').value, '9000')
+  assert.strictEqual(page.document.querySelector('[data-rental-period-start="2"]').value, '2026-12-10')
+  assert.strictEqual(page.document.querySelector('[data-rental-period-end="2"]').value, '2026-12-31')
+  assert.strictEqual(page.document.querySelectorAll('[data-rental-fee-save]').length, 1)
 
-  page.document.querySelector('[data-rental-fee-pick]').click()
+  const feeInput = page.document.querySelector('[data-rental-wearer-fee="1"]')
+  feeInput.value = '7500'
+  feeInput.dispatchEvent(new page.window.Event('change', { bubbles: true }))
+  feeInput.dispatchEvent(new page.window.Event('blur', { bubbles: true }))
   await settle()
-  assert.strictEqual(page.$('#rental-fees-wearer-pick').open, true)
-  const pickText = page.$('#rental-fees-wearer-pick-list').textContent
-  assert.ok(pickText.includes('在籍太郎'))
-  assert.ok(pickText.includes('満額次郎'))
-  assert.ok(pickText.includes('途中入社'))
-  assert.ok(!pickText.includes('別契約三郎'))
-  page.$('#rental-fees-wearer-pick-search').value = '満額'
-  page.$('#rental-fees-wearer-pick-search').dispatchEvent(new page.window.Event('input'))
-  await settle()
-  const filtered = page.$('#rental-fees-wearer-pick-list').textContent
-  assert.ok(filtered.includes('満額次郎'))
-  assert.ok(!filtered.includes('在籍太郎'))
-  page.document.querySelector('[data-rental-fee-pick-wearer="4"]').click()
-  await settle()
-  assert.strictEqual(page.$('#rental-fees-wearer-pick').open, false)
-  const afterPick = page.$('#rental-fees-rows').textContent
-  assert.ok(afterPick.includes('満額次郎'))
-  assert.ok(!afterPick.includes('在籍太郎'))
-  const feeInput = page.document.querySelector('[data-rental-wearer-fee="4"]')
-  assert.ok(feeInput)
-  assert.strictEqual(feeInput.value, '9000')
-  assert.strictEqual(page.document.querySelector('[data-rental-period-start="4"]').value, '2026-12-01')
-  assert.strictEqual(page.document.querySelector('[data-rental-period-end="4"]').value, '2026-12-31')
+  assert.strictEqual(page.state.posts.length, 0)
+  assert.strictEqual(page.document.querySelector('[data-rental-wearer-fee="1"]').value, '7500')
 
-  page.document.querySelector('[data-rental-fee-pick]').click()
+  const startInput = page.document.querySelector('[data-rental-period-start="2"]')
+  startInput.value = '2026-12-15'
+  startInput.dispatchEvent(new page.window.Event('change', { bubbles: true }))
   await settle()
-  page.$('#rental-fees-wearer-pick-search').value = ''
-  page.$('#rental-fees-wearer-pick-search').dispatchEvent(new page.window.Event('input'))
-  page.document.querySelector('[data-rental-fee-pick-wearer="1"]').click()
+  assert.strictEqual(page.state.posts.length, 0)
+
+  page.document.querySelector('[data-rental-fee-save]').click()
   await settle()
-  const blankFee = page.document.querySelector('[data-rental-wearer-fee="1"]')
-  assert.ok(blankFee)
-  assert.strictEqual(blankFee.value, '')
-  assert.ok(page.$('#rental-fees-rows').textContent.includes('契約の月額'))
-  blankFee.value = '7500'
-  blankFee.dispatchEvent(new page.window.Event('change', { bubbles: true }))
+  assert.strictEqual(page.state.posts.length, 1)
+  const saved = page.state.posts[0]
+  assert.strictEqual(saved.action, 'save_people')
+  assert.strictEqual(saved.people.length, 2)
+  const savedIds = saved.people.map((item) => item.wearer_id).sort()
+  assert.deepStrictEqual(savedIds, [1, 2])
+  const savedFirst = saved.people.find((item) => item.wearer_id === 1)
+  assert.strictEqual(savedFirst.fee_changed, true)
+  assert.strictEqual(savedFirst.monthly_fee, 7500)
+  assert.ok(!savedFirst.period_changed)
+  const savedSecond = saved.people.find((item) => item.wearer_id === 2)
+  assert.ok(!savedSecond.fee_changed)
+  assert.strictEqual(savedSecond.period_changed, true)
+  assert.strictEqual(savedSecond.start_date, '2026-12-15')
+  assert.ok(page.document.querySelector('[data-rental-fee-detail]'))
+  assert.ok(page.$('#rental-fees-rows').textContent.includes('在籍太郎'))
+  assert.strictEqual(page.document.querySelector('[data-rental-wearer-fee="1"]').value, '7500')
+
+  const sameFee = page.document.querySelector('[data-rental-wearer-fee="2"]')
+  assert.strictEqual(sameFee.value, '10001')
+  page.document.querySelector('[data-rental-fee-save]').click()
   await settle()
-  assert.ok(page.state.posts.some((body) => body.action === 'save_wearer_fee' && body.wearer_id === 1 && body.monthly_fee === 7500))
+  const lastSave = page.state.posts[page.state.posts.length - 1]
+  assert.strictEqual(lastSave.action, 'save_people')
+  assert.deepStrictEqual(lastSave.people, [])
+  assert.ok(!page.state.posts.some((body) => (body.people || []).some((item) => item.wearer_id === 2 && item.fee_changed)))
+
+  page.document.querySelector('.rental-fees-department').click()
+  await settle()
+  assert.ok(!page.$('#rental-fees-rows').textContent.includes('在籍太郎'))
+
+  page.document.querySelector('[data-rental-fee-toggle]').click()
+  await settle()
+  assert.ok(page.$('#rental-fees-rows').textContent.includes('満額次郎'))
 
   page.$('#rental-fees-divisor').value = 'thirty'
   page.$('#rental-fees-divisor').dispatchEvent(new page.window.Event('change'))
@@ -333,13 +371,16 @@ async function boot(search, { canWrite = true, payload } = {}) {
   const readonly = await boot('/rental/rental-fees?customer_id=1', { canWrite: false })
   assert.strictEqual(readonly.$('#rental-fees-divisor').disabled, true)
   assert.ok(!readonly.document.querySelector('[data-rental-contract-fee]'))
-  readonly.document.querySelector('[data-rental-fee-toggle]').click()
+  readonly.document.querySelector('.rental-fees-department').click()
   await settle()
   assert.ok(!readonly.document.querySelector('[data-rental-period-start]'))
   assert.ok(!readonly.document.querySelector('[data-rental-fee-pick]'))
   assert.ok(!readonly.document.querySelector('[data-rental-wearer-fee]'))
+  assert.ok(!readonly.document.querySelector('[data-rental-fee-save]'))
   assert.ok(readonly.$('#rental-fees-rows').textContent.includes('途中入社'))
-  assert.ok(!readonly.$('#rental-fees-rows').textContent.includes('在籍太郎'))
+  assert.ok(readonly.$('#rental-fees-rows').textContent.includes('在籍太郎'))
+  assert.ok(readonly.$('#rental-fees-rows').textContent.includes('満額次郎'))
+  assert.ok(!readonly.$('#rental-fees-rows').textContent.includes('着用者を選ぶ'))
 
   console.log('ok')
 })().catch((err) => {

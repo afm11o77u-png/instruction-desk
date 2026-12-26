@@ -119,8 +119,6 @@
   let rentalFeesState = null;
   let rentalFeesMonth = '';
   let rentalFeesOpenRows = new Set();
-  let rentalFeesPickRowKey = '';
-  let rentalFeesSelectedWearers = new Map();
   let uniformsWearerSort = { key: '', dir: '' };
   let uniformsLoanSort = { key: '', dir: '' };
   let rosterSort = { key: '', dir: '' };
@@ -3035,7 +3033,7 @@
         const detail = open ? rentalFeesDetailHtml(row) : '';
         return '<tr data-rental-fee-row="' + esc(key) + '">'
           + '<td><button type="button" data-rental-fee-toggle="' + esc(key) + '">' + (open ? '閉じる' : '開く') + '</button></td>'
-          + '<td>' + esc(row.department || '') + '</td>'
+          + '<td class="rental-fees-department" data-rental-fee-toggle="' + esc(key) + '">' + esc(row.department || '') + '</td>'
           + '<td>' + esc(row.contract_name || '') + '</td>'
           + '<td>' + feeCell + '</td>'
           + '<td>' + esc(String(row.headcount || 0)) + '</td>'
@@ -3060,86 +3058,83 @@
     });
   }
 
+  function rentalFeesDisplayedFee(person) {
+    if (person.wearer_monthly_fee != null && person.wearer_monthly_fee !== '') return person.wearer_monthly_fee;
+    if (person.monthly_fee != null && person.monthly_fee !== '') return person.monthly_fee;
+    return '';
+  }
+
   function rentalFeesPersonHtml(person) {
-    const feeValue = person.wearer_monthly_fee == null ? '' : person.wearer_monthly_fee;
-    const fallback = person.wearer_monthly_fee == null
-      ? '<small class="rental-fees-contract-fallback">契約の月額 ' + esc(person.monthly_fee == null ? '—' : yen(person.monthly_fee)) + '</small>'
-      : '';
+    const feeValue = rentalFeesDisplayedFee(person);
+    const feeShown = feeValue === '' ? '' : String(feeValue);
     const feeField = catalog.canWrite
-      ? '<label>着用者の月額<input type="number" min="0" step="1" inputmode="numeric" data-rental-wearer-fee="' + esc(String(person.id)) + '" value="' + esc(feeValue === '' ? '' : String(feeValue)) + '" placeholder="契約の月額"></label>' + fallback
-      : '<div>着用者の月額<br>' + esc(person.wearer_monthly_fee == null ? '契約の月額' : yen(person.wearer_monthly_fee)) + fallback + '</div>';
+      ? '<input type="number" min="0" step="1" inputmode="numeric" data-rental-wearer-fee="' + esc(String(person.id)) + '" data-original-fee="' + esc(feeShown) + '" value="' + esc(feeShown) + '">'
+      : esc(feeShown === '' ? '—' : yen(feeValue));
     const startField = catalog.canWrite
-      ? '<label>開始日<input type="date" data-rental-period-start="' + esc(String(person.id)) + '" value="' + esc(person.period_start || '') + '"></label>'
-      : '<div>開始日<br>' + esc(person.period_start || '') + '</div>';
+      ? '<input type="date" data-rental-period-start="' + esc(String(person.id)) + '" data-original-start="' + esc(person.period_start || '') + '" value="' + esc(person.period_start || '') + '">'
+      : esc(person.period_start || '');
     const endField = catalog.canWrite
-      ? '<label>終了日<input type="date" data-rental-period-end="' + esc(String(person.id)) + '" value="' + esc(person.period_end || '') + '"></label>'
-      : '<div>終了日<br>' + esc(person.period_end || '') + '</div>';
+      ? '<input type="date" data-rental-period-end="' + esc(String(person.id)) + '" data-original-end="' + esc(person.period_end || '') + '" value="' + esc(person.period_end || '') + '">'
+      : esc(person.period_end || '');
     const amount = person.fee_unset
       ? '<span class="rental-fees-unset">料金未設定</span>'
       : esc(yen(person.amount));
-    return '<div class="rental-fees-person" data-rental-fee-person="' + esc(String(person.id)) + '">'
-      + '<div><strong>' + esc(person.name || '') + '</strong><small>' + esc(person.employee_code || '') + '</small></div>'
-      + startField + endField + feeField
-      + '<div>金額<br>' + amount + '</div>'
-      + '</div>';
+    return '<tr class="rental-fees-person" data-rental-fee-person="' + esc(String(person.id)) + '">'
+      + '<td>' + esc(person.name || '') + '</td>'
+      + '<td>' + esc(person.employee_code || '') + '</td>'
+      + '<td>' + startField + '</td>'
+      + '<td>' + endField + '</td>'
+      + '<td>' + feeField + '</td>'
+      + '<td>' + amount + '</td>'
+      + '</tr>';
   }
 
   function rentalFeesDetailHtml(row) {
     const key = rentalFeesRowKey(row);
-    const people = (row.people || []).slice();
-    const selectedId = rentalFeesSelectedWearers.get(key);
-    if (selectedId && !people.some((person) => Number(person.id) === Number(selectedId))) {
-      const selected = rentalFeesRowMembers(row).find((person) => Number(person.id) === Number(selectedId));
-      if (selected) people.push(selected);
-    }
-    const pickBar = catalog.canWrite
-      ? '<div class="rental-fees-pick-bar"><button type="button" data-rental-fee-pick="' + esc(key) + '">着用者を選ぶ</button></div>'
-      : '';
-    if (!people.length) {
-      return '<tr class="rental-fees-detail" data-rental-fee-detail="' + esc(key) + '"><td colspan="7"><p class="muted">この行で確認する対象者はいません。</p>' + pickBar + '</td></tr>';
-    }
+    const people = rentalFeesRowMembers(row);
     const items = people.map((person) => rentalFeesPersonHtml(person)).join('');
-    return '<tr class="rental-fees-detail" data-rental-fee-detail="' + esc(key) + '"><td colspan="7"><div class="rental-fees-people">' + items + '</div>' + pickBar + '</td></tr>';
+    const saveBar = catalog.canWrite
+      ? '<div class="rental-fees-save-bar"><button type="button" data-rental-fee-save="' + esc(key) + '">保存</button></div>'
+      : '';
+    return '<tr class="rental-fees-detail" data-rental-fee-detail="' + esc(key) + '"><td colspan="7">'
+      + '<table class="rental-fees-people"><thead><tr>'
+      + '<th>名前</th><th>管理番号</th><th>開始日</th><th>終了日</th><th>着用者の月額</th><th>金額</th>'
+      + '</tr></thead><tbody>' + items + '</tbody></table>'
+      + saveBar
+      + '</td></tr>';
   }
 
-  function rentalFeesPickMembers() {
-    const rows = rentalFeesState?.rows || [];
-    const row = rows.find((item) => rentalFeesRowKey(item) === rentalFeesPickRowKey);
-    return row ? rentalFeesRowMembers(row) : [];
-  }
-
-  function renderRentalFeesWearerPick() {
-    const list = $('#rental-fees-wearer-pick-list');
-    const search = $('#rental-fees-wearer-pick-search');
-    if (!list) return;
-    const query = String(search?.value || '').trim();
-    const members = rentalFeesPickMembers().filter((person) => !query || String(person.name || '').includes(query));
-    if (!members.length) {
-      list.innerHTML = '<p class="muted">該当する着用者はいません。</p>';
-      return;
-    }
-    list.innerHTML = members.map((person) => (
-      '<button type="button" data-rental-fee-pick-wearer="' + esc(String(person.id)) + '">'
-      + esc(person.name || '')
-      + '<small>' + esc(person.employee_code || '') + '</small>'
-      + '</button>'
-    )).join('');
-  }
-
-  function openRentalFeesWearerPick(rowKey) {
-    if (!catalog.canWrite) return;
-    rentalFeesPickRowKey = rowKey;
-    const search = $('#rental-fees-wearer-pick-search');
-    if (search) search.value = '';
-    renderRentalFeesWearerPick();
-    const dlg = $('#rental-fees-wearer-pick');
-    if (dlg && !dlg.open) dlg.showModal();
-  }
-
-  function closeRentalFeesWearerPick() {
-    const dlg = $('#rental-fees-wearer-pick');
-    if (dlg?.open) dlg.close();
-    rentalFeesPickRowKey = '';
+  function rentalFeesCollectRowChanges(detail) {
+    const people = [];
+    detail.querySelectorAll('[data-rental-fee-person]').forEach((row) => {
+      const wearerId = Number(row.getAttribute('data-rental-fee-person'));
+      const feeInput = row.querySelector('[data-rental-wearer-fee]');
+      const startInput = row.querySelector('[data-rental-period-start]');
+      const endInput = row.querySelector('[data-rental-period-end]');
+      const item = { wearer_id: wearerId };
+      let changed = false;
+      if (feeInput) {
+        const original = feeInput.getAttribute('data-original-fee') || '';
+        const current = feeInput.value;
+        if (String(current) !== String(original)) {
+          item.fee_changed = true;
+          item.monthly_fee = current === '' ? null : Number(current);
+          changed = true;
+        }
+      }
+      if (startInput && endInput) {
+        const originalStart = startInput.getAttribute('data-original-start') || '';
+        const originalEnd = endInput.getAttribute('data-original-end') || '';
+        if (startInput.value !== originalStart || endInput.value !== originalEnd) {
+          item.period_changed = true;
+          item.start_date = startInput.value;
+          item.end_date = endInput.value;
+          changed = true;
+        }
+      }
+      if (changed) people.push(item);
+    });
+    return people;
   }
 
   async function saveRentalFees(body) {
@@ -4988,23 +4983,18 @@
       renderRentalFees();
       return;
     }
-    const pick = e.target?.closest?.('[data-rental-fee-pick]');
-    if (pick) {
-      openRentalFeesWearerPick(pick.getAttribute('data-rental-fee-pick'));
-      return;
+    const savePeople = e.target?.closest?.('[data-rental-fee-save]');
+    if (savePeople) {
+      if (!catalog.canWrite) return;
+      const key = savePeople.getAttribute('data-rental-fee-save');
+      const detail = Array.from(document.querySelectorAll('[data-rental-fee-detail]'))
+        .find((node) => node.getAttribute('data-rental-fee-detail') === key);
+      if (!detail) return;
+      saveRentalFees({
+        action: 'save_people',
+        people: rentalFeesCollectRowChanges(detail)
+      }).catch(error);
     }
-    const picked = e.target?.closest?.('[data-rental-fee-pick-wearer]');
-    if (picked && rentalFeesPickRowKey) {
-      rentalFeesSelectedWearers.set(rentalFeesPickRowKey, Number(picked.getAttribute('data-rental-fee-pick-wearer')));
-      closeRentalFeesWearerPick();
-      renderRentalFees();
-    }
-  });
-  $('#rental-fees-wearer-pick-close')?.addEventListener('click', () => {
-    closeRentalFeesWearerPick();
-  });
-  $('#rental-fees-wearer-pick-search')?.addEventListener('input', () => {
-    renderRentalFeesWearerPick();
   });
   document.addEventListener('change', (e) => {
     const target = e.target;
@@ -5014,26 +5004,6 @@
         action: 'save_contract_fee',
         contract_id: Number(target.getAttribute('data-rental-contract-fee')),
         monthly_fee: target.value === '' ? null : Number(target.value)
-      }).catch(error);
-      return;
-    }
-    if (target.matches('[data-rental-wearer-fee]')) {
-      saveRentalFees({
-        action: 'save_wearer_fee',
-        wearer_id: Number(target.getAttribute('data-rental-wearer-fee')),
-        monthly_fee: target.value === '' ? null : Number(target.value)
-      }).catch(error);
-      return;
-    }
-    if (target.matches('[data-rental-period-start], [data-rental-period-end]')) {
-      const wearerId = Number(target.getAttribute('data-rental-period-start') || target.getAttribute('data-rental-period-end'));
-      const start = document.querySelector('[data-rental-period-start="' + wearerId + '"]')?.value || '';
-      const end = document.querySelector('[data-rental-period-end="' + wearerId + '"]')?.value || '';
-      saveRentalFees({
-        action: 'save_period',
-        wearer_id: wearerId,
-        start_date: start,
-        end_date: end
       }).catch(error);
     }
   });

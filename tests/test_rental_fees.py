@@ -319,6 +319,55 @@ class RentalFeesServiceTest(unittest.TestCase):
         self.assertTrue(after['show_detail'])
         self.assertEqual(after['amount'], 6500)
 
+    def test_save_people_changes_only_edited_wearers(self):
+        rental = self.contract('夏レンタル')
+        first_id = self.wearer('満額太郎', 'F1', [rental], service_start_date='2026-01-01')
+        second_id = self.wearer('満額次郎', 'F2', [rental], service_start_date='2026-01-01')
+        fees.save_rental_fees(self.path, self.data, self.owner, dict(
+            action='save_contract_fee', customer_id=1, contract_id=rental, monthly_fee=8000, month='2026-12',
+        ))
+        fees.save_rental_fees(self.path, self.data, self.owner, dict(
+            action='save_people', customer_id=1, month='2026-12',
+            people=[
+                dict(wearer_id=first_id, fee_changed=True, monthly_fee=8000),
+                dict(wearer_id=second_id, fee_changed=True, monthly_fee=6500,
+                     period_changed=True, start_date='2026-12-10', end_date='2026-12-31'),
+            ],
+        ))
+        payload = self.state()
+        people = self.people_by_name(payload)
+        self.assertIsNone(people['満額太郎']['wearer_monthly_fee'])
+        self.assertEqual(people['満額太郎']['monthly_fee'], 8000)
+        self.assertEqual(people['満額次郎']['wearer_monthly_fee'], 6500)
+        self.assertEqual(people['満額次郎']['period_start'], '2026-12-10')
+        self.assertEqual(people['満額次郎']['period_end'], '2026-12-31')
+        saved = sqlite3.connect(self.path)
+        rows = saved.execute(
+            'SELECT wearer_id, monthly_fee FROM rental_wearer_fees WHERE customer_id=1 ORDER BY wearer_id'
+        ).fetchall()
+        saved.close()
+        self.assertEqual(rows, [(second_id, 6500)])
+
+        fees.save_rental_fees(self.path, self.data, self.owner, dict(
+            action='save_people', customer_id=1, month='2026-12',
+            people=[dict(wearer_id=second_id, fee_changed=True, monthly_fee=8000)],
+        ))
+        reverted = self.people_by_name(self.state())['満額次郎']
+        self.assertIsNone(reverted['wearer_monthly_fee'])
+        self.assertEqual(reverted['monthly_fee'], 8000)
+        cleared = sqlite3.connect(self.path)
+        leftover = cleared.execute(
+            'SELECT wearer_id FROM rental_wearer_fees WHERE customer_id=1'
+        ).fetchall()
+        cleared.close()
+        self.assertEqual(leftover, [])
+
+        with self.assertRaises(PermissionError):
+            fees.save_rental_fees(self.path, self.data, self.warehouse, dict(
+                action='save_people', customer_id=1, month='2026-12',
+                people=[dict(wearer_id=first_id, fee_changed=True, monthly_fee=1000)],
+            ))
+
 
 class RentalFeesHttpTest(unittest.TestCase):
     def setUp(self):
