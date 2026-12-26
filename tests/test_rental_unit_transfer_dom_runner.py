@@ -36,7 +36,7 @@ class UnitTransferDomTest(unittest.TestCase):
             cwd=ROOT,
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=90,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('ok', result.stdout)

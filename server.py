@@ -1156,7 +1156,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 })
         return self.reply(416, b'', content_type, {'Content-Range': f'bytes */{size}'})
 
-    def serve_rental(self, path, save=False, legacy=False, reset=False, sync_wearer_contracts=None, leave=False, transfer=False, unit_transfer=False, rental_fees=False):
+    def serve_rental(self, path, save=False, legacy=False, reset=False, sync_wearer_contracts=None, leave=False, transfer=False, unit_transfer=False, unit_transfer_batch=False, rental_fees=False):
         with closing(connect()) as c:
             user=self.session_user(c)
             if not user:return self.reply(401, {'error':'ログインしてからレンタル管理を開いてください。'})
@@ -1298,6 +1298,13 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     body=json.loads(self.rfile.read(length))
                     if not isinstance(body,dict):raise ValueError('送信する内容を確認してください。')
                     return self.reply(200,rental_management.unit_transfer(RENTAL_DB,data,user,body))
+                if unit_transfer_batch:
+                    if not rental_management.can_write(user):return self.reply(403, {'error':'登録・貸与を行う権限がありません。'})
+                    length=int(self.headers.get('Content-Length') or 0)
+                    if not 0<length<=50000:raise ValueError('送信する内容を確認してください。')
+                    body=json.loads(self.rfile.read(length))
+                    if not isinstance(body,dict):raise ValueError('送信する内容を確認してください。')
+                    return self.reply(200,rental_management.unit_transfer_batch(RENTAL_DB,data,user,body))
                 if path=='/api/rental/catalog':
                     data['user']={'name':user['name'],'role':user['role'],'manage':bool(user['manage']),'canImport':can_import}
                     if str(params.get('include_summary') or '') in ('1','true') and params.get('customer_id'):
@@ -2090,6 +2097,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if route == '/api/rental/wearer_leave':return self.serve_rental(route,leave=True)
         if route == '/api/rental/wearer_transfer':return self.serve_rental(route,transfer=True)
         if route == '/api/rental/unit_transfer':return self.serve_rental(route,unit_transfer=True)
+        if route == '/api/rental/unit_transfer_batch':return self.serve_rental(route,unit_transfer_batch=True)
         if route == '/api/rental/rental_fees':return self.serve_rental(route,rental_fees=True)
         if route in ('/api/rental/legacy_import_preview','/api/rental/legacy_import','/api/rental/legacy_department_import_preview','/api/rental/legacy_department_import','/api/rental/idcode_import_preview','/api/rental/idcode_import'):return self.serve_rental(route,legacy=True)
         if route == '/api/rental/idcode-import/ignored-kids':return self.serve_rental(route)

@@ -114,6 +114,8 @@
   let transferListRows = [];
   let unitTransferTarget = null;
   let unitTransferWearers = [];
+  let unitTransferBatchMode = false;
+  let barcodeTransferQueue = [];
   let rentalFeesState = null;
   let rentalFeesMonth = '';
   let rentalFeesOpenRows = new Set();
@@ -2108,6 +2110,7 @@
     tab = normalizeTab(nextTab);
     resetWorkspaceQueryState();
     if (customerChanged) {
+      clearBarcodeTransferQueue();
       resetStructureViewState();
       closeStructureContract();
       resetStructureSiteSummary();
@@ -2168,6 +2171,7 @@
         if ($('#editor').open) $('#editor').close();
       }
       selectedCustomerId = null;
+      clearBarcodeTransferQueue();
       importOpen = nextImport;
       tab = defaultTab();
       resetWorkspaceQueryState();
@@ -2181,6 +2185,7 @@
     }
     if (!catalog.customers.some((c) => c.id === customerId)) {
       selectedCustomerId = null;
+      clearBarcodeTransferQueue();
       importOpen = nextImport;
       tab = defaultTab();
       resetWorkspaceQueryState();
@@ -2204,6 +2209,7 @@
     tab = nextTab;
     resetWorkspaceQueryState();
     if (customerChanged) {
+      clearBarcodeTransferQueue();
       resetStructureViewState();
       closeStructureContract();
       resetStructureSiteSummary();
@@ -3214,11 +3220,11 @@
   }
 
   function resetBarcodeTransferLookup() {
-    const found = $('#barcode-transfer-found');
     const errorBox = $('#barcode-transfer-lookup-error');
-    if (found) found.hidden = true;
+    const statusBox = $('#barcode-transfer-lookup-status');
     if (errorBox) errorBox.textContent = '';
-    unitTransferTarget = null;
+    if (statusBox) statusBox.textContent = '';
+    if (!unitTransferBatchMode) unitTransferTarget = null;
   }
 
   function unitTransferSummaryText(target) {
@@ -3230,13 +3236,56 @@
       + ' ／ 今の拠点 ' + (target.site_name || '未設定');
   }
 
+  function barcodeTransferProductText(target) {
+    return productLabel(target.customer_product_id, target.product_id, '', target.custom_item_name);
+  }
+
+  function renderBarcodeTransferQueue() {
+    const found = $('#barcode-transfer-found');
+    const countBox = $('#barcode-transfer-found-count');
+    const rowsBox = $('#barcode-transfer-rows');
+    if (!found || !rowsBox) return;
+    const items = barcodeTransferQueue;
+    found.hidden = items.length === 0;
+    if (countBox) countBox.textContent = items.length ? ('対象 ' + items.length + '件') : '';
+    rowsBox.innerHTML = items.map((item) => (
+      '<tr data-barcode-transfer-row="' + esc(item.barcode || '') + '">'
+      + '<td>' + esc(item.barcode || '') + '</td>'
+      + '<td class="wrap">' + esc(barcodeTransferProductText(item)) + '</td>'
+      + '<td>' + esc(item.wearer_name || '') + '</td>'
+      + '<td>' + esc(item.site_name || '未設定') + '</td>'
+      + '<td><button type="button" data-barcode-transfer-remove="' + esc(item.barcode || '') + '">外す</button></td>'
+      + '</tr>'
+    )).join('');
+  }
+
+  function clearBarcodeTransferQueue() {
+    barcodeTransferQueue = [];
+    const input = $('#barcode-transfer-code');
+    if (input) input.value = '';
+    resetBarcodeTransferLookup();
+    renderBarcodeTransferQueue();
+  }
+
+  function focusBarcodeTransferInput() {
+    const input = $('#barcode-transfer-code');
+    if (!input) return;
+    input.value = '';
+    input.focus();
+  }
+
+  function removeBarcodeTransferQueueItem(barcode) {
+    const code = String(barcode || '');
+    barcodeTransferQueue = barcodeTransferQueue.filter((item) => String(item.barcode || '') !== code);
+    renderBarcodeTransferQueue();
+    focusBarcodeTransferInput();
+  }
+
   async function lookupBarcodeTransfer() {
     const errorBox = $('#barcode-transfer-lookup-error');
-    const found = $('#barcode-transfer-found');
-    const foundText = $('#barcode-transfer-found-text');
+    const statusBox = $('#barcode-transfer-lookup-status');
     if (errorBox) errorBox.textContent = '';
-    if (found) found.hidden = true;
-    unitTransferTarget = null;
+    if (statusBox) statusBox.textContent = '';
     const barcode = String($('#barcode-transfer-code')?.value || '').trim();
     if (!barcode) {
       if (errorBox) errorBox.textContent = 'バーコード番号を入力してください。';
@@ -3247,9 +3296,15 @@
         customer_id: String(cid()),
         barcode,
       }));
-      unitTransferTarget = result;
-      if (foundText) foundText.textContent = unitTransferSummaryText(result);
-      if (found) found.hidden = false;
+      const code = String(result.barcode || barcode);
+      if (barcodeTransferQueue.some((item) => String(item.barcode || '') === code)) {
+        if (statusBox) statusBox.textContent = 'このバーコードはすでに一覧にあります。';
+        focusBarcodeTransferInput();
+        return;
+      }
+      barcodeTransferQueue.push(result);
+      renderBarcodeTransferQueue();
+      focusBarcodeTransferInput();
     } catch (e) {
       if (errorBox) errorBox.textContent = e.message || '確認できませんでした。';
     }
@@ -3262,20 +3317,27 @@
   function closeUnitTransferDialog() {
     const dlg = $('#unit-transfer-dialog');
     if (dlg && dlg.open) dlg.close();
+    unitTransferBatchMode = false;
   }
 
   async function loadUnitTransferWearers(siteId) {
     const select = $('#unit-transfer-wearer');
     if (select) select.innerHTML = '<option value="">選択してください</option>';
     unitTransferWearers = [];
-    if (!siteId || !unitTransferTarget) return;
+    if (!siteId) return;
+    if (!unitTransferBatchMode && !unitTransferTarget) return;
+    if (unitTransferBatchMode && !barcodeTransferQueue.length) return;
     const result = await records('wearers', { site_id: siteId, all: 1 });
-    const currentId = Number(unitTransferTarget.wearer_id);
-    unitTransferWearers = (result.rows || []).filter((wearer) => wearer.status !== '退職' && Number(wearer.id) !== currentId);
+    const currentId = unitTransferBatchMode ? null : Number(unitTransferTarget.wearer_id);
+    unitTransferWearers = (result.rows || []).filter((wearer) => wearer.status !== '退職' && (currentId == null || Number(wearer.id) !== currentId));
     if (select) {
       select.innerHTML = '<option value="">選択してください</option>'
         + unitTransferWearers.map((wearer) => '<option value="' + esc(String(wearer.id)) + '">' + esc(wearer.name || '') + '</option>').join('');
     }
+  }
+
+  function unitTransferBatchListHtml(items) {
+    return '<ul>' + items.map((item) => '<li>' + esc(unitTransferSummaryText(item)) + '</li>').join('') + '</ul>';
   }
 
   async function openUnitTransferDialog(target) {
@@ -3285,11 +3347,41 @@
       alert('すでに異動予定があります。先に取り消してください。');
       return;
     }
+    unitTransferBatchMode = false;
     unitTransferTarget = target;
     $('#unit-transfer-summary').textContent = unitTransferSummaryText(target);
+    const batchList = $('#unit-transfer-batch-list');
+    if (batchList) {
+      batchList.hidden = true;
+      batchList.innerHTML = '';
+    }
     $('#unit-transfer-date').value = todayIsoDate();
     const siteSelect = $('#unit-transfer-site');
     const choices = unitTransferSiteChoices(target.customer_id || selectedCustomerId);
+    if (siteSelect) {
+      siteSelect.innerHTML = '<option value="">選択してください</option>'
+        + choices.map((site) => '<option value="' + esc(String(site.id)) + '">' + esc(site.name || '') + '</option>').join('');
+    }
+    $('#unit-transfer-wearer').innerHTML = '<option value="">選択してください</option>';
+    $('#unit-transfer-error').textContent = '';
+    if (!dlg.open) dlg.showModal();
+    $('#unit-transfer-date')?.focus();
+  }
+
+  async function openBarcodeTransferBatchDialog() {
+    const dlg = $('#unit-transfer-dialog');
+    if (!dlg || !catalog.canWrite || !barcodeTransferQueue.length) return;
+    unitTransferBatchMode = true;
+    unitTransferTarget = barcodeTransferQueue[0];
+    $('#unit-transfer-summary').textContent = '対象 ' + barcodeTransferQueue.length + '件';
+    const batchList = $('#unit-transfer-batch-list');
+    if (batchList) {
+      batchList.hidden = false;
+      batchList.innerHTML = unitTransferBatchListHtml(barcodeTransferQueue);
+    }
+    $('#unit-transfer-date').value = todayIsoDate();
+    const siteSelect = $('#unit-transfer-site');
+    const choices = unitTransferSiteChoices(selectedCustomerId);
     if (siteSelect) {
       siteSelect.innerHTML = '<option value="">選択してください</option>'
         + choices.map((site) => '<option value="' + esc(String(site.id)) + '">' + esc(site.name || '') + '</option>').join('');
@@ -3316,8 +3408,6 @@
   }
 
   async function submitUnitTransfer() {
-    const target = unitTransferTarget;
-    if (!target) return;
     const dateValue = String($('#unit-transfer-date')?.value || '').trim();
     const siteValue = String($('#unit-transfer-site')?.value || '').trim();
     const wearerValue = String($('#unit-transfer-wearer')?.value || '').trim();
@@ -3337,6 +3427,31 @@
     }
     const siteName = (catalog.sites || []).find((site) => String(site.id) === siteValue)?.name || siteValue;
     const wearerName = unitTransferWearers.find((wearer) => String(wearer.id) === wearerValue)?.name || wearerValue;
+    if (unitTransferBatchMode) {
+      if (!barcodeTransferQueue.length) return;
+      const confirmText = barcodeTransferQueue.length + '件のバーコードを' + dateValue + '付で' + siteName + 'の' + wearerName + 'へ異動します。よろしいですか？';
+      if (!confirm(confirmText)) return;
+      try {
+        await api('/api/rental/unit_transfer_batch', {
+          customer_id: cid(),
+          barcodes: barcodeTransferQueue.map((item) => item.barcode),
+          transfer_date: dateValue,
+          to_site_id: siteValue,
+          to_wearer_id: Number(wearerValue),
+        });
+        closeUnitTransferDialog();
+        unitTransferBatchMode = false;
+        clearBarcodeTransferQueue();
+        notice('異動を保存しました。');
+        await refresh();
+      } catch (e) {
+        if (errorBox) errorBox.textContent = e.message || '処理できませんでした。';
+        else error(e);
+      }
+      return;
+    }
+    const target = unitTransferTarget;
+    if (!target) return;
     const confirmText = 'バーコード ' + (target.barcode || '') + 'を' + dateValue + '付で' + siteName + 'の' + wearerName + 'へ異動します。よろしいですか？';
     if (!confirm(confirmText)) return;
     try {
@@ -4992,7 +5107,12 @@
     lookupBarcodeTransfer().catch(error);
   });
   $('#barcode-transfer-open')?.addEventListener('click', () => {
-    openUnitTransferDialog(unitTransferTarget).catch(error);
+    openBarcodeTransferBatchDialog().catch(error);
+  });
+  $('#barcode-transfer-rows')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-barcode-transfer-remove]');
+    if (!btn) return;
+    removeBarcodeTransferQueueItem(btn.dataset.barcodeTransferRemove);
   });
   $('#unit-transfer-close')?.addEventListener('click', () => closeUnitTransferDialog());
   $('#unit-transfer-dismiss')?.addEventListener('click', () => closeUnitTransferDialog());
@@ -5661,6 +5781,7 @@
         selectCustomer(customerId, requestedTab, { historyMode: 'replace', keepImport: wantImport });
       } else {
         selectedCustomerId = null;
+        clearBarcodeTransferQueue();
         importOpen = wantImport;
         tab = defaultTab();
         showBootError('指定された顧客を開けません。一覧から選び直してください。');
@@ -5671,6 +5792,7 @@
       }
     } else if (isTransferPage()) {
       selectedCustomerId = null;
+      clearBarcodeTransferQueue();
       importOpen = false;
       tab = defaultTab();
       showBootError('');
@@ -5685,6 +5807,7 @@
       } else {
         if (saved) clearLastCustomerId();
         selectedCustomerId = null;
+        clearBarcodeTransferQueue();
         importOpen = wantImport;
         tab = defaultTab();
         showBootError('');

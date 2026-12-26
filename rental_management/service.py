@@ -990,6 +990,44 @@ def _unit_transfer_request_target(c,data,body):
     return cid,unit,loan,wearer
 
 
+def _prepare_unit_transfer(c,data,body,transfer_date,to_site,to_wearer_id):
+    cid,unit,loan,wearer=_unit_transfer_request_target(c,data,body)
+    if _scheduled_unit_transfer_row(c,unit['id']):
+        raise ValueError('すでに異動予定があります。先に取り消してください。')
+    to_wearer=_destination_wearer_for_unit_transfer(c,data,cid,to_wearer_id,to_site,wearer['id'])
+    contract=resolve_unit_transfer_contract(c,to_wearer,unit,loan,transfer_date)
+    return cid,unit,loan,wearer,to_wearer,contract
+
+
+def _write_unit_transfer(c,user,now,today,cid,unit,loan,wearer,to_wearer,to_site,transfer_date,contract):
+    cur=c.execute(
+        'INSERT INTO unit_transfers(unit_id,loan_id,barcode,customer_id,transfer_date,from_wearer_id,to_wearer_id,from_site_id,to_site_id,from_contract_id,to_contract_id,status,relabel_set,version,created_at,updated_at,applied_at) '
+        'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        (unit['id'],loan['id'],unit['barcode'],cid,transfer_date,wearer['id'],to_wearer['id'],wearer.get('site_id'),to_site,loan.get('contract_id'),contract['id'],'scheduled',0,1,now,now,''),
+    )
+    transfer_id=int(cur.lastrowid)
+    transfer=dict(c.execute('SELECT * FROM unit_transfers WHERE id=?',(transfer_id,)).fetchone())
+    if transfer_date<=today:
+        applied=_apply_unit_transfer_now(c,unit,loan,wearer,to_wearer,transfer,user,now)
+        return dict(
+            ok=True,id=transfer_id,kind='unit',unit_id=unit['id'],barcode=unit['barcode'],
+            status='applied',transfer_date=transfer_date,from_wearer_id=wearer['id'],
+            to_wearer_id=to_wearer['id'],from_site_id=wearer.get('site_id'),to_site_id=to_site,
+            relabel_set=applied['relabel_set'],to_contract_id=applied['to_contract_id'],
+        )
+    emit(c,cid,'unit',unit['id'],'異動予定',user,dict(
+        transfer_id=transfer_id,transfer_date=transfer_date,barcode=unit['barcode'],
+        from_wearer_id=wearer['id'],to_wearer_id=to_wearer['id'],
+        from_site_id=wearer.get('site_id'),to_site_id=to_site,status='scheduled',
+    ))
+    return dict(
+        ok=True,id=transfer_id,kind='unit',unit_id=unit['id'],barcode=unit['barcode'],
+        status='scheduled',transfer_date=transfer_date,from_wearer_id=wearer['id'],
+        to_wearer_id=to_wearer['id'],from_site_id=wearer.get('site_id'),to_site_id=to_site,
+        relabel_set=0,to_contract_id=contract['id'],
+    )
+
+
 def unit_transfer(path,data,user,body):
     """バーコード1枚の異動。今日以前なら登録先とラベル替え、未来なら予定だけ保存する。"""
     if not can_write(user):raise PermissionError('登録・貸与を行う権限がありません。')
@@ -1014,40 +1052,103 @@ def unit_transfer(path,data,user,body):
     with connection(path) as c:
         c.execute('BEGIN IMMEDIATE')
         try:
-            cid,unit,loan,wearer=_unit_transfer_request_target(c,data,body)
-            if _scheduled_unit_transfer_row(c,unit['id']):
-                raise ValueError('すでに異動予定があります。先に取り消してください。')
+            transfer_date=day(body.get('transfer_date',''),'異動日',True)
+            cid=scope(data,body.get('customer_id'))
+            to_site=_customer_site_id(data,cid,body.get('to_site_id'))
+            cid,unit,loan,wearer,to_wearer,contract=_prepare_unit_transfer(
+                c,data,body,transfer_date,to_site,body.get('to_wearer_id'),
+            )
+            result=_write_unit_transfer(
+                c,user,now,today,cid,unit,loan,wearer,to_wearer,to_site,transfer_date,contract,
+            )
+            c.commit()
+            return result
+        except Exception:
+            c.rollback()
+            raise
+
+
+class UnitTransferBatchError(ValueError):
+    """まとめて異動で1枚でもできないとき。1枚も保存しない。"""
+
+    def __init__(self,failures):
+        self.failures=list(failures or [])
+        lines=['次のバーコードは異動できないため、1枚も保存していません。']
+        for item in self.failures:
+            lines.append(str(item.get('barcode') or '')+': '+str(item.get('reason') or ''))
+        super().__init__('\n'.join(lines))
+
+
+def _batch_unit_transfer_barcodes(body):
+    raw=body.get('barcodes')
+    if not isinstance(raw,list) or not raw:
+        raise ValueError('異動するバーコードがありません。')
+    if len(raw)>500:raise ValueError('一度に異動できる件数を超えています。')
+    codes=[]
+    seen=set()
+    for item in raw:
+        code=text(item,'バーコード番号',150,True)
+        if code in seen:raise ValueError('同じバーコードが重複しています。')
+        seen.add(code)
+        codes.append(code)
+    return codes
+
+
+def _prepare_unit_transfer_batch(c,data,cid,barcodes,transfer_date,to_site,to_wearer_id):
+    prepared=[]
+    failures=[]
+    for barcode in barcodes:
+        try:
+            item=_prepare_unit_transfer(
+                c,data,dict(customer_id=cid,barcode=barcode),transfer_date,to_site,to_wearer_id,
+            )
+            prepared.append(item)
+        except ValueError as e:
+            failures.append(dict(barcode=barcode,reason=str(e)))
+    return prepared,failures
+
+
+def unit_transfer_batch(path,data,user,body):
+    """一覧のバーコードを同じ異動日・拠点・着用者へまとめて異動する。1枚でもできないときは1枚も保存しない。"""
+    if not can_write(user):raise PermissionError('登録・貸与を行う権限がありません。')
+    if not isinstance(body,dict):raise ValueError('入力を確認してください。')
+    apply_due_wearer_leaves(path)
+    apply_due_transfers(path)
+    barcodes=_batch_unit_transfer_barcodes(body)
+    with connection(path) as c:
+        cid=scope(data,body.get('customer_id'))
+        transfer_date=day(body.get('transfer_date',''),'異動日',True)
+        to_site=_customer_site_id(data,cid,body.get('to_site_id'))
+        prepared,failures=_prepare_unit_transfer_batch(
+            c,data,cid,barcodes,transfer_date,to_site,body.get('to_wearer_id'),
+        )
+        if failures:raise UnitTransferBatchError(failures)
+        if not prepared:raise ValueError('異動するバーコードがありません。')
+    today=_today_iso()
+    _backup_rental(path,'rental-before-unit-transfer')
+    now=datetime.now().isoformat(timespec='seconds')
+    with connection(path) as c:
+        c.execute('BEGIN IMMEDIATE')
+        try:
+            cid=scope(data,body.get('customer_id'))
             transfer_date=day(body.get('transfer_date',''),'異動日',True)
             to_site=_customer_site_id(data,cid,body.get('to_site_id'))
-            to_wearer=_destination_wearer_for_unit_transfer(c,data,cid,body.get('to_wearer_id'),to_site,wearer['id'])
-            contract=resolve_unit_transfer_contract(c,to_wearer,unit,loan,transfer_date)
-            cur=c.execute(
-                'INSERT INTO unit_transfers(unit_id,loan_id,barcode,customer_id,transfer_date,from_wearer_id,to_wearer_id,from_site_id,to_site_id,from_contract_id,to_contract_id,status,relabel_set,version,created_at,updated_at,applied_at) '
-                'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                (unit['id'],loan['id'],unit['barcode'],cid,transfer_date,wearer['id'],to_wearer['id'],wearer.get('site_id'),to_site,loan.get('contract_id'),contract['id'],'scheduled',0,1,now,now,''),
+            prepared,failures=_prepare_unit_transfer_batch(
+                c,data,cid,barcodes,transfer_date,to_site,body.get('to_wearer_id'),
             )
-            transfer_id=int(cur.lastrowid)
-            transfer=dict(c.execute('SELECT * FROM unit_transfers WHERE id=?',(transfer_id,)).fetchone())
-            if transfer_date<=today:
-                applied=_apply_unit_transfer_now(c,unit,loan,wearer,to_wearer,transfer,user,now)
-                c.commit()
-                return dict(
-                    ok=True,id=transfer_id,kind='unit',unit_id=unit['id'],barcode=unit['barcode'],
-                    status='applied',transfer_date=transfer_date,from_wearer_id=wearer['id'],
-                    to_wearer_id=to_wearer['id'],from_site_id=wearer.get('site_id'),to_site_id=to_site,
-                    relabel_set=applied['relabel_set'],to_contract_id=applied['to_contract_id'],
-                )
-            emit(c,cid,'unit',unit['id'],'異動予定',user,dict(
-                transfer_id=transfer_id,transfer_date=transfer_date,barcode=unit['barcode'],
-                from_wearer_id=wearer['id'],to_wearer_id=to_wearer['id'],
-                from_site_id=wearer.get('site_id'),to_site_id=to_site,status='scheduled',
-            ))
+            if failures:raise UnitTransferBatchError(failures)
+            results=[]
+            for cid,unit,loan,wearer,to_wearer,contract in prepared:
+                results.append(_write_unit_transfer(
+                    c,user,now,today,cid,unit,loan,wearer,to_wearer,to_site,transfer_date,contract,
+                ))
             c.commit()
+            status=results[0]['status'] if results else ''
             return dict(
-                ok=True,id=transfer_id,kind='unit',unit_id=unit['id'],barcode=unit['barcode'],
-                status='scheduled',transfer_date=transfer_date,from_wearer_id=wearer['id'],
-                to_wearer_id=to_wearer['id'],from_site_id=wearer.get('site_id'),to_site_id=to_site,
-                relabel_set=0,to_contract_id=contract['id'],
+                ok=True,kind='unit',count=len(results),status=status,
+                transfer_date=transfer_date,to_site_id=to_site,
+                to_wearer_id=results[0]['to_wearer_id'] if results else None,
+                results=results,
             )
         except Exception:
             c.rollback()
