@@ -139,27 +139,25 @@ function makeFetch(state) {
       if (state.lookupError) {
         return { ok: false, json: async () => ({ error: state.lookupError }) }
       }
-      if (barcode !== 'BC-IN') {
+      if (barcode === 'BC-IDLE') {
+        return { ok: false, json: async () => ({ error: '使用中でない番号です。' }) }
+      }
+      if (barcode === 'BC-OTHER') {
+        return { ok: false, json: async () => ({ error: 'この顧客のバーコードではありません。' }) }
+      }
+      const found = state.lookupRows[barcode]
+      if (!found) {
         return { ok: false, json: async () => ({ error: '見つからない番号です。' }) }
       }
-      return {
-        ok: true,
-        json: async () => ({
-          ok: true,
-          unit_id: 700,
-          loan_id: 70,
-          barcode: 'BC-IN',
-          customer_id: 1,
-          wearer_id: 7,
-          wearer_name: 'ダミー太郎',
-          site_id: 'site-a',
-          site_name: '本店',
-          customer_product_id: 10,
-          product_id: 1,
-          custom_item_name: '',
-          transfer_scheduled_date: '',
-        }),
+      return { ok: true, json: async () => found }
+    }
+    if (u.startsWith('/api/rental/unit_transfer_batch')) {
+      const body = options && options.body ? JSON.parse(options.body) : {}
+      state.unitTransferBatchCalls.push(body)
+      if (state.unitTransferBatchError) {
+        return { ok: false, json: async () => ({ error: state.unitTransferBatchError }) }
       }
+      return { ok: true, json: async () => ({ ok: true, kind: 'unit', count: (body.barcodes || []).length, status: 'applied' }) }
     }
     if (u.startsWith('/api/rental/unit_transfer')) {
       const body = options && options.body ? JSON.parse(options.body) : {}
@@ -210,6 +208,40 @@ async function boot(search, { canWrite = true, rosterPayload, transferLists, loo
     calls: [],
     transferCalls: [],
     unitTransferCalls: [],
+    unitTransferBatchCalls: [],
+    unitTransferBatchError: '',
+    lookupRows: {
+      'BC-IN': {
+        ok: true,
+        unit_id: 700,
+        loan_id: 70,
+        barcode: 'BC-IN',
+        customer_id: 1,
+        wearer_id: 7,
+        wearer_name: 'ダミー太郎',
+        site_id: 'site-a',
+        site_name: '本店',
+        customer_product_id: 10,
+        product_id: 1,
+        custom_item_name: '',
+        transfer_scheduled_date: '',
+      },
+      'BC-IN2': {
+        ok: true,
+        unit_id: 701,
+        loan_id: 71,
+        barcode: 'BC-IN2',
+        customer_id: 1,
+        wearer_id: 7,
+        wearer_name: 'ダミー太郎',
+        site_id: 'site-a',
+        site_name: '本店',
+        customer_product_id: 10,
+        product_id: 1,
+        custom_item_name: '',
+        transfer_scheduled_date: '',
+      },
+    },
     canWrite,
     lookupError: lookupError || '',
     rosterPayload: rosterPayload || {
@@ -275,8 +307,8 @@ async function boot(search, { canWrite = true, rosterPayload, transferLists, loo
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261226_rental_fees2'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261226_rental_fees2'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261227_unit_transfer_batch'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261227_unit_transfer_batch'))
   assert.ok(HTML_RAW.includes('id="barcode-transfer-panel"'))
   assert.ok(HTML_RAW.includes('id="barcode-transfer-code"'))
   assert.ok(HTML_RAW.includes('id="unit-transfer-dialog"'))
@@ -295,14 +327,37 @@ async function boot(search, { canWrite = true, rosterPayload, transferLists, loo
   uniforms.$('#barcode-transfer-code').value = 'BC-IN'
   uniforms.$('#barcode-transfer-lookup-form').dispatchEvent(new uniforms.window.Event('submit', { bubbles: true, cancelable: true }))
   await settle()
-  const foundText = uniforms.$('#barcode-transfer-found-text').textContent
+  const foundText = uniforms.$('#barcode-transfer-rows').textContent
   assert.ok(foundText.includes('BC-IN'), foundText)
   assert.ok(foundText.includes('ダミー太郎'), foundText)
   assert.ok(foundText.includes('本店'), foundText)
   assert.ok(foundText.includes('作業ズボン'), foundText)
+  assert.strictEqual(uniforms.$('#barcode-transfer-code').value, '')
+  uniforms.$('#barcode-transfer-code').value = 'BC-IN2'
+  uniforms.$('#barcode-transfer-lookup-form').dispatchEvent(new uniforms.window.Event('submit', { bubbles: true, cancelable: true }))
+  await settle()
+  const queued = uniforms.$('#barcode-transfer-rows').textContent
+  assert.ok(queued.includes('BC-IN'), queued)
+  assert.ok(queued.includes('BC-IN2'), queued)
+  assert.ok(uniforms.$('#barcode-transfer-found-count').textContent.includes('2'))
+  uniforms.$('#barcode-transfer-code').value = 'BC-IN'
+  uniforms.$('#barcode-transfer-lookup-form').dispatchEvent(new uniforms.window.Event('submit', { bubbles: true, cancelable: true }))
+  await settle()
+  assert.ok(uniforms.$('#barcode-transfer-lookup-status').textContent.includes('すでに一覧にあります'))
+  assert.strictEqual(uniforms.document.querySelectorAll('#barcode-transfer-rows tr').length, 2)
+  uniforms.document.querySelector('[data-barcode-transfer-remove="BC-IN2"]').click()
+  await settle()
+  assert.strictEqual(uniforms.document.querySelectorAll('#barcode-transfer-rows tr').length, 1)
+  assert.ok(!uniforms.$('#barcode-transfer-rows').textContent.includes('BC-IN2'))
+  uniforms.$('#barcode-transfer-code').value = 'BC-IN2'
+  uniforms.$('#barcode-transfer-lookup-form').dispatchEvent(new uniforms.window.Event('submit', { bubbles: true, cancelable: true }))
+  await settle()
   uniforms.$('#barcode-transfer-open').click()
   await settle()
   assert.strictEqual(uniforms.$('#unit-transfer-dialog').open, true)
+  assert.ok(uniforms.$('#unit-transfer-summary').textContent.includes('2'))
+  assert.ok(uniforms.$('#unit-transfer-batch-list').textContent.includes('BC-IN'))
+  assert.ok(uniforms.$('#unit-transfer-batch-list').textContent.includes('BC-IN2'))
   uniforms.$('#unit-transfer-date').value = '2026-12-20'
   uniforms.$('#unit-transfer-site').value = 'site-b'
   uniforms.$('#unit-transfer-site').dispatchEvent(new uniforms.window.Event('change', { bubbles: true }))
@@ -313,11 +368,61 @@ async function boot(search, { canWrite = true, rosterPayload, transferLists, loo
   uniforms.$('#unit-transfer-form').dispatchEvent(new uniforms.window.Event('submit', { bubbles: true, cancelable: true }))
   await settle()
   assert.ok(uniforms.confirmations.length >= 1)
-  assert.strictEqual(uniforms.state.unitTransferCalls.length, 1)
-  assert.strictEqual(uniforms.state.unitTransferCalls[0].action, 'transfer')
-  assert.strictEqual(uniforms.state.unitTransferCalls[0].barcode, 'BC-IN')
-  assert.strictEqual(uniforms.state.unitTransferCalls[0].to_wearer_id, 9)
-  assert.strictEqual(uniforms.state.unitTransferCalls[0].to_site_id, 'site-b')
+  assert.ok(uniforms.confirmations.some((text) => text.includes('2件')))
+  assert.strictEqual(uniforms.state.unitTransferBatchCalls.length, 1)
+  assert.deepStrictEqual(uniforms.state.unitTransferBatchCalls[0].barcodes, ['BC-IN', 'BC-IN2'])
+  assert.strictEqual(uniforms.state.unitTransferBatchCalls[0].to_wearer_id, 9)
+  assert.strictEqual(uniforms.state.unitTransferBatchCalls[0].to_site_id, 'site-b')
+  assert.strictEqual(uniforms.state.unitTransferCalls.length, 0)
+  assert.strictEqual(uniforms.$('#barcode-transfer-found').hidden, true)
+
+  const failedBatch = await boot('/rental/uniforms?customer_id=1')
+  failedBatch.state.unitTransferBatchError = '次のバーコードは異動できないため、1枚も保存していません。\nBC-IN2: すでに異動予定があります。先に取り消してください。'
+  failedBatch.$('#barcode-transfer-code').value = 'BC-IN'
+  failedBatch.$('#barcode-transfer-lookup-form').dispatchEvent(new failedBatch.window.Event('submit', { bubbles: true, cancelable: true }))
+  await settle()
+  failedBatch.$('#barcode-transfer-code').value = 'BC-IN2'
+  failedBatch.$('#barcode-transfer-lookup-form').dispatchEvent(new failedBatch.window.Event('submit', { bubbles: true, cancelable: true }))
+  await settle()
+  failedBatch.$('#barcode-transfer-open').click()
+  await settle()
+  failedBatch.$('#unit-transfer-date').value = '2026-12-20'
+  failedBatch.$('#unit-transfer-site').value = 'site-b'
+  failedBatch.$('#unit-transfer-site').dispatchEvent(new failedBatch.window.Event('change', { bubbles: true }))
+  await settle()
+  failedBatch.$('#unit-transfer-wearer').value = '9'
+  failedBatch.$('#unit-transfer-form').dispatchEvent(new failedBatch.window.Event('submit', { bubbles: true, cancelable: true }))
+  await settle()
+  assert.ok(failedBatch.$('#unit-transfer-error').textContent.includes('BC-IN2'))
+  assert.ok(failedBatch.$('#unit-transfer-error').textContent.includes('すでに異動予定があります'))
+  assert.strictEqual(failedBatch.document.querySelectorAll('#barcode-transfer-rows tr').length, 2)
+  assert.strictEqual(failedBatch.$('#barcode-transfer-found').hidden, false)
+
+  const lookupFail = await boot('/rental/uniforms?customer_id=1')
+  lookupFail.$('#barcode-transfer-code').value = 'BC-IN'
+  lookupFail.$('#barcode-transfer-lookup-form').dispatchEvent(new lookupFail.window.Event('submit', { bubbles: true, cancelable: true }))
+  await settle()
+  lookupFail.$('#barcode-transfer-code').value = 'BC-IDLE'
+  lookupFail.$('#barcode-transfer-lookup-form').dispatchEvent(new lookupFail.window.Event('submit', { bubbles: true, cancelable: true }))
+  await settle()
+  assert.ok(lookupFail.$('#barcode-transfer-lookup-error').textContent.includes('使用中でない番号です'))
+  lookupFail.$('#barcode-transfer-code').value = 'BC-OTHER'
+  lookupFail.$('#barcode-transfer-lookup-form').dispatchEvent(new lookupFail.window.Event('submit', { bubbles: true, cancelable: true }))
+  await settle()
+  assert.ok(lookupFail.$('#barcode-transfer-lookup-error').textContent.includes('この顧客のバーコードではありません'))
+  assert.strictEqual(lookupFail.document.querySelectorAll('#barcode-transfer-rows tr').length, 1)
+
+  const switched = await boot('/rental/uniforms?customer_id=1')
+  switched.$('#barcode-transfer-code').value = 'BC-IN'
+  switched.$('#barcode-transfer-lookup-form').dispatchEvent(new switched.window.Event('submit', { bubbles: true, cancelable: true }))
+  await settle()
+  assert.strictEqual(switched.document.querySelectorAll('#barcode-transfer-rows tr').length, 1)
+  switched.$('#menu-customer-name').click()
+  await settle()
+  switched.document.querySelector('[data-list-customer="2"]').click()
+  await settle()
+  assert.strictEqual(switched.$('#barcode-transfer-found').hidden, true)
+  assert.strictEqual((switched.$('#barcode-transfer-rows').textContent || '').trim(), '')
 
   const fromList = await boot('/rental/uniforms?customer_id=1')
   fromList.document.querySelector('[data-select-wearer="7"]').click()
@@ -333,6 +438,9 @@ async function boot(search, { canWrite = true, rosterPayload, transferLists, loo
   fromList.$('#unit-transfer-form').dispatchEvent(new fromList.window.Event('submit', { bubbles: true, cancelable: true }))
   await settle()
   assert.strictEqual(fromList.state.unitTransferCalls[0].unit_id, 700)
+  assert.strictEqual(fromList.state.unitTransferCalls.length, 1)
+  assert.strictEqual(fromList.state.unitTransferBatchCalls.length, 0)
+  assert.ok(!fromList.confirmations[0].includes('件のバーコード'))
 
   const missing = await boot('/rental/uniforms?customer_id=1')
   missing.$('#barcode-transfer-code').value = 'BC-NONE'
