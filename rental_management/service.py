@@ -1155,6 +1155,101 @@ def unit_transfer_batch(path,data,user,body):
             raise
 
 
+class UnitReturnBatchError(ValueError):
+    """まとめて返却で1件でもできないとき。1件も変更しない。"""
+
+    def __init__(self,failures):
+        self.failures=list(failures or [])
+        lines=['次のバーコードは処理できないため、1件も変更していません。']
+        for item in self.failures:
+            lines.append(str(item.get('barcode') or '')+': '+str(item.get('reason') or ''))
+        super().__init__('\n'.join(lines))
+
+
+def _loan_status_kind(loan,unit):
+    if loan and loan.get('returned_date'):return 'returned'
+    if unit and int(unit.get('unreturned') or 0):return 'unreturned'
+    return 'in_use'
+
+
+def _batch_unit_return_items(body):
+    raw=body.get('items')
+    if not isinstance(raw,list) or not raw:
+        raise ValueError('対象のバーコードを選んでください。')
+    if len(raw)>500:raise ValueError('一度に処理できる件数を超えています。')
+    items=[]
+    seen=set()
+    for entry in raw:
+        if not isinstance(entry,dict):raise ValueError('入力を確認してください。')
+        ident=integer(entry.get('id'),'対象')
+        if ident in seen:raise ValueError('同じバーコードが重複しています。')
+        seen.add(ident)
+        items.append(dict(id=ident,version=entry.get('version'),barcode=str(entry.get('barcode') or '')))
+    return items
+
+
+def _prepare_unit_return_batch(c,data,cid,items,expected_status):
+    prepared=[]
+    failures=[]
+    today=date.today().isoformat()
+    for item in items:
+        barcode=item.get('barcode') or ''
+        try:
+            row=existing(c,'loans',item['id'],data)
+            unit=existing(c,'units',row['unit_id'],data)
+            barcode=unit.get('barcode') or barcode
+            if row['customer_id']!=cid:raise ValueError('この顧客のバーコードではありません。')
+            version(row,item)
+            kind=_loan_status_kind(row,unit)
+            if expected_status=='in_use':
+                if kind!='in_use':
+                    raise ValueError('使用中でない番号です。' if kind!='returned' else 'この貸与は返却済みです。')
+                action='mark_unreturned'
+                payload=dict(entity='loan',action=action,id=row['id'],version=row['version'])
+            else:
+                if kind!='unreturned':
+                    raise ValueError('この貸与は返却済みです。' if kind=='returned' else '未返却ではありません。')
+                action='unassign' if row.get('relation_type')=='着用登録' else 'return'
+                payload=dict(
+                    entity='loan',action=action,id=row['id'],version=row['version'],
+                    returned_date=today,return_notes='',
+                )
+            prepared.append(dict(row=row,action=action,payload=payload,barcode=barcode))
+        except ValueError as e:
+            failures.append(dict(barcode=barcode or str(item.get('id') or ''),reason=str(e)))
+    return prepared,failures
+
+
+def unit_return_batch(path,data,user,body):
+    """チェックしたバーコードをまとめて未返却または返却済にする。1件でもできないときは1件も変更しない。"""
+    if not can_write(user):raise PermissionError('登録・貸与を行う権限がありません。')
+    if not isinstance(body,dict):raise ValueError('入力を確認してください。')
+    apply_due_wearer_leaves(path)
+    apply_due_transfers(path)
+    expected_status=str(body.get('expected_status') or '')
+    if expected_status not in ('in_use','unreturned'):raise ValueError('操作を確認してください。')
+    items=_batch_unit_return_items(body)
+    with connection(path) as c:
+        cid=scope(data,body.get('customer_id'))
+        prepared,failures=_prepare_unit_return_batch(c,data,cid,items,expected_status)
+        if failures:raise UnitReturnBatchError(failures)
+        if not prepared:raise ValueError('対象のバーコードを選んでください。')
+    with connection(path) as c:
+        c.execute('BEGIN IMMEDIATE')
+        try:
+            cid=scope(data,body.get('customer_id'))
+            prepared,failures=_prepare_unit_return_batch(c,data,cid,items,expected_status)
+            if failures:raise UnitReturnBatchError(failures)
+            results=[]
+            for item in prepared:
+                results.append(loan_action(c,data,user,item['payload'],item['row'],item['action']))
+            c.commit()
+            return dict(ok=True,count=len(results),status=expected_status,results=results)
+        except Exception:
+            c.rollback()
+            raise
+
+
 def _cancel_unit_transfer(path,data,user,body):
     with connection(path) as c:
         transfer_id=integer(body.get('transfer_id'),'異動')

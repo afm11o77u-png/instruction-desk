@@ -9,8 +9,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DOM_JS = ROOT / 'tests' / 'test_rental_wearer_contract_pop_dom.js'
 HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
-APP_VERSION = '20261227_rental_fees_list'
-STYLE_VERSION = '20261227_rental_fees_list'
+APP_VERSION = '20261227_unit_check_batch'
+STYLE_VERSION = '20261227_unit_check_batch'
 
 
 def _ensure_jsdom() -> None:
