@@ -26,6 +26,7 @@ button:disabled,input:disabled{opacity:.5;cursor:default}
 #cs-scan-form{display:flex;gap:12px;align-items:end;flex-wrap:wrap}
 #cs-scan-form label{display:flex;flex-direction:column;gap:6px;flex:1;min-width:220px;font-weight:700}
 #cs-barcode{padding:12px 14px;border:1px solid #c9d9cf;border-radius:7px;font-size:1.2rem}
+.cs-group{margin:10px 0 0;font-weight:700}
 .cs-count{margin:12px 0 0;font-weight:700}
 #cs-message,#cs-match-message{min-height:1.5em;white-space:pre-wrap}
 #cs-message.bad,#cs-match-message.bad{color:#943e32;font-weight:700}

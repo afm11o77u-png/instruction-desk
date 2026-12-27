@@ -12,9 +12,11 @@ RETURNED = 'このバーコードは返却済のため、入荷・出荷を記�
 RELABEL = 'このバーコードはラベル替えのため、入荷・出荷を記録できません。'
 NO_WEARER = '着用者なし'
 DUPLICATE = 'このバーコードは、同じ向きの未確定記録にすでにあります。'
+GROUP_MISMATCH = '現在読み込み中のグループの商品ではありません'
 MISMATCH = '点数とバーコードの中身が一致していないため、確定できません。'
 CONFIRMED_CANCEL = '確定済みの記録は取り消せません。'
 MIGRATION_KEY = 'inbound_outbound'
+GROUP_CATEGORIES = ('レンタル', 'リース', 'CL')
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS records(
   id INTEGER PRIMARY KEY,
@@ -68,6 +70,14 @@ CREATE TABLE IF NOT EXISTS imported_inbound_records(
 CREATE TABLE IF NOT EXISTS imported_inbound_confirmations(
   source_id INTEGER PRIMARY KEY,
   confirmation_id INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS group_inbound(
+  user_id INTEGER PRIMARY KEY,
+  active INTEGER NOT NULL DEFAULT 0,
+  customer_id INTEGER,
+  customer_name TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL DEFAULT ''
 );
 """
 
@@ -142,6 +152,94 @@ def _int_or_none(value):
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def group_category(service_type):
+    value = _text(service_type)
+    if value in ('CL', 'クリーニングのみ'):
+        return 'CL'
+    if value in ('レンタル', 'リース'):
+        return value
+    return None
+
+
+def _user_id(user):
+    return _int_or_none(_user_field(user, 'id', None))
+
+
+def _empty_group_state():
+    return dict(active=False, customer_id=None, customer_name='', category='')
+
+
+def _group_payload(state):
+    state = state or _empty_group_state()
+    return dict(
+        group_inbound=bool(state.get('active')),
+        group_customer_id=state.get('customer_id'),
+        group_customer_name=state.get('customer_name') or '',
+        group_category=state.get('category') or '',
+    )
+
+
+def _read_group_state(conn, user_id):
+    if user_id is None:
+        return _empty_group_state()
+    row = conn.execute(
+        'SELECT active, customer_id, customer_name, category FROM group_inbound WHERE user_id=?',
+        (user_id,),
+    ).fetchone()
+    if not row or not int(row['active'] or 0):
+        return _empty_group_state()
+    category = _text(row['category'])
+    customer_id = _int_or_none(row['customer_id'])
+    if customer_id is None or category not in GROUP_CATEGORIES:
+        return dict(active=True, customer_id=None, customer_name='', category='')
+    return dict(
+        active=True,
+        customer_id=customer_id,
+        customer_name=_text(row['customer_name']),
+        category=category,
+    )
+
+
+def _write_group_state(conn, user_id, active, customer_id=None, customer_name='', category=''):
+    if user_id is None:
+        return
+    conn.execute(
+        'INSERT INTO group_inbound(user_id,active,customer_id,customer_name,category,updated_at) '
+        'VALUES(?,?,?,?,?,?) '
+        'ON CONFLICT(user_id) DO UPDATE SET active=excluded.active, customer_id=excluded.customer_id, '
+        'customer_name=excluded.customer_name, category=excluded.category, updated_at=excluded.updated_at',
+        (
+            user_id,
+            1 if active else 0,
+            customer_id,
+            _text(customer_name),
+            _text(category),
+            _now(),
+        ),
+    )
+
+
+def _group_state_for_user(path, user):
+    user_id = _user_id(user)
+    with closing(_connect(path)) as c:
+        return _read_group_state(c, user_id)
+
+
+def _assert_group_inbound(found, group):
+    customer_id = _int_or_none(found.get('customer_id'))
+    category = group_category(found.get('category')) or (
+        found.get('category') if found.get('category') in GROUP_CATEGORIES else None
+    )
+    if customer_id is None or not category:
+        raise ValueError(GROUP_MISMATCH)
+    baseline_id = _int_or_none(group.get('customer_id'))
+    baseline_category = group.get('category') if group.get('category') in GROUP_CATEGORIES else None
+    if baseline_id is None or not baseline_category:
+        return
+    if customer_id != baseline_id or category != baseline_category:
+        raise ValueError(GROUP_MISMATCH)
 
 
 def _columns(conn, table):
@@ -257,6 +355,17 @@ def lookup_barcode(rental_path, stock_path, desk, barcode):
         if not wearer_name:
             wearer_name = NO_WEARER
         customer_id = _int_or_none(unit.get('customer_id'))
+        category = None
+        if active:
+            try:
+                contract_row = conn.execute(
+                    'SELECT service_type FROM contracts WHERE id=?',
+                    (active['contract_id'],),
+                ).fetchone()
+            except sqlite3.Error:
+                contract_row = None
+            if contract_row:
+                category = group_category(contract_row['service_type'])
         return dict(
             barcode=unit.get('barcode') or code,
             customer_id=customer_id,
@@ -267,6 +376,7 @@ def lookup_barcode(rental_path, stock_path, desk, barcode):
             site_name=_site_name(desk, wearer.get('site_id') if wearer else ''),
             reasons=reasons,
             unit_id=unit['id'],
+            category=category,
         )
     finally:
         conn.close()
@@ -467,6 +577,92 @@ def _open_duplicate(conn, barcode, direction):
     ).fetchone()
 
 
+def _insert_record(conn, user, found, kind, now):
+    cur = conn.execute(
+        'INSERT INTO records(barcode,direction,recorded_at,user_id,user_name,customer_id,customer_name,wearer_name,product_name,size,site_name,cancelled,confirmed) '
+        'VALUES(?,?,?,?,?,?,?,?,?,?,?,0,0)',
+        (
+            found['barcode'],
+            kind,
+            now,
+            _user_field(user, 'id', None),
+            _text(_user_field(user, 'name')),
+            found['customer_id'],
+            found['customer_name'],
+            found['wearer_name'],
+            found['product_name'],
+            found['size'],
+            found['site_name'],
+        ),
+    )
+    return conn.execute('SELECT * FROM records WHERE id=?', (cur.lastrowid,)).fetchone()
+
+
+def _duplicate_payload(conn, existing, group):
+    payload = _record_payload(existing)
+    payload.update(ok=True, stored=False, duplicate=True)
+    payload.update(_counts(conn))
+    payload.update(_group_payload(group))
+    return payload
+
+
+def _stored_payload(conn, row, group):
+    payload = _record_payload(row)
+    payload.update(ok=True, stored=True, duplicate=False)
+    payload.update(_counts(conn))
+    payload.update(_group_payload(group))
+    return payload
+
+
+def _record_inbound(path, user, found):
+    now = _now()
+    user_id = _user_id(user)
+    conn = _connect_immediate(path)
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        group = _read_group_state(conn, user_id)
+        if group['active']:
+            _assert_group_inbound(found, group)
+        existing = _open_duplicate(conn, found['barcode'], '入荷')
+        if existing:
+            payload = _duplicate_payload(conn, existing, group)
+            conn.execute('COMMIT')
+            return payload
+        try:
+            row = _insert_record(conn, user, found, '入荷', now)
+        except sqlite3.IntegrityError:
+            existing = _open_duplicate(conn, found['barcode'], '入荷')
+            if not existing:
+                raise
+            payload = _duplicate_payload(conn, existing, group)
+            conn.execute('COMMIT')
+            return payload
+        if group['active'] and group['customer_id'] is None:
+            customer_id = _int_or_none(found.get('customer_id'))
+            category = found.get('category') if found.get('category') in GROUP_CATEGORIES else None
+            if customer_id is not None and category:
+                _write_group_state(
+                    conn,
+                    user_id,
+                    True,
+                    customer_id,
+                    found.get('customer_name') or '',
+                    category,
+                )
+                group = _read_group_state(conn, user_id)
+        payload = _stored_payload(conn, row, group)
+        conn.execute('COMMIT')
+        return payload
+    except Exception:
+        try:
+            conn.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
 def record(path, rental_path, stock_path, desk, user, direction, barcode):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
@@ -478,47 +674,76 @@ def record(path, rental_path, stock_path, desk, user, direction, barcode):
         raise ValueError(NOT_FOUND)
     if found['reasons']:
         raise ValueError('\n'.join(found['reasons']))
+    if kind == '入荷':
+        return _record_inbound(path, user, found)
     now = _now()
+    group = _group_state_for_user(path, user)
     with closing(_connect(path)) as c:
         existing = _open_duplicate(c, found['barcode'], kind)
         if existing:
-            payload = _record_payload(existing)
-            payload.update(ok=True, stored=False, duplicate=True)
-            payload.update(_counts(c))
-            return payload
+            return _duplicate_payload(c, existing, group)
         try:
-            cur = c.execute(
-                'INSERT INTO records(barcode,direction,recorded_at,user_id,user_name,customer_id,customer_name,wearer_name,product_name,size,site_name,cancelled,confirmed) '
-                'VALUES(?,?,?,?,?,?,?,?,?,?,?,0,0)',
-                (
-                    found['barcode'],
-                    kind,
-                    now,
-                    _user_field(user, 'id', None),
-                    _text(_user_field(user, 'name')),
-                    found['customer_id'],
-                    found['customer_name'],
-                    found['wearer_name'],
-                    found['product_name'],
-                    found['size'],
-                    found['site_name'],
-                ),
-            )
+            row = _insert_record(c, user, found, kind, now)
             c.commit()
         except sqlite3.IntegrityError:
             c.rollback()
             existing = _open_duplicate(c, found['barcode'], kind)
             if not existing:
                 raise
-            payload = _record_payload(existing)
-            payload.update(ok=True, stored=False, duplicate=True)
-            payload.update(_counts(c))
-            return payload
-        row = c.execute('SELECT * FROM records WHERE id=?', (cur.lastrowid,)).fetchone()
-        payload = _record_payload(row)
-        payload.update(ok=True, stored=True, duplicate=False)
-        payload.update(_counts(c))
-        return payload
+            return _duplicate_payload(c, existing, group)
+        return _stored_payload(c, row, group)
+
+
+def group_inbound_state(path, user):
+    if not can_open(user):
+        raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+    return _group_payload(_group_state_for_user(path, user))
+
+
+def start_group_inbound(path, user):
+    if not can_open(user):
+        raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+    user_id = _user_id(user)
+    if user_id is None:
+        raise ValueError('利用者を確認してください。')
+    conn = _connect_immediate(path)
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        _write_group_state(conn, user_id, True)
+        state = _read_group_state(conn, user_id)
+        conn.execute('COMMIT')
+        return _group_payload(state)
+    except Exception:
+        try:
+            conn.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
+def clear_group_inbound(path, user):
+    if not can_open(user):
+        raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+    user_id = _user_id(user)
+    if user_id is None:
+        raise ValueError('利用者を確認してください。')
+    conn = _connect_immediate(path)
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        _write_group_state(conn, user_id, False)
+        state = _read_group_state(conn, user_id)
+        conn.execute('COMMIT')
+        return _group_payload(state)
+    except Exception:
+        try:
+            conn.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
 
 
 def cancel(path, user, record_id):
