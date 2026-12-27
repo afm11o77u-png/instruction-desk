@@ -11,6 +11,7 @@
   let matchSeq = 0;
   let counts = { unconfirmed_inbound: 0, unconfirmed_outbound: 0 };
   let historyRows = [];
+  let groupInbound = { active: false, customer_id: null, customer_name: '', category: '' };
 
   function direction() {
     return document.querySelector('input[name="cs-direction"]:checked')?.value || '';
@@ -52,6 +53,32 @@
     if (typeof data.unconfirmed_inbound === 'number') counts.unconfirmed_inbound = data.unconfirmed_inbound;
     if (typeof data.unconfirmed_outbound === 'number') counts.unconfirmed_outbound = data.unconfirmed_outbound;
     renderCount();
+  }
+
+  function applyGroup(data) {
+    if (!data || typeof data.group_inbound !== 'boolean') return;
+    groupInbound = {
+      active: !!data.group_inbound,
+      customer_id: data.group_customer_id == null ? null : data.group_customer_id,
+      customer_name: data.group_customer_name || '',
+      category: data.group_category || '',
+    };
+    renderGroup();
+  }
+
+  function renderGroup() {
+    const start = $('#cs-group-start');
+    const clear = $('#cs-group-clear');
+    const box = $('#cs-group');
+    start.hidden = !!groupInbound.active;
+    clear.hidden = !groupInbound.active;
+    if (groupInbound.active && groupInbound.customer_id != null && groupInbound.category) {
+      box.hidden = false;
+      box.textContent = (groupInbound.customer_name || '—') + ' / ' + groupInbound.category;
+    } else {
+      box.hidden = true;
+      box.textContent = '';
+    }
   }
 
   function showResult(row) {
@@ -182,6 +209,7 @@
       try {
         const row = await api('/api/cleaning-sort/record', { direction: item.direction, barcode: item.barcode });
         applyCounts(row);
+        applyGroup(row);
         showResult(row);
         prependHistory(row);
         if (row.duplicate) {
@@ -207,6 +235,7 @@
         return;
       }
       $('#cs-user-name').textContent = payload.user.name || '';
+      applyGroup(await api('/api/cleaning-sort/group-inbound'));
       await loadHistory();
       await loadConfirmations();
       refreshMatch();
@@ -217,6 +246,24 @@
 
   document.querySelectorAll('input[name="cs-direction"]').forEach((input) => {
     input.addEventListener('change', setScanEnabled);
+  });
+
+  $('#cs-group-start').addEventListener('click', async () => {
+    try {
+      applyGroup(await api('/api/cleaning-sort/group-inbound', { action: 'start' }));
+      if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
+    } catch (error) {
+      showMessage(error.message, 'bad');
+    }
+  });
+
+  $('#cs-group-clear').addEventListener('click', async () => {
+    try {
+      applyGroup(await api('/api/cleaning-sort/group-inbound', { action: 'clear' }));
+      if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
+    } catch (error) {
+      showMessage(error.message, 'bad');
+    }
   });
 
   $('#cs-scan-form').addEventListener('submit', (event) => {
@@ -269,5 +316,6 @@
   });
 
   setScanEnabled();
+  renderGroup();
   boot();
 })();

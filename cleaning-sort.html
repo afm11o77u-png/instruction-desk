@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>クリーニング仕分け | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/cleaning-sort.css?v=20261227_cleaning_merge">
+  <link rel="stylesheet" href="/cleaning-sort.css?v=20261228_group_inbound">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261227_cleaning_merge">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -43,7 +43,10 @@
             <input id="cs-barcode" name="barcode" autocomplete="off" inputmode="text" disabled>
           </label>
           <button type="submit" class="primary" id="cs-record" disabled>記録する</button>
+          <button type="button" id="cs-group-start">グループ入荷</button>
+          <button type="button" id="cs-group-clear" hidden>解除</button>
         </form>
+        <p id="cs-group" class="cs-group" hidden></p>
         <p id="cs-count" class="cs-count">未確定の点数: —</p>
         <p id="cs-message" role="status"></p>
         <div id="cs-result" class="cs-result" hidden></div>
@@ -113,7 +116,7 @@
     </main>
   </div>
   <script src="/workspace-switcher.js?v=20261227_cleaning_merge"></script>
-  <script src="/cleaning-sort.js?v=20261227_cleaning_merge"></script>
+  <script src="/cleaning-sort.js?v=20261228_group_inbound"></script>
   <script src="/view-as-banner.js"></script>
 </body>
 </html>

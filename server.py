@@ -1160,7 +1160,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 })
         return self.reply(416, b'', content_type, {'Content-Range': f'bytes */{size}'})
 
-    def serve_cleaning_sort(self, path, record=False, cancel=False, confirm=False):
+    def serve_cleaning_sort(self, path, record=False, cancel=False, confirm=False, group=False):
         with closing(connect()) as c:
             user=self.session_user(c)
             if not user:
@@ -1174,12 +1174,14 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             if path=='/cleaning-sort':
                 return self.reply(200, (ROOT/'cleaning-sort.html').read_bytes(), 'text/html; charset=utf-8')
             try:
-                if path=='/api/cleaning-sort/history' and not record and not cancel and not confirm:
+                if path=='/api/cleaning-sort/history' and not record and not cancel and not confirm and not group:
                     return self.reply(200, cleaning_sort.history(CLEANING_SORT_DB), headers={'Cache-Control':'no-store'})
-                if path=='/api/cleaning-sort/match' and not record and not cancel and not confirm:
+                if path=='/api/cleaning-sort/match' and not record and not cancel and not confirm and not group:
                     return self.reply(200, cleaning_sort.match_customers(CLEANING_SORT_DB, RENTAL_DB), headers={'Cache-Control':'no-store'})
-                if path=='/api/cleaning-sort/confirmations' and not record and not cancel and not confirm:
+                if path=='/api/cleaning-sort/confirmations' and not record and not cancel and not confirm and not group:
                     return self.reply(200, {'rows': cleaning_sort.confirmations(CLEANING_SORT_DB)}, headers={'Cache-Control':'no-store'})
+                if path=='/api/cleaning-sort/group-inbound' and not record and not cancel and not confirm and not group:
+                    return self.reply(200, cleaning_sort.group_inbound_state(CLEANING_SORT_DB, user), headers={'Cache-Control':'no-store'})
                 length=int(self.headers.get('Content-Length') or 0)
                 if not 0<length<=10000: raise ValueError('送信する内容を確認してください。')
                 body=json.loads(self.rfile.read(length))
@@ -1189,6 +1191,13 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     return self.reply(200, cleaning_sort.cancel(CLEANING_SORT_DB, user, body.get('id')))
                 if confirm:
                     return self.reply(200, cleaning_sort.confirm(CLEANING_SORT_DB, user, body.get('customer_id'), RENTAL_DB))
+                if group:
+                    action=body.get('action')
+                    if action=='start':
+                        return self.reply(200, cleaning_sort.start_group_inbound(CLEANING_SORT_DB, user))
+                    if action=='clear':
+                        return self.reply(200, cleaning_sort.clear_group_inbound(CLEANING_SORT_DB, user))
+                    raise ValueError('グループ入荷の操作を確認してください。')
                 return self.reply(404, {'error':'見つかりません。'})
             except PermissionError as e:
                 return self.reply(403, {'error':str(e)})
@@ -1741,7 +1750,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if path in ('/rental','/rental/uniforms','/rental/wearers','/rental/transfers','/rental/transfer-schedules','/rental/rental-fees','/rental/app.js','/rental/style.css','/api/rental/catalog','/api/rental/records','/api/rental/organization','/api/rental/wearer_roster','/api/rental/wearer_roster.xlsx','/api/rental/wearer_transfers','/api/rental/unit_transfer_lookup','/api/rental/rental_fees'):return self.serve_rental(path)
         if path=='/inbound-outbound':
             return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': '/cleaning-sort'})
-        if path in ('/cleaning-sort','/api/cleaning-sort/history','/api/cleaning-sort/match','/api/cleaning-sort/confirmations'):return self.serve_cleaning_sort(path)
+        if path in ('/cleaning-sort','/api/cleaning-sort/history','/api/cleaning-sort/match','/api/cleaning-sort/confirmations','/api/cleaning-sort/group-inbound'):return self.serve_cleaning_sort(path)
         if path == '/api/contact-note': return self.serve_personal_note(shared=True)
         if path == '/api/personal-formats': return self.serve_personal_formats()
         if path == '/api/personal-note': return self.serve_personal_note()
@@ -2161,6 +2170,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if route == '/api/cleaning-sort/record':return self.serve_cleaning_sort(route, record=True)
         if route == '/api/cleaning-sort/cancel':return self.serve_cleaning_sort(route, cancel=True)
         if route == '/api/cleaning-sort/confirm':return self.serve_cleaning_sort(route, confirm=True)
+        if route == '/api/cleaning-sort/group-inbound':return self.serve_cleaning_sort(route, group=True)
         if route == '/api/rental/save':return self.serve_rental(route,save=True)
         if route == '/api/rental/wearer_leave':return self.serve_rental(route,leave=True)
         if route == '/api/rental/wearer_leave_batch':return self.serve_rental(route,leave_batch=True)

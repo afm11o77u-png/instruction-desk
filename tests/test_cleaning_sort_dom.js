@@ -40,10 +40,20 @@ async function openPage(options = {}) {
     unconfirmed_outbound: history.filter((row) => row.direction === '出荷').length,
   }
   const catalog = options.catalog || {
-    UNIT001: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者A', product_name: '白衣', size: 'M', site_name: '札幌店' },
-    UNIT002: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者B', product_name: '白衣', size: 'M', site_name: '札幌店' },
-    WAIT001: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者なし', product_name: '白衣', size: 'M', site_name: '' },
+    UNIT001: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者A', product_name: '白衣', size: 'M', site_name: '札幌店', category: 'レンタル' },
+    UNIT002: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者B', product_name: '白衣', size: 'M', site_name: '札幌店', category: 'レンタル' },
+    UNIT004: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者E', product_name: '白衣', size: 'M', site_name: '札幌店', category: 'レンタル' },
+    UNIT003: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者C', product_name: '白衣', size: 'M', site_name: '札幌店', category: 'リース' },
+    UNITB01: { customer_id: 2, customer_name: '顧客B', wearer_name: '着用者D', product_name: '白衣', size: 'M', site_name: '函館店', category: 'レンタル' },
+    WAIT001: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者なし', product_name: '白衣', size: 'M', site_name: '', category: '' },
   }
+  const group = {
+    group_inbound: false,
+    group_customer_id: null,
+    group_customer_name: '',
+    group_category: '',
+  }
+  const groupCalls = []
   const dom = new JSDOM(HTML, {
     url: 'http://127.0.0.1/cleaning-sort',
     runScripts: 'dangerously',
@@ -60,6 +70,28 @@ async function openPage(options = {}) {
     }
     if (url === '/api/cleaning-sort/history') {
       return jsonResponse(200, { rows: history.filter((row) => !cancelled.includes(row.id)), ...counts })
+    }
+    if (url === '/api/cleaning-sort/group-inbound' && (!init.method || init.method === 'GET')) {
+      return jsonResponse(200, { ...group })
+    }
+    if (url === '/api/cleaning-sort/group-inbound') {
+      const body = JSON.parse(init.body)
+      groupCalls.push(body)
+      if (body.action === 'start') {
+        group.group_inbound = true
+        group.group_customer_id = null
+        group.group_customer_name = ''
+        group.group_category = ''
+        return jsonResponse(200, { ...group })
+      }
+      if (body.action === 'clear') {
+        group.group_inbound = false
+        group.group_customer_id = null
+        group.group_customer_name = ''
+        group.group_category = ''
+        return jsonResponse(200, { ...group })
+      }
+      return jsonResponse(400, { error: 'グループ入荷の操作を確認してください。' })
     }
     if (url === '/api/cleaning-sort/confirmations') {
       return jsonResponse(200, { rows: confirmations.slice() })
@@ -105,9 +137,17 @@ async function openPage(options = {}) {
       if (!found) {
         return jsonResponse(400, { error: 'このバーコードは見つかりません。' })
       }
+      if (body.direction === '入荷' && group.group_inbound) {
+        if (!found.customer_id || !found.category) {
+          return jsonResponse(400, { error: '現在読み込み中のグループの商品ではありません' })
+        }
+        if (group.group_customer_id != null && (found.customer_id !== group.group_customer_id || found.category !== group.group_category)) {
+          return jsonResponse(400, { error: '現在読み込み中のグループの商品ではありません' })
+        }
+      }
       const existing = history.find((row) => row.barcode === body.barcode && row.direction === body.direction && !cancelled.includes(row.id))
       if (existing) {
-        return jsonResponse(200, { ...existing, stored: false, duplicate: true, ...counts })
+        return jsonResponse(200, { ...existing, stored: false, duplicate: true, ...counts, ...group })
       }
       const row = {
         id: records.length + history.length + 1,
@@ -126,7 +166,12 @@ async function openPage(options = {}) {
       history.unshift(row)
       if (body.direction === '入荷') counts.unconfirmed_inbound += 1
       else counts.unconfirmed_outbound += 1
-      return jsonResponse(200, { ...row, stored: true, duplicate: false, ...counts })
+      if (body.direction === '入荷' && group.group_inbound && group.group_customer_id == null && found.customer_id && found.category) {
+        group.group_customer_id = found.customer_id
+        group.group_customer_name = found.customer_name
+        group.group_category = found.category
+      }
+      return jsonResponse(200, { ...row, stored: true, duplicate: false, ...counts, ...group })
     }
     if (url === '/api/cleaning-sort/cancel') {
       const body = JSON.parse(init.body)
@@ -167,7 +212,7 @@ async function openPage(options = {}) {
   await delay(0)
   await delay(0)
   await delay(0)
-  return { window, document: window.document, records, cancelled, confirms, recordCalls, matchCalls, history, confirmations, counts }
+  return { window, document: window.document, records, cancelled, confirms, recordCalls, matchCalls, history, confirmations, counts, group, groupCalls }
 }
 
 function choose(document, value) {
@@ -339,6 +384,133 @@ function scan(document, barcode) {
   const remainingCancel = [...duplicates.document.querySelectorAll('#cs-history-rows [data-cancel-id]')]
   assert.strictEqual(remainingCancel.length, 1)
   assert.strictEqual(remainingCancel[0].dataset.cancelId, '11')
+
+  const grouped = await openPage()
+  choose(grouped.document, '入荷')
+  assert.strictEqual(grouped.document.getElementById('cs-group-start').hidden, false)
+  assert.strictEqual(grouped.document.getElementById('cs-group-clear').hidden, true)
+  scan(grouped.document, 'UNIT001')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  scan(grouped.document, 'UNITB01')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  scan(grouped.document, 'UNIT003')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.ok(grouped.document.getElementById('cs-count').textContent.includes('未確定の入荷: 3点'))
+  assert.ok(grouped.document.getElementById('cs-history-rows').textContent.includes('UNITB01'))
+  assert.ok(grouped.document.getElementById('cs-history-rows').textContent.includes('UNIT003'))
+
+  grouped.document.getElementById('cs-group-start').click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.deepStrictEqual(grouped.groupCalls[0], { action: 'start' })
+  assert.strictEqual(grouped.document.getElementById('cs-group-start').hidden, true)
+  assert.strictEqual(grouped.document.getElementById('cs-group-clear').hidden, false)
+  assert.strictEqual(grouped.document.getElementById('cs-group').hidden, true)
+  scan(grouped.document, 'NONE')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(grouped.document.getElementById('cs-message').textContent, 'このバーコードは見つかりません。')
+  assert.strictEqual(grouped.document.getElementById('cs-group').hidden, true)
+  scan(grouped.document, 'WAIT001')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(grouped.document.getElementById('cs-message').textContent, '現在読み込み中のグループの商品ではありません')
+  assert.strictEqual(grouped.document.getElementById('cs-group').hidden, true)
+  scan(grouped.document, 'UNIT004')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(grouped.document.getElementById('cs-group').hidden, false)
+  assert.ok(grouped.document.getElementById('cs-group').textContent.includes('顧客A'))
+  assert.ok(grouped.document.getElementById('cs-group').textContent.includes('レンタル'))
+  assert.ok(!grouped.document.getElementById('cs-group').textContent.includes('説明'))
+
+  const fresh = await openPage()
+  choose(fresh.document, '入荷')
+  fresh.document.getElementById('cs-group-start').click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  scan(fresh.document, 'UNIT001')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(fresh.document.getElementById('cs-group').hidden, false)
+  assert.ok(fresh.document.getElementById('cs-group').textContent.includes('顧客A'))
+  assert.ok(fresh.document.getElementById('cs-group').textContent.includes('レンタル'))
+  scan(fresh.document, 'UNIT002')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.ok(fresh.document.getElementById('cs-count').textContent.includes('未確定の入荷: 2点'))
+  scan(fresh.document, 'UNITB01')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(fresh.document.getElementById('cs-message').textContent, '現在読み込み中のグループの商品ではありません')
+  assert.ok(fresh.document.getElementById('cs-count').textContent.includes('未確定の入荷: 2点'))
+  scan(fresh.document, 'UNIT003')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(fresh.document.getElementById('cs-message').textContent, '現在読み込み中のグループの商品ではありません')
+  assert.ok(!fresh.document.getElementById('cs-history-rows').textContent.includes('UNITB01'))
+  assert.ok(!fresh.document.getElementById('cs-history-rows').textContent.includes('UNIT003'))
+  choose(fresh.document, '出荷')
+  scan(fresh.document, 'UNITB01')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.ok(fresh.document.getElementById('cs-count').textContent.includes('未確定の出荷: 1点'))
+  assert.ok(fresh.document.getElementById('cs-history-rows').textContent.includes('UNITB01'))
+  fresh.document.getElementById('cs-group-clear').click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.deepStrictEqual(fresh.groupCalls[fresh.groupCalls.length - 1], { action: 'clear' })
+  assert.strictEqual(fresh.document.getElementById('cs-group-start').hidden, false)
+  assert.strictEqual(fresh.document.getElementById('cs-group').hidden, true)
+  choose(fresh.document, '入荷')
+  scan(fresh.document, 'UNITB01')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.ok(fresh.document.getElementById('cs-history-rows').textContent.includes('UNITB01'))
+  fresh.document.getElementById('cs-group-start').click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(fresh.document.getElementById('cs-group').hidden, true)
+  scan(fresh.document, 'UNIT003')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.ok(fresh.document.getElementById('cs-group').textContent.includes('顧客A'))
+  assert.ok(fresh.document.getElementById('cs-group').textContent.includes('リース'))
+
+  const queued = await openPage({ recordDelay: 30 })
+  choose(queued.document, '入荷')
+  queued.document.getElementById('cs-group-start').click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  scan(queued.document, 'UNIT001')
+  assert.strictEqual(queued.document.getElementById('cs-barcode').value, '')
+  assert.strictEqual(queued.document.getElementById('cs-barcode').disabled, false)
+  scan(queued.document, 'UNIT002')
+  assert.strictEqual(queued.document.getElementById('cs-barcode').disabled, false)
+  await delay(90)
+  assert.strictEqual(queued.recordCalls.length, 2)
+  assert.ok(queued.document.getElementById('cs-count').textContent.includes('未確定の入荷: 2点'))
 
   console.log('ok')
 })().catch((error) => {
