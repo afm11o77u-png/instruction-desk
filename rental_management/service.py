@@ -3046,6 +3046,8 @@ def get(path,data,params):
             custom_name=(row.get('custom_item_name') or '').strip()
             if is_custom_item_key(row.get('custom_item_key') or '') and custom_name:
                 row['contract_display_name']=custom_name
+        if entity=='wearers':
+            attach_wearer_qty_marks(c, data, rows, customer_id=params.get('customer_id'))
         result=dict(rows=rows,total=total,page=page,pageSize=limit)
         if entity=='wearers' and not ident:
             result['site_counts']=wearer_site_counts(c,scope_where,scope_args)
@@ -3266,6 +3268,123 @@ def _wearer_roster_filters(data, params):
     return where,args,scope_where,scope_args,dept_where,dept_args,allowed[0]
 
 
+def _qty_cleaning_service(service_type):
+    return str(service_type or '') in ('CL', 'クリーニングのみ')
+
+
+def wearer_qty_marks_by_id(c, data, wearer_ids, customer_id=None):
+    """契約の貸与枚数と使用中バーコード枚数を商品ごとに比べ、多い／少ないを返す。保存はしない。"""
+    ids=[int(x) for x in (wearer_ids or []) if x not in (None, '')]
+    result={wid: dict(marks=[], over=False, under=False) for wid in ids}
+    if not ids:
+        return result
+    placeholders=','.join('?' for _ in ids)
+    contracts_by={}
+    contract_ids=set()
+    for row in c.execute(
+        'SELECT w.wearer_id,k.id,k.service_type FROM wearer_contracts w '
+        'JOIN contracts k ON k.id=w.contract_id WHERE w.wearer_id IN ('+placeholders+') ORDER BY k.id',
+        ids,
+    ):
+        contracts_by.setdefault(int(row['wearer_id']), []).append(dict(id=int(row['id']), service_type=row['service_type'] or ''))
+        contract_ids.add(int(row['id']))
+    lines_by={}
+    custom_by={}
+    if contract_ids:
+        contract_ph=','.join('?' for _ in contract_ids)
+        contract_list=list(contract_ids)
+        for row in c.execute(
+            'SELECT contract_id,customer_product_id,product_id,quantity FROM contract_lines WHERE contract_id IN ('+contract_ph+')',
+            contract_list,
+        ):
+            lines_by.setdefault(int(row['contract_id']), []).append(dict(row))
+        for row in c.execute(
+            'SELECT contract_id,item_key,display_name FROM contract_custom_lines WHERE contract_id IN ('+contract_ph+')',
+            contract_list,
+        ):
+            custom_by.setdefault(int(row['contract_id']), []).append(dict(row))
+    in_use_by={}
+    for row in c.execute(
+        'SELECT l.wearer_id,u.customer_product_id,u.product_id,u.custom_item_key,u.custom_item_name '
+        'FROM loans l JOIN units u ON u.id=l.unit_id '
+        'WHERE l.wearer_id IN ('+placeholders+') AND l.returned_date IS NULL AND IFNULL(u.unreturned,0)=0',
+        ids,
+    ):
+        in_use_by.setdefault(int(row['wearer_id']), []).append(dict(row))
+    wearer_customer={}
+    for row in c.execute('SELECT id,customer_id FROM wearers WHERE id IN ('+placeholders+')', ids):
+        wearer_customer[int(row['id'])]=int(row['customer_id'])
+    for wearer_id in ids:
+        cid=customer_id if customer_id not in (None, '') else wearer_customer.get(wearer_id)
+        contract_qty={}
+        skip_keys=set()
+        names={}
+        for contract in contracts_by.get(wearer_id, []):
+            cleaning=_qty_cleaning_service(contract.get('service_type'))
+            for line in lines_by.get(contract['id'], []):
+                key=_roster_product_key(line.get('customer_product_id'), line.get('product_id'), '')
+                names.setdefault(key, roster_product_name(
+                    data, line.get('product_id'), '', line.get('customer_product_id'), cid,
+                ))
+                if cleaning:
+                    skip_keys.add(key)
+                    continue
+                qty=line.get('quantity')
+                if qty in (None, ''):
+                    skip_keys.add(key)
+                    continue
+                contract_qty[key]=contract_qty.get(key, 0)+int(qty)
+            for item in custom_by.get(contract['id'], []):
+                key=str(item.get('item_key') or '').strip()
+                if not key:
+                    continue
+                names.setdefault(key, item.get('display_name') or key)
+                skip_keys.add(key)
+        possessed={}
+        for unit in in_use_by.get(wearer_id, []):
+            key=_roster_product_key(unit.get('customer_product_id'), unit.get('product_id'), unit.get('custom_item_key'))
+            possessed[key]=possessed.get(key, 0)+1
+            names.setdefault(key, roster_product_name(
+                data, unit.get('product_id'), unit.get('custom_item_name'),
+                unit.get('customer_product_id'), cid,
+            ))
+            if is_custom_item_key(unit.get('custom_item_key') or ''):
+                skip_keys.add(key)
+        marks=[]
+        keys=set(contract_qty)|set(possessed)
+        for key in sorted(keys):
+            held=possessed.get(key, 0)
+            if key in contract_qty:
+                expected=contract_qty[key]
+                if held>expected:
+                    marks.append(dict(key=key, name=names.get(key) or key, mark='over', contracted=expected, possessed=held))
+                elif held<expected:
+                    marks.append(dict(key=key, name=names.get(key) or key, mark='under', contracted=expected, possessed=held))
+                continue
+            if key in skip_keys:
+                continue
+            if held>0:
+                marks.append(dict(key=key, name=names.get(key) or key, mark='over', contracted=0, possessed=held))
+        result[wearer_id]=dict(
+            marks=marks,
+            over=any(item['mark']=='over' for item in marks),
+            under=any(item['mark']=='under' for item in marks),
+        )
+    return result
+
+
+def attach_wearer_qty_marks(c, data, rows, customer_id=None):
+    ids=[row.get('id') for row in rows or [] if row.get('id') not in (None, '')]
+    payload=wearer_qty_marks_by_id(c, data, ids, customer_id=customer_id)
+    for row in rows or []:
+        info=payload.get(int(row['id'])) if row.get('id') not in (None, '') else None
+        info=info or dict(marks=[], over=False, under=False)
+        row['qty_marks']=info['marks']
+        row['qty_over']=bool(info['over'])
+        row['qty_under']=bool(info['under'])
+    return rows
+
+
 def wearer_roster(path, data, params):
     """着用者一覧（サイズ表形式）。絞り込みは list_records('wearers') と同じ条件。"""
     apply_due_wearer_leaves(path)
@@ -3369,6 +3488,7 @@ def wearer_roster(path, data, params):
                 items=items,
                 version=wearer.get('version'),
             ))
+        attach_wearer_qty_marks(c, data, rows, customer_id=customer_id)
         product_order.sort(key=lambda item: (item['name'], item['key']))
         departments,unassigned=wearer_department_candidates(
             c, dept_where, dept_args,

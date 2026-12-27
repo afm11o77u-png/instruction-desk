@@ -209,7 +209,7 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261227_wearer_check_cell'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261227_qty_site_inseam'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(APP.includes('function formatInseamCm(value)'))
   assert.ok(APP.includes("['股下', formatInseamCm(r.inseam_cm)]"))
@@ -223,9 +223,18 @@ async function boot() {
   document.querySelector('[data-select-wearer="7"]').click()
   await settle()
   const loanText = $('#uniforms-active').textContent
-  assert.ok(loanText.includes('股下 72cm'), loanText)
-  assert.ok(loanText.includes('股下 袖10丈3詰'), loanText)
-  assert.ok(!loanText.includes('股下 袖10丈3詰cm'), loanText)
+  assert.ok(loanText.includes('72cm'), loanText)
+  assert.ok(loanText.includes('袖10丈3詰'), loanText)
+  assert.ok(!loanText.includes('股下 72cm'), loanText)
+  assert.ok(!loanText.includes('股下 袖10丈3詰'), loanText)
+  assert.ok(!loanText.includes('袖10丈3詰cm'), loanText)
+  const loanRows = [...document.querySelectorAll('#uniforms-active tbody tr')]
+  const numRow = loanRows.find((tr) => tr.textContent.includes('BC-NUM'))
+  const txtRow = loanRows.find((tr) => tr.textContent.includes('BC-TXT'))
+  assert.ok(numRow && txtRow)
+  assert.ok(!numRow.children[2].querySelector('.roster-inseam'))
+  assert.strictEqual(numRow.children[3].querySelector('small.roster-inseam').textContent, '72cm')
+  assert.strictEqual(txtRow.children[3].querySelector('small.roster-inseam').textContent, '袖10丈3詰')
 
   const formatSrc = APP.match(/function isNumericInseam\(value\) \{[\s\S]*?\n  function inseamSmallHtml\(value\) \{[\s\S]*?\n  \}/)
   assert.ok(formatSrc)

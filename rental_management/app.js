@@ -127,6 +127,7 @@
   let checkedUnitTransferQueue = [];
   let rentalFeesState = null;
   let rentalFeesMonth = '';
+  let rentalFeesSiteId = 'all';
   let rentalFeesOpenRows = new Set();
   let uniformsWearerSort = { key: '', dir: '' };
   let uniformsLoanSort = { key: '', dir: '' };
@@ -202,6 +203,31 @@
   function inseamSmallHtml(value) {
     const formatted = formatInseamCm(value);
     return formatted ? '<small>股下 ' + esc(formatted) + '</small>' : '';
+  }
+  function inseamUnderSizeHtml(value) {
+    const formatted = formatInseamCm(value);
+    return formatted ? '<small class="roster-inseam">' + esc(formatted) + '</small>' : '';
+  }
+  function qtyMarkHtml(mark) {
+    if (mark === 'over') return '<span class="qty-mark qty-mark-over">多い</span>';
+    if (mark === 'under') return '<span class="qty-mark qty-mark-under">少ない</span>';
+    return '';
+  }
+  function wearerQtyMarksHtml(row) {
+    return (row && row.qty_over ? qtyMarkHtml('over') : '') + (row && row.qty_under ? qtyMarkHtml('under') : '');
+  }
+  function rosterQtyMarkFor(row, productKey) {
+    const marks = (row && row.qty_marks) || [];
+    const found = marks.find((item) => String(item.key) === String(productKey || ''));
+    return found ? found.mark : '';
+  }
+  function rosterQtyExtrasHtml(row, products) {
+    const keys = new Set((products || []).map((p) => String(p.key)));
+    const extras = ((row && row.qty_marks) || []).filter((item) => item && !keys.has(String(item.key)));
+    if (!extras.length) return '';
+    return '<span class="roster-qty-extras">' + extras.map((item) =>
+      '<span class="roster-qty-extra">' + esc(item.name || '') + qtyMarkHtml(item.mark) + '</span>'
+    ).join('') + '</span>';
   }
 
   const today = () => {
@@ -1961,6 +1987,7 @@
     syncUnitsPrintBar();
     syncWearerSitePicker();
     syncWearerDepartmentPicker();
+    syncRentalFeesSitePicker();
   }
 
   async function refresh() {
@@ -2098,6 +2125,9 @@
     uniformsLoanSort = { key: '', dir: '' };
     rosterSort = { key: '', dir: '' };
     rosterDialogSort = { key: '', dir: '' };
+    rentalFeesSiteId = 'all';
+    const feesPop = $('#rental-fees-site-pop');
+    if (feesPop) feesPop.hidden = true;
     if (tab === 'uniforms' || tab === 'wearers_roster') {
       assignDefaultWearerSite();
       wearerListDefaultsPending = true;
@@ -2428,7 +2458,7 @@
       ? rows.map((r) => {
         const selected = selectedWearerId === r.id;
         return `<tr data-select-wearer="${r.id}" tabindex="0"${selected ? ' class="selected-wearer"' : ''} aria-selected="${selected ? 'true' : 'false'}">`
-          + `<td class="wearer-name"><strong>${esc(r.name)}</strong>${wearerListSub(r)}</td>`
+          + `<td class="wearer-name"><strong>${esc(r.name)}</strong>${wearerQtyMarksHtml(r)}${wearerListSub(r)}</td>`
           + `<td class="wearer-count">${esc(r.loan_count)}枚</td>`
           + `<td class="wearer-status">${esc(r.status)}</td></tr>`;
       }).join('')
@@ -2853,8 +2883,8 @@
           return `<tr class="${muted ? 'uniform-row-muted' : ''}">
             <td class="check-cell"><label class="unit-check"><input type="checkbox" data-unit-check value="${l.unit_id}" aria-label="選択"></label></td>
             <td>${esc(l.barcode)}${statusBadge}</td>
-            <td class="wrap">${esc(uniformListProductName(l.customer_product_id, l.product_id, l.contract_display_name, l.custom_item_name))}${l.relabel_needed ? '<small>ラベル替え</small>' : ''}${l.branch_no ? '<small>枝番 ' + esc(l.branch_no) + '</small>' : ''}${inseamSmallHtml(l.inseam_cm)}</td>
-            <td>${sizeWithBadge(l.size, l.customer_product_id, l.custom_item_key)}</td>
+            <td class="wrap">${esc(uniformListProductName(l.customer_product_id, l.product_id, l.contract_display_name, l.custom_item_name))}${l.relabel_needed ? '<small>ラベル替え</small>' : ''}${l.branch_no ? '<small>枝番 ' + esc(l.branch_no) + '</small>' : ''}</td>
+            <td>${sizeWithBadge(l.size, l.customer_product_id, l.custom_item_key)}${inseamUnderSizeHtml(l.inseam_cm)}</td>
             <td><span class="badge">${esc(serviceType || '—')}</span></td>
             <td><button type="button" data-detail-loan="${l.id}">詳細</button>
               ${catalog.canWrite && kind !== 'returned' ? `<button type="button" data-return-loan="${l.id}">${loanReturnLabel(l)}</button>` : ''}
@@ -3241,6 +3271,77 @@
     return '<input type="number" min="0" step="1" inputmode="numeric" value="' + esc(shown) + '" ' + attrs + '>';
   }
 
+  function rentalFeesSiteChoices() {
+    const choices = [{ id: 'all', name: 'すべて' }];
+    customerSites().forEach((s) => choices.push({ id: String(s.id), name: s.name || '' }));
+    const unassigned = Number(rentalFeesState?.site_unassigned || 0);
+    if (unassigned >= 1) choices.push({ id: WEARER_UNASSIGNED_SITE, name: '拠点未設定' });
+    return choices;
+  }
+
+  function rentalFeesSiteButtonName() {
+    const choice = rentalFeesSiteChoices().find((c) => c.id === rentalFeesSiteId);
+    if (choice) return choice.name || 'すべて';
+    if (rentalFeesSiteId === WEARER_UNASSIGNED_SITE) return '拠点未設定';
+    const site = customerSites().find((s) => String(s.id) === rentalFeesSiteId);
+    if (site) return site.name || '拠点';
+    return 'すべて';
+  }
+
+  function syncRentalFeesSitePicker() {
+    const wrap = $('#rental-fees-site-wrap');
+    const btn = $('#rental-fees-site-btn');
+    const pop = $('#rental-fees-site-pop');
+    if (!wrap) return;
+    const show = isRentalFeesPage() && !!selectedCustomerId && !$('#rental-fees').hidden;
+    wrap.hidden = !show;
+    if (!show) {
+      if (pop) pop.hidden = true;
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    if (btn) {
+      btn.textContent = '拠点：' + rentalFeesSiteButtonName() + ' ▾';
+      btn.setAttribute('aria-expanded', pop && !pop.hidden ? 'true' : 'false');
+    }
+  }
+
+  function renderRentalFeesSiteOptions() {
+    const box = $('#rental-fees-site-options');
+    const input = $('#rental-fees-site-search');
+    if (!box) return;
+    const term = normalize(input?.value || '');
+    const choices = rentalFeesSiteChoices().filter((c) => !term || normalize(c.name).includes(term));
+    box.innerHTML = choices.length
+      ? choices.map((c) =>
+        `<div role="option" data-rental-fees-site="${esc(c.id)}" aria-selected="${c.id === rentalFeesSiteId}">${esc(c.name)}</div>`
+      ).join('')
+      : '<div class="customer-no-match" role="status">一致する拠点がありません</div>';
+  }
+
+  function setRentalFeesSitePop(open) {
+    const pop = $('#rental-fees-site-pop');
+    const btn = $('#rental-fees-site-btn');
+    if (!pop) return;
+    pop.hidden = !open;
+    if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+      const search = $('#rental-fees-site-search');
+      if (search) search.value = '';
+      renderRentalFeesSiteOptions();
+      search?.focus();
+    }
+  }
+
+  function selectRentalFeesSite(nextId) {
+    const next = nextId || 'all';
+    if (next === rentalFeesSiteId) return;
+    rentalFeesSiteId = next;
+    rentalFeesOpenRows = new Set();
+    syncRentalFeesSitePicker();
+    refresh().catch(error);
+  }
+
   async function refreshRentalFees(current) {
     if (!rentalFeesMonth) rentalFeesMonth = currentMonthValue();
     const monthInput = $('#rental-fees-month');
@@ -3250,10 +3351,12 @@
       customer_id: String(cid()),
       month: rentalFeesMonth
     });
+    if (rentalFeesSiteId && rentalFeesSiteId !== 'all') query.set('site_id', rentalFeesSiteId);
     const result = await api('/api/rental/rental_fees?' + query);
     if (current !== ticket) return;
     rentalFeesState = result;
     rentalFeesMonth = result.month || rentalFeesMonth;
+    if (result.site_id) rentalFeesSiteId = result.site_id;
     renderRentalFees();
   }
 
@@ -3268,6 +3371,7 @@
       divisorSelect.value = rentalFeesState?.divisor || 'month_days';
       divisorSelect.disabled = !catalog.canWrite;
     }
+    syncRentalFeesSitePicker();
     const rows = rentalFeesState?.rows || [];
     if (!rows.length) {
       body.innerHTML = '<tr><td colspan="7" class="empty">表示できるレンタル契約がありません。</td></tr>';
@@ -3388,7 +3492,8 @@
   async function saveRentalFees(body) {
     const result = await api('/api/rental/rental_fees', Object.assign({
       customer_id: cid(),
-      month: rentalFeesMonth || currentMonthValue()
+      month: rentalFeesMonth || currentMonthValue(),
+      site_id: rentalFeesSiteId || 'all'
     }, body));
     rentalFeesState = result;
     rentalFeesMonth = result.month || rentalFeesMonth;
@@ -3932,8 +4037,9 @@
         const productCells = products.map((p, i) => {
           const item = byKey.get(p.key);
           const alt = groupClass(i);
-          if (!item) return '<td class="roster-size-col' + alt + '"></td><td class="roster-count roster-count-col' + alt + '"></td>';
-          return '<td class="roster-size-col' + alt + '">' + esc(item.size_label || '') + rosterInseamHtml(r, p.key) + '</td><td class="roster-count roster-count-col' + alt + '">' + esc(item.count) + '</td>';
+          const mark = rosterQtyMarkFor(r, p.key);
+          if (!item) return '<td class="roster-size-col' + alt + '"></td><td class="roster-count roster-count-col' + alt + '">' + qtyMarkHtml(mark) + '</td>';
+          return '<td class="roster-size-col' + alt + '">' + esc(item.size_label || '') + rosterInseamHtml(r, p.key) + '</td><td class="roster-count roster-count-col' + alt + '">' + esc(item.count) + qtyMarkHtml(mark) + '</td>';
         }).join('');
         const opsBtn = rosterOpsItems(r).length
           ? `<button type="button" data-roster-ops="${r.id}">操作</button>`
@@ -3948,6 +4054,7 @@
           + `<strong>${esc(r.name)}</strong>`
           + (r.kana ? '<small>' + esc(r.kana) + '</small>' : '')
           + (unreturned ? '<span class="badge unreturned-badge">未返却 ' + esc(unreturned) + '</span>' : '')
+          + rosterQtyExtrasHtml(r, products)
           + `</td>`
           + `<td>${rosterStatusHtml(r)}</td>`
           + `<td class="roster-contracts">${rosterContractHtml(r)}</td>`
@@ -6542,6 +6649,20 @@
     paintStructure();
   });
 
+  $('#rental-fees-site-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const pop = $('#rental-fees-site-pop');
+    if (!pop) return;
+    setRentalFeesSitePop(pop.hidden);
+  });
+  $('#rental-fees-site-search')?.addEventListener('input', () => renderRentalFeesSiteOptions());
+  $('#rental-fees-site-options')?.addEventListener('click', (e) => {
+    const opt = e.target?.closest?.('[data-rental-fees-site]');
+    if (!opt) return;
+    const next = opt.getAttribute('data-rental-fees-site') || 'all';
+    setRentalFeesSitePop(false);
+    selectRentalFeesSite(next);
+  });
   $('#wearer-site-btn')?.addEventListener('click', (e) => {
     e.stopPropagation();
     const pop = $('#wearer-site-pop');
@@ -6576,6 +6697,9 @@
     const wrap = $('#wearer-site-wrap');
     const pop = $('#wearer-site-pop');
     if (wrap && pop && !pop.hidden && !wrap.contains(e.target)) setWearerSitePop(false);
+    const feesWrap = $('#rental-fees-site-wrap');
+    const feesPop = $('#rental-fees-site-pop');
+    if (feesWrap && feesPop && !feesPop.hidden && !feesWrap.contains(e.target)) setRentalFeesSitePop(false);
     const deptWrap = $('#wearer-department-wrap');
     const deptPop = $('#wearer-department-pop');
     if (deptWrap && deptPop && !deptPop.hidden && !deptWrap.contains(e.target)) setWearerDepartmentPop(false);
@@ -6584,6 +6708,8 @@
     if (e.key !== 'Escape') return;
     const pop = $('#wearer-site-pop');
     if (pop && !pop.hidden) setWearerSitePop(false);
+    const feesPop = $('#rental-fees-site-pop');
+    if (feesPop && !feesPop.hidden) setRentalFeesSitePop(false);
     const deptPop = $('#wearer-department-pop');
     if (deptPop && !deptPop.hidden) setWearerDepartmentPop(false);
   });

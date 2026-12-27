@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261227_wearer_check_cell">
+  <link rel="stylesheet" href="/rental/style.css?v=20261227_qty_site_inseam">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261227_cleaning_sort">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -171,6 +171,13 @@
             </div>
           </div>
           <div class="rental-fees-toolbar">
+            <div id="rental-fees-site-wrap" class="structure-category-wrap">
+              <button type="button" id="rental-fees-site-btn" class="structure-category-btn" aria-haspopup="listbox" aria-expanded="false">拠点：すべて ▾</button>
+              <div id="rental-fees-site-pop" class="structure-category-pop" hidden>
+                <input id="rental-fees-site-search" type="search" placeholder="拠点を検索" autocomplete="off">
+                <div id="rental-fees-site-options" role="listbox" aria-label="拠点一覧"></div>
+              </div>
+            </div>
             <label>対象月
               <input id="rental-fees-month" type="month">
             </label>
@@ -692,7 +699,7 @@
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261222_sync_wearer_contracts"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
-  <script src="/rental/app.js?v=20261227_wearer_check_cell"></script>
+  <script src="/rental/app.js?v=20261227_qty_site_inseam"></script>
   <script src="/workspace-switcher.js?v=20261227_cleaning_sort"></script>
   <script src="/view-as-banner.js"></script>
 </body>

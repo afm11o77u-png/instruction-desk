@@ -240,8 +240,8 @@ function headersOf(table) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261227_wearer_check_cell'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261227_wearer_check_cell'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261227_qty_site_inseam'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261227_qty_site_inseam'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(!HTML_RAW.includes('20261220_idcode_empty_size_v2'))
 
@@ -269,7 +269,24 @@ function headersOf(table) {
   assert.ok(!activeText.includes('洗濯 3'), activeText)
   assert.ok(activeText.includes('ラベル替え'), activeText)
   assert.ok(activeText.includes('枝番 B1'), activeText)
-  assert.ok(activeText.includes('股下 72cm'), activeText)
+  assert.ok(activeText.includes('72cm'), activeText)
+  assert.ok(!activeText.includes('股下 72cm'), activeText)
+  const rentRow = [...activeTable.querySelectorAll('tbody tr')].find((tr) => tr.textContent.includes('BC-RENT'))
+  assert.ok(rentRow)
+  const rentCells = [...rentRow.children]
+  assert.ok(rentCells[2].textContent.includes('作業ズボン'), rentCells[2].textContent)
+  assert.ok(rentCells[2].textContent.includes('ラベル替え'), rentCells[2].textContent)
+  assert.ok(rentCells[2].textContent.includes('枝番 B1'), rentCells[2].textContent)
+  assert.ok(!rentCells[2].textContent.includes('72cm'), rentCells[2].textContent)
+  assert.ok(!rentCells[2].querySelector('.roster-inseam'))
+  const rentInseam = rentCells[3].querySelector('small.roster-inseam')
+  assert.ok(rentInseam)
+  assert.strictEqual(rentInseam.textContent, '72cm')
+  assert.ok(!rentInseam.textContent.includes('股下'))
+  const clRow = [...activeTable.querySelectorAll('tbody tr')].find((tr) => tr.textContent.includes('BC-CL'))
+  assert.ok(clRow)
+  assert.ok(!clRow.children[3].querySelector('.roster-inseam'))
+  assert.ok(!clRow.children[2].textContent.includes('72cm'))
   assert.ok(activeText.includes('在庫にないサイズ'), activeText)
   assert.ok(!activeText.includes('RU-00000700'), activeText)
   assert.ok(!activeText.includes('RU-00000701'), activeText)
