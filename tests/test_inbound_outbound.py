@@ -242,13 +242,138 @@ class InboundOutboundTest(unittest.TestCase):
         self.assertTrue(again['stored'])
         self.assertEqual(again['unconfirmed_inbound'], 1)
 
+    def test_confirm_source_locks_before_match_and_updates_matched_ids_only(self):
+        source = (ROOT / 'inbound_outbound.py').read_text(encoding='utf-8')
+        confirm_fn = source[source.index('def confirm('):source.index('def history_from_conn(')]
+        self.assertIn('BEGIN IMMEDIATE', confirm_fn)
+        self.assertLess(confirm_fn.index('BEGIN IMMEDIATE'), confirm_fn.index('_match_from_rows'))
+        self.assertIn('WHERE confirmed=0 AND id IN', confirm_fn)
+        self.assertNotIn('WHERE confirmed=0 AND customer_id=?', confirm_fn)
+
+    def test_concurrent_confirm_creates_only_one_batch(self):
+        item = self.setup_in_use()
+        self.record('入荷', item['barcode'])
+        self.record('出荷', item['barcode'])
+        barrier = threading.Barrier(2)
+        results = []
+        errors = []
+
+        def worker():
+            barrier.wait()
+            try:
+                results.append(inbound_outbound.confirm(self.io, self.floor, 1))
+            except Exception as err:
+                errors.append(err)
+
+        threads = [threading.Thread(target=worker) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        saved = inbound_outbound.confirmations(self.io)
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(len(errors), 1)
+        with sqlite3.connect(self.io) as conn:
+            confirmed = conn.execute('SELECT COUNT(*) FROM records WHERE confirmed=1').fetchone()[0]
+            open_rows = conn.execute('SELECT COUNT(*) FROM records WHERE confirmed=0').fetchone()[0]
+        self.assertEqual(confirmed, 2)
+        self.assertEqual(open_rows, 0)
+        with self.assertRaises(ValueError):
+            inbound_outbound.confirm(self.io, self.floor, 1)
+        self.assertEqual(len(inbound_outbound.confirmations(self.io)), 1)
+
+    def test_inbound_added_after_match_stays_unconfirmed(self):
+        first = self.setup_in_use(barcode='UNIT001')
+        extra = self.setup_in_use(barcode='UNIT002', wearer_name='着用者B', employee_code='EMP02')
+        self.record('入荷', first['barcode'])
+        self.record('出荷', first['barcode'])
+        inbound_outbound.match_customers(self.io)
+        matched = threading.Event()
+        insert_started = threading.Event()
+        original = inbound_outbound._match_from_rows
+        calls = {'n': 0}
+
+        def wrapped(customer_id, customer_name, rows):
+            status = original(customer_id, customer_name, rows)
+            calls['n'] += 1
+            if calls['n'] == 1:
+                matched.set()
+                insert_started.wait(timeout=5)
+            return status
+
+        insert_error = []
+
+        def inserter():
+            matched.wait(timeout=5)
+            insert_started.set()
+            try:
+                self.record('入荷', extra['barcode'])
+            except Exception as err:
+                insert_error.append(err)
+
+        thread = threading.Thread(target=inserter)
+        thread.start()
+        with patch.object(inbound_outbound, '_match_from_rows', side_effect=wrapped):
+            result = inbound_outbound.confirm(self.io, self.floor, 1)
+        thread.join(timeout=10)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(insert_error, [])
+        self.assertTrue(result['ok'])
+        history = inbound_outbound.history(self.io)
+        self.assertEqual([row['barcode'] for row in history['rows']], ['UNIT002'])
+        self.assertEqual(history['rows'][0]['direction'], '入荷')
+        self.assertFalse(history['rows'][0]['confirmed'])
+        with sqlite3.connect(self.io) as conn:
+            conn.row_factory = sqlite3.Row
+            extra_row = conn.execute("SELECT confirmed, confirmation_id FROM records WHERE barcode='UNIT002'").fetchone()
+            confirmed_codes = [row['barcode'] for row in conn.execute('SELECT barcode FROM records WHERE confirmed=1 ORDER BY id')]
+        self.assertEqual(int(extra_row['confirmed']), 0)
+        self.assertIsNone(extra_row['confirmation_id'])
+        self.assertEqual(confirmed_codes, ['UNIT001', 'UNIT001'])
+        self.assertEqual(len(inbound_outbound.confirmations(self.io)), 1)
+
+    def test_inbound_added_after_match_before_confirm_is_not_confirmed(self):
+        first = self.setup_in_use(barcode='UNIT001')
+        extra = self.setup_in_use(barcode='UNIT002', wearer_name='着用者B', employee_code='EMP02')
+        self.record('入荷', first['barcode'])
+        self.record('出荷', first['barcode'])
+        status = inbound_outbound.match_customers(self.io)['customers'][0]
+        self.assertTrue(status['matched'])
+        self.record('入荷', extra['barcode'])
+        with self.assertRaises(ValueError) as err:
+            inbound_outbound.confirm(self.io, self.floor, 1)
+        self.assertEqual(str(err.exception), inbound_outbound.MISMATCH)
+        history = inbound_outbound.history(self.io)
+        self.assertEqual(len(history['rows']), 3)
+        self.assertTrue(all(not row['confirmed'] for row in history['rows']))
+        self.assertEqual(inbound_outbound.confirmations(self.io), [])
+
+    def test_match_rows_stay_one_per_customer_when_name_changes(self):
+        item = self.setup_in_use()
+        self.record('入荷', item['barcode'])
+        with sqlite3.connect(self.stock) as stock:
+            stock.execute("UPDATE customers SET name='顧客A改' WHERE id=1")
+            stock.commit()
+        with sqlite3.connect(self.io) as conn:
+            conn.execute("UPDATE records SET customer_name='顧客A旧' WHERE customer_id=1")
+            conn.commit()
+        self.record('出荷', item['barcode'])
+        customers = inbound_outbound.match_customers(self.io)['customers']
+        same = [row for row in customers if row['customer_id'] == 1]
+        self.assertEqual(len(same), 1)
+        self.assertEqual(same[0]['inbound_count'], 1)
+        self.assertEqual(same[0]['outbound_count'], 1)
+        self.assertTrue(same[0]['matched'])
+        self.assertEqual(same[0]['customer_name'], '顧客A改')
+
     def test_record_does_not_run_match(self):
         item = self.setup_in_use()
         with patch.object(inbound_outbound, 'match_customers', side_effect=AssertionError('record must not match')):
             row = self.record('入荷', item['barcode'])
         self.assertTrue(row['stored'])
         source = (ROOT / 'inbound_outbound.py').read_text(encoding='utf-8')
-        record_fn = source[source.index('def record('):source.index('def _open_barcodes(')]
+        record_fn = source[source.index('def record('):source.index('def _open_records(')]
         self.assertNotIn('match_customers', record_fn)
         self.assertNotIn('confirm(', record_fn)
 

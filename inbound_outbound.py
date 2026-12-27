@@ -66,6 +66,12 @@ def _connect(path):
     return c
 
 
+def _connect_immediate(path):
+    c = sqlite3.connect(path, timeout=15, isolation_level=None)
+    c.row_factory = sqlite3.Row
+    return c
+
+
 def _readonly(path):
     target = Path(path)
     if not target.exists():
@@ -281,17 +287,18 @@ def record(path, rental_path, stock_path, desk, user, direction, barcode):
         return payload
 
 
-def _open_barcodes(conn, customer_id, direction):
-    rows = conn.execute(
-        'SELECT barcode FROM records WHERE confirmed=0 AND customer_id=? AND direction=? ORDER BY barcode, id',
-        (customer_id, direction),
+def _open_records(conn, customer_id):
+    return conn.execute(
+        'SELECT * FROM records WHERE confirmed=0 AND customer_id=? ORDER BY id',
+        (customer_id,),
     ).fetchall()
-    return [row['barcode'] for row in rows]
 
 
-def _customer_match(conn, customer_id, customer_name):
-    inbound = _open_barcodes(conn, customer_id, '入荷')
-    outbound = _open_barcodes(conn, customer_id, '出荷')
+def _match_from_rows(customer_id, customer_name, rows):
+    inbound = [row['barcode'] for row in rows if row['direction'] == '入荷']
+    outbound = [row['barcode'] for row in rows if row['direction'] == '出荷']
+    inbound.sort()
+    outbound.sort()
     matched = bool(inbound) and Counter(inbound) == Counter(outbound)
     return dict(
         customer_id=customer_id,
@@ -301,20 +308,44 @@ def _customer_match(conn, customer_id, customer_name):
         inbound_barcodes=inbound,
         outbound_barcodes=outbound,
         matched=matched,
+        record_ids=[row['id'] for row in rows],
     )
 
 
+def _customer_match(conn, customer_id, customer_name):
+    return _match_from_rows(customer_id, customer_name, _open_records(conn, customer_id))
+
+
+def _latest_customer_name(conn, customer_id):
+    row = conn.execute(
+        'SELECT customer_name FROM records WHERE confirmed=0 AND customer_id=? ORDER BY id DESC LIMIT 1',
+        (customer_id,),
+    ).fetchone()
+    return row['customer_name'] if row else ''
+
+
 def match_customers(path):
-    """未確定の入荷・出荷を顧客ごとに突き合わせる。記録の保存とは別処理。"""
+    """未確定の入荷・出荷を顧客IDごとに突き合わせる。記録の保存とは別処理。"""
     with closing(_connect(path)) as c:
         rows = c.execute(
-            'SELECT customer_id, customer_name FROM records WHERE confirmed=0 GROUP BY customer_id, customer_name ORDER BY customer_name, customer_id'
+            'SELECT DISTINCT customer_id FROM records WHERE confirmed=0'
         ).fetchall()
-        customers = [
-            _customer_match(c, row['customer_id'], row['customer_name'])
-            for row in rows
-        ]
+        customers = []
+        for row in rows:
+            customer_id = row['customer_id']
+            customers.append(_customer_match(c, customer_id, _latest_customer_name(c, customer_id)))
+        customers.sort(key=lambda item: (item['customer_name'] or '', item['customer_id'] or 0))
         return dict(customers=customers)
+
+
+def _records_by_ids(conn, record_ids):
+    if not record_ids:
+        return []
+    placeholders = ','.join('?' for _ in record_ids)
+    return conn.execute(
+        f'SELECT * FROM records WHERE id IN ({placeholders}) ORDER BY id',
+        tuple(record_ids),
+    ).fetchall()
 
 
 def confirm(path, user, customer_id):
@@ -326,38 +357,63 @@ def confirm(path, user, customer_id):
         raise ValueError('確定する顧客を確認してください。')
     now = _now()
     delivery_date = _today()
-    with closing(_connect(path)) as c:
-        name_row = c.execute(
-            'SELECT customer_name FROM records WHERE confirmed=0 AND customer_id=? ORDER BY id DESC LIMIT 1',
-            (ident,),
-        ).fetchone()
-        if not name_row:
+    conn = _connect_immediate(path)
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        open_rows = _open_records(conn, ident)
+        if not open_rows:
+            conn.execute('ROLLBACK')
             raise ValueError('この顧客の未確定記録はありません。')
-        status = _customer_match(c, ident, name_row['customer_name'])
+        status = _match_from_rows(ident, _latest_customer_name(conn, ident), open_rows)
         if not status['matched']:
+            conn.execute('ROLLBACK')
             raise ValueError(MISMATCH)
-        cur = c.execute(
+        matched_ids = list(status['record_ids'])
+        rechecked_rows = _records_by_ids(conn, matched_ids)
+        if (
+            len(rechecked_rows) != len(matched_ids)
+            or any(int(row['confirmed'] or 0) or row['customer_id'] != ident for row in rechecked_rows)
+        ):
+            conn.execute('ROLLBACK')
+            raise ValueError('この顧客の未確定記録はありません。')
+        rechecked = _match_from_rows(ident, status['customer_name'], rechecked_rows)
+        if not rechecked['matched']:
+            conn.execute('ROLLBACK')
+            raise ValueError(MISMATCH)
+        cur = conn.execute(
             'INSERT INTO confirmations(customer_id,customer_name,delivery_date,confirmed_at,inbound_count,outbound_count,user_id,user_name) '
             'VALUES(?,?,?,?,?,?,?,?)',
             (
                 ident,
-                status['customer_name'],
+                rechecked['customer_name'],
                 delivery_date,
                 now,
-                status['inbound_count'],
-                status['outbound_count'],
+                rechecked['inbound_count'],
+                rechecked['outbound_count'],
                 _user_field(user, 'id', None),
                 _text(_user_field(user, 'name')),
             ),
         )
         confirmation_id = cur.lastrowid
-        c.execute(
-            'UPDATE records SET confirmed=1, confirmation_id=? WHERE confirmed=0 AND customer_id=?',
-            (confirmation_id, ident),
+        placeholders = ','.join('?' for _ in matched_ids)
+        updated = conn.execute(
+            f'UPDATE records SET confirmed=1, confirmation_id=? WHERE confirmed=0 AND id IN ({placeholders})',
+            (confirmation_id, *matched_ids),
         )
-        c.commit()
-        confirmation = c.execute('SELECT * FROM confirmations WHERE id=?', (confirmation_id,)).fetchone()
-        remaining = history_from_conn(c)
+        if updated.rowcount != len(matched_ids):
+            conn.execute('ROLLBACK')
+            raise ValueError('この顧客の未確定記録はありません。')
+        conn.execute('COMMIT')
+        confirmation = conn.execute('SELECT * FROM confirmations WHERE id=?', (confirmation_id,)).fetchone()
+        remaining = history_from_conn(conn)
+    except Exception:
+        try:
+            conn.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
     return dict(
         ok=True,
         confirmation=dict(
