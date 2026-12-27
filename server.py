@@ -1160,25 +1160,30 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 })
         return self.reply(416, b'', content_type, {'Content-Range': f'bytes */{size}'})
 
-    def serve_cleaning_sort(self, path, record=False, cancel=False, confirm=False, group=False, customer=False, outbound_customer=False):
+    def serve_cleaning_sort(self, path, record=False, cancel=False, confirm=False, group=False, customer=False, outbound_customer=False, factory_set=False):
         from urllib.parse import parse_qs, urlparse
         query = parse_qs(urlparse(self.path).query)
         with closing(connect()) as c:
             user=self.session_user(c)
+            factory_page = path == '/factory-flags'
+            factory_api = str(path).startswith('/api/factory-flags')
+            login_text = 'ログインしてから工場フラグを開いてください。' if factory_page or factory_api else 'ログインしてからクリーニング仕分けを開いてください。'
             if not user:
-                if path in ('/cleaning-sort','/cleaning-sort/outbound'):
-                    return self.reply(401, 'ログインしてからクリーニング仕分けを開いてください。', 'text/plain; charset=utf-8')
-                return self.reply(401, {'error':'ログインしてからクリーニング仕分けを開いてください。'})
+                if path in ('/cleaning-sort','/cleaning-sort/outbound','/factory-flags'):
+                    return self.reply(401, login_text, 'text/plain; charset=utf-8')
+                return self.reply(401, {'error': login_text})
             if user['must_change'] or not cleaning_sort.can_open(user):
-                if path in ('/cleaning-sort','/cleaning-sort/outbound'):
+                if path in ('/cleaning-sort','/cleaning-sort/outbound','/factory-flags'):
                     return self.reply(403, '最初に仮パスワードを変更してください。', 'text/plain; charset=utf-8')
                 return self.reply(403, {'error':'最初に仮パスワードを変更してください。'})
             if path=='/cleaning-sort':
                 return self.reply(200, (ROOT/'cleaning-sort.html').read_bytes(), 'text/html; charset=utf-8')
             if path=='/cleaning-sort/outbound':
                 return self.reply(200, (ROOT/'cleaning-sort-outbound.html').read_bytes(), 'text/html; charset=utf-8')
+            if path=='/factory-flags':
+                return self.reply(200, (ROOT/'factory-flags.html').read_bytes(), 'text/html; charset=utf-8')
             try:
-                mutating = record or cancel or confirm or group or customer or outbound_customer
+                mutating = record or cancel or confirm or group or customer or outbound_customer or factory_set
                 if path=='/api/cleaning-sort/history' and not mutating:
                     return self.reply(200, cleaning_sort.history(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/match' and not mutating:
@@ -1199,6 +1204,10 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     return self.reply(200, cleaning_sort.list_sites(c, user, (query.get('customer_id') or [None])[0]), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/departments' and not mutating:
                     return self.reply(200, cleaning_sort.list_departments(c, RENTAL_DB, user, (query.get('customer_id') or [None])[0], (query.get('site_id') or [None])[0]), headers={'Cache-Control':'no-store'})
+                if path=='/api/factory-flags' and not mutating:
+                    return self.reply(200, cleaning_sort.factory_flag_list(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c, user), headers={'Cache-Control':'no-store'})
+                if path=='/api/factory-flags/lookup' and not mutating:
+                    return self.reply(200, cleaning_sort.factory_flag_lookup(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c, user, (query.get('barcode') or [''])[0]), headers={'Cache-Control':'no-store'})
                 length=int(self.headers.get('Content-Length') or 0)
                 if not 0<length<=10000: raise ValueError('送信する内容を確認してください。')
                 body=json.loads(self.rfile.read(length))
@@ -1241,6 +1250,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     if action=='clear':
                         return self.reply(200, cleaning_sort.clear_outbound_customer(CLEANING_SORT_DB, user))
                     raise ValueError('顧客の操作を確認してください。')
+                if factory_set:
+                    return self.reply(200, cleaning_sort.factory_flag_set(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c, user, body.get('barcode'), body.get('status')))
                 return self.reply(404, {'error':'見つかりません。'})
             except PermissionError as e:
                 return self.reply(403, {'error':str(e)})
@@ -1793,7 +1804,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if path in ('/rental','/rental/uniforms','/rental/wearers','/rental/transfers','/rental/transfer-schedules','/rental/rental-fees','/rental/app.js','/rental/style.css','/api/rental/catalog','/api/rental/records','/api/rental/organization','/api/rental/wearer_roster','/api/rental/wearer_roster.xlsx','/api/rental/wearer_transfers','/api/rental/unit_transfer_lookup','/api/rental/rental_fees'):return self.serve_rental(path)
         if path=='/inbound-outbound':
             return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': '/cleaning-sort'})
-        if path in ('/cleaning-sort','/cleaning-sort/outbound','/api/cleaning-sort/history','/api/cleaning-sort/match','/api/cleaning-sort/confirmations','/api/cleaning-sort/group-inbound','/api/cleaning-sort/inbound-customer','/api/cleaning-sort/outbound-customer','/api/cleaning-sort/outbound-compare','/api/cleaning-sort/customers','/api/cleaning-sort/sites','/api/cleaning-sort/departments'):return self.serve_cleaning_sort(path)
+        if path in ('/cleaning-sort','/cleaning-sort/outbound','/factory-flags','/api/cleaning-sort/history','/api/cleaning-sort/match','/api/cleaning-sort/confirmations','/api/cleaning-sort/group-inbound','/api/cleaning-sort/inbound-customer','/api/cleaning-sort/outbound-customer','/api/cleaning-sort/outbound-compare','/api/cleaning-sort/customers','/api/cleaning-sort/sites','/api/cleaning-sort/departments','/api/factory-flags','/api/factory-flags/lookup'):return self.serve_cleaning_sort(path)
         if path == '/api/contact-note': return self.serve_personal_note(shared=True)
         if path == '/api/personal-formats': return self.serve_personal_formats()
         if path == '/api/personal-note': return self.serve_personal_note()
@@ -2160,7 +2171,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if path in ('/mark-guide', '/mark-guide/video.mp4', '/mark-guide/demo.mp4',
                     '/mark-guide/shift.mp4', '/mark-guide/crimp.mp4', '/mark-guide/subtitles.vtt'):
             return self.serve_mark_guide(path)
-        if path in ('/cleaning-sort.js', '/cleaning-sort.css'):
+        if path in ('/cleaning-sort.js', '/cleaning-sort.css', '/factory-flags.js', '/factory-flags.css'):
             files[path] = path[1:]
         if path in ('/estimates', '/estimates.js', '/estimates.css'):
             with closing(connect()) as c:
@@ -2216,6 +2227,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if route == '/api/cleaning-sort/group-inbound':return self.serve_cleaning_sort(route, group=True)
         if route == '/api/cleaning-sort/inbound-customer':return self.serve_cleaning_sort(route, customer=True)
         if route == '/api/cleaning-sort/outbound-customer':return self.serve_cleaning_sort(route, outbound_customer=True)
+        if route == '/api/factory-flags/set':return self.serve_cleaning_sort(route, factory_set=True)
         if route == '/api/rental/save':return self.serve_rental(route,save=True)
         if route == '/api/rental/wearer_leave':return self.serve_rental(route,leave=True)
         if route == '/api/rental/wearer_leave_batch':return self.serve_rental(route,leave_batch=True)

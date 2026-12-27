@@ -21,6 +21,21 @@ SCOPE_LOCKED = '範囲を解除してから切り替えてください。'
 MISMATCH = '点数とバーコードの中身が一致していないため、確定できません。'
 SCOPE_LEVELS = ('customer', 'site', 'department')
 CONFIRMED_CANCEL = '確定済みの記録は取り消せません。'
+FACTORY_FLAG_STATES = (
+    '工場入荷',
+    '染み抜き',
+    '染み抜き完了',
+    '修理中',
+    '修理完了',
+    '破損交換',
+    '履歴無し',
+    '客先',
+)
+FACTORY_FLAG_NONE = '履歴無し'
+FACTORY_FLAG_INBOUND = '工場入荷'
+FACTORY_FLAG_CUSTOMER = '客先'
+FACTORY_FLAG_FLOW = '履歴無し → 工場入荷 → 染み抜き → 染み抜き完了 → 修理中 → 修理完了または破損交換 → 客先'
+INVALID_FACTORY_FLAG = '工場フラグの状態を確認してください。'
 MIGRATION_KEY = 'inbound_outbound'
 GROUP_CATEGORIES = ('レンタル', 'リース', 'CL')
 SCHEMA = """
@@ -105,6 +120,12 @@ CREATE TABLE IF NOT EXISTS outbound_customer(
   site_id TEXT NOT NULL DEFAULT '',
   site_name TEXT NOT NULL DEFAULT '',
   department TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS factory_flags(
+  barcode TEXT PRIMARY KEY,
+  status TEXT NOT NULL,
+  product_name TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL DEFAULT ''
 );
 """
@@ -556,6 +577,8 @@ def _upgrade_records(conn):
         conn.execute("ALTER TABLE records ADD COLUMN site_id TEXT NOT NULL DEFAULT ''")
     if 'department' not in columns:
         conn.execute("ALTER TABLE records ADD COLUMN department TEXT NOT NULL DEFAULT ''")
+    if 'factory_flag_before' not in columns:
+        conn.execute('ALTER TABLE records ADD COLUMN factory_flag_before TEXT')
     conn.execute('UPDATE records SET confirmed=0 WHERE confirmed IS NULL')
 
 
@@ -1146,6 +1169,60 @@ def _set_outbound_customer_from_found(conn, user_id, found, outbound_customer):
     return outbound_customer
 
 
+def _normalize_factory_flag(value):
+    status = _text(value)
+    return status if status in FACTORY_FLAG_STATES else FACTORY_FLAG_NONE
+
+
+def _factory_flag_of(conn, barcode):
+    row = conn.execute(
+        'SELECT status FROM factory_flags WHERE barcode=?',
+        (_text(barcode),),
+    ).fetchone()
+    if not row:
+        return FACTORY_FLAG_NONE
+    return _normalize_factory_flag(row['status'])
+
+
+def _write_factory_flag(conn, barcode, status, product_name=''):
+    code = _text(barcode)
+    next_status = _normalize_factory_flag(status)
+    name = _text(product_name)
+    conn.execute(
+        'INSERT INTO factory_flags(barcode, status, product_name, updated_at) VALUES(?,?,?,?) '
+        'ON CONFLICT(barcode) DO UPDATE SET '
+        'status=excluded.status, '
+        "product_name=CASE WHEN excluded.product_name!='' THEN excluded.product_name ELSE factory_flags.product_name END, "
+        'updated_at=excluded.updated_at',
+        (code, next_status, name, _now()),
+    )
+
+
+def _apply_factory_flag_on_new_record(conn, row, found):
+    previous = _factory_flag_of(conn, row['barcode'])
+    conn.execute(
+        'UPDATE records SET factory_flag_before=? WHERE id=?',
+        (previous, row['id']),
+    )
+    next_status = FACTORY_FLAG_INBOUND if row['direction'] == '入荷' else FACTORY_FLAG_CUSTOMER
+    _write_factory_flag(
+        conn,
+        row['barcode'],
+        next_status,
+        (found or {}).get('product_name') or row['product_name'],
+    )
+
+
+def _restore_factory_flag_on_cancel(conn, row):
+    keys = row.keys()
+    previous = _normalize_factory_flag(row['factory_flag_before'] if 'factory_flag_before' in keys else '')
+    current = _factory_flag_of(conn, row['barcode'])
+    if row['direction'] == '入荷' and current == FACTORY_FLAG_INBOUND:
+        _write_factory_flag(conn, row['barcode'], previous, row['product_name'])
+    elif row['direction'] == '出荷' and current == FACTORY_FLAG_CUSTOMER:
+        _write_factory_flag(conn, row['barcode'], previous, row['product_name'])
+
+
 def _record_inbound(path, user, found):
     now = _now()
     user_id = _user_id(user)
@@ -1185,6 +1262,7 @@ def _record_inbound(path, user, found):
             payload = _duplicate_payload(conn, existing, group, inbound_customer)
             conn.execute('COMMIT')
             return payload
+        _apply_factory_flag_on_new_record(conn, row, found)
         inbound_customer = _set_inbound_customer_from_found(conn, user_id, found, inbound_customer)
         if group['active']:
             customer_id = _int_or_none(found.get('customer_id'))
@@ -1238,6 +1316,7 @@ def _record_outbound(path, user, found):
             payload = _duplicate_payload(conn, existing, group, inbound_customer, outbound_customer)
             conn.execute('COMMIT')
             return payload
+        _apply_factory_flag_on_new_record(conn, row, found)
         outbound_customer = _set_outbound_customer_from_found(conn, user_id, found, outbound_customer)
         payload = _stored_payload(conn, row, group, inbound_customer, outbound_customer)
         conn.execute('COMMIT')
@@ -1845,6 +1924,7 @@ def cancel(path, user, record_id):
                 row['recorded_at'],
             ),
         )
+        _restore_factory_flag_on_cancel(conn, row)
         conn.execute('COMMIT')
         payload = dict(ok=True, id=ident)
         payload.update(_counts(conn))
@@ -2185,6 +2265,98 @@ def confirmations(path):
     with closing(_connect(path)) as c:
         rows = c.execute('SELECT * FROM confirmations ORDER BY id DESC').fetchall()
         return [dict(row) for row in rows]
+
+
+def factory_flag_of(path, barcode):
+    with closing(_connect(path)) as c:
+        return _factory_flag_of(c, barcode)
+
+
+def factory_flag_before(path, record_id):
+    with closing(_connect(path)) as c:
+        row = c.execute('SELECT factory_flag_before FROM records WHERE id=?', (int(record_id),)).fetchone()
+        if not row:
+            return None
+        return row['factory_flag_before']
+
+
+def factory_flag_lookup(path, rental_path, stock_path, desk, user, barcode):
+    if not can_open(user):
+        raise PermissionError('ログインしてから工場フラグを開いてください。')
+    found = lookup_barcode(rental_path, stock_path, desk, barcode)
+    if not found:
+        raise ValueError(NOT_FOUND)
+    payload = dict(
+        barcode=found['barcode'],
+        product_name=found['product_name'],
+        factory_flag=_factory_flag_from_path(path, found['barcode']),
+    )
+    return _payload_with_display_name(payload, rental_path, stock_path, desk)
+
+
+def _factory_flag_from_path(path, barcode):
+    with closing(_connect(path)) as c:
+        return _factory_flag_of(c, barcode)
+
+
+def factory_flag_list(path, rental_path=None, stock_path=None, desk=None, user=None):
+    if user is not None and not can_open(user):
+        raise PermissionError('ログインしてから工場フラグを開いてください。')
+    with closing(_connect(path)) as c:
+        rows = c.execute(
+            'SELECT barcode, status, product_name FROM factory_flags ORDER BY barcode'
+        ).fetchall()
+    items = [
+        dict(
+            barcode=row['barcode'],
+            product_name=row['product_name'],
+            factory_flag=_normalize_factory_flag(row['status']),
+        )
+        for row in rows
+    ]
+    items = _rows_with_display_names(items, rental_path, stock_path, desk)
+    groups = {status: [] for status in FACTORY_FLAG_STATES}
+    cleaned = []
+    for item in items:
+        row = dict(
+            barcode=item.get('barcode') or '',
+            product_name=item.get('product_name') or '',
+            factory_flag=_normalize_factory_flag(item.get('factory_flag')),
+        )
+        cleaned.append(row)
+        groups[row['factory_flag']].append(row)
+    return dict(rows=cleaned, groups=groups, states=list(FACTORY_FLAG_STATES), flow=FACTORY_FLAG_FLOW)
+
+
+def factory_flag_set(path, rental_path, stock_path, desk, user, barcode, status):
+    if not can_open(user):
+        raise PermissionError('ログインしてから工場フラグを開いてください。')
+    next_status = _text(status)
+    if next_status not in FACTORY_FLAG_STATES:
+        raise ValueError(INVALID_FACTORY_FLAG)
+    found = lookup_barcode(rental_path, stock_path, desk, barcode)
+    if not found:
+        raise ValueError(NOT_FOUND)
+    conn = _connect_immediate(path)
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        _write_factory_flag(conn, found['barcode'], next_status, found.get('product_name') or '')
+        conn.execute('COMMIT')
+    except Exception:
+        try:
+            conn.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
+    payload = dict(
+        ok=True,
+        barcode=found['barcode'],
+        product_name=found['product_name'],
+        factory_flag=next_status,
+    )
+    return _payload_with_display_name(payload, rental_path, stock_path, desk)
 
 
 def rental_snapshot(rental_path):

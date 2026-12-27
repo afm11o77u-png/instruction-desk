@@ -1,0 +1,159 @@
+'use strict'
+/**
+ * 工場フラグ画面の jsdom テスト（ダミー応答のみ）。
+ */
+const assert = require('assert')
+const fs = require('fs')
+const path = require('path')
+const { JSDOM } = require('jsdom')
+
+const ROOT = path.join(__dirname, '..')
+const HTML = fs.readFileSync(path.join(ROOT, 'factory-flags.html'), 'utf8')
+const SRC = fs.readFileSync(path.join(ROOT, 'factory-flags.js'), 'utf8')
+const INDEX = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
+const SWITCHER = fs.readFileSync(path.join(ROOT, 'workspace-switcher.js'), 'utf8')
+const FLOW = '履歴無し → 工場入荷 → 染み抜き → 染み抜き完了 → 修理中 → 修理完了または破損交換 → 客先'
+const STATES = ['工場入荷', '染み抜き', '染み抜き完了', '修理中', '修理完了', '破損交換', '履歴無し', '客先']
+
+function jsonResponse(status, body) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+  }
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+async function openPage() {
+  const flags = {}
+  const listed = []
+  const setCalls = []
+  const lookupCalls = []
+  const dom = new JSDOM(HTML, {
+    url: 'http://127.0.0.1/factory-flags',
+    runScripts: 'dangerously',
+    pretendToBeVisual: true,
+  })
+  const { window } = dom
+  window.fetch = async (url, options = {}) => {
+    const href = String(url)
+    if (href === '/api/me') {
+      return jsonResponse(200, { user: { name: '現場担当', role: 'floor', must_change: 0 } })
+    }
+    if (href === '/api/factory-flags') {
+      const groups = {}
+      STATES.forEach((status) => {
+        groups[status] = listed.filter((row) => row.factory_flag === status)
+      })
+      return jsonResponse(200, { rows: listed.slice(), groups, states: STATES, flow: FLOW })
+    }
+    if (href.startsWith('/api/factory-flags/lookup')) {
+      const barcode = decodeURIComponent(href.split('barcode=')[1] || '')
+      lookupCalls.push(barcode)
+      if (barcode === 'NO-SUCH') {
+        return jsonResponse(400, { error: 'このバーコードは見つかりません。' })
+      }
+      return jsonResponse(200, {
+        barcode,
+        product_name: '会社表示の白衣',
+        factory_flag: flags[barcode] || '履歴無し',
+      })
+    }
+    if (href === '/api/factory-flags/set' && options.method === 'POST') {
+      const body = JSON.parse(options.body)
+      setCalls.push(body)
+      flags[body.barcode] = body.status
+      const row = { barcode: body.barcode, product_name: '会社表示の白衣', factory_flag: body.status }
+      const index = listed.findIndex((item) => item.barcode === body.barcode)
+      if (index >= 0) listed[index] = row
+      else listed.push(row)
+      return jsonResponse(200, Object.assign({ ok: true }, row))
+    }
+    throw new Error('unexpected ' + href)
+  }
+  window.eval(SRC)
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  return { window, document: window.document, flags, listed, setCalls, lookupCalls }
+}
+
+function scan(document, barcode) {
+  document.getElementById('ff-barcode').value = barcode
+  document.getElementById('ff-scan-form').dispatchEvent(new document.defaultView.Event('submit', { bubbles: true, cancelable: true }))
+}
+
+;(async () => {
+  assert.ok(INDEX.includes('data-workspace="factory"'))
+  assert.ok(INDEX.includes('工場フラグ'))
+  assert.ok(INDEX.includes('/factory-flags'))
+  assert.ok(!INDEX.includes('06　入出荷'))
+  assert.ok(!INDEX.includes('>入出荷<'))
+  assert.ok(INDEX.indexOf('data-workspace="cleaning"') < INDEX.indexOf('data-workspace="factory"'))
+  assert.ok(SWITCHER.includes("['factory','工場フラグ'"))
+  assert.ok(SWITCHER.includes("'/factory-flags','06'"))
+  assert.ok(!SWITCHER.includes("['inbound','入出荷'"))
+  assert.ok(HTML.includes(FLOW))
+  assert.ok(!HTML.includes('顧客名'))
+  assert.ok(HTML.indexOf('バーコードを読む') < HTML.indexOf('工場フラグを設定する'))
+  assert.ok(HTML.indexOf('工場フラグを設定する') < HTML.indexOf('作業の流れ'))
+  assert.ok(HTML.indexOf('作業の流れ') < HTML.indexOf('状態ごとのバーコード'))
+
+  const page = await openPage()
+  const { document } = page
+  assert.strictEqual(document.querySelector('[data-workspace-switch]').textContent, '業務を切り替える')
+  assert.strictEqual(document.querySelector('h1').textContent, '工場フラグ')
+  assert.strictEqual(document.getElementById('ff-flow').textContent, FLOW)
+  assert.strictEqual(document.getElementById('ff-flow').querySelector('button'), null)
+  assert.strictEqual(document.querySelectorAll('#ff-states button').length, 8)
+  STATES.forEach((status) => {
+    assert.ok(document.querySelector('#ff-states [data-factory-flag="' + status + '"]'))
+    assert.ok(document.querySelector('[data-factory-group="' + status + '"]'))
+  })
+  assert.ok(!document.getElementById('ff-groups').textContent.includes('顧客'))
+  assert.strictEqual(document.getElementById('ff-list-empty').hidden, false)
+
+  scan(document, 'UNIT001')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.deepStrictEqual(page.lookupCalls, ['UNIT001'])
+  assert.strictEqual(document.getElementById('ff-result').hidden, false)
+  assert.strictEqual(document.getElementById('ff-result-barcode').textContent, 'UNIT001')
+  assert.strictEqual(document.getElementById('ff-result-product').textContent, '会社表示の白衣')
+  assert.strictEqual(document.getElementById('ff-result-flag').textContent, '履歴無し')
+  assert.ok(!document.getElementById('ff-result').textContent.includes('顧客A'))
+
+  document.getElementById('ff-flow').click()
+  await delay(0)
+  assert.strictEqual(page.setCalls.length, 0)
+  assert.strictEqual(document.getElementById('ff-result-flag').textContent, '履歴無し')
+
+  for (const status of STATES) {
+    document.querySelector('#ff-states [data-factory-flag="' + status + '"]').click()
+    await delay(0)
+    await delay(0)
+    await delay(20)
+    assert.strictEqual(document.getElementById('ff-result-flag').textContent, status)
+    assert.ok(document.querySelector('[data-factory-group="' + status + '"]').textContent.includes('UNIT001'))
+    assert.ok(document.querySelector('[data-factory-group="' + status + '"]').textContent.includes('会社表示の白衣'))
+  }
+  assert.strictEqual(page.setCalls.length, 8)
+  assert.deepStrictEqual(page.setCalls.map((row) => row.status), STATES)
+  assert.strictEqual(document.getElementById('ff-list-empty').hidden, true)
+  assert.ok(!document.getElementById('ff-groups').textContent.includes('顧客A'))
+
+  scan(document, 'NO-SUCH')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(document.getElementById('ff-message').textContent, 'このバーコードは見つかりません。')
+
+  console.log('ok')
+})().catch((error) => {
+  console.error(error)
+  process.exit(1)
+})
