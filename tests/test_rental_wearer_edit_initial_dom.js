@@ -252,8 +252,8 @@ function assertRegisteredForm($, expectedStart) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261227_wearer_check_batch'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261227_wearer_check_batch'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261227_checkbox_drag_select'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261227_checkbox_drag_select'))
 
   const uniforms = await boot('/rental/uniforms?customer_id=1')
   uniforms.document.querySelector('[data-select-wearer="7"]').click()

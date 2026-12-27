@@ -52,7 +52,9 @@ html,body{height:100%}
 .units-print-bar[hidden]{display:none!important}
 .unit-check{display:inline-flex;align-items:center;margin:0}
 .unit-check input{width:auto;max-width:none;margin:0}
-td.check-cell{width:36px;text-align:center;padding-right:4px}
+td.check-cell{width:36px;text-align:center;padding-right:4px;user-select:none;-webkit-user-select:none}
+td.check-cell .unit-check,td.check-cell .unit-check input{user-select:none;-webkit-user-select:none}
+body.check-drag-selecting,body.check-drag-selecting *{user-select:none!important;-webkit-user-select:none!important}
 .uniforms-panel,.unassigned-panel{margin:24px 0;background:#fff;border:1px solid #dce6df;border-radius:12px;padding:18px 20px}
 .uniforms-panel[hidden],.unassigned-panel[hidden]{display:none!important}
 .uniforms-status-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 8px}

@@ -248,8 +248,8 @@ async function confirmNo(ctx) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261227_wearer_check_batch'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261227_wearer_check_batch'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261227_checkbox_drag_select'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261227_checkbox_drag_select'))
   assert.ok(HTML_RAW.includes('id="loan-return-confirm"'))
   assert.ok(!APP.includes("openEditor('loan', loan, loan.relation_type === '着用登録' ? 'unassign' : 'return')"))
 

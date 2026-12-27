@@ -5542,6 +5542,228 @@
     unassignedTimer = setTimeout(() => { if (tab === 'uniforms') refresh(); }, 250);
   });
   $('#unassigned-search')?.addEventListener('compositionend', () => { if (tab === 'uniforms') refresh(); });
+
+  const checkDrag = {
+    active: false,
+    moved: false,
+    suppressClick: false,
+    targetChecked: false,
+    startRow: null,
+    lastRow: null,
+    list: null,
+    scroller: null,
+    clientX: 0,
+    clientY: 0,
+    raf: 0,
+  };
+
+  function checkDragListFor(box) {
+    if (!box) return null;
+    if (box.matches('[data-roster-wearer-check]') && box.closest('#wearers-roster-rows')) {
+      return { root: $('#wearers-roster-rows'), selector: '[data-roster-wearer-check]' };
+    }
+    if (box.matches('[data-roster-loan-check]') && box.closest('#wearer-roster-dialog-loans')) {
+      return { root: $('#wearer-roster-dialog-loans'), selector: '[data-roster-loan-check]' };
+    }
+    if (box.matches('[data-unit-check]') && box.closest('#uniforms-active')) {
+      return { root: $('#uniforms-active'), selector: '[data-unit-check]' };
+    }
+    return null;
+  }
+
+  function checkDragTargetFromEvent(e) {
+    const cell = e.target && e.target.closest ? e.target.closest('td.check-cell') : null;
+    if (!cell) return null;
+    const box = cell.querySelector('input[type="checkbox"]');
+    if (!box || box.disabled) return null;
+    const list = checkDragListFor(box);
+    if (!list || !list.root) return null;
+    const row = cell.closest('tr');
+    if (!row || !list.root.contains(row)) return null;
+    return { cell, box, row, list };
+  }
+
+  function checkDragRows(list) {
+    if (!list || !list.root) return [];
+    return [...list.root.querySelectorAll('tr')].filter((tr) => tr.querySelector(list.selector));
+  }
+
+  function setCheckDragBox(box, checked) {
+    if (!box || box.disabled || box.checked === checked) return;
+    box.checked = checked;
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function applyCheckDragRange(fromRow, toRow) {
+    const rows = checkDragRows(checkDrag.list);
+    const a = rows.indexOf(fromRow);
+    const b = rows.indexOf(toRow);
+    if (a < 0 || b < 0) return;
+    const start = Math.min(a, b);
+    const end = Math.max(a, b);
+    for (let i = start; i <= end; i += 1) {
+      setCheckDragBox(rows[i].querySelector(checkDrag.list.selector), checkDrag.targetChecked);
+    }
+  }
+
+  function checkDragVisit(row) {
+    if (!checkDrag.active || !row) return;
+    if (!checkDrag.moved && row === checkDrag.startRow) return;
+    if (!checkDrag.moved) {
+      checkDrag.moved = true;
+      applyCheckDragRange(checkDrag.startRow, row);
+      checkDrag.lastRow = row;
+      return;
+    }
+    applyCheckDragRange(checkDrag.lastRow || checkDrag.startRow, row);
+    checkDrag.lastRow = row;
+  }
+
+  function checkDragRowFromNode(node) {
+    if (!checkDrag.list || !checkDrag.list.root || !node || !node.closest) return null;
+    const row = node.closest('tr');
+    if (!row || !checkDrag.list.root.contains(row)) return null;
+    if (!row.querySelector(checkDrag.list.selector)) return null;
+    return row;
+  }
+
+  function checkDragRowFromEvent(e) {
+    let fromPoint = null;
+    if (typeof document.elementFromPoint === 'function' && (e.clientX || e.clientY)) {
+      fromPoint = document.elementFromPoint(e.clientX, e.clientY);
+    }
+    return checkDragRowFromNode(fromPoint) || checkDragRowFromNode(e.target);
+  }
+
+  function checkDragScrollParent(node) {
+    let current = node;
+    while (current && current !== document.body && current !== document.documentElement) {
+      const style = window.getComputedStyle(current);
+      const overflowY = style && style.overflowY;
+      if ((overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay')
+        && current.scrollHeight > current.clientHeight + 1) {
+        return current;
+      }
+      current = current.parentElement;
+    }
+    return document.scrollingElement || document.documentElement;
+  }
+
+  function scheduleCheckDragFrame(fn) {
+    if (typeof window.requestAnimationFrame === 'function') return window.requestAnimationFrame(fn);
+    return window.setTimeout(fn, 16);
+  }
+
+  function cancelCheckDragFrame(id) {
+    if (!id) return;
+    if (typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(id);
+    else window.clearTimeout(id);
+  }
+
+  function stopCheckDragScroll() {
+    if (checkDrag.raf) {
+      cancelCheckDragFrame(checkDrag.raf);
+      checkDrag.raf = 0;
+    }
+  }
+
+  function checkDragScrollDelta(scroller) {
+    if (!scroller || typeof scroller.getBoundingClientRect !== 'function') return 0;
+    const rect = scroller.getBoundingClientRect();
+    if (!rect || rect.height <= 0) return 0;
+    const edge = 28;
+    if (checkDrag.clientY <= rect.top + edge) {
+      return -Math.max(8, Math.round((rect.top + edge - checkDrag.clientY) * 0.55));
+    }
+    if (checkDrag.clientY >= rect.bottom - edge) {
+      return Math.max(8, Math.round((checkDrag.clientY - (rect.bottom - edge)) * 0.55));
+    }
+    return 0;
+  }
+
+  function tickCheckDragScroll() {
+    checkDrag.raf = 0;
+    if (!checkDrag.active || !checkDrag.scroller) return;
+    const scroller = checkDrag.scroller;
+    const dy = checkDragScrollDelta(scroller);
+    if (!dy) return;
+    scroller.scrollTop += dy;
+    const row = checkDragRowFromEvent({
+      target: document.elementFromPoint ? document.elementFromPoint(checkDrag.clientX, checkDrag.clientY) : null,
+      clientX: checkDrag.clientX,
+      clientY: checkDrag.clientY,
+    });
+    if (row) checkDragVisit(row);
+    checkDrag.raf = scheduleCheckDragFrame(tickCheckDragScroll);
+  }
+
+  function maybeStartCheckDragScroll() {
+    if (!checkDrag.active || !checkDrag.scroller || checkDrag.raf) return;
+    if (!checkDragScrollDelta(checkDrag.scroller)) return;
+    checkDrag.raf = scheduleCheckDragFrame(tickCheckDragScroll);
+  }
+
+  function endCheckDrag() {
+    if (!checkDrag.active) return;
+    const moved = checkDrag.moved;
+    checkDrag.active = false;
+    checkDrag.moved = false;
+    checkDrag.startRow = null;
+    checkDrag.lastRow = null;
+    checkDrag.list = null;
+    checkDrag.scroller = null;
+    stopCheckDragScroll();
+    document.body.classList.remove('check-drag-selecting');
+    if (moved) {
+      checkDrag.suppressClick = true;
+      setTimeout(() => { checkDrag.suppressClick = false; }, 0);
+    }
+  }
+
+  document.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    const hit = checkDragTargetFromEvent(e);
+    if (!hit) return;
+    checkDrag.active = true;
+    checkDrag.moved = false;
+    checkDrag.suppressClick = false;
+    checkDrag.targetChecked = !hit.box.checked;
+    checkDrag.startRow = hit.row;
+    checkDrag.lastRow = hit.row;
+    checkDrag.list = hit.list;
+    checkDrag.scroller = checkDragScrollParent(hit.list.root);
+    checkDrag.clientX = e.clientX;
+    checkDrag.clientY = e.clientY;
+    document.body.classList.add('check-drag-selecting');
+  });
+  document.addEventListener('mousemove', (e) => {
+    if (!checkDrag.active) return;
+    e.preventDefault();
+    checkDrag.clientX = e.clientX;
+    checkDrag.clientY = e.clientY;
+    const row = checkDragRowFromEvent(e);
+    if (row) checkDragVisit(row);
+    maybeStartCheckDragScroll();
+  });
+  document.addEventListener('mouseover', (e) => {
+    if (!checkDrag.active) return;
+    checkDrag.clientX = e.clientX;
+    checkDrag.clientY = e.clientY;
+    const row = checkDragRowFromEvent(e);
+    if (row) checkDragVisit(row);
+  });
+  document.addEventListener('mouseup', () => { endCheckDrag(); });
+  window.addEventListener('mouseup', () => { endCheckDrag(); });
+  document.addEventListener('selectstart', (e) => {
+    if (checkDrag.active) e.preventDefault();
+  });
+  document.addEventListener('click', (e) => {
+    if (!checkDrag.suppressClick) return;
+    checkDrag.suppressClick = false;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+
   document.addEventListener('change', (e) => {
     if (e.target && e.target.matches && e.target.matches('[data-unit-check]')) syncUnitsPrintBar();
     if (e.target && e.target.matches && e.target.matches('[data-roster-wearer-check]')) syncWearerRosterBatchBar();
