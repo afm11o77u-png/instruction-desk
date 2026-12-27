@@ -68,7 +68,7 @@ class WorkspaceSwitcherLayoutSourceTest(unittest.TestCase):
         self.assertIn('border-top:1px solid #d5e3d9', separate.group(1))
 
     def test_cache_query_on_pages_that_load_the_switcher(self):
-        for name in ('index.html', 'estimates.html', 'rental_management/index.html', 'cleaning-sort.html'):
+        for name in ('index.html', 'estimates.html', 'rental_management/index.html', 'cleaning-sort.html', 'cleaning-sort-outbound.html'):
             html = (ROOT / name).read_text(encoding='utf-8')
             self.assertIn('workspace-switcher.css?v=20261227_cleaning_merge', html)
             self.assertIn('workspace-switcher.js?v=20261227_cleaning_merge', html)

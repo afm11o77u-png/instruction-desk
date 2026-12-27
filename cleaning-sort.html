@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>クリーニング仕分け | 指示書デスク</title>
+  <title>入荷 | クリーニング仕分け</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/cleaning-sort.css?v=20261228_inbound_customer">
+  <link rel="stylesheet" href="/cleaning-sort.css?v=20261228_split_pages">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261227_cleaning_merge">
   <link rel="stylesheet" href="/view-as.css">
 </head>
-<body>
+<body class="cs-inbound" data-cs-direction="入荷">
   <div class="cs-shell">
     <aside class="cs-sidebar">
       <div class="brand">
@@ -19,40 +19,36 @@
         <a class="workspace-back" href="/" data-workspace-switch>業務を切り替える</a>
         <span id="brandtitle">クリーニング仕分け</span>
       </div>
+      <nav class="cs-nav" aria-label="クリーニング仕分け">
+        <a class="cs-nav-link is-current" href="/cleaning-sort" aria-current="page">入荷</a>
+        <a class="cs-nav-link" href="/cleaning-sort/outbound">出荷</a>
+      </nav>
       <p class="cs-user" id="cs-user-name"></p>
     </aside>
     <main class="cs-main">
       <header class="cs-heading">
-        <p class="cs-eyebrow">CLEANING SORT</p>
-        <h1>クリーニング仕分け</h1>
-        <p>入荷か出荷を選んでから、バーコードをスキャンまたは入力して記録します。</p>
+        <p class="cs-eyebrow">クリーニング仕分け</p>
+        <h1>入荷</h1>
       </header>
 
-      <section class="cs-card" aria-labelledby="cs-direction-title">
-        <h2 id="cs-direction-title">1. 入荷か出荷を選ぶ</h2>
-        <div class="cs-directions" role="radiogroup" aria-label="入荷か出荷か">
-          <label><input type="radio" name="cs-direction" value="入荷"> 入荷</label>
-          <label><input type="radio" name="cs-direction" value="出荷"> 出荷</label>
-        </div>
-      </section>
-
-      <section class="cs-card" aria-labelledby="cs-scan-title">
-        <h2 id="cs-scan-title">2. バーコードを記録する</h2>
-        <div id="cs-customer-bar" class="cs-customer-bar" hidden>
+      <section class="cs-card cs-scan-card" aria-labelledby="cs-scan-title">
+        <h2 id="cs-scan-title">バーコードを記録する</h2>
+        <p class="cs-direction-mark" id="cs-direction-mark">入荷</p>
+        <div id="cs-customer-bar" class="cs-customer-bar">
           <button type="button" id="cs-customer-pick">顧客を選ぶ</button>
           <p id="cs-customer-name" class="cs-customer-name" hidden></p>
           <button type="button" id="cs-customer-clear" hidden>解除</button>
         </div>
         <form id="cs-scan-form">
           <label for="cs-barcode">バーコード
-            <input id="cs-barcode" name="barcode" autocomplete="off" inputmode="text" disabled>
+            <input id="cs-barcode" name="barcode" autocomplete="off" inputmode="text">
           </label>
-          <button type="submit" class="primary" id="cs-record" disabled>記録する</button>
+          <button type="submit" class="primary" id="cs-record">記録する</button>
           <button type="button" id="cs-group-start">グループ入荷</button>
           <button type="button" id="cs-group-clear" hidden>解除</button>
         </form>
         <p id="cs-group" class="cs-group" hidden></p>
-        <p id="cs-count" class="cs-count">未確定の点数: —</p>
+        <p id="cs-count" class="cs-count">未確定の入荷: —</p>
         <p id="cs-message" role="status"></p>
         <div id="cs-result" class="cs-result" hidden></div>
       </section>
@@ -133,7 +129,7 @@
     </div>
   </div>
   <script src="/workspace-switcher.js?v=20261227_cleaning_merge"></script>
-  <script src="/cleaning-sort.js?v=20261228_inbound_customer"></script>
+  <script src="/cleaning-sort.js?v=20261228_split_pages"></script>
   <script src="/view-as-banner.js"></script>
 </body>
 </html>

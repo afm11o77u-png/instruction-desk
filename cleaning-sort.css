@@ -14,18 +14,36 @@ button:disabled,input:disabled{opacity:.5;cursor:default}
 .workspace-back{display:block;color:#fff;text-decoration:none;border:1px solid #7caa91;border-radius:8px;padding:10px 12px;margin:12px 0;font-size:13px}
 .workspace-back:hover{background:#ffffff18}
 #brandtitle{font-size:15px;font-weight:700}
+.cs-nav{display:flex;flex-direction:column;gap:8px;margin:16px 0 0}
+.cs-nav-link{display:block;color:#f4faf6;text-decoration:none;border:1px solid #7caa91;border-radius:8px;padding:12px 14px;font-size:18px;font-weight:700}
+.cs-nav-link:hover{background:#ffffff18}
+.cs-nav-link.is-current{background:#f4faf6;color:#1e4a36;border-color:#f4faf6}
 .cs-user{margin:8px 0 0;font-size:13px;color:#d7efe0}
 .cs-main{flex:1;min-width:0;padding:28px 32px 40px}
-.cs-heading h1{margin:0 0 8px;font-size:28px}
-.cs-eyebrow{margin:0 0 6px;font-size:11px;letter-spacing:.14em;color:#719180;font-weight:700}
+.cs-heading h1{margin:0 0 8px;font-size:48px;line-height:1.15;letter-spacing:.04em}
+.cs-eyebrow{margin:0 0 6px;font-size:13px;letter-spacing:.08em;color:#719180;font-weight:700}
 .cs-card{background:#fff;border:1px solid #dce6df;border-radius:12px;padding:20px 22px;margin:18px 0}
 .cs-card h2{margin:0 0 14px;font-size:18px}
-.cs-directions{display:flex;gap:18px;flex-wrap:wrap}
-.cs-directions label{display:flex;align-items:center;gap:8px;font-weight:700}
-.cs-directions input{width:auto}
+.cs-direction-mark{margin:0 0 14px;font-size:28px;font-weight:800;letter-spacing:.06em}
 #cs-scan-form{display:flex;gap:12px;align-items:end;flex-wrap:wrap}
 #cs-scan-form label{display:flex;flex-direction:column;gap:6px;flex:1;min-width:220px;font-weight:700}
-#cs-barcode{padding:12px 14px;border:1px solid #c9d9cf;border-radius:7px;font-size:1.2rem}
+#cs-barcode{padding:12px 14px;border:2px solid #c9d9cf;border-radius:7px;font-size:1.2rem}
+body.cs-inbound{background:#f3f8f4}
+body.cs-inbound .cs-heading h1,
+body.cs-inbound .cs-direction-mark{color:#1b6b43}
+body.cs-inbound #cs-barcode{background:#e7f6ec;border-color:#2f8a57}
+body.cs-inbound .cs-scan-card{border-color:#b7d8c4;box-shadow:inset 4px 0 0 #2f8a57}
+body.cs-outbound{background:#f7f4ee}
+body.cs-outbound .cs-sidebar{background:#6a3f16}
+body.cs-outbound .workspace-back,
+body.cs-outbound .cs-nav-link{border-color:#d2b089}
+body.cs-outbound .cs-nav-link.is-current{background:#fff7ea;color:#6a3f16;border-color:#fff7ea}
+body.cs-outbound .cs-heading h1,
+body.cs-outbound .cs-direction-mark{color:#8a4b12}
+body.cs-outbound #cs-barcode{background:#fff1dc;border-color:#c47a2c}
+body.cs-outbound .cs-scan-card{border-color:#e2c49a;box-shadow:inset 4px 0 0 #c47a2c}
+body.cs-outbound .primary{background:#8a4b12;border-color:#8a4b12}
+body.cs-outbound .primary:hover{background:#6f3b0d}
 .cs-customer-bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 14px}
 .cs-customer-name{margin:0;font-weight:700}
 .cs-group{margin:10px 0 0;font-weight:700}
@@ -59,5 +77,8 @@ button.cs-confirm:disabled{background:#d5ddd8;border-color:#d5ddd8;color:#6e8177
 @media(max-width:800px){
   .cs-shell{flex-direction:column}
   .cs-sidebar{width:100%}
+  .cs-nav{flex-direction:row}
+  .cs-nav-link{flex:1;text-align:center}
   .cs-main{padding:20px 16px 32px}
+  .cs-heading h1{font-size:40px}
 }
