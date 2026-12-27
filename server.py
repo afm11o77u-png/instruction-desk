@@ -35,6 +35,7 @@ import customer_accounts
 import personal_notes
 import personal_formats
 import rental_management
+import cleaning_sort
 import common_contracts
 import workspace_config
 from requirements import METHODS, check_posting
@@ -45,6 +46,7 @@ DATA.mkdir(parents=True, exist_ok=True)
 DB = DATA / 'instructions.sqlite3'
 STOCK_DB = DATA / 'stock.sqlite3'
 RENTAL_DB = DATA / 'rental.sqlite3'
+CLEANING_SORT_DB = DATA / 'cleaning_sort.sqlite3'
 VIEW_AS_HTML_INJECT = '<link rel="stylesheet" href="/view-as.css"><script src="/view-as-banner.js"></script>'
 REQUEST_WEB_ASSET_VERSION = '20261227_contract_diagram_compact'
 REQUEST_WEB_VERSIONED_ASSETS = (
@@ -130,6 +132,7 @@ def _merge_queue_mark(ids, file_name):
 
 def initialize():
     rental_management.initialize(RENTAL_DB)
+    cleaning_sort.initialize(CLEANING_SORT_DB)
     with connect() as c:
         c.execute('PRAGMA journal_mode=WAL')
         c.execute('CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, version INTEGER NOT NULL, payload TEXT NOT NULL)')
@@ -1156,6 +1159,35 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 })
         return self.reply(416, b'', content_type, {'Content-Range': f'bytes */{size}'})
 
+    def serve_cleaning_sort(self, path, record=False, cancel=False):
+        with closing(connect()) as c:
+            user=self.session_user(c)
+            if not user:
+                if path=='/cleaning-sort':
+                    return self.reply(401, 'ログインしてからクリーニング仕分けを開いてください。', 'text/plain; charset=utf-8')
+                return self.reply(401, {'error':'ログインしてからクリーニング仕分けを開いてください。'})
+            if user['must_change'] or not cleaning_sort.can_open(user):
+                if path=='/cleaning-sort':
+                    return self.reply(403, '最初に仮パスワードを変更してください。', 'text/plain; charset=utf-8')
+                return self.reply(403, {'error':'最初に仮パスワードを変更してください。'})
+            if path=='/cleaning-sort':
+                return self.reply(200, (ROOT/'cleaning-sort.html').read_bytes(), 'text/html; charset=utf-8')
+            try:
+                if path=='/api/cleaning-sort/history' and not record and not cancel:
+                    return self.reply(200, {'rows': cleaning_sort.history(CLEANING_SORT_DB)}, headers={'Cache-Control':'no-store'})
+                length=int(self.headers.get('Content-Length') or 0)
+                if not 0<length<=10000: raise ValueError('送信する内容を確認してください。')
+                body=json.loads(self.rfile.read(length))
+                if record:
+                    return self.reply(200, cleaning_sort.record(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c, user, body.get('direction'), body.get('barcode')))
+                if cancel:
+                    return self.reply(200, cleaning_sort.cancel(CLEANING_SORT_DB, user, body.get('id')))
+                return self.reply(404, {'error':'見つかりません。'})
+            except PermissionError as e:
+                return self.reply(403, {'error':str(e)})
+            except (ValueError, json.JSONDecodeError, TypeError) as e:
+                return self.reply(400, {'error':str(e)})
+
     def serve_rental(self, path, save=False, legacy=False, reset=False, sync_wearer_contracts=None, leave=False, transfer=False, unit_transfer=False, unit_transfer_batch=False, rental_fees=False, unit_return_batch=False, leave_batch=False, transfer_batch=False):
         with closing(connect()) as c:
             user=self.session_user(c)
@@ -1700,6 +1732,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 'Content-Disposition': 'attachment; filename="instruction-desk-root.cer"',
             })
         if path in ('/rental','/rental/uniforms','/rental/wearers','/rental/transfers','/rental/transfer-schedules','/rental/rental-fees','/rental/app.js','/rental/style.css','/api/rental/catalog','/api/rental/records','/api/rental/organization','/api/rental/wearer_roster','/api/rental/wearer_roster.xlsx','/api/rental/wearer_transfers','/api/rental/unit_transfer_lookup','/api/rental/rental_fees'):return self.serve_rental(path)
+        if path in ('/cleaning-sort','/api/cleaning-sort/history'):return self.serve_cleaning_sort(path)
         if path == '/api/contact-note': return self.serve_personal_note(shared=True)
         if path == '/api/personal-formats': return self.serve_personal_formats()
         if path == '/api/personal-note': return self.serve_personal_note()
@@ -2066,6 +2099,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if path in ('/mark-guide', '/mark-guide/video.mp4', '/mark-guide/demo.mp4',
                     '/mark-guide/shift.mp4', '/mark-guide/crimp.mp4', '/mark-guide/subtitles.vtt'):
             return self.serve_mark_guide(path)
+        if path in ('/cleaning-sort.js', '/cleaning-sort.css'):
+            files[path] = path[1:]
         if path in ('/estimates', '/estimates.js', '/estimates.css'):
             with closing(connect()) as c:
                 est_user = self.session_user(c)
@@ -2114,6 +2149,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             return self.reply(403,{'error':'接続元を確認してください。'})
         if migration.is_busy() and not route.startswith('/api/migration/'):
             return self.reply(503, {'error':'移行処理の実行中です。完了するまで操作を待ってください。'})
+        if route == '/api/cleaning-sort/record':return self.serve_cleaning_sort(route, record=True)
+        if route == '/api/cleaning-sort/cancel':return self.serve_cleaning_sort(route, cancel=True)
         if route == '/api/rental/save':return self.serve_rental(route,save=True)
         if route == '/api/rental/wearer_leave':return self.serve_rental(route,leave=True)
         if route == '/api/rental/wearer_leave_batch':return self.serve_rental(route,leave_batch=True)
