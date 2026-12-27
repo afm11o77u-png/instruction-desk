@@ -170,16 +170,14 @@
   function defaultTab() {
     if (pageMode === 'uniforms') return 'uniforms';
     if (pageMode === 'wearers') return 'wearers_roster';
-    if (pageMode === 'transfer_schedules') return 'transfer_schedules';
-    if (pageMode === 'transfers') return 'transfers';
+    if (pageMode === 'transfer_schedules' || pageMode === 'transfers') return 'transfers';
     if (pageMode === 'rental_fees') return 'rental_fees';
     return 'home';
   }
   function normalizeTab(next) {
     if (pageMode === 'uniforms') return 'uniforms';
     if (pageMode === 'wearers') return 'wearers_roster';
-    if (pageMode === 'transfer_schedules') return 'transfer_schedules';
-    if (pageMode === 'transfers') return 'transfers';
+    if (pageMode === 'transfer_schedules' || pageMode === 'transfers') return 'transfers';
     if (pageMode === 'rental_fees') return 'rental_fees';
     return next === 'home' ? next : defaultTab();
   }
@@ -669,8 +667,7 @@
     const importing = location.hash === '#legacy-import';
     if (pageMode === 'uniforms') return { customerId, tab: 'uniforms', importing };
     if (pageMode === 'wearers') return { customerId, tab: 'wearers_roster', importing };
-    if (pageMode === 'transfer_schedules') return { customerId: null, tab: 'transfer_schedules', importing: false };
-    if (pageMode === 'transfers') return { customerId: null, tab: 'transfers', importing: false };
+    if (pageMode === 'transfer_schedules' || pageMode === 'transfers') return { customerId: null, tab: 'transfers', importing: false };
     if (pageMode === 'rental_fees') return { customerId, tab: 'rental_fees', importing };
     return { customerId, tab: normalizeTab(q.get('tab') || defaultTab()), importing };
   }
@@ -1552,14 +1549,12 @@
     const home = document.querySelector('.rental-menu [data-tab="home"]');
     const uniforms = document.querySelector('.rental-menu [data-tab="uniforms"]');
     const roster = document.querySelector('.rental-menu [data-tab="wearers_roster"]');
-    const transferSchedules = document.querySelector('.rental-menu [data-tab="transfer_schedules"]');
     const transfers = document.querySelector('.rental-menu [data-tab="transfers"]');
     const rentalFees = document.querySelector('.rental-menu [data-tab="rental_fees"]');
     if (home) home.setAttribute('href', id ? `/rental?customer_id=${id}&tab=home` : '/rental');
     if (uniforms) uniforms.setAttribute('href', id ? `/rental/uniforms?customer_id=${id}` : '/rental/uniforms');
     if (roster) roster.setAttribute('href', id ? `/rental/wearers?customer_id=${id}` : '/rental/wearers');
-    if (transferSchedules) transferSchedules.setAttribute('href', '/rental/transfer-schedules');
-    if (transfers) transfers.setAttribute('href', '/rental/transfers');
+    if (transfers) transfers.setAttribute('href', '/rental/transfer-schedules');
     if (rentalFees) rentalFees.setAttribute('href', id ? `/rental/rental-fees?customer_id=${id}` : '/rental/rental-fees');
     const legacy = $('#menu-legacy-import');
     if (legacy) legacy.setAttribute('href', legacyImportHref());
@@ -1952,6 +1947,7 @@
     }
     syncNavLinks();
     syncPageIdentity();
+    if (transferPage) syncTransferKindTabs();
     document.querySelectorAll('.rental-menu [data-tab]').forEach((b) => {
       const active = !importing && (wearerWorkspace ? b.dataset.tab === tab : b.dataset.tab === tab);
       b.classList.toggle('active', active);
@@ -3509,7 +3505,23 @@
     const lead = $('#transfer-list-lead');
     if (title) title.textContent = kind === 'applied' ? '異動一覧' : '異動予定';
     if (lead) lead.textContent = descriptions[kind === 'applied' ? 'transfers' : 'transfer_schedules'];
+    syncTransferKindTabs();
     renderTransferList();
+  }
+
+  function syncTransferKindTabs() {
+    const tabs = $('#transfer-kind-tabs');
+    if (!tabs) return;
+    const kind = pageMode === 'transfers' ? 'applied' : 'scheduled';
+    tabs.querySelectorAll('[data-transfer-list-kind]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.transferListKind === kind);
+    });
+  }
+
+  function switchTransferListKind(kind) {
+    const nextMode = kind === 'applied' ? 'transfers' : 'transfer_schedules';
+    if (pageMode === nextMode) return;
+    switchPageMode(nextMode);
   }
 
   function renderTransferList() {
@@ -5429,6 +5441,9 @@
       renderUniformsPanel();
       syncUnitsPrintBar();
     }
+    if (b.dataset.transferListKind) {
+      switchTransferListKind(b.dataset.transferListKind);
+    }
     if (b.dataset.detailUnit) {
       const unit = unassignedUnits.find((x) => x.id === Number(b.dataset.detailUnit))
         || unitPool.find((x) => x.id === Number(b.dataset.detailUnit));
@@ -5473,7 +5488,7 @@
     e.preventDefault();
     openLegacyImport();
   });
-  document.querySelectorAll('.rental-menu a[data-tab="home"], .rental-menu a[data-tab="uniforms"], .rental-menu a[data-tab="wearers_roster"], .rental-menu a[data-tab="transfer_schedules"], .rental-menu a[data-tab="transfers"], .rental-menu a[data-tab="rental_fees"]').forEach((link) => {
+  document.querySelectorAll('.rental-menu a[data-tab="home"], .rental-menu a[data-tab="uniforms"], .rental-menu a[data-tab="wearers_roster"], .rental-menu a[data-tab="transfers"], .rental-menu a[data-tab="rental_fees"]').forEach((link) => {
     link.addEventListener('click', (e) => {
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       e.preventDefault();
@@ -5481,8 +5496,7 @@
       switchPageMode(
         tabName === 'uniforms' ? 'uniforms'
           : tabName === 'wearers_roster' ? 'wearers'
-          : tabName === 'transfer_schedules' ? 'transfer_schedules'
-          : tabName === 'transfers' ? 'transfers'
+          : tabName === 'transfers' ? 'transfer_schedules'
           : tabName === 'rental_fees' ? 'rental_fees'
           : 'overview'
       );

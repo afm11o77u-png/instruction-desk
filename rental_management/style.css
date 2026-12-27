@@ -85,6 +85,7 @@ body.check-drag-selecting,body.check-drag-selecting *{user-select:none!important
 #wearer-leave-error,#wearer-transfer-error{min-height:1.2em;white-space:pre-wrap}
 #transfer-workspace{margin-top:8px}
 #transfer-workspace[hidden]{display:none!important}
+#transfer-kind-tabs{margin-top:4px}
 .badge.returned-badge{background:#e8eee9;color:#5d7266;margin-left:6px}
 .badge.discarded-badge{background:#f3e4e1;color:#8a3d32;margin-left:6px}
 .uniforms-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:end}
