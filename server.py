@@ -1164,15 +1164,17 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         with closing(connect()) as c:
             user=self.session_user(c)
             if not user:
-                if path=='/cleaning-sort':
+                if path in ('/cleaning-sort','/cleaning-sort/outbound'):
                     return self.reply(401, 'ログインしてからクリーニング仕分けを開いてください。', 'text/plain; charset=utf-8')
                 return self.reply(401, {'error':'ログインしてからクリーニング仕分けを開いてください。'})
             if user['must_change'] or not cleaning_sort.can_open(user):
-                if path=='/cleaning-sort':
+                if path in ('/cleaning-sort','/cleaning-sort/outbound'):
                     return self.reply(403, '最初に仮パスワードを変更してください。', 'text/plain; charset=utf-8')
                 return self.reply(403, {'error':'最初に仮パスワードを変更してください。'})
             if path=='/cleaning-sort':
                 return self.reply(200, (ROOT/'cleaning-sort.html').read_bytes(), 'text/html; charset=utf-8')
+            if path=='/cleaning-sort/outbound':
+                return self.reply(200, (ROOT/'cleaning-sort-outbound.html').read_bytes(), 'text/html; charset=utf-8')
             try:
                 mutating = record or cancel or confirm or group or customer
                 if path=='/api/cleaning-sort/history' and not mutating:
@@ -1762,7 +1764,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if path in ('/rental','/rental/uniforms','/rental/wearers','/rental/transfers','/rental/transfer-schedules','/rental/rental-fees','/rental/app.js','/rental/style.css','/api/rental/catalog','/api/rental/records','/api/rental/organization','/api/rental/wearer_roster','/api/rental/wearer_roster.xlsx','/api/rental/wearer_transfers','/api/rental/unit_transfer_lookup','/api/rental/rental_fees'):return self.serve_rental(path)
         if path=='/inbound-outbound':
             return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': '/cleaning-sort'})
-        if path in ('/cleaning-sort','/api/cleaning-sort/history','/api/cleaning-sort/match','/api/cleaning-sort/confirmations','/api/cleaning-sort/group-inbound','/api/cleaning-sort/inbound-customer','/api/cleaning-sort/customers'):return self.serve_cleaning_sort(path)
+        if path in ('/cleaning-sort','/cleaning-sort/outbound','/api/cleaning-sort/history','/api/cleaning-sort/match','/api/cleaning-sort/confirmations','/api/cleaning-sort/group-inbound','/api/cleaning-sort/inbound-customer','/api/cleaning-sort/customers'):return self.serve_cleaning_sort(path)
         if path == '/api/contact-note': return self.serve_personal_note(shared=True)
         if path == '/api/personal-formats': return self.serve_personal_formats()
         if path == '/api/personal-note': return self.serve_personal_note()

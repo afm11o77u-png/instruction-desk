@@ -6,6 +6,9 @@
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   }[ch]));
 
+  const PAGE_DIRECTION = document.body.dataset.csDirection === '出荷' ? '出荷' : '入荷';
+  const INBOUND_PAGE = PAGE_DIRECTION === '入荷';
+
   const scanQueue = [];
   let saving = false;
   let matchSeq = 0;
@@ -17,14 +20,17 @@
   let customersLoaded = false;
 
   function direction() {
-    return document.querySelector('input[name="cs-direction"]:checked')?.value || '';
+    return PAGE_DIRECTION;
+  }
+
+  function pageHistory(rows) {
+    return (rows || []).filter((row) => row.direction === PAGE_DIRECTION);
   }
 
   function setScanEnabled() {
-    const ready = !!direction();
-    $('#cs-barcode').disabled = !ready;
-    $('#cs-record').disabled = !ready;
-    if (ready) $('#cs-barcode').focus();
+    $('#cs-barcode').disabled = false;
+    $('#cs-record').disabled = false;
+    $('#cs-barcode').focus();
     renderCount();
     renderCustomer();
   }
@@ -44,10 +50,6 @@
   function renderCount() {
     const kind = direction();
     const node = $('#cs-count');
-    if (!kind) {
-      node.textContent = '未確定の点数: —';
-      return;
-    }
     const n = kind === '入荷' ? counts.unconfirmed_inbound : counts.unconfirmed_outbound;
     node.textContent = '未確定の' + kind + ': ' + n + '点';
   }
@@ -60,6 +62,7 @@
   }
 
   function applyGroup(data) {
+    if (!INBOUND_PAGE) return;
     if (!data || typeof data.group_inbound !== 'boolean') return;
     groupInbound = {
       active: !!data.group_inbound,
@@ -72,6 +75,7 @@
   }
 
   function applyCustomer(data) {
+    if (!INBOUND_PAGE) return;
     if (!data || !('inbound_customer_id' in data)) return;
     inboundCustomer = {
       customer_id: data.inbound_customer_id == null ? null : data.inbound_customer_id,
@@ -86,9 +90,11 @@
   }
 
   function renderGroup() {
+    if (!INBOUND_PAGE) return;
     const start = $('#cs-group-start');
     const clear = $('#cs-group-clear');
     const box = $('#cs-group');
+    if (!start || !clear || !box) return;
     start.hidden = !!groupInbound.active;
     clear.hidden = !groupInbound.active;
     if (groupInbound.active && groupInbound.customer_id != null && groupInbound.category) {
@@ -104,11 +110,13 @@
   }
 
   function renderCustomer() {
-    const inbound = direction() === '入荷' && !groupInbound.active;
+    if (!INBOUND_PAGE) return;
+    const inbound = !groupInbound.active;
     const bar = $('#cs-customer-bar');
     const pick = $('#cs-customer-pick');
     const name = $('#cs-customer-name');
     const clear = $('#cs-customer-clear');
+    if (!bar || !pick || !name || !clear) return;
     bar.hidden = !inbound;
     if (!inbound) {
       closeCustomerPopup();
@@ -186,7 +194,7 @@
   }
 
   function renderHistory(rows) {
-    historyRows = rows || [];
+    historyRows = pageHistory(rows);
     const body = $('#cs-history-rows');
     const empty = $('#cs-history-empty');
     body.innerHTML = historyRows.map((row) => (
@@ -210,6 +218,10 @@
 
   function prependHistory(row) {
     if (!row || row.duplicate) {
+      renderHistory(historyRows);
+      return;
+    }
+    if (row.direction !== PAGE_DIRECTION) {
       renderHistory(historyRows);
       return;
     }
@@ -292,15 +304,15 @@
     while (scanQueue.length) {
       const item = scanQueue.shift();
       try {
-        const row = await api('/api/cleaning-sort/record', { direction: item.direction, barcode: item.barcode });
+        const row = await api('/api/cleaning-sort/record', { direction: PAGE_DIRECTION, barcode: item.barcode });
         applyCounts(row);
         applySession(row);
         showResult(row);
         prependHistory(row);
         if (row.duplicate) {
-          showMessage(item.direction + 'はすでに未確定で格納されています。', 'ok');
+          showMessage(PAGE_DIRECTION + 'はすでに未確定で格納されています。', 'ok');
         } else {
-          showMessage(item.direction + 'を記録しました。', 'ok');
+          showMessage(PAGE_DIRECTION + 'を記録しました。', 'ok');
         }
         refreshMatch();
       } catch (error) {
@@ -320,8 +332,10 @@
         return;
       }
       $('#cs-user-name').textContent = payload.user.name || '';
-      applySession(await api('/api/cleaning-sort/group-inbound'));
-      applyCustomer(await api('/api/cleaning-sort/inbound-customer'));
+      if (INBOUND_PAGE) {
+        applySession(await api('/api/cleaning-sort/group-inbound'));
+        applyCustomer(await api('/api/cleaning-sort/inbound-customer'));
+      }
       await loadHistory();
       await loadConfirmations();
       refreshMatch();
@@ -330,83 +344,76 @@
     }
   }
 
-  document.querySelectorAll('input[name="cs-direction"]').forEach((input) => {
-    input.addEventListener('change', setScanEnabled);
-  });
+  if (INBOUND_PAGE) {
+    $('#cs-group-start').addEventListener('click', async () => {
+      try {
+        applySession(await api('/api/cleaning-sort/group-inbound', { action: 'start' }));
+        if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
+      } catch (error) {
+        showMessage(error.message, 'bad');
+      }
+    });
 
-  $('#cs-group-start').addEventListener('click', async () => {
-    try {
-      applySession(await api('/api/cleaning-sort/group-inbound', { action: 'start' }));
-      if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
-    } catch (error) {
-      showMessage(error.message, 'bad');
-    }
-  });
+    $('#cs-group-clear').addEventListener('click', async () => {
+      try {
+        applySession(await api('/api/cleaning-sort/group-inbound', { action: 'clear' }));
+        if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
+      } catch (error) {
+        showMessage(error.message, 'bad');
+      }
+    });
 
-  $('#cs-group-clear').addEventListener('click', async () => {
-    try {
-      applySession(await api('/api/cleaning-sort/group-inbound', { action: 'clear' }));
-      if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
-    } catch (error) {
-      showMessage(error.message, 'bad');
-    }
-  });
+    $('#cs-customer-pick').addEventListener('click', () => {
+      openCustomerPopup();
+    });
 
-  $('#cs-customer-pick').addEventListener('click', () => {
-    openCustomerPopup();
-  });
-
-  $('#cs-customer-close').addEventListener('click', () => {
-    closeCustomerPopup();
-    if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
-  });
-
-  $('#cs-customer-popup').addEventListener('click', (event) => {
-    if (event.target === $('#cs-customer-popup')) {
+    $('#cs-customer-close').addEventListener('click', () => {
       closeCustomerPopup();
       if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
-    }
-  });
+    });
 
-  $('#cs-customer-search').addEventListener('input', renderCustomerChoices);
+    $('#cs-customer-popup').addEventListener('click', (event) => {
+      if (event.target === $('#cs-customer-popup')) {
+        closeCustomerPopup();
+        if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
+      }
+    });
 
-  $('#cs-customer-list').addEventListener('click', async (event) => {
-    const button = event.target.closest('[data-pick-customer-id]');
-    if (!button) return;
-    try {
-      applySession(await api('/api/cleaning-sort/inbound-customer', {
-        action: 'select',
-        customer_id: Number(button.dataset.pickCustomerId),
-      }));
-      closeCustomerPopup();
-      if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
-    } catch (error) {
-      showMessage(error.message, 'bad');
-    }
-  });
+    $('#cs-customer-search').addEventListener('input', renderCustomerChoices);
 
-  $('#cs-customer-clear').addEventListener('click', async () => {
-    try {
-      applySession(await api('/api/cleaning-sort/inbound-customer', { action: 'clear' }));
-      if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
-    } catch (error) {
-      showMessage(error.message, 'bad');
-    }
-  });
+    $('#cs-customer-list').addEventListener('click', async (event) => {
+      const button = event.target.closest('[data-pick-customer-id]');
+      if (!button) return;
+      try {
+        applySession(await api('/api/cleaning-sort/inbound-customer', {
+          action: 'select',
+          customer_id: Number(button.dataset.pickCustomerId),
+        }));
+        closeCustomerPopup();
+        if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
+      } catch (error) {
+        showMessage(error.message, 'bad');
+      }
+    });
+
+    $('#cs-customer-clear').addEventListener('click', async () => {
+      try {
+        applySession(await api('/api/cleaning-sort/inbound-customer', { action: 'clear' }));
+        if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
+      } catch (error) {
+        showMessage(error.message, 'bad');
+      }
+    });
+  }
 
   $('#cs-scan-form').addEventListener('submit', (event) => {
     event.preventDefault();
-    const kind = direction();
     const barcode = $('#cs-barcode').value.trim();
-    if (!kind) {
-      showMessage('入荷か出荷を選んでください。', 'bad');
-      return;
-    }
     if (!barcode) {
       showMessage('バーコードを入力してください。', 'bad');
       return;
     }
-    scanQueue.push({ direction: kind, barcode });
+    scanQueue.push({ direction: PAGE_DIRECTION, barcode });
     $('#cs-barcode').value = '';
     $('#cs-barcode').focus();
     drainQueue();

@@ -178,6 +178,13 @@ function assertRegistry(panel, present) {
   assert.strictEqual(cleaningPage.panel.querySelector('[data-workspace-option="cleaning"]').getAttribute('href'), '/cleaning-sort')
   assertRegistry(cleaningPage.panel, false)
 
+  const outboundPage = await openPanel(user({ role: 'floor' }), { pathname: '/cleaning-sort/outbound' })
+  assert.strictEqual(outboundPage.panel.querySelector('[aria-current="page"]').dataset.workspaceOption, 'cleaning')
+  assert.strictEqual(label(outboundPage.panel, 'cleaning'), '05\u3000クリーニング仕分け')
+  assert.strictEqual(outboundPage.panel.querySelector('[data-workspace-option="cleaning"]').getAttribute('href'), '/cleaning-sort')
+  assert.ok(!keys(outboundPage.panel).includes('inbound'))
+  assertRegistry(outboundPage.panel, false)
+
   const hiddenTop = await openPanel(user({ role: 'owner', manage: 1 }), { showTop: false })
   assert.strictEqual(hiddenTop.panel.querySelector('.ws-top').hidden, true)
   let cursor = hiddenTop.window.document.activeElement
