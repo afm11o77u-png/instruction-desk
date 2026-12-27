@@ -108,6 +108,8 @@
   let rosterDialogWearer = null;
   let rosterDialogLoans = [];
   let pendingReturnLoan = null;
+  let pendingBatchReturnLoans = null;
+  let pendingBatchReturnStatus = '';
   let rosterOpsWearerId = null;
   let leaveDialogWearer = null;
   let transferDialogWearer = null;
@@ -115,7 +117,9 @@
   let unitTransferTarget = null;
   let unitTransferWearers = [];
   let unitTransferBatchMode = false;
+  let unitTransferCheckMode = false;
   let barcodeTransferQueue = [];
+  let checkedUnitTransferQueue = [];
   let rentalFeesState = null;
   let rentalFeesMonth = '';
   let rentalFeesOpenRows = new Set();
@@ -353,6 +357,11 @@
     const n = document.querySelectorAll('[data-unit-check]:checked').length;
     const hint = $('#print-labels-hint');
     if (hint) hint.textContent = n ? (n + ' 件選択中') : '行を選んで印刷できます';
+    const wearerReady = !!selectedWearerId && !!catalog.canWrite;
+    const transferBtn = $('#units-batch-transfer');
+    const returnBtn = $('#units-batch-return');
+    if (transferBtn) transferBtn.hidden = !wearerReady || uniformStatusTab !== 'in_use';
+    if (returnBtn) returnBtn.hidden = !wearerReady || (uniformStatusTab !== 'in_use' && uniformStatusTab !== 'unreturned');
   }
 
   function syncUniformsChrome() {
@@ -2485,8 +2494,33 @@
       : 'このバーコードを未返却にしますか？';
   }
 
+  function selectedUniformLoansFromChecks() {
+    const ids = new Set([...document.querySelectorAll('#uniforms-active [data-unit-check]:checked')].map((el) => Number(el.value)));
+    return (activeLoans || []).filter((loan) => ids.has(Number(loan.unit_id)));
+  }
+
+  function batchReturnConfirmMessage(loans, kind) {
+    const rows = Array.isArray(loans) ? loans : [];
+    const returns = rows.filter((loan) => loan.relation_type !== '着用登録').length;
+    const assigns = rows.filter((loan) => loan.relation_type === '着用登録').length;
+    if (kind === 'unreturned') {
+      if (returns && assigns) {
+        return '返却' + returns + '件を返却済にし、着用登録' + assigns + '件の着用解除を確定して返却済にしますか？';
+      }
+      if (assigns) return assigns + '件のバーコードの着用解除を確定して返却済にしますか？';
+      return returns + '件のバーコードを返却済にしますか？';
+    }
+    if (returns && assigns) {
+      return '返却' + returns + '件を未返却にし、着用登録' + assigns + '件の着用を解除して未返却にしますか？';
+    }
+    if (assigns) return assigns + '件のバーコードの着用を解除して未返却にしますか？';
+    return returns + '件のバーコードを未返却にしますか？';
+  }
+
   function closeLoanReturnConfirm() {
     pendingReturnLoan = null;
+    pendingBatchReturnLoans = null;
+    pendingBatchReturnStatus = '';
     const dlg = $('#loan-return-confirm');
     if (dlg && dlg.open) dlg.close();
   }
@@ -2495,6 +2529,8 @@
     if (!catalog.canWrite || !loan) return;
     if (loanStatusKind(loan) === 'returned') return;
     pendingReturnLoan = loan;
+    pendingBatchReturnLoans = null;
+    pendingBatchReturnStatus = '';
     const title = $('#loan-return-confirm-title');
     const message = $('#loan-return-confirm-message');
     const err = $('#loan-return-confirm-error');
@@ -2505,7 +2541,61 @@
     if (dlg && !dlg.open) dlg.showModal();
   }
 
+  function openBatchLoanReturnConfirm(loans) {
+    if (!catalog.canWrite || !loans || !loans.length) return;
+    pendingReturnLoan = null;
+    pendingBatchReturnLoans = loans.slice();
+    pendingBatchReturnStatus = uniformStatusTab === 'unreturned' ? 'unreturned' : 'in_use';
+    const title = $('#loan-return-confirm-title');
+    const message = $('#loan-return-confirm-message');
+    const err = $('#loan-return-confirm-error');
+    if (title) title.textContent = 'まとめて返却';
+    if (message) message.textContent = batchReturnConfirmMessage(pendingBatchReturnLoans, pendingBatchReturnStatus);
+    if (err) err.textContent = '';
+    const dlg = $('#loan-return-confirm');
+    if (dlg && !dlg.open) dlg.showModal();
+  }
+
+  async function applyBatchLoanReturnConfirm() {
+    const loans = pendingBatchReturnLoans;
+    const expected = pendingBatchReturnStatus;
+    if (!loans || !loans.length || busy) return;
+    busy = true;
+    const yes = $('#loan-return-confirm-yes');
+    const no = $('#loan-return-confirm-no');
+    if (yes) yes.disabled = true;
+    if (no) no.disabled = true;
+    const err = $('#loan-return-confirm-error');
+    if (err) err.textContent = '';
+    try {
+      await api('/api/rental/unit_return_batch', {
+        customer_id: cid(),
+        expected_status: expected,
+        items: loans.map((loan) => ({
+          id: loan.id,
+          version: loan.version,
+          barcode: loan.barcode,
+        })),
+      });
+      if (expected === 'in_use' && tab === 'uniforms') uniformStatusTab = 'unreturned';
+      notice(expected === 'in_use' ? 'まとめて未返却にしました。' : 'まとめて返却済にしました。');
+      closeLoanReturnConfirm();
+      await refresh();
+    } catch (e) {
+      if (err) err.textContent = e.message || '処理できませんでした。';
+      else error(e);
+    } finally {
+      busy = false;
+      if (yes) yes.disabled = false;
+      if (no) no.disabled = false;
+    }
+  }
+
   async function applyLoanReturnConfirm() {
+    if (pendingBatchReturnLoans && pendingBatchReturnLoans.length) {
+      await applyBatchLoanReturnConfirm();
+      return;
+    }
     const loan = pendingReturnLoan;
     if (!loan || busy) return;
     const kind = loanStatusKind(loan);
@@ -3313,6 +3403,31 @@
     const dlg = $('#unit-transfer-dialog');
     if (dlg && dlg.open) dlg.close();
     unitTransferBatchMode = false;
+    unitTransferCheckMode = false;
+    checkedUnitTransferQueue = [];
+  }
+
+  function activeUnitTransferBatchItems() {
+    return unitTransferCheckMode ? checkedUnitTransferQueue : barcodeTransferQueue;
+  }
+
+  function unitTransferTargetFromLoan(loan) {
+    const siteId = selectedWearer?.site_id || null;
+    const site = siteId ? (catalog.sites || []).find((item) => item.id === siteId) : null;
+    return {
+      unit_id: loan.unit_id,
+      loan_id: loan.id,
+      barcode: loan.barcode,
+      customer_id: loan.customer_id,
+      wearer_id: selectedWearerId,
+      wearer_name: loan.wearer_name || selectedWearer?.name || '',
+      site_id: siteId,
+      site_name: (site && site.name) || '',
+      customer_product_id: loan.customer_product_id,
+      product_id: loan.product_id,
+      custom_item_name: loan.custom_item_name || '',
+      transfer_scheduled_date: '',
+    };
   }
 
   async function loadUnitTransferWearers(siteId) {
@@ -3321,7 +3436,7 @@
     unitTransferWearers = [];
     if (!siteId) return;
     if (!unitTransferBatchMode && !unitTransferTarget) return;
-    if (unitTransferBatchMode && !barcodeTransferQueue.length) return;
+    if (unitTransferBatchMode && !activeUnitTransferBatchItems().length) return;
     const result = await records('wearers', { site_id: siteId, all: 1 });
     const currentId = unitTransferBatchMode ? null : Number(unitTransferTarget.wearer_id);
     unitTransferWearers = (result.rows || []).filter((wearer) => wearer.status !== '退職' && (currentId == null || Number(wearer.id) !== currentId));
@@ -3343,6 +3458,8 @@
       return;
     }
     unitTransferBatchMode = false;
+    unitTransferCheckMode = false;
+    checkedUnitTransferQueue = [];
     unitTransferTarget = target;
     $('#unit-transfer-summary').textContent = unitTransferSummaryText(target);
     const batchList = $('#unit-transfer-batch-list');
@@ -3367,6 +3484,8 @@
     const dlg = $('#unit-transfer-dialog');
     if (!dlg || !catalog.canWrite || !barcodeTransferQueue.length) return;
     unitTransferBatchMode = true;
+    unitTransferCheckMode = false;
+    checkedUnitTransferQueue = [];
     unitTransferTarget = barcodeTransferQueue[0];
     $('#unit-transfer-summary').textContent = '対象 ' + barcodeTransferQueue.length + '件';
     const batchList = $('#unit-transfer-batch-list');
@@ -3385,6 +3504,50 @@
     $('#unit-transfer-error').textContent = '';
     if (!dlg.open) dlg.showModal();
     $('#unit-transfer-date')?.focus();
+  }
+
+  async function openCheckedUnitTransferBatchDialog() {
+    const dlg = $('#unit-transfer-dialog');
+    if (!dlg || !catalog.canWrite) return;
+    const loans = selectedUniformLoansFromChecks().filter((loan) => loanStatusKind(loan) === 'in_use');
+    if (!loans.length) {
+      alert('対象のバーコードを選んでください。');
+      return;
+    }
+    checkedUnitTransferQueue = loans.map(unitTransferTargetFromLoan);
+    unitTransferBatchMode = true;
+    unitTransferCheckMode = true;
+    unitTransferTarget = checkedUnitTransferQueue[0];
+    $('#unit-transfer-summary').textContent = '対象 ' + checkedUnitTransferQueue.length + '件';
+    const batchList = $('#unit-transfer-batch-list');
+    if (batchList) {
+      batchList.hidden = false;
+      batchList.innerHTML = unitTransferBatchListHtml(checkedUnitTransferQueue);
+    }
+    $('#unit-transfer-date').value = todayIsoDate();
+    const siteSelect = $('#unit-transfer-site');
+    const choices = unitTransferSiteChoices(selectedCustomerId);
+    if (siteSelect) {
+      siteSelect.innerHTML = '<option value="">選択してください</option>'
+        + choices.map((site) => '<option value="' + esc(String(site.id)) + '">' + esc(site.name || '') + '</option>').join('');
+    }
+    $('#unit-transfer-wearer').innerHTML = '<option value="">選択してください</option>';
+    $('#unit-transfer-error').textContent = '';
+    if (!dlg.open) dlg.showModal();
+    $('#unit-transfer-date')?.focus();
+  }
+
+  function startCheckedUnitReturn() {
+    if (!catalog.canWrite) return;
+    const loans = selectedUniformLoansFromChecks().filter((loan) => {
+      const kind = loanStatusKind(loan);
+      return kind === 'in_use' || kind === 'unreturned';
+    });
+    if (!loans.length) {
+      alert('対象のバーコードを選んでください。');
+      return;
+    }
+    openBatchLoanReturnConfirm(loans);
   }
 
   async function openUnitTransferFromBarcode(barcode, unitId) {
@@ -3423,20 +3586,22 @@
     const siteName = (catalog.sites || []).find((site) => String(site.id) === siteValue)?.name || siteValue;
     const wearerName = unitTransferWearers.find((wearer) => String(wearer.id) === wearerValue)?.name || wearerValue;
     if (unitTransferBatchMode) {
-      if (!barcodeTransferQueue.length) return;
-      const confirmText = barcodeTransferQueue.length + '件のバーコードを' + dateValue + '付で' + siteName + 'の' + wearerName + 'へ異動します。よろしいですか？';
+      const items = activeUnitTransferBatchItems();
+      if (!items.length) return;
+      const fromChecks = unitTransferCheckMode;
+      const confirmText = items.length + '件のバーコードを' + dateValue + '付で' + siteName + 'の' + wearerName + 'へ異動します。よろしいですか？';
       if (!confirm(confirmText)) return;
       try {
         await api('/api/rental/unit_transfer_batch', {
           customer_id: cid(),
-          barcodes: barcodeTransferQueue.map((item) => item.barcode),
+          barcodes: items.map((item) => item.barcode),
           transfer_date: dateValue,
           to_site_id: siteValue,
           to_wearer_id: Number(wearerValue),
         });
         closeUnitTransferDialog();
         unitTransferBatchMode = false;
-        clearBarcodeTransferQueue();
+        if (!fromChecks) clearBarcodeTransferQueue();
         notice('異動を保存しました。');
         await refresh();
       } catch (e) {
@@ -5113,6 +5278,12 @@
       return;
     }
     printUnitLabels(picked);
+  });
+  $('#units-batch-transfer')?.addEventListener('click', () => {
+    openCheckedUnitTransferBatchDialog().catch(error);
+  });
+  $('#units-batch-return')?.addEventListener('click', () => {
+    startCheckedUnitReturn();
   });
   $('#register-unassigned')?.addEventListener('click', () => openEditor('unit'));
   $('#unassigned-search')?.addEventListener('input', (e) => {

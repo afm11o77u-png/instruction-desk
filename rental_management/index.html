@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261227_rental_fees_list">
+  <link rel="stylesheet" href="/rental/style.css?v=20261227_unit_check_batch">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261213_ws_registry">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -364,6 +364,8 @@
           <button type="button" id="idcode-skipped-open" hidden>旧データ未取込（0件）</button>
           <div id="units-print-bar" class="units-print-bar" hidden>
             <button id="print-labels" type="button">ラベル印刷</button>
+            <button id="units-batch-transfer" type="button" hidden>まとめて異動</button>
+            <button id="units-batch-return" type="button" hidden>まとめて返却</button>
             <span id="print-labels-hint" class="muted"></span>
           </div>
         </section>
@@ -680,7 +682,7 @@
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261222_sync_wearer_contracts"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
-  <script src="/rental/app.js?v=20261227_rental_fees_list"></script>
+  <script src="/rental/app.js?v=20261227_unit_check_batch"></script>
   <script src="/workspace-switcher.js?v=20261213_ws_registry"></script>
   <script src="/view-as-banner.js"></script>
 </body>

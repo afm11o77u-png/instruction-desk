@@ -48,7 +48,7 @@ html,body{height:100%}
   .customer-banner-actions{width:100%}
 }
 
-.units-print-bar{display:flex;align-items:center;gap:12px;justify-content:center;margin:0 0 16px}
+.units-print-bar{display:flex;align-items:center;gap:12px;justify-content:center;margin:0 0 16px;flex-wrap:wrap}
 .units-print-bar[hidden]{display:none!important}
 .unit-check{display:inline-flex;align-items:center;margin:0}
 .unit-check input{width:auto;max-width:none;margin:0}
