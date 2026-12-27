@@ -5247,7 +5247,7 @@
     if (b.matches && b.matches('tr[data-select-wearer]') && !e.target.closest('button, a, input, select, textarea')) {
       selectWearer(b.dataset.selectWearer);
     }
-    if (b.matches && b.matches('tr[data-roster-wearer]') && !e.target.closest('button, a, input, select, textarea, label')) {
+    if (b.matches && b.matches('tr[data-roster-wearer]') && !e.target.closest('button, a, input, select, textarea, label, td.check-cell')) {
       openWearerRosterDialog(b.dataset.rosterWearer).catch(error);
     }
     if (b.dataset.rosterDetail) {

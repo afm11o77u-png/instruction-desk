@@ -247,11 +247,14 @@ function checkedValues(boxes) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261227_checkbox_drag_release'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261227_checkbox_drag_release'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261227_wearer_check_cell'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261227_wearer_check_cell'))
+  assert.ok(HTML_RAW.includes('/workspace-switcher.css?v=20261227_cleaning_sort'))
+  assert.ok(HTML_RAW.includes('/workspace-switcher.js?v=20261227_cleaning_sort'))
   assert.ok(CSS.includes('body.check-drag-selecting'))
   assert.ok(APP.includes('data-roster-wearer-check'))
   assert.ok(APP.includes('check-drag-selecting'))
+  assert.ok(APP.includes('label, td.check-cell'))
 
   const roster = await boot('/rental/wearers?customer_id=1')
   const rosterBoxes = wearerBoxes(roster)
@@ -310,7 +313,15 @@ function checkedValues(boxes) {
   assert.ok(roster.$('#wearers-roster-batch-hint').textContent.includes('0件選択中'))
   assert.strictEqual(roster.$('#wearer-roster-dialog').open, false)
 
-  roster.document.querySelector('[data-roster-wearer="7"]').click()
+  const paddingCell = rosterBoxes[0].closest('td.check-cell')
+  fireMouse(roster, paddingCell, 'mousedown')
+  fireMouse(roster, paddingCell, 'mouseup')
+  paddingCell.click()
+  await settle()
+  assert.strictEqual(rosterBoxes[0].checked, false)
+  assert.strictEqual(roster.$('#wearer-roster-dialog').open, false)
+
+  roster.document.querySelector('[data-roster-wearer="7"] td.roster-name').click()
   await settle()
   assert.strictEqual(roster.$('#wearer-roster-dialog').open, true)
   const popupBoxes = loanBoxes(roster, '#wearer-roster-dialog-loans')

@@ -10,8 +10,8 @@ HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 CSS = (ROOT / 'rental_management' / 'style.css').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_idcode_size_keep_picker.js'
-APP_VERSION = '20261227_checkbox_drag_release'
-STYLE_VERSION = '20261227_checkbox_drag_release'
+APP_VERSION = '20261227_wearer_check_cell'
+STYLE_VERSION = '20261227_wearer_check_cell'
 
 
 def _ensure_jsdom() -> None:
