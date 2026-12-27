@@ -399,14 +399,25 @@
     const list = customers || [];
     body.innerHTML = list.map((row) => {
       const matched = !!row.matched;
-      return '<tr data-customer-id="' + esc(row.customer_id) + '">'
-        + '<td>' + esc(row.customer_name || '—') + '</td>'
-        + '<td>' + esc(row.inbound_count) + '</td>'
-        + '<td>' + esc(row.outbound_count) + '</td>'
-        + '<td class="' + (matched ? 'cs-match-ok' : 'cs-match-ng') + '">' + (matched ? '一致' : '不一致') + '</td>'
-        + '<td><button type="button" class="primary cs-confirm" data-confirm-id="' + esc(row.customer_id) + '"'
-        + (matched ? '' : ' disabled') + '>確定する</button></td>'
-        + '</tr>';
+      const products = row.products || [];
+      const productRows = products.map((item) => (
+        '<tr data-product-name="' + esc(item.product_name) + '">'
+        + '<td>' + esc(item.product_name || '—') + '</td>'
+        + '<td>' + esc(item.inbound_count) + '</td>'
+        + '<td>' + esc(item.outbound_count) + '</td>'
+        + '<td class="' + markClass(!!item.matched) + '">' + markText(!!item.matched) + '</td>'
+        + '</tr>'
+      )).join('');
+      return '<div class="cs-match-customer" data-customer-id="' + esc(row.customer_id) + '">'
+        + '<div class="cs-match-head">'
+        + '<strong>' + esc(row.customer_name || '—') + '</strong>'
+        + '<button type="button" class="primary cs-confirm" data-confirm-id="' + esc(row.customer_id) + '"'
+        + (matched ? '' : ' disabled') + '>確定する</button>'
+        + '</div>'
+        + '<div class="cs-table-wrap"><table><thead><tr>'
+        + '<th>商品名</th><th>入荷枚数</th><th>出荷枚数</th><th>判定</th>'
+        + '</tr></thead><tbody>' + productRows + '</tbody></table></div>'
+        + '</div>';
     }).join('');
     empty.hidden = !!list.length;
   }

@@ -1182,7 +1182,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if path=='/api/cleaning-sort/history' and not mutating:
                     return self.reply(200, cleaning_sort.history(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/match' and not mutating:
-                    return self.reply(200, cleaning_sort.match_customers(CLEANING_SORT_DB, RENTAL_DB), headers={'Cache-Control':'no-store'})
+                    return self.reply(200, cleaning_sort.match_customers(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/confirmations' and not mutating:
                     return self.reply(200, {'rows': cleaning_sort.confirmations(CLEANING_SORT_DB)}, headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/group-inbound' and not mutating:

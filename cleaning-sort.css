@@ -78,6 +78,10 @@ th{background:#eef4ef;font-size:12px;color:#52715f}
 .cs-empty{color:#6e8177}
 .cs-match-ok{color:#236c4a;font-weight:700}
 .cs-match-ng{color:#943e32;font-weight:700}
+.cs-match-customer{margin:0 0 16px}
+.cs-match-customer:last-child{margin-bottom:0}
+.cs-match-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px}
+.cs-match-head strong{font-size:16px}
 button.cs-confirm:disabled{background:#d5ddd8;border-color:#d5ddd8;color:#6e8177;opacity:1}
 [hidden]{display:none!important}
 @media(max-width:800px){
