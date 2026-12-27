@@ -1913,7 +1913,7 @@ def _latest_customer_name(rows, customer_id):
     return latest['customer_name'] or ''
 
 
-def match_customers(path, rental_path=None):
+def match_customers(path, rental_path=None, stock_path=None, desk=None):
     """未確定の入荷・出荷を顧客IDごとに突き合わせる。記録の保存とは別処理。"""
     with closing(_connect(path)) as c:
         rows = c.execute(
@@ -1930,7 +1930,11 @@ def match_customers(path, rental_path=None):
         c.commit()
         customers = []
         for customer_id, items in grouped.items():
-            customers.append(_match_from_rows(customer_id, _latest_customer_name(items, customer_id), items))
+            status = _match_from_rows(customer_id, _latest_customer_name(items, customer_id), items)
+            status['products'] = _count_products_from_rows(
+                _rows_with_display_names(items, rental_path, stock_path, desk)
+            )
+            customers.append(status)
         customers.sort(key=lambda item: (item['customer_name'] or '', item['customer_id'] or 0))
         return dict(customers=customers)
 
@@ -1961,6 +1965,31 @@ def _empty_outbound_compare():
         inbound_barcodes=[],
         outbound_barcodes=[],
     )
+
+
+def _count_products_from_rows(rows):
+    inbound_rows = [row for row in rows if row['direction'] == '入荷']
+    outbound_rows = [row for row in rows if row['direction'] == '出荷']
+    products = {}
+    for row in inbound_rows:
+        key = _product_key(row)
+        products.setdefault(key, dict(inbound=0, outbound=0))
+        products[key]['inbound'] += 1
+    for row in outbound_rows:
+        key = _product_key(row)
+        products.setdefault(key, dict(inbound=0, outbound=0))
+        products[key]['outbound'] += 1
+    product_rows = []
+    for name in sorted(products):
+        inbound = products[name]['inbound']
+        outbound = products[name]['outbound']
+        product_rows.append(dict(
+            product_name=name,
+            inbound_count=inbound,
+            outbound_count=outbound,
+            matched=inbound == outbound,
+        ))
+    return product_rows
 
 
 def _compare_from_rows(rows):

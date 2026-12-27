@@ -369,20 +369,31 @@ async function openPage(options = {}) {
       matchCalls.push(Date.now())
       if (matchHold) await matchHold
       const grouped = {}
-      history.filter((row) => !cancelled.includes(row.id)).forEach((row) => {
+      history.filter((row) => !cancelled.includes(row.id) && !row.confirmed).forEach((row) => {
         const key = String(row.customer_id)
         grouped[key] = grouped[key] || {
           customer_id: row.customer_id,
           customer_name: row.customer_name,
           inbound: [],
           outbound: [],
+          products: {},
         }
         if (row.direction === '入荷') grouped[key].inbound.push(row.barcode)
         else grouped[key].outbound.push(row.barcode)
+        const product = row.product_name || '—'
+        grouped[key].products[product] = grouped[key].products[product] || { inbound: 0, outbound: 0 }
+        if (row.direction === '入荷') grouped[key].products[product].inbound += 1
+        else grouped[key].products[product].outbound += 1
       })
       const list = Object.values(grouped).map((row) => {
         const inbound = row.inbound.slice().sort()
         const outboundRows = row.outbound.slice().sort()
+        const products = Object.keys(row.products).sort().map((name) => ({
+          product_name: name,
+          inbound_count: row.products[name].inbound,
+          outbound_count: row.products[name].outbound,
+          matched: row.products[name].inbound === row.products[name].outbound,
+        }))
         return {
           customer_id: row.customer_id,
           customer_name: row.customer_name,
@@ -391,6 +402,7 @@ async function openPage(options = {}) {
           inbound_barcodes: inbound,
           outbound_barcodes: outboundRows,
           matched: inbound.length > 0 && inbound.join('\0') === outboundRows.join('\0'),
+          products,
         }
       })
       return jsonResponse(200, { customers: customers.length ? customers : list })
@@ -632,6 +644,14 @@ function mixedHistory() {
   assert.ok(outboundPage.outboundApiCalls.includes('/api/cleaning-sort/outbound-customer'))
   assert.ok(outboundPage.document.getElementById('cs-count').textContent.includes('未確定の出荷: 0点'))
   assert.ok(!outboundPage.document.getElementById('cs-history-rows').textContent.includes('UNIT001'))
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  const beforeOutbound = outboundPage.document.querySelector('#cs-match-rows [data-customer-id="1"] [data-product-name="白衣"]')
+  assert.ok(beforeOutbound)
+  assert.ok(beforeOutbound.textContent.includes('2'))
+  assert.ok(beforeOutbound.textContent.includes('0'))
+  assert.ok(beforeOutbound.textContent.includes('×'))
   scan(outboundPage.document, 'UNIT001')
   await delay(0)
   await delay(0)
@@ -644,7 +664,10 @@ function mixedHistory() {
   const mismatchButton = outboundPage.document.querySelector('[data-confirm-id="1"]')
   assert.ok(mismatchButton)
   assert.strictEqual(mismatchButton.disabled, true)
-  assert.ok(outboundPage.document.getElementById('cs-match-rows').textContent.includes('不一致'))
+  const mismatchShirt = outboundPage.document.querySelector('#cs-match-rows [data-customer-id="1"] [data-product-name="白衣"]')
+  assert.ok(mismatchShirt.textContent.includes('2'))
+  assert.ok(mismatchShirt.textContent.includes('1'))
+  assert.ok(mismatchShirt.textContent.includes('×'))
 
   const historyRows = [...outboundPage.document.querySelectorAll('#cs-history-rows tr')]
   historyRows[0].querySelector('[data-cancel-id]').click()
@@ -665,7 +688,9 @@ function mixedHistory() {
   const matchButton = outboundPage.document.querySelector('[data-confirm-id="1"]')
   assert.ok(matchButton)
   assert.strictEqual(matchButton.disabled, false)
-  assert.ok(outboundPage.document.getElementById('cs-match-rows').textContent.includes('一致'))
+  const matchedShirt = outboundPage.document.querySelector('#cs-match-rows [data-customer-id="1"] [data-product-name="白衣"]')
+  assert.ok(matchedShirt.textContent.includes('2'))
+  assert.ok(matchedShirt.textContent.includes('◎'))
   matchButton.click()
   await delay(0)
   await delay(0)
@@ -1211,6 +1236,70 @@ function mixedHistory() {
   await delay(20)
   assert.ok(outboundDisplay.document.getElementById('cs-outbound-barcode-rows').textContent.includes('顧客Aの白衣'))
   assert.ok(!outboundDisplay.document.getElementById('cs-outbound-barcode-rows').textContent.includes('顧客Bの白衣'))
+  const displayMatch = outboundDisplay.document.querySelector('#cs-match-rows [data-customer-id="1"] [data-product-name="顧客Aの白衣"]')
+  assert.ok(displayMatch)
+  assert.ok(displayMatch.textContent.includes('2'))
+  assert.ok(displayMatch.textContent.includes('1'))
+  assert.ok(displayMatch.textContent.includes('×'))
+  assert.ok(!outboundDisplay.document.getElementById('cs-match-rows').textContent.includes('顧客Bの白衣'))
+
+  const countMatchBarcodeMiss = await openPage({
+    page: 'outbound',
+    history: [
+      {
+        id: 61,
+        barcode: 'UNIT001',
+        direction: '入荷',
+        recorded_at: '2026-12-01 10:00:00',
+        customer_id: 1,
+        customer_name: '顧客A',
+        wearer_name: '着用者A',
+        product_name: '白衣',
+        size: 'M',
+        site_name: '札幌店',
+        confirmed: false,
+      },
+      {
+        id: 62,
+        barcode: 'UNIT002',
+        direction: '出荷',
+        recorded_at: '2026-12-01 11:00:00',
+        customer_id: 1,
+        customer_name: '顧客A',
+        wearer_name: '着用者B',
+        product_name: '白衣',
+        size: 'M',
+        site_name: '札幌店',
+        confirmed: false,
+      },
+      {
+        id: 63,
+        barcode: 'UNITP01',
+        direction: '出荷',
+        recorded_at: '2026-12-01 11:01:00',
+        customer_id: 1,
+        customer_name: '顧客A',
+        wearer_name: '着用者P',
+        product_name: 'パンツ',
+        size: 'M',
+        site_name: '札幌店',
+        confirmed: false,
+      },
+    ],
+  })
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  const countMatchRow = countMatchBarcodeMiss.document.querySelector('#cs-match-rows [data-customer-id="1"] [data-product-name="白衣"]')
+  assert.ok(countMatchRow)
+  assert.ok(countMatchRow.textContent.includes('1'))
+  assert.ok(countMatchRow.textContent.includes('◎'))
+  const outboundOnlyRow = countMatchBarcodeMiss.document.querySelector('#cs-match-rows [data-customer-id="1"] [data-product-name="パンツ"]')
+  assert.ok(outboundOnlyRow)
+  assert.ok(outboundOnlyRow.textContent.includes('0'))
+  assert.ok(outboundOnlyRow.textContent.includes('1'))
+  assert.ok(outboundOnlyRow.textContent.includes('×'))
+  assert.strictEqual(countMatchBarcodeMiss.document.querySelector('[data-confirm-id="1"]').disabled, true)
 
   const inboundNoLevel = await openPage({ noLevel: true })
   scan(inboundNoLevel.document, 'UNIT001')
