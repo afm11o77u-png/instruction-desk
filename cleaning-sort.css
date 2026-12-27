@@ -49,6 +49,9 @@ body.cs-outbound .primary:hover{background:#6f3b0d}
 .cs-group{margin:10px 0 0;font-weight:700}
 .cs-popup{position:fixed;inset:0;background:#1e4a3666;display:flex;align-items:center;justify-content:center;padding:16px;z-index:20}
 .cs-popup-card{background:#fff;border:1px solid #dce6df;border-radius:12px;padding:16px;width:min(360px,100%);max-height:min(420px,90vh);display:flex;flex-direction:column;gap:10px}
+.cs-popup-wide{width:min(560px,100%);max-height:min(520px,90vh)}
+.cs-outbound-totals{margin:12px 0;font-weight:700}
+#cs-outbound-compare h3{margin:16px 0 10px;font-size:16px}
 .cs-popup-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .cs-popup-head h2{margin:0;font-size:16px}
 .cs-popup-search{display:flex;flex-direction:column;gap:6px;font-weight:700}

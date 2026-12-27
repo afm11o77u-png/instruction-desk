@@ -86,6 +86,12 @@ CREATE TABLE IF NOT EXISTS inbound_customer(
   customer_name TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS outbound_customer(
+  user_id INTEGER PRIMARY KEY,
+  customer_id INTEGER,
+  customer_name TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL DEFAULT ''
+);
 """
 
 
@@ -182,6 +188,10 @@ def _empty_inbound_customer():
     return dict(customer_id=None, customer_name='')
 
 
+def _empty_outbound_customer():
+    return dict(customer_id=None, customer_name='')
+
+
 def _group_payload(state):
     state = state or _empty_group_state()
     return dict(
@@ -197,6 +207,14 @@ def _inbound_customer_payload(state):
     return dict(
         inbound_customer_id=state.get('customer_id'),
         inbound_customer_name=state.get('customer_name') or '',
+    )
+
+
+def _outbound_customer_payload(state):
+    state = state or _empty_outbound_customer()
+    return dict(
+        outbound_customer_id=state.get('customer_id'),
+        outbound_customer_name=state.get('customer_name') or '',
     )
 
 
@@ -292,6 +310,39 @@ def _inbound_customer_for_user(path, user):
         return _read_inbound_customer(c, user_id)
 
 
+def _read_outbound_customer(conn, user_id):
+    if user_id is None:
+        return _empty_outbound_customer()
+    row = conn.execute(
+        'SELECT customer_id, customer_name FROM outbound_customer WHERE user_id=?',
+        (user_id,),
+    ).fetchone()
+    if not row:
+        return _empty_outbound_customer()
+    customer_id = _int_or_none(row['customer_id'])
+    if customer_id is None:
+        return _empty_outbound_customer()
+    return dict(customer_id=customer_id, customer_name=_text(row['customer_name']))
+
+
+def _write_outbound_customer(conn, user_id, customer_id=None, customer_name=''):
+    if user_id is None:
+        return
+    conn.execute(
+        'INSERT INTO outbound_customer(user_id,customer_id,customer_name,updated_at) '
+        'VALUES(?,?,?,?) '
+        'ON CONFLICT(user_id) DO UPDATE SET customer_id=excluded.customer_id, '
+        'customer_name=excluded.customer_name, updated_at=excluded.updated_at',
+        (user_id, customer_id, _text(customer_name) if customer_id is not None else '', _now()),
+    )
+
+
+def _outbound_customer_for_user(path, user):
+    user_id = _user_id(user)
+    with closing(_connect(path)) as c:
+        return _read_outbound_customer(c, user_id)
+
+
 def _refresh_customer_name(stock_path, state):
     customer_id = _int_or_none((state or {}).get('customer_id'))
     if customer_id is None:
@@ -319,6 +370,15 @@ def _assert_group_inbound(found, group):
 
 def _assert_inbound_customer(found, inbound_customer):
     baseline_id = _int_or_none((inbound_customer or {}).get('customer_id'))
+    if baseline_id is None:
+        return
+    customer_id = _int_or_none(found.get('customer_id'))
+    if customer_id is None or customer_id != baseline_id:
+        raise ValueError(CUSTOMER_MISMATCH)
+
+
+def _assert_outbound_customer(found, outbound_customer):
+    baseline_id = _int_or_none((outbound_customer or {}).get('customer_id'))
     if baseline_id is None:
         return
     customer_id = _int_or_none(found.get('customer_id'))
@@ -763,6 +823,46 @@ def _record_inbound(path, user, found):
         conn.close()
 
 
+def _record_outbound(path, user, found):
+    now = _now()
+    user_id = _user_id(user)
+    conn = _connect_immediate(path)
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        group = _read_group_state(conn, user_id)
+        inbound_customer = _read_inbound_customer(conn, user_id)
+        outbound_customer = _read_outbound_customer(conn, user_id)
+        _assert_outbound_customer(found, outbound_customer)
+        existing = _open_duplicate(conn, found['barcode'], '出荷')
+        if existing:
+            payload = _duplicate_payload(conn, existing, group, inbound_customer)
+            payload.update(_outbound_customer_payload(outbound_customer))
+            conn.execute('COMMIT')
+            return payload
+        try:
+            row = _insert_record(conn, user, found, '出荷', now)
+        except sqlite3.IntegrityError:
+            existing = _open_duplicate(conn, found['barcode'], '出荷')
+            if not existing:
+                raise
+            payload = _duplicate_payload(conn, existing, group, inbound_customer)
+            payload.update(_outbound_customer_payload(outbound_customer))
+            conn.execute('COMMIT')
+            return payload
+        payload = _stored_payload(conn, row, group, inbound_customer)
+        payload.update(_outbound_customer_payload(outbound_customer))
+        conn.execute('COMMIT')
+        return payload
+    except Exception:
+        try:
+            conn.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
 def record(path, rental_path, stock_path, desk, user, direction, barcode):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
@@ -776,23 +876,7 @@ def record(path, rental_path, stock_path, desk, user, direction, barcode):
         raise ValueError('\n'.join(found['reasons']))
     if kind == '入荷':
         return _record_inbound(path, user, found)
-    now = _now()
-    group = _group_state_for_user(path, user)
-    inbound_customer = _inbound_customer_for_user(path, user)
-    with closing(_connect(path)) as c:
-        existing = _open_duplicate(c, found['barcode'], kind)
-        if existing:
-            return _duplicate_payload(c, existing, group, inbound_customer)
-        try:
-            row = _insert_record(c, user, found, kind, now)
-            c.commit()
-        except sqlite3.IntegrityError:
-            c.rollback()
-            existing = _open_duplicate(c, found['barcode'], kind)
-            if not existing:
-                raise
-            return _duplicate_payload(c, existing, group, inbound_customer)
-        return _stored_payload(c, row, group, inbound_customer)
+    return _record_outbound(path, user, found)
 
 
 def group_inbound_state(path, user, stock_path=None):
@@ -935,6 +1019,62 @@ def select_inbound_customer(path, user, customer_id, stock_path):
         inbound_customer = _read_inbound_customer(conn, user_id)
         conn.execute('COMMIT')
         return _session_payload(group, inbound_customer)
+    except Exception:
+        try:
+            conn.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
+def outbound_customer_state(path, user, stock_path=None):
+    if not can_open(user):
+        raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+    outbound_customer = _refresh_customer_name(stock_path, _outbound_customer_for_user(path, user))
+    return _outbound_customer_payload(outbound_customer)
+
+
+def select_outbound_customer(path, user, customer_id, stock_path):
+    if not can_open(user):
+        raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+    user_id = _user_id(user)
+    if user_id is None:
+        raise ValueError('利用者を確認してください。')
+    found = _stock_customer(stock_path, customer_id)
+    if not found:
+        raise ValueError('顧客を確認してください。')
+    conn = _connect_immediate(path)
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        _write_outbound_customer(conn, user_id, found['id'], found['name'])
+        outbound_customer = _read_outbound_customer(conn, user_id)
+        conn.execute('COMMIT')
+        return _outbound_customer_payload(outbound_customer)
+    except Exception:
+        try:
+            conn.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
+def clear_outbound_customer(path, user):
+    if not can_open(user):
+        raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+    user_id = _user_id(user)
+    if user_id is None:
+        raise ValueError('利用者を確認してください。')
+    conn = _connect_immediate(path)
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        _write_outbound_customer(conn, user_id, None, '')
+        outbound_customer = _read_outbound_customer(conn, user_id)
+        conn.execute('COMMIT')
+        return _outbound_customer_payload(outbound_customer)
     except Exception:
         try:
             conn.execute('ROLLBACK')
@@ -1096,6 +1236,84 @@ def match_customers(path, rental_path=None):
             customers.append(_match_from_rows(customer_id, _latest_customer_name(items, customer_id), items))
         customers.sort(key=lambda item: (item['customer_name'] or '', item['customer_id'] or 0))
         return dict(customers=customers)
+
+
+def _barcode_list_row(row):
+    return dict(
+        barcode=row['barcode'],
+        wearer_name=row['wearer_name'] or NO_WEARER,
+        product_name=row['product_name'] or '',
+        size=row['size'] or '',
+    )
+
+
+def _product_key(row):
+    return _text(row['product_name']) or '—'
+
+
+def _barcodes_matched(inbound, outbound):
+    return bool(inbound) and Counter(inbound) == Counter(outbound)
+
+
+def _empty_outbound_compare():
+    return dict(
+        products=[],
+        inbound_count=0,
+        outbound_count=0,
+        matched=False,
+        inbound_barcodes=[],
+        outbound_barcodes=[],
+    )
+
+
+def _compare_from_rows(rows):
+    inbound_rows = [row for row in rows if row['direction'] == '入荷']
+    outbound_rows = [row for row in rows if row['direction'] == '出荷']
+    inbound_barcodes = [row['barcode'] for row in inbound_rows]
+    outbound_barcodes = [row['barcode'] for row in outbound_rows]
+    products = {}
+    for row in inbound_rows:
+        key = _product_key(row)
+        products.setdefault(key, dict(inbound=[], outbound=[]))
+        products[key]['inbound'].append(row['barcode'])
+    for row in outbound_rows:
+        key = _product_key(row)
+        products.setdefault(key, dict(inbound=[], outbound=[]))
+        products[key]['outbound'].append(row['barcode'])
+    product_rows = []
+    for name in sorted(products):
+        inbound = products[name]['inbound']
+        outbound = products[name]['outbound']
+        product_rows.append(dict(
+            product_name=name,
+            inbound_count=len(inbound),
+            outbound_count=len(outbound),
+            matched=_barcodes_matched(inbound, outbound),
+        ))
+    return dict(
+        products=product_rows,
+        inbound_count=len(inbound_barcodes),
+        outbound_count=len(outbound_barcodes),
+        matched=_barcodes_matched(inbound_barcodes, outbound_barcodes),
+        inbound_barcodes=[_barcode_list_row(row) for row in inbound_rows],
+        outbound_barcodes=[_barcode_list_row(row) for row in outbound_rows],
+    )
+
+
+def outbound_compare(path, user, rental_path=None, stock_path=None):
+    if not can_open(user):
+        raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+    outbound_customer = _refresh_customer_name(stock_path, _outbound_customer_for_user(path, user))
+    payload = _outbound_customer_payload(outbound_customer)
+    customer_id = _int_or_none(outbound_customer.get('customer_id'))
+    if customer_id is None:
+        payload.update(_empty_outbound_compare())
+        return payload
+    with closing(_connect(path)) as c:
+        rows = _open_records(c, customer_id, rental_path)
+        c.commit()
+        payload.update(_compare_from_rows(rows))
+        return payload
 
 
 def _records_by_ids(conn, record_ids):
