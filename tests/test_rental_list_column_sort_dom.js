@@ -266,8 +266,8 @@ async function chooseDepartmentAll(ctx) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261227_unit_check_batch'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261227_unit_check_batch'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261227_wearer_check_batch'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261227_wearer_check_batch'))
   assert.ok(CSS.includes('th.sort-head[aria-sort="ascending"]::after'))
   assert.ok(CSS.includes('content:" ▲"'))
   assert.ok(CSS.includes('content:" ▼"'))
@@ -416,7 +416,7 @@ async function chooseDepartmentAll(ctx) {
   roster.document.querySelector('[data-roster-wearer="21"]').click()
   await settle()
   assert.strictEqual(roster.$('#wearer-roster-dialog').open, true)
-  const dialogBarcodes = () => [...roster.document.querySelectorAll('#wearer-roster-dialog-loans tbody tr')].map((tr) => tr.children[0].textContent.replace('未返却', '').replace('返却済', '').trim())
+  const dialogBarcodes = () => [...roster.document.querySelectorAll('#wearer-roster-dialog-loans tbody tr')].map((tr) => tr.children[1].textContent.replace('未返却', '').replace('返却済', '').trim())
   assert.deepStrictEqual(dialogBarcodes(), ['BC-10', 'BC-9', 'BC-M', 'BC-EMPTY'])
   clickSort(roster.document, 'roster-dialog', 'wash')
   await settle()
