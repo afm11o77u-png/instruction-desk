@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>入出荷 | 指示書デスク</title>
+  <link rel="icon" href="/favicon.png">
+  <link rel="stylesheet" href="/inbound-outbound.css?v=20261227_inbound_outbound">
+  <link rel="stylesheet" href="/workspace-switcher.css?v=20261227_inbound_outbound">
+  <link rel="stylesheet" href="/view-as.css">
+</head>
+<body>
+  <div class="io-shell">
+    <aside class="io-sidebar">
+      <div class="brand">
+        <div class="brandrow">
+          <img class="brandlogo" src="/logo.jpg" alt="エンパイアー">
+        </div>
+        <a class="workspace-back" href="/" data-workspace-switch>業務を切り替える</a>
+        <span id="brandtitle">入出荷</span>
+      </div>
+      <p class="io-user" id="io-user-name"></p>
+    </aside>
+    <main class="io-main">
+      <header class="io-heading">
+        <p class="io-eyebrow">INBOUND / OUTBOUND</p>
+        <h1>入出荷</h1>
+        <p>入荷か出荷を選んでから、バーコードをスキャンまたは入力して記録します。出荷側で同じ顧客の未確定分を突き合わせ、一致したときだけ確定します。</p>
+      </header>
+
+      <section class="io-card" aria-labelledby="io-direction-title">
+        <h2 id="io-direction-title">1. 入荷か出荷を選ぶ</h2>
+        <div class="io-directions" role="radiogroup" aria-label="入荷か出荷か">
+          <label><input type="radio" name="io-direction" value="入荷"> 入荷</label>
+          <label><input type="radio" name="io-direction" value="出荷"> 出荷</label>
+        </div>
+      </section>
+
+      <section class="io-card" aria-labelledby="io-scan-title">
+        <h2 id="io-scan-title">2. バーコードを記録する</h2>
+        <form id="io-scan-form">
+          <label for="io-barcode">バーコード
+            <input id="io-barcode" name="barcode" autocomplete="off" inputmode="text" disabled>
+          </label>
+          <button type="submit" class="primary" id="io-record" disabled>記録する</button>
+        </form>
+        <p id="io-count" class="io-count">未確定の点数: —</p>
+        <p id="io-message" role="status"></p>
+        <div id="io-result" class="io-result" hidden></div>
+      </section>
+
+      <section class="io-card" aria-labelledby="io-history-title">
+        <h2 id="io-history-title">記録した一覧</h2>
+        <div class="io-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>日時</th>
+                <th>入荷か出荷か</th>
+                <th>バーコード</th>
+                <th>顧客</th>
+                <th>着用者</th>
+                <th>商品</th>
+                <th>サイズ</th>
+                <th>拠点</th>
+                <th>確定</th>
+              </tr>
+            </thead>
+            <tbody id="io-history-rows"></tbody>
+          </table>
+        </div>
+        <p id="io-history-empty" class="io-empty">まだ記録はありません。</p>
+      </section>
+
+      <section class="io-card" id="io-match-card" aria-labelledby="io-match-title" hidden>
+        <h2 id="io-match-title">3. 突き合わせと確定</h2>
+        <p>同じ顧客の未確定の入荷すべてと、未確定の出荷すべてを突き合わせます。点数とバーコードの中身が一致したときだけ確定できます。</p>
+        <div id="io-match-list"></div>
+        <p id="io-match-empty" class="io-empty">突き合わせる未確定の記録はありません。</p>
+        <p id="io-confirm-result" class="io-confirm-result" hidden></p>
+      </section>
+    </main>
+  </div>
+  <script src="/workspace-switcher.js?v=20261227_inbound_outbound"></script>
+  <script src="/inbound-outbound.js?v=20261227_inbound_outbound"></script>
+  <script src="/view-as-banner.js"></script>
+</body>
+</html>
