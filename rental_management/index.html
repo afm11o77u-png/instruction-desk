@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261227_unit_check_batch">
+  <link rel="stylesheet" href="/rental/style.css?v=20261227_wearer_check_batch">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261213_ws_registry">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -360,6 +360,11 @@
                 <tbody id="wearers-roster-rows"></tbody>
               </table>
             </div>
+            <div id="wearers-roster-batch-bar" class="units-print-bar" hidden>
+              <span id="wearers-roster-batch-hint" class="muted">0件選択中</span>
+              <button id="wearers-batch-leave" type="button">まとめて退社</button>
+              <button id="wearers-batch-transfer" type="button">まとめて異動</button>
+            </div>
           </section>
           <button type="button" id="idcode-skipped-open" hidden>旧データ未取込（0件）</button>
           <div id="units-print-bar" class="units-print-bar" hidden>
@@ -436,6 +441,11 @@
       <button type="button" data-roster-status="returned">返却済（0）</button>
     </div>
     <div id="wearer-roster-dialog-loans" class="table-wrap"></div>
+    <div id="wearer-roster-dialog-batch-bar" class="units-print-bar" hidden>
+      <span id="wearer-roster-dialog-batch-hint" class="muted">0件選択中</span>
+      <button id="wearer-roster-batch-transfer" type="button" hidden>まとめて異動</button>
+      <button id="wearer-roster-batch-return" type="button" hidden>まとめて返却</button>
+    </div>
   </dialog>
 
   <dialog id="wearer-transfer-dialog" aria-labelledby="wearer-transfer-title">
@@ -682,7 +692,7 @@
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261222_sync_wearer_contracts"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
-  <script src="/rental/app.js?v=20261227_unit_check_batch"></script>
+  <script src="/rental/app.js?v=20261227_wearer_check_batch"></script>
   <script src="/workspace-switcher.js?v=20261213_ws_registry"></script>
   <script src="/view-as-banner.js"></script>
 </body>

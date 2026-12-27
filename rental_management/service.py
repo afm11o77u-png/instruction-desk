@@ -260,6 +260,99 @@ def wearer_leave(path,data,user,body):
             raise
 
 
+class WearerLeaveBatchError(ValueError):
+    """まとめて退社で1人でもできないとき。1人も変更しない。"""
+
+    def __init__(self,failures):
+        self.failures=list(failures or [])
+        lines=['次の着用者は退社できないため、1人も変更していません。']
+        for item in self.failures:
+            lines.append(str(item.get('name') or item.get('wearer_id') or '')+': '+str(item.get('reason') or ''))
+        super().__init__('\n'.join(lines))
+
+
+def _batch_wearer_items(body):
+    raw=body.get('wearers')
+    if not isinstance(raw,list) or not raw:
+        raise ValueError('対象の着用者を選んでください。')
+    if len(raw)>500:raise ValueError('一度に処理できる件数を超えています。')
+    items=[]
+    seen=set()
+    for entry in raw:
+        if not isinstance(entry,dict):raise ValueError('入力を確認してください。')
+        ident=integer(entry.get('id'),'対象')
+        if ident in seen:raise ValueError('同じ着用者が重複しています。')
+        seen.add(ident)
+        items.append(dict(id=ident,version=entry.get('version')))
+    return items
+
+
+def _prepare_wearer_leave_batch(c,data,cid,items):
+    prepared=[]
+    failures=[]
+    for item in items:
+        name=''
+        try:
+            wearer=existing(c,'wearers',item['id'],data)
+            name=wearer.get('name') or ''
+            version(wearer,item)
+            if wearer['customer_id']!=cid:raise ValueError('登録後の顧客は変更できません。')
+            if wearer.get('status')=='退職':raise ValueError('すでに退職している着用者です。')
+            prepared.append(wearer)
+        except ValueError as e:
+            failures.append(dict(wearer_id=item.get('id'),name=name or str(item.get('id') or ''),reason=str(e)))
+    return prepared,failures
+
+
+def _write_wearer_leave(c,user,now,today,wearer,left):
+    if left<=today:
+        unit_ids=_apply_wearer_leave_now(c,wearer,left,user,now)
+        return dict(ok=True,id=wearer['id'],status='退職',left_date=left,leave_scheduled_date='',unreturned_unit_ids=unit_ids)
+    c.execute(
+        'UPDATE wearers SET leave_scheduled_date=?,version=version+1,updated_at=? WHERE id=?',
+        (left,now,wearer['id']),
+    )
+    emit(c,wearer['customer_id'],'wearer',wearer['id'],'退社予定',user,dict(leave_scheduled_date=left))
+    return dict(ok=True,id=wearer['id'],status=wearer['status'],left_date=wearer.get('left_date') or '',leave_scheduled_date=left)
+
+
+def wearer_leave_batch(path,data,user,body):
+    """チェックした着用者を同じ退社日でまとめて退社にする。1人でもできないときは1人も変更しない。"""
+    if not can_write(user):raise PermissionError('登録・貸与を行う権限がありません。')
+    if not isinstance(body,dict):raise ValueError('入力を確認してください。')
+    apply_due_wearer_leaves(path)
+    apply_due_transfers(path)
+    items=_batch_wearer_items(body)
+    with connection(path) as c:
+        cid=scope(data,body.get('customer_id'))
+        left=day(body.get('left_date',''),'退社日',True)
+        prepared,failures=_prepare_wearer_leave_batch(c,data,cid,items)
+        if failures:raise WearerLeaveBatchError(failures)
+        if not prepared:raise ValueError('対象の着用者を選んでください。')
+    today=_today_iso()
+    _backup_rental(path,'rental-before-wearer-leave')
+    now=datetime.now().isoformat(timespec='seconds')
+    with connection(path) as c:
+        c.execute('BEGIN IMMEDIATE')
+        try:
+            cid=scope(data,body.get('customer_id'))
+            left=day(body.get('left_date',''),'退社日',True)
+            prepared,failures=_prepare_wearer_leave_batch(c,data,cid,items)
+            if failures:raise WearerLeaveBatchError(failures)
+            results=[]
+            for wearer in prepared:
+                results.append(_write_wearer_leave(c,user,now,today,wearer,left))
+            c.commit()
+            status=results[0]['status'] if results else ''
+            return dict(
+                ok=True,count=len(results),status=status,left_date=left,
+                leave_scheduled_date='' if left<=today else left,results=results,
+            )
+        except Exception:
+            c.rollback()
+            raise
+
+
 TRANSFER_APPLY_ACTOR={'name':'異動予定'}
 TRANSFER_STATUSES=('scheduled','applied','cancelled')
 
@@ -573,6 +666,104 @@ def wearer_transfer(path,data,user,body):
                 ok=True,id=transfer_id,wearer_id=wearer['id'],status='scheduled',
                 transfer_date=transfer_date,from_site_id=from_site,to_site_id=to_site,
                 site_id=from_site,relabel_unit_ids=[],transfer_scheduled_date=transfer_date,
+            )
+        except Exception:
+            c.rollback()
+            raise
+
+
+class WearerTransferBatchError(ValueError):
+    """まとめて異動で1人でもできないとき。1人も変更しない。"""
+
+    def __init__(self,failures):
+        self.failures=list(failures or [])
+        lines=['次の着用者は異動できないため、1人も変更していません。']
+        for item in self.failures:
+            lines.append(str(item.get('name') or item.get('wearer_id') or '')+': '+str(item.get('reason') or ''))
+        super().__init__('\n'.join(lines))
+
+
+def _prepare_wearer_transfer_batch(c,data,cid,items,to_site):
+    prepared=[]
+    failures=[]
+    for item in items:
+        name=''
+        try:
+            wearer=existing(c,'wearers',item['id'],data)
+            name=wearer.get('name') or ''
+            version(wearer,item)
+            if wearer['customer_id']!=cid:raise ValueError('登録後の顧客は変更できません。')
+            if wearer.get('status')=='退職':raise ValueError('すでに退職している着用者です。')
+            if _scheduled_transfer_row(c,wearer['id']):
+                raise ValueError('すでに異動予定があります。先に取り消してください。')
+            if _site_key(wearer.get('site_id'))==to_site:
+                raise ValueError('現在の所属拠点以外を選んでください。')
+            prepared.append(wearer)
+        except ValueError as e:
+            failures.append(dict(wearer_id=item.get('id'),name=name or str(item.get('id') or ''),reason=str(e)))
+    return prepared,failures
+
+
+def _write_wearer_transfer(c,user,now,today,wearer,transfer_date,to_site):
+    from_site=wearer.get('site_id')
+    cur=c.execute(
+        'INSERT INTO wearer_transfers(wearer_id,customer_id,transfer_date,from_site_id,to_site_id,status,relabel_unit_ids,version,created_at,updated_at,applied_at) '
+        'VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+        (wearer['id'],wearer['customer_id'],transfer_date,from_site,to_site,'scheduled','[]',1,now,now,''),
+    )
+    transfer_id=int(cur.lastrowid)
+    transfer=dict(c.execute('SELECT * FROM wearer_transfers WHERE id=?',(transfer_id,)).fetchone())
+    if transfer_date<=today:
+        relabel_ids=_apply_wearer_transfer_now(c,wearer,transfer,user,now)
+        return dict(
+            ok=True,id=transfer_id,wearer_id=wearer['id'],status='applied',
+            transfer_date=transfer_date,from_site_id=from_site,to_site_id=to_site,
+            site_id=to_site,relabel_unit_ids=relabel_ids,transfer_scheduled_date='',
+        )
+    emit(c,wearer['customer_id'],'wearer',wearer['id'],'異動予定',user,dict(
+        transfer_id=transfer_id,transfer_date=transfer_date,
+        from_site_id=from_site,to_site_id=to_site,status='scheduled',
+    ))
+    return dict(
+        ok=True,id=transfer_id,wearer_id=wearer['id'],status='scheduled',
+        transfer_date=transfer_date,from_site_id=from_site,to_site_id=to_site,
+        site_id=from_site,relabel_unit_ids=[],transfer_scheduled_date=transfer_date,
+    )
+
+
+def wearer_transfer_batch(path,data,user,body):
+    """チェックした着用者を同じ異動日・異動先へまとめて異動する。1人でもできないときは1人も変更しない。"""
+    if not can_write(user):raise PermissionError('登録・貸与を行う権限がありません。')
+    if not isinstance(body,dict):raise ValueError('入力を確認してください。')
+    apply_due_wearer_leaves(path)
+    apply_due_transfers(path)
+    items=_batch_wearer_items(body)
+    with connection(path) as c:
+        cid=scope(data,body.get('customer_id'))
+        transfer_date=day(body.get('transfer_date',''),'異動日',True)
+        to_site=_customer_site_id(data,cid,body.get('to_site_id'))
+        prepared,failures=_prepare_wearer_transfer_batch(c,data,cid,items,to_site)
+        if failures:raise WearerTransferBatchError(failures)
+        if not prepared:raise ValueError('対象の着用者を選んでください。')
+    today=_today_iso()
+    _backup_rental(path,'rental-before-wearer-transfer')
+    now=datetime.now().isoformat(timespec='seconds')
+    with connection(path) as c:
+        c.execute('BEGIN IMMEDIATE')
+        try:
+            cid=scope(data,body.get('customer_id'))
+            transfer_date=day(body.get('transfer_date',''),'異動日',True)
+            to_site=_customer_site_id(data,cid,body.get('to_site_id'))
+            prepared,failures=_prepare_wearer_transfer_batch(c,data,cid,items,to_site)
+            if failures:raise WearerTransferBatchError(failures)
+            results=[]
+            for wearer in prepared:
+                results.append(_write_wearer_transfer(c,user,now,today,wearer,transfer_date,to_site))
+            c.commit()
+            status=results[0]['status'] if results else ''
+            return dict(
+                ok=True,count=len(results),status=status,
+                transfer_date=transfer_date,to_site_id=to_site,results=results,
             )
         except Exception:
             c.rollback()

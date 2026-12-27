@@ -137,7 +137,7 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261227_unit_check_batch'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261227_wearer_check_batch'))
   assert.ok(!CSS.includes('#wearers-roster-rows tr[data-roster-wearer]:focus{outline:2px solid #287050'))
   assert.ok(CSS.includes('#wearers-roster-rows tr[data-roster-wearer]:focus td{box-shadow:inset 0 2px 0 #287050,inset 0 -2px 0 #287050}'))
   assert.ok(CSS.includes('#wearers-roster-rows tr[data-roster-wearer]:hover td{background:#e7f3ea}'))
@@ -152,7 +152,8 @@ async function boot(search) {
   assert.strictEqual(row.getAttribute('tabindex'), '0')
   const cells = [...row.querySelectorAll('td')]
   assert.ok(cells.length >= 2)
-  assert.ok(cells[0].classList.contains('roster-name'))
+  assert.ok(cells[0].classList.contains('check-cell'))
+  assert.ok(row.querySelector('td.roster-name'))
   assert.ok(cells[cells.length - 1].classList.contains('roster-actions'))
 
   row.click()

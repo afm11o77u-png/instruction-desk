@@ -80,7 +80,7 @@ td.check-cell{width:36px;text-align:center;padding-right:4px}
 .wearer-leave-body{padding:18px 26px 8px}
 .wearer-leave-body p{margin:0 0 12px}
 .wearer-leave-body label{margin:0 0 12px}
-#wearer-leave-error,#wearer-transfer-error{min-height:1.2em}
+#wearer-leave-error,#wearer-transfer-error{min-height:1.2em;white-space:pre-wrap}
 #transfer-workspace{margin-top:8px}
 #transfer-workspace[hidden]{display:none!important}
 .badge.returned-badge{background:#e8eee9;color:#5d7266;margin-left:6px}
@@ -283,6 +283,9 @@ button.danger:hover:not(:disabled){background:#fdecea}
 #rows tr[data-select-wearer]:focus{outline:2px solid #287050;outline-offset:-2px}
 .wearers-split>.uniforms-panel{margin-top:0;min-width:0;max-height:calc(100dvh - 280px);overflow:auto}
 .wearers-roster-panel{margin:0 0 16px}
+#wearers-roster-batch-bar{margin:12px 0 0}
+#wearers-roster-batch-bar[hidden]{display:none!important}
+.wearers-roster-wrap th.roster-check-head,.wearers-roster-wrap td.check-cell{width:36px;text-align:center}
 .wearers-roster-panel[hidden]{display:none!important}
 .wearers-roster-wrap{overflow:auto;max-width:100%}
 .wearers-roster-wrap table{width:max-content;min-width:100%}
@@ -330,11 +333,13 @@ button.danger:hover:not(:disabled){background:#fdecea}
 .wearer-contract-sync-arrow{padding-top:18px;color:#52715f;font-weight:bold}
 @media(max-width:760px){.wearer-contract-sync-cols{grid-template-columns:1fr}.wearer-contract-sync-arrow{padding-top:0}}
 #wearer-roster-status-tabs{padding:16px 26px 0}
-#wearer-roster-dialog-loans{margin:12px 26px 24px}
+#wearer-roster-dialog-loans{margin:12px 26px 8px}
+#wearer-roster-dialog-batch-bar{margin:0 26px 24px}
+#wearer-roster-dialog-batch-bar[hidden]{display:none!important}
 #loan-return-confirm{max-width:420px}
 .loan-return-confirm-body{padding:18px 26px 8px}
 .loan-return-confirm-body p{margin:0 0 12px}
-#loan-return-confirm-error{min-height:1.2em}
+#loan-return-confirm-error{min-height:1.2em;white-space:pre-wrap}
 .roster-ops-menu{position:fixed;z-index:80;min-width:120px;background:#fff;border:1px solid #c9d9cf;border-radius:8px;box-shadow:0 6px 18px #14372320;padding:6px;display:flex;flex-direction:column;gap:4px}
 .roster-ops-menu[hidden]{display:none!important}
 .roster-ops-menu button{width:100%;text-align:left;padding:8px 12px;border:0;background:transparent;border-radius:6px}

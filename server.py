@@ -1156,7 +1156,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 })
         return self.reply(416, b'', content_type, {'Content-Range': f'bytes */{size}'})
 
-    def serve_rental(self, path, save=False, legacy=False, reset=False, sync_wearer_contracts=None, leave=False, transfer=False, unit_transfer=False, unit_transfer_batch=False, rental_fees=False, unit_return_batch=False):
+    def serve_rental(self, path, save=False, legacy=False, reset=False, sync_wearer_contracts=None, leave=False, transfer=False, unit_transfer=False, unit_transfer_batch=False, rental_fees=False, unit_return_batch=False, leave_batch=False, transfer_batch=False):
         with closing(connect()) as c:
             user=self.session_user(c)
             if not user:return self.reply(401, {'error':'ログインしてからレンタル管理を開いてください。'})
@@ -1284,6 +1284,13 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     body=json.loads(self.rfile.read(length))
                     if not isinstance(body,dict):raise ValueError('送信する内容を確認してください。')
                     return self.reply(200,rental_management.wearer_leave(RENTAL_DB,data,user,body))
+                if leave_batch:
+                    if not rental_management.can_write(user):return self.reply(403, {'error':'登録・貸与を行う権限がありません。'})
+                    length=int(self.headers.get('Content-Length') or 0)
+                    if not 0<length<=50000:raise ValueError('送信する内容を確認してください。')
+                    body=json.loads(self.rfile.read(length))
+                    if not isinstance(body,dict):raise ValueError('送信する内容を確認してください。')
+                    return self.reply(200,rental_management.wearer_leave_batch(RENTAL_DB,data,user,body))
                 if transfer:
                     if not rental_management.can_write(user):return self.reply(403, {'error':'登録・貸与を行う権限がありません。'})
                     length=int(self.headers.get('Content-Length') or 0)
@@ -1291,6 +1298,13 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     body=json.loads(self.rfile.read(length))
                     if not isinstance(body,dict):raise ValueError('送信する内容を確認してください。')
                     return self.reply(200,rental_management.wearer_transfer(RENTAL_DB,data,user,body))
+                if transfer_batch:
+                    if not rental_management.can_write(user):return self.reply(403, {'error':'登録・貸与を行う権限がありません。'})
+                    length=int(self.headers.get('Content-Length') or 0)
+                    if not 0<length<=50000:raise ValueError('送信する内容を確認してください。')
+                    body=json.loads(self.rfile.read(length))
+                    if not isinstance(body,dict):raise ValueError('送信する内容を確認してください。')
+                    return self.reply(200,rental_management.wearer_transfer_batch(RENTAL_DB,data,user,body))
                 if unit_transfer:
                     if not rental_management.can_write(user):return self.reply(403, {'error':'登録・貸与を行う権限がありません。'})
                     length=int(self.headers.get('Content-Length') or 0)
@@ -2102,7 +2116,9 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             return self.reply(503, {'error':'移行処理の実行中です。完了するまで操作を待ってください。'})
         if route == '/api/rental/save':return self.serve_rental(route,save=True)
         if route == '/api/rental/wearer_leave':return self.serve_rental(route,leave=True)
+        if route == '/api/rental/wearer_leave_batch':return self.serve_rental(route,leave_batch=True)
         if route == '/api/rental/wearer_transfer':return self.serve_rental(route,transfer=True)
+        if route == '/api/rental/wearer_transfer_batch':return self.serve_rental(route,transfer_batch=True)
         if route == '/api/rental/unit_transfer':return self.serve_rental(route,unit_transfer=True)
         if route == '/api/rental/unit_transfer_batch':return self.serve_rental(route,unit_transfer_batch=True)
         if route == '/api/rental/unit_return_batch':return self.serve_rental(route,unit_return_batch=True)

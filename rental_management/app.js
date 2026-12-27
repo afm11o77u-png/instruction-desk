@@ -112,12 +112,17 @@
   let pendingBatchReturnStatus = '';
   let rosterOpsWearerId = null;
   let leaveDialogWearer = null;
+  let leaveDialogBatch = false;
+  let leaveDialogWearers = [];
   let transferDialogWearer = null;
+  let transferDialogBatch = false;
+  let transferDialogWearers = [];
   let transferListRows = [];
   let unitTransferTarget = null;
   let unitTransferWearers = [];
   let unitTransferBatchMode = false;
   let unitTransferCheckMode = false;
+  let unitTransferRosterCheckMode = false;
   let barcodeTransferQueue = [];
   let checkedUnitTransferQueue = [];
   let rentalFeesState = null;
@@ -2541,11 +2546,12 @@
     if (dlg && !dlg.open) dlg.showModal();
   }
 
-  function openBatchLoanReturnConfirm(loans) {
+  function openBatchLoanReturnConfirm(loans, statusTab) {
     if (!catalog.canWrite || !loans || !loans.length) return;
     pendingReturnLoan = null;
     pendingBatchReturnLoans = loans.slice();
-    pendingBatchReturnStatus = uniformStatusTab === 'unreturned' ? 'unreturned' : 'in_use';
+    const kind = statusTab || uniformStatusTab;
+    pendingBatchReturnStatus = kind === 'unreturned' ? 'unreturned' : 'in_use';
     const title = $('#loan-return-confirm-title');
     const message = $('#loan-return-confirm-message');
     const err = $('#loan-return-confirm-error');
@@ -2578,9 +2584,20 @@
         })),
       });
       if (expected === 'in_use' && tab === 'uniforms') uniformStatusTab = 'unreturned';
+      if (expected === 'in_use' && $('#wearer-roster-dialog')?.open) rosterStatusTab = 'unreturned';
       notice(expected === 'in_use' ? 'まとめて未返却にしました。' : 'まとめて返却済にしました。');
+      const rosterOpen = !!$('#wearer-roster-dialog')?.open;
+      const rosterWearerId = rosterDialogWearer && rosterDialogWearer.id;
       closeLoanReturnConfirm();
       await refresh();
+      if (rosterOpen && rosterWearerId) {
+        const view = await loadWearerView(rosterWearerId);
+        rosterDialogWearer = view.wearer || rosterDialogWearer;
+        rosterDialogLoans = view.loans || [];
+        renderWearerRosterDialog();
+        const dlg = $('#wearer-roster-dialog');
+        if (dlg && !dlg.open) dlg.showModal();
+      }
     } catch (e) {
       if (err) err.textContent = e.message || '処理できませんでした。';
       else error(e);
@@ -2875,6 +2892,44 @@
     if (excel) excel.hidden = !rosterPage;
     if (syncBtn) syncBtn.hidden = !rosterPage || !catalog.canWrite;
     if (pagination) pagination.hidden = rosterPage;
+    syncWearerRosterBatchBar();
+  }
+
+  function selectedRosterWearersFromChecks() {
+    const ids = new Set([...document.querySelectorAll('#wearers-roster-rows [data-roster-wearer-check]:checked')].map((el) => Number(el.value)));
+    return (rosterRows || []).filter((row) => ids.has(Number(row.id)));
+  }
+
+  function syncWearerRosterBatchBar() {
+    const bar = $('#wearers-roster-batch-bar');
+    if (!bar) return;
+    const rosterPage = tab === 'wearers_roster' && !!selectedCustomerId && !$('#ledger').hidden;
+    const show = rosterPage && !!catalog.canWrite;
+    bar.hidden = !show;
+    if (!show) return;
+    const n = document.querySelectorAll('#wearers-roster-rows [data-roster-wearer-check]:checked').length;
+    const hint = $('#wearers-roster-batch-hint');
+    if (hint) hint.textContent = n + '件選択中';
+  }
+
+  function selectedRosterDialogLoansFromChecks() {
+    const ids = new Set([...document.querySelectorAll('#wearer-roster-dialog-loans [data-roster-loan-check]:checked')].map((el) => Number(el.value)));
+    return (rosterDialogLoans || []).filter((loan) => ids.has(Number(loan.unit_id)));
+  }
+
+  function syncWearerRosterDialogBatchBar() {
+    const bar = $('#wearer-roster-dialog-batch-bar');
+    if (!bar) return;
+    const show = !!catalog.canWrite && !!rosterDialogWearer;
+    bar.hidden = !show;
+    const transferBtn = $('#wearer-roster-batch-transfer');
+    const returnBtn = $('#wearer-roster-batch-return');
+    if (transferBtn) transferBtn.hidden = !show || rosterStatusTab !== 'in_use';
+    if (returnBtn) returnBtn.hidden = !show || (rosterStatusTab !== 'in_use' && rosterStatusTab !== 'unreturned');
+    if (!show) return;
+    const n = document.querySelectorAll('#wearer-roster-dialog-loans [data-roster-loan-check]:checked').length;
+    const hint = $('#wearer-roster-dialog-batch-hint');
+    if (hint) hint.textContent = n + '件選択中';
   }
 
   function rosterProductCode(product) {
@@ -2946,6 +3001,8 @@
     const dlg = $('#wearer-leave-dialog');
     if (dlg && dlg.open) dlg.close();
     leaveDialogWearer = null;
+    leaveDialogBatch = false;
+    leaveDialogWearers = [];
   }
 
   function openWearerLeaveDialog(wearerId) {
@@ -2953,6 +3010,8 @@
     const dlg = $('#wearer-leave-dialog');
     if (!wearer || !dlg || !catalog.canWrite || wearer.status === '退職') return;
     leaveDialogWearer = wearer;
+    leaveDialogBatch = false;
+    leaveDialogWearers = [];
     const scheduled = String(wearer.leave_scheduled_date || '').trim();
     $('#wearer-leave-title').textContent = scheduled ? '退社予定' : '退社';
     $('#wearer-leave-name').textContent = wearer.name || '';
@@ -2964,12 +3023,59 @@
     $('#wearer-leave-date')?.focus();
   }
 
+  function startWearerBatchLeave() {
+    if (!catalog.canWrite) return;
+    const wearers = selectedRosterWearersFromChecks();
+    if (!wearers.length) {
+      alert('対象の着用者を選んでください。');
+      return;
+    }
+    const dlg = $('#wearer-leave-dialog');
+    if (!dlg) return;
+    leaveDialogBatch = true;
+    leaveDialogWearers = wearers.slice();
+    leaveDialogWearer = wearers[0];
+    $('#wearer-leave-title').textContent = 'まとめて退社';
+    $('#wearer-leave-name').textContent = wearers.length + '人の着用者';
+    $('#wearer-leave-date').value = todayIsoDate();
+    $('#wearer-leave-error').textContent = '';
+    const cancelBtn = $('#wearer-leave-cancel-schedule');
+    if (cancelBtn) cancelBtn.hidden = true;
+    if (!dlg.open) dlg.showModal();
+    $('#wearer-leave-date')?.focus();
+  }
+
   async function submitWearerLeave(action) {
-    const wearer = leaveDialogWearer;
-    if (!wearer) return;
     const dateValue = String($('#wearer-leave-date')?.value || '').trim();
     const errorBox = $('#wearer-leave-error');
     if (errorBox) errorBox.textContent = '';
+    if (leaveDialogBatch) {
+      if (action === 'cancel') return;
+      const wearers = leaveDialogWearers;
+      if (!wearers.length) return;
+      if (!dateValue) {
+        if (errorBox) errorBox.textContent = '退社日を指定してください。';
+        return;
+      }
+      const confirmText = wearers.length + '人の着用者を' + dateValue + '付で退社にします。よろしいですか？';
+      if (!confirm(confirmText)) return;
+      try {
+        await api('/api/rental/wearer_leave_batch', {
+          customer_id: cid(),
+          left_date: dateValue,
+          wearers: wearers.map((wearer) => ({ id: wearer.id, version: wearer.version })),
+        });
+        closeWearerLeaveDialog();
+        notice('退社を保存しました。');
+        await refresh();
+      } catch (e) {
+        if (errorBox) errorBox.textContent = e.message || '処理できませんでした。';
+        else error(e);
+      }
+      return;
+    }
+    const wearer = leaveDialogWearer;
+    if (!wearer) return;
     if (action !== 'cancel' && !dateValue) {
       if (errorBox) errorBox.textContent = '退社日を指定してください。';
       return;
@@ -3005,6 +3111,8 @@
     const dlg = $('#wearer-transfer-dialog');
     if (dlg && dlg.open) dlg.close();
     transferDialogWearer = null;
+    transferDialogBatch = false;
+    transferDialogWearers = [];
   }
 
   function openWearerTransferDialog(wearerId) {
@@ -3017,6 +3125,9 @@
       return;
     }
     transferDialogWearer = wearer;
+    transferDialogBatch = false;
+    transferDialogWearers = [];
+    $('#wearer-transfer-title').textContent = '異動';
     $('#wearer-transfer-name').textContent = wearer.name || '';
     $('#wearer-transfer-date').value = todayIsoDate();
     const select = $('#wearer-transfer-site');
@@ -3030,9 +3141,33 @@
     $('#wearer-transfer-date')?.focus();
   }
 
+  function startWearerBatchTransfer() {
+    if (!catalog.canWrite) return;
+    const wearers = selectedRosterWearersFromChecks();
+    if (!wearers.length) {
+      alert('対象の着用者を選んでください。');
+      return;
+    }
+    const dlg = $('#wearer-transfer-dialog');
+    if (!dlg) return;
+    transferDialogBatch = true;
+    transferDialogWearers = wearers.slice();
+    transferDialogWearer = wearers[0];
+    $('#wearer-transfer-title').textContent = 'まとめて異動';
+    $('#wearer-transfer-name').textContent = wearers.length + '人の着用者';
+    $('#wearer-transfer-date').value = todayIsoDate();
+    const select = $('#wearer-transfer-site');
+    const choices = (catalog.sites || []).filter((site) => Number(site.customer_id) === Number(selectedCustomerId));
+    if (select) {
+      select.innerHTML = '<option value="">選択してください</option>'
+        + choices.map((site) => '<option value="' + esc(String(site.id)) + '">' + esc(site.name || '') + '</option>').join('');
+    }
+    $('#wearer-transfer-error').textContent = '';
+    if (!dlg.open) dlg.showModal();
+    $('#wearer-transfer-date')?.focus();
+  }
+
   async function submitWearerTransfer() {
-    const wearer = transferDialogWearer;
-    if (!wearer) return;
     const dateValue = String($('#wearer-transfer-date')?.value || '').trim();
     const siteValue = String($('#wearer-transfer-site')?.value || '').trim();
     const errorBox = $('#wearer-transfer-error');
@@ -3046,6 +3181,29 @@
       return;
     }
     const siteName = (catalog.sites || []).find((site) => String(site.id) === siteValue)?.name || siteValue;
+    if (transferDialogBatch) {
+      const wearers = transferDialogWearers;
+      if (!wearers.length) return;
+      const confirmText = wearers.length + '人の着用者を' + dateValue + '付で' + siteName + 'へ異動します。よろしいですか？';
+      if (!confirm(confirmText)) return;
+      try {
+        await api('/api/rental/wearer_transfer_batch', {
+          customer_id: cid(),
+          transfer_date: dateValue,
+          to_site_id: siteValue,
+          wearers: wearers.map((wearer) => ({ id: wearer.id, version: wearer.version })),
+        });
+        closeWearerTransferDialog();
+        notice('異動を保存しました。');
+        await refresh();
+      } catch (e) {
+        if (errorBox) errorBox.textContent = e.message || '処理できませんでした。';
+        else error(e);
+      }
+      return;
+    }
+    const wearer = transferDialogWearer;
+    if (!wearer) return;
     const confirmText = (wearer.name || 'この着用者') + 'を' + dateValue + '付で' + siteName + 'へ異動します。よろしいですか？';
     if (!confirm(confirmText)) return;
     try {
@@ -3404,6 +3562,7 @@
     if (dlg && dlg.open) dlg.close();
     unitTransferBatchMode = false;
     unitTransferCheckMode = false;
+    unitTransferRosterCheckMode = false;
     checkedUnitTransferQueue = [];
   }
 
@@ -3411,16 +3570,17 @@
     return unitTransferCheckMode ? checkedUnitTransferQueue : barcodeTransferQueue;
   }
 
-  function unitTransferTargetFromLoan(loan) {
-    const siteId = selectedWearer?.site_id || null;
+  function unitTransferTargetFromLoan(loan, wearer) {
+    const source = wearer || selectedWearer;
+    const siteId = source?.site_id || null;
     const site = siteId ? (catalog.sites || []).find((item) => item.id === siteId) : null;
     return {
       unit_id: loan.unit_id,
       loan_id: loan.id,
       barcode: loan.barcode,
       customer_id: loan.customer_id,
-      wearer_id: selectedWearerId,
-      wearer_name: loan.wearer_name || selectedWearer?.name || '',
+      wearer_id: source?.id || selectedWearerId,
+      wearer_name: loan.wearer_name || source?.name || '',
       site_id: siteId,
       site_name: (site && site.name) || '',
       customer_product_id: loan.customer_product_id,
@@ -3459,6 +3619,7 @@
     }
     unitTransferBatchMode = false;
     unitTransferCheckMode = false;
+    unitTransferRosterCheckMode = false;
     checkedUnitTransferQueue = [];
     unitTransferTarget = target;
     $('#unit-transfer-summary').textContent = unitTransferSummaryText(target);
@@ -3485,6 +3646,7 @@
     if (!dlg || !catalog.canWrite || !barcodeTransferQueue.length) return;
     unitTransferBatchMode = true;
     unitTransferCheckMode = false;
+    unitTransferRosterCheckMode = false;
     checkedUnitTransferQueue = [];
     unitTransferTarget = barcodeTransferQueue[0];
     $('#unit-transfer-summary').textContent = '対象 ' + barcodeTransferQueue.length + '件';
@@ -3514,9 +3676,10 @@
       alert('対象のバーコードを選んでください。');
       return;
     }
-    checkedUnitTransferQueue = loans.map(unitTransferTargetFromLoan);
+    checkedUnitTransferQueue = loans.map((loan) => unitTransferTargetFromLoan(loan));
     unitTransferBatchMode = true;
     unitTransferCheckMode = true;
+    unitTransferRosterCheckMode = false;
     unitTransferTarget = checkedUnitTransferQueue[0];
     $('#unit-transfer-summary').textContent = '対象 ' + checkedUnitTransferQueue.length + '件';
     const batchList = $('#unit-transfer-batch-list');
@@ -3535,6 +3698,51 @@
     $('#unit-transfer-error').textContent = '';
     if (!dlg.open) dlg.showModal();
     $('#unit-transfer-date')?.focus();
+  }
+
+  async function openRosterCheckedUnitTransferBatchDialog() {
+    const dlg = $('#unit-transfer-dialog');
+    if (!dlg || !catalog.canWrite) return;
+    const loans = selectedRosterDialogLoansFromChecks().filter((loan) => loanStatusKind(loan) === 'in_use');
+    if (!loans.length) {
+      alert('対象のバーコードを選んでください。');
+      return;
+    }
+    checkedUnitTransferQueue = loans.map((loan) => unitTransferTargetFromLoan(loan, rosterDialogWearer));
+    unitTransferBatchMode = true;
+    unitTransferCheckMode = true;
+    unitTransferRosterCheckMode = true;
+    unitTransferTarget = checkedUnitTransferQueue[0];
+    $('#unit-transfer-summary').textContent = '対象 ' + checkedUnitTransferQueue.length + '件';
+    const batchList = $('#unit-transfer-batch-list');
+    if (batchList) {
+      batchList.hidden = false;
+      batchList.innerHTML = unitTransferBatchListHtml(checkedUnitTransferQueue);
+    }
+    $('#unit-transfer-date').value = todayIsoDate();
+    const siteSelect = $('#unit-transfer-site');
+    const choices = unitTransferSiteChoices(selectedCustomerId);
+    if (siteSelect) {
+      siteSelect.innerHTML = '<option value="">選択してください</option>'
+        + choices.map((site) => '<option value="' + esc(String(site.id)) + '">' + esc(site.name || '') + '</option>').join('');
+    }
+    $('#unit-transfer-wearer').innerHTML = '<option value="">選択してください</option>';
+    $('#unit-transfer-error').textContent = '';
+    if (!dlg.open) dlg.showModal();
+    $('#unit-transfer-date')?.focus();
+  }
+
+  function startRosterCheckedUnitReturn() {
+    if (!catalog.canWrite) return;
+    const loans = selectedRosterDialogLoansFromChecks().filter((loan) => {
+      const kind = loanStatusKind(loan);
+      return kind === 'in_use' || kind === 'unreturned';
+    });
+    if (!loans.length) {
+      alert('対象のバーコードを選んでください。');
+      return;
+    }
+    openBatchLoanReturnConfirm(loans, rosterStatusTab);
   }
 
   function startCheckedUnitReturn() {
@@ -3599,11 +3807,21 @@
           to_site_id: siteValue,
           to_wearer_id: Number(wearerValue),
         });
+        const rosterOpen = unitTransferRosterCheckMode && !!$('#wearer-roster-dialog')?.open;
+        const rosterWearerId = rosterDialogWearer && rosterDialogWearer.id;
         closeUnitTransferDialog();
         unitTransferBatchMode = false;
         if (!fromChecks) clearBarcodeTransferQueue();
         notice('異動を保存しました。');
         await refresh();
+        if (rosterOpen && rosterWearerId) {
+          const view = await loadWearerView(rosterWearerId);
+          rosterDialogWearer = view.wearer || rosterDialogWearer;
+          rosterDialogLoans = view.loans || [];
+          renderWearerRosterDialog();
+          const rosterDlg = $('#wearer-roster-dialog');
+          if (rosterDlg && !rosterDlg.open) rosterDlg.showModal();
+        }
       } catch (e) {
         if (errorBox) errorBox.textContent = e.message || '処理できませんでした。';
         else error(e);
@@ -3692,7 +3910,9 @@
     if (!head || !body) return;
     const products = rosterProducts || [];
     const groupClass = (index) => (index % 2 === 1 ? ' product-group-alt' : '');
+    const checkHead = catalog.canWrite ? '<th rowspan="2" class="roster-check-head"></th>' : '';
     head.innerHTML = '<tr>'
+      + checkHead
       + sortHeadHtml('roster', 'name', '名前', '', ' rowspan="2"')
       + sortHeadHtml('roster', 'status', '在籍状態', '', ' rowspan="2"')
       + sortHeadHtml('roster', 'contracts', '利用契約', '', ' rowspan="2"')
@@ -3702,7 +3922,7 @@
       + products.map((p, i) => sortHeadHtml('roster', 'size:' + p.key, 'サイズ', 'roster-subhead roster-size-col' + groupClass(i))
         + sortHeadHtml('roster', 'count:' + p.key, '枚数', 'roster-subhead roster-count-col' + groupClass(i))).join('')
       + '</tr>';
-    const colspan = 4 + products.length * 2;
+    const colspan = 4 + products.length * 2 + (catalog.canWrite ? 1 : 0);
     const visibleRoster = sortRosterRows(rosterRows);
     body.innerHTML = visibleRoster.length
       ? visibleRoster.map((r) => {
@@ -3718,7 +3938,11 @@
         const opsBtn = rosterOpsItems(r).length
           ? `<button type="button" data-roster-ops="${r.id}">操作</button>`
           : '';
+        const checkCell = catalog.canWrite
+          ? `<td class="check-cell"><label class="unit-check"><input type="checkbox" data-roster-wearer-check value="${r.id}" aria-label="選択"></label></td>`
+          : '';
         return `<tr data-roster-wearer="${r.id}" tabindex="0">`
+          + checkCell
           + `<td class="roster-name">`
           + (department ? `<span class="roster-dept">${esc(department)}</span>` : '')
           + `<strong>${esc(r.name)}</strong>`
@@ -3732,6 +3956,7 @@
           + '</tr>';
       }).join('')
       : `<tr><td colspan="${colspan}" class="empty">該当する着用者はいません。</td></tr>`;
+    syncWearerRosterBatchBar();
   }
 
   function rosterLoansForStatus(kind) {
@@ -3767,8 +3992,10 @@
       : rosterStatusTab === 'returned'
         ? '返却済の制服はありません。'
         : 'いま使っている制服はありません。';
+    const checkHead = catalog.canWrite ? '<th></th>' : '';
     loansBox.innerHTML = visible.length
       ? `<table><thead><tr>`
+        + checkHead
         + sortHeadHtml('roster-dialog', 'barcode', 'バーコード')
         + sortHeadHtml('roster-dialog', 'product', '商品')
         + sortHeadHtml('roster-dialog', 'size', 'サイズ')
@@ -3802,7 +4029,11 @@
           const actionCell = catalog.canWrite && rosterStatusTab !== 'returned'
             ? `<td>${retBtn}${transferBtn}</td>`
             : '';
+          const checkCell = catalog.canWrite
+            ? `<td class="check-cell"><label class="unit-check"><input type="checkbox" data-roster-loan-check value="${l.unit_id}" aria-label="選択"></label></td>`
+            : '';
           return `<tr class="${kind === 'in_use' ? '' : 'uniform-row-muted'}">
+            ${checkCell}
             <td>${esc(l.barcode)}${statusBadge}${retiredInUseNote}</td>
             <td class="wrap">${esc(productLabel(l.customer_product_id, l.product_id, l.contract_display_name, l.custom_item_name))}</td>
             <td>${sizeWithBadge(l.size, l.customer_product_id, l.custom_item_key)}</td>
@@ -3817,6 +4048,7 @@
           </tr>`;
         }).join('') + '</tbody></table>'
       : `<p class="empty muted">${emptyText}</p>`;
+    syncWearerRosterDialogBatchBar();
   }
 
   function showWearerRosterDialogLoading() {
@@ -3833,6 +4065,7 @@
       });
     }
     if (loansBox) loansBox.innerHTML = '<p class="empty muted">読み込み中...</p>';
+    syncWearerRosterDialogBatchBar();
   }
 
   function showWearerRosterDialogPreview(wearer) {
@@ -3851,6 +4084,7 @@
       });
     }
     if (loansBox) loansBox.innerHTML = '<p class="empty muted">読み込み中...</p>';
+    syncWearerRosterDialogBatchBar();
   }
 
   async function openWearerRosterDialog(id) {
@@ -5013,7 +5247,7 @@
     if (b.matches && b.matches('tr[data-select-wearer]') && !e.target.closest('button, a, input, select, textarea')) {
       selectWearer(b.dataset.selectWearer);
     }
-    if (b.matches && b.matches('tr[data-roster-wearer]') && !e.target.closest('button, a, input, select, textarea')) {
+    if (b.matches && b.matches('tr[data-roster-wearer]') && !e.target.closest('button, a, input, select, textarea, label')) {
       openWearerRosterDialog(b.dataset.rosterWearer).catch(error);
     }
     if (b.dataset.rosterDetail) {
@@ -5059,6 +5293,22 @@
     if (b.dataset.rosterStatus) {
       rosterStatusTab = b.dataset.rosterStatus;
       renderWearerRosterDialog();
+    }
+    if (b.id === 'wearers-batch-leave') {
+      startWearerBatchLeave();
+      return;
+    }
+    if (b.id === 'wearers-batch-transfer') {
+      startWearerBatchTransfer();
+      return;
+    }
+    if (b.id === 'wearer-roster-batch-transfer') {
+      openRosterCheckedUnitTransferBatchDialog().catch(error);
+      return;
+    }
+    if (b.id === 'wearer-roster-batch-return') {
+      startRosterCheckedUnitReturn();
+      return;
     }
     if (b.id === 'issue-new-toggle') {
       showIssueForm('new').catch(error);
@@ -5294,6 +5544,8 @@
   $('#unassigned-search')?.addEventListener('compositionend', () => { if (tab === 'uniforms') refresh(); });
   document.addEventListener('change', (e) => {
     if (e.target && e.target.matches && e.target.matches('[data-unit-check]')) syncUnitsPrintBar();
+    if (e.target && e.target.matches && e.target.matches('[data-roster-wearer-check]')) syncWearerRosterBatchBar();
+    if (e.target && e.target.matches && e.target.matches('[data-roster-loan-check]')) syncWearerRosterDialogBatchBar();
   });
   window.addEventListener('beforeunload', (e) => {
     if (dirty) {
