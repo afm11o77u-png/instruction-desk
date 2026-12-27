@@ -256,8 +256,8 @@ async function boot(search, { canWrite = true, payload } = {}) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261227_transfer_list_tabs'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261227_transfer_list_tabs'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261227_qty_site_inseam_merged'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261227_qty_site_inseam_merged'))
   assert.ok(HTML_RAW.includes('>レンタル料金</a>'))
   const menu = HTML_RAW.split('id="customer-nav"')[1].split('</div>')[0]
   assert.ok(menu.indexOf('異動一覧') < menu.indexOf('レンタル料金'))

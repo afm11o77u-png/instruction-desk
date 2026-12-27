@@ -368,6 +368,53 @@ class RentalFeesServiceTest(unittest.TestCase):
                 people=[dict(wearer_id=first_id, fee_changed=True, monthly_fee=1000)],
             ))
 
+    def test_site_filter_limits_people_and_totals(self):
+        self.data['sites'] = [
+            dict(id='site-a', customer_id=1, name='本店'),
+            dict(id='site-b', customer_id=1, name='札幌店'),
+        ]
+        rental = self.contract('夏レンタル')
+        self.wearer('本店太郎', 'A1', [rental], site_id='site-a', service_start_date='2026-01-01')
+        self.wearer('札幌花子', 'B1', [rental], site_id='site-b', service_start_date='2026-01-01')
+        self.wearer('未設定次郎', 'C1', [rental], site_id='', service_start_date='2026-01-01')
+        fees.save_rental_fees(self.path, self.data, self.owner, dict(
+            action='save_contract_fee', customer_id=1, contract_id=rental, monthly_fee=10000, month='2026-12',
+        ))
+
+        all_sites = self.state()
+        self.assertEqual(all_sites['site_id'], 'all')
+        self.assertEqual({row['name'] for row in all_sites['people']}, {'本店太郎', '札幌花子', '未設定次郎'})
+        self.assertEqual(all_sites['subtotal'], 30000)
+        self.assertEqual(all_sites['tax'], 3000)
+        self.assertEqual(all_sites['total'], 33000)
+        self.assertEqual(all_sites['site_unassigned'], 1)
+        self.assertEqual(all_sites['rows'][0]['monthly_fee'], 10000)
+        self.assertEqual(all_sites['rows'][0]['headcount'], 3)
+
+        home = fees.rental_fees_state(self.path, self.data, dict(customer_id=1, month='2026-12', site_id='site-a'))
+        self.assertEqual(home['site_id'], 'site-a')
+        self.assertEqual({row['name'] for row in home['people']}, {'本店太郎'})
+        self.assertEqual(home['subtotal'], 10000)
+        self.assertEqual(home['tax'], 1000)
+        self.assertEqual(home['total'], 11000)
+        self.assertEqual(home['rows'][0]['monthly_fee'], 10000)
+        self.assertEqual(home['rows'][0]['headcount'], 1)
+
+        unassigned = fees.rental_fees_state(
+            self.path, self.data, dict(customer_id=1, month='2026-12', site_id='__unassigned__'),
+        )
+        self.assertEqual({row['name'] for row in unassigned['people']}, {'未設定次郎'})
+        self.assertEqual(unassigned['subtotal'], 10000)
+
+        saved = fees.save_rental_fees(self.path, self.data, self.owner, dict(
+            action='save_contract_fee', customer_id=1, contract_id=rental, monthly_fee=12000,
+            month='2026-12', site_id='site-a',
+        ))
+        self.assertEqual(saved['site_id'], 'site-a')
+        self.assertEqual({row['name'] for row in saved['people']}, {'本店太郎'})
+        self.assertEqual(saved['rows'][0]['monthly_fee'], 12000)
+        self.assertEqual(saved['subtotal'], 12000)
+
 
 class RentalFeesHttpTest(unittest.TestCase):
     def setUp(self):

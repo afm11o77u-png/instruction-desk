@@ -10,6 +10,8 @@ DIVISORS = (DIVISOR_MONTH_DAYS, DIVISOR_THIRTY)
 FEE_MAX = 99_999_999
 UNSET_LABEL = '料金未設定'
 EMPTY_DEPARTMENT = '部署未設定'
+SITE_ALL = 'all'
+SITE_UNASSIGNED = '__unassigned__'
 
 FEE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS rental_fee_settings(
@@ -277,9 +279,31 @@ def _contract_departments(c, data, customer_id):
     return {cid: by_ref.get(str(ref or ''), '') for cid, ref in refs.items()}
 
 
+def parse_site_id(value):
+    raw = '' if value is None else str(value).strip()
+    if not raw or raw == SITE_ALL:
+        return ''
+    if len(raw) > 200:
+        raise ValueError('拠点を確認してください。')
+    return raw
+
+
+def wearer_matches_site(wearer, site_id):
+    if not site_id:
+        return True
+    current = str(wearer.get('site_id') or '').strip()
+    if site_id == SITE_UNASSIGNED:
+        return not current
+    return current == site_id
+
+
+def _site_unassigned_count(wearers):
+    return sum(1 for wearer in wearers if not str(wearer.get('site_id') or '').strip())
+
+
 def _load_wearers(c, customer_id):
     wearers = [dict(row) for row in c.execute(
-        'SELECT id, customer_id, name, employee_code, department, status, joined_date, '
+        'SELECT id, customer_id, name, employee_code, department, status, site_id, joined_date, '
         'service_start_date, left_date, leave_scheduled_date FROM wearers WHERE customer_id=? ORDER BY id',
         (customer_id,),
     )]
@@ -394,6 +418,7 @@ def _person_payload(wearer, *, month_start, month_end, divisor, contract_fee_map
 def rental_fees_state(path, data, params):
     customer_id = scope(data, int(params.get('customer_id')))
     month = parse_month(params.get('month'))
+    site_id = parse_site_id(params.get('site_id'))
     month_start, month_end, month_day_count = month_bounds(month)
     ensure_tables(path)
     with connection(path) as c:
@@ -405,9 +430,13 @@ def rental_fees_state(path, data, params):
         contracts = _load_rental_contracts(c, customer_id)
         contract_by_id = {int(row['id']): row for row in contracts}
         contract_departments = _contract_departments(c, data, customer_id)
+        wearers = _load_wearers(c, customer_id)
+        site_unassigned = _site_unassigned_count(wearers)
         people = []
-        for wearer in _load_wearers(c, customer_id):
+        for wearer in wearers:
             if not is_eligible_wearer(wearer, month_start, month_end):
+                continue
+            if not wearer_matches_site(wearer, site_id):
                 continue
             people.append(_person_payload(
                 wearer,
@@ -427,12 +456,13 @@ def rental_fees_state(path, data, params):
             groups.setdefault(key, []).append(person)
 
     used_contracts = {contract_id for _, contract_id in groups}
-    for contract in contracts:
-        cid = int(contract['id'])
-        if cid in used_contracts:
-            continue
-        department = _department_label(contract_departments.get(cid))
-        groups.setdefault((department, cid), [])
+    if not site_id:
+        for contract in contracts:
+            cid = int(contract['id'])
+            if cid in used_contracts:
+                continue
+            department = _department_label(contract_departments.get(cid))
+            groups.setdefault((department, cid), [])
 
     rows = []
     billed_ids = set()
@@ -474,6 +504,8 @@ def rental_fees_state(path, data, params):
         month_days=month_day_count,
         divisor=divisor_key,
         divisor_days=divisor,
+        site_id=site_id or SITE_ALL,
+        site_unassigned=site_unassigned,
         rows=rows,
         people=people,
         subtotal=tax_base,
@@ -644,6 +676,8 @@ def save_rental_fees(path, data, user, body):
             c.rollback()
             raise
     month = parse_month(body.get('month'))
-    state = rental_fees_state(path, data, dict(customer_id=customer_id, month=month))
+    state = rental_fees_state(path, data, dict(
+        customer_id=customer_id, month=month, site_id=body.get('site_id'),
+    ))
     state['saved_at'] = now
     return state
