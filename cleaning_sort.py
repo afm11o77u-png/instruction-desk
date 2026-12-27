@@ -448,6 +448,141 @@ def _product_name(unit, stock_path):
     return _stock_name(stock_path, 'products', unit.get('product_id'))
 
 
+def _stock_products(stock_path, product_ids):
+    ids = []
+    for raw in product_ids or []:
+        ident = _int_or_none(raw)
+        if ident and ident not in ids:
+            ids.append(ident)
+    if not ids or not stock_path:
+        return []
+    conn = _readonly(stock_path)
+    if conn is None:
+        return []
+    try:
+        placeholders = ','.join('?' for _ in ids)
+        rows = conn.execute(
+            f'SELECT id, name FROM products WHERE id IN ({placeholders})',
+            tuple(ids),
+        ).fetchall()
+        return [dict(id=row['id'], name=_text(row['name'])) for row in rows]
+    except sqlite3.Error:
+        return []
+    finally:
+        conn.close()
+
+
+def _units_by_barcodes(rental_path, barcodes):
+    codes = []
+    for raw in barcodes or []:
+        code = _text(raw)
+        if code and code not in codes:
+            codes.append(code)
+    if not codes or not rental_path:
+        return {}
+    conn = _readonly(rental_path)
+    if conn is None:
+        return {}
+    try:
+        placeholders = ','.join('?' for _ in codes)
+        rows = conn.execute(
+            f'SELECT * FROM units WHERE barcode IN ({placeholders})',
+            tuple(codes),
+        ).fetchall()
+        return {_text(row['barcode']): dict(row) for row in rows}
+    except sqlite3.Error:
+        return {}
+    finally:
+        conn.close()
+
+
+def _display_catalog(desk, stock_path, customer_ids, product_ids):
+    """着用者一覧と同じ表示名マップを、指示書DBと在庫DBから用意する。"""
+    if desk is None:
+        return None
+    ids = []
+    for raw in customer_ids or []:
+        ident = _int_or_none(raw)
+        if ident and ident not in ids:
+            ids.append(ident)
+    try:
+        from rental_management import service as rental
+        import web_request_product_display as product_display
+        customers = [dict(id=cid) for cid in ids]
+        data = dict(
+            customers=customers,
+            products=_stock_products(stock_path, product_ids),
+            common_contracts=[],
+            presets=[],
+            productDisplay={},
+        )
+        if customers:
+            data['common_contracts'], data['presets'] = rental._contract_display_sources(desk, customers)
+        rental._attach_product_display_maps(desk, data, ids)
+        product_display.schema(desk)
+        wanted = [_int_or_none(item.get('id')) for item in data['products']]
+        data['productDisplay'] = product_display.read_map(desk, [pid for pid in wanted if pid] or None)
+        return data
+    except Exception:
+        return None
+
+
+def _resolved_display_name(unit, catalog, stock_path, fallback=''):
+    stored = _text(fallback) or _product_name(unit or {}, stock_path)
+    if not unit or catalog is None:
+        return stored
+    try:
+        from rental_management import service as rental
+        name = rental.roster_product_name(
+            catalog,
+            unit.get('product_id'),
+            unit.get('custom_item_name'),
+            unit.get('customer_product_id'),
+            unit.get('customer_id'),
+        )
+    except Exception:
+        return stored
+    name = _text(name)
+    if not name or name.startswith('商品 #'):
+        return stored
+    return name
+
+
+def _rows_with_display_names(rows, rental_path, stock_path, desk):
+    items = [dict(row) for row in rows or []]
+    if not items or desk is None or not rental_path:
+        return items
+    units = _units_by_barcodes(rental_path, [item.get('barcode') for item in items])
+    customer_ids = []
+    product_ids = []
+    for item in items:
+        unit = units.get(_text(item.get('barcode')))
+        customer_ids.append((unit or {}).get('customer_id') or item.get('customer_id'))
+        if unit:
+            product_ids.append(unit.get('product_id'))
+    catalog = _display_catalog(desk, stock_path, customer_ids, product_ids)
+    for item in items:
+        unit = units.get(_text(item.get('barcode')))
+        item['product_name'] = _resolved_display_name(
+            unit,
+            catalog,
+            stock_path,
+            item.get('product_name') or '',
+        )
+    return items
+
+
+def _payload_with_display_name(payload, rental_path, stock_path, desk):
+    if not payload:
+        return payload
+    rows = _rows_with_display_names([payload], rental_path, stock_path, desk)
+    if not rows:
+        return payload
+    updated = dict(payload)
+    updated['product_name'] = rows[0].get('product_name') or payload.get('product_name') or ''
+    return updated
+
+
 def _unit_customer_id(rental_path, barcode):
     code = _text(barcode)
     if not code or not rental_path:
@@ -700,18 +835,18 @@ def _counts(conn):
     return dict(unconfirmed_inbound=int(inbound), unconfirmed_outbound=int(outbound))
 
 
-def history_from_conn(conn):
+def history_from_conn(conn, rental_path=None, stock_path=None, desk=None):
     rows = conn.execute(
         'SELECT * FROM records WHERE cancelled=0 AND confirmed=0 ORDER BY recorded_at DESC, id DESC'
     ).fetchall()
-    payload = dict(rows=[_record_payload(row) for row in rows])
+    payload = dict(rows=[_record_payload(row) for row in _rows_with_display_names(rows, rental_path, stock_path, desk)])
     payload.update(_counts(conn))
     return payload
 
 
-def history(path):
+def history(path, rental_path=None, stock_path=None, desk=None):
     with closing(_connect(path)) as c:
-        return history_from_conn(c)
+        return history_from_conn(c, rental_path, stock_path, desk)
 
 
 def _open_duplicate(conn, barcode, direction):
@@ -875,8 +1010,10 @@ def record(path, rental_path, stock_path, desk, user, direction, barcode):
     if found['reasons']:
         raise ValueError('\n'.join(found['reasons']))
     if kind == '入荷':
-        return _record_inbound(path, user, found)
-    return _record_outbound(path, user, found)
+        payload = _record_inbound(path, user, found)
+    else:
+        payload = _record_outbound(path, user, found)
+    return _payload_with_display_name(payload, rental_path, stock_path, desk)
 
 
 def group_inbound_state(path, user, stock_path=None):
@@ -1300,7 +1437,7 @@ def _compare_from_rows(rows):
     )
 
 
-def outbound_compare(path, user, rental_path=None, stock_path=None):
+def outbound_compare(path, user, rental_path=None, stock_path=None, desk=None):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
     outbound_customer = _refresh_customer_name(stock_path, _outbound_customer_for_user(path, user))
@@ -1312,7 +1449,7 @@ def outbound_compare(path, user, rental_path=None, stock_path=None):
     with closing(_connect(path)) as c:
         rows = _open_records(c, customer_id, rental_path)
         c.commit()
-        payload.update(_compare_from_rows(rows))
+        payload.update(_compare_from_rows(_rows_with_display_names(rows, rental_path, stock_path, desk)))
         return payload
 
 
@@ -1326,7 +1463,7 @@ def _records_by_ids(conn, record_ids):
     ).fetchall()
 
 
-def confirm(path, user, customer_id, rental_path=None):
+def confirm(path, user, customer_id, rental_path=None, stock_path=None, desk=None):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
     try:
@@ -1388,7 +1525,7 @@ def confirm(path, user, customer_id, rental_path=None):
             raise ValueError('この顧客の未確定記録はありません。')
         conn.execute('COMMIT')
         confirmation = conn.execute('SELECT * FROM confirmations WHERE id=?', (confirmation_id,)).fetchone()
-        remaining = history_from_conn(conn)
+        remaining = history_from_conn(conn, rental_path, stock_path, desk)
     except Exception:
         try:
             conn.execute('ROLLBACK')
