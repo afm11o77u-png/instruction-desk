@@ -296,6 +296,50 @@ function scan(document, barcode) {
   releaseMatch()
   await delay(20)
 
+  const duplicates = await openPage({
+    history: [
+      {
+        id: 11,
+        barcode: 'UNIT001',
+        direction: '入荷',
+        recorded_at: '2026-12-01 10:00:00',
+        customer_id: 1,
+        customer_name: '顧客A',
+        wearer_name: '着用者A',
+        product_name: '白衣',
+        size: 'M',
+        site_name: '札幌店',
+        confirmed: false,
+      },
+      {
+        id: 12,
+        barcode: 'UNIT001',
+        direction: '入荷',
+        recorded_at: '2026-12-01 10:00:01',
+        customer_id: 1,
+        customer_name: '顧客A',
+        wearer_name: '着用者A',
+        product_name: '白衣',
+        size: 'M',
+        site_name: '札幌店',
+        confirmed: false,
+      },
+    ],
+  })
+  const duplicateButtons = [...duplicates.document.querySelectorAll('#cs-history-rows [data-cancel-id]')]
+  assert.strictEqual(duplicateButtons.length, 2)
+  assert.deepStrictEqual(duplicateButtons.map((button) => button.dataset.cancelId).sort(), ['11', '12'])
+  assert.ok(duplicates.document.getElementById('cs-history-rows').textContent.includes('UNIT001'))
+  duplicateButtons.find((button) => button.dataset.cancelId === '12').click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.deepStrictEqual(duplicates.confirms, ['この記録を取り消しますか？'])
+  assert.deepStrictEqual(duplicates.cancelled, [12])
+  const remainingCancel = [...duplicates.document.querySelectorAll('#cs-history-rows [data-cancel-id]')]
+  assert.strictEqual(remainingCancel.length, 1)
+  assert.strictEqual(remainingCancel[0].dataset.cancelId, '11')
+
   console.log('ok')
 })().catch((error) => {
   console.error(error)

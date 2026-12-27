@@ -529,14 +529,24 @@ def cancel(path, user, record_id):
     except (TypeError, ValueError):
         raise ValueError('取り消す記録を確認してください。')
     now = _now()
-    with closing(_connect(path)) as c:
-        row = c.execute('SELECT * FROM records WHERE id=?', (ident,)).fetchone()
+    conn = _connect_immediate(path)
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        row = conn.execute('SELECT * FROM records WHERE id=?', (ident,)).fetchone()
         if not row or int(row['cancelled'] or 0):
             raise ValueError('この記録は見つかりません。')
         if int(row['confirmed'] or 0):
             raise ValueError(CONFIRMED_CANCEL)
-        c.execute('UPDATE records SET cancelled=1 WHERE id=?', (ident,))
-        c.execute(
+        updated = conn.execute(
+            'UPDATE records SET cancelled=1 WHERE id=? AND cancelled=0 AND confirmed=0',
+            (ident,),
+        )
+        if updated.rowcount != 1:
+            current = conn.execute('SELECT cancelled, confirmed FROM records WHERE id=?', (ident,)).fetchone()
+            if current and int(current['confirmed'] or 0) and not int(current['cancelled'] or 0):
+                raise ValueError(CONFIRMED_CANCEL)
+            raise ValueError('この記録は見つかりません。')
+        conn.execute(
             'INSERT INTO cancellations(record_id,cancelled_at,user_id,user_name,barcode,direction,recorded_at) VALUES(?,?,?,?,?,?,?)',
             (
                 ident,
@@ -548,10 +558,18 @@ def cancel(path, user, record_id):
                 row['recorded_at'],
             ),
         )
-        c.commit()
+        conn.execute('COMMIT')
         payload = dict(ok=True, id=ident)
-        payload.update(_counts(c))
+        payload.update(_counts(conn))
         return payload
+    except Exception:
+        try:
+            conn.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
 
 
 def cancellation_history(path):

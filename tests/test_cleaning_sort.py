@@ -331,6 +331,10 @@ class CleaningSortTest(unittest.TestCase):
         with self.assertRaises(ValueError) as err:
             cleaning_sort.cancel(self.sort, self.floor, record_id)
         self.assertEqual(str(err.exception), cleaning_sort.CONFIRMED_CANCEL)
+        self.assertEqual(cleaning_sort.cancellation_history(self.sort), [])
+        with sqlite3.connect(self.sort) as conn:
+            still = conn.execute('SELECT cancelled, confirmed FROM records WHERE id=?', (record_id,)).fetchone()
+        self.assertEqual(still, (0, 1))
         self.assertEqual(saved[0]['id'], confirmed_id)
         again = self.record('入荷', first['barcode'])
         self.assertTrue(again['stored'])
@@ -343,6 +347,251 @@ class CleaningSortTest(unittest.TestCase):
         self.assertLess(confirm_fn.index('BEGIN IMMEDIATE'), confirm_fn.index('_match_from_rows'))
         self.assertIn('WHERE cancelled=0 AND confirmed=0 AND id IN', confirm_fn)
         self.assertNotIn('WHERE confirmed=0 AND customer_id=?', confirm_fn)
+
+    def test_cancel_source_locks_before_read_and_updates_only_unconfirmed(self):
+        source = (ROOT / 'cleaning_sort.py').read_text(encoding='utf-8')
+        cancel_fn = source[source.index('def cancel('):source.index('def cancellation_history(')]
+        self.assertIn('BEGIN IMMEDIATE', cancel_fn)
+        self.assertLess(cancel_fn.index('BEGIN IMMEDIATE'), cancel_fn.index('SELECT * FROM records WHERE id=?'))
+        self.assertIn('WHERE id=? AND cancelled=0 AND confirmed=0', cancel_fn)
+        self.assertNotIn("UPDATE records SET cancelled=1 WHERE id=?'", cancel_fn)
+        self.assertLess(cancel_fn.index('WHERE id=? AND cancelled=0 AND confirmed=0'), cancel_fn.index('INSERT INTO cancellations'))
+
+    def test_cancel_after_read_does_not_cancel_if_confirm_finishes_first(self):
+        item = self.setup_in_use()
+        inbound = self.record('入荷', item['barcode'])
+        outbound = self.record('出荷', item['barcode'])
+        read_done = threading.Event()
+        proceed = threading.Event()
+        original_connect = cleaning_sort._connect_immediate
+        cancel_errors = []
+        confirm_result = []
+        confirm_errors = []
+
+        class PausingConnection:
+            def __init__(self, conn):
+                self._conn = conn
+                self._paused = False
+
+            def execute(self, sql, params=()):
+                result = self._conn.execute(sql, params)
+                if (not self._paused) and 'SELECT * FROM records WHERE id=?' in sql:
+                    self._paused = True
+                    read_done.set()
+                    proceed.wait(timeout=5)
+                return result
+
+            def close(self):
+                self._conn.close()
+
+        def connect_for_cancel(path):
+            return PausingConnection(original_connect(path))
+
+        def cancel_worker():
+            try:
+                cleaning_sort.cancel(self.sort, self.floor, inbound['id'])
+            except Exception as err:
+                cancel_errors.append(err)
+
+        def confirm_worker():
+            read_done.wait(timeout=5)
+            try:
+                confirm_result.append(self.confirm(1))
+            except Exception as err:
+                confirm_errors.append(err)
+
+        with patch.object(cleaning_sort, '_connect_immediate', side_effect=connect_for_cancel):
+            cancel_thread = threading.Thread(target=cancel_worker)
+            confirm_thread = threading.Thread(target=confirm_worker)
+            cancel_thread.start()
+            self.assertTrue(read_done.wait(timeout=5))
+            confirm_thread.start()
+            confirm_thread.join(timeout=0.3)
+            self.assertTrue(confirm_thread.is_alive())
+            self.assertEqual(confirm_result, [])
+            proceed.set()
+            cancel_thread.join(timeout=10)
+            confirm_thread.join(timeout=10)
+        self.assertFalse(cancel_thread.is_alive())
+        self.assertFalse(confirm_thread.is_alive())
+        self.assertEqual(cancel_errors, [])
+        self.assertEqual(len(confirm_errors), 1)
+        self.assertEqual(confirm_result, [])
+        self.assertEqual(cleaning_sort.confirmations(self.sort), [])
+        with sqlite3.connect(self.sort) as conn:
+            conn.row_factory = sqlite3.Row
+            inbound_row = conn.execute('SELECT cancelled, confirmed, confirmation_id FROM records WHERE id=?', (inbound['id'],)).fetchone()
+            outbound_row = conn.execute('SELECT cancelled, confirmed, confirmation_id FROM records WHERE id=?', (outbound['id'],)).fetchone()
+            cancelled_confirmed = conn.execute(
+                'SELECT COUNT(*) FROM records WHERE cancelled=1 AND confirmed=1'
+            ).fetchone()[0]
+        self.assertEqual(int(inbound_row['cancelled']), 1)
+        self.assertEqual(int(inbound_row['confirmed']), 0)
+        self.assertIsNone(inbound_row['confirmation_id'])
+        self.assertEqual(int(outbound_row['cancelled']), 0)
+        self.assertEqual(int(outbound_row['confirmed']), 0)
+        self.assertEqual(cancelled_confirmed, 0)
+        self.assertEqual(len(cleaning_sort.cancellation_history(self.sort)), 1)
+
+    def test_confirm_then_cancel_keeps_confirmed_batch(self):
+        item = self.setup_in_use()
+        inbound = self.record('入荷', item['barcode'])
+        self.record('出荷', item['barcode'])
+        matched = threading.Event()
+        proceed = threading.Event()
+        original = cleaning_sort._match_from_rows
+        calls = {'n': 0}
+        cancel_errors = []
+        confirm_result = []
+        confirm_errors = []
+
+        def wrapped(customer_id, customer_name, rows):
+            status = original(customer_id, customer_name, rows)
+            calls['n'] += 1
+            if calls['n'] == 1:
+                matched.set()
+                proceed.wait(timeout=5)
+            return status
+
+        def confirm_worker():
+            try:
+                confirm_result.append(self.confirm(1))
+            except Exception as err:
+                confirm_errors.append(err)
+
+        def cancel_worker():
+            matched.wait(timeout=5)
+            try:
+                cleaning_sort.cancel(self.sort, self.floor, inbound['id'])
+            except Exception as err:
+                cancel_errors.append(err)
+
+        with patch.object(cleaning_sort, '_match_from_rows', side_effect=wrapped):
+            confirm_thread = threading.Thread(target=confirm_worker)
+            cancel_thread = threading.Thread(target=cancel_worker)
+            confirm_thread.start()
+            self.assertTrue(matched.wait(timeout=5))
+            cancel_thread.start()
+            cancel_thread.join(timeout=0.3)
+            self.assertTrue(cancel_thread.is_alive())
+            proceed.set()
+            confirm_thread.join(timeout=10)
+            cancel_thread.join(timeout=10)
+        self.assertFalse(confirm_thread.is_alive())
+        self.assertFalse(cancel_thread.is_alive())
+        self.assertEqual(confirm_errors, [])
+        self.assertEqual(len(confirm_result), 1)
+        self.assertEqual(len(cancel_errors), 1)
+        self.assertEqual(str(cancel_errors[0]), cleaning_sort.CONFIRMED_CANCEL)
+        saved = cleaning_sort.confirmations(self.sort)
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(cleaning_sort.cancellation_history(self.sort), [])
+        with sqlite3.connect(self.sort) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute('SELECT cancelled, confirmed, confirmation_id FROM records ORDER BY id').fetchall()
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(int(row['cancelled']) == 0 for row in rows))
+        self.assertTrue(all(int(row['confirmed']) == 1 for row in rows))
+        self.assertTrue(all(row['confirmation_id'] == saved[0]['id'] for row in rows))
+        self.assertEqual(cleaning_sort.history(self.sort)['rows'], [])
+
+    def test_concurrent_cancel_and_confirm_never_cancels_confirmed_records(self):
+        item = self.setup_in_use()
+        inbound = self.record('入荷', item['barcode'])
+        self.record('出荷', item['barcode'])
+        barrier = threading.Barrier(2)
+        cancel_errors = []
+        confirm_errors = []
+        confirm_result = []
+
+        def cancel_worker():
+            barrier.wait()
+            try:
+                cleaning_sort.cancel(self.sort, self.floor, inbound['id'])
+            except Exception as err:
+                cancel_errors.append(err)
+
+        def confirm_worker():
+            barrier.wait()
+            try:
+                confirm_result.append(self.confirm(1))
+            except Exception as err:
+                confirm_errors.append(err)
+
+        threads = [threading.Thread(target=cancel_worker), threading.Thread(target=confirm_worker)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        with sqlite3.connect(self.sort) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute('SELECT id, cancelled, confirmed, confirmation_id FROM records ORDER BY id').fetchall()
+            cancelled_confirmed = [row for row in rows if int(row['cancelled']) and int(row['confirmed'])]
+        self.assertEqual(cancelled_confirmed, [])
+        saved = cleaning_sort.confirmations(self.sort)
+        cancellations = cleaning_sort.cancellation_history(self.sort)
+        if saved:
+            self.assertEqual(len(saved), 1)
+            self.assertEqual(len(confirm_result), 1)
+            self.assertEqual(cancellations, [])
+            self.assertEqual(len(cancel_errors), 1)
+            self.assertEqual(str(cancel_errors[0]), cleaning_sort.CONFIRMED_CANCEL)
+            self.assertTrue(all(int(row['confirmed']) == 1 and int(row['cancelled']) == 0 for row in rows))
+            self.assertTrue(all(row['confirmation_id'] == saved[0]['id'] for row in rows))
+        else:
+            self.assertEqual(confirm_result, [])
+            self.assertEqual(len(confirm_errors), 1)
+            self.assertEqual(len(cancellations), 1)
+            self.assertEqual(cancellations[0]['record_id'], inbound['id'])
+            inbound_row = next(row for row in rows if row['id'] == inbound['id'])
+            self.assertEqual(int(inbound_row['cancelled']), 1)
+            self.assertEqual(int(inbound_row['confirmed']), 0)
+            self.assertTrue(all(int(row['confirmed']) == 0 for row in rows))
+
+    def test_legacy_unconfirmed_duplicates_can_be_cancelled(self):
+        item = self.setup_in_use()
+        first = self.record('入荷', item['barcode'])
+        with sqlite3.connect(self.sort) as conn:
+            conn.execute('DROP INDEX IF EXISTS records_open_barcode_direction')
+            conn.execute(
+                'INSERT INTO records(barcode,direction,recorded_at,user_id,user_name,customer_id,customer_name,wearer_name,product_name,size,site_name,cancelled,confirmed) '
+                'SELECT barcode,direction,recorded_at,user_id,user_name,customer_id,customer_name,wearer_name,product_name,size,site_name,0,0 FROM records WHERE id=?',
+                (first['id'],),
+            )
+            conn.commit()
+            extra_id = conn.execute('SELECT MAX(id) FROM records').fetchone()[0]
+        cleaning_sort.initialize(self.sort, self.rental)
+        with sqlite3.connect(self.sort) as conn:
+            indexes = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+            open_rows = conn.execute(
+                "SELECT id FROM records WHERE barcode=? AND direction='入荷' AND cancelled=0 AND confirmed=0 ORDER BY id",
+                (item['barcode'],),
+            ).fetchall()
+        self.assertNotIn('records_open_barcode_direction', indexes)
+        self.assertEqual([row[0] for row in open_rows], [first['id'], extra_id])
+        history = cleaning_sort.history(self.sort)
+        self.assertEqual(sorted(row['id'] for row in history['rows']), [first['id'], extra_id])
+        self.assertEqual(history['unconfirmed_inbound'], 2)
+        self.assertTrue(all(not row['confirmed'] for row in history['rows']))
+        self.record('出荷', item['barcode'])
+        unmatched = next(row for row in self.match()['customers'] if row['customer_id'] == 1)
+        self.assertEqual(unmatched['inbound_count'], 2)
+        self.assertEqual(unmatched['outbound_count'], 1)
+        self.assertFalse(unmatched['matched'])
+        cleaning_sort.cancel(self.sort, self.floor, extra_id)
+        left = cleaning_sort.history(self.sort)
+        self.assertEqual([row['id'] for row in left['rows'] if row['direction'] == '入荷'], [first['id']])
+        self.assertEqual(left['unconfirmed_inbound'], 1)
+        cancelled = cleaning_sort.cancellation_history(self.sort)
+        self.assertEqual(len(cancelled), 1)
+        self.assertEqual(cancelled[0]['record_id'], extra_id)
+        matched = next(row for row in self.match()['customers'] if row['customer_id'] == 1)
+        self.assertTrue(matched['matched'])
+        with sqlite3.connect(self.sort) as conn:
+            extra = conn.execute('SELECT cancelled, confirmed FROM records WHERE id=?', (extra_id,)).fetchone()
+            kept = conn.execute('SELECT cancelled, confirmed FROM records WHERE id=?', (first['id'],)).fetchone()
+        self.assertEqual(extra, (1, 0))
+        self.assertEqual(kept, (0, 0))
 
     def test_concurrent_confirm_creates_only_one_batch(self):
         item = self.setup_in_use()
