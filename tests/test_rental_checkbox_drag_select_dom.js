@@ -202,12 +202,15 @@ async function boot(search, { canWrite = true } = {}) {
   return { window, document: window.document, state, alerts, $: (s) => window.document.querySelector(s) }
 }
 
-function fireMouse(ctx, el, type) {
+function fireMouse(ctx, el, type, extra) {
+  const opts = extra || {}
   el.dispatchEvent(new ctx.window.MouseEvent(type, {
     bubbles: true,
     cancelable: true,
     button: 0,
-    buttons: type === 'mouseup' ? 0 : 1,
+    buttons: Object.prototype.hasOwnProperty.call(opts, 'buttons')
+      ? opts.buttons
+      : (type === 'mouseup' ? 0 : 1),
     view: ctx.window,
   }))
 }
@@ -244,8 +247,8 @@ function checkedValues(boxes) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261227_checkbox_drag_select'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261227_checkbox_drag_select'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261227_checkbox_drag_release'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261227_checkbox_drag_release'))
   assert.ok(CSS.includes('body.check-drag-selecting'))
   assert.ok(APP.includes('data-roster-wearer-check'))
   assert.ok(APP.includes('check-drag-selecting'))
@@ -277,6 +280,22 @@ function checkedValues(boxes) {
   assert.deepStrictEqual(checkedValues(rosterBoxes), [true, true, true])
   assert.strictEqual(roster.$('#wearer-roster-dialog').open, false)
   assert.ok(roster.$('#wearers-roster-batch-hint').textContent.includes('3件選択中'))
+
+  const released = await boot('/rental/wearers?customer_id=1')
+  const releasedBoxes = wearerBoxes(released)
+  fireMouse(released, releasedBoxes[0], 'mousedown')
+  fireMouse(released, releasedBoxes[1], 'mouseover')
+  fireMouse(released, releasedBoxes[1], 'mousemove')
+  assert.deepStrictEqual(checkedValues(releasedBoxes), [true, true, false])
+  fireMouse(released, releasedBoxes[2], 'mouseover', { buttons: 0 })
+  fireMouse(released, releasedBoxes[2], 'mousemove', { buttons: 0 })
+  await settle()
+  assert.deepStrictEqual(checkedValues(releasedBoxes), [true, true, false])
+  assert.ok(released.$('#wearers-roster-batch-hint').textContent.includes('2件選択中'))
+  assert.strictEqual(released.$('#wearer-roster-dialog').open, false)
+  fireMouse(released, releasedBoxes[2], 'mouseover', { buttons: 0 })
+  fireMouse(released, releasedBoxes[2], 'mousemove', { buttons: 0 })
+  assert.deepStrictEqual(checkedValues(releasedBoxes), [true, true, false])
 
   rosterBoxes.forEach((box) => { box.checked = false })
   rosterBoxes[0].dispatchEvent(new roster.window.Event('change', { bubbles: true }))
