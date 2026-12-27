@@ -1160,7 +1160,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 })
         return self.reply(416, b'', content_type, {'Content-Range': f'bytes */{size}'})
 
-    def serve_cleaning_sort(self, path, record=False, cancel=False, confirm=False, group=False, customer=False):
+    def serve_cleaning_sort(self, path, record=False, cancel=False, confirm=False, group=False, customer=False, outbound_customer=False):
         with closing(connect()) as c:
             user=self.session_user(c)
             if not user:
@@ -1176,7 +1176,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             if path=='/cleaning-sort/outbound':
                 return self.reply(200, (ROOT/'cleaning-sort-outbound.html').read_bytes(), 'text/html; charset=utf-8')
             try:
-                mutating = record or cancel or confirm or group or customer
+                mutating = record or cancel or confirm or group or customer or outbound_customer
                 if path=='/api/cleaning-sort/history' and not mutating:
                     return self.reply(200, cleaning_sort.history(CLEANING_SORT_DB), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/match' and not mutating:
@@ -1187,6 +1187,10 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     return self.reply(200, cleaning_sort.group_inbound_state(CLEANING_SORT_DB, user, STOCK_DB), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/inbound-customer' and not mutating:
                     return self.reply(200, cleaning_sort.inbound_customer_state(CLEANING_SORT_DB, user, STOCK_DB), headers={'Cache-Control':'no-store'})
+                if path=='/api/cleaning-sort/outbound-customer' and not mutating:
+                    return self.reply(200, cleaning_sort.outbound_customer_state(CLEANING_SORT_DB, user, STOCK_DB), headers={'Cache-Control':'no-store'})
+                if path=='/api/cleaning-sort/outbound-compare' and not mutating:
+                    return self.reply(200, cleaning_sort.outbound_compare(CLEANING_SORT_DB, user, RENTAL_DB, STOCK_DB), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/customers' and not mutating:
                     return self.reply(200, cleaning_sort.list_customers(STOCK_DB, user), headers={'Cache-Control':'no-store'})
                 length=int(self.headers.get('Content-Length') or 0)
@@ -1211,6 +1215,13 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                         return self.reply(200, cleaning_sort.select_inbound_customer(CLEANING_SORT_DB, user, body.get('customer_id'), STOCK_DB))
                     if action=='clear':
                         return self.reply(200, cleaning_sort.clear_inbound_customer(CLEANING_SORT_DB, user))
+                    raise ValueError('顧客の操作を確認してください。')
+                if outbound_customer:
+                    action=body.get('action')
+                    if action=='select':
+                        return self.reply(200, cleaning_sort.select_outbound_customer(CLEANING_SORT_DB, user, body.get('customer_id'), STOCK_DB))
+                    if action=='clear':
+                        return self.reply(200, cleaning_sort.clear_outbound_customer(CLEANING_SORT_DB, user))
                     raise ValueError('顧客の操作を確認してください。')
                 return self.reply(404, {'error':'見つかりません。'})
             except PermissionError as e:
@@ -1764,7 +1775,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if path in ('/rental','/rental/uniforms','/rental/wearers','/rental/transfers','/rental/transfer-schedules','/rental/rental-fees','/rental/app.js','/rental/style.css','/api/rental/catalog','/api/rental/records','/api/rental/organization','/api/rental/wearer_roster','/api/rental/wearer_roster.xlsx','/api/rental/wearer_transfers','/api/rental/unit_transfer_lookup','/api/rental/rental_fees'):return self.serve_rental(path)
         if path=='/inbound-outbound':
             return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': '/cleaning-sort'})
-        if path in ('/cleaning-sort','/cleaning-sort/outbound','/api/cleaning-sort/history','/api/cleaning-sort/match','/api/cleaning-sort/confirmations','/api/cleaning-sort/group-inbound','/api/cleaning-sort/inbound-customer','/api/cleaning-sort/customers'):return self.serve_cleaning_sort(path)
+        if path in ('/cleaning-sort','/cleaning-sort/outbound','/api/cleaning-sort/history','/api/cleaning-sort/match','/api/cleaning-sort/confirmations','/api/cleaning-sort/group-inbound','/api/cleaning-sort/inbound-customer','/api/cleaning-sort/outbound-customer','/api/cleaning-sort/outbound-compare','/api/cleaning-sort/customers'):return self.serve_cleaning_sort(path)
         if path == '/api/contact-note': return self.serve_personal_note(shared=True)
         if path == '/api/personal-formats': return self.serve_personal_formats()
         if path == '/api/personal-note': return self.serve_personal_note()
@@ -2186,6 +2197,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if route == '/api/cleaning-sort/confirm':return self.serve_cleaning_sort(route, confirm=True)
         if route == '/api/cleaning-sort/group-inbound':return self.serve_cleaning_sort(route, group=True)
         if route == '/api/cleaning-sort/inbound-customer':return self.serve_cleaning_sort(route, customer=True)
+        if route == '/api/cleaning-sort/outbound-customer':return self.serve_cleaning_sort(route, outbound_customer=True)
         if route == '/api/rental/save':return self.serve_rental(route,save=True)
         if route == '/api/rental/wearer_leave':return self.serve_rental(route,leave=True)
         if route == '/api/rental/wearer_leave_batch':return self.serve_rental(route,leave_batch=True)

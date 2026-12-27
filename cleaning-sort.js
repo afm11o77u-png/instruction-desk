@@ -8,14 +8,18 @@
 
   const PAGE_DIRECTION = document.body.dataset.csDirection === '出荷' ? '出荷' : '入荷';
   const INBOUND_PAGE = PAGE_DIRECTION === '入荷';
+  const OUTBOUND_PAGE = PAGE_DIRECTION === '出荷';
 
   const scanQueue = [];
   let saving = false;
   let matchSeq = 0;
+  let compareSeq = 0;
   let counts = { unconfirmed_inbound: 0, unconfirmed_outbound: 0 };
   let historyRows = [];
   let groupInbound = { active: false, customer_id: null, customer_name: '', category: '' };
   let inboundCustomer = { customer_id: null, customer_name: '' };
+  let outboundCustomer = { customer_id: null, customer_name: '' };
+  let outboundCompare = null;
   let customerChoices = [];
   let customersLoaded = false;
 
@@ -84,9 +88,20 @@
     renderCustomer();
   }
 
+  function applyOutboundCustomer(data) {
+    if (!OUTBOUND_PAGE) return;
+    if (!data || !('outbound_customer_id' in data)) return;
+    outboundCustomer = {
+      customer_id: data.outbound_customer_id == null ? null : data.outbound_customer_id,
+      customer_name: data.outbound_customer_name || '',
+    };
+    renderCustomer();
+  }
+
   function applySession(data) {
     applyGroup(data);
     applyCustomer(data);
+    applyOutboundCustomer(data);
   }
 
   function renderGroup() {
@@ -109,9 +124,12 @@
     }
   }
 
+  function selectedCustomer() {
+    return OUTBOUND_PAGE ? outboundCustomer : inboundCustomer;
+  }
+
   function renderCustomer() {
-    if (!INBOUND_PAGE) return;
-    const inbound = !groupInbound.active;
+    const inbound = INBOUND_PAGE ? !groupInbound.active : OUTBOUND_PAGE;
     const bar = $('#cs-customer-bar');
     const pick = $('#cs-customer-pick');
     const name = $('#cs-customer-name');
@@ -122,15 +140,21 @@
       closeCustomerPopup();
       return;
     }
-    const decided = inboundCustomer.customer_id != null;
+    const current = selectedCustomer();
+    const decided = current.customer_id != null;
     pick.hidden = decided;
     name.hidden = !decided;
-    name.textContent = decided ? (inboundCustomer.customer_name || '—') : '';
+    name.textContent = decided ? (current.customer_name || '—') : '';
     clear.hidden = !decided;
   }
 
   function closeCustomerPopup() {
     const popup = $('#cs-customer-popup');
+    if (popup) popup.hidden = true;
+  }
+
+  function closeOutboundBarcodesPopup() {
+    const popup = $('#cs-outbound-barcodes-popup');
     if (popup) popup.hidden = true;
   }
 
@@ -172,6 +196,69 @@
     }
     renderCustomerChoices();
     $('#cs-customer-search').focus();
+  }
+
+  function markClass(matched) {
+    return matched ? 'cs-match-ok' : 'cs-match-ng';
+  }
+
+  function markText(matched) {
+    return matched ? '◎' : '×';
+  }
+
+  function renderBarcodeRows(body, rows) {
+    body.innerHTML = (rows || []).map((row) => (
+      '<tr>'
+      + '<td>' + esc(row.barcode) + '</td>'
+      + '<td>' + esc(row.wearer_name || '着用者なし') + '</td>'
+      + '<td>' + esc(row.product_name || '—') + '</td>'
+      + '<td>' + esc(row.size || '—') + '</td>'
+      + '</tr>'
+    )).join('');
+  }
+
+  function renderOutboundCompare() {
+    if (!OUTBOUND_PAGE) return;
+    const card = $('#cs-outbound-compare');
+    if (!card) return;
+    const decided = outboundCustomer.customer_id != null;
+    card.hidden = !decided;
+    if (!decided) {
+      outboundCompare = null;
+      closeOutboundBarcodesPopup();
+      return;
+    }
+    const data = outboundCompare || {
+      products: [],
+      inbound_count: 0,
+      outbound_count: 0,
+      matched: false,
+      inbound_barcodes: [],
+      outbound_barcodes: [],
+    };
+    const products = data.products || [];
+    const productBody = $('#cs-outbound-product-rows');
+    const productEmpty = $('#cs-outbound-product-empty');
+    productBody.innerHTML = products.map((row) => (
+      '<tr data-product-name="' + esc(row.product_name) + '">'
+      + '<td>' + esc(row.product_name || '—') + '</td>'
+      + '<td>' + esc(row.inbound_count) + '</td>'
+      + '<td>' + esc(row.outbound_count) + '</td>'
+      + '<td class="' + markClass(!!row.matched) + '">' + markText(!!row.matched) + '</td>'
+      + '</tr>'
+    )).join('');
+    productEmpty.hidden = !!products.length;
+    $('#cs-outbound-inbound-total').textContent = String(data.inbound_count || 0);
+    $('#cs-outbound-outbound-total').textContent = String(data.outbound_count || 0);
+    const totalMark = $('#cs-outbound-total-mark');
+    totalMark.textContent = markText(!!data.matched);
+    totalMark.className = markClass(!!data.matched);
+    const inboundRows = data.inbound_barcodes || [];
+    renderBarcodeRows($('#cs-outbound-inbound-rows'), inboundRows);
+    $('#cs-outbound-inbound-empty').hidden = !!inboundRows.length;
+    const outboundRows = data.outbound_barcodes || [];
+    renderBarcodeRows($('#cs-outbound-barcode-rows'), outboundRows);
+    $('#cs-outbound-barcode-empty').hidden = !!outboundRows.length;
   }
 
   function showResult(row) {
@@ -298,6 +385,26 @@
     });
   }
 
+  async function loadOutboundCompare() {
+    if (!OUTBOUND_PAGE) return;
+    const seq = ++compareSeq;
+    if (outboundCustomer.customer_id == null) {
+      outboundCompare = null;
+      renderOutboundCompare();
+      return;
+    }
+    try {
+      const data = await api('/api/cleaning-sort/outbound-compare');
+      if (seq !== compareSeq) return;
+      applyOutboundCustomer(data);
+      outboundCompare = data;
+      renderOutboundCompare();
+    } catch (error) {
+      if (seq !== compareSeq) return;
+      showMessage(error.message, 'bad');
+    }
+  }
+
   async function drainQueue() {
     if (saving) return;
     saving = true;
@@ -315,6 +422,7 @@
           showMessage(PAGE_DIRECTION + 'を記録しました。', 'ok');
         }
         refreshMatch();
+        await loadOutboundCompare();
       } catch (error) {
         showResult(null);
         showMessage(error.message, 'bad');
@@ -335,6 +443,10 @@
       if (INBOUND_PAGE) {
         applySession(await api('/api/cleaning-sort/group-inbound'));
         applyCustomer(await api('/api/cleaning-sort/inbound-customer'));
+      }
+      if (OUTBOUND_PAGE) {
+        applyOutboundCustomer(await api('/api/cleaning-sort/outbound-customer'));
+        await loadOutboundCompare();
       }
       await loadHistory();
       await loadConfirmations();
@@ -362,7 +474,9 @@
         showMessage(error.message, 'bad');
       }
     });
+  }
 
+  if (INBOUND_PAGE || OUTBOUND_PAGE) {
     $('#cs-customer-pick').addEventListener('click', () => {
       openCustomerPopup();
     });
@@ -385,11 +499,13 @@
       const button = event.target.closest('[data-pick-customer-id]');
       if (!button) return;
       try {
-        applySession(await api('/api/cleaning-sort/inbound-customer', {
+        const url = OUTBOUND_PAGE ? '/api/cleaning-sort/outbound-customer' : '/api/cleaning-sort/inbound-customer';
+        applySession(await api(url, {
           action: 'select',
           customer_id: Number(button.dataset.pickCustomerId),
         }));
         closeCustomerPopup();
+        await loadOutboundCompare();
         if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
       } catch (error) {
         showMessage(error.message, 'bad');
@@ -398,10 +514,35 @@
 
     $('#cs-customer-clear').addEventListener('click', async () => {
       try {
-        applySession(await api('/api/cleaning-sort/inbound-customer', { action: 'clear' }));
+        const url = OUTBOUND_PAGE ? '/api/cleaning-sort/outbound-customer' : '/api/cleaning-sort/inbound-customer';
+        applySession(await api(url, { action: 'clear' }));
+        await loadOutboundCompare();
         if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
       } catch (error) {
         showMessage(error.message, 'bad');
+      }
+    });
+  }
+
+  if (OUTBOUND_PAGE) {
+    $('#cs-outbound-barcodes-open').addEventListener('click', async () => {
+      try {
+        await loadOutboundCompare();
+        $('#cs-outbound-barcodes-popup').hidden = false;
+      } catch (error) {
+        showMessage(error.message, 'bad');
+      }
+    });
+
+    $('#cs-outbound-barcodes-close').addEventListener('click', () => {
+      closeOutboundBarcodesPopup();
+      if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
+    });
+
+    $('#cs-outbound-barcodes-popup').addEventListener('click', (event) => {
+      if (event.target === $('#cs-outbound-barcodes-popup')) {
+        closeOutboundBarcodesPopup();
+        if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
       }
     });
   }
@@ -429,6 +570,7 @@
       showMessage('記録を取り消しました。', 'ok');
       await loadHistory();
       refreshMatch();
+      await loadOutboundCompare();
     } catch (error) {
       showMessage(error.message, 'bad');
     }
@@ -444,6 +586,7 @@
       showMatchMessage('確定しました。納品日 ' + (result.confirmation && result.confirmation.delivery_date || ''), 'ok');
       await loadConfirmations();
       refreshMatch();
+      await loadOutboundCompare();
     } catch (error) {
       showMatchMessage(error.message, 'bad');
       refreshMatch();
@@ -453,5 +596,6 @@
   setScanEnabled();
   renderGroup();
   renderCustomer();
+  renderOutboundCompare();
   boot();
 })();

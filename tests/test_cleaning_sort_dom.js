@@ -48,6 +48,7 @@ async function openPage(options = {}) {
     UNIT004: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者E', product_name: '白衣', size: 'M', site_name: '札幌店', category: 'レンタル' },
     UNIT003: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者C', product_name: '白衣', size: 'M', site_name: '札幌店', category: 'リース' },
     UNITB01: { customer_id: 2, customer_name: '顧客B', wearer_name: '着用者D', product_name: '白衣', size: 'M', site_name: '函館店', category: 'レンタル' },
+    UNITP01: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者P', product_name: 'パンツ', size: 'M', site_name: '札幌店', category: 'レンタル' },
     WAIT001: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者なし', product_name: '白衣', size: 'M', site_name: '', category: '' },
     NOCUST1: { customer_id: null, customer_name: '', wearer_name: '着用者なし', product_name: '白衣', size: 'M', site_name: '', category: 'レンタル' },
   }
@@ -61,6 +62,10 @@ async function openPage(options = {}) {
     inbound_customer_id: null,
     inbound_customer_name: '',
   }
+  const outboundCustomer = {
+    outbound_customer_id: options.outboundCustomerId == null ? null : options.outboundCustomerId,
+    outbound_customer_name: options.outboundCustomerName || '',
+  }
   const customerDirectory = options.customerDirectory || [
     { id: 1, name: '顧客A', kana: 'コキャクエー' },
     { id: 2, name: '顧客B', kana: 'コキャクビ' },
@@ -69,6 +74,62 @@ async function openPage(options = {}) {
   const customerCalls = []
   const customerListCalls = []
   const inboundApiCalls = []
+  const outboundApiCalls = []
+  const outboundCustomerCalls = []
+  function openRows() {
+    return history.filter((row) => !cancelled.includes(row.id) && !row.confirmed)
+  }
+  function barcodeRow(row) {
+    return {
+      barcode: row.barcode,
+      wearer_name: row.wearer_name,
+      product_name: row.product_name,
+      size: row.size,
+    }
+  }
+  function barcodesMatch(inbound, outboundRows) {
+    if (!inbound.length) return false
+    return inbound.slice().sort().join('\0') === outboundRows.slice().sort().join('\0')
+  }
+  function outboundComparePayload() {
+    const payload = { ...outboundCustomer }
+    if (outboundCustomer.outbound_customer_id == null) {
+      return {
+        ...payload,
+        products: [],
+        inbound_count: 0,
+        outbound_count: 0,
+        matched: false,
+        inbound_barcodes: [],
+        outbound_barcodes: [],
+      }
+    }
+    const rows = openRows().filter((row) => row.customer_id === outboundCustomer.outbound_customer_id)
+    const inboundRows = rows.filter((row) => row.direction === '入荷')
+    const outboundRows = rows.filter((row) => row.direction === '出荷')
+    const products = {}
+    inboundRows.concat(outboundRows).forEach((row) => {
+      const key = row.product_name || '—'
+      products[key] = products[key] || { inbound: [], outbound: [] }
+      if (row.direction === '入荷') products[key].inbound.push(row.barcode)
+      else products[key].outbound.push(row.barcode)
+    })
+    const productRows = Object.keys(products).sort().map((name) => ({
+      product_name: name,
+      inbound_count: products[name].inbound.length,
+      outbound_count: products[name].outbound.length,
+      matched: barcodesMatch(products[name].inbound, products[name].outbound),
+    }))
+    return {
+      ...payload,
+      products: productRows,
+      inbound_count: inboundRows.length,
+      outbound_count: outboundRows.length,
+      matched: barcodesMatch(inboundRows.map((row) => row.barcode), outboundRows.map((row) => row.barcode)),
+      inbound_barcodes: inboundRows.map(barcodeRow),
+      outbound_barcodes: outboundRows.map(barcodeRow),
+    }
+  }
   const html = outbound ? OUTBOUND_HTML : HTML
   const url = outbound ? 'http://127.0.0.1/cleaning-sort/outbound' : 'http://127.0.0.1/cleaning-sort'
   const dom = new JSDOM(html, {
@@ -98,8 +159,16 @@ async function openPage(options = {}) {
     }
     if (url === '/api/cleaning-sort/customers') {
       customerListCalls.push(Date.now())
-      inboundApiCalls.push(url)
+      if (!outbound) inboundApiCalls.push(url)
       return jsonResponse(200, { customers: customerDirectory.slice() })
+    }
+    if (url === '/api/cleaning-sort/outbound-customer' && (!init.method || init.method === 'GET')) {
+      outboundApiCalls.push(url)
+      return jsonResponse(200, { ...outboundCustomer })
+    }
+    if (url === '/api/cleaning-sort/outbound-compare') {
+      outboundApiCalls.push(url)
+      return jsonResponse(200, outboundComparePayload())
     }
     if (url === '/api/cleaning-sort/group-inbound') {
       inboundApiCalls.push(url)
@@ -139,6 +208,24 @@ async function openPage(options = {}) {
         inboundCustomer.inbound_customer_id = null
         inboundCustomer.inbound_customer_name = ''
         return jsonResponse(200, { ...group, ...inboundCustomer })
+      }
+      return jsonResponse(400, { error: '顧客の操作を確認してください。' })
+    }
+    if (url === '/api/cleaning-sort/outbound-customer') {
+      outboundApiCalls.push(url)
+      const body = JSON.parse(init.body)
+      outboundCustomerCalls.push(body)
+      if (body.action === 'select') {
+        const found = customerDirectory.find((row) => row.id === body.customer_id)
+        if (!found) return jsonResponse(400, { error: '顧客を確認してください。' })
+        outboundCustomer.outbound_customer_id = found.id
+        outboundCustomer.outbound_customer_name = found.name
+        return jsonResponse(200, { ...outboundCustomer })
+      }
+      if (body.action === 'clear') {
+        outboundCustomer.outbound_customer_id = null
+        outboundCustomer.outbound_customer_name = ''
+        return jsonResponse(200, { ...outboundCustomer })
       }
       return jsonResponse(400, { error: '顧客の操作を確認してください。' })
     }
@@ -201,9 +288,14 @@ async function openPage(options = {}) {
           return jsonResponse(400, { error: '現在読み込み中の顧客の商品ではありません' })
         }
       }
+      if (body.direction === '出荷' && outboundCustomer.outbound_customer_id != null) {
+        if (found.customer_id !== outboundCustomer.outbound_customer_id) {
+          return jsonResponse(400, { error: '現在読み込み中の顧客の商品ではありません' })
+        }
+      }
       const existing = history.find((row) => row.barcode === body.barcode && row.direction === body.direction && !cancelled.includes(row.id))
       if (existing) {
-        return jsonResponse(200, { ...existing, stored: false, duplicate: true, ...counts, ...group, ...inboundCustomer })
+        return jsonResponse(200, { ...existing, stored: false, duplicate: true, ...counts, ...group, ...inboundCustomer, ...outboundCustomer })
       }
       const row = {
         id: ++nextId,
@@ -231,7 +323,7 @@ async function openPage(options = {}) {
         group.group_customer_name = found.customer_name
         group.group_category = found.category
       }
-      return jsonResponse(200, { ...row, stored: true, duplicate: false, ...counts, ...group, ...inboundCustomer })
+      return jsonResponse(200, { ...row, stored: true, duplicate: false, ...counts, ...group, ...inboundCustomer, ...outboundCustomer })
     }
     if (url === '/api/cleaning-sort/cancel') {
       const body = JSON.parse(init.body)
@@ -272,7 +364,7 @@ async function openPage(options = {}) {
   await delay(0)
   await delay(0)
   await delay(0)
-  return { window, document: window.document, records, cancelled, confirms, recordCalls, matchCalls, history, confirmations, counts, group, groupCalls, inboundCustomer, customerCalls, customerListCalls, inboundApiCalls }
+  return { window, document: window.document, records, cancelled, confirms, recordCalls, matchCalls, history, confirmations, counts, group, groupCalls, inboundCustomer, outboundCustomer, customerCalls, outboundCustomerCalls, customerListCalls, inboundApiCalls, outboundApiCalls }
 }
 
 function scan(document, barcode) {
@@ -336,8 +428,11 @@ function mixedHistory() {
   assert.ok(HTML.includes('グループ入荷'))
   assert.ok(HTML.includes('顧客を選ぶ'))
   assert.ok(!OUTBOUND_HTML.includes('グループ入荷'))
-  assert.ok(!OUTBOUND_HTML.includes('顧客を選ぶ'))
-  assert.ok(!OUTBOUND_HTML.includes('id="cs-customer-pick"'))
+  assert.ok(OUTBOUND_HTML.includes('顧客を選ぶ'))
+  assert.ok(OUTBOUND_HTML.includes('id="cs-customer-pick"'))
+  assert.ok(OUTBOUND_HTML.includes('出荷したバーコード'))
+  assert.ok(OUTBOUND_HTML.indexOf('id="cs-customer-pick"') < OUTBOUND_HTML.indexOf('id="cs-barcode"'))
+  assert.ok(OUTBOUND_HTML.indexOf('id="cs-outbound-compare"') < OUTBOUND_HTML.indexOf('記録した履歴'))
   assert.ok(!OUTBOUND_HTML.includes('id="cs-group-start"'))
 
   const page = await openPage()
@@ -388,10 +483,12 @@ function mixedHistory() {
   assert.strictEqual(outboundPage.document.querySelector('a.cs-nav-link[href="/cleaning-sort/outbound"]').getAttribute('aria-current'), 'page')
   assert.strictEqual(outboundPage.document.querySelectorAll('input[name="cs-direction"]').length, 0)
   assert.strictEqual(outboundPage.document.getElementById('cs-group-start'), null)
-  assert.strictEqual(outboundPage.document.getElementById('cs-customer-pick'), null)
-  assert.strictEqual(outboundPage.document.getElementById('cs-customer-bar'), null)
-  assert.strictEqual(outboundPage.document.getElementById('cs-customer-popup'), null)
+  assert.ok(outboundPage.document.getElementById('cs-customer-pick'))
+  assert.ok(outboundPage.document.getElementById('cs-customer-bar'))
+  assert.ok(outboundPage.document.getElementById('cs-customer-popup'))
+  assert.strictEqual(outboundPage.document.getElementById('cs-outbound-compare').hidden, true)
   assert.strictEqual(outboundPage.inboundApiCalls.length, 0)
+  assert.ok(outboundPage.outboundApiCalls.includes('/api/cleaning-sort/outbound-customer'))
   assert.ok(outboundPage.document.getElementById('cs-count').textContent.includes('未確定の出荷: 0点'))
   assert.ok(!outboundPage.document.getElementById('cs-history-rows').textContent.includes('UNIT001'))
   scan(outboundPage.document, 'UNIT001')
@@ -730,6 +827,189 @@ function mixedHistory() {
   await delay(0)
   await delay(20)
   assert.strictEqual(inboundPick.document.getElementById('cs-message').textContent, '現在読み込み中のグループの商品ではありません')
+
+  const inboundKeeps = await openPage()
+  inboundKeeps.document.getElementById('cs-customer-pick').click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  inboundKeeps.document.querySelector('#cs-customer-list [data-pick-customer-id="1"]').click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(inboundKeeps.document.getElementById('cs-customer-name').textContent, '顧客A')
+  const outboundSeparate = await openPage({ page: 'outbound' })
+  assert.strictEqual(outboundSeparate.document.getElementById('cs-customer-pick').hidden, false)
+  assert.strictEqual(outboundSeparate.document.getElementById('cs-customer-name').hidden, true)
+  assert.strictEqual(outboundSeparate.outboundCustomer.outbound_customer_id, null)
+  scan(outboundSeparate.document, 'UNIT001')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(outboundSeparate.document.getElementById('cs-customer-name').hidden, true)
+  assert.strictEqual(outboundSeparate.outboundCustomer.outbound_customer_id, null)
+  assert.ok(outboundSeparate.document.getElementById('cs-history-rows').textContent.includes('UNIT001'))
+
+  const outboundPick = await openPage({
+    page: 'outbound',
+    history: [
+      {
+        id: 31,
+        barcode: 'UNIT001',
+        direction: '入荷',
+        recorded_at: '2026-12-01 10:00:00',
+        customer_id: 1,
+        customer_name: '顧客A',
+        wearer_name: '着用者A',
+        product_name: '白衣',
+        size: 'M',
+        site_name: '札幌店',
+        confirmed: false,
+      },
+      {
+        id: 32,
+        barcode: 'UNITP01',
+        direction: '入荷',
+        recorded_at: '2026-12-01 10:01:00',
+        customer_id: 1,
+        customer_name: '顧客A',
+        wearer_name: '着用者P',
+        product_name: 'パンツ',
+        size: 'M',
+        site_name: '札幌店',
+        confirmed: false,
+      },
+      {
+        id: 33,
+        barcode: 'UNIT002',
+        direction: '出荷',
+        recorded_at: '2026-12-01 11:00:00',
+        customer_id: 1,
+        customer_name: '顧客A',
+        wearer_name: '着用者B',
+        product_name: '白衣',
+        size: 'M',
+        site_name: '札幌店',
+        confirmed: false,
+      },
+    ],
+  })
+  outboundPick.document.getElementById('cs-customer-pick').click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(outboundPick.document.getElementById('cs-customer-popup').hidden, false)
+  outboundPick.document.getElementById('cs-customer-search').value = '顧客A'
+  outboundPick.document.getElementById('cs-customer-search').dispatchEvent(new outboundPick.document.defaultView.Event('input'))
+  assert.ok(outboundPick.document.getElementById('cs-customer-list').textContent.includes('顧客A'))
+  assert.ok(!outboundPick.document.getElementById('cs-customer-list').textContent.includes('顧客B'))
+  outboundPick.document.querySelector('#cs-customer-list [data-pick-customer-id="1"]').click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.deepStrictEqual(outboundPick.outboundCustomerCalls[0], { action: 'select', customer_id: 1 })
+  assert.strictEqual(outboundPick.document.getElementById('cs-customer-name').textContent, '顧客A')
+  assert.strictEqual(outboundPick.document.getElementById('cs-outbound-compare').hidden, false)
+  assert.ok(outboundPick.document.getElementById('cs-outbound-product-rows').textContent.includes('白衣'))
+  assert.ok(outboundPick.document.getElementById('cs-outbound-product-rows').textContent.includes('パンツ'))
+  const shirtRow = outboundPick.document.querySelector('#cs-outbound-product-rows [data-product-name="白衣"]')
+  const pantsRow = outboundPick.document.querySelector('#cs-outbound-product-rows [data-product-name="パンツ"]')
+  assert.ok(shirtRow.textContent.includes('1'))
+  assert.ok(shirtRow.textContent.includes('×'))
+  assert.ok(pantsRow.textContent.includes('×'))
+  assert.strictEqual(outboundPick.document.getElementById('cs-outbound-inbound-total').textContent, '2')
+  assert.strictEqual(outboundPick.document.getElementById('cs-outbound-outbound-total').textContent, '1')
+  assert.strictEqual(outboundPick.document.getElementById('cs-outbound-total-mark').textContent, '×')
+  const inboundList = outboundPick.document.getElementById('cs-outbound-inbound-rows').textContent
+  assert.ok(inboundList.includes('UNIT001'))
+  assert.ok(inboundList.includes('UNITP01'))
+  assert.ok(inboundList.includes('着用者A'))
+  assert.ok(inboundList.includes('着用者P'))
+  assert.ok(inboundList.includes('白衣'))
+  assert.ok(inboundList.includes('パンツ'))
+  assert.ok(inboundList.includes('M'))
+  assert.strictEqual(outboundPick.document.querySelectorAll('#cs-outbound-inbound-rows tr').length, 2)
+  assert.strictEqual(outboundPick.document.getElementById('cs-outbound-barcodes-popup').hidden, true)
+  outboundPick.document.getElementById('cs-outbound-barcodes-open').click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(outboundPick.document.getElementById('cs-outbound-barcodes-popup').hidden, false)
+  assert.ok(outboundPick.document.getElementById('cs-outbound-barcode-rows').textContent.includes('UNIT002'))
+  outboundPick.document.getElementById('cs-outbound-barcodes-close').click()
+  scan(outboundPick.document, 'UNITB01')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(outboundPick.document.getElementById('cs-message').textContent, '現在読み込み中の顧客の商品ではありません')
+  assert.ok(!outboundPick.document.getElementById('cs-history-rows').textContent.includes('UNITB01'))
+  outboundPick.document.querySelector('#cs-history-rows [data-cancel-id="33"]').click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  scan(outboundPick.document, 'UNIT001')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  scan(outboundPick.document, 'UNITP01')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(outboundPick.document.querySelector('#cs-outbound-product-rows [data-product-name="白衣"]').textContent.includes('◎'), true)
+  assert.strictEqual(outboundPick.document.querySelector('#cs-outbound-product-rows [data-product-name="パンツ"]').textContent.includes('◎'), true)
+  assert.strictEqual(outboundPick.document.getElementById('cs-outbound-total-mark').textContent, '◎')
+  assert.strictEqual(outboundPick.document.querySelectorAll('#cs-outbound-inbound-rows tr').length, 2)
+  outboundPick.document.getElementById('cs-outbound-barcodes-open').click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  const shipped = outboundPick.document.getElementById('cs-outbound-barcode-rows').textContent
+  assert.ok(shipped.includes('UNIT001'))
+  assert.ok(shipped.includes('UNITP01'))
+  assert.ok(!shipped.includes('UNIT002'))
+  outboundPick.document.getElementById('cs-customer-clear').click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.deepStrictEqual(outboundPick.outboundCustomerCalls[outboundPick.outboundCustomerCalls.length - 1], { action: 'clear' })
+  assert.strictEqual(outboundPick.document.getElementById('cs-outbound-compare').hidden, true)
+  assert.strictEqual(outboundPick.document.getElementById('cs-customer-pick').hidden, false)
+  assert.ok(outboundPick.document.getElementById('cs-history-rows').textContent.includes('UNIT001'))
+  assert.ok(outboundPick.document.getElementById('cs-history-rows').textContent.includes('UNITP01'))
+
+  const outboundReload = await openPage({
+    page: 'outbound',
+    outboundCustomerId: 1,
+    outboundCustomerName: '顧客A',
+    history: [
+      {
+        id: 41,
+        barcode: 'UNIT001',
+        direction: '入荷',
+        recorded_at: '2026-12-01 10:00:00',
+        customer_id: 1,
+        customer_name: '顧客A',
+        wearer_name: '着用者A',
+        product_name: '白衣',
+        size: 'M',
+        site_name: '札幌店',
+        confirmed: false,
+      },
+    ],
+  })
+  assert.strictEqual(outboundReload.document.getElementById('cs-customer-name').textContent, '顧客A')
+  assert.strictEqual(outboundReload.document.getElementById('cs-outbound-compare').hidden, false)
+  assert.strictEqual(outboundReload.document.getElementById('cs-outbound-total-mark').textContent, '×')
+  assert.ok(outboundReload.document.getElementById('cs-outbound-inbound-rows').textContent.includes('UNIT001'))
+
+  const outboundNoInbound = await openPage({
+    page: 'outbound',
+    outboundCustomerId: 1,
+    outboundCustomerName: '顧客A',
+  })
+  assert.strictEqual(outboundNoInbound.document.getElementById('cs-outbound-compare').hidden, false)
+  assert.strictEqual(outboundNoInbound.document.getElementById('cs-outbound-inbound-total').textContent, '0')
+  assert.strictEqual(outboundNoInbound.document.getElementById('cs-outbound-total-mark').textContent, '×')
 
   console.log('ok')
 })().catch((error) => {
