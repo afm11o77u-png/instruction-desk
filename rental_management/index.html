@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261227_wearer_check_cell">
+  <link rel="stylesheet" href="/rental/style.css?v=20261227_transfer_list_tabs">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261227_cleaning_sort">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -29,8 +29,7 @@
           <a data-tab="home" href="/rental">概要</a>
           <a data-tab="wearers_roster" href="/rental/wearers">着用者一覧</a>
           <a data-tab="uniforms" href="/rental/uniforms">バーコード発行</a>
-          <a data-tab="transfer_schedules" href="/rental/transfer-schedules">異動予定</a>
-          <a data-tab="transfers" href="/rental/transfers">異動一覧</a>
+          <a data-tab="transfers" href="/rental/transfer-schedules">異動一覧</a>
           <a data-tab="rental_fees" href="/rental/rental-fees">レンタル料金</a>
         </div>
         <a id="menu-legacy-import" href="#legacy-import" hidden>データ取込</a>
@@ -124,6 +123,10 @@
             <h2 id="transfer-list-title">異動予定</h2>
             <p id="transfer-list-lead" class="muted">まだ反映していない異動予定を、閲覧できる顧客分表示します。</p>
           </div>
+        </div>
+        <div id="transfer-kind-tabs" class="uniforms-status-tabs">
+          <button type="button" data-transfer-list-kind="scheduled" class="active">異動予定</button>
+          <button type="button" data-transfer-list-kind="applied">異動一覧</button>
         </div>
         <div class="table-wrap">
           <table>
@@ -692,7 +695,7 @@
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261222_sync_wearer_contracts"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
-  <script src="/rental/app.js?v=20261227_wearer_check_cell"></script>
+  <script src="/rental/app.js?v=20261227_transfer_list_tabs"></script>
   <script src="/workspace-switcher.js?v=20261227_cleaning_sort"></script>
   <script src="/view-as-banner.js"></script>
 </body>
