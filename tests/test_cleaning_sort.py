@@ -132,10 +132,10 @@ class CleaningSortTest(unittest.TestCase):
         return cleaning_sort.match_customers(self.sort, self.rental)
 
     def confirm(self, customer_id=1):
-        return cleaning_sort.confirm(self.sort, self.floor, customer_id, self.rental)
+        return cleaning_sort.confirm(self.sort, self.floor, customer_id, self.rental, self.stock, self.desk_conn)
 
     def history_rows(self):
-        return cleaning_sort.history(self.sort)['rows']
+        return cleaning_sort.history(self.sort, self.rental, self.stock, self.desk_conn)['rows']
 
     def test_in_and_out_records_in_use_barcode_and_shows_details(self):
         item = self.setup_in_use()
@@ -925,7 +925,7 @@ class CleaningSortTest(unittest.TestCase):
         return cleaning_sort.clear_outbound_customer(self.sort, user or self.floor)
 
     def outbound_compare(self, user=None):
-        return cleaning_sort.outbound_compare(self.sort, user or self.floor, self.rental, self.stock)
+        return cleaning_sort.outbound_compare(self.sort, user or self.floor, self.rental, self.stock, self.desk_conn)
 
     def add_pants(self):
         with sqlite3.connect(self.stock) as stock:
@@ -1461,6 +1461,161 @@ class CleaningSortTest(unittest.TestCase):
         self.assertEqual(compare['products'], [])
         self.assertEqual(compare['inbound_barcodes'], [])
 
+    def save_shared_name(self, customer_id, handle_id, name):
+        import product_display as shared
+        shared.save_map(self.desk_conn, customer_id, {handle_id: name})
+        self.desk_conn.commit()
+
+    def save_contract_name(self, customer_id, handle_id, name):
+        cfg = web_requests.default_config()
+        cfg['departments'] = [dict(
+            id='dep1',
+            name='製造',
+            contracts=[dict(
+                id='k1',
+                name='通常契約',
+                kind='個人レンタル',
+                default_qty=3,
+                active=True,
+                uniforms=[dict(
+                    id='u1',
+                    customer_product_id=handle_id,
+                    display_name=name,
+                    description='',
+                    default_qty=3,
+                    sort_order=1,
+                    photo='',
+                    active=True,
+                )],
+            )],
+        )]
+        self.desk_conn.execute(
+            'INSERT OR REPLACE INTO web_request_customer_settings(customer_id, version, draft, publication, status) VALUES(?,?,?,?,?)',
+            (customer_id, 1, json.dumps(cfg, ensure_ascii=False), None, 'draft'),
+        )
+        self.desk_conn.commit()
+
+    def save_web_name(self, product_id, name):
+        import web_request_product_display as web_display
+        web_display.schema(self.desk_conn)
+        self.desk_conn.execute(
+            'INSERT OR REPLACE INTO web_request_product_display(product_id, display_name) VALUES(?,?)',
+            (product_id, name),
+        )
+        self.desk_conn.commit()
+
+    def stored_product_name(self, barcode, direction):
+        with sqlite3.connect(self.sort) as conn:
+            row = conn.execute(
+                'SELECT product_name FROM records WHERE barcode=? AND direction=? AND cancelled=0 AND confirmed=0',
+                (barcode, direction),
+            ).fetchone()
+        return row[0] if row else None
+
+    def test_shared_display_name_shows_on_inbound_outbound_scan_and_history(self):
+        item = self.setup_in_use()
+        other = self.setup_in_use(barcode='UNITB01', wearer_name='着用者D', employee_code='EMP04', customer_id=2, handle=20, site_id='site2')
+        self.save_shared_name(1, 10, '顧客Aの白衣')
+        self.save_shared_name(2, 20, '顧客Bの白衣')
+        other_inbound = self.record('入荷', other['barcode'])
+        self.clear_customer()
+        inbound = self.record('入荷', item['barcode'])
+        outbound = self.record('出荷', item['barcode'])
+        self.assertEqual(inbound['product_name'], '顧客Aの白衣')
+        self.assertEqual(outbound['product_name'], '顧客Aの白衣')
+        self.assertEqual(other_inbound['product_name'], '顧客Bの白衣')
+        self.assertNotEqual(inbound['product_name'], '顧客Bの白衣')
+        self.assertEqual(self.stored_product_name('UNIT001', '入荷'), '白衣')
+        self.assertEqual(self.stored_product_name('UNIT001', '出荷'), '白衣')
+        history = { (row['barcode'], row['direction']): row['product_name'] for row in self.history_rows() }
+        self.assertEqual(history[('UNIT001', '入荷')], '顧客Aの白衣')
+        self.assertEqual(history[('UNIT001', '出荷')], '顧客Aの白衣')
+        self.assertEqual(history[('UNITB01', '入荷')], '顧客Bの白衣')
+        self.select_outbound_customer(1)
+        compare = self.outbound_compare()
+        self.assertEqual(compare['products'][0]['product_name'], '顧客Aの白衣')
+        self.assertEqual(compare['inbound_barcodes'][0]['product_name'], '顧客Aの白衣')
+        self.assertEqual(compare['outbound_barcodes'][0]['product_name'], '顧客Aの白衣')
+        self.assertNotIn('顧客Bの白衣', [row['product_name'] for row in compare['products']])
+
+    def test_display_name_falls_back_contract_then_web_then_stock(self):
+        item = self.setup_in_use()
+        self.save_web_name(1, 'WEB共通白衣')
+        web_row = self.record('入荷', item['barcode'])
+        self.assertEqual(web_row['product_name'], 'WEB共通白衣')
+        cleaning_sort.cancel(self.sort, self.floor, web_row['id'])
+        self.save_contract_name(1, 10, '契約の作業白衣')
+        contract_row = self.record('入荷', item['barcode'])
+        self.assertEqual(contract_row['product_name'], '契約の作業白衣')
+        cleaning_sort.cancel(self.sort, self.floor, contract_row['id'])
+        self.save_shared_name(1, 10, '顧客Aの白衣')
+        shared_row = self.record('出荷', item['barcode'])
+        self.assertEqual(shared_row['product_name'], '顧客Aの白衣')
+        self.assertEqual(self.history_rows()[0]['product_name'], '顧客Aの白衣')
+
+    def test_recorded_unconfirmed_rows_show_display_name_without_rewriting_storage(self):
+        item = self.setup_in_use()
+        inbound = self.record('入荷', item['barcode'])
+        self.assertEqual(inbound['product_name'], '白衣')
+        self.save_shared_name(1, 10, '顧客Aの白衣')
+        self.assertEqual(self.stored_product_name('UNIT001', '入荷'), '白衣')
+        history = self.history_rows()
+        self.assertEqual(history[0]['product_name'], '顧客Aの白衣')
+        self.select_outbound_customer(1)
+        compare = self.outbound_compare()
+        self.assertEqual(compare['inbound_barcodes'][0]['product_name'], '顧客Aの白衣')
+        self.assertEqual(compare['products'][0]['product_name'], '顧客Aの白衣')
+        outbound = self.record('出荷', item['barcode'])
+        self.assertEqual(outbound['product_name'], '顧客Aの白衣')
+        self.assertEqual(self.stored_product_name('UNIT001', '出荷'), '白衣')
+
+    def test_display_name_does_not_change_recording_or_customer_range(self):
+        first = self.setup_in_use(barcode='UNIT001')
+        other = self.setup_in_use(barcode='UNITB01', wearer_name='着用者D', employee_code='EMP04', customer_id=2, handle=20, site_id='site2')
+        self.save_shared_name(1, 10, '顧客Aの白衣')
+        self.save_shared_name(2, 20, '顧客Bの白衣')
+        self.select_customer(1)
+        recorded = self.record('入荷', first['barcode'])
+        self.assertTrue(recorded['stored'])
+        self.assertEqual(recorded['customer_id'], 1)
+        with self.assertRaises(ValueError) as caught:
+            self.record('入荷', other['barcode'])
+        self.assertEqual(str(caught.exception), cleaning_sort.RANGE_MISMATCH)
+        self.select_outbound_customer(1)
+        outbound = self.record('出荷', first['barcode'])
+        self.assertTrue(outbound['stored'])
+        with self.assertRaises(ValueError) as outbound_caught:
+            self.record('出荷', other['barcode'])
+        self.assertEqual(str(outbound_caught.exception), cleaning_sort.RANGE_MISMATCH)
+        matched = self.match()
+        self.assertTrue(matched['customers'][0]['matched'])
+        confirmed = self.confirm(1)
+        self.assertTrue(confirmed['ok'])
+        self.assertEqual(self.history_rows(), [])
+
+    def test_same_display_name_groups_outbound_products_into_one_row(self):
+        self.add_pants()
+        shirt = self.setup_in_use(barcode='UNIT001')
+        pants = self.setup_in_use(barcode='UNITP01', wearer_name='着用者B', employee_code='EMP02', handle=11)
+        self.save_shared_name(1, 10, '作業着')
+        self.save_shared_name(1, 11, '作業着')
+        self.record('入荷', shirt['barcode'])
+        self.record('入荷', pants['barcode'])
+        self.select_outbound_customer(1)
+        compare = self.outbound_compare()
+        self.assertEqual([row['product_name'] for row in compare['products']], ['作業着'])
+        self.assertEqual(compare['products'][0]['inbound_count'], 2)
+        self.assertEqual(compare['inbound_count'], 2)
+        self.assertFalse(compare['matched'])
+        self.record('出荷', shirt['barcode'])
+        self.record('出荷', pants['barcode'])
+        matched = self.outbound_compare()
+        self.assertEqual([row['product_name'] for row in matched['products']], ['作業着'])
+        self.assertTrue(matched['products'][0]['matched'])
+        self.assertTrue(matched['matched'])
+        confirmed = self.confirm(1)
+        self.assertTrue(confirmed['ok'])
+
     def add_second_site(self):
         payload = json.loads(self.desk_conn.execute('SELECT payload FROM web_request_org_settings WHERE id=1').fetchone()['payload'])
         payload['nodes'].append({'id': 'site1b', 'kind': 'site', 'name': '旭川店', 'customer_id': 1, 'parent_id': 'co1'})
@@ -1694,6 +1849,7 @@ class CleaningSortTest(unittest.TestCase):
         found = cleaning_sort.lookup_barcode(self.rental, None, None, first['barcode'])
         self.assertEqual(found['site_id'], 'site1')
         self.assertEqual(found['department'], '営業')
+
 
 
 class CleaningSortHTTPTest(unittest.TestCase):
@@ -2001,6 +2157,39 @@ class CleaningSortHTTPTest(unittest.TestCase):
             ('UNIT001', '出荷'),
             ('UNITB01', '出荷'),
         ])
+
+    def test_display_name_over_http_uses_customer_shared_name(self):
+        import product_display as shared
+        with sqlite3.connect(self.desk) as desk:
+            desk.row_factory = sqlite3.Row
+            shared.schema(desk)
+            shared.save_map(desk, 1, {10: '顧客Aの白衣'})
+            shared.save_map(desk, 2, {20: '顧客Bの白衣'})
+            desk.commit()
+        other = json.loads(self.request('/api/cleaning-sort/record', 'floor', {'direction': '入荷', 'barcode': 'UNITB01'})[1])
+        self.assertEqual(other['product_name'], '顧客Bの白衣')
+        cleared = json.loads(self.request('/api/cleaning-sort/inbound-customer', 'floor', {'action': 'clear'})[1])
+        self.assertIsNone(cleared['inbound_customer_id'])
+        inbound = json.loads(self.request('/api/cleaning-sort/record', 'floor', {'direction': '入荷', 'barcode': 'UNIT001'})[1])
+        self.assertEqual(inbound['product_name'], '顧客Aの白衣')
+        history = json.loads(self.request('/api/cleaning-sort/history', 'floor')[1])['rows']
+        names = {(row['barcode'], row['direction']): row['product_name'] for row in history}
+        self.assertEqual(names[('UNIT001', '入荷')], '顧客Aの白衣')
+        self.assertEqual(names[('UNITB01', '入荷')], '顧客Bの白衣')
+        self.assertNotEqual(names[('UNIT001', '入荷')], '顧客Bの白衣')
+        with sqlite3.connect(self.sort) as conn:
+            stored = conn.execute(
+                "SELECT product_name FROM records WHERE barcode='UNIT001' AND direction='入荷' AND cancelled=0"
+            ).fetchone()[0]
+        self.assertEqual(stored, '白衣')
+        selected = json.loads(self.request('/api/cleaning-sort/outbound-customer', 'floor', {'action': 'select', 'customer_id': 1})[1])
+        self.assertEqual(selected['outbound_customer_id'], 1)
+        outbound = json.loads(self.request('/api/cleaning-sort/record', 'floor', {'direction': '出荷', 'barcode': 'UNIT001'})[1])
+        self.assertEqual(outbound['product_name'], '顧客Aの白衣')
+        compare = json.loads(self.request('/api/cleaning-sort/outbound-compare', 'floor')[1])
+        self.assertEqual(compare['products'][0]['product_name'], '顧客Aの白衣')
+        self.assertEqual(compare['inbound_barcodes'][0]['product_name'], '顧客Aの白衣')
+        self.assertEqual(compare['outbound_barcodes'][0]['product_name'], '顧客Aの白衣')
 
 
 if __name__ == '__main__':

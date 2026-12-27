@@ -1180,7 +1180,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             try:
                 mutating = record or cancel or confirm or group or customer or outbound_customer
                 if path=='/api/cleaning-sort/history' and not mutating:
-                    return self.reply(200, cleaning_sort.history(CLEANING_SORT_DB), headers={'Cache-Control':'no-store'})
+                    return self.reply(200, cleaning_sort.history(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/match' and not mutating:
                     return self.reply(200, cleaning_sort.match_customers(CLEANING_SORT_DB, RENTAL_DB), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/confirmations' and not mutating:
@@ -1192,7 +1192,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if path=='/api/cleaning-sort/outbound-customer' and not mutating:
                     return self.reply(200, cleaning_sort.outbound_customer_state(CLEANING_SORT_DB, user, STOCK_DB), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/outbound-compare' and not mutating:
-                    return self.reply(200, cleaning_sort.outbound_compare(CLEANING_SORT_DB, user, RENTAL_DB, STOCK_DB), headers={'Cache-Control':'no-store'})
+                    return self.reply(200, cleaning_sort.outbound_compare(CLEANING_SORT_DB, user, RENTAL_DB, STOCK_DB, c), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/customers' and not mutating:
                     return self.reply(200, cleaning_sort.list_customers(STOCK_DB, user), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/sites' and not mutating:
@@ -1207,7 +1207,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if cancel:
                     return self.reply(200, cleaning_sort.cancel(CLEANING_SORT_DB, user, body.get('id')))
                 if confirm:
-                    return self.reply(200, cleaning_sort.confirm(CLEANING_SORT_DB, user, body.get('customer_id'), RENTAL_DB))
+                    return self.reply(200, cleaning_sort.confirm(CLEANING_SORT_DB, user, body.get('customer_id'), RENTAL_DB, STOCK_DB, c))
                 if group:
                     action=body.get('action')
                     if action=='start':

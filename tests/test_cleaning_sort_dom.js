@@ -1144,6 +1144,74 @@ function mixedHistory() {
   assert.strictEqual(outboundNoInbound.document.getElementById('cs-outbound-inbound-total').textContent, '0')
   assert.strictEqual(outboundNoInbound.document.getElementById('cs-outbound-total-mark').textContent, '×')
 
+  const displayCatalog = {
+    UNIT001: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者A', product_name: '顧客Aの白衣', size: 'M', site_id: 'site1', site_name: '札幌店', department: '営業', category: 'レンタル' },
+    UNITB01: { customer_id: 2, customer_name: '顧客B', wearer_name: '着用者D', product_name: '顧客Bの白衣', size: 'M', site_id: 'site2', site_name: '函館店', department: '営業', category: 'レンタル' },
+    UNITP01: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者P', product_name: '顧客Aの白衣', size: 'M', site_id: 'site1', site_name: '札幌店', department: '営業', category: 'レンタル' },
+  }
+  const inboundDisplay = await openPage({ catalog: displayCatalog })
+  scan(inboundDisplay.document, 'UNIT001')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  const inboundDisplayResult = inboundDisplay.document.getElementById('cs-result').textContent
+  assert.ok(inboundDisplayResult.includes('顧客Aの白衣'))
+  assert.ok(!inboundDisplayResult.includes('顧客Bの白衣'))
+  assert.ok(inboundDisplay.document.getElementById('cs-history-rows').textContent.includes('顧客Aの白衣'))
+  assert.ok(!inboundDisplay.document.getElementById('cs-history-rows').textContent.includes('顧客Bの白衣'))
+
+  const outboundDisplay = await openPage({
+    page: 'outbound',
+    catalog: displayCatalog,
+    outboundCustomerId: 1,
+    outboundCustomerName: '顧客A',
+    history: [
+      {
+        id: 51,
+        barcode: 'UNIT001',
+        direction: '入荷',
+        recorded_at: '2026-12-01 10:00:00',
+        customer_id: 1,
+        customer_name: '顧客A',
+        wearer_name: '着用者A',
+        product_name: '顧客Aの白衣',
+        size: 'M',
+        site_name: '札幌店',
+        confirmed: false,
+      },
+      {
+        id: 52,
+        barcode: 'UNITP01',
+        direction: '入荷',
+        recorded_at: '2026-12-01 10:01:00',
+        customer_id: 1,
+        customer_name: '顧客A',
+        wearer_name: '着用者P',
+        product_name: '顧客Aの白衣',
+        size: 'M',
+        site_name: '札幌店',
+        confirmed: false,
+      },
+    ],
+  })
+  scan(outboundDisplay.document, 'UNIT001')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  const outboundDisplayResult = outboundDisplay.document.getElementById('cs-result').textContent
+  assert.ok(outboundDisplayResult.includes('顧客Aの白衣'))
+  assert.ok(!outboundDisplayResult.includes('顧客Bの白衣'))
+  assert.ok(outboundDisplay.document.getElementById('cs-history-rows').textContent.includes('顧客Aの白衣'))
+  assert.strictEqual(outboundDisplay.document.querySelectorAll('#cs-outbound-product-rows tr').length, 1)
+  assert.ok(outboundDisplay.document.getElementById('cs-outbound-product-rows').textContent.includes('顧客Aの白衣'))
+  assert.ok(outboundDisplay.document.getElementById('cs-outbound-inbound-rows').textContent.includes('顧客Aの白衣'))
+  outboundDisplay.document.getElementById('cs-outbound-barcodes-open').click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.ok(outboundDisplay.document.getElementById('cs-outbound-barcode-rows').textContent.includes('顧客Aの白衣'))
+  assert.ok(!outboundDisplay.document.getElementById('cs-outbound-barcode-rows').textContent.includes('顧客Bの白衣'))
+
   const inboundNoLevel = await openPage({ noLevel: true })
   scan(inboundNoLevel.document, 'UNIT001')
   await delay(0)
