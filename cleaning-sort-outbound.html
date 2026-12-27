@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>出荷 | クリーニング仕分け</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/cleaning-sort.css?v=20261228_outbound_customer">
+  <link rel="stylesheet" href="/cleaning-sort.css?v=20261228_scope_range">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261227_cleaning_merge">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -35,7 +35,14 @@
         <h2 id="cs-scan-title">バーコードを記録する</h2>
         <p class="cs-direction-mark" id="cs-direction-mark">出荷</p>
         <div id="cs-customer-bar" class="cs-customer-bar">
-          <button type="button" id="cs-customer-pick">顧客を選ぶ</button>
+          <div class="cs-scope-levels" id="cs-scope-levels">
+            <button type="button" data-scope-level="customer">顧客まで</button>
+            <button type="button" data-scope-level="site">拠点まで</button>
+            <button type="button" data-scope-level="department">部署まで</button>
+          </div>
+          <button type="button" id="cs-customer-pick" hidden>顧客を選ぶ</button>
+          <button type="button" id="cs-site-pick" hidden>拠点を選ぶ</button>
+          <button type="button" id="cs-department-pick" hidden>部署を選ぶ</button>
           <p id="cs-customer-name" class="cs-customer-name" hidden></p>
           <button type="button" id="cs-customer-clear" hidden>解除</button>
         </div>
@@ -189,7 +196,7 @@
     </div>
   </div>
   <script src="/workspace-switcher.js?v=20261227_cleaning_merge"></script>
-  <script src="/cleaning-sort.js?v=20261228_outbound_customer"></script>
+  <script src="/cleaning-sort.js?v=20261228_scope_range"></script>
   <script src="/view-as-banner.js"></script>
 </body>
 </html>
