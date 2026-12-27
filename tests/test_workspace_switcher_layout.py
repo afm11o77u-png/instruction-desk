@@ -35,8 +35,10 @@ class WorkspaceSwitcherLayoutSourceTest(unittest.TestCase):
         self.assertLess(numbered.index("['info','顧客・商品情報'"), numbered.index("['stock','在庫管理'"))
         self.assertLess(numbered.index("['stock','在庫管理'"), numbered.index("['rental','ユニフォーム管理'"))
         self.assertLess(numbered.index("['rental','ユニフォーム管理'"), numbered.index("['cleaning','クリーニング仕分け'"))
+        self.assertLess(numbered.index("['cleaning','クリーニング仕分け'"), numbered.index("['factory','工場フラグ'"))
         self.assertIn("['rental','ユニフォーム管理','顧客・契約の登録内容を使用','/rental','04']", src)
         self.assertIn("['cleaning','クリーニング仕分け','バーコードの入荷と出荷を記録し、同じ顧客の未確定分を突き合わせて確定','/cleaning-sort','05']", src)
+        self.assertIn("['factory','工場フラグ','バーコードごとの工場の作業状態を確認し、止まっている場所を見る','/factory-flags','06']", src)
         self.assertNotIn("['inbound','入出荷'", src)
         self.assertNotIn('/inbound-outbound', src)
         separated = src[src.index('const separated='):src.index('const managed=')]
@@ -68,10 +70,10 @@ class WorkspaceSwitcherLayoutSourceTest(unittest.TestCase):
         self.assertIn('border-top:1px solid #d5e3d9', separate.group(1))
 
     def test_cache_query_on_pages_that_load_the_switcher(self):
-        for name in ('index.html', 'estimates.html', 'rental_management/index.html', 'cleaning-sort.html', 'cleaning-sort-outbound.html'):
+        for name in ('index.html', 'estimates.html', 'rental_management/index.html', 'cleaning-sort.html', 'cleaning-sort-outbound.html', 'factory-flags.html'):
             html = (ROOT / name).read_text(encoding='utf-8')
-            self.assertIn('workspace-switcher.css?v=20261227_cleaning_merge', html)
-            self.assertIn('workspace-switcher.js?v=20261227_cleaning_merge', html)
+            self.assertIn('workspace-switcher.css?v=20261228_factory_flags', html)
+            self.assertIn('workspace-switcher.js?v=20261228_factory_flags', html)
 
 
 class WorkspaceSwitcherLayoutDomTest(unittest.TestCase):
