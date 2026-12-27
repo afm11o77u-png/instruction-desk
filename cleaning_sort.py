@@ -146,6 +146,8 @@ def _connect_immediate(path):
 
 
 def _readonly(path):
+    if path in (None, ''):
+        return None
     target = Path(path)
     if not target.exists():
         return None
@@ -639,6 +641,36 @@ def _product_name(unit, stock_path):
     if custom:
         return custom
     return _stock_name(stock_path, 'products', unit.get('product_id'))
+
+
+def _barcode_site_department(rental_path, barcode):
+    code = _text(barcode)
+    if not code or not rental_path:
+        return '', ''
+    conn = _readonly(rental_path)
+    if conn is None:
+        return '', ''
+    try:
+        unit_row = conn.execute('SELECT id FROM units WHERE barcode=?', (code,)).fetchone()
+        if not unit_row:
+            return '', ''
+        active = conn.execute(
+            'SELECT wearer_id FROM loans WHERE unit_id=? AND returned_date IS NULL ORDER BY id DESC LIMIT 1',
+            (unit_row['id'],),
+        ).fetchone()
+        if not active:
+            return '', ''
+        wearer = conn.execute(
+            'SELECT site_id, department FROM wearers WHERE id=?',
+            (active['wearer_id'],),
+        ).fetchone()
+        if not wearer:
+            return '', ''
+        return _text(wearer['site_id']), _text(wearer['department'])
+    except sqlite3.Error:
+        return '', ''
+    finally:
+        conn.close()
 
 
 def _unit_customer_id(rental_path, barcode):
@@ -1833,8 +1865,11 @@ def _row_site_id(row, rental_path=None):
     stored = _text(row['site_id']) if 'site_id' in keys else ''
     if stored:
         return stored
-    found = lookup_barcode(rental_path, None, None, row['barcode']) if rental_path else None
-    return _text((found or {}).get('site_id'))
+    try:
+        site_id, _department = _barcode_site_department(rental_path, row['barcode'])
+    except Exception:
+        return ''
+    return site_id
 
 
 def _row_department(row, rental_path=None):
@@ -1842,8 +1877,11 @@ def _row_department(row, rental_path=None):
     stored = _text(row['department']) if 'department' in keys else ''
     if stored:
         return stored
-    found = lookup_barcode(rental_path, None, None, row['barcode']) if rental_path else None
-    return _text((found or {}).get('department'))
+    try:
+        _site_id, department = _barcode_site_department(rental_path, row['barcode'])
+    except Exception:
+        return ''
+    return department
 
 
 def _rows_in_scope(rows, scope, rental_path=None):

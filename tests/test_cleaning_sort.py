@@ -1629,6 +1629,72 @@ class CleaningSortTest(unittest.TestCase):
         self.assertEqual([row['barcode'] for row in compare['inbound_barcodes']], ['UNIT001'])
         self.assertEqual(compare['inbound_count'], 1)
 
+    def blank_record_scope(self, barcode):
+        with sqlite3.connect(self.sort) as conn:
+            conn.execute(
+                "UPDATE records SET site_id='', department='' WHERE barcode=? AND cancelled=0 AND confirmed=0",
+                (barcode,),
+            )
+            conn.commit()
+
+    def test_outbound_compare_fills_blank_site_and_department_from_barcode(self):
+        self.add_second_site()
+        first = self.setup_in_use(barcode='UNIT001', site_id='site1', department='営業')
+        other_site = self.setup_in_use(barcode='UNIT002', wearer_name='着用者B', employee_code='EMP02', site_id='site1b', department='営業')
+        other_dept = self.setup_in_use(barcode='UNIT003', wearer_name='着用者C', employee_code='EMP03', site_id='site1', department='製造')
+        self.record('入荷', first['barcode'])
+        self.record('入荷', other_site['barcode'])
+        self.record('入荷', other_dept['barcode'])
+        self.blank_record_scope('UNIT001')
+        self.blank_record_scope('UNIT002')
+        self.blank_record_scope('UNIT003')
+        cleaning_sort.set_outbound_level(self.sort, self.floor, 'customer', self.stock)
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        customer_compare = self.outbound_compare()
+        self.assertEqual(sorted(row['barcode'] for row in customer_compare['inbound_barcodes']), ['UNIT001', 'UNIT002', 'UNIT003'])
+        cleaning_sort.clear_outbound_customer(self.sort, self.floor)
+        cleaning_sort.set_outbound_level(self.sort, self.floor, 'site', self.stock)
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        cleaning_sort.select_outbound_site(self.sort, self.floor, 'site1', self.stock, self.desk_conn)
+        site_compare = self.outbound_compare()
+        self.assertEqual(sorted(row['barcode'] for row in site_compare['inbound_barcodes']), ['UNIT001', 'UNIT003'])
+        self.assertEqual(site_compare['inbound_count'], 2)
+        cleaning_sort.clear_outbound_customer(self.sort, self.floor)
+        cleaning_sort.set_outbound_level(self.sort, self.floor, 'department', self.stock)
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        cleaning_sort.select_outbound_site(self.sort, self.floor, 'site1', self.stock, self.desk_conn)
+        cleaning_sort.select_outbound_department(self.sort, self.floor, '営業', self.stock, self.desk_conn, self.rental)
+        department_compare = self.outbound_compare()
+        self.assertEqual([row['barcode'] for row in department_compare['inbound_barcodes']], ['UNIT001'])
+        self.assertEqual(department_compare['inbound_count'], 1)
+
+    def test_outbound_compare_keeps_stored_site_and_department(self):
+        self.add_second_site()
+        first = self.setup_in_use(barcode='UNIT001', site_id='site1', department='営業')
+        self.record('入荷', first['barcode'])
+        with sqlite3.connect(self.rental) as conn:
+            conn.execute("UPDATE wearers SET site_id='site1b', department='製造' WHERE id=?", (first['wearer'],))
+            conn.commit()
+        cleaning_sort.set_outbound_level(self.sort, self.floor, 'site', self.stock)
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        cleaning_sort.select_outbound_site(self.sort, self.floor, 'site1', self.stock, self.desk_conn)
+        stored = self.outbound_compare()
+        self.assertEqual([row['barcode'] for row in stored['inbound_barcodes']], ['UNIT001'])
+        cleaning_sort.clear_outbound_customer(self.sort, self.floor)
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        cleaning_sort.select_outbound_site(self.sort, self.floor, 'site1b', self.stock, self.desk_conn)
+        moved = self.outbound_compare()
+        self.assertEqual(moved['inbound_barcodes'], [])
+
+    def test_blank_scope_lookup_does_not_need_stock_path(self):
+        first = self.setup_in_use(barcode='UNIT001', site_id='site1', department='営業')
+        site_id, department = cleaning_sort._barcode_site_department(self.rental, first['barcode'])
+        self.assertEqual(site_id, 'site1')
+        self.assertEqual(department, '営業')
+        found = cleaning_sort.lookup_barcode(self.rental, None, None, first['barcode'])
+        self.assertEqual(found['site_id'], 'site1')
+        self.assertEqual(found['department'], '営業')
+
 
 class CleaningSortHTTPTest(unittest.TestCase):
     def setUp(self):
