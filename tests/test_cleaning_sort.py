@@ -281,7 +281,7 @@ class CleaningSortTest(unittest.TestCase):
         self.assertEqual(sorted(matched['inbound_barcodes']), ['UNIT001', 'UNIT002', 'UNIT003'])
         self.assertEqual(sorted(matched['outbound_barcodes']), ['UNIT001', 'UNIT002', 'UNIT003'])
 
-        self.record('入荷', other['barcode'])
+        self.record('入荷', other['barcode'], self.owner)
         customers = {row['customer_id']: row for row in self.match()['customers']}
         self.assertTrue(customers[1]['matched'])
         self.assertFalse(customers[2]['matched'])
@@ -872,19 +872,34 @@ class CleaningSortTest(unittest.TestCase):
         return cleaning_sort.clear_group_inbound(self.sort, user or self.floor)
 
     def group_state(self, user=None):
-        return cleaning_sort.group_inbound_state(self.sort, user or self.floor)
+        return cleaning_sort.group_inbound_state(self.sort, user or self.floor, self.stock)
 
-    def test_normal_scan_records_mixed_customers_and_categories(self):
+    def inbound_customer(self, user=None):
+        return cleaning_sort.inbound_customer_state(self.sort, user or self.floor, self.stock)
+
+    def select_customer(self, customer_id, user=None):
+        return cleaning_sort.select_inbound_customer(self.sort, user or self.floor, customer_id, self.stock)
+
+    def clear_customer(self, user=None):
+        return cleaning_sort.clear_inbound_customer(self.sort, user or self.floor)
+
+    def test_normal_scan_records_same_customer_mixed_categories(self):
         rental_item = self.setup_in_use(barcode='UNIT001', service_type='レンタル')
         lease_item = self.setup_in_use(barcode='UNIT002', wearer_name='着用者B', employee_code='EMP02', service_type='リース')
+        cl_item = self.setup_in_use(barcode='UNIT003', wearer_name='着用者C', employee_code='EMP03', service_type='CL')
         other = self.setup_in_use(barcode='UNITB01', wearer_name='着用者D', employee_code='EMP04', customer_id=2, handle=20, site_id='site2', service_type='CL')
         first = self.record('入荷', rental_item['barcode'])
         second = self.record('入荷', lease_item['barcode'])
-        third = self.record('入荷', other['barcode'])
+        third = self.record('入荷', cl_item['barcode'])
         self.assertTrue(first['stored'])
         self.assertTrue(second['stored'])
         self.assertTrue(third['stored'])
-        self.assertEqual(sorted(row['barcode'] for row in self.history_rows()), ['UNIT001', 'UNIT002', 'UNITB01'])
+        self.assertEqual(first['inbound_customer_id'], 1)
+        self.assertEqual(first['inbound_customer_name'], '顧客A')
+        with self.assertRaises(ValueError) as err:
+            self.record('入荷', other['barcode'])
+        self.assertEqual(str(err.exception), cleaning_sort.CUSTOMER_MISMATCH)
+        self.assertEqual(sorted(row['barcode'] for row in self.history_rows()), ['UNIT001', 'UNIT002', 'UNIT003'])
         self.assertFalse(self.group_state()['group_inbound'])
 
     def test_group_inbound_uses_first_successful_inbound_as_baseline(self):
@@ -936,6 +951,7 @@ class CleaningSortTest(unittest.TestCase):
         self.assertEqual([row['barcode'] for row in self.history_rows()], ['UNITB01'])
 
         self.clear_group()
+        self.clear_customer()
         self.start_group()
         kept = self.record('入荷', first['barcode'])
         self.assertEqual(kept['group_customer_id'], 1)
@@ -971,14 +987,22 @@ class CleaningSortTest(unittest.TestCase):
         cleared = self.clear_group()
         self.assertFalse(cleared['group_inbound'])
         self.assertIsNone(cleared['group_customer_id'])
+        self.assertEqual(cleared['inbound_customer_id'], 1)
+        with self.assertRaises(ValueError) as locked:
+            self.record('入荷', other['barcode'])
+        self.assertEqual(str(locked.exception), cleaning_sort.CUSTOMER_MISMATCH)
+        self.clear_customer()
         mixed = self.record('入荷', other['barcode'])
         self.assertTrue(mixed['stored'])
+        self.assertEqual(mixed['inbound_customer_id'], 2)
         restarted = self.start_group()
         self.assertTrue(restarted['group_inbound'])
-        self.assertIsNone(restarted['group_customer_id'])
+        self.assertEqual(restarted['group_customer_id'], 2)
+        self.assertEqual(restarted['group_category'], '')
         next_baseline = self.record('入荷', other['barcode'])
         self.assertTrue(next_baseline['duplicate'])
-        self.assertIsNone(self.group_state()['group_customer_id'])
+        self.assertEqual(self.group_state()['group_customer_id'], 2)
+        self.assertEqual(self.group_state()['group_category'], '')
         cleaning_sort.cancel(self.sort, self.floor, mixed['id'])
         fresh = self.record('入荷', other['barcode'])
         self.assertTrue(fresh['stored'])
@@ -1052,6 +1076,155 @@ class CleaningSortTest(unittest.TestCase):
         self.assertIn('グループ入荷', html)
         self.assertIn('id="cs-group-clear"', html)
         self.assertNotIn('グループ設定', html)
+
+    def test_first_successful_inbound_sets_customer(self):
+        first = self.setup_in_use(barcode='UNIT001', service_type='レンタル')
+        same = self.setup_in_use(barcode='UNIT002', wearer_name='着用者B', employee_code='EMP02', service_type='リース')
+        self.assertIsNone(self.inbound_customer()['inbound_customer_id'])
+        recorded = self.record('入荷', first['barcode'])
+        self.assertTrue(recorded['stored'])
+        self.assertEqual(recorded['inbound_customer_id'], 1)
+        self.assertEqual(self.inbound_customer()['inbound_customer_id'], 1)
+        matched = self.record('入荷', same['barcode'])
+        self.assertTrue(matched['stored'])
+        self.assertEqual(self.inbound_customer()['inbound_customer_id'], 1)
+
+    def test_selected_customer_rejects_other_customer_inbound(self):
+        first = self.setup_in_use(barcode='UNIT001', service_type='レンタル')
+        other = self.setup_in_use(barcode='UNITB01', wearer_name='着用者D', employee_code='EMP04', customer_id=2, handle=20, site_id='site2', service_type='レンタル')
+        selected = self.select_customer(2)
+        self.assertEqual(selected['inbound_customer_id'], 2)
+        self.assertEqual(selected['inbound_customer_name'], '顧客B')
+        with self.assertRaises(ValueError) as err:
+            self.record('入荷', first['barcode'])
+        self.assertEqual(str(err.exception), cleaning_sort.CUSTOMER_MISMATCH)
+        recorded = self.record('入荷', other['barcode'])
+        self.assertTrue(recorded['stored'])
+        self.assertEqual([row['barcode'] for row in self.history_rows()], ['UNITB01'])
+
+    def test_rejected_inbound_does_not_set_customer(self):
+        first = self.setup_in_use(barcode='UNIT001', service_type='レンタル')
+        blocked = self.setup_in_use(barcode='UNIT009', wearer_name='着用者E', employee_code='EMP05')
+        rental.save(self.rental, self.data, self.owner, dict(entity='loan', action='mark_unreturned', id=blocked['loan'], version=1))
+        with self.assertRaises(ValueError) as missing:
+            self.record('入荷', 'NO-SUCH')
+        self.assertEqual(str(missing.exception), cleaning_sort.NOT_FOUND)
+        with self.assertRaises(ValueError) as unreturned:
+            self.record('入荷', blocked['barcode'])
+        self.assertIn(cleaning_sort.UNRETURNED, str(unreturned.exception))
+        self.assertIsNone(self.inbound_customer()['inbound_customer_id'])
+        recorded = self.record('入荷', first['barcode'])
+        self.assertEqual(recorded['inbound_customer_id'], 1)
+        duplicate = self.record('入荷', first['barcode'])
+        self.assertTrue(duplicate['duplicate'])
+        self.clear_customer()
+        again = self.record('入荷', first['barcode'])
+        self.assertTrue(again['duplicate'])
+        self.assertIsNone(self.inbound_customer()['inbound_customer_id'])
+
+    def test_unknown_customer_barcode_does_not_set_or_pass_lock(self):
+        known = self.setup_in_use(barcode='UNIT001', service_type='レンタル')
+        unknown_item = self.setup_in_use(barcode='NOCUST1', wearer_name='着用者E', employee_code='EMP05')
+        original = cleaning_sort.lookup_barcode
+
+        def wrapped(rental_path, stock_path, desk, barcode):
+            found = original(rental_path, stock_path, desk, barcode)
+            if found and found['barcode'] == unknown_item['barcode']:
+                found = dict(found)
+                found['customer_id'] = None
+                found['customer_name'] = ''
+            return found
+
+        with patch.object(cleaning_sort, 'lookup_barcode', side_effect=wrapped):
+            unknown = self.record('入荷', unknown_item['barcode'])
+            self.assertTrue(unknown['stored'])
+            self.assertIsNone(self.inbound_customer()['inbound_customer_id'])
+            recorded = self.record('入荷', known['barcode'])
+            self.assertEqual(recorded['inbound_customer_id'], 1)
+            cleaning_sort.cancel(self.sort, self.floor, unknown['id'])
+            with self.assertRaises(ValueError) as locked:
+                self.record('入荷', unknown_item['barcode'])
+            self.assertEqual(str(locked.exception), cleaning_sort.CUSTOMER_MISMATCH)
+        self.assertEqual([row['barcode'] for row in self.history_rows()], ['UNIT001'])
+
+    def test_clear_inbound_customer_allows_reset(self):
+        first = self.setup_in_use(barcode='UNIT001', service_type='レンタル')
+        other = self.setup_in_use(barcode='UNITB01', wearer_name='着用者D', employee_code='EMP04', customer_id=2, handle=20, site_id='site2', service_type='レンタル')
+        self.record('入荷', first['barcode'])
+        cleared = self.clear_customer()
+        self.assertIsNone(cleared['inbound_customer_id'])
+        recorded = self.record('入荷', other['barcode'])
+        self.assertTrue(recorded['stored'])
+        self.assertEqual(recorded['inbound_customer_id'], 2)
+        self.select_customer(1)
+        with self.assertRaises(ValueError) as err:
+            self.record('入荷', other['barcode'])
+        self.assertEqual(str(err.exception), cleaning_sort.CUSTOMER_MISMATCH)
+
+    def test_outbound_does_not_require_or_set_customer(self):
+        first = self.setup_in_use(barcode='UNIT001', service_type='レンタル')
+        other = self.setup_in_use(barcode='UNITB01', wearer_name='着用者D', employee_code='EMP04', customer_id=2, handle=20, site_id='site2', service_type='CL')
+        outbound = self.record('出荷', other['barcode'])
+        self.assertTrue(outbound['stored'])
+        self.assertIsNone(self.inbound_customer()['inbound_customer_id'])
+        inbound = self.record('入荷', first['barcode'])
+        self.assertEqual(inbound['inbound_customer_id'], 1)
+        other_out = self.record('出荷', other['barcode'])
+        self.assertTrue(other_out['duplicate'])
+        self.assertEqual(other_out['direction'], '出荷')
+        self.assertEqual(self.inbound_customer()['inbound_customer_id'], 1)
+
+    def test_selected_customer_is_used_when_group_inbound_starts(self):
+        first = self.setup_in_use(barcode='UNIT001', service_type='レンタル')
+        lease_item = self.setup_in_use(barcode='UNIT003', wearer_name='着用者C', employee_code='EMP03', service_type='リース')
+        other = self.setup_in_use(barcode='UNITB01', wearer_name='着用者D', employee_code='EMP04', customer_id=2, handle=20, site_id='site2', service_type='レンタル')
+        self.select_customer(1)
+        started = self.start_group()
+        self.assertTrue(started['group_inbound'])
+        self.assertEqual(started['group_customer_id'], 1)
+        self.assertEqual(started['group_category'], '')
+        with self.assertRaises(ValueError) as other_err:
+            self.record('入荷', other['barcode'])
+        self.assertEqual(str(other_err.exception), cleaning_sort.GROUP_MISMATCH)
+        baseline = self.record('入荷', first['barcode'])
+        self.assertTrue(baseline['stored'])
+        self.assertEqual(baseline['group_customer_id'], 1)
+        self.assertEqual(baseline['group_category'], 'レンタル')
+        with self.assertRaises(ValueError) as category_err:
+            self.record('入荷', lease_item['barcode'])
+        self.assertEqual(str(category_err.exception), cleaning_sort.GROUP_MISMATCH)
+
+    def test_inbound_customer_state_is_kept_per_user(self):
+        first = self.setup_in_use(barcode='UNIT001', service_type='レンタル')
+        other = self.setup_in_use(barcode='UNITB01', wearer_name='着用者D', employee_code='EMP04', customer_id=2, handle=20, site_id='site2', service_type='リース')
+        recorded = self.record('入荷', first['barcode'], self.floor)
+        self.assertEqual(recorded['inbound_customer_id'], 1)
+        other_user = self.record('入荷', other['barcode'], self.owner)
+        self.assertTrue(other_user['stored'])
+        self.assertEqual(self.inbound_customer(self.owner)['inbound_customer_id'], 2)
+        self.assertEqual(self.inbound_customer(self.floor)['inbound_customer_id'], 1)
+        with self.assertRaises(ValueError):
+            self.record('入荷', other['barcode'], self.floor)
+
+    def test_customer_list_reads_active_stock_customers(self):
+        with sqlite3.connect(self.stock) as stock:
+            stock.execute("INSERT INTO customers(id, name, active, kana) VALUES(3, '顧客C', 0, 'コキャクシー')")
+            stock.execute("UPDATE customers SET kana='コキャクエー' WHERE id=1")
+            stock.commit()
+        listed = cleaning_sort.list_customers(self.stock, self.floor)
+        names = [row['name'] for row in listed['customers']]
+        self.assertEqual(names, ['顧客A', '顧客B'])
+        self.assertEqual(listed['customers'][0]['kana'], 'コキャクエー')
+        source = (ROOT / 'cleaning_sort.py').read_text(encoding='utf-8')
+        inbound_fn = source[source.index('def _record_inbound('):source.index('def record(')]
+        self.assertIn('CUSTOMER_MISMATCH', source)
+        self.assertIn('_assert_inbound_customer', inbound_fn)
+        self.assertIn('BEGIN IMMEDIATE', inbound_fn)
+        html = (ROOT / 'cleaning-sort.html').read_text(encoding='utf-8')
+        self.assertIn('id="cs-customer-pick"', html)
+        self.assertIn('id="cs-customer-popup"', html)
+        self.assertIn('id="cs-customer-search"', html)
+        self.assertNotIn('id="cs-customer-rows"', html)
 
 
 class CleaningSortHTTPTest(unittest.TestCase):
@@ -1258,6 +1431,12 @@ class CleaningSortHTTPTest(unittest.TestCase):
         self.assertEqual(outbound[0], 200, outbound[1])
         cleared = json.loads(self.request('/api/cleaning-sort/group-inbound', 'floor', {'action': 'clear'})[1])
         self.assertFalse(cleared['group_inbound'])
+        self.assertEqual(cleared['inbound_customer_id'], 1)
+        mixed = self.request('/api/cleaning-sort/record', 'floor', {'direction': '入荷', 'barcode': 'UNITB01'})
+        self.assertEqual(mixed[0], 400)
+        self.assertIn(cleaning_sort.CUSTOMER_MISMATCH, json.loads(mixed[1])['error'])
+        cleared_customer = json.loads(self.request('/api/cleaning-sort/inbound-customer', 'floor', {'action': 'clear'})[1])
+        self.assertIsNone(cleared_customer['inbound_customer_id'])
         mixed = self.request('/api/cleaning-sort/record', 'floor', {'direction': '入荷', 'barcode': 'UNITB01'})
         self.assertEqual(mixed[0], 200, mixed[1])
         state = json.loads(self.request('/api/cleaning-sort/group-inbound', 'floor')[1])
@@ -1269,6 +1448,30 @@ class CleaningSortHTTPTest(unittest.TestCase):
             ('UNITB01', '入荷'),
             ('UNITB01', '出荷'),
         ])
+
+    def test_inbound_customer_over_http_is_enforced_on_server(self):
+        listed = json.loads(self.request('/api/cleaning-sort/customers', 'floor')[1])
+        self.assertEqual([row['name'] for row in listed['customers']], ['顧客A', '顧客B'])
+        selected = json.loads(self.request('/api/cleaning-sort/inbound-customer', 'floor', {'action': 'select', 'customer_id': 1})[1])
+        self.assertEqual(selected['inbound_customer_id'], 1)
+        other = self.request('/api/cleaning-sort/record', 'floor', {'direction': '入荷', 'barcode': 'UNITB01'})
+        self.assertEqual(other[0], 400)
+        self.assertIn(cleaning_sort.CUSTOMER_MISMATCH, json.loads(other[1])['error'])
+        same = self.request('/api/cleaning-sort/record', 'floor', {'direction': '入荷', 'barcode': 'UNIT001'})
+        self.assertEqual(same[0], 200, same[1])
+        lease = self.request('/api/cleaning-sort/record', 'floor', {'direction': '入荷', 'barcode': 'UNIT003'})
+        self.assertEqual(lease[0], 200, lease[1])
+        outbound = self.request('/api/cleaning-sort/record', 'floor', {'direction': '出荷', 'barcode': 'UNITB01'})
+        self.assertEqual(outbound[0], 200, outbound[1])
+        started = json.loads(self.request('/api/cleaning-sort/group-inbound', 'floor', {'action': 'start'})[1])
+        self.assertEqual(started['group_customer_id'], 1)
+        self.assertEqual(started['group_category'], '')
+        baseline = self.request('/api/cleaning-sort/record', 'floor', {'direction': '入荷', 'barcode': 'UNIT002'})
+        self.assertEqual(baseline[0], 200, baseline[1])
+        self.assertEqual(json.loads(baseline[1])['group_category'], 'レンタル')
+        other_category = self.request('/api/cleaning-sort/record', 'floor', {'direction': '入荷', 'barcode': 'UNIT003'})
+        self.assertEqual(other_category[0], 400)
+        self.assertIn(cleaning_sort.GROUP_MISMATCH, json.loads(other_category[1])['error'])
 
 
 if __name__ == '__main__':

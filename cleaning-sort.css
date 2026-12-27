@@ -26,7 +26,19 @@ button:disabled,input:disabled{opacity:.5;cursor:default}
 #cs-scan-form{display:flex;gap:12px;align-items:end;flex-wrap:wrap}
 #cs-scan-form label{display:flex;flex-direction:column;gap:6px;flex:1;min-width:220px;font-weight:700}
 #cs-barcode{padding:12px 14px;border:1px solid #c9d9cf;border-radius:7px;font-size:1.2rem}
+.cs-customer-bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 14px}
+.cs-customer-name{margin:0;font-weight:700}
 .cs-group{margin:10px 0 0;font-weight:700}
+.cs-popup{position:fixed;inset:0;background:#1e4a3666;display:flex;align-items:center;justify-content:center;padding:16px;z-index:20}
+.cs-popup-card{background:#fff;border:1px solid #dce6df;border-radius:12px;padding:16px;width:min(360px,100%);max-height:min(420px,90vh);display:flex;flex-direction:column;gap:10px}
+.cs-popup-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.cs-popup-head h2{margin:0;font-size:16px}
+.cs-popup-search{display:flex;flex-direction:column;gap:6px;font-weight:700}
+.cs-popup-search input{padding:8px 10px;border:1px solid #c9d9cf;border-radius:7px}
+.cs-popup-list{overflow:auto;min-height:80px;max-height:240px;border:1px solid #e3ebe5;border-radius:8px}
+.cs-popup-list button{display:block;width:100%;border:0;border-bottom:1px solid #e3ebe5;border-radius:0;text-align:left;padding:10px 12px;background:#fff}
+.cs-popup-list button:hover{background:#eaf3ed}
+.cs-popup-empty{margin:0;padding:12px;color:#6e8177}
 .cs-count{margin:12px 0 0;font-weight:700}
 #cs-message,#cs-match-message{min-height:1.5em;white-space:pre-wrap}
 #cs-message.bad,#cs-match-message.bad{color:#943e32;font-weight:700}
