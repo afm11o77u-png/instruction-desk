@@ -5681,6 +5681,18 @@
     return 0;
   }
 
+  function checkDragButtonHeld(e) {
+    if (!e || typeof e.buttons !== 'number') return true;
+    return (e.buttons & 1) === 1;
+  }
+
+  function continueCheckDrag(e) {
+    if (!checkDrag.active) return false;
+    if (checkDragButtonHeld(e)) return true;
+    endCheckDrag();
+    return false;
+  }
+
   function tickCheckDragScroll() {
     checkDrag.raf = 0;
     if (!checkDrag.active || !checkDrag.scroller) return;
@@ -5737,7 +5749,7 @@
     document.body.classList.add('check-drag-selecting');
   });
   document.addEventListener('mousemove', (e) => {
-    if (!checkDrag.active) return;
+    if (!continueCheckDrag(e)) return;
     e.preventDefault();
     checkDrag.clientX = e.clientX;
     checkDrag.clientY = e.clientY;
@@ -5746,7 +5758,7 @@
     maybeStartCheckDragScroll();
   });
   document.addEventListener('mouseover', (e) => {
-    if (!checkDrag.active) return;
+    if (!continueCheckDrag(e)) return;
     checkDrag.clientX = e.clientX;
     checkDrag.clientY = e.clientY;
     const row = checkDragRowFromEvent(e);
@@ -5754,6 +5766,7 @@
   });
   document.addEventListener('mouseup', () => { endCheckDrag(); });
   window.addEventListener('mouseup', () => { endCheckDrag(); });
+  window.addEventListener('blur', () => { endCheckDrag(); });
   document.addEventListener('selectstart', (e) => {
     if (checkDrag.active) e.preventDefault();
   });
