@@ -6,6 +6,12 @@
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   }[ch]));
 
+  const scanQueue = [];
+  let saving = false;
+  let matchSeq = 0;
+  let counts = { unconfirmed_inbound: 0, unconfirmed_outbound: 0 };
+  let historyRows = [];
+
   function direction() {
     return document.querySelector('input[name="cs-direction"]:checked')?.value || '';
   }
@@ -15,12 +21,37 @@
     $('#cs-barcode').disabled = !ready;
     $('#cs-record').disabled = !ready;
     if (ready) $('#cs-barcode').focus();
+    renderCount();
   }
 
   function showMessage(text, kind) {
     const node = $('#cs-message');
     node.textContent = text || '';
     node.className = kind || '';
+  }
+
+  function showMatchMessage(text, kind) {
+    const node = $('#cs-match-message');
+    node.textContent = text || '';
+    node.className = kind || '';
+  }
+
+  function renderCount() {
+    const kind = direction();
+    const node = $('#cs-count');
+    if (!kind) {
+      node.textContent = '未確定の点数: —';
+      return;
+    }
+    const n = kind === '入荷' ? counts.unconfirmed_inbound : counts.unconfirmed_outbound;
+    node.textContent = '未確定の' + kind + ': ' + n + '点';
+  }
+
+  function applyCounts(data) {
+    if (!data) return;
+    if (typeof data.unconfirmed_inbound === 'number') counts.unconfirmed_inbound = data.unconfirmed_inbound;
+    if (typeof data.unconfirmed_outbound === 'number') counts.unconfirmed_outbound = data.unconfirmed_outbound;
+    renderCount();
   }
 
   function showResult(row) {
@@ -43,9 +74,10 @@
   }
 
   function renderHistory(rows) {
+    historyRows = rows || [];
     const body = $('#cs-history-rows');
     const empty = $('#cs-history-empty');
-    body.innerHTML = (rows || []).map((row) => (
+    body.innerHTML = historyRows.map((row) => (
       '<tr data-record-id="' + esc(row.id) + '">'
       + '<td>' + esc(row.recorded_at) + '</td>'
       + '<td>' + esc(row.direction) + '</td>'
@@ -55,10 +87,56 @@
       + '<td>' + esc(row.product_name || '—') + '</td>'
       + '<td>' + esc(row.size || '—') + '</td>'
       + '<td>' + esc(row.site_name || '—') + '</td>'
-      + '<td><button type="button" data-cancel-id="' + esc(row.id) + '">取り消す</button></td>'
+      + '<td>' + (row.confirmed
+        ? '確定済'
+        : '<button type="button" data-cancel-id="' + esc(row.id) + '">取り消す</button>')
+      + '</td>'
       + '</tr>'
     )).join('');
-    empty.hidden = !!(rows && rows.length);
+    empty.hidden = !!historyRows.length;
+  }
+
+  function prependHistory(row) {
+    if (!row || row.duplicate) {
+      renderHistory(historyRows);
+      return;
+    }
+    historyRows = [row].concat(historyRows.filter((item) => item.id !== row.id));
+    renderHistory(historyRows);
+  }
+
+  function renderMatch(customers) {
+    const body = $('#cs-match-rows');
+    const empty = $('#cs-match-empty');
+    const list = customers || [];
+    body.innerHTML = list.map((row) => {
+      const matched = !!row.matched;
+      return '<tr data-customer-id="' + esc(row.customer_id) + '">'
+        + '<td>' + esc(row.customer_name || '—') + '</td>'
+        + '<td>' + esc(row.inbound_count) + '</td>'
+        + '<td>' + esc(row.outbound_count) + '</td>'
+        + '<td class="' + (matched ? 'cs-match-ok' : 'cs-match-ng') + '">' + (matched ? '一致' : '不一致') + '</td>'
+        + '<td><button type="button" class="primary cs-confirm" data-confirm-id="' + esc(row.customer_id) + '"'
+        + (matched ? '' : ' disabled') + '>確定する</button></td>'
+        + '</tr>';
+    }).join('');
+    empty.hidden = !!list.length;
+  }
+
+  function renderConfirmations(rows) {
+    const body = $('#cs-confirm-rows');
+    const empty = $('#cs-confirm-empty');
+    const list = rows || [];
+    body.innerHTML = list.map((row) => (
+      '<tr data-confirmation-id="' + esc(row.id) + '">'
+      + '<td>' + esc(row.delivery_date) + '</td>'
+      + '<td>' + esc(row.confirmed_at) + '</td>'
+      + '<td>' + esc(row.customer_name || '—') + '</td>'
+      + '<td>' + esc(row.inbound_count) + '</td>'
+      + '<td>' + esc(row.outbound_count) + '</td>'
+      + '</tr>'
+    )).join('');
+    empty.hidden = !!list.length;
   }
 
   async function api(url, body) {
@@ -76,7 +154,48 @@
 
   async function loadHistory() {
     const data = await api('/api/cleaning-sort/history');
+    applyCounts(data);
     renderHistory(data.rows || []);
+  }
+
+  async function loadConfirmations() {
+    const data = await api('/api/cleaning-sort/confirmations');
+    renderConfirmations(data.rows || []);
+  }
+
+  function refreshMatch() {
+    const seq = ++matchSeq;
+    api('/api/cleaning-sort/match').then((data) => {
+      if (seq !== matchSeq) return;
+      renderMatch(data.customers || []);
+    }).catch((error) => {
+      if (seq !== matchSeq) return;
+      showMatchMessage(error.message, 'bad');
+    });
+  }
+
+  async function drainQueue() {
+    if (saving) return;
+    saving = true;
+    while (scanQueue.length) {
+      const item = scanQueue.shift();
+      try {
+        const row = await api('/api/cleaning-sort/record', { direction: item.direction, barcode: item.barcode });
+        applyCounts(row);
+        showResult(row);
+        prependHistory(row);
+        if (row.duplicate) {
+          showMessage(item.direction + 'はすでに未確定で格納されています。', 'ok');
+        } else {
+          showMessage(item.direction + 'を記録しました。', 'ok');
+        }
+        refreshMatch();
+      } catch (error) {
+        showResult(null);
+        showMessage(error.message, 'bad');
+      }
+    }
+    saving = false;
   }
 
   async function boot() {
@@ -89,6 +208,8 @@
       }
       $('#cs-user-name').textContent = payload.user.name || '';
       await loadHistory();
+      await loadConfirmations();
+      refreshMatch();
     } catch (error) {
       showMessage(error.message, 'bad');
     }
@@ -98,7 +219,7 @@
     input.addEventListener('change', setScanEnabled);
   });
 
-  $('#cs-scan-form').addEventListener('submit', async (event) => {
+  $('#cs-scan-form').addEventListener('submit', (event) => {
     event.preventDefault();
     const kind = direction();
     const barcode = $('#cs-barcode').value.trim();
@@ -110,18 +231,10 @@
       showMessage('バーコードを入力してください。', 'bad');
       return;
     }
-    try {
-      const row = await api('/api/cleaning-sort/record', { direction: kind, barcode });
-      showMessage(kind + 'を記録しました。', 'ok');
-      showResult(row);
-      $('#cs-barcode').value = '';
-      $('#cs-barcode').focus();
-      await loadHistory();
-    } catch (error) {
-      showResult(null);
-      showMessage(error.message, 'bad');
-      $('#cs-barcode').select();
-    }
+    scanQueue.push({ direction: kind, barcode });
+    $('#cs-barcode').value = '';
+    $('#cs-barcode').focus();
+    drainQueue();
   });
 
   $('#cs-history-rows').addEventListener('click', async (event) => {
@@ -129,11 +242,29 @@
     if (!button) return;
     if (!confirm('この記録を取り消しますか？')) return;
     try {
-      await api('/api/cleaning-sort/cancel', { id: Number(button.dataset.cancelId) });
+      const result = await api('/api/cleaning-sort/cancel', { id: Number(button.dataset.cancelId) });
+      applyCounts(result);
       showMessage('記録を取り消しました。', 'ok');
       await loadHistory();
+      refreshMatch();
     } catch (error) {
       showMessage(error.message, 'bad');
+    }
+  });
+
+  $('#cs-match-rows').addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-confirm-id]');
+    if (!button || button.disabled) return;
+    try {
+      const result = await api('/api/cleaning-sort/confirm', { customer_id: Number(button.dataset.confirmId) });
+      applyCounts(result);
+      renderHistory(result.rows || []);
+      showMatchMessage('確定しました。納品日 ' + (result.confirmation && result.confirmation.delivery_date || ''), 'ok');
+      await loadConfirmations();
+      refreshMatch();
+    } catch (error) {
+      showMatchMessage(error.message, 'bad');
+      refreshMatch();
     }
   });
 

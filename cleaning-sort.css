@@ -26,9 +26,10 @@ button:disabled,input:disabled{opacity:.5;cursor:default}
 #cs-scan-form{display:flex;gap:12px;align-items:end;flex-wrap:wrap}
 #cs-scan-form label{display:flex;flex-direction:column;gap:6px;flex:1;min-width:220px;font-weight:700}
 #cs-barcode{padding:12px 14px;border:1px solid #c9d9cf;border-radius:7px;font-size:1.2rem}
-#cs-message{min-height:1.5em;white-space:pre-wrap}
-#cs-message.bad{color:#943e32;font-weight:700}
-#cs-message.ok{color:#236c4a;font-weight:700}
+.cs-count{margin:12px 0 0;font-weight:700}
+#cs-message,#cs-match-message{min-height:1.5em;white-space:pre-wrap}
+#cs-message.bad,#cs-match-message.bad{color:#943e32;font-weight:700}
+#cs-message.ok,#cs-match-message.ok{color:#236c4a;font-weight:700}
 .cs-result{margin-top:12px;padding:14px 16px;border:1px solid #d5ead4;border-left:3px solid #8eb79d;border-radius:8px;background:#f7fbf8}
 .cs-result dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px 16px;margin:0}
 .cs-result dt{font-size:12px;color:#5a7161}
@@ -38,6 +39,9 @@ table{border-collapse:collapse;width:100%;font-size:14px}
 th,td{text-align:left;border-bottom:1px solid #e3ebe5;padding:10px 12px;white-space:nowrap}
 th{background:#eef4ef;font-size:12px;color:#52715f}
 .cs-empty{color:#6e8177}
+.cs-match-ok{color:#236c4a;font-weight:700}
+.cs-match-ng{color:#943e32;font-weight:700}
+button.cs-confirm:disabled{background:#d5ddd8;border-color:#d5ddd8;color:#6e8177;opacity:1}
 [hidden]{display:none!important}
 @media(max-width:800px){
   .cs-shell{flex-direction:column}
