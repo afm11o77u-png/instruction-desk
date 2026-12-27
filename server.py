@@ -36,7 +36,6 @@ import personal_notes
 import personal_formats
 import rental_management
 import cleaning_sort
-import inbound_outbound
 import common_contracts
 import workspace_config
 from requirements import METHODS, check_posting
@@ -134,8 +133,7 @@ def _merge_queue_mark(ids, file_name):
 
 def initialize():
     rental_management.initialize(RENTAL_DB)
-    cleaning_sort.initialize(CLEANING_SORT_DB)
-    inbound_outbound.initialize(INBOUND_OUTBOUND_DB)
+    cleaning_sort.initialize(CLEANING_SORT_DB, RENTAL_DB, INBOUND_OUTBOUND_DB)
     with connect() as c:
         c.execute('PRAGMA journal_mode=WAL')
         c.execute('CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, version INTEGER NOT NULL, payload TEXT NOT NULL)')
@@ -1162,7 +1160,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 })
         return self.reply(416, b'', content_type, {'Content-Range': f'bytes */{size}'})
 
-    def serve_cleaning_sort(self, path, record=False, cancel=False):
+    def serve_cleaning_sort(self, path, record=False, cancel=False, confirm=False):
         with closing(connect()) as c:
             user=self.session_user(c)
             if not user:
@@ -1176,8 +1174,12 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             if path=='/cleaning-sort':
                 return self.reply(200, (ROOT/'cleaning-sort.html').read_bytes(), 'text/html; charset=utf-8')
             try:
-                if path=='/api/cleaning-sort/history' and not record and not cancel:
-                    return self.reply(200, {'rows': cleaning_sort.history(CLEANING_SORT_DB)}, headers={'Cache-Control':'no-store'})
+                if path=='/api/cleaning-sort/history' and not record and not cancel and not confirm:
+                    return self.reply(200, cleaning_sort.history(CLEANING_SORT_DB), headers={'Cache-Control':'no-store'})
+                if path=='/api/cleaning-sort/match' and not record and not cancel and not confirm:
+                    return self.reply(200, cleaning_sort.match_customers(CLEANING_SORT_DB, RENTAL_DB), headers={'Cache-Control':'no-store'})
+                if path=='/api/cleaning-sort/confirmations' and not record and not cancel and not confirm:
+                    return self.reply(200, {'rows': cleaning_sort.confirmations(CLEANING_SORT_DB)}, headers={'Cache-Control':'no-store'})
                 length=int(self.headers.get('Content-Length') or 0)
                 if not 0<length<=10000: raise ValueError('送信する内容を確認してください。')
                 body=json.loads(self.rfile.read(length))
@@ -1185,39 +1187,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     return self.reply(200, cleaning_sort.record(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c, user, body.get('direction'), body.get('barcode')))
                 if cancel:
                     return self.reply(200, cleaning_sort.cancel(CLEANING_SORT_DB, user, body.get('id')))
-                return self.reply(404, {'error':'見つかりません。'})
-            except PermissionError as e:
-                return self.reply(403, {'error':str(e)})
-            except (ValueError, json.JSONDecodeError, TypeError) as e:
-                return self.reply(400, {'error':str(e)})
-
-    def serve_inbound_outbound(self, path, record=False, confirm=False):
-        with closing(connect()) as c:
-            user=self.session_user(c)
-            if not user:
-                if path=='/inbound-outbound':
-                    return self.reply(401, 'ログインしてから入出荷を開いてください。', 'text/plain; charset=utf-8')
-                return self.reply(401, {'error':'ログインしてから入出荷を開いてください。'})
-            if user['must_change'] or not inbound_outbound.can_open(user):
-                if path=='/inbound-outbound':
-                    return self.reply(403, '最初に仮パスワードを変更してください。', 'text/plain; charset=utf-8')
-                return self.reply(403, {'error':'最初に仮パスワードを変更してください。'})
-            if path=='/inbound-outbound':
-                return self.reply(200, (ROOT/'inbound-outbound.html').read_bytes(), 'text/html; charset=utf-8')
-            try:
-                if path=='/api/inbound-outbound/history' and not record and not confirm:
-                    return self.reply(200, inbound_outbound.history(INBOUND_OUTBOUND_DB), headers={'Cache-Control':'no-store'})
-                if path=='/api/inbound-outbound/match' and not record and not confirm:
-                    return self.reply(200, inbound_outbound.match_customers(INBOUND_OUTBOUND_DB), headers={'Cache-Control':'no-store'})
-                if path=='/api/inbound-outbound/confirmations' and not record and not confirm:
-                    return self.reply(200, {'rows': inbound_outbound.confirmations(INBOUND_OUTBOUND_DB)}, headers={'Cache-Control':'no-store'})
-                length=int(self.headers.get('Content-Length') or 0)
-                if not 0<length<=10000: raise ValueError('送信する内容を確認してください。')
-                body=json.loads(self.rfile.read(length))
-                if record:
-                    return self.reply(200, inbound_outbound.record(INBOUND_OUTBOUND_DB, RENTAL_DB, STOCK_DB, c, user, body.get('direction'), body.get('barcode')))
                 if confirm:
-                    return self.reply(200, inbound_outbound.confirm(INBOUND_OUTBOUND_DB, user, body.get('customer_id')))
+                    return self.reply(200, cleaning_sort.confirm(CLEANING_SORT_DB, user, body.get('customer_id'), RENTAL_DB))
                 return self.reply(404, {'error':'見つかりません。'})
             except PermissionError as e:
                 return self.reply(403, {'error':str(e)})
@@ -1768,8 +1739,9 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 'Content-Disposition': 'attachment; filename="instruction-desk-root.cer"',
             })
         if path in ('/rental','/rental/uniforms','/rental/wearers','/rental/transfers','/rental/transfer-schedules','/rental/rental-fees','/rental/app.js','/rental/style.css','/api/rental/catalog','/api/rental/records','/api/rental/organization','/api/rental/wearer_roster','/api/rental/wearer_roster.xlsx','/api/rental/wearer_transfers','/api/rental/unit_transfer_lookup','/api/rental/rental_fees'):return self.serve_rental(path)
-        if path in ('/cleaning-sort','/api/cleaning-sort/history'):return self.serve_cleaning_sort(path)
-        if path in ('/inbound-outbound','/api/inbound-outbound/history','/api/inbound-outbound/match','/api/inbound-outbound/confirmations'):return self.serve_inbound_outbound(path)
+        if path=='/inbound-outbound':
+            return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': '/cleaning-sort'})
+        if path in ('/cleaning-sort','/api/cleaning-sort/history','/api/cleaning-sort/match','/api/cleaning-sort/confirmations'):return self.serve_cleaning_sort(path)
         if path == '/api/contact-note': return self.serve_personal_note(shared=True)
         if path == '/api/personal-formats': return self.serve_personal_formats()
         if path == '/api/personal-note': return self.serve_personal_note()
@@ -2136,7 +2108,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if path in ('/mark-guide', '/mark-guide/video.mp4', '/mark-guide/demo.mp4',
                     '/mark-guide/shift.mp4', '/mark-guide/crimp.mp4', '/mark-guide/subtitles.vtt'):
             return self.serve_mark_guide(path)
-        if path in ('/cleaning-sort.js', '/cleaning-sort.css', '/inbound-outbound.js', '/inbound-outbound.css'):
+        if path in ('/cleaning-sort.js', '/cleaning-sort.css'):
             files[path] = path[1:]
         if path in ('/estimates', '/estimates.js', '/estimates.css'):
             with closing(connect()) as c:
@@ -2188,8 +2160,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             return self.reply(503, {'error':'移行処理の実行中です。完了するまで操作を待ってください。'})
         if route == '/api/cleaning-sort/record':return self.serve_cleaning_sort(route, record=True)
         if route == '/api/cleaning-sort/cancel':return self.serve_cleaning_sort(route, cancel=True)
-        if route == '/api/inbound-outbound/record':return self.serve_inbound_outbound(route, record=True)
-        if route == '/api/inbound-outbound/confirm':return self.serve_inbound_outbound(route, confirm=True)
+        if route == '/api/cleaning-sort/confirm':return self.serve_cleaning_sort(route, confirm=True)
         if route == '/api/rental/save':return self.serve_rental(route,save=True)
         if route == '/api/rental/wearer_leave':return self.serve_rental(route,leave=True)
         if route == '/api/rental/wearer_leave_batch':return self.serve_rental(route,leave_batch=True)

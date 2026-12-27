@@ -1,9 +1,10 @@
-"""クリーニング仕分け: 入荷・出荷の記録と、ユニフォーム管理を変えないこと（ダミーデータのみ）。"""
+"""クリーニング仕分け: 入荷・出荷の記録、突き合わせ、確定、入出荷からの移行（ダミーデータのみ）。"""
 import json
 import sqlite3
 import tempfile
 import threading
 import unittest
+from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -18,12 +19,43 @@ from rental_management import service as rental
 
 ROOT = Path(__file__).resolve().parents[1]
 
+INBOUND_SCHEMA = """
+CREATE TABLE records(
+  id INTEGER PRIMARY KEY,
+  barcode TEXT NOT NULL,
+  direction TEXT NOT NULL,
+  recorded_at TEXT NOT NULL,
+  customer_id INTEGER,
+  customer_name TEXT NOT NULL DEFAULT '',
+  wearer_name TEXT NOT NULL DEFAULT '',
+  product_name TEXT NOT NULL DEFAULT '',
+  size TEXT NOT NULL DEFAULT '',
+  site_name TEXT NOT NULL DEFAULT '',
+  confirmed INTEGER NOT NULL DEFAULT 0,
+  confirmation_id INTEGER,
+  user_id INTEGER,
+  user_name TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE confirmations(
+  id INTEGER PRIMARY KEY,
+  customer_id INTEGER,
+  customer_name TEXT NOT NULL DEFAULT '',
+  delivery_date TEXT NOT NULL,
+  confirmed_at TEXT NOT NULL,
+  inbound_count INTEGER NOT NULL,
+  outbound_count INTEGER NOT NULL,
+  user_id INTEGER,
+  user_name TEXT NOT NULL DEFAULT ''
+);
+"""
+
 
 class CleaningSortTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         self.sort = self.root / 'cleaning_sort.sqlite3'
+        self.inbound = self.root / 'inbound_outbound.sqlite3'
         self.rental = self.root / 'rental.sqlite3'
         self.stock = self.root / 'stock.sqlite3'
         self.desk = self.root / 'desk.sqlite3'
@@ -36,9 +68,11 @@ class CleaningSortTest(unittest.TestCase):
             CREATE TABLE product_sizes(id INTEGER, product_id INTEGER, label TEXT, sort_order INTEGER);
             CREATE TABLE customer_products(id INTEGER, customer_id INTEGER, product_id INTEGER, embroidery TEXT, active INTEGER);
             INSERT INTO customers(id, name, active) VALUES(1, '顧客A', 1);
+            INSERT INTO customers(id, name, active) VALUES(2, '顧客B', 1);
             INSERT INTO products VALUES(1, 'A01', '白衣', '白', 1, NULL, '制服');
             INSERT INTO product_sizes VALUES(1, 1, 'M', 1);
             INSERT INTO customer_products VALUES(10, 1, 1, '刺繍', 1);
+            INSERT INTO customer_products VALUES(20, 2, 1, '刺繍', 1);
             """)
         self.desk_conn = sqlite3.connect(self.desk)
         self.desk_conn.row_factory = sqlite3.Row
@@ -49,6 +83,8 @@ class CleaningSortTest(unittest.TestCase):
                 'nodes': [
                     {'id': 'co1', 'kind': 'company', 'name': '顧客A', 'customer_id': 1, 'parent_id': None},
                     {'id': 'site1', 'kind': 'site', 'name': '札幌店', 'customer_id': 1, 'parent_id': 'co1'},
+                    {'id': 'co2', 'kind': 'company', 'name': '顧客B', 'customer_id': 2, 'parent_id': None},
+                    {'id': 'site2', 'kind': 'site', 'name': '函館店', 'customer_id': 2, 'parent_id': 'co2'},
                 ],
                 'customer_scopes': [],
                 'staff_scopes': [],
@@ -58,10 +94,16 @@ class CleaningSortTest(unittest.TestCase):
         self.owner = dict(id=1, name='検証者', role='owner', manage=0, must_change=0)
         self.floor = dict(id=2, name='現場担当', role='floor', manage=0, must_change=0)
         self.data = dict(
-            customers=[dict(id=1, name='顧客A')],
+            customers=[dict(id=1, name='顧客A'), dict(id=2, name='顧客B')],
             products=[dict(id=1, code='A01', name='白衣', color='白', sizes=['M'])],
-            handles=[dict(id=10, customer_id=1, product_id=1, embroidery='刺繍')],
-            sites=[dict(id='site1', customer_id=1, name='札幌店')],
+            handles=[
+                dict(id=10, customer_id=1, product_id=1, embroidery='刺繍'),
+                dict(id=20, customer_id=2, product_id=1, embroidery='刺繍'),
+            ],
+            sites=[
+                dict(id='site1', customer_id=1, name='札幌店'),
+                dict(id='site2', customer_id=2, name='函館店'),
+            ],
             presets=[],
         )
 
@@ -72,15 +114,24 @@ class CleaningSortTest(unittest.TestCase):
     def save(self, body):
         return rental.save(self.rental, self.data, self.owner, body)['id']
 
-    def setup_in_use(self, barcode='UNIT001', wearer_name='着用者A', employee_code='EMP01'):
-        contract = self.save(dict(entity='contract', customer_id=1, name='通常契約', kind='個人レンタル', start_date='2026-01-01', end_date='', active=True, lines=[dict(customer_product_id=10, quantity=3)]))
-        wearer = self.save(dict(entity='wearer', customer_id=1, employee_code=employee_code, name=wearer_name, status='在籍', contract_id=contract, site_id='site1'))
-        unit = self.save(dict(entity='unit', customer_id=1, barcode=barcode, customer_product_id=10, size='M', status='待機'))
+    def setup_in_use(self, barcode='UNIT001', wearer_name='着用者A', employee_code='EMP01', customer_id=1, handle=10, site_id='site1'):
+        contract = self.save(dict(entity='contract', customer_id=customer_id, name='通常契約', kind='個人レンタル', start_date='2026-01-01', end_date='', active=True, lines=[dict(customer_product_id=handle, quantity=3)]))
+        wearer = self.save(dict(entity='wearer', customer_id=customer_id, employee_code=employee_code, name=wearer_name, status='在籍', contract_id=contract, site_id=site_id))
+        unit = self.save(dict(entity='unit', customer_id=customer_id, barcode=barcode, customer_product_id=handle, size='M', status='待機'))
         loan = self.save(dict(entity='loan', action='issue', unit_id=unit, wearer_id=wearer, contract_id=contract, issued_date='2026-11-01'))
         return dict(contract=contract, wearer=wearer, unit=unit, loan=loan, barcode=barcode)
 
     def record(self, direction, barcode, user=None):
         return cleaning_sort.record(self.sort, self.rental, self.stock, self.desk_conn, user or self.floor, direction, barcode)
+
+    def match(self):
+        return cleaning_sort.match_customers(self.sort, self.rental)
+
+    def confirm(self, customer_id=1):
+        return cleaning_sort.confirm(self.sort, self.floor, customer_id, self.rental)
+
+    def history_rows(self):
+        return cleaning_sort.history(self.sort)['rows']
 
     def test_in_and_out_records_in_use_barcode_and_shows_details(self):
         item = self.setup_in_use()
@@ -89,6 +140,7 @@ class CleaningSortTest(unittest.TestCase):
         for row, direction in ((inbound, '入荷'), (outbound, '出荷')):
             self.assertEqual(row['direction'], direction)
             self.assertEqual(row['barcode'], 'UNIT001')
+            self.assertEqual(row['customer_id'], 1)
             self.assertEqual(row['customer_name'], '顧客A')
             self.assertEqual(row['wearer_name'], '着用者A')
             self.assertEqual(row['product_name'], '白衣')
@@ -96,8 +148,26 @@ class CleaningSortTest(unittest.TestCase):
             self.assertEqual(row['site_name'], '札幌店')
             self.assertEqual(row['user_name'], '現場担当')
             self.assertTrue(row['recorded_at'])
+            self.assertFalse(row['confirmed'])
+            self.assertTrue(row['stored'])
+        self.assertEqual(inbound['unconfirmed_inbound'], 1)
+        self.assertEqual(outbound['unconfirmed_outbound'], 1)
+        history = cleaning_sort.history(self.sort)
+        self.assertEqual(history['unconfirmed_inbound'], 1)
+        self.assertEqual(history['unconfirmed_outbound'], 1)
+
+    def test_duplicate_same_direction_unconfirmed_is_not_stored_twice(self):
+        item = self.setup_in_use()
+        first = self.record('入荷', item['barcode'])
         again = self.record('入荷', item['barcode'])
-        self.assertEqual(again['barcode'], 'UNIT001')
+        self.assertFalse(again['stored'])
+        self.assertTrue(again['duplicate'])
+        self.assertEqual(again['id'], first['id'])
+        self.assertEqual(again['unconfirmed_inbound'], 1)
+        self.assertEqual(len(self.history_rows()), 1)
+        outbound = self.record('出荷', item['barcode'])
+        self.assertTrue(outbound['stored'])
+        self.assertEqual(outbound['unconfirmed_outbound'], 1)
 
     def test_missing_unreturned_returned_and_relabel_are_rejected(self):
         item = self.setup_in_use()
@@ -137,21 +207,27 @@ class CleaningSortTest(unittest.TestCase):
         self.assertIn(cleaning_sort.UNRETURNED, message)
         self.assertIn(cleaning_sort.RETURNED, message)
         self.assertIn(cleaning_sort.RELABEL, message)
-        self.assertEqual(cleaning_sort.history(self.sort), [])
+        self.assertEqual(self.history_rows(), [])
 
     def test_history_is_newest_first_and_cancel_hides_row(self):
         item = self.setup_in_use()
         first = self.record('入荷', item['barcode'])
         second = self.record('出荷', item['barcode'])
-        rows = cleaning_sort.history(self.sort)
+        rows = self.history_rows()
         self.assertEqual([row['id'] for row in rows], [second['id'], first['id']])
         cleaning_sort.cancel(self.sort, self.floor, first['id'])
-        left = cleaning_sort.history(self.sort)
+        left = self.history_rows()
         self.assertEqual([row['id'] for row in left], [second['id']])
         cancelled = cleaning_sort.cancellation_history(self.sort)
         self.assertEqual(len(cancelled), 1)
         self.assertEqual(cancelled[0]['record_id'], first['id'])
         self.assertEqual(cancelled[0]['barcode'], item['barcode'])
+        history = cleaning_sort.history(self.sort)
+        self.assertEqual(history['unconfirmed_inbound'], 0)
+        self.assertEqual(history['unconfirmed_outbound'], 1)
+        matched = self.match()['customers']
+        self.assertEqual(matched[0]['inbound_count'], 0)
+        self.assertEqual(matched[0]['outbound_count'], 1)
 
     def test_recording_does_not_change_uniform_state(self):
         item = self.setup_in_use()
@@ -174,17 +250,619 @@ class CleaningSortTest(unittest.TestCase):
         self.assertFalse(cleaning_sort.can_open(None))
         self.assertFalse(cleaning_sort.can_open(dict(role='floor', manage=0, must_change=1)))
 
+    def test_match_includes_all_unconfirmed_inbound_for_same_customer(self):
+        first = self.setup_in_use(barcode='UNIT001')
+        second = self.setup_in_use(barcode='UNIT002', wearer_name='着用者B', employee_code='EMP02')
+        third = self.setup_in_use(barcode='UNIT003', wearer_name='着用者C', employee_code='EMP03')
+        other = self.setup_in_use(barcode='UNITB01', wearer_name='着用者D', employee_code='EMP04', customer_id=2, handle=20, site_id='site2')
+        self.record('入荷', first['barcode'])
+        self.record('入荷', second['barcode'])
+        self.record('出荷', first['barcode'])
+        unmatched = self.match()
+        customer_a = next(row for row in unmatched['customers'] if row['customer_id'] == 1)
+        self.assertEqual(customer_a['inbound_count'], 2)
+        self.assertEqual(customer_a['outbound_count'], 1)
+        self.assertFalse(customer_a['matched'])
+        self.assertEqual(sorted(customer_a['inbound_barcodes']), ['UNIT001', 'UNIT002'])
+
+        self.record('入荷', third['barcode'])
+        self.record('出荷', second['barcode'])
+        still = next(row for row in self.match()['customers'] if row['customer_id'] == 1)
+        self.assertEqual(still['inbound_count'], 3)
+        self.assertEqual(still['outbound_count'], 2)
+        self.assertFalse(still['matched'])
+
+        self.record('出荷', third['barcode'])
+        matched = next(row for row in self.match()['customers'] if row['customer_id'] == 1)
+        self.assertTrue(matched['matched'])
+        self.assertEqual(matched['inbound_count'], 3)
+        self.assertEqual(matched['outbound_count'], 3)
+        self.assertEqual(sorted(matched['inbound_barcodes']), ['UNIT001', 'UNIT002', 'UNIT003'])
+        self.assertEqual(sorted(matched['outbound_barcodes']), ['UNIT001', 'UNIT002', 'UNIT003'])
+
+        self.record('入荷', other['barcode'])
+        customers = {row['customer_id']: row for row in self.match()['customers']}
+        self.assertTrue(customers[1]['matched'])
+        self.assertFalse(customers[2]['matched'])
+
+    def test_same_count_different_barcodes_does_not_match(self):
+        first = self.setup_in_use(barcode='UNIT001')
+        second = self.setup_in_use(barcode='UNIT002', wearer_name='着用者B', employee_code='EMP02')
+        self.record('入荷', first['barcode'])
+        self.record('出荷', second['barcode'])
+        status = self.match()['customers'][0]
+        self.assertEqual(status['inbound_count'], 1)
+        self.assertEqual(status['outbound_count'], 1)
+        self.assertFalse(status['matched'])
+        with self.assertRaises(ValueError) as err:
+            self.confirm(1)
+        self.assertEqual(str(err.exception), cleaning_sort.MISMATCH)
+        self.assertEqual(cleaning_sort.confirmations(self.sort), [])
+        self.assertEqual(len(self.history_rows()), 2)
+
+    def test_confirm_only_when_matched_and_keeps_delivery_date(self):
+        first = self.setup_in_use(barcode='UNIT001')
+        second = self.setup_in_use(barcode='UNIT002', wearer_name='着用者B', employee_code='EMP02')
+        self.record('入荷', first['barcode'])
+        self.record('入荷', second['barcode'])
+        self.record('出荷', first['barcode'])
+        with self.assertRaises(ValueError):
+            self.confirm(1)
+        self.record('出荷', second['barcode'])
+        result = self.confirm(1)
+        self.assertTrue(result['ok'])
+        self.assertTrue(result['confirmation']['delivery_date'])
+        self.assertEqual(result['confirmation']['customer_name'], '顧客A')
+        self.assertEqual(result['confirmation']['inbound_count'], 2)
+        self.assertEqual(result['confirmation']['outbound_count'], 2)
+        self.assertEqual(result['rows'], [])
+        saved = cleaning_sort.confirmations(self.sort)
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(saved[0]['delivery_date'], result['confirmation']['delivery_date'])
+        with sqlite3.connect(self.sort) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute('SELECT confirmed, confirmation_id, recorded_at FROM records').fetchall()
+            self.assertEqual(len(rows), 4)
+            self.assertTrue(all(int(row['confirmed']) == 1 for row in rows))
+            self.assertTrue(all(row['confirmation_id'] == saved[0]['id'] for row in rows))
+            self.assertTrue(all(row['recorded_at'] for row in rows))
+        confirmed_id = rows[0]['confirmation_id']
+        record_id = sqlite3.connect(self.sort).execute('SELECT id FROM records LIMIT 1').fetchone()[0]
+        with self.assertRaises(ValueError) as err:
+            cleaning_sort.cancel(self.sort, self.floor, record_id)
+        self.assertEqual(str(err.exception), cleaning_sort.CONFIRMED_CANCEL)
+        self.assertEqual(cleaning_sort.cancellation_history(self.sort), [])
+        with sqlite3.connect(self.sort) as conn:
+            still = conn.execute('SELECT cancelled, confirmed FROM records WHERE id=?', (record_id,)).fetchone()
+        self.assertEqual(still, (0, 1))
+        self.assertEqual(saved[0]['id'], confirmed_id)
+        again = self.record('入荷', first['barcode'])
+        self.assertTrue(again['stored'])
+        self.assertEqual(again['unconfirmed_inbound'], 1)
+
+    def test_confirm_source_locks_before_match_and_updates_matched_ids_only(self):
+        source = (ROOT / 'cleaning_sort.py').read_text(encoding='utf-8')
+        confirm_fn = source[source.index('def confirm('):source.index('def confirmations(')]
+        self.assertIn('BEGIN IMMEDIATE', confirm_fn)
+        self.assertLess(confirm_fn.index('BEGIN IMMEDIATE'), confirm_fn.index('_match_from_rows'))
+        self.assertIn('WHERE cancelled=0 AND confirmed=0 AND id IN', confirm_fn)
+        self.assertNotIn('WHERE confirmed=0 AND customer_id=?', confirm_fn)
+
+    def test_cancel_source_locks_before_read_and_updates_only_unconfirmed(self):
+        source = (ROOT / 'cleaning_sort.py').read_text(encoding='utf-8')
+        cancel_fn = source[source.index('def cancel('):source.index('def cancellation_history(')]
+        self.assertIn('BEGIN IMMEDIATE', cancel_fn)
+        self.assertLess(cancel_fn.index('BEGIN IMMEDIATE'), cancel_fn.index('SELECT * FROM records WHERE id=?'))
+        self.assertIn('WHERE id=? AND cancelled=0 AND confirmed=0', cancel_fn)
+        self.assertNotIn("UPDATE records SET cancelled=1 WHERE id=?'", cancel_fn)
+        self.assertLess(cancel_fn.index('WHERE id=? AND cancelled=0 AND confirmed=0'), cancel_fn.index('INSERT INTO cancellations'))
+
+    def test_cancel_after_read_does_not_cancel_if_confirm_finishes_first(self):
+        item = self.setup_in_use()
+        inbound = self.record('入荷', item['barcode'])
+        outbound = self.record('出荷', item['barcode'])
+        read_done = threading.Event()
+        proceed = threading.Event()
+        original_connect = cleaning_sort._connect_immediate
+        cancel_errors = []
+        confirm_result = []
+        confirm_errors = []
+
+        class PausingConnection:
+            def __init__(self, conn):
+                self._conn = conn
+                self._paused = False
+
+            def execute(self, sql, params=()):
+                result = self._conn.execute(sql, params)
+                if (not self._paused) and 'SELECT * FROM records WHERE id=?' in sql:
+                    self._paused = True
+                    read_done.set()
+                    proceed.wait(timeout=5)
+                return result
+
+            def close(self):
+                self._conn.close()
+
+        def connect_for_cancel(path):
+            return PausingConnection(original_connect(path))
+
+        def cancel_worker():
+            try:
+                cleaning_sort.cancel(self.sort, self.floor, inbound['id'])
+            except Exception as err:
+                cancel_errors.append(err)
+
+        def confirm_worker():
+            read_done.wait(timeout=5)
+            try:
+                confirm_result.append(self.confirm(1))
+            except Exception as err:
+                confirm_errors.append(err)
+
+        with patch.object(cleaning_sort, '_connect_immediate', side_effect=connect_for_cancel):
+            cancel_thread = threading.Thread(target=cancel_worker)
+            confirm_thread = threading.Thread(target=confirm_worker)
+            cancel_thread.start()
+            self.assertTrue(read_done.wait(timeout=5))
+            confirm_thread.start()
+            confirm_thread.join(timeout=0.3)
+            self.assertTrue(confirm_thread.is_alive())
+            self.assertEqual(confirm_result, [])
+            proceed.set()
+            cancel_thread.join(timeout=10)
+            confirm_thread.join(timeout=10)
+        self.assertFalse(cancel_thread.is_alive())
+        self.assertFalse(confirm_thread.is_alive())
+        self.assertEqual(cancel_errors, [])
+        self.assertEqual(len(confirm_errors), 1)
+        self.assertEqual(confirm_result, [])
+        self.assertEqual(cleaning_sort.confirmations(self.sort), [])
+        with sqlite3.connect(self.sort) as conn:
+            conn.row_factory = sqlite3.Row
+            inbound_row = conn.execute('SELECT cancelled, confirmed, confirmation_id FROM records WHERE id=?', (inbound['id'],)).fetchone()
+            outbound_row = conn.execute('SELECT cancelled, confirmed, confirmation_id FROM records WHERE id=?', (outbound['id'],)).fetchone()
+            cancelled_confirmed = conn.execute(
+                'SELECT COUNT(*) FROM records WHERE cancelled=1 AND confirmed=1'
+            ).fetchone()[0]
+        self.assertEqual(int(inbound_row['cancelled']), 1)
+        self.assertEqual(int(inbound_row['confirmed']), 0)
+        self.assertIsNone(inbound_row['confirmation_id'])
+        self.assertEqual(int(outbound_row['cancelled']), 0)
+        self.assertEqual(int(outbound_row['confirmed']), 0)
+        self.assertEqual(cancelled_confirmed, 0)
+        self.assertEqual(len(cleaning_sort.cancellation_history(self.sort)), 1)
+
+    def test_confirm_then_cancel_keeps_confirmed_batch(self):
+        item = self.setup_in_use()
+        inbound = self.record('入荷', item['barcode'])
+        self.record('出荷', item['barcode'])
+        matched = threading.Event()
+        proceed = threading.Event()
+        original = cleaning_sort._match_from_rows
+        calls = {'n': 0}
+        cancel_errors = []
+        confirm_result = []
+        confirm_errors = []
+
+        def wrapped(customer_id, customer_name, rows):
+            status = original(customer_id, customer_name, rows)
+            calls['n'] += 1
+            if calls['n'] == 1:
+                matched.set()
+                proceed.wait(timeout=5)
+            return status
+
+        def confirm_worker():
+            try:
+                confirm_result.append(self.confirm(1))
+            except Exception as err:
+                confirm_errors.append(err)
+
+        def cancel_worker():
+            matched.wait(timeout=5)
+            try:
+                cleaning_sort.cancel(self.sort, self.floor, inbound['id'])
+            except Exception as err:
+                cancel_errors.append(err)
+
+        with patch.object(cleaning_sort, '_match_from_rows', side_effect=wrapped):
+            confirm_thread = threading.Thread(target=confirm_worker)
+            cancel_thread = threading.Thread(target=cancel_worker)
+            confirm_thread.start()
+            self.assertTrue(matched.wait(timeout=5))
+            cancel_thread.start()
+            cancel_thread.join(timeout=0.3)
+            self.assertTrue(cancel_thread.is_alive())
+            proceed.set()
+            confirm_thread.join(timeout=10)
+            cancel_thread.join(timeout=10)
+        self.assertFalse(confirm_thread.is_alive())
+        self.assertFalse(cancel_thread.is_alive())
+        self.assertEqual(confirm_errors, [])
+        self.assertEqual(len(confirm_result), 1)
+        self.assertEqual(len(cancel_errors), 1)
+        self.assertEqual(str(cancel_errors[0]), cleaning_sort.CONFIRMED_CANCEL)
+        saved = cleaning_sort.confirmations(self.sort)
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(cleaning_sort.cancellation_history(self.sort), [])
+        with sqlite3.connect(self.sort) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute('SELECT cancelled, confirmed, confirmation_id FROM records ORDER BY id').fetchall()
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(int(row['cancelled']) == 0 for row in rows))
+        self.assertTrue(all(int(row['confirmed']) == 1 for row in rows))
+        self.assertTrue(all(row['confirmation_id'] == saved[0]['id'] for row in rows))
+        self.assertEqual(cleaning_sort.history(self.sort)['rows'], [])
+
+    def test_concurrent_cancel_and_confirm_never_cancels_confirmed_records(self):
+        item = self.setup_in_use()
+        inbound = self.record('入荷', item['barcode'])
+        self.record('出荷', item['barcode'])
+        barrier = threading.Barrier(2)
+        cancel_errors = []
+        confirm_errors = []
+        confirm_result = []
+
+        def cancel_worker():
+            barrier.wait()
+            try:
+                cleaning_sort.cancel(self.sort, self.floor, inbound['id'])
+            except Exception as err:
+                cancel_errors.append(err)
+
+        def confirm_worker():
+            barrier.wait()
+            try:
+                confirm_result.append(self.confirm(1))
+            except Exception as err:
+                confirm_errors.append(err)
+
+        threads = [threading.Thread(target=cancel_worker), threading.Thread(target=confirm_worker)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        with sqlite3.connect(self.sort) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute('SELECT id, cancelled, confirmed, confirmation_id FROM records ORDER BY id').fetchall()
+            cancelled_confirmed = [row for row in rows if int(row['cancelled']) and int(row['confirmed'])]
+        self.assertEqual(cancelled_confirmed, [])
+        saved = cleaning_sort.confirmations(self.sort)
+        cancellations = cleaning_sort.cancellation_history(self.sort)
+        if saved:
+            self.assertEqual(len(saved), 1)
+            self.assertEqual(len(confirm_result), 1)
+            self.assertEqual(cancellations, [])
+            self.assertEqual(len(cancel_errors), 1)
+            self.assertEqual(str(cancel_errors[0]), cleaning_sort.CONFIRMED_CANCEL)
+            self.assertTrue(all(int(row['confirmed']) == 1 and int(row['cancelled']) == 0 for row in rows))
+            self.assertTrue(all(row['confirmation_id'] == saved[0]['id'] for row in rows))
+        else:
+            self.assertEqual(confirm_result, [])
+            self.assertEqual(len(confirm_errors), 1)
+            self.assertEqual(len(cancellations), 1)
+            self.assertEqual(cancellations[0]['record_id'], inbound['id'])
+            inbound_row = next(row for row in rows if row['id'] == inbound['id'])
+            self.assertEqual(int(inbound_row['cancelled']), 1)
+            self.assertEqual(int(inbound_row['confirmed']), 0)
+            self.assertTrue(all(int(row['confirmed']) == 0 for row in rows))
+
+    def test_legacy_unconfirmed_duplicates_can_be_cancelled(self):
+        item = self.setup_in_use()
+        first = self.record('入荷', item['barcode'])
+        with sqlite3.connect(self.sort) as conn:
+            conn.execute('DROP INDEX IF EXISTS records_open_barcode_direction')
+            conn.execute(
+                'INSERT INTO records(barcode,direction,recorded_at,user_id,user_name,customer_id,customer_name,wearer_name,product_name,size,site_name,cancelled,confirmed) '
+                'SELECT barcode,direction,recorded_at,user_id,user_name,customer_id,customer_name,wearer_name,product_name,size,site_name,0,0 FROM records WHERE id=?',
+                (first['id'],),
+            )
+            conn.commit()
+            extra_id = conn.execute('SELECT MAX(id) FROM records').fetchone()[0]
+        cleaning_sort.initialize(self.sort, self.rental)
+        with sqlite3.connect(self.sort) as conn:
+            indexes = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+            open_rows = conn.execute(
+                "SELECT id FROM records WHERE barcode=? AND direction='入荷' AND cancelled=0 AND confirmed=0 ORDER BY id",
+                (item['barcode'],),
+            ).fetchall()
+        self.assertNotIn('records_open_barcode_direction', indexes)
+        self.assertEqual([row[0] for row in open_rows], [first['id'], extra_id])
+        history = cleaning_sort.history(self.sort)
+        self.assertEqual(sorted(row['id'] for row in history['rows']), [first['id'], extra_id])
+        self.assertEqual(history['unconfirmed_inbound'], 2)
+        self.assertTrue(all(not row['confirmed'] for row in history['rows']))
+        self.record('出荷', item['barcode'])
+        unmatched = next(row for row in self.match()['customers'] if row['customer_id'] == 1)
+        self.assertEqual(unmatched['inbound_count'], 2)
+        self.assertEqual(unmatched['outbound_count'], 1)
+        self.assertFalse(unmatched['matched'])
+        cleaning_sort.cancel(self.sort, self.floor, extra_id)
+        left = cleaning_sort.history(self.sort)
+        self.assertEqual([row['id'] for row in left['rows'] if row['direction'] == '入荷'], [first['id']])
+        self.assertEqual(left['unconfirmed_inbound'], 1)
+        cancelled = cleaning_sort.cancellation_history(self.sort)
+        self.assertEqual(len(cancelled), 1)
+        self.assertEqual(cancelled[0]['record_id'], extra_id)
+        matched = next(row for row in self.match()['customers'] if row['customer_id'] == 1)
+        self.assertTrue(matched['matched'])
+        with sqlite3.connect(self.sort) as conn:
+            extra = conn.execute('SELECT cancelled, confirmed FROM records WHERE id=?', (extra_id,)).fetchone()
+            kept = conn.execute('SELECT cancelled, confirmed FROM records WHERE id=?', (first['id'],)).fetchone()
+        self.assertEqual(extra, (1, 0))
+        self.assertEqual(kept, (0, 0))
+
+    def test_concurrent_confirm_creates_only_one_batch(self):
+        item = self.setup_in_use()
+        self.record('入荷', item['barcode'])
+        self.record('出荷', item['barcode'])
+        barrier = threading.Barrier(2)
+        results = []
+        errors = []
+
+        def worker():
+            barrier.wait()
+            try:
+                results.append(self.confirm(1))
+            except Exception as err:
+                errors.append(err)
+
+        threads = [threading.Thread(target=worker) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        saved = cleaning_sort.confirmations(self.sort)
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(len(errors), 1)
+        with sqlite3.connect(self.sort) as conn:
+            confirmed = conn.execute('SELECT COUNT(*) FROM records WHERE confirmed=1').fetchone()[0]
+            open_rows = conn.execute('SELECT COUNT(*) FROM records WHERE confirmed=0 AND cancelled=0').fetchone()[0]
+        self.assertEqual(confirmed, 2)
+        self.assertEqual(open_rows, 0)
+        with self.assertRaises(ValueError):
+            self.confirm(1)
+        self.assertEqual(len(cleaning_sort.confirmations(self.sort)), 1)
+
+    def test_inbound_added_after_match_stays_unconfirmed(self):
+        first = self.setup_in_use(barcode='UNIT001')
+        extra = self.setup_in_use(barcode='UNIT002', wearer_name='着用者B', employee_code='EMP02')
+        self.record('入荷', first['barcode'])
+        self.record('出荷', first['barcode'])
+        self.match()
+        matched = threading.Event()
+        insert_started = threading.Event()
+        original = cleaning_sort._match_from_rows
+        calls = {'n': 0}
+
+        def wrapped(customer_id, customer_name, rows):
+            status = original(customer_id, customer_name, rows)
+            calls['n'] += 1
+            if calls['n'] == 1:
+                matched.set()
+                insert_started.wait(timeout=5)
+            return status
+
+        insert_error = []
+
+        def inserter():
+            matched.wait(timeout=5)
+            insert_started.set()
+            try:
+                self.record('入荷', extra['barcode'])
+            except Exception as err:
+                insert_error.append(err)
+
+        thread = threading.Thread(target=inserter)
+        thread.start()
+        with patch.object(cleaning_sort, '_match_from_rows', side_effect=wrapped):
+            result = self.confirm(1)
+        thread.join(timeout=10)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(insert_error, [])
+        self.assertTrue(result['ok'])
+        history = cleaning_sort.history(self.sort)
+        self.assertEqual([row['barcode'] for row in history['rows']], ['UNIT002'])
+        self.assertEqual(history['rows'][0]['direction'], '入荷')
+        self.assertFalse(history['rows'][0]['confirmed'])
+        with sqlite3.connect(self.sort) as conn:
+            conn.row_factory = sqlite3.Row
+            extra_row = conn.execute("SELECT confirmed, confirmation_id FROM records WHERE barcode='UNIT002'").fetchone()
+            confirmed_codes = [row['barcode'] for row in conn.execute('SELECT barcode FROM records WHERE confirmed=1 ORDER BY id')]
+        self.assertEqual(int(extra_row['confirmed']), 0)
+        self.assertIsNone(extra_row['confirmation_id'])
+        self.assertEqual(confirmed_codes, ['UNIT001', 'UNIT001'])
+        self.assertEqual(len(cleaning_sort.confirmations(self.sort)), 1)
+
+    def test_inbound_added_after_match_before_confirm_is_not_confirmed(self):
+        first = self.setup_in_use(barcode='UNIT001')
+        extra = self.setup_in_use(barcode='UNIT002', wearer_name='着用者B', employee_code='EMP02')
+        self.record('入荷', first['barcode'])
+        self.record('出荷', first['barcode'])
+        status = self.match()['customers'][0]
+        self.assertTrue(status['matched'])
+        self.record('入荷', extra['barcode'])
+        with self.assertRaises(ValueError) as err:
+            self.confirm(1)
+        self.assertEqual(str(err.exception), cleaning_sort.MISMATCH)
+        history = cleaning_sort.history(self.sort)
+        self.assertEqual(len(history['rows']), 3)
+        self.assertTrue(all(not row['confirmed'] for row in history['rows']))
+        self.assertEqual(cleaning_sort.confirmations(self.sort), [])
+
+    def test_match_rows_stay_one_per_customer_when_name_changes(self):
+        item = self.setup_in_use()
+        self.record('入荷', item['barcode'])
+        with sqlite3.connect(self.stock) as stock:
+            stock.execute("UPDATE customers SET name='顧客A改' WHERE id=1")
+            stock.commit()
+        with sqlite3.connect(self.sort) as conn:
+            conn.execute("UPDATE records SET customer_name='顧客A旧' WHERE customer_id=1")
+            conn.commit()
+        self.record('出荷', item['barcode'])
+        customers = self.match()['customers']
+        same = [row for row in customers if row['customer_id'] == 1]
+        self.assertEqual(len(same), 1)
+        self.assertEqual(same[0]['inbound_count'], 1)
+        self.assertEqual(same[0]['outbound_count'], 1)
+        self.assertTrue(same[0]['matched'])
+        self.assertEqual(same[0]['customer_name'], '顧客A改')
+
+    def test_record_does_not_run_match(self):
+        item = self.setup_in_use()
+        with patch.object(cleaning_sort, 'match_customers', side_effect=AssertionError('record must not match')):
+            row = self.record('入荷', item['barcode'])
+        self.assertTrue(row['stored'])
+        source = (ROOT / 'cleaning_sort.py').read_text(encoding='utf-8')
+        record_fn = source[source.index('def record('):source.index('def cancel(')]
+        self.assertNotIn('match_customers', record_fn)
+        self.assertNotIn('confirm(', record_fn)
+
+    def test_existing_records_without_customer_id_use_current_barcode_customer(self):
+        item = self.setup_in_use()
+        self.record('入荷', item['barcode'])
+        with sqlite3.connect(self.sort) as conn:
+            conn.execute('UPDATE records SET customer_id=NULL')
+            conn.commit()
+        cleaning_sort.fill_customer_ids(self.sort, self.rental)
+        with sqlite3.connect(self.sort) as conn:
+            customer_id = conn.execute('SELECT customer_id FROM records').fetchone()[0]
+        self.assertEqual(customer_id, 1)
+        self.record('出荷', item['barcode'])
+        matched = self.match()['customers']
+        self.assertEqual(len(matched), 1)
+        self.assertTrue(matched[0]['matched'])
+
+    def test_unknown_barcode_customer_is_excluded_from_match(self):
+        item = self.setup_in_use()
+        self.record('入荷', item['barcode'])
+        with sqlite3.connect(self.sort) as conn:
+            conn.execute("UPDATE records SET barcode='GONE001', customer_id=NULL")
+            conn.commit()
+        self.assertEqual(self.match()['customers'], [])
+        history = cleaning_sort.history(self.sort)
+        self.assertEqual(history['unconfirmed_inbound'], 1)
+
+    def test_legacy_cleaning_sort_schema_keeps_uncancelled_as_unconfirmed(self):
+        legacy = self.root / 'legacy_cleaning_sort.sqlite3'
+        with sqlite3.connect(legacy) as conn:
+            conn.executescript("""
+            CREATE TABLE records(
+              id INTEGER PRIMARY KEY,
+              barcode TEXT NOT NULL,
+              direction TEXT NOT NULL,
+              recorded_at TEXT NOT NULL,
+              user_id INTEGER,
+              user_name TEXT NOT NULL,
+              customer_name TEXT NOT NULL DEFAULT '',
+              wearer_name TEXT NOT NULL DEFAULT '',
+              product_name TEXT NOT NULL DEFAULT '',
+              size TEXT NOT NULL DEFAULT '',
+              site_name TEXT NOT NULL DEFAULT '',
+              cancelled INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE cancellations(
+              id INTEGER PRIMARY KEY,
+              record_id INTEGER NOT NULL,
+              cancelled_at TEXT NOT NULL,
+              user_id INTEGER,
+              user_name TEXT NOT NULL,
+              barcode TEXT NOT NULL,
+              direction TEXT NOT NULL,
+              recorded_at TEXT NOT NULL
+            );
+            INSERT INTO records(barcode,direction,recorded_at,user_id,user_name,customer_name,wearer_name,product_name,size,site_name,cancelled)
+            VALUES('UNIT001','入荷','2026-12-01 10:00:00',2,'現場担当','顧客A','着用者A','白衣','M','札幌店',0);
+            INSERT INTO records(barcode,direction,recorded_at,user_id,user_name,customer_name,wearer_name,product_name,size,site_name,cancelled)
+            VALUES('UNIT009','出荷','2026-12-01 11:00:00',2,'現場担当','顧客A','着用者A','白衣','M','札幌店',1);
+            """)
+        item = self.setup_in_use()
+        cleaning_sort.initialize(legacy, self.rental)
+        history = cleaning_sort.history(legacy)
+        self.assertEqual(len(history['rows']), 1)
+        self.assertEqual(history['rows'][0]['barcode'], item['barcode'])
+        self.assertFalse(history['rows'][0]['confirmed'])
+        self.assertEqual(history['rows'][0]['customer_id'], 1)
+        with sqlite3.connect(legacy) as conn:
+            cancelled = conn.execute('SELECT cancelled, confirmed FROM records WHERE barcode=?', ('UNIT009',)).fetchone()
+        self.assertEqual(cancelled[0], 1)
+
+    def _write_inbound_db(self, records, confirmations=()):
+        with sqlite3.connect(self.inbound) as conn:
+            conn.executescript(INBOUND_SCHEMA)
+            for row in records:
+                conn.execute(
+                    'INSERT INTO records(id,barcode,direction,recorded_at,customer_id,customer_name,wearer_name,product_name,size,site_name,confirmed,confirmation_id,user_id,user_name) '
+                    'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                    row,
+                )
+            for row in confirmations:
+                conn.execute(
+                    'INSERT INTO confirmations(id,customer_id,customer_name,delivery_date,confirmed_at,inbound_count,outbound_count,user_id,user_name) '
+                    'VALUES(?,?,?,?,?,?,?,?,?)',
+                    row,
+                )
+            conn.commit()
+
+    def test_inbound_outbound_records_migrate_once(self):
+        item = self.setup_in_use()
+        existing = self.record('出荷', item['barcode'])
+        self._write_inbound_db(
+            records=[
+                (1, 'UNIT001', '入荷', '2026-12-20 09:00:00', 1, '顧客A', '着用者A', '白衣', 'M', '札幌店', 0, None, 2, '現場担当'),
+                (2, 'UNIT001', '出荷', '2026-12-20 10:00:00', 1, '顧客A', '着用者A', '白衣', 'M', '札幌店', 1, 1, 2, '現場担当'),
+                (3, 'UNIT001', '入荷', '2026-12-20 08:00:00', 1, '顧客A', '着用者A', '白衣', 'M', '札幌店', 1, 1, 2, '現場担当'),
+            ],
+            confirmations=[
+                (1, 1, '顧客A', '2026-12-20', '2026-12-20 18:00:00', 1, 1, 2, '現場担当'),
+            ],
+        )
+        first = cleaning_sort.migrate_inbound_outbound(self.sort, self.inbound, self.rental)
+        self.assertTrue(first['migrated'])
+        history = cleaning_sort.history(self.sort)
+        barcodes = sorted((row['barcode'], row['direction']) for row in history['rows'])
+        self.assertEqual(barcodes, [('UNIT001', '入荷'), ('UNIT001', '出荷')])
+        self.assertEqual(history['unconfirmed_inbound'], 1)
+        self.assertEqual(history['unconfirmed_outbound'], 1)
+        saved = cleaning_sort.confirmations(self.sort)
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(saved[0]['delivery_date'], '2026-12-20')
+        self.assertTrue(self.inbound.exists())
+        second = cleaning_sort.migrate_inbound_outbound(self.sort, self.inbound, self.rental)
+        self.assertFalse(second['migrated'])
+        again = cleaning_sort.history(self.sort)
+        self.assertEqual(len(again['rows']), 2)
+        self.assertEqual(len(cleaning_sort.confirmations(self.sort)), 1)
+        self.assertEqual(existing['direction'], '出荷')
+        with sqlite3.connect(self.inbound) as conn:
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM records').fetchone()[0], 3)
+
     def test_source_keeps_stock_desk_and_existing_flows_untouched(self):
         self.assertNotIn('cleaning_sort', (ROOT / 'barcode_delivery.py').read_text(encoding='utf-8'))
         self.assertNotIn('cleaning-sort', (ROOT / 'shipping.py').read_text(encoding='utf-8'))
         switcher = (ROOT / 'workspace-switcher.js').read_text(encoding='utf-8')
         self.assertIn("['cleaning','クリーニング仕分け'", switcher)
+        self.assertNotIn("['inbound','入出荷'", switcher)
+        self.assertNotIn('/inbound-outbound', switcher)
         index = (ROOT / 'index.html').read_text(encoding='utf-8')
         self.assertIn('data-workspace="cleaning"', index)
         self.assertIn('クリーニング仕分け', index)
+        self.assertNotIn('data-workspace="inbound"', index)
+        self.assertNotIn('>入出荷<', index)
         html = (ROOT / 'cleaning-sort.html').read_text(encoding='utf-8')
         self.assertIn('data-workspace-switch', html)
-        self.assertIn('/cleaning-sort', (ROOT / 'server.py').read_text(encoding='utf-8'))
+        self.assertIn('id="cs-match-rows"', html)
+        self.assertIn('id="cs-confirm-rows"', html)
+        self.assertLess(html.index('記録した履歴'), html.index('同じ顧客の未確定分を突き合わせて確定する'))
+        self.assertLess(html.index('同じ顧客の未確定分を突き合わせて確定する'), html.index('確定したまとまり'))
+        server_src = (ROOT / 'server.py').read_text(encoding='utf-8')
+        self.assertIn('/cleaning-sort', server_src)
+        self.assertIn("Location': '/cleaning-sort'", server_src)
+        self.assertFalse((ROOT / 'inbound-outbound.html').exists())
+        self.assertFalse((ROOT / 'inbound_outbound.py').exists())
+        self.assertNotIn('cleaning_sort', (ROOT / 'stock-desk' / 'server.py').read_text(encoding='utf-8'))
 
 
 class CleaningSortHTTPTest(unittest.TestCase):
@@ -223,10 +901,13 @@ class CleaningSortHTTPTest(unittest.TestCase):
             sites=[],
             presets=[],
         )
-        contract = rental.save(self.rental, data, owner, dict(entity='contract', customer_id=1, name='通常契約', kind='個人レンタル', start_date='2026-01-01', active=True, lines=[dict(customer_product_id=10, quantity=1)]))['id']
+        contract = rental.save(self.rental, data, owner, dict(entity='contract', customer_id=1, name='通常契約', kind='個人レンタル', start_date='2026-01-01', active=True, lines=[dict(customer_product_id=10, quantity=2)]))['id']
         wearer = rental.save(self.rental, data, owner, dict(entity='wearer', customer_id=1, employee_code='EMP01', name='着用者A', status='在籍', contract_id=contract))['id']
         unit = rental.save(self.rental, data, owner, dict(entity='unit', customer_id=1, barcode='UNIT001', customer_product_id=10, size='M', status='待機'))['id']
         rental.save(self.rental, data, owner, dict(entity='loan', action='issue', unit_id=unit, wearer_id=wearer, contract_id=contract, issued_date='2026-11-01'))
+        unit2 = rental.save(self.rental, data, owner, dict(entity='unit', customer_id=1, barcode='UNIT002', customer_product_id=10, size='M', status='待機'))['id']
+        wearer2 = rental.save(self.rental, data, owner, dict(entity='wearer', customer_id=1, employee_code='EMP02', name='着用者B', status='在籍', contract_id=contract))['id']
+        rental.save(self.rental, data, owner, dict(entity='loan', action='issue', unit_id=unit2, wearer_id=wearer2, contract_id=contract, issued_date='2026-11-01'))
 
         class Handler(server.Handler):
             def session_user(self, c, apply_view_as=True):
@@ -291,7 +972,15 @@ class CleaningSortHTTPTest(unittest.TestCase):
             self.assertIn('クリーニング仕分け', body.decode('utf-8'))
             self.assertIn('業務を切り替える', body.decode('utf-8'))
 
-    def test_record_history_and_cancel_over_http(self):
+    def test_inbound_outbound_redirects_to_cleaning_sort(self):
+        conn = HTTPConnection('127.0.0.1', self.http.server_address[1], timeout=5)
+        conn.request('GET', '/inbound-outbound')
+        response = conn.getresponse()
+        self.assertEqual(response.status, 302)
+        self.assertEqual(response.getheader('Location'), '/cleaning-sort')
+        conn.close()
+
+    def test_record_history_cancel_match_and_confirm_over_http(self):
         code, body = self.request('/api/cleaning-sort/record', 'floor', {'direction': '入荷', 'barcode': 'UNIT001'})
         self.assertEqual(code, 200, body)
         inbound = json.loads(body)
@@ -299,20 +988,52 @@ class CleaningSortHTTPTest(unittest.TestCase):
         self.assertEqual(inbound['wearer_name'], '着用者A')
         self.assertEqual(inbound['product_name'], '白衣')
         self.assertEqual(inbound['size'], 'M')
-        code, body = self.request('/api/cleaning-sort/record', 'warehouse', {'direction': '出荷', 'barcode': 'UNIT001'})
+        self.assertEqual(inbound['unconfirmed_inbound'], 1)
+        code, body = self.request('/api/cleaning-sort/record', 'warehouse', {'direction': '入荷', 'barcode': 'UNIT001'})
+        self.assertEqual(code, 200, body)
+        duplicate = json.loads(body)
+        self.assertTrue(duplicate['duplicate'])
+        self.assertEqual(duplicate['unconfirmed_inbound'], 1)
+        code, body = self.request('/api/cleaning-sort/record', 'warehouse', {'direction': '入荷', 'barcode': 'UNIT002'})
+        self.assertEqual(code, 200, body)
+        code, body = self.request('/api/cleaning-sort/record', 'floor2', {'direction': '出荷', 'barcode': 'UNIT001'})
         self.assertEqual(code, 200, body)
         outbound = json.loads(body)
+        match = json.loads(self.request('/api/cleaning-sort/match', 'floor')[1])
+        self.assertFalse(match['customers'][0]['matched'])
+        blocked = self.request('/api/cleaning-sort/confirm', 'floor', {'customer_id': 1})
+        self.assertEqual(blocked[0], 400)
+        self.assertIn(cleaning_sort.MISMATCH, json.loads(blocked[1])['error'])
         code, body = self.request('/api/cleaning-sort/history', 'floor2')
         self.assertEqual(code, 200)
         rows = json.loads(body)['rows']
-        self.assertEqual([row['id'] for row in rows], [outbound['id'], inbound['id']])
+        self.assertEqual(len(rows), 3)
         code, body = self.request('/api/cleaning-sort/cancel', 'floor3', {'id': inbound['id']})
         self.assertEqual(code, 200, body)
         rows = json.loads(self.request('/api/cleaning-sort/history', 'floor')[1])['rows']
-        self.assertEqual([row['id'] for row in rows], [outbound['id']])
+        self.assertEqual(len(rows), 2)
+        self.assertNotIn(inbound['id'], [row['id'] for row in rows])
+        self.assertIn(outbound['id'], [row['id'] for row in rows])
+        code, body = self.request('/api/cleaning-sort/record', 'floor', {'direction': '入荷', 'barcode': 'UNIT001'})
+        self.assertEqual(code, 200, body)
+        code, body = self.request('/api/cleaning-sort/record', 'floor3', {'direction': '出荷', 'barcode': 'UNIT002'})
+        self.assertEqual(code, 200, body)
+        match = json.loads(self.request('/api/cleaning-sort/match', 'floor')[1])
+        self.assertTrue(match['customers'][0]['matched'])
+        code, body = self.request('/api/cleaning-sort/confirm', 'owner', {'customer_id': 1})
+        self.assertEqual(code, 200, body)
+        confirmed = json.loads(body)
+        self.assertTrue(confirmed['confirmation']['delivery_date'])
+        saved = json.loads(self.request('/api/cleaning-sort/confirmations', 'floor')[1])['rows']
+        self.assertEqual(saved[0]['delivery_date'], confirmed['confirmation']['delivery_date'])
+        history = json.loads(self.request('/api/cleaning-sort/history', 'floor')[1])
+        self.assertEqual(history['rows'], [])
         missing = self.request('/api/cleaning-sort/record', 'floor', {'direction': '入荷', 'barcode': 'NONE'})
         self.assertEqual(missing[0], 400)
         self.assertIn(cleaning_sort.NOT_FOUND, json.loads(missing[1])['error'])
+        confirmed_cancel = self.request('/api/cleaning-sort/cancel', 'floor', {'id': outbound['id']})
+        self.assertEqual(confirmed_cancel[0], 400)
+        self.assertIn(cleaning_sort.CONFIRMED_CANCEL, json.loads(confirmed_cancel[1])['error'])
 
 
 if __name__ == '__main__':

@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>クリーニング仕分け | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/cleaning-sort.css?v=20261227_cleaning_sort">
-  <link rel="stylesheet" href="/workspace-switcher.css?v=20261227_inbound_outbound">
+  <link rel="stylesheet" href="/cleaning-sort.css?v=20261227_cleaning_merge">
+  <link rel="stylesheet" href="/workspace-switcher.css?v=20261227_cleaning_merge">
   <link rel="stylesheet" href="/view-as.css">
 </head>
 <body>
@@ -44,6 +44,7 @@
           </label>
           <button type="submit" class="primary" id="cs-record" disabled>記録する</button>
         </form>
+        <p id="cs-count" class="cs-count">未確定の点数: —</p>
         <p id="cs-message" role="status"></p>
         <div id="cs-result" class="cs-result" hidden></div>
       </section>
@@ -70,10 +71,49 @@
         </div>
         <p id="cs-history-empty" class="cs-empty">まだ記録はありません。</p>
       </section>
+
+      <section class="cs-card" id="cs-match-card" aria-labelledby="cs-match-title">
+        <h2 id="cs-match-title">同じ顧客の未確定分を突き合わせて確定する</h2>
+        <div class="cs-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>顧客</th>
+                <th>未確定の入荷</th>
+                <th>未確定の出荷</th>
+                <th>突き合わせ</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="cs-match-rows"></tbody>
+          </table>
+        </div>
+        <p id="cs-match-empty" class="cs-empty">突き合わせる未確定の記録はありません。</p>
+        <p id="cs-match-message" role="status"></p>
+      </section>
+
+      <section class="cs-card" aria-labelledby="cs-confirm-title">
+        <h2 id="cs-confirm-title">確定したまとまり</h2>
+        <div class="cs-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>納品日</th>
+                <th>確定日時</th>
+                <th>顧客</th>
+                <th>入荷点数</th>
+                <th>出荷点数</th>
+              </tr>
+            </thead>
+            <tbody id="cs-confirm-rows"></tbody>
+          </table>
+        </div>
+        <p id="cs-confirm-empty" class="cs-empty">まだ確定したまとまりはありません。</p>
+      </section>
     </main>
   </div>
-  <script src="/workspace-switcher.js?v=20261227_inbound_outbound"></script>
-  <script src="/cleaning-sort.js?v=20261227_cleaning_sort"></script>
+  <script src="/workspace-switcher.js?v=20261227_cleaning_merge"></script>
+  <script src="/cleaning-sort.js?v=20261227_cleaning_merge"></script>
   <script src="/view-as-banner.js"></script>
 </body>
 </html>
