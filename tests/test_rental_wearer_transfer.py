@@ -401,6 +401,13 @@ class WearerTransferHttpTest(unittest.TestCase):
             html = body.decode()
             self.assertIn('異動予定', html)
             self.assertIn('異動一覧', html)
+            self.assertIn('id="transfer-kind-tabs"', html)
+            menu = html.split('id="customer-nav"', 1)[1].split('</div>', 1)[0]
+            self.assertNotIn('異動予定', menu)
+            self.assertEqual(menu.count('異動一覧'), 1)
+            self.assertIn('href="/rental/transfer-schedules">異動一覧</a>', menu)
+            self.assertLess(menu.index('バーコード発行'), menu.index('異動一覧'))
+            self.assertLess(menu.index('異動一覧'), menu.index('レンタル料金'))
         code, body = self.request('/api/rental/wearer_transfers?kind=scheduled', 'warehouse')
         self.assertEqual(code, 200, body)
         payload = json.loads(body)
