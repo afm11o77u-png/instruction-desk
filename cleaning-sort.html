@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>クリーニング仕分け | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/cleaning-sort.css?v=20261228_group_inbound">
+  <link rel="stylesheet" href="/cleaning-sort.css?v=20261228_inbound_customer">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261227_cleaning_merge">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -38,6 +38,11 @@
 
       <section class="cs-card" aria-labelledby="cs-scan-title">
         <h2 id="cs-scan-title">2. バーコードを記録する</h2>
+        <div id="cs-customer-bar" class="cs-customer-bar" hidden>
+          <button type="button" id="cs-customer-pick">顧客を選ぶ</button>
+          <p id="cs-customer-name" class="cs-customer-name" hidden></p>
+          <button type="button" id="cs-customer-clear" hidden>解除</button>
+        </div>
         <form id="cs-scan-form">
           <label for="cs-barcode">バーコード
             <input id="cs-barcode" name="barcode" autocomplete="off" inputmode="text" disabled>
@@ -115,8 +120,20 @@
       </section>
     </main>
   </div>
+  <div id="cs-customer-popup" class="cs-popup" hidden>
+    <div class="cs-popup-card" role="dialog" aria-modal="true" aria-labelledby="cs-customer-popup-title">
+      <div class="cs-popup-head">
+        <h2 id="cs-customer-popup-title">顧客</h2>
+        <button type="button" id="cs-customer-close">閉じる</button>
+      </div>
+      <label class="cs-popup-search" for="cs-customer-search">検索
+        <input id="cs-customer-search" type="search" autocomplete="off">
+      </label>
+      <div id="cs-customer-list" class="cs-popup-list"></div>
+    </div>
+  </div>
   <script src="/workspace-switcher.js?v=20261227_cleaning_merge"></script>
-  <script src="/cleaning-sort.js?v=20261228_group_inbound"></script>
+  <script src="/cleaning-sort.js?v=20261228_inbound_customer"></script>
   <script src="/view-as-banner.js"></script>
 </body>
 </html>
