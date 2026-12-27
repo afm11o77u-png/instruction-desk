@@ -45,6 +45,9 @@ body.cs-outbound .cs-scan-card{border-color:#e2c49a;box-shadow:inset 4px 0 0 #c4
 body.cs-outbound .primary{background:#8a4b12;border-color:#8a4b12}
 body.cs-outbound .primary:hover{background:#6f3b0d}
 .cs-customer-bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 14px}
+.cs-scope-levels{display:flex;gap:8px;flex-wrap:wrap}
+.cs-scope-levels button.is-current{background:#236c4a;color:#fff;border-color:#236c4a}
+body.cs-outbound .cs-scope-levels button.is-current{background:#8a4b12;border-color:#8a4b12}
 .cs-customer-name{margin:0;font-weight:700}
 .cs-group{margin:10px 0 0;font-weight:700}
 .cs-popup{position:fixed;inset:0;background:#1e4a3666;display:flex;align-items:center;justify-content:center;padding:16px;z-index:20}

@@ -1161,6 +1161,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         return self.reply(416, b'', content_type, {'Content-Range': f'bytes */{size}'})
 
     def serve_cleaning_sort(self, path, record=False, cancel=False, confirm=False, group=False, customer=False, outbound_customer=False):
+        from urllib.parse import parse_qs, urlparse
+        query = parse_qs(urlparse(self.path).query)
         with closing(connect()) as c:
             user=self.session_user(c)
             if not user:
@@ -1193,6 +1195,10 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     return self.reply(200, cleaning_sort.outbound_compare(CLEANING_SORT_DB, user, RENTAL_DB, STOCK_DB), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/customers' and not mutating:
                     return self.reply(200, cleaning_sort.list_customers(STOCK_DB, user), headers={'Cache-Control':'no-store'})
+                if path=='/api/cleaning-sort/sites' and not mutating:
+                    return self.reply(200, cleaning_sort.list_sites(c, user, (query.get('customer_id') or [None])[0]), headers={'Cache-Control':'no-store'})
+                if path=='/api/cleaning-sort/departments' and not mutating:
+                    return self.reply(200, cleaning_sort.list_departments(c, RENTAL_DB, user, (query.get('customer_id') or [None])[0], (query.get('site_id') or [None])[0]), headers={'Cache-Control':'no-store'})
                 length=int(self.headers.get('Content-Length') or 0)
                 if not 0<length<=10000: raise ValueError('送信する内容を確認してください。')
                 body=json.loads(self.rfile.read(length))
@@ -1211,15 +1217,27 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     raise ValueError('グループ入荷の操作を確認してください。')
                 if customer:
                     action=body.get('action')
+                    if action=='level':
+                        return self.reply(200, cleaning_sort.set_inbound_level(CLEANING_SORT_DB, user, body.get('level'), STOCK_DB))
                     if action=='select':
                         return self.reply(200, cleaning_sort.select_inbound_customer(CLEANING_SORT_DB, user, body.get('customer_id'), STOCK_DB))
+                    if action=='select_site':
+                        return self.reply(200, cleaning_sort.select_inbound_site(CLEANING_SORT_DB, user, body.get('site_id'), STOCK_DB, c))
+                    if action=='select_department':
+                        return self.reply(200, cleaning_sort.select_inbound_department(CLEANING_SORT_DB, user, body.get('department'), STOCK_DB, c, RENTAL_DB))
                     if action=='clear':
                         return self.reply(200, cleaning_sort.clear_inbound_customer(CLEANING_SORT_DB, user))
                     raise ValueError('顧客の操作を確認してください。')
                 if outbound_customer:
                     action=body.get('action')
+                    if action=='level':
+                        return self.reply(200, cleaning_sort.set_outbound_level(CLEANING_SORT_DB, user, body.get('level'), STOCK_DB))
                     if action=='select':
                         return self.reply(200, cleaning_sort.select_outbound_customer(CLEANING_SORT_DB, user, body.get('customer_id'), STOCK_DB))
+                    if action=='select_site':
+                        return self.reply(200, cleaning_sort.select_outbound_site(CLEANING_SORT_DB, user, body.get('site_id'), STOCK_DB, c))
+                    if action=='select_department':
+                        return self.reply(200, cleaning_sort.select_outbound_department(CLEANING_SORT_DB, user, body.get('department'), STOCK_DB, c, RENTAL_DB))
                     if action=='clear':
                         return self.reply(200, cleaning_sort.clear_outbound_customer(CLEANING_SORT_DB, user))
                     raise ValueError('顧客の操作を確認してください。')
@@ -1775,7 +1793,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if path in ('/rental','/rental/uniforms','/rental/wearers','/rental/transfers','/rental/transfer-schedules','/rental/rental-fees','/rental/app.js','/rental/style.css','/api/rental/catalog','/api/rental/records','/api/rental/organization','/api/rental/wearer_roster','/api/rental/wearer_roster.xlsx','/api/rental/wearer_transfers','/api/rental/unit_transfer_lookup','/api/rental/rental_fees'):return self.serve_rental(path)
         if path=='/inbound-outbound':
             return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': '/cleaning-sort'})
-        if path in ('/cleaning-sort','/cleaning-sort/outbound','/api/cleaning-sort/history','/api/cleaning-sort/match','/api/cleaning-sort/confirmations','/api/cleaning-sort/group-inbound','/api/cleaning-sort/inbound-customer','/api/cleaning-sort/outbound-customer','/api/cleaning-sort/outbound-compare','/api/cleaning-sort/customers'):return self.serve_cleaning_sort(path)
+        if path in ('/cleaning-sort','/cleaning-sort/outbound','/api/cleaning-sort/history','/api/cleaning-sort/match','/api/cleaning-sort/confirmations','/api/cleaning-sort/group-inbound','/api/cleaning-sort/inbound-customer','/api/cleaning-sort/outbound-customer','/api/cleaning-sort/outbound-compare','/api/cleaning-sort/customers','/api/cleaning-sort/sites','/api/cleaning-sort/departments'):return self.serve_cleaning_sort(path)
         if path == '/api/contact-note': return self.serve_personal_note(shared=True)
         if path == '/api/personal-formats': return self.serve_personal_formats()
         if path == '/api/personal-note': return self.serve_personal_note()
