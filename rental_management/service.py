@@ -45,6 +45,31 @@ CREATE INDEX IF NOT EXISTS unit_transfers_unit ON unit_transfers(unit_id,status,
 """
 
 
+def _cleaning_sort_path(rental_path):
+    import cleaning_sort
+    return cleaning_sort.sort_db_beside_rental(rental_path)
+
+
+def _seed_issued_factory_flag(rental_path, barcode):
+    import cleaning_sort
+    cleaning_sort.seed_factory_flag_if_missing(
+        _cleaning_sort_path(rental_path),
+        barcode,
+        cleaning_sort.FACTORY_FLAG_NONE,
+    )
+
+
+def _attach_loan_factory_flags(rental_path, rows):
+    import cleaning_sort
+    flags = cleaning_sort.current_factory_flags_for_barcodes(
+        _cleaning_sort_path(rental_path),
+        rental_path,
+        [row.get('barcode') for row in rows],
+    )
+    for row in rows:
+        row['factory_flag'] = flags.get(str(row.get('barcode') or '').strip()) or cleaning_sort.FACTORY_FLAG_NONE
+
+
 def custom_item_key(display_name):
     """在庫に紐づかないCL品目の識別キー。前後空白を除き、大文字小文字を揃える。"""
     if not isinstance(display_name,str):return ''
@@ -2313,7 +2338,10 @@ def save(path,data,user,d):
             row=existing(c,table,d['id'],data) if d.get('id') else None
             if row:version(row,d)
             if entity=='loan':
-                result=loan_action(c,data,user,d,row,action);c.commit();return result
+                result=loan_action(c,data,user,d,row,action);c.commit()
+                if action=='issue_new' and result.get('barcode'):
+                    _seed_issued_factory_flag(path, result.get('barcode'))
+                return result
             if action!='save':raise ValueError('操作を確認してください。')
             cid=scope(data,d.get('customer_id'))
             if row and row['customer_id']!=cid:raise ValueError('登録後の顧客は変更できません。')
@@ -3055,6 +3083,8 @@ def get(path,data,params):
                 row['contract_display_name']=custom_name
         if entity=='wearers':
             attach_wearer_qty_marks(c, data, rows, customer_id=params.get('customer_id'))
+        if entity=='loans':
+            _attach_loan_factory_flags(path, rows)
         result=dict(rows=rows,total=total,page=page,pageSize=limit)
         if entity=='wearers' and not ident:
             result['site_counts']=wearer_site_counts(c,scope_where,scope_args)

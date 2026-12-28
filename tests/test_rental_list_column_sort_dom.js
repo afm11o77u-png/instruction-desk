@@ -266,7 +266,7 @@ async function chooseDepartmentAll(ctx) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261227_qty_site_inseam_merged'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261229_barcode_factory_status'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20261227_qty_site_inseam_merged'))
   assert.ok(CSS.includes('th.sort-head[aria-sort="ascending"]::after'))
   assert.ok(CSS.includes('content:" ▲"'))

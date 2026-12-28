@@ -3695,6 +3695,15 @@ def preview(path, data, body, *, org=None, desk=None):
     return plan
 
 
+def _seed_imported_factory_flags(path):
+    """取り込み控えの状態フラグを、工場フラグ未保存のバーコードへ入れる。"""
+    import cleaning_sort
+    cleaning_sort.backfill_factory_flags_from_legacy(
+        cleaning_sort.sort_db_beside_rental(path),
+        path,
+    )
+
+
 def backup_rental(path, backup_dir):
     from migration import _online_backup
     backup_dir = Path(backup_dir)
@@ -3894,6 +3903,7 @@ def apply(path, data, user, body, *, backup_dir, org=None, desk=None):
         except Exception:
             c.rollback()
             raise
+    _seed_imported_factory_flags(path)
     _save_display_names(desk, body)
     return dict(
         ok=True, saved=len(actions), counts=plan['counts'], file_hash=digest,
