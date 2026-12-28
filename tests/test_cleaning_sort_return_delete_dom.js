@@ -17,6 +17,7 @@ const OUTBOUND_HTML = fs.readFileSync(path.join(ROOT, 'cleaning-sort-outbound.ht
 const FACTORY_HTML = fs.readFileSync(path.join(ROOT, 'factory-flags.html'), 'utf8')
 const INDEX = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
 const SWITCHER = fs.readFileSync(path.join(ROOT, 'workspace-switcher.js'), 'utf8')
+const CSS = fs.readFileSync(path.join(ROOT, 'cleaning-sort.css'), 'utf8')
 const NAV = ['入荷', '出荷', '工場フラグ', '返却済にする', 'バーコード削除']
 
 function jsonResponse(status, body) {
@@ -122,6 +123,11 @@ function navLabels(html) {
   assert.ok(!DELETE_HTML.includes('まとめて抹消'))
   assert.ok(!RETURNS_SRC.includes('まとめて抹消'))
   assert.ok(!DELETE_SRC.includes('まとめて抹消'))
+  assert.ok(RETURNS_HTML.includes('/cleaning-sort.css?v=20261228_outbound_customer'))
+  assert.ok(DELETE_HTML.includes('/cleaning-sort.css?v=20261228_outbound_customer'))
+  assert.ok(CSS.includes('body.cs-returns .cs-heading h1,\nbody.cs-barcode-delete .cs-heading h1{margin:0 0 4px;font-size:22px;letter-spacing:.02em}'))
+  assert.ok(CSS.includes('body.cs-returns .cs-main,\nbody.cs-barcode-delete .cs-main{padding:12px 32px 40px}'))
+  assert.ok(CSS.includes('body.cs-returns .cs-scan-card #cs-message,\nbody.cs-barcode-delete .cs-scan-card #cs-message{margin:2px 0 0;min-height:0}'))
 
   const returnsPage = await openPage('returns')
   const returnsDoc = returnsPage.document

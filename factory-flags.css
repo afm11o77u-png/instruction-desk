@@ -19,15 +19,16 @@ button:disabled,input:disabled{opacity:.5;cursor:default}
 .cs-nav-link:hover{background:#ffffff18}
 .cs-nav-link.is-current{background:#f4f8fb;color:#1f3d52;border-color:#f4f8fb}
 .ff-user{margin:8px 0 0;font-size:13px;color:#d5e6f0}
-.ff-main{flex:1;min-width:0;padding:28px 32px 40px}
-.ff-heading h1{margin:0 0 8px;font-size:42px;line-height:1.15;letter-spacing:.04em;color:#1f3d52}
-.ff-eyebrow{margin:0 0 6px;font-size:13px;letter-spacing:.08em;color:#6d8796;font-weight:700}
+.ff-main{flex:1;min-width:0;padding:12px 32px 40px}
+.ff-heading h1{margin:0 0 4px;font-size:22px;line-height:1.15;letter-spacing:.02em;color:#1f3d52}
+.ff-eyebrow{margin:0 0 2px;font-size:13px;letter-spacing:.08em;color:#6d8796;font-weight:700}
 .ff-card{background:#fff;border:1px solid #d7e0e6;border-radius:12px;padding:20px 22px;margin:18px 0}
+.ff-main > .ff-card:first-of-type{margin-top:0;padding-top:12px}
 .ff-card h2{margin:0 0 14px;font-size:18px}
 #ff-scan-form{display:flex;gap:12px;align-items:end;flex-wrap:wrap}
 #ff-scan-form label{display:flex;flex-direction:column;gap:6px;flex:1;min-width:220px;font-weight:700}
 #ff-barcode{padding:12px 14px;border:2px solid #c5d0d8;border-radius:7px;font-size:1.2rem;background:#eef5f8}
-#ff-message{min-height:1.5em;white-space:pre-wrap}
+#ff-message{margin:2px 0 0;min-height:0;white-space:pre-wrap}
 #ff-message.bad{color:#943e32;font-weight:700}
 #ff-message.ok{color:#236c4a;font-weight:700}
 .ff-result{margin-top:12px;padding:14px 16px;border:1px solid #d5e0e8;border-left:3px solid #7aa0b5;border-radius:8px;background:#f7fafc}
@@ -47,6 +48,6 @@ th{background:#eef3f6;font-size:12px;color:#527080}
 @media (max-width:800px){
   .ff-shell{flex-direction:column}
   .ff-sidebar{width:auto}
-  .ff-main{padding:20px 16px 32px}
-  .ff-heading h1{font-size:32px}
+  .ff-main{padding:10px 16px 32px}
+  .ff-heading h1{font-size:20px}
 }

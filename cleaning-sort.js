@@ -204,11 +204,7 @@
   }
 
   function outboundRangeDecided(scope) {
-    if (!scope || scope.customer_id == null) return false;
-    if (scope.level === 'customer') return true;
-    if (scope.level === 'site') return !!scope.site_id;
-    if (scope.level === 'department') return !!scope.site_id && !!scope.department;
-    return false;
+    return !!(scope && scope.customer_id != null);
   }
 
   function renderCustomer() {
@@ -232,9 +228,10 @@
         inboundScope.hidden = !label;
         inboundScope.textContent = label;
       }
-      const range = decided ? rangeLabel(scope) : '';
-      name.hidden = !range;
-      name.textContent = range;
+      if (pick) pick.hidden = decided;
+      const customerName = decided ? (scope.customer_name || '—') : '';
+      name.hidden = !customerName;
+      name.textContent = customerName;
       clear.hidden = !decided;
       return;
     }
@@ -340,6 +337,14 @@
     return matched ? '◎' : '×';
   }
 
+  function remainingInboundRows(data) {
+    if (Array.isArray(data && data.remaining_inbound_barcodes)) {
+      return data.remaining_inbound_barcodes;
+    }
+    const shipped = new Set((data && data.outbound_barcodes || []).map((row) => row.barcode));
+    return (data && data.inbound_barcodes || []).filter((row) => !shipped.has(row.barcode));
+  }
+
   function renderBarcodeRows(body, rows) {
     body.innerHTML = (rows || []).map((row) => (
       '<tr>'
@@ -387,9 +392,11 @@
     const totalMark = $('#cs-outbound-total-mark');
     totalMark.textContent = markText(!!data.matched);
     totalMark.className = markClass(!!data.matched);
-    const inboundRows = data.inbound_barcodes || [];
-    renderBarcodeRows($('#cs-outbound-inbound-rows'), inboundRows);
-    $('#cs-outbound-inbound-empty').hidden = !!inboundRows.length;
+    const remainingRows = remainingInboundRows(data);
+    const remainingCount = $('#cs-outbound-remaining-count');
+    if (remainingCount) remainingCount.textContent = '入荷: ' + remainingRows.length + '点';
+    renderBarcodeRows($('#cs-outbound-inbound-rows'), remainingRows);
+    $('#cs-outbound-inbound-empty').hidden = !!remainingRows.length;
     const outboundRows = data.outbound_barcodes || [];
     renderBarcodeRows($('#cs-outbound-barcode-rows'), outboundRows);
     $('#cs-outbound-barcode-empty').hidden = !!outboundRows.length;
