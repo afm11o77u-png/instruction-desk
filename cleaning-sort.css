@@ -77,6 +77,26 @@ table{border-collapse:collapse;width:100%;font-size:14px}
 th,td{text-align:left;border-bottom:1px solid #e3ebe5;padding:10px 12px;white-space:nowrap}
 th{background:#eef4ef;font-size:12px;color:#52715f}
 .cs-empty{color:#6e8177}
+body.cs-returns{background:#f4f7fb}
+body.cs-returns .cs-sidebar{background:#1f3d52}
+body.cs-returns .workspace-back,
+body.cs-returns .cs-nav-link{border-color:#8eafc2}
+body.cs-returns .cs-nav-link.is-current{background:#f4f8fb;color:#1f3d52;border-color:#f4f8fb}
+body.cs-returns .cs-heading h1{color:#1f3d52}
+body.cs-returns #cs-barcode{background:#eef5f8;border-color:#4d7c96}
+body.cs-returns .cs-scan-card{border-color:#c5d6e2;box-shadow:inset 4px 0 0 #4d7c96}
+body.cs-returns .primary{background:#2b5876;border-color:#2b5876}
+body.cs-returns .primary:hover{background:#21465e}
+body.cs-barcode-delete{background:#f8f4f4}
+body.cs-barcode-delete .cs-sidebar{background:#5a2d2d}
+body.cs-barcode-delete .workspace-back,
+body.cs-barcode-delete .cs-nav-link{border-color:#d2a8a8}
+body.cs-barcode-delete .cs-nav-link.is-current{background:#fff6f6;color:#5a2d2d;border-color:#fff6f6}
+body.cs-barcode-delete .cs-heading h1{color:#7a3030}
+body.cs-barcode-delete #cs-barcode{background:#fdeeee;border-color:#b85a5a}
+body.cs-barcode-delete .cs-scan-card{border-color:#e2c4c4;box-shadow:inset 4px 0 0 #b85a5a}
+body.cs-barcode-delete .primary{background:#8a3030;border-color:#8a3030}
+body.cs-barcode-delete .primary:hover{background:#6f2424}
 .cs-match-ok{color:#236c4a;font-weight:700}
 .cs-match-ng{color:#943e32;font-weight:700}
 .cs-match-customer{margin:0 0 16px}

@@ -892,6 +892,8 @@ class CleaningSortTest(unittest.TestCase):
         for nav in (inbound_nav, outbound_nav, factory_nav):
             self.assertLess(nav.index('入荷'), nav.index('出荷'))
             self.assertLess(nav.index('出荷'), nav.index('工場フラグ'))
+            self.assertLess(nav.index('工場フラグ'), nav.index('返却済にする'))
+            self.assertLess(nav.index('返却済にする'), nav.index('バーコード削除'))
         self.assertIn('id="brandtitle">クリーニング仕分け', factory)
         self.assertIn('<h1>工場フラグ</h1>', factory)
         self.assertIn('href="/factory-flags"', factory)

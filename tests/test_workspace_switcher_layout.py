@@ -40,6 +40,10 @@ class WorkspaceSwitcherLayoutSourceTest(unittest.TestCase):
         self.assertIn("['cleaning','クリーニング仕分け','バーコードの入荷と出荷を記録し、同じ顧客の未確定分を突き合わせて確定','/cleaning-sort','05']", src)
         self.assertNotIn("['factory','工場フラグ','バーコードごとの工場の作業状態を確認し、止まっている場所を見る','/factory-flags','06']", src)
         self.assertIn("location.pathname==='/factory-flags'", src)
+        self.assertIn("location.pathname==='/cleaning-sort/returns'", src)
+        self.assertIn("location.pathname==='/cleaning-sort/barcode-delete'", src)
+        self.assertNotIn("['returns','返却済にする'", src)
+        self.assertNotIn("['barcode-delete','バーコード削除'", src)
         self.assertNotIn("['inbound','入出荷'", src)
         self.assertNotIn('/inbound-outbound', src)
         separated = src[src.index('const separated='):src.index('const managed=')]
