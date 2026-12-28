@@ -86,6 +86,7 @@ th{background:transparent;font-size:12px;color:#5c574f;font-weight:600}
 .cs-deleted-filters,.cs-delivery-filters{display:flex;flex-direction:column;gap:12px;align-items:stretch}
 .cs-deleted-filters label,.cs-delivery-filters label{display:flex;flex-direction:column;gap:6px;font-weight:600;min-width:0}
 .cs-delivery-actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}
+#cs-delivery-import-card{margin-top:12px}
 .cs-delivery-row{cursor:pointer}
 .cs-delivery-row.is-current{background:#f3f0ea}
 .cs-delivery-check{width:1%;text-align:center}

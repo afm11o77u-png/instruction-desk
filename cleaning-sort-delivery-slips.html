@@ -48,6 +48,17 @@
             </div>
             <p id="cs-message" role="status"></p>
           </section>
+          <section class="cs-card" id="cs-delivery-import-card" hidden aria-labelledby="cs-delivery-import-title">
+            <h2 id="cs-delivery-import-title">担当工場</h2>
+            <div class="cs-delivery-filters">
+              <label for="cs-delivery-import-file">ファイル
+                <input id="cs-delivery-import-file" type="file" accept=".csv,.txt,.xlsx">
+              </label>
+            </div>
+            <div class="cs-delivery-actions">
+              <button type="button" id="cs-delivery-import">取り込む</button>
+            </div>
+          </section>
         </div>
         <div class="cs-pane cs-pane-side">
           <section class="cs-card" aria-labelledby="cs-delivery-list-title">

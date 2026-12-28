@@ -63,6 +63,7 @@ class CleaningSortDeliverySlipsTest(unittest.TestCase):
         self.floor = dict(id=2, name='現場担当', role='floor', manage=0, must_change=0)
         for user in (self.owner, self.floor):
             cleaning_sort.set_outbound_level(self.sort, user, 'customer', self.stock)
+        self.enable_own_branch_slips()
         self.data = dict(
             customers=[dict(id=1, name='顧客A'), dict(id=2, name='顧客B')],
             products=[dict(id=1, code='A01', name='白衣', color='白', sizes=['M'])],
@@ -80,6 +81,17 @@ class CleaningSortDeliverySlipsTest(unittest.TestCase):
     def tearDown(self):
         self.desk_conn.close()
         self.temp.cleanup()
+
+    def enable_own_branch_slips(self):
+        with sqlite3.connect(self.rental) as rental_db:
+            rental_db.execute(
+                "INSERT OR REPLACE INTO legacy_import_customer_map(old_code,customer_id,site_id,updated_at) VALUES('C001',1,'','2026-12-01')"
+            )
+            rental_db.execute(
+                "INSERT OR REPLACE INTO legacy_import_customer_map(old_code,customer_id,site_id,updated_at) VALUES('C002',2,'','2026-12-01')"
+            )
+        cleaning_sort.save_customer_delivery_flag(self.sort, 'C001', '', 1, 1, self.rental)
+        cleaning_sort.save_customer_delivery_flag(self.sort, 'C002', '', 1, 2, self.rental)
 
     def save(self, body):
         return rental.save(self.rental, self.data, self.owner, body)['id']
@@ -259,6 +271,11 @@ class CleaningSortDeliverySlipsHttpTest(unittest.TestCase):
         unit = rental.save(self.rental, data, owner, dict(entity='unit', customer_id=1, barcode='UNIT001', customer_product_id=10, size='M', status='待機'))['id']
         rental.save(self.rental, data, owner, dict(entity='loan', action='issue', unit_id=unit, wearer_id=wearer, contract_id=contract, issued_date='2026-11-01'))
         cleaning_sort.set_outbound_level(self.sort, dict(id=1, name='検証者', role='floor', manage=0, must_change=0), 'customer', self.stock)
+        with sqlite3.connect(self.rental) as rental_db:
+            rental_db.execute(
+                "INSERT OR REPLACE INTO legacy_import_customer_map(old_code,customer_id,site_id,updated_at) VALUES('C001',1,'','2026-12-01')"
+            )
+        cleaning_sort.save_customer_delivery_flag(self.sort, 'C001', '', 1, 1, self.rental)
 
         class Handler(server.Handler):
             def session_user(self, c, apply_view_as=True):

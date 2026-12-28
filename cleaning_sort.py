@@ -3,6 +3,9 @@ from collections import Counter
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
+import base64
+import csv
+import io
 import json
 import sqlite3
 
@@ -101,7 +104,8 @@ CREATE TABLE IF NOT EXISTS confirmations(
   inbound_count INTEGER NOT NULL,
   outbound_count INTEGER NOT NULL,
   user_id INTEGER,
-  user_name TEXT NOT NULL DEFAULT ''
+  user_name TEXT NOT NULL DEFAULT '',
+  customer_code TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS confirmations_customer ON confirmations(customer_id, id);
 CREATE TABLE IF NOT EXISTS migrations(
@@ -161,6 +165,13 @@ CREATE TABLE IF NOT EXISTS deleted_records(
   discarded_on TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS deleted_records_month ON deleted_records(discarded_on, customer_id, id);
+CREATE TABLE IF NOT EXISTS customer_delivery_flags(
+  customer_code TEXT PRIMARY KEY,
+  factory_auth_code TEXT NOT NULL DEFAULT '',
+  copy_flag INTEGER NOT NULL DEFAULT 0,
+  customer_id INTEGER
+);
+CREATE INDEX IF NOT EXISTS customer_delivery_flags_customer ON customer_delivery_flags(customer_id);
 """
 
 
@@ -176,6 +187,7 @@ def initialize(path, rental_path=None, inbound_path=None):
         c.executescript(SCHEMA)
         _upgrade_records(c)
         _upgrade_scope_tables(c)
+        _upgrade_delivery_flags(c)
         c.execute(
             'CREATE INDEX IF NOT EXISTS records_open ON records(cancelled, confirmed, direction, customer_id, id)'
         )
@@ -667,6 +679,23 @@ def _upgrade_scope_tables(conn):
         conn.execute(
             f"UPDATE {table} SET level='customer' WHERE customer_id IS NOT NULL AND (level IS NULL OR level='')"
         )
+
+
+def _upgrade_delivery_flags(conn):
+    conn.execute(
+        '''CREATE TABLE IF NOT EXISTS customer_delivery_flags(
+          customer_code TEXT PRIMARY KEY,
+          factory_auth_code TEXT NOT NULL DEFAULT '',
+          copy_flag INTEGER NOT NULL DEFAULT 0,
+          customer_id INTEGER
+        )'''
+    )
+    conn.execute(
+        'CREATE INDEX IF NOT EXISTS customer_delivery_flags_customer ON customer_delivery_flags(customer_id)'
+    )
+    columns = _columns(conn, 'confirmations')
+    if columns and 'customer_code' not in columns:
+        conn.execute("ALTER TABLE confirmations ADD COLUMN customer_code TEXT NOT NULL DEFAULT ''")
 
 
 def _ensure_open_unique_index(conn):
@@ -2828,9 +2857,10 @@ def confirm(path, user, customer_id, rental_path=None, stock_path=None, desk=Non
         if not rechecked['matched']:
             conn.execute('ROLLBACK')
             raise ValueError(MISMATCH)
+        customer_code = _customer_code_for_id(rental_path, ident)
         cur = conn.execute(
-            'INSERT INTO confirmations(customer_id,customer_name,delivery_date,confirmed_at,inbound_count,outbound_count,user_id,user_name) '
-            'VALUES(?,?,?,?,?,?,?,?)',
+            'INSERT INTO confirmations(customer_id,customer_name,delivery_date,confirmed_at,inbound_count,outbound_count,user_id,user_name,customer_code) '
+            'VALUES(?,?,?,?,?,?,?,?,?)',
             (
                 ident,
                 rechecked['customer_name'],
@@ -2840,6 +2870,7 @@ def confirm(path, user, customer_id, rental_path=None, stock_path=None, desk=Non
                 rechecked['outbound_count'],
                 _user_field(user, 'id', None),
                 _text(_user_field(user, 'name')),
+                customer_code,
             ),
         )
         confirmation_id = cur.lastrowid
@@ -2872,6 +2903,7 @@ def confirm(path, user, customer_id, rental_path=None, stock_path=None, desk=Non
             confirmed_at=confirmation['confirmed_at'],
             inbound_count=confirmation['inbound_count'],
             outbound_count=confirmation['outbound_count'],
+            customer_code=_text(confirmation['customer_code']) if 'customer_code' in confirmation.keys() else '',
         ),
         **remaining,
     )
@@ -2883,20 +2915,311 @@ def confirmations(path):
         return [dict(row) for row in rows]
 
 
-def delivery_slips(path, user, delivery_date=None):
+OWN_BRANCH_FACTORY = ''
+SLIP_NOT_ALLOWED = 'この納品書は印刷できません。'
+IMPORT_COLUMNS = ('顧客コード', '認証コード_顧客', '納品書複写フラグ')
+
+
+def factory_auth_of(user):
+    return _text(_user_field(user, 'factory_auth_code', ''))
+
+
+def responsible_factory(factory_auth_code):
+    return _text(factory_auth_code)
+
+
+def can_manage_delivery_flags(user):
+    if not can_open(user):
+        return False
+    role = _text(_user_field(user, 'role'))
+    return role == 'owner' or bool(_user_field(user, 'manage', 0))
+
+
+def _copy_flag_value(value):
+    text = _text(value)
+    if text in ('1', '１'):
+        return 1
+    try:
+        return 1 if int(float(text)) == 1 else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def _decode_import_text(blob):
+    if isinstance(blob, str):
+        return blob
+    data = bytes(blob or b'')
+    for encoding in ('utf-8-sig', 'cp932', 'utf-8'):
+        try:
+            return data.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return data.decode('utf-8', errors='replace')
+
+
+def _header_key(value):
+    return _text(value).replace('\ufeff', '')
+
+
+def _rows_from_csv_text(text):
+    sample = text.lstrip('\ufeff')
+    if not sample.strip():
+        raise ValueError('取り込むファイルを確認してください。')
+    dialect = csv.excel
+    try:
+        dialect = csv.Sniffer().sniff(sample.splitlines()[0], delimiters=',\t')
+    except csv.Error:
+        dialect = csv.excel_tab if '\t' in sample.splitlines()[0] else csv.excel
+    reader = csv.DictReader(io.StringIO(sample), dialect=dialect)
+    if not reader.fieldnames:
+        raise ValueError('取り込むファイルを確認してください。')
+    headers = {_header_key(name): name for name in reader.fieldnames if name is not None}
+    missing = [name for name in IMPORT_COLUMNS if name not in headers]
+    if missing:
+        raise ValueError('取り込むファイルを確認してください。')
+    rows = []
+    for raw in reader:
+        rows.append({
+            '顧客コード': raw.get(headers['顧客コード'], ''),
+            '認証コード_顧客': raw.get(headers['認証コード_顧客'], ''),
+            '納品書複写フラグ': raw.get(headers['納品書複写フラグ'], ''),
+        })
+    return rows
+
+
+def _rows_from_xlsx_bytes(blob):
+    from openpyxl import load_workbook
+    book = load_workbook(io.BytesIO(blob), read_only=True, data_only=True)
+    try:
+        sheet = book[book.sheetnames[0]]
+        values = list(sheet.iter_rows(values_only=True))
+    finally:
+        book.close()
+    if not values:
+        raise ValueError('取り込むファイルを確認してください。')
+    headers = {_header_key(cell): index for index, cell in enumerate(values[0] or [])}
+    missing = [name for name in IMPORT_COLUMNS if name not in headers]
+    if missing:
+        raise ValueError('取り込むファイルを確認してください。')
+    rows = []
+    for raw in values[1:]:
+        cells = list(raw or [])
+        def cell(name):
+            index = headers[name]
+            return cells[index] if index < len(cells) else ''
+        rows.append({
+            '顧客コード': cell('顧客コード'),
+            '認証コード_顧客': cell('認証コード_顧客'),
+            '納品書複写フラグ': cell('納品書複写フラグ'),
+        })
+    return rows
+
+
+def parse_customer_delivery_import(payload):
+    if isinstance(payload, list):
+        rows = payload
+    elif isinstance(payload, dict):
+        if payload.get('rows') is not None:
+            rows = payload.get('rows')
+        elif payload.get('xlsx_base64'):
+            rows = _rows_from_xlsx_bytes(base64.b64decode(payload.get('xlsx_base64')))
+        elif payload.get('csv') is not None:
+            rows = _rows_from_csv_text(_decode_import_text(payload.get('csv')))
+        elif payload.get('text') is not None:
+            rows = _rows_from_csv_text(_decode_import_text(payload.get('text')))
+        else:
+            raise ValueError('取り込むファイルを確認してください。')
+    elif isinstance(payload, (bytes, bytearray)):
+        data = bytes(payload)
+        if data[:2] == b'PK':
+            rows = _rows_from_xlsx_bytes(data)
+        else:
+            rows = _rows_from_csv_text(_decode_import_text(data))
+    else:
+        rows = _rows_from_csv_text(_decode_import_text(payload))
+    parsed = []
+    for raw in rows or []:
+        if not isinstance(raw, dict):
+            continue
+        code = _text(raw.get('顧客コード') if '顧客コード' in raw else raw.get('customer_code'))
+        if not code:
+            continue
+        parsed.append(dict(
+            customer_code=code,
+            factory_auth_code=_text(raw.get('認証コード_顧客') if '認証コード_顧客' in raw else raw.get('factory_auth_code')),
+            copy_flag=_copy_flag_value(raw.get('納品書複写フラグ') if '納品書複写フラグ' in raw else raw.get('copy_flag')),
+        ))
+    return parsed
+
+
+def _rental_code_maps(rental_path):
+    by_id = {}
+    by_code = {}
+    conn = _readonly(rental_path)
+    if conn is None:
+        return by_id, by_code
+    try:
+        names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if 'legacy_import_customer_map' in names:
+            for row in conn.execute('SELECT old_code, customer_id FROM legacy_import_customer_map'):
+                code = _text(row['old_code'])
+                ident = _int_or_none(row['customer_id'])
+                if not code or ident is None:
+                    continue
+                by_code[code] = ident
+                by_id.setdefault(ident, code)
+        if 'wearer_legacy' in names and 'wearers' in names:
+            for row in conn.execute(
+                'SELECT w.customer_id AS customer_id, l.old_customer_code AS old_customer_code '
+                'FROM wearer_legacy l JOIN wearers w ON w.id=l.wearer_id'
+            ):
+                code = _text(row['old_customer_code'])
+                ident = _int_or_none(row['customer_id'])
+                if not code or ident is None:
+                    continue
+                by_code.setdefault(code, ident)
+                by_id.setdefault(ident, code)
+    except sqlite3.Error:
+        return by_id, by_code
+    finally:
+        conn.close()
+    return by_id, by_code
+
+
+def _customer_code_for_id(rental_path, customer_id):
+    ident = _int_or_none(customer_id)
+    if ident is None:
+        return ''
+    by_id, _by_code = _rental_code_maps(rental_path)
+    return _text(by_id.get(ident))
+
+
+def _attach_flag_customer_ids(conn, rental_path):
+    _by_id, by_code = _rental_code_maps(rental_path)
+    if not by_code:
+        return
+    rows = conn.execute('SELECT customer_code, customer_id FROM customer_delivery_flags').fetchall()
+    for row in rows:
+        ident = by_code.get(_text(row['customer_code']))
+        if ident is None:
+            continue
+        if _int_or_none(row['customer_id']) != ident:
+            conn.execute(
+                'UPDATE customer_delivery_flags SET customer_id=? WHERE customer_code=?',
+                (ident, row['customer_code']),
+            )
+
+
+def save_customer_delivery_flag(path, customer_code, factory_auth_code='', copy_flag=0, customer_id=None, rental_path=None):
+    code = _text(customer_code)
+    if not code:
+        raise ValueError('顧客コードを確認してください。')
+    factory = responsible_factory(factory_auth_code)
+    flag = 1 if _copy_flag_value(copy_flag) == 1 else 0
+    ident = _int_or_none(customer_id)
+    with closing(_connect(path)) as conn:
+        _upgrade_delivery_flags(conn)
+        if ident is None and rental_path:
+            ident = _rental_code_maps(rental_path)[1].get(code)
+        conn.execute(
+            'INSERT INTO customer_delivery_flags(customer_code,factory_auth_code,copy_flag,customer_id) '
+            'VALUES(?,?,?,?) '
+            'ON CONFLICT(customer_code) DO UPDATE SET '
+            'factory_auth_code=excluded.factory_auth_code, copy_flag=excluded.copy_flag, '
+            'customer_id=COALESCE(excluded.customer_id, customer_delivery_flags.customer_id)',
+            (code, factory, flag, ident),
+        )
+        conn.commit()
+        row = conn.execute(
+            'SELECT customer_code, factory_auth_code, copy_flag, customer_id FROM customer_delivery_flags WHERE customer_code=?',
+            (code,),
+        ).fetchone()
+        return dict(
+            customer_code=_text(row['customer_code']),
+            factory_auth_code=_text(row['factory_auth_code']),
+            copy_flag=int(row['copy_flag'] or 0),
+            customer_id=_int_or_none(row['customer_id']),
+            own_branch=responsible_factory(row['factory_auth_code']) == OWN_BRANCH_FACTORY,
+        )
+
+
+def import_customer_delivery_flags(path, user, payload, rental_path=None):
+    if not can_manage_delivery_flags(user):
+        raise PermissionError('利用者管理の権限が必要です。')
+    rows = parse_customer_delivery_import(payload)
+    saved = []
+    with closing(_connect(path)) as conn:
+        _upgrade_delivery_flags(conn)
+        _by_id, by_code = _rental_code_maps(rental_path)
+        for row in rows:
+            ident = by_code.get(row['customer_code'])
+            conn.execute(
+                'INSERT INTO customer_delivery_flags(customer_code,factory_auth_code,copy_flag,customer_id) '
+                'VALUES(?,?,?,?) '
+                'ON CONFLICT(customer_code) DO UPDATE SET '
+                'factory_auth_code=excluded.factory_auth_code, copy_flag=excluded.copy_flag, '
+                'customer_id=COALESCE(excluded.customer_id, customer_delivery_flags.customer_id)',
+                (row['customer_code'], row['factory_auth_code'], row['copy_flag'], ident),
+            )
+            saved.append(dict(
+                customer_code=row['customer_code'],
+                factory_auth_code=row['factory_auth_code'],
+                copy_flag=row['copy_flag'],
+                own_branch=row['factory_auth_code'] == OWN_BRANCH_FACTORY,
+            ))
+        _attach_flag_customer_ids(conn, rental_path)
+        conn.commit()
+    return dict(ok=True, count=len(saved), rows=saved)
+
+
+def _flag_for_confirmation(conn, confirmation, rental_path=None):
+    code = _text(confirmation['customer_code']) if 'customer_code' in confirmation.keys() else ''
+    ident = _int_or_none(confirmation['customer_id'])
+    if not code and ident is not None:
+        mapped = conn.execute(
+            'SELECT customer_code FROM customer_delivery_flags WHERE customer_id=? ORDER BY customer_code LIMIT 1',
+            (ident,),
+        ).fetchone()
+        if mapped:
+            code = _text(mapped['customer_code'])
+    if not code:
+        code = _customer_code_for_id(rental_path, ident)
+    if not code:
+        return None
+    row = conn.execute(
+        'SELECT customer_code, factory_auth_code, copy_flag, customer_id FROM customer_delivery_flags WHERE customer_code=?',
+        (code,),
+    ).fetchone()
+    return row
+
+
+def _slip_allowed_for_user(user, flag_row):
+    if not flag_row:
+        return False
+    if int(flag_row['copy_flag'] or 0) != 1:
+        return False
+    return responsible_factory(flag_row['factory_auth_code']) == factory_auth_of(user)
+
+
+def delivery_slips(path, user, delivery_date=None, rental_path=None):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
     day = _today() if delivery_date in (None, '') else _parse_record_date(delivery_date)
     with closing(_connect(path)) as conn:
+        _upgrade_delivery_flags(conn)
+        _attach_flag_customer_ids(conn, rental_path)
+        conn.commit()
         rows = conn.execute(
-            'SELECT id, customer_id, customer_name, delivery_date, outbound_count '
+            'SELECT id, customer_id, customer_name, delivery_date, outbound_count, customer_code '
             'FROM confirmations WHERE delivery_date=? ORDER BY id',
             (day,),
         ).fetchall()
-        return dict(
-            delivery_date=day,
-            today=_today(),
-            rows=[
+        visible = []
+        for row in rows:
+            flag_row = _flag_for_confirmation(conn, row, rental_path)
+            if not _slip_allowed_for_user(user, flag_row):
+                continue
+            visible.append(
                 dict(
                     confirmation_id=row['id'],
                     customer_id=_int_or_none(row['customer_id']),
@@ -2904,21 +3227,28 @@ def delivery_slips(path, user, delivery_date=None):
                     delivery_date=_text(row['delivery_date']),
                     outbound_count=int(row['outbound_count'] or 0),
                 )
-                for row in rows
-            ],
+            )
+        return dict(
+            delivery_date=day,
+            today=_today(),
+            rows=visible,
         )
 
 
-def delivery_slip_detail(path, user, confirmation_id):
+def delivery_slip_detail(path, user, confirmation_id, rental_path=None):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
     ident = _int_or_none(confirmation_id)
     if ident is None:
         raise ValueError('確定を確認してください。')
     with closing(_connect(path)) as conn:
+        _upgrade_delivery_flags(conn)
         confirmation = conn.execute('SELECT * FROM confirmations WHERE id=?', (ident,)).fetchone()
         if not confirmation:
             raise ValueError('確定を確認してください。')
+        flag_row = _flag_for_confirmation(conn, confirmation, rental_path)
+        if not _slip_allowed_for_user(user, flag_row):
+            raise ValueError(SLIP_NOT_ALLOWED)
         records = conn.execute(
             'SELECT barcode, department, wearer_name, product_name, size, direction '
             'FROM records WHERE confirmation_id=? AND cancelled=0 ORDER BY id',

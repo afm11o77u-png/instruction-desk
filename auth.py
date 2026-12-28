@@ -170,6 +170,10 @@ def public(u):
         data['sales_manager']=int(bool(u['sales_manager']))
     except (KeyError, IndexError, TypeError):
         data['sales_manager']=0
+    try:
+        data['factory_auth_code']='' if u['factory_auth_code'] is None else str(u['factory_auth_code']).strip()
+    except (KeyError, IndexError, TypeError):
+        data['factory_auth_code']=''
     if is_name_only(data['login']):
         data['login']=''; data['nameOnly']=True
     return data
@@ -185,6 +189,8 @@ def schema(c):
         c.execute('ALTER TABLE users ADD COLUMN mark_kintai INTEGER NOT NULL DEFAULT 0')
     if 'sales_manager' not in cols:
         c.execute('ALTER TABLE users ADD COLUMN sales_manager INTEGER NOT NULL DEFAULT 0')
+    if 'factory_auth_code' not in cols:
+        c.execute("ALTER TABLE users ADD COLUMN factory_auth_code TEXT NOT NULL DEFAULT ''")
     c.execute('CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires REAL NOT NULL, view_as TEXT NOT NULL DEFAULT \'\')')
     session_cols={r['name'] for r in c.execute('PRAGMA table_info(sessions)')}
     if 'view_as' not in session_cols:
@@ -215,6 +221,20 @@ def login_value(value, existing=None):
     if not re.fullmatch(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', login) or not 6<=len(login)<=80:
         raise ValueError('ログインIDはメールアドレスを80文字以内で入力してください。')
     return login
+
+def factory_login_value(value):
+    if not isinstance(value, str): raise ValueError('ログインIDを確認してください。')
+    login=value.strip()
+    if not re.fullmatch(r'[A-Za-z0-9._-]{1,80}', login):
+        raise ValueError('ログインIDを確認してください。')
+    return login
+
+def factory_auth_value(value):
+    if value is None: return ''
+    if not isinstance(value, str): raise ValueError('認証コードを確認してください。')
+    code=value.strip()
+    if len(code)>80: raise ValueError('認証コードを確認してください。')
+    return code
 
 def identity(d):
     login=login_value(d.get('login','')); name=d.get('name','').strip()
@@ -460,12 +480,27 @@ class AuthMixin:
                 sales_manager=bool(d.get('sales_manager'))
                 if sales_manager and u['role']!='owner': return 403,{'error':'営業管理者を付与できるのは主管理者だけです。'}
                 if name_only and sales_manager: raise ValueError('ログインしない作業者は営業管理者にできません。')
+                factory_auth=factory_auth_value(d.get('factory_auth_code',''))
                 # mark_kintai は初期OFF（推測でONにしない）
-                try: uid=c.execute('INSERT INTO users(login,name,password,role,manage,overview,must_change,mark_kintai,sales_manager) VALUES(?,?,?,?,?,?,?,0,?)',(login,name,password_hash(temp or secrets.token_urlsafe(18)),role,int(admin),int(admin),0 if name_only else 1,int(sales_manager))).lastrowid
+                try: uid=c.execute('INSERT INTO users(login,name,password,role,manage,overview,must_change,mark_kintai,sales_manager,factory_auth_code) VALUES(?,?,?,?,?,?,?,0,?,?)',(login,name,password_hash(temp or secrets.token_urlsafe(18)),role,int(admin),int(admin),0 if name_only else 1,int(sales_manager),factory_auth)).lastrowid
                 except sqlite3.IntegrityError: raise ValueError('そのメールアドレスはすでに登録されています。')
                 log(c,u,('作業者を氏名だけ追加' if name_only else '利用者を追加')+('・管理者を付与' if admin else '')+('・営業管理者を付与' if sales_manager else ''),name if name_only else login)
                 if name_only: return 200,{'nameOnly':True,'name':name,'login':''}
                 return 200,{'temporary':temp,'login':login}
+            if path=='/api/users/create-factory':
+                login=factory_login_value(d.get('login',''))
+                factory_auth=factory_auth_value(d.get('factory_auth_code',''))
+                if not factory_auth: raise ValueError('認証コードを確認してください。')
+                name=d.get('name','')
+                if not isinstance(name,str): raise ValueError('氏名を確認してください。')
+                name=name.strip() or login
+                if not 1<=len(name)<=80: raise ValueError('氏名を80文字以内で入力してください。')
+                password=d.get('password','')
+                hashed=password_hash(password)
+                try: c.execute('INSERT INTO users(login,name,password,role,manage,overview,must_change,mark_kintai,sales_manager,factory_auth_code) VALUES(?,?,?,?,0,0,1,0,0,?)',(login,name,hashed, 'floor', factory_auth))
+                except sqlite3.IntegrityError: raise ValueError('そのログインIDはすでに登録されています。')
+                log(c,u,'工場ログインを追加',login)
+                return 200,{'ok':True,'login':login,'factory_auth_code':factory_auth}
             target=c.execute('SELECT * FROM users WHERE id=?',(d.get('id'),)).fetchone()
             if not target: return 404,{'error':'利用者が見つかりません。'}
             if d.get('version')!=target['version']: return 409,{'error':'利用者情報が更新されています。一覧を開き直してください。'}
@@ -502,9 +537,12 @@ class AuthMixin:
                     raw_login=d.get('login')
                     if not isinstance(raw_login,str): raise ValueError('ログインIDはメールアドレスを80文字以内で入力してください。')
                     raw_login=raw_login.strip()
+                    factory_user=bool(factory_auth_value(target['factory_auth_code'] if 'factory_auth_code' in target.keys() else ''))
                     if raw_login=='':
                         if role!='floor': raise ValueError('メールアドレスが必要です。現場の作業者だけ空欄にできます。')
                         login=target['login'] if is_name_only(target['login']) else new_name_only_login()
+                    elif factory_user:
+                        login=factory_login_value(raw_login) if raw_login.casefold()!=target['login'].casefold() else target['login']
                     else:
                         login=login_value(raw_login, None if is_name_only(target['login']) else target['login'])
                 else:
@@ -531,14 +569,20 @@ class AuthMixin:
                 else:
                     sales_manager=prev_sales_mgr
                 if is_name_only(login) and sales_manager: raise ValueError('ログインしない作業者は営業管理者にできません。')
-                access_changed=role!=target['role'] or manage!=target['manage'] or overview!=target['overview'] or active!=target['active'] or login!=target['login'] or mark_kintai!=prev_mark or sales_manager!=prev_sales_mgr
+                try: prev_factory=factory_auth_value(target['factory_auth_code'] if 'factory_auth_code' in target.keys() else '')
+                except (KeyError, IndexError, TypeError): prev_factory=''
+                if 'factory_auth_code' in d:
+                    factory_auth=factory_auth_value(d.get('factory_auth_code'))
+                else:
+                    factory_auth=prev_factory
+                access_changed=role!=target['role'] or manage!=target['manage'] or overview!=target['overview'] or active!=target['active'] or login!=target['login'] or mark_kintai!=prev_mark or sales_manager!=prev_sales_mgr or factory_auth!=prev_factory
                 try:
-                    if issued: c.execute('UPDATE users SET login=?,name=?,password=?,role=?,manage=?,overview=?,active=?,mark_kintai=?,sales_manager=?,must_change=1,version=version+1 WHERE id=?',(login,name,password_hash(issued),role,manage,overview,active,mark_kintai,sales_manager,target['id']))
-                    elif became_name_only: c.execute('UPDATE users SET login=?,name=?,password=?,role=?,manage=?,overview=?,active=?,mark_kintai=?,sales_manager=?,must_change=0,version=version+1 WHERE id=?',(login,name,password_hash(secrets.token_urlsafe(18)),role,manage,overview,active,mark_kintai,sales_manager,target['id']))
-                    else: c.execute('UPDATE users SET login=?,name=?,role=?,manage=?,overview=?,active=?,mark_kintai=?,sales_manager=?,version=version+1 WHERE id=?',(login,name,role,manage,overview,active,mark_kintai,sales_manager,target['id']))
+                    if issued: c.execute('UPDATE users SET login=?,name=?,password=?,role=?,manage=?,overview=?,active=?,mark_kintai=?,sales_manager=?,factory_auth_code=?,must_change=1,version=version+1 WHERE id=?',(login,name,password_hash(issued),role,manage,overview,active,mark_kintai,sales_manager,factory_auth,target['id']))
+                    elif became_name_only: c.execute('UPDATE users SET login=?,name=?,password=?,role=?,manage=?,overview=?,active=?,mark_kintai=?,sales_manager=?,factory_auth_code=?,must_change=0,version=version+1 WHERE id=?',(login,name,password_hash(secrets.token_urlsafe(18)),role,manage,overview,active,mark_kintai,sales_manager,factory_auth,target['id']))
+                    else: c.execute('UPDATE users SET login=?,name=?,role=?,manage=?,overview=?,active=?,mark_kintai=?,sales_manager=?,factory_auth_code=?,version=version+1 WHERE id=?',(login,name,role,manage,overview,active,mark_kintai,sales_manager,factory_auth,target['id']))
                 except sqlite3.IntegrityError: raise ValueError('そのメールアドレスはすでに登録されています。')
                 if access_changed or issued or became_name_only: c.execute('DELETE FROM sessions WHERE user_id=?',(target['id'],))
-                log(c,u,f"利用者設定を変更：ログインID {login_label(target['login'])} → {login_label(login)}、氏名 {target['name']} → {name}、業務 {target['role']} → {role}、管理者 {int(bool(target['manage'] or target['overview']))} → {admin}、営業管理者 {prev_sales_mgr} → {sales_manager}、マーク管理 {prev_mark} → {mark_kintai}、有効 {target['active']} → {active}",login_label(login))
+                log(c,u,f"利用者設定を変更：ログインID {login_label(target['login'])} → {login_label(login)}、氏名 {target['name']} → {name}、業務 {target['role']} → {role}、管理者 {int(bool(target['manage'] or target['overview']))} → {admin}、営業管理者 {prev_sales_mgr} → {sales_manager}、マーク管理 {prev_mark} → {mark_kintai}、所属工場 {prev_factory or '我支店'} → {factory_auth or '我支店'}、有効 {target['active']} → {active}",login_label(login))
                 if issued: return 200,{'ok':True,'name':name,'temporary':issued,'login':login}
                 return 200,{'ok':True,'name':name}
             return 404,{'error':'操作が見つかりません。'}

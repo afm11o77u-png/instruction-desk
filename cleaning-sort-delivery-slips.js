@@ -144,8 +144,11 @@
     window.print();
   }
 
-  async function api(url) {
-    const response = await fetch(url, { cache: 'no-store' });
+  async function api(url, body) {
+    const options = body
+      ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Desk-Request': '1' }, body: JSON.stringify(body), cache: 'no-store' }
+      : { cache: 'no-store' };
+    const response = await fetch(url, options);
     const result = await response.json().catch(() => ({}));
     if (response.status === 401) {
       location.replace('/');
@@ -153,6 +156,40 @@
     }
     if (!response.ok) throw Error(result.error || '処理できませんでした。');
     return result;
+  }
+
+  function readFilePayload(file) {
+    return new Promise((resolve, reject) => {
+      const name = String(file.name || '').toLowerCase();
+      const reader = new FileReader();
+      reader.onerror = () => reject(Error('取り込むファイルを確認してください。'));
+      if (name.endsWith('.xlsx')) {
+        reader.onload = () => {
+          const bytes = new Uint8Array(reader.result);
+          let binary = '';
+          bytes.forEach((value) => { binary += String.fromCharCode(value); });
+          resolve({ xlsx_base64: btoa(binary), filename: file.name });
+        };
+        reader.readAsArrayBuffer(file);
+        return;
+      }
+      reader.onload = () => resolve({ csv: String(reader.result || ''), filename: file.name });
+      reader.readAsText(file);
+    });
+  }
+
+  async function importFlags() {
+    const input = $('#cs-delivery-import-file');
+    const file = input && input.files && input.files[0];
+    if (!file) {
+      showMessage('取り込むファイルを確認してください。', 'bad');
+      return;
+    }
+    const payload = await readFilePayload(file);
+    await api('/api/cleaning-sort/customer-delivery-flags', payload);
+    input.value = '';
+    await loadList();
+    showMessage('取り込みました。');
   }
 
   async function loadList() {
@@ -204,6 +241,9 @@
     if (!detail) return;
     printRows([detail]);
   });
+  $('#cs-delivery-import').addEventListener('click', () => {
+    importFlags().catch((error) => showMessage(error.message, 'bad'));
+  });
 
   async function boot() {
     $('#cs-delivery-slip-date').value = todayValue();
@@ -215,6 +255,8 @@
         return;
       }
       $('#cs-user-name').textContent = payload.user.name || '';
+      const manage = payload.user.role === 'owner' || payload.user.manage;
+      $('#cs-delivery-import-card').hidden = !manage;
       await loadList();
     } catch (error) {
       showMessage(error.message, 'bad');
