@@ -86,14 +86,14 @@ function assertRegistry(panel, present) {
 
 ;(async () => {
   const owner = await openPanel(user({ role: 'owner', manage: 1, overview: 1 }))
-  assert.deepStrictEqual(keys(owner.panel), ['desk', 'info', 'stock', 'rental', 'cleaning', 'factory', 'estimates', 'mark', 'contracts', 'web'])
+  assert.deepStrictEqual(keys(owner.panel), ['desk', 'info', 'stock', 'rental', 'cleaning', 'estimates', 'mark', 'contracts', 'web'])
   assert.strictEqual(label(owner.panel, 'desk'), '01\u3000指示書デスク')
   assert.strictEqual(label(owner.panel, 'info'), '02\u3000顧客・商品情報')
   assert.strictEqual(label(owner.panel, 'stock'), '03\u3000在庫管理')
   assert.strictEqual(label(owner.panel, 'rental'), '04\u3000ユニフォーム管理')
   assert.strictEqual(label(owner.panel, 'cleaning'), '05\u3000クリーニング仕分け')
-  assert.strictEqual(label(owner.panel, 'factory'), '06\u3000工場フラグ')
-  assert.strictEqual(owner.panel.querySelector('[data-workspace-option="factory"]').getAttribute('href'), '/factory-flags')
+  assert.ok(!keys(owner.panel).includes('factory'))
+  assert.ok(!owner.panel.textContent.includes('工場フラグ'))
   assert.ok(!keys(owner.panel).includes('inbound'))
   assert.ok(!owner.panel.textContent.includes('入出荷'))
   assert.deepStrictEqual(
@@ -106,7 +106,7 @@ function assertRegistry(panel, present) {
 
   let focused = owner.window.document.activeElement
   assert.strictEqual(focused.dataset.workspaceOption, 'desk')
-  for (const key of ['info', 'stock', 'rental', 'cleaning', 'factory', 'estimates', 'mark', 'contracts', 'web']) {
+  for (const key of ['info', 'stock', 'rental', 'cleaning', 'estimates', 'mark', 'contracts', 'web']) {
     focused = press(owner.window, 'ArrowDown')
     assert.strictEqual(focused.dataset.workspaceOption, key)
   }
@@ -123,17 +123,17 @@ function assertRegistry(panel, present) {
   assert.strictEqual(owner.panel.classList.contains('is-open'), false)
 
   const admin = await openPanel(user({ role: 'floor', manage: 1 }))
-  assert.deepStrictEqual(keys(admin.panel), ['desk', 'info', 'stock', 'rental', 'cleaning', 'factory', 'estimates', 'mark', 'contracts', 'web'])
+  assert.deepStrictEqual(keys(admin.panel), ['desk', 'info', 'stock', 'rental', 'cleaning', 'estimates', 'mark', 'contracts', 'web'])
   assert.strictEqual(label(admin.panel, 'rental'), '04\u3000ユニフォーム管理')
   assert.strictEqual(label(admin.panel, 'cleaning'), '05\u3000クリーニング仕分け')
-  assert.strictEqual(label(admin.panel, 'factory'), '06\u3000工場フラグ')
+  assert.ok(!keys(admin.panel).includes('factory'))
   assertRegistry(admin.panel, true)
 
   const sales = await openPanel(user({ role: 'sales' }))
-  assert.deepStrictEqual(keys(sales.panel), ['desk', 'info', 'rental', 'cleaning', 'factory', 'contracts', 'web'])
+  assert.deepStrictEqual(keys(sales.panel), ['desk', 'info', 'rental', 'cleaning', 'contracts', 'web'])
   assert.strictEqual(label(sales.panel, 'rental'), '04\u3000ユニフォーム管理')
   assert.strictEqual(label(sales.panel, 'cleaning'), '05\u3000クリーニング仕分け')
-  assert.strictEqual(label(sales.panel, 'factory'), '06\u3000工場フラグ')
+  assert.ok(!keys(sales.panel).includes('factory'))
   assert.strictEqual(sales.panel.querySelector('.ws-separate'), null)
   assert.strictEqual(sales.panel.querySelector('[data-workspace-option="stock"]'), null)
   assert.strictEqual(sales.panel.querySelector('[data-workspace-option="estimates"]'), null)
@@ -141,27 +141,27 @@ function assertRegistry(panel, present) {
   assertRegistry(sales.panel, true)
 
   const warehouse = await openPanel(user({ role: 'warehouse' }))
-  assert.deepStrictEqual(keys(warehouse.panel), ['desk', 'info', 'stock', 'rental', 'cleaning', 'factory'])
+  assert.deepStrictEqual(keys(warehouse.panel), ['desk', 'info', 'stock', 'rental', 'cleaning'])
   assert.strictEqual(label(warehouse.panel, 'stock'), '03\u3000在庫管理')
   assert.strictEqual(label(warehouse.panel, 'rental'), '04\u3000ユニフォーム管理')
   assert.strictEqual(label(warehouse.panel, 'cleaning'), '05\u3000クリーニング仕分け')
-  assert.strictEqual(label(warehouse.panel, 'factory'), '06\u3000工場フラグ')
+  assert.ok(!keys(warehouse.panel).includes('factory'))
   assertRegistry(warehouse.panel, false)
 
   const general = await openPanel(user({ role: 'floor' }))
-  assert.deepStrictEqual(keys(general.panel), ['desk', 'info', 'cleaning', 'factory'])
+  assert.deepStrictEqual(keys(general.panel), ['desk', 'info', 'cleaning'])
   assert.strictEqual(label(general.panel, 'desk'), '01\u3000指示書デスク')
   assert.strictEqual(label(general.panel, 'info'), '02\u3000顧客・商品情報')
   assert.strictEqual(label(general.panel, 'cleaning'), '05\u3000クリーニング仕分け')
-  assert.strictEqual(label(general.panel, 'factory'), '06\u3000工場フラグ')
+  assert.ok(!keys(general.panel).includes('factory'))
   assertRegistry(general.panel, false)
 
   const floor2 = await openPanel(user({ role: 'floor2' }))
-  assert.deepStrictEqual(keys(floor2.panel), ['desk', 'info', 'cleaning', 'factory'])
+  assert.deepStrictEqual(keys(floor2.panel), ['desk', 'info', 'cleaning'])
   assertRegistry(floor2.panel, false)
 
   const floor3 = await openPanel(user({ role: 'floor3' }), { pathname: '/?module=mark', bodyClass: 'catalog-kintai' })
-  assert.deepStrictEqual(keys(floor3.panel), ['desk', 'info', 'stock', 'cleaning', 'factory', 'mark'])
+  assert.deepStrictEqual(keys(floor3.panel), ['desk', 'info', 'stock', 'cleaning', 'mark'])
   assert.deepStrictEqual(
     [...floor3.panel.querySelectorAll('.ws-separate')].map((link) => link.dataset.workspaceOption),
     ['mark'],
@@ -170,7 +170,7 @@ function assertRegistry(panel, present) {
   assertRegistry(floor3.panel, false)
 
   const estimatesOnly = await openPanel(user({ role: 'floor', sales_manager: 1 }), { pathname: '/estimates' })
-  assert.deepStrictEqual(keys(estimatesOnly.panel), ['desk', 'info', 'cleaning', 'factory', 'estimates'])
+  assert.deepStrictEqual(keys(estimatesOnly.panel), ['desk', 'info', 'cleaning', 'estimates'])
   assert.strictEqual(estimatesOnly.panel.querySelector('[data-workspace-option="estimates"]').classList.contains('ws-separate'), true)
   assert.strictEqual(estimatesOnly.panel.querySelector('[aria-current="page"]').dataset.workspaceOption, 'estimates')
   assertRegistry(estimatesOnly.panel, false)
@@ -194,9 +194,10 @@ function assertRegistry(panel, present) {
   assertRegistry(outboundPage.panel, false)
 
   const factoryPage = await openPanel(user({ role: 'floor' }), { pathname: '/factory-flags' })
-  assert.strictEqual(factoryPage.panel.querySelector('[aria-current="page"]').dataset.workspaceOption, 'factory')
-  assert.strictEqual(label(factoryPage.panel, 'factory'), '06\u3000工場フラグ')
-  assert.strictEqual(factoryPage.panel.querySelector('[data-workspace-option="factory"]').getAttribute('href'), '/factory-flags')
+  assert.strictEqual(factoryPage.panel.querySelector('[aria-current="page"]').dataset.workspaceOption, 'cleaning')
+  assert.strictEqual(label(factoryPage.panel, 'cleaning'), '05\u3000クリーニング仕分け')
+  assert.strictEqual(factoryPage.panel.querySelector('[data-workspace-option="cleaning"]').getAttribute('href'), '/cleaning-sort')
+  assert.ok(!keys(factoryPage.panel).includes('factory'))
   assert.ok(!keys(factoryPage.panel).includes('inbound'))
   assertRegistry(factoryPage.panel, false)
 

@@ -175,7 +175,7 @@ const fieldNames={customer:'顧客名',employee:'従業員名',owner:'営業担�
 Object.assign(fieldNames,{template:'指示書の書式',employmentDate:'入社日',sex:'性別',phonetic:'ふりがな',setType:'セット / 部署区分',employeeNumber:'社員番号',repair:'修理内容',finishDate:'仕上り予定日',markShipDate:'マーク出荷日',floorProgress:'現場の状況',repairRequestedDate:'修理依頼日',repairReadyDate:'仕上がり予定日',shipEstimateDate:'代わりのマーク出荷日',shipEstimateUnknown:'代わりのマーク出荷日は未定',floorNote:'理由・連絡事項',salesConfirmPending:'納期確認',salesConfirmedAt:'納期の確認日時',salesConfirmedBy:'納期の確認者',salesConfirmNote:'確認メモ',salesConfirmedEstimate:'確認した出荷見込日',salesConfirmedUnknown:'確認した未定',salesConfirmedMark:'確認したマーク出荷日',shortages:'不足商品',destination:'期限時の置き場所',enclosures:'同梱物',advance:'先出の有無',advanceCondition:'先出の条件',chestBarcode:'胸バーコード',nameRequired:'ネームの有無'});
 function historyMarkup(x){let changes={};try{changes=JSON.parse(x.changes||'{}')}catch{}const readable=v=>v===null||v===''?'未設定':typeof v==='object'?JSON.stringify(v):String(v);return `<div class="historyentry"><b>${esc(x.at.replace('T',' '))}　${esc(x.actor||'ログイン導入前（操作者未記録）')}</b><p>${esc(x.action)}</p>${Object.entries(changes).map(([k,v])=>`<div><strong>${esc(fieldNames[k]||k)}</strong><br><del>${esc(readable(v.before))}</del><br>${esc(readable(v.after))}</div>`).join('')}</div>`}
 function firstWorkspacePath(allowed){
- const order=[['desk','/?module=desk'],['info','/?module=info'],['stock','/?module=stock'],['contracts','/customer-contracts'],['web','/request-web'],['rental','/rental'],['cleaning','/cleaning-sort'],['factory','/factory-flags'],['estimates','/estimates'],['mark','/?module=mark']];
+ const order=[['desk','/?module=desk'],['info','/?module=info'],['stock','/?module=stock'],['contracts','/customer-contracts'],['web','/request-web'],['rental','/rental'],['cleaning','/cleaning-sort'],['estimates','/estimates'],['mark','/?module=mark']];
  return (order.find(([key])=>allowed[key])||[])[1];
 }
 function showWorkspaceHome(){
@@ -187,7 +187,7 @@ async function initializeWorkspaceEntry(){
  const query=new URLSearchParams(location.search),requested=query.get('module');
  const home=!location.search||requested==='home';
  const owner=currentUser.role==='owner',manage=!!currentUser.manage;
- const allowed={desk:true,info:true,cleaning:true,factory:true,contracts:owner||currentUser.role==='sales'||manage,web:owner||currentUser.role==='sales'||manage,estimates:owner||manage||!!currentUser.sales_manager,rental:owner||['sales','warehouse'].includes(currentUser.role)||manage,stock:owner||currentUser.role==='warehouse'||currentUser.role==='floor3'||manage||!!currentUser.overview,mark:owner||currentUser.role==='floor3'||manage||!!currentUser.overview||!!currentUser.mark_kintai};
+ const allowed={desk:true,info:true,cleaning:true,contracts:owner||currentUser.role==='sales'||manage,web:owner||currentUser.role==='sales'||manage,estimates:owner||manage||!!currentUser.sales_manager,rental:owner||['sales','warehouse'].includes(currentUser.role)||manage,stock:owner||currentUser.role==='warehouse'||currentUser.role==='floor3'||manage||!!currentUser.overview,mark:owner||currentUser.role==='floor3'||manage||!!currentUser.overview||!!currentUser.mark_kintai};
  const fallback=firstWorkspacePath(allowed);
  document.querySelectorAll('[data-workspace]').forEach(card=>card.hidden=!allowed[card.dataset.workspace]);
  document.getElementById('workspace-user-name').textContent=currentUser.name;
