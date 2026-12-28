@@ -37,7 +37,7 @@ async function waitForPage() {
   await delay(20)
 }
 
-async function openPage(kind) {
+async function openPage(kind, options = {}) {
   const html = kind === 'delete' ? DELETE_HTML : RETURNS_HTML
   const src = kind === 'delete' ? DELETE_SRC : RETURNS_SRC
   const url = kind === 'delete' ? 'http://127.0.0.1/cleaning-sort/barcode-delete' : 'http://127.0.0.1/cleaning-sort/returns'
@@ -51,14 +51,15 @@ async function openPage(kind) {
     pretendToBeVisual: true,
   })
   const { window } = dom
-  window.fetch = async (href, options = {}) => {
+  window.fetch = async (href, fetchOptions = {}) => {
     const pathName = String(href)
     if (pathName === '/api/me') {
       return jsonResponse(200, { user: { name: '現場担当', role: 'floor', must_change: 0 } })
     }
-    if (pathName === apiPath && options.method === 'POST') {
-      const body = JSON.parse(options.body)
+    if (pathName === apiPath && fetchOptions.method === 'POST') {
+      const body = JSON.parse(fetchOptions.body)
       calls.push(body)
+      if (options.delay) await delay(options.delay)
       if (body.barcode === 'NO-SUCH') {
         return jsonResponse(400, { error: 'このバーコードは見つかりません。' })
       }
@@ -167,6 +168,54 @@ function navLabels(html) {
   scan(deleteDoc, 'NO-SUCH')
   await waitForPage()
   assert.strictEqual(deleteDoc.getElementById('cs-message').textContent, 'このバーコードは見つかりません。')
+
+  const returnsAfterError = await openPage('returns', { delay: 30 })
+  scan(returnsAfterError.document, 'RETURNED1')
+  assert.strictEqual(returnsAfterError.document.getElementById('cs-barcode').value, '')
+  await delay(50)
+  assert.strictEqual(returnsAfterError.document.getElementById('cs-message').textContent, 'すでに返却済です')
+  assert.strictEqual(returnsAfterError.document.getElementById('cs-barcode').value, '')
+  scan(returnsAfterError.document, 'UNIT010')
+  assert.strictEqual(returnsAfterError.document.getElementById('cs-barcode').value, '')
+  await delay(50)
+  assert.deepStrictEqual(returnsAfterError.calls.map((row) => row.barcode), ['RETURNED1', 'UNIT010'])
+  assert.strictEqual(returnsAfterError.document.getElementById('cs-message').textContent, '返却済にしました。')
+
+  const returnsQueued = await openPage('returns', { delay: 40 })
+  scan(returnsQueued.document, 'UNIT011')
+  assert.strictEqual(returnsQueued.document.getElementById('cs-barcode').value, '')
+  scan(returnsQueued.document, 'UNIT012')
+  assert.strictEqual(returnsQueued.document.getElementById('cs-barcode').value, '')
+  await delay(120)
+  assert.deepStrictEqual(returnsQueued.calls.map((row) => row.barcode), ['UNIT011', 'UNIT012'])
+  assert.ok(!returnsQueued.calls.some((row) => String(row.barcode).includes('UNIT011UNIT012')))
+  assert.strictEqual(returnsQueued.document.getElementById('cs-message').textContent, '返却済にしました。')
+  assert.ok(returnsQueued.document.getElementById('cs-result').textContent.includes('UNIT012'))
+
+  const deleteAfterError = await openPage('delete', { delay: 30 })
+  scan(deleteAfterError.document, 'UNIT020')
+  await delay(50)
+  scan(deleteAfterError.document, 'UNIT020')
+  assert.strictEqual(deleteAfterError.document.getElementById('cs-barcode').value, '')
+  await delay(50)
+  assert.strictEqual(deleteAfterError.document.getElementById('cs-message').textContent, 'すでに削除済みです')
+  assert.strictEqual(deleteAfterError.document.getElementById('cs-barcode').value, '')
+  scan(deleteAfterError.document, 'UNIT021')
+  assert.strictEqual(deleteAfterError.document.getElementById('cs-barcode').value, '')
+  await delay(50)
+  assert.deepStrictEqual(deleteAfterError.calls.map((row) => row.barcode), ['UNIT020', 'UNIT020', 'UNIT021'])
+  assert.strictEqual(deleteAfterError.document.getElementById('cs-message').textContent, '削除の印を付けました。')
+
+  const deleteQueued = await openPage('delete', { delay: 40 })
+  scan(deleteQueued.document, 'UNIT031')
+  assert.strictEqual(deleteQueued.document.getElementById('cs-barcode').value, '')
+  scan(deleteQueued.document, 'UNIT032')
+  assert.strictEqual(deleteQueued.document.getElementById('cs-barcode').value, '')
+  await delay(120)
+  assert.deepStrictEqual(deleteQueued.calls.map((row) => row.barcode), ['UNIT031', 'UNIT032'])
+  assert.ok(!deleteQueued.calls.some((row) => String(row.barcode).includes('UNIT031UNIT032')))
+  assert.strictEqual(deleteQueued.document.getElementById('cs-message').textContent, '削除の印を付けました。')
+  assert.ok(deleteQueued.document.getElementById('cs-result').textContent.includes('UNIT032'))
 
   console.log('ok')
 })().catch((error) => {

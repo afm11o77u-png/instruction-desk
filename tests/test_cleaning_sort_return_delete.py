@@ -250,6 +250,34 @@ class CleaningSortReturnDeleteTest(unittest.TestCase):
             self.mark_deleted('NO-SUCH')
         self.assertEqual(str(err.exception), cleaning_sort.NOT_FOUND)
 
+    def test_inbound_outbound_unreturned_still_returns_and_asks_pull_or_discard(self):
+        inbound = self.setup_in_use(barcode='UNIT040')
+        rental.save(self.rental, self.data, self.owner, dict(entity='loan', action='mark_unreturned', id=inbound['loan'], version=1))
+        with self.assertRaises(ValueError) as inbound_err:
+            cleaning_sort.record(self.sort, self.rental, self.stock, self.desk_conn, self.floor, '入荷', inbound['barcode'])
+        self.assertEqual(str(inbound_err.exception), cleaning_sort.PULL_OR_DISCARD)
+        self.assertEqual(self.loan_row(inbound['loan'])['returned_date'], date.today().isoformat())
+        self.assertEqual(int(self.unit_row(inbound['barcode'])['unreturned'] or 0), 0)
+        outbound = self.setup_in_use(barcode='UNIT041', wearer_name='着用者B', employee_code='EMP02')
+        rental.save(self.rental, self.data, self.owner, dict(entity='loan', action='mark_unreturned', id=outbound['loan'], version=1))
+        with self.assertRaises(ValueError) as outbound_err:
+            cleaning_sort.record(self.sort, self.rental, self.stock, self.desk_conn, self.floor, '出荷', outbound['barcode'])
+        self.assertEqual(str(outbound_err.exception), cleaning_sort.PULL_OR_DISCARD)
+        self.assertEqual(self.loan_row(outbound['loan'])['returned_date'], date.today().isoformat())
+        self.assertEqual(int(self.unit_row(outbound['barcode'])['unreturned'] or 0), 0)
+        self.assertEqual(self.history_count(), 0)
+
+    def test_deleted_unreturned_is_not_returned_by_inbound(self):
+        item = self.setup_in_use(barcode='UNIT042')
+        rental.save(self.rental, self.data, self.owner, dict(entity='loan', action='mark_unreturned', id=item['loan'], version=1))
+        self.mark_deleted(item['barcode'])
+        with self.assertRaises(ValueError) as err:
+            cleaning_sort.record(self.sort, self.rental, self.stock, self.desk_conn, self.floor, '入荷', item['barcode'])
+        self.assertEqual(str(err.exception), cleaning_sort.DELETED)
+        self.assertIsNone(self.loan_row(item['loan'])['returned_date'])
+        self.assertEqual(int(self.unit_row(item['barcode'])['unreturned'] or 0), 1)
+        self.assertEqual(self.history_count(), 0)
+
     def test_deleted_barcode_cannot_be_recorded_inbound_or_outbound(self):
         item = self.setup_in_use()
         self.mark_deleted(item['barcode'])

@@ -2,6 +2,8 @@
   'use strict';
 
   const $ = (sel) => document.querySelector(sel);
+  const scanQueue = [];
+  let saving = false;
 
   function showMessage(text, kind) {
     const node = $('#cs-message');
@@ -37,23 +39,35 @@
     return result;
   }
 
-  $('#cs-scan-form').addEventListener('submit', async (event) => {
+  async function drainQueue() {
+    if (saving) return;
+    saving = true;
+    while (scanQueue.length) {
+      const barcode = scanQueue.shift();
+      try {
+        const saved = await api('/api/cleaning-sort/barcode-delete', { barcode });
+        renderResult(saved);
+        showMessage(saved.message || '削除の印を付けました。', 'ok');
+      } catch (error) {
+        renderResult(null);
+        showMessage(error.message, 'bad');
+      }
+    }
+    saving = false;
+    $('#cs-barcode').focus();
+  }
+
+  $('#cs-scan-form').addEventListener('submit', (event) => {
     event.preventDefault();
     const barcode = ($('#cs-barcode').value || '').trim();
     if (!barcode) {
       showMessage('バーコードを入力してください。', 'bad');
       return;
     }
-    try {
-      const saved = await api('/api/cleaning-sort/barcode-delete', { barcode });
-      renderResult(saved);
-      showMessage(saved.message || '削除の印を付けました。', 'ok');
-      $('#cs-barcode').value = '';
-      $('#cs-barcode').focus();
-    } catch (error) {
-      renderResult(null);
-      showMessage(error.message, 'bad');
-    }
+    scanQueue.push(barcode);
+    $('#cs-barcode').value = '';
+    $('#cs-barcode').focus();
+    drainQueue();
   });
 
   async function boot() {

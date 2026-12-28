@@ -17,6 +17,8 @@ ALREADY_DELETED = 'すでに削除済みです'
 RETURN_DELETED = '削除済みです'
 RETURN_DONE = '返却済にしました。'
 DELETE_DONE = '削除の印を付けました。'
+PULL_OR_DISCARD = '引き上げ洗いか廃棄してください'
+RETURN_FAILED = 'このバーコードを返却済にできませんでした。'
 NO_WEARER = '着用者なし'
 DUPLICATE = 'このバーコードは、同じ向きの未確定記録にすでにあります。'
 GROUP_MISMATCH = '現在読み込み中のグループの商品ではありません'
@@ -1356,6 +1358,111 @@ def _record_outbound(path, user, found):
         conn.close()
 
 
+def _needs_unreturned_return(found):
+    reasons = found.get('reasons') or []
+    return UNRETURNED in reasons and RETURNED not in reasons
+
+
+def _rental_write(path):
+    if path in (None, ''):
+        raise ValueError(RETURN_FAILED)
+    target = Path(path)
+    if not target.exists():
+        raise ValueError(RETURN_FAILED)
+    conn = sqlite3.connect(target, timeout=15, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute('PRAGMA foreign_keys=ON')
+    return conn
+
+
+def _emit_rental_event(conn, customer_id, unit_id, action, user, payload):
+    try:
+        conn.execute(
+            'INSERT INTO events(customer_id,entity,entity_id,action,actor,at,payload) VALUES(?,?,?,?,?,?,?)',
+            (
+                customer_id,
+                'unit',
+                unit_id,
+                action,
+                _text(_user_field(user, 'name')),
+                datetime.now().isoformat(timespec='seconds'),
+                json.dumps(payload, ensure_ascii=False),
+            ),
+        )
+    except sqlite3.Error:
+        pass
+
+
+def _complete_unreturned_return(rental_path, barcode, user):
+    code = _text(barcode)
+    if not code:
+        raise ValueError(RETURN_FAILED)
+    today = _today()
+    now = datetime.now().isoformat(timespec='seconds')
+    conn = _rental_write(rental_path)
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        unit_row = conn.execute('SELECT * FROM units WHERE barcode=?', (code,)).fetchone()
+        if not unit_row:
+            raise ValueError(RETURN_FAILED)
+        unit = dict(unit_row)
+        if int(unit.get('unreturned') or 0) != 1:
+            raise ValueError(RETURN_FAILED)
+        loan_row = conn.execute(
+            'SELECT * FROM loans WHERE unit_id=? AND returned_date IS NULL ORDER BY id DESC LIMIT 1',
+            (unit['id'],),
+        ).fetchone()
+        if not loan_row:
+            raise ValueError(RETURN_FAILED)
+        loan = dict(loan_row)
+        issued = _text(loan.get('issued_date'))
+        if issued and today < issued:
+            raise ValueError(RETURN_FAILED)
+        status_before = unit.get('status')
+        relabel_before = int(unit.get('relabel_needed') or 0)
+        conn.execute(
+            'UPDATE loans SET returned_date=?,return_notes=?,version=version+1,updated_at=? WHERE id=? AND returned_date IS NULL',
+            (today, '', now, loan['id']),
+        )
+        conn.execute(
+            'UPDATE units SET unreturned=0,version=version+1,updated_at=? WHERE id=?',
+            (now, unit['id']),
+        )
+        relation = _text(loan.get('relation_type')) or '貸与'
+        _emit_rental_event(
+            conn,
+            loan.get('customer_id') or unit.get('customer_id'),
+            unit['id'],
+            '着用解除' if relation == '着用登録' else '返却',
+            user,
+            dict(loan_id=loan['id'], wearer_id=loan.get('wearer_id'), date=today, notes=''),
+        )
+        after_unit = dict(conn.execute('SELECT * FROM units WHERE id=?', (unit['id'],)).fetchone())
+        after_loan = dict(conn.execute('SELECT * FROM loans WHERE id=?', (loan['id'],)).fetchone())
+        active = conn.execute(
+            'SELECT id FROM loans WHERE unit_id=? AND returned_date IS NULL LIMIT 1',
+            (unit['id'],),
+        ).fetchone()
+        if (
+            int(after_unit.get('unreturned') or 0) != 0
+            or not _text(after_loan.get('returned_date'))
+            or after_loan.get('returned_date') != today
+            or active
+            or after_unit.get('status') != status_before
+            or int(after_unit.get('relabel_needed') or 0) != relabel_before
+        ):
+            raise ValueError(RETURN_FAILED)
+        conn.execute('COMMIT')
+    except Exception:
+        try:
+            conn.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
 def record(path, rental_path, stock_path, desk, user, direction, barcode):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
@@ -1365,6 +1472,22 @@ def record(path, rental_path, stock_path, desk, user, direction, barcode):
     found = lookup_barcode(rental_path, stock_path, desk, barcode)
     if not found:
         raise ValueError(NOT_FOUND)
+    if found.get('deleted'):
+        raise ValueError(DELETED)
+    if _needs_unreturned_return(found):
+        try:
+            _complete_unreturned_return(rental_path, found['barcode'], user)
+        except ValueError as err:
+            if str(err) == RETURN_FAILED:
+                raise
+            raise ValueError(RETURN_FAILED) from err
+        except Exception as err:
+            raise ValueError(RETURN_FAILED) from err
+        after = lookup_barcode(rental_path, stock_path, desk, found['barcode'])
+        after_reasons = (after or {}).get('reasons') or []
+        if not after or UNRETURNED in after_reasons or RETURNED not in after_reasons:
+            raise ValueError(RETURN_FAILED)
+        raise ValueError(PULL_OR_DISCARD)
     if found['reasons']:
         raise ValueError('\n'.join(found['reasons']))
     if kind == '入荷':
@@ -2393,30 +2516,6 @@ def factory_flag_set(path, rental_path, stock_path, desk, user, barcode, status)
         factory_flag=next_status,
     )
     return _payload_with_display_name(payload, rental_path, stock_path, desk)
-
-
-def _rental_write(path):
-    c = sqlite3.connect(path, timeout=15, isolation_level=None)
-    c.row_factory = sqlite3.Row
-    return c
-
-
-def _emit_rental_event(conn, customer_id, unit_id, action, user, payload):
-    try:
-        conn.execute(
-            'INSERT INTO events(customer_id,entity,entity_id,action,actor,at,payload) VALUES(?,?,?,?,?,?,?)',
-            (
-                customer_id,
-                'unit',
-                unit_id,
-                action,
-                _text(_user_field(user, 'name')),
-                datetime.now().isoformat(timespec='seconds'),
-                json.dumps(payload, ensure_ascii=False),
-            ),
-        )
-    except sqlite3.Error:
-        pass
 
 
 def mark_returned(path, rental_path, stock_path, desk, user, barcode):
