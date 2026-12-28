@@ -121,6 +121,16 @@ body.cs-barcode-delete #cs-barcode{background:#fdeeee;border-color:#b85a5a}
 body.cs-barcode-delete .cs-scan-card{border-color:#e2c4c4;box-shadow:inset 4px 0 0 #b85a5a}
 body.cs-barcode-delete .primary{background:#8a3030;border-color:#8a3030}
 body.cs-barcode-delete .primary:hover{background:#6f2424}
+body.cs-deleted-data{background:#f6f5f3}
+body.cs-deleted-data .cs-sidebar{background:#3d3a36}
+body.cs-deleted-data .workspace-back,
+body.cs-deleted-data .cs-nav-link{border-color:#b7b1a8}
+body.cs-deleted-data .cs-nav-link.is-current{background:#f7f6f4;color:#3d3a36;border-color:#f7f6f4}
+body.cs-deleted-data .cs-heading h1{color:#3d3a36}
+.cs-deleted-filters{display:flex;gap:16px;align-items:end;flex-wrap:wrap}
+.cs-deleted-filters label{display:flex;flex-direction:column;gap:6px;font-weight:700;min-width:180px}
+.cs-deleted-filters input,
+.cs-deleted-filters select{padding:10px 12px;border:2px solid #c9d9cf;border-radius:7px}
 .cs-match-ok{color:#236c4a;font-weight:700}
 .cs-match-ng{color:#943e32;font-weight:700}
 .cs-match-customer{margin:0 0 16px}
