@@ -435,20 +435,24 @@
     const body = $('#cs-history-rows');
     const empty = $('#cs-history-empty');
     body.innerHTML = historyRows.map((row) => (
-      '<tr data-record-id="' + esc(row.id) + '">'
-      + '<td>' + esc(row.recorded_at) + '</td>'
-      + '<td>' + esc(row.direction) + '</td>'
-      + '<td>' + esc(row.barcode) + '</td>'
-      + '<td>' + esc(row.customer_name || '—') + '</td>'
-      + '<td>' + esc(row.wearer_name || '着用者なし') + '</td>'
-      + '<td>' + esc(row.product_name || '—') + '</td>'
-      + '<td>' + esc(row.size || '—') + '</td>'
-      + '<td>' + esc(row.site_name || '—') + '</td>'
-      + '<td>' + (row.confirmed
+      '<div class="cs-history-item" data-record-id="' + esc(row.id) + '">'
+      + '<div class="cs-history-time">' + esc(row.recorded_at) + '</div>'
+      + '<div class="cs-history-main">'
+      + '<div class="cs-history-barcode">' + esc(row.barcode) + '</div>'
+      + '<div class="cs-history-meta">'
+      + esc(row.direction)
+      + '　' + esc(row.customer_name || '—')
+      + '　' + esc(row.wearer_name || '着用者なし')
+      + '　' + esc(row.product_name || '—')
+      + '　' + esc(row.size || '—')
+      + '　' + esc(row.site_name || '—')
+      + '</div>'
+      + '</div>'
+      + '<div class="cs-history-action">' + (row.confirmed
         ? '確定済'
         : '<button type="button" data-cancel-id="' + esc(row.id) + '">取り消す</button>')
-      + '</td>'
-      + '</tr>'
+      + '</div>'
+      + '</div>'
     )).join('');
     empty.hidden = !!historyRows.length;
   }

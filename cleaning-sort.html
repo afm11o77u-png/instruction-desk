@@ -5,20 +5,14 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>入荷 | クリーニング仕分け</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/cleaning-sort.css?v=20261228_deleted_data">
+  <link rel="stylesheet" href="/cleaning-sort.css?v=20261229_ink_layout">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261228_factory_flags">
   <link rel="stylesheet" href="/view-as.css">
 </head>
 <body class="cs-inbound" data-cs-direction="入荷">
   <div class="cs-shell">
-    <aside class="cs-sidebar">
-      <div class="brand">
-        <div class="brandrow">
-          <img class="brandlogo" src="/logo.jpg" alt="エンパイアー">
-        </div>
-        <a class="workspace-back" href="/" data-workspace-switch>業務を切り替える</a>
-        <span id="brandtitle">クリーニング仕分け</span>
-      </div>
+    <header class="cs-topbar">
+      <span id="brandtitle">クリーニング仕分け</span>
       <nav class="cs-nav" aria-label="クリーニング仕分け">
         <a class="cs-nav-link is-current" href="/cleaning-sort" aria-current="page">入荷</a>
         <a class="cs-nav-link" href="/cleaning-sort/outbound">出荷</a>
@@ -28,26 +22,18 @@
         <a class="cs-nav-link" href="/cleaning-sort/deleted-data">削除したデータ</a>
       </nav>
       <p class="cs-user" id="cs-user-name"></p>
-    </aside>
+      <a class="workspace-back" href="/" data-workspace-switch>業務を切り替える</a>
+      <img class="brandlogo" src="/logo.jpg" alt="エンパイアー">
+    </header>
     <main class="cs-main">
-      <h2 id="cs-scan-heading" class="cs-scan-heading">入荷処理</h2>
-      <section class="cs-card cs-scan-card" aria-labelledby="cs-scan-heading">
-        <div class="cs-scan-top">
-          <div class="cs-scan-row">
-            <div class="cs-scan-col cs-scan-left">
+      <div class="cs-split">
+        <div class="cs-pane cs-pane-scan">
+          <h2 id="cs-scan-heading" class="cs-scan-heading">入荷処理</h2>
+          <section class="cs-card cs-scan-card" aria-labelledby="cs-scan-heading">
+            <div class="cs-scan-top">
               <label class="cs-record-date" for="cs-record-date">入荷日
                 <input id="cs-record-date" name="recorded_date" type="date">
               </label>
-            </div>
-            <div class="cs-scan-col cs-scan-right">
-              <p id="cs-scope-note" class="cs-scope-note">顧客を選んでから、必要なら拠点、部署の順に選びます。選んだところまでが範囲になります。</p>
-              <button type="button" id="cs-customer-pick">顧客を選ぶ</button>
-              <button type="button" id="cs-site-pick" hidden>拠点を選ぶ</button>
-              <button type="button" id="cs-department-pick" hidden>部署を選ぶ</button>
-            </div>
-          </div>
-          <div class="cs-scan-row">
-            <div class="cs-scan-col cs-scan-left">
               <form id="cs-scan-form">
                 <label class="cs-barcode-field" for="cs-barcode">
                   <span class="cs-sr-only">バーコード</span>
@@ -58,45 +44,34 @@
                 <button type="button" id="cs-group-clear" hidden>解除</button>
               </form>
             </div>
-            <div id="cs-customer-bar" class="cs-scan-col cs-scan-right cs-customer-bar">
+            <div id="cs-customer-bar" class="cs-customer-bar">
               <p id="cs-customer-name" class="cs-customer-name" hidden></p>
+              <div class="cs-scope-picks">
+                <button type="button" id="cs-customer-pick">顧客を選ぶ</button>
+                <button type="button" id="cs-site-pick" hidden>拠点を選ぶ</button>
+                <button type="button" id="cs-department-pick" hidden>部署を選ぶ</button>
+              </div>
               <div class="cs-scope-clears">
                 <button type="button" id="cs-customer-clear" hidden>解除</button>
-                <button type="button" id="cs-department-clear" hidden>部署を解除</button>
                 <button type="button" id="cs-site-clear" hidden>拠点を解除</button>
+                <button type="button" id="cs-department-clear" hidden>部署を解除</button>
               </div>
             </div>
-          </div>
+            <p id="cs-scope-note" class="cs-scope-note">顧客を選んでから、必要なら拠点、部署の順に選びます。選んだところまでが範囲になります。</p>
+            <div id="cs-result" class="cs-result" hidden></div>
+            <p id="cs-group" class="cs-group" hidden></p>
+            <p id="cs-count" class="cs-count">入荷: —</p>
+            <p id="cs-message" role="status"></p>
+          </section>
         </div>
-        <div id="cs-result" class="cs-result" hidden></div>
-        <p id="cs-group" class="cs-group" hidden></p>
-        <p id="cs-count" class="cs-count">入荷: —</p>
-        <p id="cs-message" role="status"></p>
-      </section>
-
-      <section class="cs-card" aria-labelledby="cs-history-title">
-        <h2 id="cs-history-title">記録した履歴</h2>
-        <div class="cs-table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>日時</th>
-                <th>入荷か出荷か</th>
-                <th>バーコード</th>
-                <th>顧客</th>
-                <th>着用者</th>
-                <th>商品</th>
-                <th>サイズ</th>
-                <th>拠点</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody id="cs-history-rows"></tbody>
-          </table>
+        <div class="cs-pane cs-pane-side">
+          <section class="cs-card" aria-labelledby="cs-history-title">
+            <h2 id="cs-history-title">記録した履歴</h2>
+            <div id="cs-history-rows" class="cs-history-list"></div>
+            <p id="cs-history-empty" class="cs-empty">まだ記録はありません。</p>
+          </section>
         </div>
-        <p id="cs-history-empty" class="cs-empty">まだ記録はありません。</p>
-      </section>
-
+      </div>
     </main>
   </div>
   <div id="cs-customer-popup" class="cs-popup" hidden>
@@ -112,7 +87,7 @@
     </div>
   </div>
   <script src="/workspace-switcher.js?v=20261228_scope_nav"></script>
-  <script src="/cleaning-sort.js?v=20261228_outbound_scope"></script>
+  <script src="/cleaning-sort.js?v=20261229_history_rows"></script>
   <script src="/view-as-banner.js"></script>
 </body>
 </html>

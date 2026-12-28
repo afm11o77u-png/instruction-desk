@@ -150,7 +150,7 @@
         location.replace('/');
         return;
       }
-      $('#ff-user-name').textContent = payload.user.name || '';
+      $('#cs-user-name').textContent = payload.user.name || '';
       await loadList();
       $('#ff-barcode').focus();
     } catch (error) {
