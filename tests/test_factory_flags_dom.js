@@ -9,6 +9,7 @@ const { JSDOM } = require('jsdom')
 
 const ROOT = path.join(__dirname, '..')
 const HTML = fs.readFileSync(path.join(ROOT, 'factory-flags.html'), 'utf8')
+const CSS = fs.readFileSync(path.join(ROOT, 'factory-flags.css'), 'utf8')
 const SRC = fs.readFileSync(path.join(ROOT, 'factory-flags.js'), 'utf8')
 const INDEX = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
 const SWITCHER = fs.readFileSync(path.join(ROOT, 'workspace-switcher.js'), 'utf8')
@@ -121,6 +122,10 @@ function selectedButton(document) {
   assert.ok(HTML.indexOf('工場フラグを設定する') < HTML.indexOf('作業の流れ'))
   assert.ok(HTML.indexOf('作業の流れ') < HTML.indexOf('状態ごとのバーコード'))
   assert.ok(HTML.includes('/factory-flags.js?v=20261228_factory_flags_select'))
+  assert.ok(HTML.includes('/factory-flags.css?v=20261228_deleted_data'))
+  assert.ok(CSS.includes('.ff-heading h1{margin:0 0 4px;font-size:22px;line-height:1.15;letter-spacing:.02em;color:#1f3d52}'))
+  assert.ok(CSS.includes('.ff-main{flex:1;min-width:0;padding:12px 32px 40px}'))
+  assert.ok(CSS.includes('#ff-message{margin:2px 0 0;min-height:0;white-space:pre-wrap}'))
 
   const page = await openPage()
   const { document } = page
