@@ -753,13 +753,13 @@
       return;
     }
     const recordedDate = recordDateValue();
+    $('#cs-barcode').value = '';
+    $('#cs-barcode').focus();
     if (!validRecordDate(recordedDate)) {
       showMessage('日付を確認してください。', 'bad');
       return;
     }
     scanQueue.push({ direction: PAGE_DIRECTION, barcode, recorded_date: recordedDate });
-    $('#cs-barcode').value = '';
-    $('#cs-barcode').focus();
     drainQueue();
   });
 
