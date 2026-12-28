@@ -586,6 +586,10 @@ def _assert_outbound_customer(found, outbound_customer):
     _assert_scope(found, outbound_customer)
 
 
+def _outbound_customer_selected(scope):
+    return _int_or_none((scope or {}).get('customer_id')) is not None
+
+
 def _fill_scope_from_found(scope, found):
     scope = dict(scope or _empty_scope())
     if not _inbound_range_undecided(scope):
@@ -1263,10 +1267,16 @@ def _decide_outbound_range(conn, user_id, found, outbound_customer):
     if _outbound_range_decided(outbound_customer):
         _assert_outbound_customer(found, outbound_customer)
         return outbound_customer
+    selected_id = _int_or_none((outbound_customer or {}).get('customer_id'))
+    found_id = _int_or_none(found.get('customer_id'))
+    if selected_id is not None and found_id != selected_id:
+        raise ValueError(RANGE_MISMATCH)
     inbound = _open_unconfirmed_inbound(conn, found.get('barcode'))
     derived = _scope_from_inbound_record(inbound)
     if not derived:
         raise ValueError(NO_INBOUND_SCOPE)
+    if selected_id is not None and _int_or_none(derived.get('customer_id')) != selected_id:
+        raise ValueError(RANGE_MISMATCH)
     _assert_scope(found, derived)
     _write_scope(conn, 'outbound_customer', user_id, derived)
     return _read_outbound_customer(conn, user_id)
@@ -1921,7 +1931,7 @@ def select_outbound_customer(path, user, customer_id, stock_path):
     try:
         conn.execute('BEGIN IMMEDIATE')
         outbound_customer = _read_outbound_customer(conn, user_id)
-        _require_scope_level(outbound_customer)
+        outbound_customer['level'] = ''
         outbound_customer['customer_id'] = found['id']
         outbound_customer['customer_name'] = found['name']
         outbound_customer['site_id'] = ''
@@ -2347,6 +2357,8 @@ def _empty_outbound_compare():
         matched=False,
         inbound_barcodes=[],
         outbound_barcodes=[],
+        remaining_inbound_count=0,
+        remaining_inbound_barcodes=[],
     )
 
 
@@ -2380,6 +2392,8 @@ def _compare_from_rows(rows):
     outbound_rows = [row for row in rows if row['direction'] == '出荷']
     inbound_barcodes = [row['barcode'] for row in inbound_rows]
     outbound_barcodes = [row['barcode'] for row in outbound_rows]
+    shipped = set(outbound_barcodes)
+    remaining_rows = [row for row in inbound_rows if row['barcode'] not in shipped]
     products = {}
     for row in inbound_rows:
         key = _product_key(row)
@@ -2406,6 +2420,8 @@ def _compare_from_rows(rows):
         matched=_barcodes_matched(inbound_barcodes, outbound_barcodes),
         inbound_barcodes=[_barcode_list_row(row) for row in inbound_rows],
         outbound_barcodes=[_barcode_list_row(row) for row in outbound_rows],
+        remaining_inbound_count=len(remaining_rows),
+        remaining_inbound_barcodes=[_barcode_list_row(row) for row in remaining_rows],
     )
 
 
@@ -2457,12 +2473,13 @@ def outbound_compare(path, user, rental_path=None, stock_path=None, desk=None):
     outbound_customer = _refresh_customer_name(stock_path, _outbound_customer_for_user(path, user))
     payload = _outbound_customer_payload(outbound_customer)
     customer_id = _int_or_none(outbound_customer.get('customer_id'))
-    if customer_id is None or not _outbound_range_decided(outbound_customer):
+    if customer_id is None or not _outbound_customer_selected(outbound_customer):
         payload.update(_empty_outbound_compare())
         return payload
     with closing(_connect(path)) as c:
         rows = _open_records(c, customer_id, rental_path)
-        rows = _rows_in_scope(rows, outbound_customer, rental_path)
+        if _outbound_range_decided(outbound_customer):
+            rows = _rows_in_scope(rows, outbound_customer, rental_path)
         c.commit()
         payload.update(_compare_from_rows(_rows_with_display_names(rows, rental_path, stock_path, desk)))
         return payload

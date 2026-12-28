@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>出荷 | クリーニング仕分け</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/cleaning-sort.css?v=20261228_two_row">
+  <link rel="stylesheet" href="/cleaning-sort.css?v=20261228_outbound_customer">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261228_factory_flags">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -29,7 +29,8 @@
       <p class="cs-user" id="cs-user-name"></p>
     </aside>
     <main class="cs-main">
-      <section class="cs-card cs-scan-card" aria-label="バーコードを記録する">
+      <h2 id="cs-scan-heading" class="cs-scan-heading">出荷処理</h2>
+      <section class="cs-card cs-scan-card" aria-labelledby="cs-scan-heading">
         <div class="cs-scan-top">
           <div class="cs-scan-row">
             <div class="cs-scan-col cs-scan-left">
@@ -39,6 +40,7 @@
             </div>
             <div class="cs-scan-col cs-scan-right">
               <p id="cs-inbound-scope" class="cs-inbound-scope" hidden></p>
+              <button type="button" id="cs-customer-pick">顧客を選ぶ</button>
             </div>
           </div>
           <div class="cs-scan-row">
@@ -87,6 +89,7 @@
           <button type="button" id="cs-outbound-barcodes-open">出荷したバーコード</button>
         </p>
         <h3>未確定の入荷バーコード</h3>
+        <p id="cs-outbound-remaining-count" class="cs-count">入荷: 0点</p>
         <div class="cs-table-wrap">
           <table>
             <thead>
@@ -188,7 +191,7 @@
     </div>
   </div>
   <script src="/workspace-switcher.js?v=20261228_scope_nav"></script>
-  <script src="/cleaning-sort.js?v=20261228_inbound_range"></script>
+  <script src="/cleaning-sort.js?v=20261228_outbound_scope"></script>
   <script src="/view-as-banner.js"></script>
 </body>
 </html>
