@@ -43,13 +43,14 @@ class CleaningSortDomTest(unittest.TestCase):
     def test_python_and_javascript_syntax(self):
         py_compile.compile(str(ROOT / 'cleaning_sort.py'), doraise=True)
         py_compile.compile(str(ROOT / 'server.py'), doraise=True)
-        js = subprocess.run(
-            ['node', '--check', str(ROOT / 'cleaning-sort.js')],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(js.returncode, 0, js.stdout + js.stderr)
+        for name in ('cleaning-sort.js', 'cleaning-sort-delivery-slips.js'):
+            js = subprocess.run(
+                ['node', '--check', str(ROOT / name)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(js.returncode, 0, name + '\n' + js.stdout + js.stderr)
         switcher = subprocess.run(
             ['node', '--check', str(ROOT / 'workspace-switcher.js')],
             cwd=ROOT,

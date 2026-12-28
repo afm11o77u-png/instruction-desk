@@ -139,8 +139,8 @@ class CleaningSortTest(unittest.TestCase):
     def match(self):
         return cleaning_sort.match_customers(self.sort, self.rental, self.stock, self.desk_conn)
 
-    def confirm(self, customer_id=1):
-        return cleaning_sort.confirm(self.sort, self.floor, customer_id, self.rental, self.stock, self.desk_conn)
+    def confirm(self, customer_id=1, delivery_date=None):
+        return cleaning_sort.confirm(self.sort, self.floor, customer_id, self.rental, self.stock, self.desk_conn, delivery_date)
 
     def history_rows(self):
         return cleaning_sort.history(self.sort, self.rental, self.stock, self.desk_conn)['rows']
@@ -909,10 +909,10 @@ class CleaningSortTest(unittest.TestCase):
         self.assertLess(outbound.index('id="cs-scan-heading"'), outbound.index('cs-scan-card'))
         self.assertLess(outbound.index('id="cs-scan-heading"'), outbound.index('class="cs-scan-top"'))
         self.assertNotIn('出荷処理', html)
-        self.assertIn('/cleaning-sort.css?v=20261229_history_table', html)
-        self.assertIn('/cleaning-sort.css?v=20261229_history_table', outbound)
-        self.assertIn('/cleaning-sort.js?v=20261229_history_table', html)
-        self.assertIn('/cleaning-sort.js?v=20261229_history_table', outbound)
+        self.assertIn('/cleaning-sort.css?v=20261229_delivery_slips', html)
+        self.assertIn('/cleaning-sort.css?v=20261229_delivery_slips', outbound)
+        self.assertIn('/cleaning-sort.js?v=20261229_delivery_slips', html)
+        self.assertIn('/cleaning-sort.js?v=20261229_delivery_slips', outbound)
         self.assertIn('id="cs-barcode"', html)
         self.assertIn('id="cs-barcode"', outbound)
         self.assertIn('<span class="cs-sr-only">バーコード</span>', html)
@@ -997,6 +997,7 @@ class CleaningSortTest(unittest.TestCase):
             self.assertLess(nav.index('工場フラグ'), nav.index('返却済にする'))
             self.assertLess(nav.index('返却済にする'), nav.index('バーコード削除'))
             self.assertLess(nav.index('バーコード削除'), nav.index('削除したデータ'))
+            self.assertLess(nav.index('削除したデータ'), nav.index('納品書発行'))
         self.assertIn('id="brandtitle">クリーニング仕分け', factory)
         self.assertIn('<h1>工場フラグ</h1>', factory)
         self.assertIn('href="/factory-flags"', factory)

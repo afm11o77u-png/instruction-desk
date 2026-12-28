@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>納品書発行 | クリーニング仕分け</title>
+  <link rel="icon" href="/favicon.png">
+  <link rel="stylesheet" href="/cleaning-sort.css?v=20261229_delivery_slips">
+  <link rel="stylesheet" href="/workspace-switcher.css?v=20261228_factory_flags">
+  <link rel="stylesheet" href="/view-as.css">
+</head>
+<body class="cs-delivery-slips">
+  <div class="cs-shell">
+    <header class="cs-topbar">
+      <span id="brandtitle">クリーニング仕分け</span>
+      <nav class="cs-nav" aria-label="クリーニング仕分け">
+        <a class="cs-nav-link" href="/cleaning-sort">入荷</a>
+        <a class="cs-nav-link" href="/cleaning-sort/outbound">出荷</a>
+        <a class="cs-nav-link" href="/factory-flags">工場フラグ</a>
+        <a class="cs-nav-link" href="/cleaning-sort/returns">返却済にする</a>
+        <a class="cs-nav-link" href="/cleaning-sort/barcode-delete">バーコード削除</a>
+        <a class="cs-nav-link" href="/cleaning-sort/deleted-data">削除したデータ</a>
+        <a class="cs-nav-link is-current" href="/cleaning-sort/delivery-slips" aria-current="page">納品書発行</a>
+      </nav>
+      <p class="cs-user" id="cs-user-name"></p>
+      <a class="workspace-back" href="/" data-workspace-switch>業務を切り替える</a>
+      <img class="brandlogo" src="/logo.jpg" alt="エンパイアー">
+    </header>
+    <main class="cs-main">
+      <div class="cs-split">
+        <div class="cs-pane cs-pane-scan">
+          <header class="cs-heading">
+            <h1>納品書発行</h1>
+          </header>
+          <section class="cs-card" aria-labelledby="cs-delivery-filter-title">
+            <h2 id="cs-delivery-filter-title">納品日</h2>
+            <div class="cs-delivery-filters">
+              <label for="cs-delivery-slip-date">納品日
+                <input id="cs-delivery-slip-date" name="delivery_date" type="date">
+              </label>
+              <label for="cs-delivery-search">顧客名
+                <input id="cs-delivery-search" type="search" autocomplete="off">
+              </label>
+            </div>
+            <div class="cs-delivery-actions">
+              <button type="button" class="primary" id="cs-delivery-print-all">一括印刷</button>
+              <button type="button" id="cs-delivery-print-checked">チェックした顧客を印刷</button>
+            </div>
+            <p id="cs-message" role="status"></p>
+          </section>
+        </div>
+        <div class="cs-pane cs-pane-side">
+          <section class="cs-card" aria-labelledby="cs-delivery-list-title">
+            <h2 id="cs-delivery-list-title">確定した顧客</h2>
+            <div class="cs-table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th class="cs-delivery-check">チェック</th>
+                    <th>顧客名</th>
+                    <th>納品数</th>
+                  </tr>
+                </thead>
+                <tbody id="cs-delivery-rows"></tbody>
+              </table>
+            </div>
+            <p id="cs-delivery-empty" class="cs-empty">この納品日の確定はありません。</p>
+          </section>
+          <section class="cs-card" id="cs-delivery-detail" hidden aria-labelledby="cs-delivery-detail-title">
+            <h2 id="cs-delivery-detail-title">内訳</h2>
+            <p>
+              <button type="button" id="cs-delivery-print-one">印刷</button>
+            </p>
+            <div class="cs-table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>バーコード</th>
+                    <th>部署名</th>
+                    <th>個人名</th>
+                    <th>商品名</th>
+                    <th>サイズ</th>
+                    <th>入荷か出荷か</th>
+                  </tr>
+                </thead>
+                <tbody id="cs-delivery-detail-rows"></tbody>
+              </table>
+            </div>
+            <p id="cs-delivery-detail-empty" class="cs-empty">この確定の記録はありません。</p>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+  <div id="cs-delivery-print" hidden></div>
+  <script src="/workspace-switcher.js?v=20261228_scope_nav"></script>
+  <script src="/cleaning-sort-delivery-slips.js?v=20261229_delivery_slips"></script>
+  <script src="/view-as-banner.js"></script>
+</body>
+</html>

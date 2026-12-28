@@ -319,6 +319,7 @@ async function openPage(options = {}) {
   const inboundApiCalls = []
   const outboundApiCalls = []
   const outboundCustomerCalls = []
+  const confirmCalls = []
   function openRows() {
     return history.filter((row) => !cancelled.includes(row.id) && !row.confirmed)
   }
@@ -731,6 +732,11 @@ async function openPage(options = {}) {
     }
     if (url === '/api/cleaning-sort/confirm') {
       const body = JSON.parse(init.body)
+      confirmCalls.push(body)
+      const deliveryDate = String(body.delivery_date || '').trim()
+      if (!validRecordDate(deliveryDate)) {
+        return jsonResponse(400, { error: '日付を確認してください。' })
+      }
       const open = history.filter((row) => !cancelled.includes(row.id))
       const inbound = open.filter((row) => row.customer_id === body.customer_id && row.direction === '入荷').map((row) => row.barcode).sort()
       const outboundRows = open.filter((row) => row.customer_id === body.customer_id && row.direction === '出荷').map((row) => row.barcode).sort()
@@ -741,7 +747,7 @@ async function openPage(options = {}) {
         id: confirmations.length + 1,
         customer_id: body.customer_id,
         customer_name: '顧客A',
-        delivery_date: '2026-12-27',
+        delivery_date: deliveryDate,
         confirmed_at: '2026-12-27 18:00:00',
         inbound_count: inbound.length,
         outbound_count: outboundRows.length,
@@ -761,7 +767,7 @@ async function openPage(options = {}) {
   await delay(0)
   await delay(0)
   await delay(0)
-  return { window, document: window.document, records, cancelled, confirms, recordCalls, matchCalls, history, confirmations, counts, group, groupCalls, inboundCustomer, outboundCustomer, customerCalls, outboundCustomerCalls, customerListCalls, inboundApiCalls, outboundApiCalls }
+  return { window, document: window.document, records, cancelled, confirms, recordCalls, matchCalls, confirmCalls, history, confirmations, counts, group, groupCalls, inboundCustomer, outboundCustomer, customerCalls, outboundCustomerCalls, customerListCalls, inboundApiCalls, outboundApiCalls }
 }
 
 function scan(document, barcode) {
@@ -867,11 +873,13 @@ function mixedHistory() {
   assert.ok(inboundNav.indexOf('工場フラグ') < inboundNav.indexOf('返却済にする'))
   assert.ok(inboundNav.indexOf('返却済にする') < inboundNav.indexOf('バーコード削除'))
   assert.ok(inboundNav.indexOf('バーコード削除') < inboundNav.indexOf('削除したデータ'))
+  assert.ok(inboundNav.indexOf('削除したデータ') < inboundNav.indexOf('納品書発行'))
   assert.ok(outboundNav.indexOf('入荷') < outboundNav.indexOf('出荷'))
   assert.ok(outboundNav.indexOf('出荷') < outboundNav.indexOf('工場フラグ'))
   assert.ok(outboundNav.indexOf('工場フラグ') < outboundNav.indexOf('返却済にする'))
   assert.ok(outboundNav.indexOf('返却済にする') < outboundNav.indexOf('バーコード削除'))
   assert.ok(outboundNav.indexOf('バーコード削除') < outboundNav.indexOf('削除したデータ'))
+  assert.ok(outboundNav.indexOf('削除したデータ') < outboundNav.indexOf('納品書発行'))
   assert.ok(!HTML.includes('同じ顧客の未確定分を突き合わせて確定する'))
   assert.ok(!HTML.includes('確定したまとまり'))
   assert.ok(!HTML.includes('id="cs-match-rows"'))
@@ -892,10 +900,10 @@ function mixedHistory() {
   assert.ok(HTML.includes('拠点を解除'))
   assert.ok(HTML.indexOf('id="cs-customer-clear"') < HTML.indexOf('id="cs-site-clear"'))
   assert.ok(HTML.indexOf('id="cs-site-clear"') < HTML.indexOf('id="cs-department-clear"'))
-  assert.ok(HTML.includes('/cleaning-sort.css?v=20261229_history_table'))
-  assert.ok(OUTBOUND_HTML.includes('/cleaning-sort.css?v=20261229_history_table'))
-  assert.ok(HTML.includes('/cleaning-sort.js?v=20261229_history_table'))
-  assert.ok(OUTBOUND_HTML.includes('/cleaning-sort.js?v=20261229_history_table'))
+  assert.ok(HTML.includes('/cleaning-sort.css?v=20261229_delivery_slips'))
+  assert.ok(OUTBOUND_HTML.includes('/cleaning-sort.css?v=20261229_delivery_slips'))
+  assert.ok(HTML.includes('/cleaning-sort.js?v=20261229_delivery_slips'))
+  assert.ok(OUTBOUND_HTML.includes('/cleaning-sort.js?v=20261229_delivery_slips'))
   assert.ok(HTML.includes('class="cs-topbar"'))
   assert.ok(OUTBOUND_HTML.includes('class="cs-topbar"'))
   assert.ok(!HTML.includes('class="cs-sidebar"'))
@@ -971,7 +979,9 @@ function mixedHistory() {
   assert.ok(OUTBOUND_HTML.includes('確定したまとまり'))
   assert.ok(OUTBOUND_HTML.includes('id="cs-customer-pick"'))
   assert.ok(OUTBOUND_HTML.includes('id="cs-outbound-remaining-count"'))
-  assert.ok(!OUTBOUND_HTML.includes('納品書'))
+  assert.ok(OUTBOUND_HTML.includes('href="/cleaning-sort/delivery-slips"'))
+  assert.ok(OUTBOUND_HTML.includes('id="cs-delivery-date"'))
+  assert.ok(OUTBOUND_HTML.indexOf('id="cs-delivery-date"') < OUTBOUND_HTML.indexOf('id="cs-match-rows"'))
   assert.ok(OUTBOUND_HTML.includes('id="cs-inbound-scope"'))
   assert.ok(OUTBOUND_HTML.includes('出荷したバーコード'))
   assert.ok(OUTBOUND_HTML.indexOf('id="cs-barcode"') < OUTBOUND_HTML.indexOf('id="cs-customer-clear"'))
@@ -988,7 +998,7 @@ function mixedHistory() {
   assert.strictEqual(document.querySelector('a.cs-nav-link[href="/cleaning-sort"]').getAttribute('aria-current'), 'page')
   assert.strictEqual(document.querySelector('a.cs-nav-link[href="/cleaning-sort/outbound"]').textContent, '出荷')
   assert.strictEqual(document.querySelector('a.cs-nav-link[href="/factory-flags"]').textContent, '工場フラグ')
-  assert.deepStrictEqual([...document.querySelectorAll('a.cs-nav-link')].map((link) => link.textContent), ['入荷', '出荷', '工場フラグ', '返却済にする', 'バーコード削除', '削除したデータ'])
+  assert.deepStrictEqual([...document.querySelectorAll('a.cs-nav-link')].map((link) => link.textContent), ['入荷', '出荷', '工場フラグ', '返却済にする', 'バーコード削除', '削除したデータ', '納品書発行'])
   assert.strictEqual(document.querySelectorAll('input[name="cs-direction"]').length, 0)
   assert.strictEqual(document.getElementById('cs-barcode').disabled, false)
   assert.ok(document.getElementById('cs-group-start'))
@@ -1047,7 +1057,7 @@ function mixedHistory() {
   assertScanLayout(outboundPage.document, '出荷日')
   assert.strictEqual(outboundPage.document.querySelector('a.cs-nav-link[href="/cleaning-sort/outbound"]').getAttribute('aria-current'), 'page')
   assert.strictEqual(outboundPage.document.querySelector('a.cs-nav-link[href="/factory-flags"]').textContent, '工場フラグ')
-  assert.deepStrictEqual([...outboundPage.document.querySelectorAll('a.cs-nav-link')].map((link) => link.textContent), ['入荷', '出荷', '工場フラグ', '返却済にする', 'バーコード削除', '削除したデータ'])
+  assert.deepStrictEqual([...outboundPage.document.querySelectorAll('a.cs-nav-link')].map((link) => link.textContent), ['入荷', '出荷', '工場フラグ', '返却済にする', 'バーコード削除', '削除したデータ', '納品書発行'])
   assert.strictEqual(outboundPage.document.querySelectorAll('input[name="cs-direction"]').length, 0)
   assert.strictEqual(outboundPage.document.getElementById('cs-group-start'), null)
   assert.ok(outboundPage.document.getElementById('cs-customer-pick'))
@@ -1061,6 +1071,7 @@ function mixedHistory() {
   assert.ok(outboundPage.outboundApiCalls.includes('/api/cleaning-sort/outbound-customer'))
   assert.ok(outboundPage.document.getElementById('cs-count').textContent.includes('未確定の出荷: 0点'))
   assert.strictEqual(outboundPage.document.getElementById('cs-record-date').value, todayValue())
+  assert.strictEqual(outboundPage.document.getElementById('cs-delivery-date').value, todayValue())
   assert.ok(outboundPage.document.querySelector('label[for="cs-record-date"]').textContent.includes('出荷日'))
   assert.ok(!outboundPage.document.getElementById('cs-history-rows').textContent.includes('UNIT001'))
   await delay(0)
@@ -1127,11 +1138,27 @@ function mixedHistory() {
   const matchedShirt = outboundPage.document.querySelector('#cs-match-rows [data-customer-id="1"] [data-product-name="白衣"]')
   assert.ok(matchedShirt.textContent.includes('2'))
   assert.ok(matchedShirt.textContent.includes('◎'))
+  outboundPage.document.getElementById('cs-delivery-date').value = ''
   matchButton.click()
   await delay(0)
   await delay(0)
   await delay(20)
-  assert.ok(outboundPage.document.getElementById('cs-confirm-rows').textContent.includes('2026-12-27'))
+  assert.strictEqual(outboundPage.confirmCalls.length, 0)
+  assert.strictEqual(outboundPage.document.getElementById('cs-match-message').textContent, '日付を確認してください。')
+  outboundPage.document.getElementById('cs-delivery-date').value = '2026-02-30'
+  matchButton.click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(outboundPage.confirmCalls.length, 0)
+  outboundPage.document.getElementById('cs-delivery-date').value = '2026-12-30'
+  matchButton.click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(outboundPage.confirmCalls.length, 1)
+  assert.strictEqual(outboundPage.confirmCalls[0].delivery_date, '2026-12-30')
+  assert.ok(outboundPage.document.getElementById('cs-confirm-rows').textContent.includes('2026-12-30'))
   assert.ok(outboundPage.document.getElementById('cs-match-message').textContent.includes('納品日'))
   assert.strictEqual(historyItems(outboundPage.document).length, 0)
 

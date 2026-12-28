@@ -2788,7 +2788,7 @@ def _records_by_ids(conn, record_ids):
     ).fetchall()
 
 
-def confirm(path, user, customer_id, rental_path=None, stock_path=None, desk=None):
+def confirm(path, user, customer_id, rental_path=None, stock_path=None, desk=None, delivery_date=None):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
     try:
@@ -2796,7 +2796,10 @@ def confirm(path, user, customer_id, rental_path=None, stock_path=None, desk=Non
     except (TypeError, ValueError):
         raise ValueError('確定する顧客を確認してください。')
     now = _now()
-    delivery_date = _today()
+    if delivery_date is None:
+        delivery_date = _today()
+    else:
+        delivery_date = _parse_record_date(delivery_date)
     conn = _connect_immediate(path)
     try:
         conn.execute('BEGIN IMMEDIATE')
@@ -2878,6 +2881,67 @@ def confirmations(path):
     with closing(_connect(path)) as c:
         rows = c.execute('SELECT * FROM confirmations ORDER BY id DESC').fetchall()
         return [dict(row) for row in rows]
+
+
+def delivery_slips(path, user, delivery_date=None):
+    if not can_open(user):
+        raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+    day = _today() if delivery_date in (None, '') else _parse_record_date(delivery_date)
+    with closing(_connect(path)) as conn:
+        rows = conn.execute(
+            'SELECT id, customer_id, customer_name, delivery_date, outbound_count '
+            'FROM confirmations WHERE delivery_date=? ORDER BY id',
+            (day,),
+        ).fetchall()
+        return dict(
+            delivery_date=day,
+            today=_today(),
+            rows=[
+                dict(
+                    confirmation_id=row['id'],
+                    customer_id=_int_or_none(row['customer_id']),
+                    customer_name=_text(row['customer_name']),
+                    delivery_date=_text(row['delivery_date']),
+                    outbound_count=int(row['outbound_count'] or 0),
+                )
+                for row in rows
+            ],
+        )
+
+
+def delivery_slip_detail(path, user, confirmation_id):
+    if not can_open(user):
+        raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+    ident = _int_or_none(confirmation_id)
+    if ident is None:
+        raise ValueError('確定を確認してください。')
+    with closing(_connect(path)) as conn:
+        confirmation = conn.execute('SELECT * FROM confirmations WHERE id=?', (ident,)).fetchone()
+        if not confirmation:
+            raise ValueError('確定を確認してください。')
+        records = conn.execute(
+            'SELECT barcode, department, wearer_name, product_name, size, direction '
+            'FROM records WHERE confirmation_id=? AND cancelled=0 ORDER BY id',
+            (ident,),
+        ).fetchall()
+        return dict(
+            confirmation_id=confirmation['id'],
+            customer_id=_int_or_none(confirmation['customer_id']),
+            customer_name=_text(confirmation['customer_name']),
+            delivery_date=_text(confirmation['delivery_date']),
+            outbound_count=int(confirmation['outbound_count'] or 0),
+            rows=[
+                dict(
+                    barcode=_text(row['barcode']),
+                    department=_text(row['department']) if 'department' in row.keys() else '',
+                    wearer_name=_text(row['wearer_name']),
+                    product_name=_text(row['product_name']),
+                    size=_text(row['size']),
+                    direction=_text(row['direction']),
+                )
+                for row in records
+            ],
+        )
 
 
 def factory_flag_of(path, barcode):
