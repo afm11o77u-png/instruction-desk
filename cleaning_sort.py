@@ -1518,18 +1518,52 @@ def backfill_factory_flags_from_legacy(path, rental_path):
         return 0
     finally:
         rental_conn.close()
-    saved = 0
+    pending = []
+    seen = set()
     for row in rows:
         barcode = _text(row['barcode'])
-        if not barcode:
+        if not barcode or barcode in seen:
             continue
-        if seed_factory_flag_if_missing(
-            path,
-            barcode,
-            _legacy_status_from_payload(row['payload']),
-        ):
+        seen.add(barcode)
+        pending.append((barcode, _legacy_status_from_payload(row['payload'])))
+    if not pending:
+        return 0
+    with closing(_connect(path)) as c:
+        existing = {
+            _text(row['barcode'])
+            for row in c.execute('SELECT barcode FROM factory_flags')
+        }
+    missing = [(barcode, status) for barcode, status in pending if barcode not in existing]
+    if not missing:
+        return 0
+    conn = _connect_immediate(path)
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        existing_now = {
+            _text(row['barcode'])
+            for row in conn.execute('SELECT barcode FROM factory_flags')
+        }
+        now = _now()
+        saved = 0
+        for barcode, status in missing:
+            if barcode in existing_now:
+                continue
+            conn.execute(
+                'INSERT INTO factory_flags(barcode, status, product_name, updated_at) VALUES(?,?,?,?)',
+                (barcode, factory_flag_from_legacy_status(status), '', now),
+            )
+            existing_now.add(barcode)
             saved += 1
-    return saved
+        conn.execute('COMMIT')
+        return saved
+    except Exception:
+        try:
+            conn.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
 
 
 def current_factory_flags_for_barcodes(path, rental_path, barcodes):
