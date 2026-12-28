@@ -203,8 +203,16 @@
     return '';
   }
 
-  function outboundRangeDecided(scope) {
+  function outboundCustomerSelected(scope) {
     return !!(scope && scope.customer_id != null);
+  }
+
+  function outboundRangeDecided(scope) {
+    if (!outboundCustomerSelected(scope)) return false;
+    if (scope.level === 'customer') return true;
+    if (scope.level === 'site') return !!scope.site_id;
+    if (scope.level === 'department') return !!scope.site_id && !!scope.department;
+    return false;
   }
 
   function renderCustomer() {
@@ -222,17 +230,18 @@
     bar.hidden = false;
     const scope = currentScope();
     if (OUTBOUND_PAGE) {
+      const selected = outboundCustomerSelected(scope);
       const decided = outboundRangeDecided(scope);
       if (inboundScope) {
         const label = decided ? inboundScopeLabel(scope.level) : '';
         inboundScope.hidden = !label;
         inboundScope.textContent = label;
       }
-      if (pick) pick.hidden = decided;
-      const customerName = decided ? (scope.customer_name || '—') : '';
+      if (pick) pick.hidden = selected;
+      const customerName = selected ? (scope.customer_name || '—') : '';
       name.hidden = !customerName;
       name.textContent = customerName;
-      clear.hidden = !decided;
+      clear.hidden = !selected;
       return;
     }
     if (!pick) return;
@@ -360,9 +369,9 @@
     if (!OUTBOUND_PAGE) return;
     const card = $('#cs-outbound-compare');
     if (!card) return;
-    const decided = outboundRangeDecided(outboundScope);
-    card.hidden = !decided;
-    if (!decided) {
+    const selected = outboundCustomerSelected(outboundScope);
+    card.hidden = !selected;
+    if (!selected) {
       outboundCompare = null;
       closeOutboundBarcodesPopup();
       return;
@@ -544,7 +553,7 @@
   async function loadOutboundCompare() {
     if (!OUTBOUND_PAGE) return;
     const seq = ++compareSeq;
-    if (!outboundRangeDecided(outboundScope)) {
+    if (!outboundCustomerSelected(outboundScope)) {
       outboundCompare = null;
       renderOutboundCompare();
       return;

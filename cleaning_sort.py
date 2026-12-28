@@ -583,12 +583,11 @@ def _assert_inbound_customer(found, inbound_customer):
 
 
 def _assert_outbound_customer(found, outbound_customer):
-    customer_id = _int_or_none(found.get('customer_id'))
-    if customer_id is None:
-        raise ValueError(NEED_CUSTOMER)
-    baseline_id = _int_or_none((outbound_customer or {}).get('customer_id'))
-    if baseline_id is not None and customer_id != baseline_id:
-        raise ValueError(RANGE_MISMATCH)
+    _assert_scope(found, outbound_customer)
+
+
+def _outbound_customer_selected(scope):
+    return _int_or_none((scope or {}).get('customer_id')) is not None
 
 
 def _fill_scope_from_found(scope, found):
@@ -1261,18 +1260,24 @@ def _scope_from_inbound_record(row):
 
 
 def _outbound_range_decided(scope):
-    return _int_or_none((scope or {}).get('customer_id')) is not None
+    return _scope_complete(scope)
 
 
 def _decide_outbound_range(conn, user_id, found, outbound_customer):
     if _outbound_range_decided(outbound_customer):
         _assert_outbound_customer(found, outbound_customer)
         return outbound_customer
+    selected_id = _int_or_none((outbound_customer or {}).get('customer_id'))
+    found_id = _int_or_none(found.get('customer_id'))
+    if selected_id is not None and found_id != selected_id:
+        raise ValueError(RANGE_MISMATCH)
     inbound = _open_unconfirmed_inbound(conn, found.get('barcode'))
     derived = _scope_from_inbound_record(inbound)
     if not derived:
         raise ValueError(NO_INBOUND_SCOPE)
-    _assert_outbound_customer(found, derived)
+    if selected_id is not None and _int_or_none(derived.get('customer_id')) != selected_id:
+        raise ValueError(RANGE_MISMATCH)
+    _assert_scope(found, derived)
     _write_scope(conn, 'outbound_customer', user_id, derived)
     return _read_outbound_customer(conn, user_id)
 
@@ -1926,7 +1931,7 @@ def select_outbound_customer(path, user, customer_id, stock_path):
     try:
         conn.execute('BEGIN IMMEDIATE')
         outbound_customer = _read_outbound_customer(conn, user_id)
-        outbound_customer['level'] = 'customer'
+        outbound_customer['level'] = ''
         outbound_customer['customer_id'] = found['id']
         outbound_customer['customer_name'] = found['name']
         outbound_customer['site_id'] = ''
@@ -2420,17 +2425,61 @@ def _compare_from_rows(rows):
     )
 
 
+def _row_site_id(row, rental_path=None):
+    keys = row.keys()
+    stored = _text(row['site_id']) if 'site_id' in keys else ''
+    if stored:
+        return stored
+    try:
+        site_id, _department = _barcode_site_department(rental_path, row['barcode'])
+    except Exception:
+        return ''
+    return site_id
+
+
+def _row_department(row, rental_path=None):
+    keys = row.keys()
+    stored = _text(row['department']) if 'department' in keys else ''
+    if stored:
+        return stored
+    try:
+        _site_id, department = _barcode_site_department(rental_path, row['barcode'])
+    except Exception:
+        return ''
+    return department
+
+
+def _rows_in_scope(rows, scope, rental_path=None):
+    level = (scope or {}).get('level')
+    site_id = _text((scope or {}).get('site_id'))
+    department = _text((scope or {}).get('department'))
+    if level not in ('site', 'department') or not site_id:
+        return list(rows)
+    matched = []
+    for row in rows:
+        row_site = _row_site_id(row, rental_path)
+        if row_site != site_id:
+            continue
+        if level == 'department':
+            if not department or _row_department(row, rental_path) != department:
+                continue
+        matched.append(row)
+    return matched
+
+
 def outbound_compare(path, user, rental_path=None, stock_path=None, desk=None):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
     outbound_customer = _refresh_customer_name(stock_path, _outbound_customer_for_user(path, user))
     payload = _outbound_customer_payload(outbound_customer)
     customer_id = _int_or_none(outbound_customer.get('customer_id'))
-    if customer_id is None or not _outbound_range_decided(outbound_customer):
+    if customer_id is None or not _outbound_customer_selected(outbound_customer):
         payload.update(_empty_outbound_compare())
         return payload
     with closing(_connect(path)) as c:
         rows = _open_records(c, customer_id, rental_path)
+        if _outbound_range_decided(outbound_customer):
+            rows = _rows_in_scope(rows, outbound_customer, rental_path)
         c.commit()
         payload.update(_compare_from_rows(_rows_with_display_names(rows, rental_path, stock_path, desk)))
         return payload
