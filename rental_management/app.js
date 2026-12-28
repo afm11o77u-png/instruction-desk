@@ -4110,7 +4110,7 @@
     const visible = sortLoanRows(
       rosterStatusTab === 'unreturned' ? unreturned : rosterStatusTab === 'returned' ? returned : inUse,
       rosterDialogSort,
-      (loan) => productLabel(loan.customer_product_id, loan.product_id, loan.contract_display_name, loan.custom_item_name),
+      loanProductSortName,
     );
     const emptyText = rosterStatusTab === 'unreturned'
       ? '未返却の制服はありません。'
@@ -4161,7 +4161,7 @@
           return `<tr class="${kind === 'in_use' ? '' : 'uniform-row-muted'}">
             ${checkCell}
             <td>${esc(l.barcode)}${statusBadge}${retiredInUseNote}</td>
-            <td class="wrap">${esc(productLabel(l.customer_product_id, l.product_id, l.contract_display_name, l.custom_item_name))}</td>
+            <td class="wrap">${esc(uniformListProductName(l.customer_product_id, l.product_id, l.contract_display_name, l.custom_item_name))}</td>
             <td>${sizeWithBadge(l.size, l.customer_product_id, l.custom_item_key)}</td>
             <td><span class="badge">${esc(serviceType || '—')}</span></td>
             <td>${esc(loanFactoryFlagLabel(l))}</td>
