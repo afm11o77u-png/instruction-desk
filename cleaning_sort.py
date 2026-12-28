@@ -2912,6 +2912,15 @@ def _factory_flag_from_path(path, barcode):
         return _factory_flag_of(c, barcode)
 
 
+def _factory_flag_barcode_info(rental_path, stock_path, desk, barcode):
+    if not rental_path:
+        return None
+    try:
+        return lookup_barcode(rental_path, stock_path, desk, barcode)
+    except ValueError:
+        return None
+
+
 def factory_flag_list(path, rental_path=None, stock_path=None, desk=None, user=None):
     if user is not None and not can_open(user):
         raise PermissionError('ログインしてから工場フラグを開いてください。')
@@ -2931,13 +2940,20 @@ def factory_flag_list(path, rental_path=None, stock_path=None, desk=None, user=N
     groups = {status: [] for status in FACTORY_FLAG_STATES}
     cleaned = []
     for item in items:
+        found = _factory_flag_barcode_info(rental_path, stock_path, desk, item.get('barcode'))
         row = dict(
             barcode=item.get('barcode') or '',
+            customer_name=(found or {}).get('customer_name') or '',
+            site_name=(found or {}).get('site_name') or '',
+            department=(found or {}).get('department') or '',
+            wearer_name=(found or {}).get('wearer_name') or '',
             product_name=item.get('product_name') or '',
+            size=(found or {}).get('size') or '',
             factory_flag=_normalize_factory_flag(item.get('factory_flag')),
         )
         cleaned.append(row)
         groups[row['factory_flag']].append(row)
+    cleaned.sort(key=lambda row: row['barcode'])
     return dict(rows=cleaned, groups=groups, states=list(FACTORY_FLAG_STATES), flow=FACTORY_FLAG_FLOW)
 
 

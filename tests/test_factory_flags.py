@@ -138,7 +138,11 @@ class FactoryFlagsTest(unittest.TestCase):
         self.assertEqual([row['barcode'] for row in listed['rows']], ['UNIT001'])
         self.assertEqual(listed['rows'][0]['factory_flag'], '工場入荷')
         self.assertEqual(listed['rows'][0]['product_name'], '白衣')
-        self.assertNotIn('customer_name', listed['rows'][0])
+        self.assertEqual(listed['rows'][0]['customer_name'], '顧客A')
+        self.assertEqual(listed['rows'][0]['site_name'], '札幌店')
+        self.assertEqual(listed['rows'][0]['department'], '')
+        self.assertEqual(listed['rows'][0]['wearer_name'], '着用者A')
+        self.assertEqual(listed['rows'][0]['size'], 'M')
 
     def test_new_outbound_sets_customer(self):
         item = self.setup_in_use()
@@ -319,10 +323,11 @@ class FactoryFlagsTest(unittest.TestCase):
         inbound = (ROOT / 'cleaning-sort.html').read_text(encoding='utf-8')
         outbound = (ROOT / 'cleaning-sort-outbound.html').read_text(encoding='utf-8')
         self.assertIn('履歴無し → 工場入荷 → 染み抜き → 染み抜き完了 → 修理中 → 修理完了または破損交換 → 客先', html)
-        self.assertNotIn('顧客名', html)
+        self.assertIn('バーコード一覧', html)
+        self.assertNotIn('状態ごとのバーコード', html)
         self.assertIn('id="brandtitle">クリーニング仕分け', html)
         self.assertIn('<h1>工場フラグ</h1>', html)
-        self.assertIn('/factory-flags.css?v=20261229_ink_layout', html)
+        self.assertIn('/factory-flags.css?v=20261229_barcode_list', html)
         self.assertIn('/cleaning-sort.css?v=20261229_history_table', html)
         css = (ROOT / 'factory-flags.css').read_text(encoding='utf-8')
         shared = (ROOT / 'cleaning-sort.css').read_text(encoding='utf-8')
@@ -453,7 +458,8 @@ class FactoryFlagsHTTPTest(unittest.TestCase):
             self.assertIn('クリーニング仕分け', page)
             self.assertIn('業務を切り替える', page)
             self.assertIn('履歴無し → 工場入荷 → 染み抜き → 染み抜き完了 → 修理中 → 修理完了または破損交換 → 客先', page)
-            self.assertNotIn('顧客名', page)
+            self.assertIn('バーコード一覧', page)
+            self.assertNotIn('状態ごとのバーコード', page)
             self.assertIn('href="/cleaning-sort"', page)
             self.assertIn('href="/cleaning-sort/outbound"', page)
             self.assertIn('href="/factory-flags"', page)
@@ -476,7 +482,9 @@ class FactoryFlagsHTTPTest(unittest.TestCase):
         listed = json.loads(body)
         self.assertEqual(listed['rows'][0]['barcode'], 'UNIT001')
         self.assertEqual(listed['rows'][0]['factory_flag'], '修理中')
-        self.assertNotIn('customer_name', listed['rows'][0])
+        self.assertEqual(listed['rows'][0]['customer_name'], '顧客A')
+        self.assertEqual(listed['rows'][0]['wearer_name'], '着用者A')
+        self.assertEqual(listed['rows'][0]['size'], 'M')
 
 
 if __name__ == '__main__':
