@@ -329,6 +329,8 @@ class FactoryFlagsTest(unittest.TestCase):
         nav = html[html.index('<nav class="cs-nav"'):html.index('</nav>')]
         self.assertLess(nav.index('入荷'), nav.index('出荷'))
         self.assertLess(nav.index('出荷'), nav.index('工場フラグ'))
+        self.assertLess(nav.index('工場フラグ'), nav.index('返却済にする'))
+        self.assertLess(nav.index('返却済にする'), nav.index('バーコード削除'))
         self.assertFalse((ROOT / 'stock-desk' / 'factory-flags.html').exists())
         self.assertNotIn('factory_flag', (ROOT / 'stock-desk' / 'server.py').read_text(encoding='utf-8'))
 

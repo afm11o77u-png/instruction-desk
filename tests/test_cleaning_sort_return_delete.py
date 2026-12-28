@@ -1,0 +1,458 @@
+"""クリーニング仕分け: 返却済にする・バーコード削除（ダミーデータのみ）。"""
+import json
+import sqlite3
+import tempfile
+import threading
+import unittest
+from datetime import date
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+import cleaning_sort
+import rental_management
+import server
+import web_requests
+from rental_management import service as rental
+
+ROOT = Path(__file__).resolve().parents[1]
+NAV = ['入荷', '出荷', '工場フラグ', '返却済にする', 'バーコード削除']
+
+
+class CleaningSortReturnDeleteTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.sort = self.root / 'cleaning_sort.sqlite3'
+        self.rental = self.root / 'rental.sqlite3'
+        self.stock = self.root / 'stock.sqlite3'
+        self.desk = self.root / 'desk.sqlite3'
+        cleaning_sort.initialize(self.sort)
+        rental.initialize(self.rental)
+        with sqlite3.connect(self.stock) as stock:
+            stock.executescript("""
+            CREATE TABLE customers(id INTEGER, name TEXT, active INTEGER, kana TEXT DEFAULT '');
+            CREATE TABLE products(id INTEGER, code TEXT, name TEXT, color TEXT, active INTEGER, merged_into_id INTEGER, category TEXT);
+            CREATE TABLE product_sizes(id INTEGER, product_id INTEGER, label TEXT, sort_order INTEGER);
+            CREATE TABLE customer_products(id INTEGER, customer_id INTEGER, product_id INTEGER, embroidery TEXT, active INTEGER);
+            INSERT INTO customers(id, name, active) VALUES(1, '顧客A', 1);
+            INSERT INTO products VALUES(1, 'A01', '白衣', '白', 1, NULL, '制服');
+            INSERT INTO product_sizes VALUES(1, 1, 'M', 1);
+            INSERT INTO customer_products VALUES(10, 1, 1, '刺繍', 1);
+            """)
+        self.desk_conn = sqlite3.connect(self.desk)
+        self.desk_conn.row_factory = sqlite3.Row
+        web_requests.schema(self.desk_conn)
+        self.desk_conn.execute(
+            "UPDATE web_request_org_settings SET payload=? WHERE id=1",
+            (json.dumps({
+                'nodes': [
+                    {'id': 'co1', 'kind': 'company', 'name': '顧客A', 'customer_id': 1, 'parent_id': None},
+                    {'id': 'site1', 'kind': 'site', 'name': '札幌店', 'customer_id': 1, 'parent_id': 'co1'},
+                ],
+                'customer_scopes': [],
+                'staff_scopes': [],
+            }, ensure_ascii=False),),
+        )
+        self.desk_conn.commit()
+        self.owner = dict(id=1, name='検証者', role='owner', manage=0, must_change=0)
+        self.floor = dict(id=2, name='現場担当', role='floor', manage=0, must_change=0)
+        for user in (self.owner, self.floor):
+            cleaning_sort.set_inbound_level(self.sort, user, 'customer', self.stock)
+            cleaning_sort.set_outbound_level(self.sort, user, 'customer', self.stock)
+        self.data = dict(
+            customers=[dict(id=1, name='顧客A')],
+            products=[dict(id=1, code='A01', name='白衣', color='白', sizes=['M'])],
+            handles=[dict(id=10, customer_id=1, product_id=1, embroidery='刺繍')],
+            sites=[dict(id='site1', customer_id=1, name='札幌店')],
+            presets=[],
+        )
+
+    def tearDown(self):
+        self.desk_conn.close()
+        self.temp.cleanup()
+
+    def save(self, body):
+        return rental.save(self.rental, self.data, self.owner, body)['id']
+
+    def setup_in_use(self, barcode='UNIT001', wearer_name='着用者A', employee_code='EMP01', service_type='レンタル'):
+        contract = self.save(dict(entity='contract', customer_id=1, name='通常契約', kind='個人レンタル', start_date='2026-01-01', end_date='', active=True, service_type=service_type, lines=[dict(customer_product_id=10, quantity=3)]))
+        wearer = self.save(dict(entity='wearer', customer_id=1, employee_code=employee_code, name=wearer_name, status='在籍', contract_id=contract, site_id='site1', department=''))
+        unit = self.save(dict(entity='unit', customer_id=1, barcode=barcode, customer_product_id=10, size='M', status='待機'))
+        action = 'assign' if service_type in ('CL', 'クリーニングのみ') else 'issue'
+        loan = self.save(dict(entity='loan', action=action, unit_id=unit, wearer_id=wearer, contract_id=contract, issued_date='2026-11-01'))
+        return dict(contract=contract, wearer=wearer, unit=unit, loan=loan, barcode=barcode)
+
+    def unit_row(self, barcode):
+        with sqlite3.connect(self.rental) as conn:
+            conn.row_factory = sqlite3.Row
+            return dict(conn.execute('SELECT * FROM units WHERE barcode=?', (barcode,)).fetchone())
+
+    def loan_row(self, loan_id):
+        with sqlite3.connect(self.rental) as conn:
+            conn.row_factory = sqlite3.Row
+            return dict(conn.execute('SELECT * FROM loans WHERE id=?', (loan_id,)).fetchone())
+
+    def history_count(self):
+        return len(cleaning_sort.history(self.sort)['rows'])
+
+    def mark_returned(self, barcode, user=None):
+        return cleaning_sort.mark_returned(self.sort, self.rental, self.stock, self.desk_conn, user or self.floor, barcode)
+
+    def mark_deleted(self, barcode, user=None):
+        return cleaning_sort.mark_deleted(self.sort, self.rental, self.stock, self.desk_conn, user or self.floor, barcode)
+
+    def test_menu_pages_and_no_new_workspace(self):
+        switcher = (ROOT / 'workspace-switcher.js').read_text(encoding='utf-8')
+        index = (ROOT / 'index.html').read_text(encoding='utf-8')
+        self.assertIn("['cleaning','クリーニング仕分け'", switcher)
+        self.assertNotIn("['returns','返却済にする'", switcher)
+        self.assertNotIn("['barcode-delete','バーコード削除'", switcher)
+        self.assertNotIn('data-workspace="returns"', index)
+        self.assertNotIn('data-workspace="barcode-delete"', index)
+        pages = {
+            'cleaning-sort.html': '入荷',
+            'cleaning-sort-outbound.html': '出荷',
+            'factory-flags.html': '工場フラグ',
+            'cleaning-sort-returns.html': '返却済にする',
+            'cleaning-sort-barcode-delete.html': 'バーコード削除',
+        }
+        for name, current in pages.items():
+            html = (ROOT / name).read_text(encoding='utf-8')
+            nav = html[html.index('<nav class="cs-nav"'):html.index('</nav>')]
+            labels = [part.split('>')[-1] for part in nav.split('</a>') if 'cs-nav-link' in part]
+            self.assertEqual(labels, NAV, name)
+            self.assertIn('href="/cleaning-sort/returns"', html)
+            self.assertIn('href="/cleaning-sort/barcode-delete"', html)
+            self.assertIn('>' + current + '</a>', nav)
+        returns = (ROOT / 'cleaning-sort-returns.html').read_text(encoding='utf-8')
+        deleted = (ROOT / 'cleaning-sort-barcode-delete.html').read_text(encoding='utf-8')
+        self.assertIn('<h1>返却済にする</h1>', returns)
+        self.assertIn('<h1>バーコード削除</h1>', deleted)
+        self.assertNotIn('まとめて抹消', returns)
+        self.assertNotIn('まとめて抹消', deleted)
+        source = (ROOT / 'cleaning_sort.py').read_text(encoding='utf-8')
+        self.assertNotIn('purge_deleted', source)
+        self.assertNotIn('3か月', source)
+        self.assertFalse((ROOT / 'stock-desk' / 'cleaning-sort-returns.html').exists())
+        self.assertNotIn('mark_returned', (ROOT / 'stock-desk' / 'server.py').read_text(encoding='utf-8'))
+
+    def test_in_use_barcode_becomes_returned(self):
+        item = self.setup_in_use()
+        cleaning_sort.factory_flag_set(self.sort, self.rental, self.stock, self.desk_conn, self.floor, item['barcode'], '修理中')
+        with sqlite3.connect(self.rental) as conn:
+            conn.execute('UPDATE units SET relabel_needed=1 WHERE id=?', (item['unit'],))
+            conn.commit()
+        before_history = self.history_count()
+        saved = self.mark_returned(item['barcode'])
+        self.assertEqual(saved['message'], '返却済にしました。')
+        self.assertEqual(saved['barcode'], 'UNIT001')
+        self.assertEqual(saved['product_name'], '白衣')
+        unit = self.unit_row(item['barcode'])
+        loan = self.loan_row(item['loan'])
+        self.assertEqual(loan['returned_date'], date.today().isoformat())
+        self.assertEqual(int(unit['unreturned'] or 0), 0)
+        self.assertEqual(unit['status'], '待機')
+        self.assertEqual(int(unit['relabel_needed'] or 0), 1)
+        self.assertEqual(int(unit['deleted'] or 0), 0)
+        self.assertEqual(cleaning_sort.factory_flag_of(self.sort, item['barcode']), '修理中')
+        self.assertEqual(self.history_count(), before_history)
+
+    def test_unreturned_barcode_gets_return_date_and_clears_flag(self):
+        item = self.setup_in_use()
+        rental.save(self.rental, self.data, self.owner, dict(entity='loan', action='mark_unreturned', id=item['loan'], version=1))
+        self.assertEqual(int(self.unit_row(item['barcode'])['unreturned'] or 0), 1)
+        saved = self.mark_returned(item['barcode'])
+        self.assertEqual(saved['message'], '返却済にしました。')
+        unit = self.unit_row(item['barcode'])
+        loan = self.loan_row(item['loan'])
+        self.assertEqual(loan['returned_date'], date.today().isoformat())
+        self.assertEqual(int(unit['unreturned'] or 0), 0)
+        found = cleaning_sort.lookup_barcode(self.rental, self.stock, self.desk_conn, item['barcode'])
+        self.assertIn(cleaning_sort.RETURNED, found['reasons'])
+        self.assertNotIn(cleaning_sort.UNRETURNED, found['reasons'])
+
+    def test_wearer_assignment_is_returned_like_loan(self):
+        item = self.setup_in_use(barcode='UNITCL1', service_type='CL')
+        saved = self.mark_returned(item['barcode'])
+        self.assertEqual(saved['message'], '返却済にしました。')
+        loan = self.loan_row(item['loan'])
+        self.assertEqual(loan['returned_date'], date.today().isoformat())
+        self.assertEqual(int(self.unit_row(item['barcode'])['unreturned'] or 0), 0)
+
+    def test_already_returned_is_unchanged(self):
+        item = self.setup_in_use()
+        loan = rental.get(self.rental, self.data, dict(entity='loans', id=item['loan']))['rows'][0]
+        rental.save(self.rental, self.data, self.owner, dict(entity='loan', action='return', id=item['loan'], version=loan['version'], returned_date='2026-11-11'))
+        before_unit = self.unit_row(item['barcode'])
+        before_loan = self.loan_row(item['loan'])
+        with self.assertRaises(ValueError) as err:
+            self.mark_returned(item['barcode'])
+        self.assertEqual(str(err.exception), 'すでに返却済です')
+        self.assertEqual(self.unit_row(item['barcode']), before_unit)
+        self.assertEqual(self.loan_row(item['loan']), before_loan)
+
+    def test_missing_and_deleted_barcodes_are_not_returned(self):
+        item = self.setup_in_use()
+        with self.assertRaises(ValueError) as missing:
+            self.mark_returned('NO-SUCH')
+        self.assertEqual(str(missing.exception), cleaning_sort.NOT_FOUND)
+        self.mark_deleted(item['barcode'])
+        before_unit = self.unit_row(item['barcode'])
+        before_loan = self.loan_row(item['loan'])
+        with self.assertRaises(ValueError) as deleted:
+            self.mark_returned(item['barcode'])
+        self.assertEqual(str(deleted.exception), '削除済みです')
+        self.assertEqual(self.unit_row(item['barcode']), before_unit)
+        self.assertEqual(self.loan_row(item['loan']), before_loan)
+        self.assertIsNone(before_loan['returned_date'])
+
+    def test_delete_marks_without_removing_row_or_return_state(self):
+        item = self.setup_in_use()
+        rental.save(self.rental, self.data, self.owner, dict(entity='loan', action='mark_unreturned', id=item['loan'], version=1))
+        with sqlite3.connect(self.rental) as conn:
+            conn.execute('UPDATE units SET relabel_needed=1 WHERE id=?', (item['unit'],))
+            conn.commit()
+        cleaning_sort.factory_flag_set(self.sort, self.rental, self.stock, self.desk_conn, self.floor, item['barcode'], '染み抜き')
+        saved = self.mark_deleted(item['barcode'])
+        self.assertEqual(saved['message'], '削除の印を付けました。')
+        self.assertEqual(saved['barcode'], 'UNIT001')
+        self.assertEqual(saved['product_name'], '白衣')
+        unit = self.unit_row(item['barcode'])
+        loan = self.loan_row(item['loan'])
+        self.assertEqual(int(unit['deleted'] or 0), 1)
+        self.assertTrue(unit['deleted_at'])
+        self.assertEqual(unit['barcode'], 'UNIT001')
+        self.assertEqual(int(unit['unreturned'] or 0), 1)
+        self.assertIsNone(loan['returned_date'])
+        self.assertEqual(int(unit['relabel_needed'] or 0), 1)
+        self.assertEqual(unit['status'], '待機')
+        self.assertEqual(cleaning_sort.factory_flag_of(self.sort, item['barcode']), '染み抜き')
+        listed = rental.get(self.rental, self.data, dict(entity='units', customer_id=1))
+        self.assertIn('UNIT001', [row['barcode'] for row in listed['rows']])
+
+    def test_already_deleted_keeps_timestamp(self):
+        item = self.setup_in_use()
+        first = self.mark_deleted(item['barcode'])
+        stamped = self.unit_row(item['barcode'])['deleted_at']
+        self.assertEqual(first['deleted_at'], stamped)
+        with self.assertRaises(ValueError) as err:
+            self.mark_deleted(item['barcode'])
+        self.assertEqual(str(err.exception), 'すでに削除済みです')
+        again = self.unit_row(item['barcode'])
+        self.assertEqual(int(again['deleted'] or 0), 1)
+        self.assertEqual(again['deleted_at'], stamped)
+
+    def test_missing_barcode_is_not_deleted(self):
+        with self.assertRaises(ValueError) as err:
+            self.mark_deleted('NO-SUCH')
+        self.assertEqual(str(err.exception), cleaning_sort.NOT_FOUND)
+
+    def test_inbound_outbound_unreturned_still_returns_and_asks_pull_or_discard(self):
+        inbound = self.setup_in_use(barcode='UNIT040')
+        rental.save(self.rental, self.data, self.owner, dict(entity='loan', action='mark_unreturned', id=inbound['loan'], version=1))
+        with self.assertRaises(ValueError) as inbound_err:
+            cleaning_sort.record(self.sort, self.rental, self.stock, self.desk_conn, self.floor, '入荷', inbound['barcode'])
+        self.assertEqual(str(inbound_err.exception), cleaning_sort.PULL_OR_DISCARD)
+        self.assertEqual(self.loan_row(inbound['loan'])['returned_date'], date.today().isoformat())
+        self.assertEqual(int(self.unit_row(inbound['barcode'])['unreturned'] or 0), 0)
+        outbound = self.setup_in_use(barcode='UNIT041', wearer_name='着用者B', employee_code='EMP02')
+        rental.save(self.rental, self.data, self.owner, dict(entity='loan', action='mark_unreturned', id=outbound['loan'], version=1))
+        with self.assertRaises(ValueError) as outbound_err:
+            cleaning_sort.record(self.sort, self.rental, self.stock, self.desk_conn, self.floor, '出荷', outbound['barcode'])
+        self.assertEqual(str(outbound_err.exception), cleaning_sort.PULL_OR_DISCARD)
+        self.assertEqual(self.loan_row(outbound['loan'])['returned_date'], date.today().isoformat())
+        self.assertEqual(int(self.unit_row(outbound['barcode'])['unreturned'] or 0), 0)
+        self.assertEqual(self.history_count(), 0)
+
+    def test_deleted_unreturned_is_not_returned_by_inbound(self):
+        item = self.setup_in_use(barcode='UNIT042')
+        rental.save(self.rental, self.data, self.owner, dict(entity='loan', action='mark_unreturned', id=item['loan'], version=1))
+        self.mark_deleted(item['barcode'])
+        with self.assertRaises(ValueError) as err:
+            cleaning_sort.record(self.sort, self.rental, self.stock, self.desk_conn, self.floor, '入荷', item['barcode'])
+        self.assertEqual(str(err.exception), cleaning_sort.DELETED)
+        self.assertIsNone(self.loan_row(item['loan'])['returned_date'])
+        self.assertEqual(int(self.unit_row(item['barcode'])['unreturned'] or 0), 1)
+        self.assertEqual(self.history_count(), 0)
+
+    def test_deleted_barcode_cannot_be_recorded_inbound_or_outbound(self):
+        item = self.setup_in_use()
+        self.mark_deleted(item['barcode'])
+        with self.assertRaises(ValueError) as inbound:
+            cleaning_sort.record(self.sort, self.rental, self.stock, self.desk_conn, self.floor, '入荷', item['barcode'])
+        self.assertEqual(str(inbound.exception), 'このバーコードは削除済みのため、入荷・出荷を記録できません。')
+        with self.assertRaises(ValueError) as outbound:
+            cleaning_sort.record(self.sort, self.rental, self.stock, self.desk_conn, self.floor, '出荷', item['barcode'])
+        self.assertEqual(str(outbound.exception), 'このバーコードは削除済みのため、入荷・出荷を記録できません。')
+        self.assertEqual(self.history_count(), 0)
+        self.assertEqual(cleaning_sort.factory_flag_of(self.sort, item['barcode']), '履歴無し')
+
+    def test_factory_flag_scan_does_not_mark_deleted(self):
+        item = self.setup_in_use()
+        cleaning_sort.factory_flag_set(self.sort, self.rental, self.stock, self.desk_conn, self.floor, item['barcode'], '修理完了')
+        unit = self.unit_row(item['barcode'])
+        self.assertEqual(int(unit['deleted'] or 0), 0)
+        self.assertEqual(unit['deleted_at'], '')
+
+    def test_returned_and_relabel_can_be_deleted(self):
+        returned = self.setup_in_use(barcode='UNIT002', wearer_name='着用者B', employee_code='EMP02')
+        loan = rental.get(self.rental, self.data, dict(entity='loans', id=returned['loan']))['rows'][0]
+        rental.save(self.rental, self.data, self.owner, dict(entity='loan', action='return', id=returned['loan'], version=loan['version'], returned_date='2026-11-11'))
+        self.mark_deleted(returned['barcode'])
+        self.assertEqual(self.loan_row(returned['loan'])['returned_date'], '2026-11-11')
+        relabel = self.setup_in_use(barcode='UNIT003', wearer_name='着用者C', employee_code='EMP03')
+        with sqlite3.connect(self.rental) as conn:
+            conn.execute('UPDATE units SET relabel_needed=1 WHERE id=?', (relabel['unit'],))
+            conn.commit()
+        self.mark_deleted(relabel['barcode'])
+        unit = self.unit_row(relabel['barcode'])
+        self.assertEqual(int(unit['deleted'] or 0), 1)
+        self.assertEqual(int(unit['relabel_needed'] or 0), 1)
+        self.assertIsNone(self.loan_row(relabel['loan'])['returned_date'])
+
+
+class CleaningSortReturnDeleteHTTPTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.desk = self.root / 'desk.sqlite3'
+        self.stock = self.root / 'stock.sqlite3'
+        self.rental = self.root / 'rental.sqlite3'
+        self.sort = self.root / 'cleaning_sort.sqlite3'
+        with sqlite3.connect(self.desk) as desk:
+            desk.row_factory = sqlite3.Row
+            desk.execute('CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY, x TEXT)')
+            import auth
+            auth.schema(desk)
+            web_requests.schema(desk)
+            desk.commit()
+        with sqlite3.connect(self.stock) as stock:
+            stock.executescript("""
+            CREATE TABLE customers(id INTEGER, name TEXT, active INTEGER, kana TEXT DEFAULT '');
+            CREATE TABLE products(id INTEGER, code TEXT, name TEXT, color TEXT, active INTEGER, merged_into_id INTEGER, category TEXT);
+            CREATE TABLE product_sizes(id INTEGER, product_id INTEGER, label TEXT, sort_order INTEGER);
+            CREATE TABLE customer_products(id INTEGER, customer_id INTEGER, product_id INTEGER, embroidery TEXT, active INTEGER);
+            INSERT INTO customers(id, name, active) VALUES(1, '顧客A', 1);
+            INSERT INTO products VALUES(1, 'A01', '白衣', '白', 1, NULL, '制服');
+            INSERT INTO product_sizes VALUES(1, 1, 'M', 1);
+            INSERT INTO customer_products VALUES(10, 1, 1, '', 1);
+            """)
+        rental_management.initialize(self.rental)
+        cleaning_sort.initialize(self.sort)
+        owner = dict(id=1, name='主管理者', role='owner', manage=0, must_change=0)
+        cleaning_sort.set_inbound_level(self.sort, owner, 'customer', self.stock)
+        data = dict(
+            customers=[dict(id=1, name='顧客A')],
+            products=[dict(id=1, code='A01', name='白衣', color='白', sizes=['M'])],
+            handles=[dict(id=10, customer_id=1, product_id=1, embroidery='')],
+            sites=[],
+            presets=[],
+        )
+        contract = rental.save(self.rental, data, owner, dict(entity='contract', customer_id=1, name='通常契約', kind='個人レンタル', start_date='2026-01-01', active=True, service_type='レンタル', lines=[dict(customer_product_id=10, quantity=2)]))['id']
+        wearer = rental.save(self.rental, data, owner, dict(entity='wearer', customer_id=1, employee_code='EMP01', name='着用者A', status='在籍', contract_id=contract))['id']
+        unit = rental.save(self.rental, data, owner, dict(entity='unit', customer_id=1, barcode='UNIT001', customer_product_id=10, size='M', status='待機'))['id']
+        rental.save(self.rental, data, owner, dict(entity='loan', action='issue', unit_id=unit, wearer_id=wearer, contract_id=contract, issued_date='2026-11-01'))
+
+        class Handler(server.Handler):
+            def session_user(self, c, apply_view_as=True):
+                self.real_user = None
+                self.view_as = None
+                role = self.headers.get('X-Test-Role')
+                must_change = 1 if self.headers.get('X-Test-Must-Change') == '1' else 0
+                user = dict(id=1, name='検証者', role=role, manage=0, must_change=must_change) if role else None
+                self.real_user = user
+                return user
+
+            def log_message(self, *args):
+                pass
+
+        self.http = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.host = '127.0.0.1:' + str(self.http.server_address[1])
+        self.url = 'http://' + self.host
+        self.patches = [
+            patch.object(server, 'DB', self.desk),
+            patch.object(server, 'STOCK_DB', self.stock),
+            patch.object(server, 'RENTAL_DB', self.rental),
+            patch.object(server, 'CLEANING_SORT_DB', self.sort),
+            patch.object(server, 'ALLOWED_HOSTS', {self.host}),
+            patch.object(server, 'ALLOWED_ORIGINS', {self.url}),
+        ]
+        for item in self.patches:
+            item.start()
+        self.thread = threading.Thread(target=self.http.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.http.shutdown()
+        self.http.server_close()
+        self.thread.join()
+        for item in reversed(self.patches):
+            item.stop()
+        self.temp.cleanup()
+
+    def request(self, path, role=None, body=None, extra=None):
+        headers = {}
+        if role:
+            headers['X-Test-Role'] = role
+        if extra:
+            headers.update(extra)
+        if body is not None:
+            headers['Content-Type'] = 'application/json'
+            headers['X-Desk-Request'] = '1'
+        req = Request(self.url + path, data=json.dumps(body).encode() if body is not None else None, headers=headers)
+        try:
+            with urlopen(req, timeout=5) as response:
+                return response.status, response.read()
+        except HTTPError as err:
+            return err.code, err.read()
+
+    def test_login_roles_and_pages(self):
+        self.assertEqual(self.request('/cleaning-sort/returns')[0], 401)
+        self.assertIn('クリーニング仕分け', self.request('/cleaning-sort/returns')[1].decode('utf-8'))
+        self.assertEqual(self.request('/cleaning-sort/barcode-delete')[0], 401)
+        self.assertEqual(self.request('/cleaning-sort/returns', extra={'X-Test-Role': 'floor', 'X-Test-Must-Change': '1'})[0], 403)
+        self.assertEqual(self.request('/cleaning-sort/barcode-delete', extra={'X-Test-Role': 'floor', 'X-Test-Must-Change': '1'})[0], 403)
+        for role in ('floor', 'floor2', 'floor3', 'warehouse', 'sales', 'owner'):
+            code, body = self.request('/cleaning-sort/returns', role)
+            self.assertEqual(code, 200, role)
+            page = body.decode('utf-8')
+            self.assertIn('返却済にする', page)
+            self.assertIn('href="/cleaning-sort/barcode-delete"', page)
+            code, body = self.request('/cleaning-sort/barcode-delete', role)
+            self.assertEqual(code, 200, role)
+            delete_page = body.decode('utf-8')
+            self.assertIn('バーコード削除', delete_page)
+            self.assertIn('href="/cleaning-sort/returns"', delete_page)
+
+    def test_return_and_delete_over_http(self):
+        code, body = self.request('/api/cleaning-sort/returns', 'floor', {'barcode': 'UNIT001'})
+        self.assertEqual(code, 200, body)
+        saved = json.loads(body)
+        self.assertEqual(saved['message'], '返却済にしました。')
+        self.assertEqual(saved['barcode'], 'UNIT001')
+        self.assertEqual(saved['product_name'], '白衣')
+        code, body = self.request('/api/cleaning-sort/returns', 'floor', {'barcode': 'UNIT001'})
+        self.assertEqual(code, 400, body)
+        self.assertEqual(json.loads(body)['error'], 'すでに返却済です')
+        code, body = self.request('/api/cleaning-sort/barcode-delete', 'floor', {'barcode': 'UNIT001'})
+        self.assertEqual(code, 200, body)
+        deleted = json.loads(body)
+        self.assertEqual(deleted['message'], '削除の印を付けました。')
+        code, body = self.request('/api/cleaning-sort/barcode-delete', 'floor', {'barcode': 'UNIT001'})
+        self.assertEqual(code, 400, body)
+        self.assertEqual(json.loads(body)['error'], 'すでに削除済みです')
+        code, body = self.request('/api/cleaning-sort/record', 'floor', {'direction': '入荷', 'barcode': 'UNIT001'})
+        self.assertEqual(code, 400, body)
+        self.assertEqual(json.loads(body)['error'], 'このバーコードは削除済みのため、入荷・出荷を記録できません。')
+        code, body = self.request('/api/factory-flags/set', 'floor', {'barcode': 'UNIT001', 'status': '修理中'})
+        self.assertEqual(code, 200, body)
+        with sqlite3.connect(self.rental) as conn:
+            row = conn.execute('SELECT deleted FROM units WHERE barcode=?', ('UNIT001',)).fetchone()
+            self.assertEqual(int(row[0]), 1)
+
+
+if __name__ == '__main__':
+    unittest.main()
