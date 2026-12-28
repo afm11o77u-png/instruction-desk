@@ -5,20 +5,14 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>出荷 | クリーニング仕分け</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/cleaning-sort.css?v=20261228_deleted_data">
+  <link rel="stylesheet" href="/cleaning-sort.css?v=20261229_ink_layout">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261228_factory_flags">
   <link rel="stylesheet" href="/view-as.css">
 </head>
 <body class="cs-outbound" data-cs-direction="出荷">
   <div class="cs-shell">
-    <aside class="cs-sidebar">
-      <div class="brand">
-        <div class="brandrow">
-          <img class="brandlogo" src="/logo.jpg" alt="エンパイアー">
-        </div>
-        <a class="workspace-back" href="/" data-workspace-switch>業務を切り替える</a>
-        <span id="brandtitle">クリーニング仕分け</span>
-      </div>
+    <header class="cs-topbar">
+      <span id="brandtitle">クリーニング仕分け</span>
       <nav class="cs-nav" aria-label="クリーニング仕分け">
         <a class="cs-nav-link" href="/cleaning-sort">入荷</a>
         <a class="cs-nav-link is-current" href="/cleaning-sort/outbound" aria-current="page">出荷</a>
@@ -28,24 +22,18 @@
         <a class="cs-nav-link" href="/cleaning-sort/deleted-data">削除したデータ</a>
       </nav>
       <p class="cs-user" id="cs-user-name"></p>
-    </aside>
+      <a class="workspace-back" href="/" data-workspace-switch>業務を切り替える</a>
+      <img class="brandlogo" src="/logo.jpg" alt="エンパイアー">
+    </header>
     <main class="cs-main">
-      <h2 id="cs-scan-heading" class="cs-scan-heading">出荷処理</h2>
-      <section class="cs-card cs-scan-card" aria-labelledby="cs-scan-heading">
-        <div class="cs-scan-top">
-          <div class="cs-scan-row">
-            <div class="cs-scan-col cs-scan-left">
+      <div class="cs-split">
+        <div class="cs-pane cs-pane-scan">
+          <h2 id="cs-scan-heading" class="cs-scan-heading">出荷処理</h2>
+          <section class="cs-card cs-scan-card" aria-labelledby="cs-scan-heading">
+            <div class="cs-scan-top">
               <label class="cs-record-date" for="cs-record-date">出荷日
                 <input id="cs-record-date" name="recorded_date" type="date">
               </label>
-            </div>
-            <div class="cs-scan-col cs-scan-right">
-              <p id="cs-inbound-scope" class="cs-inbound-scope" hidden></p>
-              <button type="button" id="cs-customer-pick">顧客を選ぶ</button>
-            </div>
-          </div>
-          <div class="cs-scan-row">
-            <div class="cs-scan-col cs-scan-left">
               <form id="cs-scan-form">
                 <label class="cs-barcode-field" for="cs-barcode">
                   <span class="cs-sr-only">バーコード</span>
@@ -54,107 +42,93 @@
                 <button type="submit" class="primary" id="cs-record">記録する</button>
               </form>
             </div>
-            <div id="cs-customer-bar" class="cs-scan-col cs-scan-right cs-customer-bar">
+            <div id="cs-customer-bar" class="cs-customer-bar">
+              <button type="button" id="cs-customer-pick">顧客を選ぶ</button>
               <p id="cs-customer-name" class="cs-customer-name" hidden></p>
               <button type="button" id="cs-customer-clear" hidden>解除</button>
             </div>
-          </div>
+            <p id="cs-inbound-scope" class="cs-inbound-scope" hidden></p>
+            <div id="cs-result" class="cs-result" hidden></div>
+            <p id="cs-count" class="cs-count">未確定の出荷: —</p>
+            <p id="cs-message" role="status"></p>
+          </section>
         </div>
-        <div id="cs-result" class="cs-result" hidden></div>
-        <p id="cs-count" class="cs-count">未確定の出荷: —</p>
-        <p id="cs-message" role="status"></p>
-      </section>
+        <div class="cs-pane cs-pane-side">
+          <section class="cs-card" id="cs-outbound-compare" hidden aria-labelledby="cs-outbound-compare-title">
+            <h2 id="cs-outbound-compare-title">未確定の入荷と出荷</h2>
+            <div class="cs-table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>商品</th>
+                    <th>入荷枚数</th>
+                    <th>出荷枚数</th>
+                    <th>判定</th>
+                  </tr>
+                </thead>
+                <tbody id="cs-outbound-product-rows"></tbody>
+              </table>
+            </div>
+            <p id="cs-outbound-product-empty" class="cs-empty">この顧客の未確定の入荷・出荷はありません。</p>
+            <p id="cs-outbound-totals" class="cs-outbound-totals">
+              合計 入荷点数 <span id="cs-outbound-inbound-total">0</span>
+              出荷点数 <span id="cs-outbound-outbound-total">0</span>
+              <span id="cs-outbound-total-mark" class="cs-match-ng">×</span>
+            </p>
+            <p>
+              <button type="button" id="cs-outbound-barcodes-open">出荷したバーコード</button>
+            </p>
+            <h3>未確定の入荷バーコード</h3>
+            <p id="cs-outbound-remaining-count" class="cs-count">入荷: 0点</p>
+            <div class="cs-table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>バーコード</th>
+                    <th>着用者</th>
+                    <th>商品</th>
+                    <th>サイズ</th>
+                  </tr>
+                </thead>
+                <tbody id="cs-outbound-inbound-rows"></tbody>
+              </table>
+            </div>
+            <p id="cs-outbound-inbound-empty" class="cs-empty">未確定の入荷バーコードはありません。</p>
+          </section>
 
-      <section class="cs-card" id="cs-outbound-compare" hidden aria-labelledby="cs-outbound-compare-title">
-        <h2 id="cs-outbound-compare-title">未確定の入荷と出荷</h2>
-        <div class="cs-table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>商品</th>
-                <th>入荷枚数</th>
-                <th>出荷枚数</th>
-                <th>判定</th>
-              </tr>
-            </thead>
-            <tbody id="cs-outbound-product-rows"></tbody>
-          </table>
-        </div>
-        <p id="cs-outbound-product-empty" class="cs-empty">この顧客の未確定の入荷・出荷はありません。</p>
-        <p id="cs-outbound-totals" class="cs-outbound-totals">
-          合計 入荷点数 <span id="cs-outbound-inbound-total">0</span>
-          出荷点数 <span id="cs-outbound-outbound-total">0</span>
-          <span id="cs-outbound-total-mark" class="cs-match-ng">×</span>
-        </p>
-        <p>
-          <button type="button" id="cs-outbound-barcodes-open">出荷したバーコード</button>
-        </p>
-        <h3>未確定の入荷バーコード</h3>
-        <p id="cs-outbound-remaining-count" class="cs-count">入荷: 0点</p>
-        <div class="cs-table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>バーコード</th>
-                <th>着用者</th>
-                <th>商品</th>
-                <th>サイズ</th>
-              </tr>
-            </thead>
-            <tbody id="cs-outbound-inbound-rows"></tbody>
-          </table>
-        </div>
-        <p id="cs-outbound-inbound-empty" class="cs-empty">未確定の入荷バーコードはありません。</p>
-      </section>
+          <section class="cs-card" aria-labelledby="cs-history-title">
+            <h2 id="cs-history-title">記録した履歴</h2>
+            <div id="cs-history-rows" class="cs-history-list"></div>
+            <p id="cs-history-empty" class="cs-empty">まだ記録はありません。</p>
+          </section>
 
-      <section class="cs-card" aria-labelledby="cs-history-title">
-        <h2 id="cs-history-title">記録した履歴</h2>
-        <div class="cs-table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>日時</th>
-                <th>入荷か出荷か</th>
-                <th>バーコード</th>
-                <th>顧客</th>
-                <th>着用者</th>
-                <th>商品</th>
-                <th>サイズ</th>
-                <th>拠点</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody id="cs-history-rows"></tbody>
-          </table>
-        </div>
-        <p id="cs-history-empty" class="cs-empty">まだ記録はありません。</p>
-      </section>
+          <section class="cs-card" id="cs-match-card" aria-labelledby="cs-match-title">
+            <h2 id="cs-match-title">同じ顧客の未確定分を突き合わせて確定する</h2>
+            <div id="cs-match-rows"></div>
+            <p id="cs-match-empty" class="cs-empty">突き合わせる未確定の記録はありません。</p>
+            <p id="cs-match-message" role="status"></p>
+          </section>
 
-      <section class="cs-card" id="cs-match-card" aria-labelledby="cs-match-title">
-        <h2 id="cs-match-title">同じ顧客の未確定分を突き合わせて確定する</h2>
-        <div id="cs-match-rows"></div>
-        <p id="cs-match-empty" class="cs-empty">突き合わせる未確定の記録はありません。</p>
-        <p id="cs-match-message" role="status"></p>
-      </section>
-
-      <section class="cs-card" aria-labelledby="cs-confirm-title">
-        <h2 id="cs-confirm-title">確定したまとまり</h2>
-        <div class="cs-table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>納品日</th>
-                <th>確定日時</th>
-                <th>顧客</th>
-                <th>入荷点数</th>
-                <th>出荷点数</th>
-              </tr>
-            </thead>
-            <tbody id="cs-confirm-rows"></tbody>
-          </table>
+          <section class="cs-card" aria-labelledby="cs-confirm-title">
+            <h2 id="cs-confirm-title">確定したまとまり</h2>
+            <div class="cs-table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>納品日</th>
+                    <th>確定日時</th>
+                    <th>顧客</th>
+                    <th>入荷点数</th>
+                    <th>出荷点数</th>
+                  </tr>
+                </thead>
+                <tbody id="cs-confirm-rows"></tbody>
+              </table>
+            </div>
+            <p id="cs-confirm-empty" class="cs-empty">まだ確定したまとまりはありません。</p>
+          </section>
         </div>
-        <p id="cs-confirm-empty" class="cs-empty">まだ確定したまとまりはありません。</p>
-      </section>
+      </div>
     </main>
   </div>
   <div id="cs-customer-popup" class="cs-popup" hidden>
@@ -192,7 +166,7 @@
     </div>
   </div>
   <script src="/workspace-switcher.js?v=20261228_scope_nav"></script>
-  <script src="/cleaning-sort.js?v=20261228_outbound_scope"></script>
+  <script src="/cleaning-sort.js?v=20261229_history_rows"></script>
   <script src="/view-as-banner.js"></script>
 </body>
 </html>

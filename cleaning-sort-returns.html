@@ -5,20 +5,14 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>返却済にする | クリーニング仕分け</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/cleaning-sort.css?v=20261228_deleted_data">
+  <link rel="stylesheet" href="/cleaning-sort.css?v=20261229_ink_layout">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261228_factory_flags">
   <link rel="stylesheet" href="/view-as.css">
 </head>
 <body class="cs-returns">
   <div class="cs-shell">
-    <aside class="cs-sidebar">
-      <div class="brand">
-        <div class="brandrow">
-          <img class="brandlogo" src="/logo.jpg" alt="エンパイアー">
-        </div>
-        <a class="workspace-back" href="/" data-workspace-switch>業務を切り替える</a>
-        <span id="brandtitle">クリーニング仕分け</span>
-      </div>
+    <header class="cs-topbar">
+      <span id="brandtitle">クリーニング仕分け</span>
       <nav class="cs-nav" aria-label="クリーニング仕分け">
         <a class="cs-nav-link" href="/cleaning-sort">入荷</a>
         <a class="cs-nav-link" href="/cleaning-sort/outbound">出荷</a>
@@ -28,29 +22,34 @@
         <a class="cs-nav-link" href="/cleaning-sort/deleted-data">削除したデータ</a>
       </nav>
       <p class="cs-user" id="cs-user-name"></p>
-    </aside>
+      <a class="workspace-back" href="/" data-workspace-switch>業務を切り替える</a>
+      <img class="brandlogo" src="/logo.jpg" alt="エンパイアー">
+    </header>
     <main class="cs-main">
-      <header class="cs-heading">
-        <p class="cs-eyebrow">クリーニング仕分け</p>
-        <h1>返却済にする</h1>
-      </header>
-
-      <section class="cs-card cs-scan-card" aria-labelledby="cs-scan-title">
-        <h2 id="cs-scan-title">バーコードを読む</h2>
-        <form id="cs-scan-form">
-          <label for="cs-barcode">バーコード
-            <input id="cs-barcode" name="barcode" autocomplete="off" inputmode="text">
-          </label>
-          <button type="submit" class="primary" id="cs-record">返却済にする</button>
-        </form>
-        <p id="cs-message" role="status"></p>
-        <div id="cs-result" class="cs-result" hidden>
-          <dl>
-            <div><dt>バーコード</dt><dd id="cs-result-barcode"></dd></div>
-            <div><dt>商品名</dt><dd id="cs-result-product"></dd></div>
-          </dl>
+      <div class="cs-split">
+        <div class="cs-pane cs-pane-scan">
+          <header class="cs-heading">
+            <h1>返却済にする</h1>
+          </header>
+          <section class="cs-card cs-scan-card" aria-labelledby="cs-page-title">
+            <h2 id="cs-page-title" class="cs-sr-only">返却済にする</h2>
+            <form id="cs-scan-form">
+              <label for="cs-barcode">バーコード
+                <input id="cs-barcode" name="barcode" autocomplete="off" inputmode="text">
+              </label>
+              <button type="submit" class="primary" id="cs-record">返却済にする</button>
+            </form>
+            <p id="cs-message" role="status"></p>
+            <div id="cs-result" class="cs-result" hidden>
+              <dl>
+                <div><dt>バーコード</dt><dd id="cs-result-barcode"></dd></div>
+                <div><dt>商品名</dt><dd id="cs-result-product"></dd></div>
+              </dl>
+            </div>
+          </section>
         </div>
-      </section>
+        <div class="cs-pane cs-pane-side"></div>
+      </div>
     </main>
   </div>
   <script src="/workspace-switcher.js?v=20261228_return_delete"></script>
