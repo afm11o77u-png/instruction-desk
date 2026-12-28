@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>入荷 | クリーニング仕分け</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/cleaning-sort.css?v=20261228_inbound_range">
+  <link rel="stylesheet" href="/cleaning-sort.css?v=20261228_scan_info">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261228_factory_flags">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -29,14 +29,7 @@
       <p class="cs-user" id="cs-user-name"></p>
     </aside>
     <main class="cs-main">
-      <header class="cs-heading">
-        <p class="cs-eyebrow">クリーニング仕分け</p>
-        <h1>入荷</h1>
-      </header>
-
-      <section class="cs-card cs-scan-card" aria-labelledby="cs-scan-title">
-        <h2 id="cs-scan-title">バーコードを記録する</h2>
-        <p class="cs-direction-mark" id="cs-direction-mark">入荷</p>
+      <section class="cs-card cs-scan-card" aria-label="バーコードを記録する">
         <div id="cs-customer-bar" class="cs-customer-bar">
           <p id="cs-scope-note" class="cs-scope-note">顧客を選んでから、必要なら拠点、部署の順に選びます。選んだところまでが範囲になります。範囲が決まっていないときにバーコードを読むと、そのバーコードの拠点までが範囲になります。</p>
           <button type="button" id="cs-customer-pick">顧客を選ぶ</button>
@@ -50,20 +43,21 @@
           </div>
         </div>
         <form id="cs-scan-form">
-          <label for="cs-barcode">バーコード
+          <label class="cs-barcode-field" for="cs-barcode">
+            <span class="cs-sr-only">バーコード</span>
             <input id="cs-barcode" name="barcode" autocomplete="off" inputmode="text">
           </label>
           <button type="submit" class="primary" id="cs-record">記録する</button>
           <button type="button" id="cs-group-start">グループ入荷</button>
           <button type="button" id="cs-group-clear" hidden>解除</button>
         </form>
+        <div id="cs-result" class="cs-result" hidden></div>
         <label class="cs-record-date" for="cs-record-date">入荷日
           <input id="cs-record-date" name="recorded_date" type="date">
         </label>
         <p id="cs-group" class="cs-group" hidden></p>
         <p id="cs-count" class="cs-count">入荷: —</p>
         <p id="cs-message" role="status"></p>
-        <div id="cs-result" class="cs-result" hidden></div>
       </section>
 
       <section class="cs-card" aria-labelledby="cs-history-title">

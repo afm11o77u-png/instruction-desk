@@ -322,6 +322,8 @@ class FactoryFlagsTest(unittest.TestCase):
         self.assertNotIn('顧客名', html)
         self.assertIn('id="brandtitle">クリーニング仕分け', html)
         self.assertIn('<h1>工場フラグ</h1>', html)
+        self.assertIn('バーコードを読む', html)
+        self.assertIn('<label for="ff-barcode">バーコード', html)
         self.assertIn('href="/factory-flags"', inbound)
         self.assertIn('href="/factory-flags"', outbound)
         self.assertIn('href="/factory-flags"', html)
