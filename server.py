@@ -1240,6 +1240,10 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                         return self.reply(200, cleaning_sort.select_inbound_department(CLEANING_SORT_DB, user, body.get('department'), STOCK_DB, c, RENTAL_DB))
                     if action=='clear':
                         return self.reply(200, cleaning_sort.clear_inbound_customer(CLEANING_SORT_DB, user))
+                    if action=='clear_department':
+                        return self.reply(200, cleaning_sort.clear_inbound_department(CLEANING_SORT_DB, user, STOCK_DB))
+                    if action=='clear_site':
+                        return self.reply(200, cleaning_sort.clear_inbound_site(CLEANING_SORT_DB, user, STOCK_DB))
                     raise ValueError('顧客の操作を確認してください。')
                 if outbound_customer:
                     action=body.get('action')

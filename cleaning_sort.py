@@ -536,6 +536,17 @@ def _scope_complete(scope):
     return True
 
 
+def _inbound_range_undecided(scope):
+    return _int_or_none((scope or {}).get('customer_id')) is None
+
+
+def _inbound_record_level(scope):
+    if _inbound_range_undecided(scope):
+        return 'site'
+    level = (scope or {}).get('level')
+    return level if level in SCOPE_LEVELS else 'customer'
+
+
 def _assert_scope_level(scope):
     level = (scope or {}).get('level')
     if level not in SCOPE_LEVELS:
@@ -577,30 +588,18 @@ def _assert_outbound_customer(found, outbound_customer):
 
 def _fill_scope_from_found(scope, found):
     scope = dict(scope or _empty_scope())
-    level = scope.get('level') if scope.get('level') in SCOPE_LEVELS else ''
-    if not level:
+    if not _inbound_range_undecided(scope):
         return scope
     customer_id = _int_or_none(found.get('customer_id'))
-    if customer_id is None:
+    site_id = _text(found.get('site_id'))
+    if customer_id is None or not site_id:
         return scope
-    if scope.get('customer_id') is None:
-        scope['customer_id'] = customer_id
-        scope['customer_name'] = _text(found.get('customer_name'))
-    elif scope.get('customer_id') != customer_id:
-        return scope
-    if level in ('site', 'department') and not _text(scope.get('site_id')):
-        site_id = _text(found.get('site_id'))
-        if not site_id:
-            return scope
-        scope['site_id'] = site_id
-        scope['site_name'] = _text(found.get('site_name'))
-    if level == 'department' and not _text(scope.get('department')):
-        if _text(scope.get('site_id')) != _text(found.get('site_id')):
-            return scope
-        department = _text(found.get('department'))
-        if not department:
-            return scope
-        scope['department'] = department
+    scope['level'] = 'site'
+    scope['customer_id'] = customer_id
+    scope['customer_name'] = _text(found.get('customer_name'))
+    scope['site_id'] = site_id
+    scope['site_name'] = _text(found.get('site_name'))
+    scope['department'] = ''
     return scope
 
 
@@ -1335,7 +1334,7 @@ def _record_inbound(path, user, found, now=None):
         conn.execute('BEGIN IMMEDIATE')
         group = _read_group_state(conn, user_id)
         inbound_customer = _read_inbound_customer(conn, user_id)
-        _assert_scope_level(inbound_customer)
+        undecided = _inbound_range_undecided(inbound_customer)
         if group['active']:
             _assert_group_inbound(found, group)
             if _int_or_none(found.get('customer_id')) is None:
@@ -1344,12 +1343,19 @@ def _record_inbound(path, user, found, now=None):
             selected_department = _text(inbound_customer.get('department'))
             found_site = _text(found.get('site_id'))
             found_department = _text(found.get('department'))
+            if undecided and not found_site:
+                raise ValueError(RANGE_MISMATCH)
             if inbound_customer.get('level') in ('site', 'department') and selected_site:
                 if not found_site or found_site != selected_site:
                     raise ValueError(RANGE_MISMATCH)
             if inbound_customer.get('level') == 'department' and selected_department:
                 if not found_department or found_site != selected_site or found_department != selected_department:
                     raise ValueError(RANGE_MISMATCH)
+        elif undecided:
+            if _int_or_none(found.get('customer_id')) is None:
+                raise ValueError(NEED_CUSTOMER)
+            if not _text(found.get('site_id')):
+                raise ValueError(RANGE_MISMATCH)
         else:
             _assert_inbound_customer(found, inbound_customer)
         existing = _open_duplicate(conn, found['barcode'], '入荷')
@@ -1358,7 +1364,7 @@ def _record_inbound(path, user, found, now=None):
             conn.execute('COMMIT')
             return payload
         try:
-            row = _insert_record(conn, user, found, '入荷', now, inbound_customer.get('level'))
+            row = _insert_record(conn, user, found, '入荷', now, _inbound_record_level(inbound_customer))
         except sqlite3.IntegrityError:
             existing = _open_duplicate(conn, found['barcode'], '入荷')
             if not existing:
@@ -1702,6 +1708,7 @@ def _require_scope_level(scope):
 
 def _clear_scope_range(scope):
     cleared = dict(scope or _empty_scope())
+    cleared['level'] = ''
     cleared['customer_id'] = None
     cleared['customer_name'] = ''
     cleared['site_id'] = ''
@@ -1771,7 +1778,7 @@ def select_inbound_customer(path, user, customer_id, stock_path):
         if group['active']:
             raise ValueError('グループ入荷中は顧客を変更できません。')
         inbound_customer = _read_inbound_customer(conn, user_id)
-        _require_scope_level(inbound_customer)
+        inbound_customer['level'] = 'customer'
         inbound_customer['customer_id'] = found['id']
         inbound_customer['customer_name'] = found['name']
         inbound_customer['site_id'] = ''
@@ -1804,14 +1811,12 @@ def select_inbound_site(path, user, site_id, stock_path, desk):
         if group['active']:
             raise ValueError('グループ入荷中は顧客を変更できません。')
         inbound_customer = _read_inbound_customer(conn, user_id)
-        _require_scope_level(inbound_customer)
-        if inbound_customer.get('level') not in ('site', 'department'):
-            raise ValueError('拠点を選べる範囲ではありません。')
         if inbound_customer.get('customer_id') is None:
             raise ValueError('顧客を選んでください。')
         found = _customer_site(desk, inbound_customer['customer_id'], site_id)
         if not found:
             raise ValueError('拠点を確認してください。')
+        inbound_customer['level'] = 'site'
         inbound_customer['site_id'] = found['id']
         inbound_customer['site_name'] = found['name']
         inbound_customer['department'] = ''
@@ -1845,9 +1850,6 @@ def select_inbound_department(path, user, department, stock_path, desk, rental_p
         if group['active']:
             raise ValueError('グループ入荷中は顧客を変更できません。')
         inbound_customer = _read_inbound_customer(conn, user_id)
-        _require_scope_level(inbound_customer)
-        if inbound_customer.get('level') != 'department':
-            raise ValueError('部署を選べる範囲ではありません。')
         if inbound_customer.get('customer_id') is None or not _text(inbound_customer.get('site_id')):
             raise ValueError('拠点を選んでください。')
         allowed = {
@@ -1856,6 +1858,7 @@ def select_inbound_department(path, user, department, stock_path, desk, rental_p
         }
         if chosen not in allowed:
             raise ValueError('部署を確認してください。')
+        inbound_customer['level'] = 'department'
         inbound_customer['department'] = chosen
         _write_scope(conn, 'inbound_customer', user_id, inbound_customer)
         inbound_customer = _refresh_customer_name(stock_path, _read_inbound_customer(conn, user_id))
@@ -2051,6 +2054,70 @@ def clear_inbound_customer(path, user):
         inbound_customer = _clear_scope_range(_read_inbound_customer(conn, user_id))
         _write_scope(conn, 'inbound_customer', user_id, inbound_customer)
         inbound_customer = _read_inbound_customer(conn, user_id)
+        conn.execute('COMMIT')
+        return _session_payload(group, inbound_customer)
+    except Exception:
+        try:
+            conn.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
+def clear_inbound_department(path, user, stock_path=None):
+    if not can_open(user):
+        raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+    user_id = _user_id(user)
+    if user_id is None:
+        raise ValueError('利用者を確認してください。')
+    conn = _connect_immediate(path)
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        group = _read_group_state(conn, user_id)
+        if group['active']:
+            raise ValueError('グループ入荷中は顧客を変更できません。')
+        inbound_customer = _read_inbound_customer(conn, user_id)
+        if not _text(inbound_customer.get('department')):
+            raise ValueError('部署が選ばれていません。')
+        inbound_customer['department'] = ''
+        inbound_customer['level'] = 'site'
+        _write_scope(conn, 'inbound_customer', user_id, inbound_customer)
+        inbound_customer = _refresh_customer_name(stock_path, _read_inbound_customer(conn, user_id))
+        conn.execute('COMMIT')
+        return _session_payload(group, inbound_customer)
+    except Exception:
+        try:
+            conn.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
+def clear_inbound_site(path, user, stock_path=None):
+    if not can_open(user):
+        raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+    user_id = _user_id(user)
+    if user_id is None:
+        raise ValueError('利用者を確認してください。')
+    conn = _connect_immediate(path)
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        group = _read_group_state(conn, user_id)
+        if group['active']:
+            raise ValueError('グループ入荷中は顧客を変更できません。')
+        inbound_customer = _read_inbound_customer(conn, user_id)
+        if inbound_customer.get('customer_id') is None or not _text(inbound_customer.get('site_id')):
+            raise ValueError('拠点が選ばれていません。')
+        inbound_customer['site_id'] = ''
+        inbound_customer['site_name'] = ''
+        inbound_customer['department'] = ''
+        inbound_customer['level'] = 'customer'
+        _write_scope(conn, 'inbound_customer', user_id, inbound_customer)
+        inbound_customer = _refresh_customer_name(stock_path, _read_inbound_customer(conn, user_id))
         conn.execute('COMMIT')
         return _session_payload(group, inbound_customer)
     except Exception:

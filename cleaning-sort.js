@@ -103,7 +103,7 @@
     const kind = direction();
     const node = $('#cs-count');
     const n = kind === '入荷' ? counts.unconfirmed_inbound : counts.unconfirmed_outbound;
-    node.textContent = '未確定の' + kind + ': ' + n + '点';
+    node.textContent = (kind === '入荷' ? '入荷: ' : '未確定の出荷: ') + n + '点';
   }
 
   function applyCounts(data) {
@@ -218,16 +218,13 @@
     const departmentPick = $('#cs-department-pick');
     const name = $('#cs-customer-name');
     const clear = $('#cs-customer-clear');
+    const departmentClear = $('#cs-department-clear');
+    const siteClear = $('#cs-site-clear');
     const inboundScope = $('#cs-inbound-scope');
     if (!bar || !name || !clear) return;
     const locked = INBOUND_PAGE && groupInbound.active;
     bar.hidden = false;
     const scope = currentScope();
-    document.querySelectorAll('[data-scope-level]').forEach((button) => {
-      const selected = button.dataset.scopeLevel === scope.level;
-      button.classList.toggle('is-current', selected);
-      button.disabled = locked;
-    });
     if (OUTBOUND_PAGE) {
       const decided = outboundRangeDecided(scope);
       if (inboundScope) {
@@ -242,18 +239,22 @@
       return;
     }
     if (!pick) return;
-    const canPick = !!scope.level && !locked;
-    pick.hidden = !(canPick && scope.customer_id == null);
+    pick.hidden = locked || scope.customer_id != null;
+    pick.disabled = locked;
     if (sitePick) {
-      sitePick.hidden = !(canPick && (scope.level === 'site' || scope.level === 'department') && scope.customer_id != null && !scope.site_id);
+      sitePick.hidden = locked || scope.customer_id == null || !!scope.site_id;
+      sitePick.disabled = locked;
     }
     if (departmentPick) {
-      departmentPick.hidden = !(canPick && scope.level === 'department' && scope.site_id && !scope.department);
+      departmentPick.hidden = locked || !scope.site_id || !!scope.department;
+      departmentPick.disabled = locked;
     }
     const label = rangeLabel(scope);
     name.hidden = !label;
     name.textContent = label;
     clear.hidden = locked || !scopeHasRange(scope);
+    if (departmentClear) departmentClear.hidden = locked || !scope.department;
+    if (siteClear) siteClear.hidden = locked || !scope.site_id;
     if (locked) closeCustomerPopup();
   }
 
@@ -628,19 +629,6 @@
     });
   }
 
-  document.querySelectorAll('[data-scope-level]').forEach((button) => {
-    button.addEventListener('click', async () => {
-      if (button.disabled) return;
-      try {
-        applySession(await api(SCOPE_URL, { action: 'level', level: button.dataset.scopeLevel }));
-        await loadOutboundCompare();
-        if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
-      } catch (error) {
-        showMessage(error.message, 'bad');
-      }
-    });
-  });
-
   if ($('#cs-customer-pick')) {
     $('#cs-customer-pick').addEventListener('click', () => {
       openPicker('customer');
@@ -721,6 +709,28 @@
       showMessage(error.message, 'bad');
     }
   });
+
+  if ($('#cs-department-clear')) {
+    $('#cs-department-clear').addEventListener('click', async () => {
+      try {
+        applySession(await api(SCOPE_URL, { action: 'clear_department' }));
+        if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
+      } catch (error) {
+        showMessage(error.message, 'bad');
+      }
+    });
+  }
+
+  if ($('#cs-site-clear')) {
+    $('#cs-site-clear').addEventListener('click', async () => {
+      try {
+        applySession(await api(SCOPE_URL, { action: 'clear_site' }));
+        if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
+      } catch (error) {
+        showMessage(error.message, 'bad');
+      }
+    });
+  }
 
   if (OUTBOUND_PAGE) {
     $('#cs-outbound-barcodes-open').addEventListener('click', async () => {
