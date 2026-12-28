@@ -18,7 +18,7 @@ import web_requests
 from rental_management import service as rental
 
 ROOT = Path(__file__).resolve().parents[1]
-NAV = ['入荷', '出荷', '工場フラグ', '返却済にする', 'バーコード削除']
+NAV = ['入荷', '出荷', '工場フラグ', '返却済にする', 'バーコード削除', '削除したデータ']
 
 
 class CleaningSortReturnDeleteTest(unittest.TestCase):
@@ -117,6 +117,7 @@ class CleaningSortReturnDeleteTest(unittest.TestCase):
             'factory-flags.html': '工場フラグ',
             'cleaning-sort-returns.html': '返却済にする',
             'cleaning-sort-barcode-delete.html': 'バーコード削除',
+            'cleaning-sort-deleted-data.html': '削除したデータ',
         }
         for name, current in pages.items():
             html = (ROOT / name).read_text(encoding='utf-8')
@@ -125,6 +126,7 @@ class CleaningSortReturnDeleteTest(unittest.TestCase):
             self.assertEqual(labels, NAV, name)
             self.assertIn('href="/cleaning-sort/returns"', html)
             self.assertIn('href="/cleaning-sort/barcode-delete"', html)
+            self.assertIn('href="/cleaning-sort/deleted-data"', html)
             self.assertIn('>' + current + '</a>', nav)
         returns = (ROOT / 'cleaning-sort-returns.html').read_text(encoding='utf-8')
         deleted = (ROOT / 'cleaning-sort-barcode-delete.html').read_text(encoding='utf-8')
@@ -316,6 +318,136 @@ class CleaningSortReturnDeleteTest(unittest.TestCase):
         self.assertEqual(int(unit['relabel_needed'] or 0), 1)
         self.assertIsNone(self.loan_row(relabel['loan'])['returned_date'])
 
+    def set_inseam(self, barcode, value):
+        with sqlite3.connect(self.rental) as conn:
+            conn.execute('UPDATE units SET inseam_cm=? WHERE barcode=?', (value, barcode))
+            conn.commit()
+
+    def deleted_rows(self, month=None, customer_id=None):
+        return cleaning_sort.deleted_data(self.sort, self.floor, month, customer_id)['rows']
+
+    def deleted_count(self):
+        with sqlite3.connect(self.sort) as conn:
+            return conn.execute('SELECT COUNT(*) FROM deleted_records').fetchone()[0]
+
+    def test_return_records_deleted_data_snapshot(self):
+        item = self.setup_in_use()
+        self.set_inseam(item['barcode'], 76)
+        with patch.object(cleaning_sort, '_today', return_value='2026-12-28'):
+            self.mark_returned(item['barcode'])
+        rows = self.deleted_rows('2026-12')
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['barcode'], 'UNIT001')
+        self.assertEqual(rows[0]['customer_name'], '顧客A')
+        self.assertEqual(rows[0]['product_name'], '白衣')
+        self.assertEqual(rows[0]['size'], 'M')
+        self.assertEqual(rows[0]['inseam_cm'], '76')
+        self.assertEqual(rows[0]['discarded_on'], '2026-12-28')
+        self.assertNotIn(':', rows[0]['discarded_on'])
+        self.assertEqual(len(rows[0]['discarded_on']), 10)
+
+    def test_barcode_delete_records_deleted_data_snapshot(self):
+        item = self.setup_in_use()
+        self.set_inseam(item['barcode'], 81.5)
+        with patch.object(cleaning_sort, '_today', return_value='2026-12-15'):
+            self.mark_deleted(item['barcode'])
+        rows = self.deleted_rows('2026-12')
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['barcode'], 'UNIT001')
+        self.assertEqual(rows[0]['customer_name'], '顧客A')
+        self.assertEqual(rows[0]['product_name'], '白衣')
+        self.assertEqual(rows[0]['size'], 'M')
+        self.assertEqual(rows[0]['inseam_cm'], '81.5')
+        self.assertEqual(rows[0]['discarded_on'], '2026-12-15')
+        self.assertNotIn(' ', rows[0]['discarded_on'])
+
+    def test_failed_scans_are_not_recorded(self):
+        item = self.setup_in_use()
+        with self.assertRaises(ValueError):
+            self.mark_returned('NO-SUCH')
+        with self.assertRaises(ValueError):
+            self.mark_deleted('NO-SUCH')
+        self.mark_returned(item['barcode'])
+        with self.assertRaises(ValueError) as returned:
+            self.mark_returned(item['barcode'])
+        self.assertEqual(str(returned.exception), 'すでに返却済です')
+        self.mark_deleted(item['barcode'])
+        with self.assertRaises(ValueError) as deleted:
+            self.mark_deleted(item['barcode'])
+        self.assertEqual(str(deleted.exception), 'すでに削除済みです')
+        with self.assertRaises(ValueError) as already_deleted:
+            self.mark_returned(item['barcode'])
+        self.assertEqual(str(already_deleted.exception), '削除済みです')
+        self.assertEqual(self.deleted_count(), 2)
+
+    def test_recorded_snapshot_stays_after_unit_changes(self):
+        item = self.setup_in_use()
+        self.set_inseam(item['barcode'], 74)
+        self.mark_returned(item['barcode'])
+        with sqlite3.connect(self.rental) as conn:
+            conn.execute("UPDATE units SET size='L', inseam_cm=90, custom_item_name='変更後商品' WHERE barcode=?", (item['barcode'],))
+            conn.commit()
+        with sqlite3.connect(self.stock) as conn:
+            conn.execute("UPDATE customers SET name='変更後顧客' WHERE id=1")
+            conn.execute("UPDATE products SET name='変更後白衣' WHERE id=1")
+            conn.commit()
+        rows = self.deleted_rows()
+        self.assertEqual(rows[0]['customer_name'], '顧客A')
+        self.assertEqual(rows[0]['product_name'], '白衣')
+        self.assertEqual(rows[0]['size'], 'M')
+        self.assertEqual(rows[0]['inseam_cm'], '74')
+
+    def test_deleted_data_filters_by_month_and_customer(self):
+        first = self.setup_in_use()
+        self.set_inseam(first['barcode'], 70)
+        with sqlite3.connect(self.stock) as conn:
+            conn.execute("INSERT INTO customers(id, name, active) VALUES(2, '顧客B', 1)")
+            conn.execute("INSERT INTO customer_products VALUES(20, 2, 1, '', 1)")
+            conn.commit()
+        self.data['customers'].append(dict(id=2, name='顧客B'))
+        self.data['handles'].append(dict(id=20, customer_id=2, product_id=1, embroidery=''))
+        contract = self.save(dict(entity='contract', customer_id=2, name='通常契約B', kind='個人レンタル', start_date='2026-01-01', end_date='', active=True, service_type='レンタル', lines=[dict(customer_product_id=20, quantity=1)]))
+        wearer = self.save(dict(entity='wearer', customer_id=2, employee_code='EMPB', name='着用者B', status='在籍', contract_id=contract, site_id='', department=''))
+        unit = self.save(dict(entity='unit', customer_id=2, barcode='UNITB01', customer_product_id=20, size='M', status='待機'))
+        self.save(dict(entity='loan', action='issue', unit_id=unit, wearer_id=wearer, contract_id=contract, issued_date='2026-11-01'))
+        self.set_inseam('UNITB01', 88)
+        with patch.object(cleaning_sort, '_today', return_value='2026-11-20'):
+            self.mark_returned(first['barcode'])
+        with patch.object(cleaning_sort, '_today', return_value='2026-12-05'):
+            self.mark_deleted('UNITB01')
+        with patch.object(cleaning_sort, '_today', return_value='2026-12-28'):
+            current = cleaning_sort.deleted_data(self.sort, self.floor)
+        self.assertEqual(current['month'], '2026-12')
+        self.assertEqual([row['barcode'] for row in current['rows']], ['UNITB01'])
+        november = cleaning_sort.deleted_data(self.sort, self.floor, '2026-11')
+        self.assertEqual([row['barcode'] for row in november['rows']], ['UNIT001'])
+        only_b = cleaning_sort.deleted_data(self.sort, self.floor, '2026-12', 2)
+        self.assertEqual([row['barcode'] for row in only_b['rows']], ['UNITB01'])
+        only_a_december = cleaning_sort.deleted_data(self.sort, self.floor, '2026-12', 1)
+        self.assertEqual(only_a_december['rows'], [])
+        all_december = cleaning_sort.deleted_data(self.sort, self.floor, '2026-12')
+        self.assertEqual([row['customer_name'] for row in all_december['rows']], ['顧客B'])
+        self.assertEqual(sorted(item['name'] for item in current['customers']), ['顧客A', '顧客B'])
+
+    def test_previously_deleted_units_are_not_backfilled(self):
+        item = self.setup_in_use()
+        with sqlite3.connect(self.rental) as conn:
+            conn.execute("UPDATE units SET deleted=1, deleted_at='2026-10-01 12:00:00' WHERE barcode=?", (item['barcode'],))
+            conn.commit()
+        cleaning_sort.initialize(self.sort)
+        self.assertEqual(self.deleted_count(), 0)
+        self.assertEqual(self.deleted_rows('2026-10'), [])
+        self.assertEqual(self.deleted_rows(), [])
+
+    def test_inbound_outbound_factory_do_not_write_deleted_data(self):
+        inbound = self.setup_in_use(barcode='UNIT050')
+        cleaning_sort.record(self.sort, self.rental, self.stock, self.desk_conn, self.floor, '入荷', inbound['barcode'])
+        cleaning_sort.record(self.sort, self.rental, self.stock, self.desk_conn, self.floor, '出荷', inbound['barcode'])
+        cleaning_sort.factory_flag_set(self.sort, self.rental, self.stock, self.desk_conn, self.floor, inbound['barcode'], '修理中')
+        self.assertEqual(self.deleted_count(), 0)
+        self.assertEqual(self.history_count(), 2)
+        self.assertEqual(cleaning_sort.factory_flag_of(self.sort, inbound['barcode']), '修理中')
+
 
 class CleaningSortReturnDeleteHTTPTest(unittest.TestCase):
     def setUp(self):
@@ -428,6 +560,14 @@ class CleaningSortReturnDeleteHTTPTest(unittest.TestCase):
             delete_page = body.decode('utf-8')
             self.assertIn('バーコード削除', delete_page)
             self.assertIn('href="/cleaning-sort/returns"', delete_page)
+            code, body = self.request('/cleaning-sort/deleted-data', role)
+            self.assertEqual(code, 200, role)
+            deleted_page = body.decode('utf-8')
+            self.assertIn('削除したデータ', deleted_page)
+            self.assertIn('href="/cleaning-sort/barcode-delete"', deleted_page)
+
+        self.assertEqual(self.request('/cleaning-sort/deleted-data')[0], 401)
+        self.assertEqual(self.request('/api/cleaning-sort/deleted-data')[0], 401)
 
     def test_return_and_delete_over_http(self):
         code, body = self.request('/api/cleaning-sort/returns', 'floor', {'barcode': 'UNIT001'})
@@ -454,6 +594,16 @@ class CleaningSortReturnDeleteHTTPTest(unittest.TestCase):
         with sqlite3.connect(self.rental) as conn:
             row = conn.execute('SELECT deleted FROM units WHERE barcode=?', ('UNIT001',)).fetchone()
             self.assertEqual(int(row[0]), 1)
+        code, body = self.request('/api/cleaning-sort/deleted-data', 'floor')
+        self.assertEqual(code, 200, body)
+        listed = json.loads(body)
+        self.assertEqual(listed['month'], date.today().isoformat()[:7])
+        self.assertEqual([row['barcode'] for row in listed['rows']], ['UNIT001', 'UNIT001'])
+        self.assertEqual(listed['rows'][0]['customer_name'], '顧客A')
+        self.assertEqual(listed['rows'][0]['product_name'], '白衣')
+        self.assertEqual(listed['rows'][0]['size'], 'M')
+        self.assertEqual(listed['rows'][0]['discarded_on'], date.today().isoformat())
+        self.assertNotIn(':', listed['rows'][0]['discarded_on'])
 
 
 if __name__ == '__main__':

@@ -12,13 +12,15 @@ const RETURNS_HTML = fs.readFileSync(path.join(ROOT, 'cleaning-sort-returns.html
 const DELETE_HTML = fs.readFileSync(path.join(ROOT, 'cleaning-sort-barcode-delete.html'), 'utf8')
 const RETURNS_SRC = fs.readFileSync(path.join(ROOT, 'cleaning-sort-returns.js'), 'utf8')
 const DELETE_SRC = fs.readFileSync(path.join(ROOT, 'cleaning-sort-barcode-delete.js'), 'utf8')
+const DELETED_SRC = fs.readFileSync(path.join(ROOT, 'cleaning-sort-deleted-data.js'), 'utf8')
 const INBOUND_HTML = fs.readFileSync(path.join(ROOT, 'cleaning-sort.html'), 'utf8')
 const OUTBOUND_HTML = fs.readFileSync(path.join(ROOT, 'cleaning-sort-outbound.html'), 'utf8')
 const FACTORY_HTML = fs.readFileSync(path.join(ROOT, 'factory-flags.html'), 'utf8')
 const INDEX = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
 const SWITCHER = fs.readFileSync(path.join(ROOT, 'workspace-switcher.js'), 'utf8')
+const DELETED_HTML = fs.readFileSync(path.join(ROOT, 'cleaning-sort-deleted-data.html'), 'utf8')
 const CSS = fs.readFileSync(path.join(ROOT, 'cleaning-sort.css'), 'utf8')
-const NAV = ['入荷', '出荷', '工場フラグ', '返却済にする', 'バーコード削除']
+const NAV = ['入荷', '出荷', '工場フラグ', '返却済にする', 'バーコード削除', '削除したデータ']
 
 function jsonResponse(status, body) {
   return {
@@ -119,12 +121,13 @@ function navLabels(html) {
   assert.deepStrictEqual(navLabels(FACTORY_HTML), NAV)
   assert.deepStrictEqual(navLabels(RETURNS_HTML), NAV)
   assert.deepStrictEqual(navLabels(DELETE_HTML), NAV)
+  assert.deepStrictEqual(navLabels(DELETED_HTML), NAV)
   assert.ok(!RETURNS_HTML.includes('まとめて抹消'))
   assert.ok(!DELETE_HTML.includes('まとめて抹消'))
   assert.ok(!RETURNS_SRC.includes('まとめて抹消'))
   assert.ok(!DELETE_SRC.includes('まとめて抹消'))
-  assert.ok(RETURNS_HTML.includes('/cleaning-sort.css?v=20261228_outbound_customer'))
-  assert.ok(DELETE_HTML.includes('/cleaning-sort.css?v=20261228_outbound_customer'))
+  assert.ok(RETURNS_HTML.includes('/cleaning-sort.css?v=20261228_deleted_data'))
+  assert.ok(DELETE_HTML.includes('/cleaning-sort.css?v=20261228_deleted_data'))
   assert.ok(CSS.includes('body.cs-returns .cs-heading h1,\nbody.cs-barcode-delete .cs-heading h1{margin:0 0 4px;font-size:22px;letter-spacing:.02em}'))
   assert.ok(CSS.includes('body.cs-returns .cs-main,\nbody.cs-barcode-delete .cs-main{padding:12px 32px 40px}'))
   assert.ok(CSS.includes('body.cs-returns .cs-scan-card #cs-message,\nbody.cs-barcode-delete .cs-scan-card #cs-message{margin:2px 0 0;min-height:0}'))
@@ -222,6 +225,68 @@ function navLabels(html) {
   assert.ok(!deleteQueued.calls.some((row) => String(row.barcode).includes('UNIT031UNIT032')))
   assert.strictEqual(deleteQueued.document.getElementById('cs-message').textContent, '削除の印を付けました。')
   assert.ok(deleteQueued.document.getElementById('cs-result').textContent.includes('UNIT032'))
+
+  const deletedCalls = []
+  const deletedDom = new JSDOM(DELETED_HTML, {
+    url: 'http://127.0.0.1/cleaning-sort/deleted-data',
+    runScripts: 'dangerously',
+    pretendToBeVisual: true,
+  })
+  deletedDom.window.fetch = async (href) => {
+    const pathName = String(href)
+    if (pathName === '/api/me') {
+      return jsonResponse(200, { user: { name: '現場担当', role: 'floor', must_change: 0 } })
+    }
+    if (pathName.startsWith('/api/cleaning-sort/deleted-data')) {
+      deletedCalls.push(pathName)
+      const url = new URL(pathName, 'http://127.0.0.1')
+      const month = url.searchParams.get('month') || '2026-12'
+      const customerId = url.searchParams.get('customer_id') || ''
+      const rows = [
+        { barcode: 'UNIT001', customer_id: 1, customer_name: '顧客A', product_name: '白衣', size: 'M', inseam_cm: '76', discarded_on: '2026-12-10' },
+        { barcode: 'UNITB01', customer_id: 2, customer_name: '顧客B', product_name: '白衣', size: 'L', inseam_cm: '88', discarded_on: '2026-12-11' },
+        { barcode: 'UNITNOV', customer_id: 1, customer_name: '顧客A', product_name: '白衣', size: 'M', inseam_cm: '70', discarded_on: '2026-11-20' },
+      ].filter((row) => row.discarded_on.startsWith(month) && (!customerId || String(row.customer_id) === customerId))
+      return jsonResponse(200, {
+        month,
+        today: '2026-12-28',
+        customers: [
+          { id: 1, name: '顧客A' },
+          { id: 2, name: '顧客B' },
+        ],
+        rows,
+      })
+    }
+    throw new Error('unexpected ' + pathName)
+  }
+  deletedDom.window.eval(DELETED_SRC)
+  await waitForPage()
+  const deletedDoc = deletedDom.window.document
+  assert.strictEqual(deletedDoc.querySelector('h1').textContent, '削除したデータ')
+  assert.strictEqual(deletedDoc.querySelector('a.cs-nav-link[href="/cleaning-sort/deleted-data"]').getAttribute('aria-current'), 'page')
+  assert.deepStrictEqual([...deletedDoc.querySelectorAll('a.cs-nav-link')].map((link) => link.textContent), NAV)
+  const deletedNav = DELETED_HTML.slice(DELETED_HTML.indexOf('<nav class="cs-nav"'), DELETED_HTML.indexOf('</nav>'))
+  assert.ok(deletedNav.indexOf('バーコード削除') < deletedNav.indexOf('削除したデータ'))
+  assert.deepStrictEqual([...deletedDoc.querySelectorAll('#cs-deleted-list-title')].map((node) => node.textContent), ['削除したデータ'])
+  assert.deepStrictEqual([...deletedDoc.querySelectorAll('thead th')].map((node) => node.textContent), ['バーコード番号', '顧客名', '商品名', 'サイズ', '総丈', '廃棄日'])
+  assert.strictEqual(deletedDoc.getElementById('cs-deleted-month').value, '2026-12')
+  assert.strictEqual(deletedDoc.getElementById('cs-deleted-customer').value, '')
+  assert.strictEqual(deletedDoc.getElementById('cs-deleted-customer').options[0].textContent, 'すべて')
+  assert.strictEqual(deletedCalls[0], '/api/cleaning-sort/deleted-data')
+  assert.deepStrictEqual([...deletedDoc.querySelectorAll('#cs-deleted-rows tr')].map((row) => row.children[0].textContent), ['UNIT001', 'UNITB01'])
+  deletedDoc.getElementById('cs-deleted-month').value = '2026-11'
+  deletedDoc.getElementById('cs-deleted-month').dispatchEvent(new deletedDom.window.Event('change', { bubbles: true }))
+  await waitForPage()
+  assert.ok(deletedCalls[deletedCalls.length - 1].includes('month=2026-11'))
+  assert.deepStrictEqual([...deletedDoc.querySelectorAll('#cs-deleted-rows tr')].map((row) => row.children[0].textContent), ['UNITNOV'])
+  deletedDoc.getElementById('cs-deleted-month').value = '2026-12'
+  deletedDoc.getElementById('cs-deleted-customer').value = '2'
+  deletedDoc.getElementById('cs-deleted-customer').dispatchEvent(new deletedDom.window.Event('change', { bubbles: true }))
+  await waitForPage()
+  assert.ok(deletedCalls[deletedCalls.length - 1].includes('customer_id=2'))
+  assert.deepStrictEqual([...deletedDoc.querySelectorAll('#cs-deleted-rows tr')].map((row) => row.children[0].textContent), ['UNITB01'])
+  assert.ok(deletedDoc.getElementById('cs-deleted-rows').textContent.includes('顧客B'))
+  assert.ok(!deletedDoc.getElementById('cs-deleted-rows').textContent.includes('UNIT001'))
 
   console.log('ok')
 })().catch((error) => {

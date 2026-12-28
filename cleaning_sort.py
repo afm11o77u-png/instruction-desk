@@ -27,6 +27,7 @@ RANGE_MISMATCH = '現在読み込み中の範囲の商品ではありません'
 NEED_SCOPE = '範囲を選んでください。'
 NEED_CUSTOMER = '顧客が決まっていません。'
 INVALID_DATE = '日付を確認してください。'
+INVALID_MONTH = '月を確認してください。'
 NO_INBOUND_SCOPE = '入荷時の区分けは残っていません'
 MISMATCH = '点数とバーコードの中身が一致していないため、確定できません。'
 SCOPE_LEVELS = ('customer', 'site', 'department')
@@ -139,6 +140,17 @@ CREATE TABLE IF NOT EXISTS factory_flags(
   product_name TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS deleted_records(
+  id INTEGER PRIMARY KEY,
+  barcode TEXT NOT NULL,
+  customer_id INTEGER,
+  customer_name TEXT NOT NULL DEFAULT '',
+  product_name TEXT NOT NULL DEFAULT '',
+  size TEXT NOT NULL DEFAULT '',
+  inseam_cm TEXT NOT NULL DEFAULT '',
+  discarded_on TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS deleted_records_month ON deleted_records(discarded_on, customer_id, id);
 """
 
 
@@ -2738,6 +2750,7 @@ def mark_returned(path, rental_path, stock_path, desk, user, barcode):
         raise
     finally:
         conn.close()
+    _record_deleted_item(path, rental_path, stock_path, desk, found)
     payload = dict(
         ok=True,
         message=RETURN_DONE,
@@ -2781,6 +2794,7 @@ def mark_deleted(path, rental_path, stock_path, desk, user, barcode):
         raise
     finally:
         conn.close()
+    _record_deleted_item(path, rental_path, stock_path, desk, found)
     payload = dict(
         ok=True,
         message=DELETE_DONE,
@@ -2789,6 +2803,135 @@ def mark_deleted(path, rental_path, stock_path, desk, user, barcode):
         deleted_at=now,
     )
     return _payload_with_display_name(payload, rental_path, stock_path, desk)
+
+
+def _inseam_text(value):
+    if value is None or value == '':
+        return ''
+    if isinstance(value, bool):
+        return ''
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if value.is_integer():
+            return str(int(value))
+        return str(value)
+    return _text(value)
+
+
+def _unit_inseam_cm(rental_path, barcode):
+    code = _text(barcode)
+    if not code or not rental_path:
+        return None
+    conn = _readonly(rental_path)
+    if conn is None:
+        return None
+    try:
+        row = conn.execute('SELECT inseam_cm FROM units WHERE barcode=?', (code,)).fetchone()
+        if not row:
+            return None
+        return row['inseam_cm']
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+
+
+def _deleted_item_snapshot(rental_path, stock_path, desk, found):
+    payload = _payload_with_display_name(
+        dict(
+            barcode=found.get('barcode') or '',
+            product_name=found.get('product_name') or '',
+        ),
+        rental_path,
+        stock_path,
+        desk,
+    )
+    return dict(
+        barcode=_text(found.get('barcode')),
+        customer_id=_int_or_none(found.get('customer_id')),
+        customer_name=_text(found.get('customer_name')),
+        product_name=_text((payload or {}).get('product_name') or found.get('product_name')),
+        size=_text(found.get('size')),
+        inseam_cm=_inseam_text(_unit_inseam_cm(rental_path, found.get('barcode'))),
+        discarded_on=_today(),
+    )
+
+
+def _record_deleted_item(path, rental_path, stock_path, desk, found):
+    snapshot = _deleted_item_snapshot(rental_path, stock_path, desk, found)
+    discarded_on = snapshot['discarded_on']
+    if len(discarded_on) != 10 or discarded_on[4] != '-' or discarded_on[7] != '-':
+        discarded_on = _today()
+    with closing(_connect(path)) as conn:
+        conn.execute(
+            'INSERT INTO deleted_records(barcode,customer_id,customer_name,product_name,size,inseam_cm,discarded_on) '
+            'VALUES(?,?,?,?,?,?,?)',
+            (
+                snapshot['barcode'],
+                snapshot['customer_id'],
+                snapshot['customer_name'],
+                snapshot['product_name'],
+                snapshot['size'],
+                snapshot['inseam_cm'],
+                discarded_on,
+            ),
+        )
+        conn.commit()
+
+
+def _parse_month(value):
+    text = _text(value)
+    if not text:
+        return _today()[:7]
+    try:
+        parsed = datetime.strptime(text + '-01', '%Y-%m-%d')
+    except ValueError:
+        raise ValueError(INVALID_MONTH)
+    month = parsed.strftime('%Y-%m')
+    if month != text:
+        raise ValueError(INVALID_MONTH)
+    return month
+
+
+def deleted_data(path, user, month=None, customer_id=None):
+    if not can_open(user):
+        raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+    selected_month = _parse_month(month)
+    ident = _int_or_none(customer_id)
+    with closing(_connect(path)) as conn:
+        customers = []
+        seen = set()
+        for row in conn.execute(
+            'SELECT customer_id, customer_name FROM deleted_records ORDER BY customer_name, customer_id, id'
+        ):
+            key = (_int_or_none(row['customer_id']), _text(row['customer_name']))
+            if key in seen:
+                continue
+            seen.add(key)
+            customers.append(dict(id=key[0], name=key[1]))
+        sql = (
+            'SELECT barcode, customer_id, customer_name, product_name, size, inseam_cm, discarded_on '
+            'FROM deleted_records WHERE discarded_on LIKE ?'
+        )
+        params = [selected_month + '-%']
+        if ident is not None:
+            sql += ' AND customer_id=?'
+            params.append(ident)
+        sql += ' ORDER BY discarded_on DESC, id DESC'
+        rows = [
+            dict(
+                barcode=_text(row['barcode']),
+                customer_id=_int_or_none(row['customer_id']),
+                customer_name=_text(row['customer_name']),
+                product_name=_text(row['product_name']),
+                size=_text(row['size']),
+                inseam_cm=_text(row['inseam_cm']),
+                discarded_on=_text(row['discarded_on']),
+            )
+            for row in conn.execute(sql, params)
+        ]
+    return dict(month=selected_month, today=_today(), customers=customers, rows=rows)
 
 
 def rental_snapshot(rental_path):

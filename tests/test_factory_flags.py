@@ -322,7 +322,7 @@ class FactoryFlagsTest(unittest.TestCase):
         self.assertNotIn('顧客名', html)
         self.assertIn('id="brandtitle">クリーニング仕分け', html)
         self.assertIn('<h1>工場フラグ</h1>', html)
-        self.assertIn('/factory-flags.css?v=20261228_outbound_customer', html)
+        self.assertIn('/factory-flags.css?v=20261228_deleted_data', html)
         css = (ROOT / 'factory-flags.css').read_text(encoding='utf-8')
         self.assertIn('.ff-heading h1{margin:0 0 4px;font-size:22px;line-height:1.15;letter-spacing:.02em;color:#1f3d52}', css)
         self.assertIn('#ff-message{margin:2px 0 0;min-height:0;white-space:pre-wrap}', css)
@@ -336,6 +336,7 @@ class FactoryFlagsTest(unittest.TestCase):
         self.assertLess(nav.index('出荷'), nav.index('工場フラグ'))
         self.assertLess(nav.index('工場フラグ'), nav.index('返却済にする'))
         self.assertLess(nav.index('返却済にする'), nav.index('バーコード削除'))
+        self.assertLess(nav.index('バーコード削除'), nav.index('削除したデータ'))
         self.assertFalse((ROOT / 'stock-desk' / 'factory-flags.html').exists())
         self.assertNotIn('factory_flag', (ROOT / 'stock-desk' / 'server.py').read_text(encoding='utf-8'))
 
