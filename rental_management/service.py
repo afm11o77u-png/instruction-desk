@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS contract_lines(id INTEGER PRIMARY KEY,contract_id INT
 CREATE TABLE IF NOT EXISTS wearers(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,employee_code TEXT NOT NULL DEFAULT '',name TEXT NOT NULL,kana TEXT NOT NULL DEFAULT '',site_id TEXT,department TEXT NOT NULL DEFAULT '',contract_id INTEGER REFERENCES contracts(id),status TEXT NOT NULL DEFAULT '在籍',joined_date TEXT NOT NULL DEFAULT '',left_date TEXT NOT NULL DEFAULT '',size_notes TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE,kana_reading TEXT,leave_scheduled_date TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS wearers_customer ON wearers(customer_id,status,id);
 CREATE UNIQUE INDEX IF NOT EXISTS wearers_customer_employee_code ON wearers(customer_id, employee_code) WHERE IFNULL(employee_code,'') != '';
-CREATE TABLE IF NOT EXISTS units(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,asset_code TEXT NOT NULL UNIQUE,barcode TEXT NOT NULL UNIQUE,customer_product_id INTEGER NOT NULL,product_id INTEGER NOT NULL,size TEXT NOT NULL,status TEXT NOT NULL DEFAULT '待機',acquired_date TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE,inseam_cm REAL,wash_count INTEGER NOT NULL DEFAULT 0,branch_no TEXT NOT NULL DEFAULT '',relabel_needed INTEGER NOT NULL DEFAULT 0,unreturned INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS units(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,asset_code TEXT NOT NULL UNIQUE,barcode TEXT NOT NULL UNIQUE,customer_product_id INTEGER NOT NULL,product_id INTEGER NOT NULL,size TEXT NOT NULL,status TEXT NOT NULL DEFAULT '待機',acquired_date TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE,inseam_cm REAL,wash_count INTEGER NOT NULL DEFAULT 0,branch_no TEXT NOT NULL DEFAULT '',relabel_needed INTEGER NOT NULL DEFAULT 0,unreturned INTEGER NOT NULL DEFAULT 0,deleted INTEGER NOT NULL DEFAULT 0,deleted_at TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS units_customer ON units(customer_id,status,id);
 CREATE TABLE IF NOT EXISTS loans(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,unit_id INTEGER NOT NULL REFERENCES units(id),wearer_id INTEGER NOT NULL REFERENCES wearers(id),contract_id INTEGER NOT NULL REFERENCES contracts(id),issued_date TEXT NOT NULL,returned_date TEXT,issued_snapshot TEXT NOT NULL,return_notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_loan ON loans(unit_id) WHERE returned_date IS NULL;
@@ -1740,6 +1740,8 @@ def initialize(path):
                         'ownership':"TEXT NOT NULL DEFAULT '未確認'",
                         'custom_item_key':"TEXT NOT NULL DEFAULT ''",
                         'custom_item_name':"TEXT NOT NULL DEFAULT ''",
+                        'deleted':'INTEGER NOT NULL DEFAULT 0',
+                        'deleted_at':"TEXT NOT NULL DEFAULT ''",
                     },
                     'legacy_idcode_product_map':{
                         'custom_item_key':"TEXT NOT NULL DEFAULT ''",
@@ -1815,6 +1817,11 @@ def initialize(path):
                 unit_cols={r[1] for r in c.execute('PRAGMA table_info(units)')}
                 if unit_cols and 'unreturned' not in unit_cols:
                     c.execute('ALTER TABLE units ADD COLUMN unreturned INTEGER NOT NULL DEFAULT 0')
+                unit_cols={r[1] for r in c.execute('PRAGMA table_info(units)')}
+                if unit_cols and 'deleted' not in unit_cols:
+                    c.execute('ALTER TABLE units ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0')
+                if unit_cols and 'deleted_at' not in unit_cols:
+                    c.execute("ALTER TABLE units ADD COLUMN deleted_at TEXT NOT NULL DEFAULT ''")
                 c.execute("UPDATE rental_meta SET value='7' WHERE key='schema_version'")
                 if fk_off:
                     violations=list(c.execute('PRAGMA foreign_key_check'))

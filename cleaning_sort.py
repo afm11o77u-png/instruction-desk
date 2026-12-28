@@ -3,6 +3,7 @@ from collections import Counter
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
+import json
 import sqlite3
 
 DIRECTIONS = ('入荷', '出荷')
@@ -10,6 +11,12 @@ NOT_FOUND = 'このバーコードは見つかりません。'
 UNRETURNED = 'このバーコードは未返却のため、入荷・出荷を記録できません。'
 RETURNED = 'このバーコードは返却済のため、入荷・出荷を記録できません。'
 RELABEL = 'このバーコードはラベル替えのため、入荷・出荷を記録できません。'
+DELETED = 'このバーコードは削除済みのため、入荷・出荷を記録できません。'
+ALREADY_RETURNED = 'すでに返却済です'
+ALREADY_DELETED = 'すでに削除済みです'
+RETURN_DELETED = '削除済みです'
+RETURN_DONE = '返却済にしました。'
+DELETE_DONE = '削除の印を付けました。'
 NO_WEARER = '着用者なし'
 DUPLICATE = 'このバーコードは、同じ向きの未確定記録にすでにあります。'
 GROUP_MISMATCH = '現在読み込み中のグループの商品ではありません'
@@ -148,6 +155,7 @@ def initialize(path, rental_path=None, inbound_path=None):
         _ensure_open_unique_index(c)
         c.commit()
     if rental_path:
+        ensure_unit_delete_columns(rental_path)
         fill_customer_ids(path, rental_path)
     if inbound_path:
         migrate_inbound_outbound(path, inbound_path, rental_path)
@@ -163,6 +171,23 @@ def _connect_immediate(path):
     c = sqlite3.connect(path, timeout=15, isolation_level=None)
     c.row_factory = sqlite3.Row
     return c
+
+
+def ensure_unit_delete_columns(rental_path):
+    if rental_path in (None, ''):
+        return
+    target = Path(rental_path)
+    if not target.exists():
+        return
+    with closing(sqlite3.connect(target, timeout=15)) as c:
+        cols = {row[1] for row in c.execute('PRAGMA table_info(units)')}
+        if not cols:
+            return
+        if 'deleted' not in cols:
+            c.execute('ALTER TABLE units ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0')
+        if 'deleted_at' not in cols:
+            c.execute("ALTER TABLE units ADD COLUMN deleted_at TEXT NOT NULL DEFAULT ''")
+        c.commit()
 
 
 def _readonly(path):
@@ -862,12 +887,16 @@ def lookup_barcode(rental_path, stock_path, desk, barcode):
             wearer_row = conn.execute('SELECT * FROM wearers WHERE id=?', (active['wearer_id'],)).fetchone()
             wearer = dict(wearer_row) if wearer_row else None
         reasons = []
-        if int(unit.get('unreturned') or 0) == 1:
-            reasons.append(UNRETURNED)
-        if not active and latest and _text(latest['returned_date']):
-            reasons.append(RETURNED)
-        if int(unit.get('relabel_needed') or 0) == 1:
-            reasons.append(RELABEL)
+        deleted = int(unit.get('deleted') or 0) == 1
+        if deleted:
+            reasons.append(DELETED)
+        else:
+            if int(unit.get('unreturned') or 0) == 1:
+                reasons.append(UNRETURNED)
+            if not active and latest and _text(latest['returned_date']):
+                reasons.append(RETURNED)
+            if int(unit.get('relabel_needed') or 0) == 1:
+                reasons.append(RELABEL)
         wearer_name = _text(wearer.get('name')) if wearer else NO_WEARER
         if not wearer_name:
             wearer_name = NO_WEARER
@@ -898,6 +927,12 @@ def lookup_barcode(rental_path, stock_path, desk, barcode):
             reasons=reasons,
             unit_id=unit['id'],
             category=category,
+            deleted=deleted,
+            deleted_at=_text(unit.get('deleted_at')),
+            unreturned=int(unit.get('unreturned') or 0),
+            relabel_needed=int(unit.get('relabel_needed') or 0),
+            status=_text(unit.get('status')),
+            active_loan=bool(active),
         )
     finally:
         conn.close()
@@ -2356,6 +2391,142 @@ def factory_flag_set(path, rental_path, stock_path, desk, user, barcode, status)
         barcode=found['barcode'],
         product_name=found['product_name'],
         factory_flag=next_status,
+    )
+    return _payload_with_display_name(payload, rental_path, stock_path, desk)
+
+
+def _rental_write(path):
+    c = sqlite3.connect(path, timeout=15, isolation_level=None)
+    c.row_factory = sqlite3.Row
+    return c
+
+
+def _emit_rental_event(conn, customer_id, unit_id, action, user, payload):
+    try:
+        conn.execute(
+            'INSERT INTO events(customer_id,entity,entity_id,action,actor,at,payload) VALUES(?,?,?,?,?,?,?)',
+            (
+                customer_id,
+                'unit',
+                unit_id,
+                action,
+                _text(_user_field(user, 'name')),
+                datetime.now().isoformat(timespec='seconds'),
+                json.dumps(payload, ensure_ascii=False),
+            ),
+        )
+    except sqlite3.Error:
+        pass
+
+
+def mark_returned(path, rental_path, stock_path, desk, user, barcode):
+    if not can_open(user):
+        raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+    code = _text(barcode)
+    if not code:
+        raise ValueError('バーコードを入力してください。')
+    ensure_unit_delete_columns(rental_path)
+    found = lookup_barcode(rental_path, stock_path, desk, code)
+    if not found:
+        raise ValueError(NOT_FOUND)
+    if found.get('deleted'):
+        raise ValueError(RETURN_DELETED)
+    conn = _rental_write(rental_path)
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        unit = conn.execute('SELECT * FROM units WHERE barcode=?', (code,)).fetchone()
+        if not unit:
+            conn.execute('ROLLBACK')
+            raise ValueError(NOT_FOUND)
+        if int(unit['deleted'] or 0) == 1:
+            conn.execute('ROLLBACK')
+            raise ValueError(RETURN_DELETED)
+        loan = conn.execute(
+            'SELECT * FROM loans WHERE unit_id=? AND returned_date IS NULL ORDER BY id DESC LIMIT 1',
+            (unit['id'],),
+        ).fetchone()
+        unreturned = int(unit['unreturned'] or 0)
+        if not loan and unreturned == 0:
+            conn.execute('ROLLBACK')
+            raise ValueError(ALREADY_RETURNED)
+        today = _today()
+        now = datetime.now().isoformat(timespec='seconds')
+        if loan:
+            conn.execute(
+                'UPDATE loans SET returned_date=?, version=version+1, updated_at=? WHERE id=?',
+                (today, now, loan['id']),
+            )
+        conn.execute(
+            'UPDATE units SET unreturned=0, version=version+1, updated_at=? WHERE id=?',
+            (now, unit['id']),
+        )
+        action = '着用解除' if loan and _text(loan['relation_type'] if 'relation_type' in loan.keys() else '') == '着用登録' else '返却'
+        _emit_rental_event(
+            conn,
+            unit['customer_id'],
+            unit['id'],
+            action,
+            user,
+            dict(loan_id=loan['id'] if loan else None, wearer_id=loan['wearer_id'] if loan else None, date=today, notes=''),
+        )
+        conn.execute('COMMIT')
+    except Exception:
+        try:
+            conn.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
+    payload = dict(
+        ok=True,
+        message=RETURN_DONE,
+        barcode=found['barcode'],
+        product_name=found['product_name'],
+    )
+    return _payload_with_display_name(payload, rental_path, stock_path, desk)
+
+
+def mark_deleted(path, rental_path, stock_path, desk, user, barcode):
+    if not can_open(user):
+        raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+    code = _text(barcode)
+    if not code:
+        raise ValueError('バーコードを入力してください。')
+    ensure_unit_delete_columns(rental_path)
+    found = lookup_barcode(rental_path, stock_path, desk, code)
+    if not found:
+        raise ValueError(NOT_FOUND)
+    conn = _rental_write(rental_path)
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        unit = conn.execute('SELECT * FROM units WHERE barcode=?', (code,)).fetchone()
+        if not unit:
+            conn.execute('ROLLBACK')
+            raise ValueError(NOT_FOUND)
+        if int(unit['deleted'] or 0) == 1:
+            conn.execute('ROLLBACK')
+            raise ValueError(ALREADY_DELETED)
+        now = datetime.now().isoformat(timespec='seconds')
+        conn.execute(
+            'UPDATE units SET deleted=1, deleted_at=?, version=version+1, updated_at=? WHERE id=?',
+            (now, now, unit['id']),
+        )
+        conn.execute('COMMIT')
+    except Exception:
+        try:
+            conn.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
+    payload = dict(
+        ok=True,
+        message=DELETE_DONE,
+        barcode=found['barcode'],
+        product_name=found['product_name'],
+        deleted_at=now,
     )
     return _payload_with_display_name(payload, rental_path, stock_path, desk)
 

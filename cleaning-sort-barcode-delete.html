@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>バーコード削除 | クリーニング仕分け</title>
+  <link rel="icon" href="/favicon.png">
+  <link rel="stylesheet" href="/cleaning-sort.css?v=20261228_return_delete">
+  <link rel="stylesheet" href="/workspace-switcher.css?v=20261228_factory_flags">
+  <link rel="stylesheet" href="/view-as.css">
+</head>
+<body class="cs-barcode-delete">
+  <div class="cs-shell">
+    <aside class="cs-sidebar">
+      <div class="brand">
+        <div class="brandrow">
+          <img class="brandlogo" src="/logo.jpg" alt="エンパイアー">
+        </div>
+        <a class="workspace-back" href="/" data-workspace-switch>業務を切り替える</a>
+        <span id="brandtitle">クリーニング仕分け</span>
+      </div>
+      <nav class="cs-nav" aria-label="クリーニング仕分け">
+        <a class="cs-nav-link" href="/cleaning-sort">入荷</a>
+        <a class="cs-nav-link" href="/cleaning-sort/outbound">出荷</a>
+        <a class="cs-nav-link" href="/factory-flags">工場フラグ</a>
+        <a class="cs-nav-link" href="/cleaning-sort/returns">返却済にする</a>
+        <a class="cs-nav-link is-current" href="/cleaning-sort/barcode-delete" aria-current="page">バーコード削除</a>
+      </nav>
+      <p class="cs-user" id="cs-user-name"></p>
+    </aside>
+    <main class="cs-main">
+      <header class="cs-heading">
+        <p class="cs-eyebrow">クリーニング仕分け</p>
+        <h1>バーコード削除</h1>
+      </header>
+
+      <section class="cs-card cs-scan-card" aria-labelledby="cs-scan-title">
+        <h2 id="cs-scan-title">バーコードを読む</h2>
+        <form id="cs-scan-form">
+          <label for="cs-barcode">バーコード
+            <input id="cs-barcode" name="barcode" autocomplete="off" inputmode="text">
+          </label>
+          <button type="submit" class="primary" id="cs-record">削除の印を付ける</button>
+        </form>
+        <p id="cs-message" role="status"></p>
+        <div id="cs-result" class="cs-result" hidden>
+          <dl>
+            <div><dt>バーコード</dt><dd id="cs-result-barcode"></dd></div>
+            <div><dt>商品名</dt><dd id="cs-result-product"></dd></div>
+          </dl>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="/workspace-switcher.js?v=20261228_return_delete"></script>
+  <script src="/cleaning-sort-barcode-delete.js?v=20261228_return_delete"></script>
+  <script src="/view-as-banner.js"></script>
+</body>
+</html>

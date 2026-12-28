@@ -201,6 +201,18 @@ function assertRegistry(panel, present) {
   assert.ok(!keys(factoryPage.panel).includes('inbound'))
   assertRegistry(factoryPage.panel, false)
 
+  const returnsPage = await openPanel(user({ role: 'floor' }), { pathname: '/cleaning-sort/returns' })
+  assert.strictEqual(returnsPage.panel.querySelector('[aria-current="page"]').dataset.workspaceOption, 'cleaning')
+  assert.strictEqual(returnsPage.panel.querySelector('[data-workspace-option="cleaning"]').getAttribute('href'), '/cleaning-sort')
+  assert.ok(!keys(returnsPage.panel).includes('returns'))
+  assertRegistry(returnsPage.panel, false)
+
+  const deletePage = await openPanel(user({ role: 'floor' }), { pathname: '/cleaning-sort/barcode-delete' })
+  assert.strictEqual(deletePage.panel.querySelector('[aria-current="page"]').dataset.workspaceOption, 'cleaning')
+  assert.strictEqual(deletePage.panel.querySelector('[data-workspace-option="cleaning"]').getAttribute('href'), '/cleaning-sort')
+  assert.ok(!keys(deletePage.panel).includes('barcode-delete'))
+  assertRegistry(deletePage.panel, false)
+
   const hiddenTop = await openPanel(user({ role: 'owner', manage: 1 }), { showTop: false })
   assert.strictEqual(hiddenTop.panel.querySelector('.ws-top').hidden, true)
   let cursor = hiddenTop.window.document.activeElement
