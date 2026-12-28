@@ -72,7 +72,6 @@ class FactoryFlagsTest(unittest.TestCase):
         self.owner = dict(id=1, name='検証者', role='owner', manage=0, must_change=0)
         self.floor = dict(id=2, name='現場担当', role='floor', manage=0, must_change=0)
         for user in (self.owner, self.floor):
-            cleaning_sort.set_inbound_level(self.sort, user, 'customer', self.stock)
             cleaning_sort.set_outbound_level(self.sort, user, 'customer', self.stock)
         self.data = dict(
             customers=[dict(id=1, name='顧客A'), dict(id=2, name='顧客B')],
@@ -364,16 +363,15 @@ class FactoryFlagsHTTPTest(unittest.TestCase):
         rental_management.initialize(self.rental)
         cleaning_sort.initialize(self.sort)
         owner = dict(id=1, name='主管理者', role='owner', manage=0, must_change=0)
-        cleaning_sort.set_inbound_level(self.sort, owner, 'customer', self.stock)
         data = dict(
             customers=[dict(id=1, name='顧客A')],
             products=[dict(id=1, code='A01', name='白衣', color='白', sizes=['M'])],
             handles=[dict(id=10, customer_id=1, product_id=1, embroidery='')],
-            sites=[],
+            sites=[dict(id='site1', customer_id=1, name='札幌店')],
             presets=[],
         )
         contract = rental.save(self.rental, data, owner, dict(entity='contract', customer_id=1, name='通常契約', kind='個人レンタル', start_date='2026-01-01', active=True, service_type='レンタル', lines=[dict(customer_product_id=10, quantity=2)]))['id']
-        wearer = rental.save(self.rental, data, owner, dict(entity='wearer', customer_id=1, employee_code='EMP01', name='着用者A', status='在籍', contract_id=contract))['id']
+        wearer = rental.save(self.rental, data, owner, dict(entity='wearer', customer_id=1, employee_code='EMP01', name='着用者A', status='在籍', contract_id=contract, site_id='site1'))['id']
         unit = rental.save(self.rental, data, owner, dict(entity='unit', customer_id=1, barcode='UNIT001', customer_product_id=10, size='M', status='待機'))['id']
         rental.save(self.rental, data, owner, dict(entity='loan', action='issue', unit_id=unit, wearer_id=wearer, contract_id=contract, issued_date='2026-11-01'))
 
