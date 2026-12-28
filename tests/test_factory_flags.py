@@ -174,7 +174,7 @@ class FactoryFlagsTest(unittest.TestCase):
         rental.save(self.rental, self.data, self.owner, dict(entity='loan', action='mark_unreturned', id=blocked['loan'], version=1))
         with self.assertRaises(ValueError) as unreturned:
             self.record('入荷', blocked['barcode'])
-        self.assertIn(cleaning_sort.UNRETURNED, str(unreturned.exception))
+        self.assertEqual(str(unreturned.exception), cleaning_sort.PULL_OR_DISCARD)
         self.assertEqual(self.flag(blocked['barcode']), '履歴無し')
 
         returned = self.setup_in_use(barcode='UNIT002', wearer_name='着用者B', employee_code='EMP02')
@@ -288,6 +288,14 @@ class FactoryFlagsTest(unittest.TestCase):
         self.record('出荷', item['barcode'])
         after = cleaning_sort.rental_snapshot(self.rental)
         self.assertEqual(before, after)
+        blocked = self.setup_in_use(barcode='UNIT009', wearer_name='着用者E', employee_code='EMP05')
+        rental.save(self.rental, self.data, self.owner, dict(entity='loan', action='mark_unreturned', id=blocked['loan'], version=1))
+        self.lookup(blocked['barcode'])
+        snapshot = cleaning_sort.rental_snapshot(self.rental)
+        unit = next(row for row in snapshot['units'] if row['id'] == blocked['unit'])
+        loan = next(row for row in snapshot['loans'] if row['id'] == blocked['loan'])
+        self.assertEqual(unit['unreturned'], 1)
+        self.assertIsNone(loan['returned_date'])
         source = (ROOT / 'cleaning_sort.py').read_text(encoding='utf-8')
         lookup = source[source.index('def lookup_barcode('):source.index('def fill_customer_ids(')]
         self.assertIn('UNRETURNED', lookup)

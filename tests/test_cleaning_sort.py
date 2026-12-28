@@ -180,10 +180,17 @@ class CleaningSortTest(unittest.TestCase):
         self.assertEqual(str(missing.exception), cleaning_sort.NOT_FOUND)
 
         rental.save(self.rental, self.data, self.owner, dict(entity='loan', action='mark_unreturned', id=item['loan'], version=1))
-        for direction in ('入荷', '出荷'):
-            with self.assertRaises(ValueError) as err:
-                self.record(direction, item['barcode'])
-            self.assertIn(cleaning_sort.UNRETURNED, str(err.exception))
+        outbound_blocked = self.setup_in_use(barcode='UNIT009', wearer_name='着用者E', employee_code='EMP05')
+        rental.save(self.rental, self.data, self.owner, dict(entity='loan', action='mark_unreturned', id=outbound_blocked['loan'], version=1))
+        with self.assertRaises(ValueError) as inbound_unreturned:
+            self.record('入荷', item['barcode'])
+        self.assertEqual(str(inbound_unreturned.exception), cleaning_sort.PULL_OR_DISCARD)
+        self.assertNotIn(cleaning_sort.UNRETURNED, str(inbound_unreturned.exception))
+        with self.assertRaises(ValueError) as outbound_unreturned:
+            self.record('出荷', outbound_blocked['barcode'])
+        self.assertEqual(str(outbound_unreturned.exception), cleaning_sort.PULL_OR_DISCARD)
+        self.assertNotIn(cleaning_sort.UNRETURNED, str(outbound_unreturned.exception))
+        self.assertEqual(self.history_rows(), [])
 
         returned = self.setup_in_use(barcode='UNIT002', wearer_name='着用者B', employee_code='EMP02')
         loan = rental.get(self.rental, self.data, dict(entity='loans', id=returned['loan']))['rows'][0]
@@ -1013,7 +1020,7 @@ class CleaningSortTest(unittest.TestCase):
         self.assertEqual(str(missing.exception), cleaning_sort.NOT_FOUND)
         with self.assertRaises(ValueError) as unreturned:
             self.record('入荷', blocked['barcode'])
-        self.assertIn(cleaning_sort.UNRETURNED, str(unreturned.exception))
+        self.assertEqual(str(unreturned.exception), cleaning_sort.PULL_OR_DISCARD)
         self.assertIsNone(self.group_state()['group_customer_id'])
         recorded = self.record('入荷', other['barcode'])
         self.assertTrue(recorded['stored'])
@@ -1184,7 +1191,7 @@ class CleaningSortTest(unittest.TestCase):
         self.assertEqual(str(missing.exception), cleaning_sort.NOT_FOUND)
         with self.assertRaises(ValueError) as unreturned:
             self.record('入荷', blocked['barcode'])
-        self.assertIn(cleaning_sort.UNRETURNED, str(unreturned.exception))
+        self.assertEqual(str(unreturned.exception), cleaning_sort.PULL_OR_DISCARD)
         self.assertIsNone(self.inbound_customer()['inbound_customer_id'])
         recorded = self.record('入荷', first['barcode'])
         self.assertEqual(recorded['inbound_customer_id'], 1)
@@ -1845,8 +1852,9 @@ class CleaningSortTest(unittest.TestCase):
         cleaning_sort.set_inbound_level(self.sort, self.floor, 'site', self.stock)
         with self.assertRaises(ValueError):
             self.record('入荷', 'NO-SUCH')
-        with self.assertRaises(ValueError):
+        with self.assertRaises(ValueError) as unreturned:
             self.record('入荷', blocked['barcode'])
+        self.assertEqual(str(unreturned.exception), cleaning_sort.PULL_OR_DISCARD)
         self.assertIsNone(self.inbound_customer()['inbound_customer_id'])
         recorded = self.record('入荷', first['barcode'])
         self.assertEqual(recorded['inbound_site_id'], 'site1')
@@ -2038,6 +2046,216 @@ class CleaningSortTest(unittest.TestCase):
         found = cleaning_sort.lookup_barcode(self.rental, None, None, first['barcode'])
         self.assertEqual(found['site_id'], 'site1')
         self.assertEqual(found['department'], '営業')
+
+    def rental_unit(self, unit_id):
+        with sqlite3.connect(self.rental) as conn:
+            conn.row_factory = sqlite3.Row
+            return dict(conn.execute('SELECT * FROM units WHERE id=?', (unit_id,)).fetchone())
+
+    def rental_loan(self, loan_id):
+        with sqlite3.connect(self.rental) as conn:
+            conn.row_factory = sqlite3.Row
+            return dict(conn.execute('SELECT * FROM loans WHERE id=?', (loan_id,)).fetchone())
+
+    def mark_unreturned(self, item):
+        rental.save(self.rental, self.data, self.owner, dict(entity='loan', action='mark_unreturned', id=item['loan'], version=1))
+
+    def assert_returned_today(self, item, relabel=0):
+        unit = self.rental_unit(item['unit'])
+        loan = self.rental_loan(item['loan'])
+        self.assertEqual(loan['returned_date'], cleaning_sort._today())
+        self.assertEqual(unit['unreturned'], 0)
+        self.assertNotEqual(unit['status'], '廃棄')
+        self.assertEqual(int(unit['relabel_needed'] or 0), relabel)
+        found = cleaning_sort.lookup_barcode(self.rental, self.stock, self.desk_conn, item['barcode'])
+        self.assertNotIn(cleaning_sort.UNRETURNED, found['reasons'])
+        self.assertIn(cleaning_sort.RETURNED, found['reasons'])
+
+    def test_unreturned_inbound_and_outbound_are_returned_without_recording(self):
+        inbound_item = self.setup_in_use(barcode='UNIT010', wearer_name='着用者F', employee_code='EMP10')
+        outbound_item = self.setup_in_use(barcode='UNIT011', wearer_name='着用者G', employee_code='EMP11')
+        self.mark_unreturned(inbound_item)
+        self.mark_unreturned(outbound_item)
+        inbound_status = self.rental_unit(inbound_item['unit'])['status']
+        outbound_status = self.rental_unit(outbound_item['unit'])['status']
+        before_history = cleaning_sort.history(self.sort)
+        before_inbound_scope = self.inbound_customer()
+        before_outbound_scope = self.outbound_customer()
+        before_group = self.group_state()
+        before_flag_in = cleaning_sort.factory_flag_of(self.sort, inbound_item['barcode'])
+        before_flag_out = cleaning_sort.factory_flag_of(self.sort, outbound_item['barcode'])
+
+        with self.assertRaises(ValueError) as inbound_err:
+            self.record('入荷', inbound_item['barcode'])
+        self.assertEqual(str(inbound_err.exception), cleaning_sort.PULL_OR_DISCARD)
+        self.assertNotIn(cleaning_sort.UNRETURNED, str(inbound_err.exception))
+        self.assert_returned_today(inbound_item)
+        self.assertEqual(self.rental_unit(inbound_item['unit'])['status'], inbound_status)
+
+        with self.assertRaises(ValueError) as outbound_err:
+            self.record('出荷', outbound_item['barcode'])
+        self.assertEqual(str(outbound_err.exception), cleaning_sort.PULL_OR_DISCARD)
+        self.assertNotIn(cleaning_sort.UNRETURNED, str(outbound_err.exception))
+        self.assert_returned_today(outbound_item)
+        self.assertEqual(self.rental_unit(outbound_item['unit'])['status'], outbound_status)
+
+        after_history = cleaning_sort.history(self.sort)
+        self.assertEqual(after_history['rows'], [])
+        self.assertEqual(after_history['unconfirmed_inbound'], before_history['unconfirmed_inbound'])
+        self.assertEqual(after_history['unconfirmed_outbound'], before_history['unconfirmed_outbound'])
+        self.assertEqual(self.inbound_customer(), before_inbound_scope)
+        self.assertEqual(self.outbound_customer(), before_outbound_scope)
+        self.assertEqual(self.group_state(), before_group)
+        self.assertEqual(cleaning_sort.factory_flag_of(self.sort, inbound_item['barcode']), before_flag_in)
+        self.assertEqual(cleaning_sort.factory_flag_of(self.sort, outbound_item['barcode']), before_flag_out)
+
+        returned_date = self.rental_loan(inbound_item['loan'])['returned_date']
+        with self.assertRaises(ValueError) as again:
+            self.record('入荷', inbound_item['barcode'])
+        self.assertEqual(str(again.exception), cleaning_sort.RETURNED)
+        self.assertEqual(self.rental_loan(inbound_item['loan'])['returned_date'], returned_date)
+        self.assertEqual(self.history_rows(), [])
+
+    def test_returned_and_relabel_barcodes_keep_current_rejection(self):
+        returned = self.setup_in_use(barcode='UNIT012', wearer_name='着用者H', employee_code='EMP12')
+        loan = rental.get(self.rental, self.data, dict(entity='loans', id=returned['loan']))['rows'][0]
+        rental.save(self.rental, self.data, self.owner, dict(entity='loan', action='return', id=returned['loan'], version=loan['version'], returned_date='2026-11-11'))
+        before_returned = cleaning_sort.rental_snapshot(self.rental)
+        for direction in ('入荷', '出荷'):
+            with self.assertRaises(ValueError) as err:
+                self.record(direction, returned['barcode'])
+            self.assertEqual(str(err.exception), cleaning_sort.RETURNED)
+        self.assertEqual(self.rental_loan(returned['loan'])['returned_date'], '2026-11-11')
+        self.assertEqual(cleaning_sort.rental_snapshot(self.rental)['units'], before_returned['units'])
+
+        relabel = self.setup_in_use(barcode='UNIT013', wearer_name='着用者I', employee_code='EMP13')
+        with sqlite3.connect(self.rental) as conn:
+            conn.execute('UPDATE units SET relabel_needed=1 WHERE id=?', (relabel['unit'],))
+            conn.commit()
+        before_relabel = self.rental_unit(relabel['unit'])
+        before_relabel_loan = self.rental_loan(relabel['loan'])
+        for direction in ('入荷', '出荷'):
+            with self.assertRaises(ValueError) as err:
+                self.record(direction, relabel['barcode'])
+            self.assertEqual(str(err.exception), cleaning_sort.RELABEL)
+        after_relabel = self.rental_unit(relabel['unit'])
+        after_relabel_loan = self.rental_loan(relabel['loan'])
+        self.assertEqual(after_relabel['unreturned'], before_relabel['unreturned'])
+        self.assertEqual(after_relabel['relabel_needed'], 1)
+        self.assertIsNone(after_relabel_loan['returned_date'])
+        self.assertEqual(after_relabel_loan['returned_date'], before_relabel_loan['returned_date'])
+        self.assertEqual(self.history_rows(), [])
+
+    def test_unreturned_relabel_is_returned_and_keeps_relabel(self):
+        item = self.setup_in_use(barcode='UNIT014', wearer_name='着用者J', employee_code='EMP14')
+        self.mark_unreturned(item)
+        with sqlite3.connect(self.rental) as conn:
+            conn.execute('UPDATE units SET relabel_needed=1 WHERE id=?', (item['unit'],))
+            conn.commit()
+        with self.assertRaises(ValueError) as err:
+            self.record('入荷', item['barcode'])
+        self.assertEqual(str(err.exception), cleaning_sort.PULL_OR_DISCARD)
+        self.assert_returned_today(item, relabel=1)
+        with self.assertRaises(ValueError) as again:
+            self.record('出荷', item['barcode'])
+        message = str(again.exception)
+        self.assertIn(cleaning_sort.RETURNED, message)
+        self.assertIn(cleaning_sort.RELABEL, message)
+        self.assertEqual(self.rental_unit(item['unit'])['relabel_needed'], 1)
+        self.assertEqual(self.history_rows(), [])
+
+    def test_unreturned_assign_loan_gets_return_date(self):
+        item = self.setup_in_use(barcode='UNIT015', wearer_name='着用者K', employee_code='EMP15', service_type='CL')
+        self.mark_unreturned(item)
+        with self.assertRaises(ValueError) as err:
+            self.record('出荷', item['barcode'])
+        self.assertEqual(str(err.exception), cleaning_sort.PULL_OR_DISCARD)
+        self.assert_returned_today(item)
+        self.assertEqual(self.rental_loan(item['loan'])['relation_type'], '着用登録')
+
+    def test_unreturned_scan_returns_even_without_scope_or_in_group(self):
+        first = self.setup_in_use(barcode='UNIT001')
+        blocked = self.setup_in_use(barcode='UNIT016', wearer_name='着用者L', employee_code='EMP16')
+        other = self.setup_in_use(barcode='UNITB01', wearer_name='着用者D', employee_code='EMP04', customer_id=2, handle=20, site_id='site2')
+        self.mark_unreturned(blocked)
+        cleaning_sort.clear_inbound_customer(self.sort, self.floor)
+        with sqlite3.connect(self.sort) as conn:
+            conn.execute("UPDATE inbound_customer SET level='' WHERE user_id=?", (self.floor['id'],))
+            conn.execute("UPDATE outbound_customer SET level='' WHERE user_id=?", (self.floor['id'],))
+            conn.commit()
+        with self.assertRaises(ValueError) as no_scope:
+            self.record('入荷', blocked['barcode'])
+        self.assertEqual(str(no_scope.exception), cleaning_sort.PULL_OR_DISCARD)
+        self.assert_returned_today(blocked)
+        self.assertEqual(self.inbound_customer()['inbound_scope_level'], '')
+        self.assertIsNone(self.inbound_customer()['inbound_customer_id'])
+
+        outside = self.setup_in_use(barcode='UNIT017', wearer_name='着用者M', employee_code='EMP17')
+        self.mark_unreturned(outside)
+        cleaning_sort.set_inbound_level(self.sort, self.floor, 'customer', self.stock)
+        cleaning_sort.select_inbound_customer(self.sort, self.floor, 2, self.stock)
+        with self.assertRaises(ValueError) as ranged:
+            self.record('入荷', outside['barcode'])
+        self.assertEqual(str(ranged.exception), cleaning_sort.PULL_OR_DISCARD)
+        self.assert_returned_today(outside)
+        self.assertEqual(self.inbound_customer()['inbound_customer_id'], 2)
+
+        grouped = self.setup_in_use(barcode='UNIT018', wearer_name='着用者N', employee_code='EMP18')
+        self.mark_unreturned(grouped)
+        cleaning_sort.clear_inbound_customer(self.sort, self.floor)
+        cleaning_sort.set_inbound_level(self.sort, self.floor, 'customer', self.stock)
+        self.start_group()
+        with self.assertRaises(ValueError) as group_err:
+            self.record('入荷', grouped['barcode'])
+        self.assertEqual(str(group_err.exception), cleaning_sort.PULL_OR_DISCARD)
+        self.assert_returned_today(grouped)
+        self.assertIsNone(self.group_state()['group_customer_id'])
+        recorded = self.record('入荷', other['barcode'])
+        self.assertTrue(recorded['stored'])
+        self.assertEqual(recorded['group_customer_id'], 2)
+        with self.assertRaises(ValueError) as mismatch:
+            self.record('入荷', first['barcode'])
+        self.assertEqual(str(mismatch.exception), cleaning_sort.GROUP_MISMATCH)
+        self.assertEqual([row['barcode'] for row in self.history_rows()], ['UNITB01'])
+
+        outbound_blocked = self.setup_in_use(barcode='UNIT019', wearer_name='着用者O', employee_code='EMP19')
+        self.mark_unreturned(outbound_blocked)
+        cleaning_sort.set_outbound_level(self.sort, self.floor, 'customer', self.stock)
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 2, self.stock)
+        with self.assertRaises(ValueError) as outbound_range:
+            self.record('出荷', outbound_blocked['barcode'])
+        self.assertEqual(str(outbound_range.exception), cleaning_sort.PULL_OR_DISCARD)
+        self.assert_returned_today(outbound_blocked)
+        self.assertEqual(self.outbound_customer()['outbound_customer_id'], 2)
+
+    def test_failed_unreturned_return_does_not_look_returned(self):
+        item = self.setup_in_use(barcode='UNIT020', wearer_name='着用者P', employee_code='EMP20')
+        self.mark_unreturned(item)
+        with patch.object(cleaning_sort, '_complete_unreturned_return', side_effect=RuntimeError('locked')):
+            with self.assertRaises(ValueError) as err:
+                self.record('入荷', item['barcode'])
+        self.assertEqual(str(err.exception), cleaning_sort.RETURN_FAILED)
+        self.assertNotEqual(str(err.exception), cleaning_sort.PULL_OR_DISCARD)
+        unit = self.rental_unit(item['unit'])
+        loan = self.rental_loan(item['loan'])
+        self.assertEqual(unit['unreturned'], 1)
+        self.assertIsNone(loan['returned_date'])
+        self.assertEqual(self.history_rows(), [])
+
+    def test_factory_flag_lookup_does_not_return_unreturned_barcode(self):
+        item = self.setup_in_use(barcode='UNIT021', wearer_name='着用者Q', employee_code='EMP21')
+        self.mark_unreturned(item)
+        found = cleaning_sort.factory_flag_lookup(self.sort, self.rental, self.stock, self.desk_conn, self.floor, item['barcode'])
+        self.assertEqual(found['barcode'], item['barcode'])
+        unit = self.rental_unit(item['unit'])
+        loan = self.rental_loan(item['loan'])
+        self.assertEqual(unit['unreturned'], 1)
+        self.assertIsNone(loan['returned_date'])
+        cleaning_sort.factory_flag_set(self.sort, self.rental, self.stock, self.desk_conn, self.floor, item['barcode'], '修理中')
+        unit = self.rental_unit(item['unit'])
+        loan = self.rental_loan(item['loan'])
+        self.assertEqual(unit['unreturned'], 1)
+        self.assertIsNone(loan['returned_date'])
 
 
 
