@@ -28,6 +28,8 @@ button:disabled,input:disabled{opacity:.5;cursor:default}
 #cs-scan-form{display:flex;gap:12px;align-items:end;flex-wrap:wrap}
 #cs-scan-form label{display:flex;flex-direction:column;gap:6px;flex:1;min-width:220px;font-weight:700}
 #cs-barcode{padding:12px 14px;border:2px solid #c9d9cf;border-radius:7px;font-size:1.2rem}
+.cs-record-date{display:flex;flex-direction:column;gap:6px;margin:12px 0 0;max-width:220px;font-weight:700}
+#cs-record-date{padding:10px 12px;border:2px solid #c9d9cf;border-radius:7px}
 body.cs-inbound{background:#f3f8f4}
 body.cs-inbound .cs-heading h1,
 body.cs-inbound .cs-direction-mark{color:#1b6b43}

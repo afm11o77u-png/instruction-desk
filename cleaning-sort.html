@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>入荷 | クリーニング仕分け</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/cleaning-sort.css?v=20261228_scope_note">
+  <link rel="stylesheet" href="/cleaning-sort.css?v=20261228_record_date">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261228_factory_flags">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -58,6 +58,9 @@
           <button type="button" id="cs-group-start">グループ入荷</button>
           <button type="button" id="cs-group-clear" hidden>解除</button>
         </form>
+        <label class="cs-record-date" for="cs-record-date">入荷日
+          <input id="cs-record-date" name="recorded_date" type="date">
+        </label>
         <p id="cs-group" class="cs-group" hidden></p>
         <p id="cs-count" class="cs-count">未確定の入荷: —</p>
         <p id="cs-message" role="status"></p>
@@ -102,7 +105,7 @@
     </div>
   </div>
   <script src="/workspace-switcher.js?v=20261228_scope_nav"></script>
-  <script src="/cleaning-sort.js?v=20261228_scope_nav"></script>
+  <script src="/cleaning-sort.js?v=20261228_record_date"></script>
   <script src="/view-as-banner.js"></script>
 </body>
 </html>

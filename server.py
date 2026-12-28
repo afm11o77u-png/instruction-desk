@@ -1216,7 +1216,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if not 0<length<=10000: raise ValueError('送信する内容を確認してください。')
                 body=json.loads(self.rfile.read(length))
                 if record:
-                    return self.reply(200, cleaning_sort.record(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c, user, body.get('direction'), body.get('barcode')))
+                    return self.reply(200, cleaning_sort.record(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c, user, body.get('direction'), body.get('barcode'), body.get('recorded_date')))
                 if cancel:
                     return self.reply(200, cleaning_sort.cancel(CLEANING_SORT_DB, user, body.get('id')))
                 if confirm:
