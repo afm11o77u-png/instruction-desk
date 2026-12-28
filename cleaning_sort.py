@@ -26,6 +26,7 @@ CUSTOMER_MISMATCH = '現在読み込み中の顧客の商品ではありませ�
 RANGE_MISMATCH = '現在読み込み中の範囲の商品ではありません'
 NEED_SCOPE = '範囲を選んでください。'
 NEED_CUSTOMER = '顧客が決まっていません。'
+INVALID_DATE = '日付を確認してください。'
 NO_INBOUND_SCOPE = '入荷時の区分けは残っていません'
 MISMATCH = '点数とバーコードの中身が一致していないため、確定できません。'
 SCOPE_LEVELS = ('customer', 'site', 'department')
@@ -219,6 +220,29 @@ def _now():
 
 def _today():
     return datetime.now().strftime('%Y-%m-%d')
+
+
+def _parse_record_date(value):
+    text = _text(value)
+    if not text:
+        raise ValueError(INVALID_DATE)
+    try:
+        parsed = datetime.strptime(text, '%Y-%m-%d')
+    except ValueError:
+        raise ValueError(INVALID_DATE)
+    if parsed.strftime('%Y-%m-%d') != text:
+        raise ValueError(INVALID_DATE)
+    return text
+
+
+def _recorded_at(recorded_date=None):
+    now = _now()
+    if recorded_date is None:
+        return now
+    day = _parse_record_date(recorded_date)
+    if day == now[:10]:
+        return now
+    return day + now[10:]
 
 
 def _text(value):
@@ -1303,8 +1327,8 @@ def _restore_factory_flag_on_cancel(conn, row):
         _write_factory_flag(conn, row['barcode'], previous, row['product_name'])
 
 
-def _record_inbound(path, user, found):
-    now = _now()
+def _record_inbound(path, user, found, now=None):
+    now = now or _now()
     user_id = _user_id(user)
     conn = _connect_immediate(path)
     try:
@@ -1372,8 +1396,8 @@ def _record_inbound(path, user, found):
         conn.close()
 
 
-def _record_outbound(path, user, found):
-    now = _now()
+def _record_outbound(path, user, found, now=None):
+    now = now or _now()
     user_id = _user_id(user)
     conn = _connect_immediate(path)
     try:
@@ -1515,7 +1539,7 @@ def _complete_unreturned_return(rental_path, barcode, user):
         conn.close()
 
 
-def record(path, rental_path, stock_path, desk, user, direction, barcode):
+def record(path, rental_path, stock_path, desk, user, direction, barcode, recorded_date=None):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
     kind = _text(direction)
@@ -1542,10 +1566,11 @@ def record(path, rental_path, stock_path, desk, user, direction, barcode):
         raise ValueError(PULL_OR_DISCARD)
     if found['reasons']:
         raise ValueError('\n'.join(found['reasons']))
+    now = _recorded_at(recorded_date)
     if kind == '入荷':
-        payload = _record_inbound(path, user, found)
+        payload = _record_inbound(path, user, found, now)
     else:
-        payload = _record_outbound(path, user, found)
+        payload = _record_outbound(path, user, found, now)
     return _payload_with_display_name(payload, rental_path, stock_path, desk)
 
 

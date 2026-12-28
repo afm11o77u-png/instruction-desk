@@ -455,6 +455,9 @@ async function openPage(options = {}) {
       if (options.recordError) {
         return jsonResponse(400, { error: options.recordError })
       }
+      if (body.recorded_date != null && !validRecordDate(body.recorded_date)) {
+        return jsonResponse(400, { error: '日付を確認してください。' })
+      }
       const found = catalog[body.barcode]
       if (!found) {
         return jsonResponse(400, { error: 'このバーコードは見つかりません。' })
@@ -500,7 +503,7 @@ async function openPage(options = {}) {
         id: ++nextId,
         barcode: body.barcode,
         direction: body.direction,
-        recorded_at: '2026-12-27 10:00:0' + records.length,
+        recorded_at: (body.recorded_date || '2026-12-27') + ' 10:00:0' + records.length,
         customer_id: found.customer_id,
         customer_name: found.customer_name,
         wearer_name: found.wearer_name,
@@ -569,6 +572,42 @@ async function openPage(options = {}) {
 function scan(document, barcode) {
   document.getElementById('cs-barcode').value = barcode
   document.getElementById('cs-scan-form').dispatchEvent(new document.defaultView.Event('submit', { bubbles: true, cancelable: true }))
+}
+
+function todayValue() {
+  const now = new Date()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return now.getFullYear() + '-' + month + '-' + day
+}
+
+function validRecordDate(value) {
+  const text = String(value || '').trim()
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false
+  const parts = text.split('-').map(Number)
+  const parsed = new Date(parts[0], parts[1] - 1, parts[2])
+  return parsed.getFullYear() === parts[0]
+    && parsed.getMonth() === parts[1] - 1
+    && parsed.getDate() === parts[2]
+}
+
+function inboundHistory(barcodes) {
+  return barcodes.map((barcode, index) => ({
+    id: 100 + index,
+    barcode,
+    direction: '入荷',
+    recorded_at: '2026-12-01 10:00:00',
+    customer_id: 1,
+    customer_name: '顧客A',
+    wearer_name: '着用者A',
+    product_name: '白衣',
+    size: 'M',
+    site_id: 'site1',
+    site_name: '札幌店',
+    department: '営業',
+    scope_level: 'customer',
+    confirmed: false,
+  }))
 }
 
 function mixedHistory() {
@@ -645,8 +684,17 @@ function mixedHistory() {
   assert.ok(!HTML.includes(OLD_SCOPE_NOTE))
   assert.ok(!OUTBOUND_HTML.includes(OLD_SCOPE_NOTE))
   assert.ok(HTML.indexOf('部署まで') < HTML.indexOf(SCOPE_NOTE))
-  assert.ok(HTML.includes('/cleaning-sort.css?v=20261228_scope_note'))
-  assert.ok(OUTBOUND_HTML.includes('/cleaning-sort.css?v=20261228_inbound_scope'))
+  assert.ok(HTML.includes('/cleaning-sort.css?v=20261228_scope_date'))
+  assert.ok(OUTBOUND_HTML.includes('/cleaning-sort.css?v=20261228_scope_date'))
+  assert.ok(HTML.includes('入荷日'))
+  assert.ok(OUTBOUND_HTML.includes('出荷日'))
+  assert.ok(HTML.includes('id="cs-record-date"'))
+  assert.ok(OUTBOUND_HTML.includes('id="cs-record-date"'))
+  assert.ok(HTML.indexOf('id="cs-record"') < HTML.indexOf('id="cs-record-date"'))
+  assert.ok(OUTBOUND_HTML.indexOf('id="cs-record"') < OUTBOUND_HTML.indexOf('id="cs-record-date"'))
+  assert.ok(HTML.indexOf('id="cs-group-clear"') < HTML.indexOf('id="cs-record-date"'))
+  assert.ok(!HTML.includes('イレギュラー'))
+  assert.ok(!OUTBOUND_HTML.includes('イレギュラー'))
   assert.ok(OUTBOUND_HTML.indexOf('記録した履歴') < OUTBOUND_HTML.indexOf('同じ顧客の未確定分を突き合わせて確定する'))
   assert.ok(OUTBOUND_HTML.indexOf('同じ顧客の未確定分を突き合わせて確定する') < OUTBOUND_HTML.indexOf('確定したまとまり'))
   assert.ok(HTML.includes('<h1>入荷</h1>'))
@@ -686,11 +734,14 @@ function mixedHistory() {
   assert.ok(document.getElementById('cs-customer-pick'))
   assertScopeNote(document)
   assert.ok(document.getElementById('cs-count').textContent.includes('未確定の入荷: 0点'))
+  assert.strictEqual(document.getElementById('cs-record-date').value, todayValue())
+  assert.ok(document.querySelector('label[for="cs-record-date"]').textContent.includes('入荷日'))
   scan(document, 'UNIT001')
   await delay(0)
   await delay(0)
   await delay(20)
   assert.strictEqual(page.recordCalls[0].direction, '入荷')
+  assert.strictEqual(page.recordCalls[0].recorded_date, todayValue())
   const result = document.getElementById('cs-result').textContent
   assert.ok(result.includes('UNIT001'))
   assert.ok(result.includes('入荷'))
@@ -737,6 +788,8 @@ function mixedHistory() {
   assert.strictEqual(outboundPage.inboundApiCalls.length, 0)
   assert.ok(outboundPage.outboundApiCalls.includes('/api/cleaning-sort/outbound-customer'))
   assert.ok(outboundPage.document.getElementById('cs-count').textContent.includes('未確定の出荷: 0点'))
+  assert.strictEqual(outboundPage.document.getElementById('cs-record-date').value, todayValue())
+  assert.ok(outboundPage.document.querySelector('label[for="cs-record-date"]').textContent.includes('出荷日'))
   assert.ok(!outboundPage.document.getElementById('cs-history-rows').textContent.includes('UNIT001'))
   await delay(0)
   await delay(0)
@@ -751,6 +804,7 @@ function mixedHistory() {
   await delay(0)
   await delay(20)
   assert.strictEqual(outboundPage.recordCalls[0].direction, '出荷')
+  assert.strictEqual(outboundPage.recordCalls[0].recorded_date, todayValue())
   assert.strictEqual(outboundPage.document.getElementById('cs-inbound-scope').textContent, '入荷時の区分け: 顧客まで')
   assert.strictEqual(outboundPage.document.getElementById('cs-customer-name').textContent, '顧客A')
   assert.ok(outboundPage.document.getElementById('cs-count').textContent.includes('未確定の出荷: 1点'))
@@ -1689,6 +1743,94 @@ function mixedHistory() {
   await delay(0)
   await delay(20)
   assert.strictEqual(outboundDepartment.document.getElementById('cs-message').textContent, '現在読み込み中の範囲の商品ではありません')
+
+  const inboundDatePage = await openPage()
+  assert.strictEqual(inboundDatePage.document.getElementById('cs-record-date').value, todayValue())
+  inboundDatePage.document.getElementById('cs-record-date').value = '2026-12-20'
+  scan(inboundDatePage.document, 'UNIT001')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(inboundDatePage.recordCalls[0].recorded_date, '2026-12-20')
+  assert.ok(inboundDatePage.document.getElementById('cs-history-rows').textContent.includes('2026-12-20'))
+  scan(inboundDatePage.document, 'UNIT002')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(inboundDatePage.recordCalls[1].recorded_date, '2026-12-20')
+  assert.strictEqual(inboundDatePage.document.getElementById('cs-record-date').value, '2026-12-20')
+
+  const outboundDatePage = await openPage({ page: 'outbound', history: inboundHistory(['UNIT001', 'UNIT002']) })
+  assert.strictEqual(outboundDatePage.document.getElementById('cs-record-date').value, todayValue())
+  outboundDatePage.document.getElementById('cs-record-date').value = '2026-12-21'
+  scan(outboundDatePage.document, 'UNIT001')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(outboundDatePage.recordCalls[0].recorded_date, '2026-12-21')
+  assert.ok(outboundDatePage.document.getElementById('cs-history-rows').textContent.includes('2026-12-21'))
+  scan(outboundDatePage.document, 'UNIT002')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(outboundDatePage.recordCalls[1].recorded_date, '2026-12-21')
+
+  const inboundIndependent = await openPage()
+  inboundIndependent.document.getElementById('cs-record-date').value = '2026-12-20'
+  const outboundIndependent = await openPage({ page: 'outbound' })
+  assert.strictEqual(outboundIndependent.document.getElementById('cs-record-date').value, todayValue())
+  outboundIndependent.document.getElementById('cs-record-date').value = '2026-12-21'
+  assert.strictEqual(inboundIndependent.document.getElementById('cs-record-date').value, '2026-12-20')
+
+  const inboundDateReload = await openPage()
+  assert.strictEqual(inboundDateReload.document.getElementById('cs-record-date').value, todayValue())
+  const outboundDateReload = await openPage({ page: 'outbound' })
+  assert.strictEqual(outboundDateReload.document.getElementById('cs-record-date').value, todayValue())
+
+  const invalidDatePage = await openPage()
+  invalidDatePage.document.getElementById('cs-record-date').value = ''
+  scan(invalidDatePage.document, 'UNIT001')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(invalidDatePage.recordCalls.length, 0)
+  assert.strictEqual(invalidDatePage.document.getElementById('cs-message').textContent, '日付を確認してください。')
+  assert.strictEqual(invalidDatePage.document.getElementById('cs-barcode').value, '')
+  assert.strictEqual(invalidDatePage.document.getElementById('cs-history-rows').textContent.includes('UNIT001'), false)
+  invalidDatePage.document.getElementById('cs-record-date').value = '2026-02-30'
+  scan(invalidDatePage.document, 'UNIT001')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(invalidDatePage.recordCalls.length, 0)
+  assert.strictEqual(invalidDatePage.document.getElementById('cs-message').textContent, '日付を確認してください。')
+  assert.strictEqual(invalidDatePage.document.getElementById('cs-barcode').value, '')
+  invalidDatePage.document.getElementById('cs-record-date').value = todayValue()
+  scan(invalidDatePage.document, 'UNIT002')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(invalidDatePage.recordCalls.length, 1)
+  assert.strictEqual(invalidDatePage.recordCalls[0].barcode, 'UNIT002')
+  assert.ok(!invalidDatePage.recordCalls[0].barcode.includes('UNIT001'))
+
+  const invalidOutboundDate = await openPage({ page: 'outbound', history: inboundHistory(['UNIT001', 'UNIT002']) })
+  invalidOutboundDate.document.getElementById('cs-record-date').value = 'not-a-date'
+  scan(invalidOutboundDate.document, 'UNIT001')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(invalidOutboundDate.recordCalls.length, 0)
+  assert.strictEqual(invalidOutboundDate.document.getElementById('cs-message').textContent, '日付を確認してください。')
+  assert.strictEqual(invalidOutboundDate.document.getElementById('cs-barcode').value, '')
+  invalidOutboundDate.document.getElementById('cs-record-date').value = todayValue()
+  scan(invalidOutboundDate.document, 'UNIT002')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(invalidOutboundDate.recordCalls.length, 1)
+  assert.strictEqual(invalidOutboundDate.recordCalls[0].barcode, 'UNIT002')
+  assert.ok(!invalidOutboundDate.recordCalls[0].barcode.includes('UNIT001'))
 
   console.log('ok')
 })().catch((error) => {

@@ -125,8 +125,17 @@ class CleaningSortTest(unittest.TestCase):
         loan = self.save(dict(entity='loan', action=action, unit_id=unit, wearer_id=wearer, contract_id=contract, issued_date='2026-11-01'))
         return dict(contract=contract, wearer=wearer, unit=unit, loan=loan, barcode=barcode)
 
-    def record(self, direction, barcode, user=None):
-        return cleaning_sort.record(self.sort, self.rental, self.stock, self.desk_conn, user or self.floor, direction, barcode)
+    def record(self, direction, barcode, user=None, recorded_date=None):
+        return cleaning_sort.record(
+            self.sort,
+            self.rental,
+            self.stock,
+            self.desk_conn,
+            user or self.floor,
+            direction,
+            barcode,
+            recorded_date,
+        )
 
     def match(self):
         return cleaning_sort.match_customers(self.sort, self.rental, self.stock, self.desk_conn)
@@ -2285,6 +2294,95 @@ class CleaningSortTest(unittest.TestCase):
         self.assertEqual(unit['unreturned'], 1)
         self.assertIsNone(loan['returned_date'])
 
+    def test_unchanged_record_date_keeps_recorded_timestamp(self):
+        inbound_item = self.setup_in_use(barcode='UNIT030', wearer_name='着用者R', employee_code='EMP30')
+        outbound_item = self.setup_in_use(barcode='UNIT031', wearer_name='着用者S', employee_code='EMP31')
+        with patch.object(cleaning_sort, '_now', return_value='2026-12-28 15:04:05'):
+            omitted = self.record('入荷', inbound_item['barcode'])
+            self.record('入荷', outbound_item['barcode'])
+            same_day = self.record('出荷', outbound_item['barcode'], recorded_date='2026-12-28')
+        self.assertEqual(omitted['recorded_at'], '2026-12-28 15:04:05')
+        self.assertEqual(same_day['recorded_at'], '2026-12-28 15:04:05')
+        history = {(row['barcode'], row['direction']): row['recorded_at'] for row in self.history_rows()}
+        self.assertEqual(history[('UNIT030', '入荷')], '2026-12-28 15:04:05')
+        self.assertEqual(history[('UNIT031', '出荷')], '2026-12-28 15:04:05')
+
+    def test_changed_inbound_date_keeps_recorded_time(self):
+        first = self.setup_in_use(barcode='UNIT032', wearer_name='着用者T', employee_code='EMP32')
+        second = self.setup_in_use(barcode='UNIT033', wearer_name='着用者U', employee_code='EMP33')
+        with patch.object(cleaning_sort, '_now', return_value='2026-12-28 15:04:05'):
+            inbound = self.record('入荷', first['barcode'], recorded_date='2026-12-20')
+            later = self.record('入荷', second['barcode'], recorded_date='2026-12-20')
+        self.assertEqual(inbound['recorded_at'], '2026-12-20 15:04:05')
+        self.assertEqual(later['recorded_at'], '2026-12-20 15:04:05')
+        history = {row['barcode']: row['recorded_at'] for row in self.history_rows()}
+        self.assertEqual(history['UNIT032'], '2026-12-20 15:04:05')
+        self.assertEqual(history['UNIT033'], '2026-12-20 15:04:05')
+
+    def test_changed_outbound_date_keeps_recorded_time(self):
+        first = self.setup_in_use(barcode='UNIT034', wearer_name='着用者V', employee_code='EMP34')
+        second = self.setup_in_use(barcode='UNIT035', wearer_name='着用者W', employee_code='EMP35')
+        with patch.object(cleaning_sort, '_now', return_value='2026-12-28 16:07:08'):
+            self.record('入荷', first['barcode'])
+            self.record('入荷', second['barcode'])
+            outbound = self.record('出荷', first['barcode'], recorded_date='2026-12-21')
+            later = self.record('出荷', second['barcode'], recorded_date='2026-12-21')
+        self.assertEqual(outbound['recorded_at'], '2026-12-21 16:07:08')
+        self.assertEqual(later['recorded_at'], '2026-12-21 16:07:08')
+        history = {(row['barcode'], row['direction']): row['recorded_at'] for row in self.history_rows()}
+        self.assertEqual(history[('UNIT034', '出荷')], '2026-12-21 16:07:08')
+        self.assertEqual(history[('UNIT035', '出荷')], '2026-12-21 16:07:08')
+
+    def test_inbound_and_outbound_dates_are_independent(self):
+        item = self.setup_in_use(barcode='UNIT036', wearer_name='着用者X', employee_code='EMP36')
+        with patch.object(cleaning_sort, '_now', return_value='2026-12-28 15:04:05'):
+            inbound = self.record('入荷', item['barcode'], recorded_date='2026-12-20')
+            outbound = self.record('出荷', item['barcode'], recorded_date='2026-12-21')
+        self.assertEqual(inbound['recorded_at'], '2026-12-20 15:04:05')
+        self.assertEqual(outbound['recorded_at'], '2026-12-21 15:04:05')
+        history = {(row['barcode'], row['direction']): row['recorded_at'] for row in self.history_rows()}
+        self.assertEqual(history[('UNIT036', '入荷')], '2026-12-20 15:04:05')
+        self.assertEqual(history[('UNIT036', '出荷')], '2026-12-21 15:04:05')
+
+    def test_invalid_record_date_does_not_store(self):
+        item = self.setup_in_use(barcode='UNIT037', wearer_name='着用者Y', employee_code='EMP37')
+        for bad in ('', 'abc', '2026-13-01', '2026-02-30', '2026/12/20', '2026-12-2'):
+            with self.assertRaises(ValueError) as err:
+                self.record('入荷', item['barcode'], recorded_date=bad)
+            self.assertEqual(str(err.exception), cleaning_sort.INVALID_DATE)
+            with self.assertRaises(ValueError) as outbound_err:
+                self.record('出荷', item['barcode'], recorded_date=bad)
+            self.assertEqual(str(outbound_err.exception), cleaning_sort.INVALID_DATE)
+        self.assertEqual(self.history_rows(), [])
+
+    def test_unreturned_return_date_stays_today_when_record_date_changes(self):
+        inbound_item = self.setup_in_use(barcode='UNIT038', wearer_name='着用者Z', employee_code='EMP38')
+        outbound_item = self.setup_in_use(barcode='UNIT039', wearer_name='着用者AA', employee_code='EMP39')
+        self.mark_unreturned(inbound_item)
+        self.mark_unreturned(outbound_item)
+        with patch.object(cleaning_sort, '_now', return_value='2026-12-28 15:04:05'), patch.object(cleaning_sort, '_today', return_value='2026-12-28'):
+            with self.assertRaises(ValueError) as inbound_err:
+                self.record('入荷', inbound_item['barcode'], recorded_date='2026-12-20')
+            self.assertEqual(str(inbound_err.exception), cleaning_sort.PULL_OR_DISCARD)
+            with self.assertRaises(ValueError) as outbound_err:
+                self.record('出荷', outbound_item['barcode'], recorded_date='2026-12-21')
+            self.assertEqual(str(outbound_err.exception), cleaning_sort.PULL_OR_DISCARD)
+        self.assertEqual(self.rental_loan(inbound_item['loan'])['returned_date'], '2026-12-28')
+        self.assertEqual(self.rental_loan(outbound_item['loan'])['returned_date'], '2026-12-28')
+        self.assertEqual(self.history_rows(), [])
+
+    def test_changed_record_date_does_not_change_confirm_delivery_date(self):
+        first = self.setup_in_use(barcode='UNIT040', wearer_name='着用者AB', employee_code='EMP40')
+        second = self.setup_in_use(barcode='UNIT041', wearer_name='着用者AC', employee_code='EMP41')
+        with patch.object(cleaning_sort, '_now', return_value='2026-12-28 15:04:05'), patch.object(cleaning_sort, '_today', return_value='2026-12-28'):
+            self.record('入荷', first['barcode'], recorded_date='2026-12-20')
+            self.record('入荷', second['barcode'], recorded_date='2026-12-20')
+            self.record('出荷', first['barcode'], recorded_date='2026-12-21')
+            self.record('出荷', second['barcode'], recorded_date='2026-12-21')
+            result = self.confirm(1)
+        self.assertEqual(result['confirmation']['delivery_date'], '2026-12-28')
+        self.assertEqual(cleaning_sort.confirmations(self.sort)[0]['delivery_date'], '2026-12-28')
+
     def stored_scope_level(self, barcode, direction='入荷'):
         with sqlite3.connect(self.sort) as conn:
             row = conn.execute(
@@ -2533,6 +2631,8 @@ class CleaningSortHTTPTest(unittest.TestCase):
             self.assertIn('業務を切り替える', page)
             self.assertIn('<h1>入荷</h1>', page)
             self.assertIn('グループ入荷', page)
+            self.assertIn('入荷日', page)
+            self.assertIn('id="cs-record-date"', page)
             self.assertIn('顧客まで', page)
             self.assertNotIn('同じ顧客の未確定分を突き合わせて確定する', page)
             self.assertNotIn('確定したまとまり', page)
@@ -2544,6 +2644,8 @@ class CleaningSortHTTPTest(unittest.TestCase):
             self.assertIn('業務を切り替える', outbound)
             self.assertIn('<h1>出荷</h1>', outbound)
             self.assertNotIn('グループ入荷', outbound)
+            self.assertIn('出荷日', outbound)
+            self.assertIn('id="cs-record-date"', outbound)
             self.assertNotIn('顧客まで', outbound)
             self.assertNotIn('顧客を選ぶ', outbound)
             self.assertIn('解除', outbound)
@@ -2564,6 +2666,7 @@ class CleaningSortHTTPTest(unittest.TestCase):
         code, body = self.request('/api/cleaning-sort/record', 'floor', {'direction': '入荷', 'barcode': 'UNIT001'})
         self.assertEqual(code, 200, body)
         inbound = json.loads(body)
+        self.assertTrue(inbound['recorded_at'])
         self.assertEqual(inbound['customer_name'], '顧客A')
         self.assertEqual(inbound['wearer_name'], '着用者A')
         self.assertEqual(inbound['product_name'], '白衣')
@@ -2775,6 +2878,38 @@ class CleaningSortHTTPTest(unittest.TestCase):
         self.assertEqual(compare['products'][0]['product_name'], '顧客Aの白衣')
         self.assertEqual(compare['inbound_barcodes'][0]['product_name'], '顧客Aの白衣')
         self.assertEqual(compare['outbound_barcodes'][0]['product_name'], '顧客Aの白衣')
+
+    def test_record_date_over_http(self):
+        with patch.object(cleaning_sort, '_now', return_value='2026-12-28 15:04:05'):
+            code, body = self.request(
+                '/api/cleaning-sort/record',
+                'floor',
+                {'direction': '入荷', 'barcode': 'UNIT001', 'recorded_date': '2026-12-20'},
+            )
+            self.assertEqual(code, 200, body)
+            inbound = json.loads(body)
+            self.assertEqual(inbound['recorded_at'], '2026-12-20 15:04:05')
+            code, body = self.request(
+                '/api/cleaning-sort/record',
+                'floor',
+                {'direction': '出荷', 'barcode': 'UNIT001', 'recorded_date': '2026-12-21'},
+            )
+            self.assertEqual(code, 200, body)
+            outbound = json.loads(body)
+            self.assertEqual(outbound['recorded_at'], '2026-12-21 15:04:05')
+        history = json.loads(self.request('/api/cleaning-sort/history', 'floor')[1])['rows']
+        stamps = {(row['barcode'], row['direction']): row['recorded_at'] for row in history}
+        self.assertEqual(stamps[('UNIT001', '入荷')], '2026-12-20 15:04:05')
+        self.assertEqual(stamps[('UNIT001', '出荷')], '2026-12-21 15:04:05')
+        bad = self.request(
+            '/api/cleaning-sort/record',
+            'floor',
+            {'direction': '入荷', 'barcode': 'UNIT002', 'recorded_date': ''},
+        )
+        self.assertEqual(bad[0], 400)
+        self.assertEqual(json.loads(bad[1])['error'], cleaning_sort.INVALID_DATE)
+        rows = json.loads(self.request('/api/cleaning-sort/history', 'floor')[1])['rows']
+        self.assertNotIn('UNIT002', [row['barcode'] for row in rows])
 
 
 if __name__ == '__main__':

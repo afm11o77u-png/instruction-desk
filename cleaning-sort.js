@@ -39,6 +39,33 @@
     return PAGE_DIRECTION;
   }
 
+  function todayValue() {
+    const now = new Date();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    return now.getFullYear() + '-' + month + '-' + day;
+  }
+
+  function validRecordDate(value) {
+    const text = String(value || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
+    const parts = text.split('-').map(Number);
+    const parsed = new Date(parts[0], parts[1] - 1, parts[2]);
+    return parsed.getFullYear() === parts[0]
+      && parsed.getMonth() === parts[1] - 1
+      && parsed.getDate() === parts[2];
+  }
+
+  function recordDateValue() {
+    const input = $('#cs-record-date');
+    return input ? String(input.value || '').trim() : '';
+  }
+
+  function initRecordDate() {
+    const input = $('#cs-record-date');
+    if (input) input.value = todayValue();
+  }
+
   function pageHistory(rows) {
     return (rows || []).filter((row) => row.direction === PAGE_DIRECTION);
   }
@@ -532,7 +559,11 @@
     while (scanQueue.length) {
       const item = scanQueue.shift();
       try {
-        const row = await api('/api/cleaning-sort/record', { direction: PAGE_DIRECTION, barcode: item.barcode });
+        const row = await api('/api/cleaning-sort/record', {
+          direction: PAGE_DIRECTION,
+          barcode: item.barcode,
+          recorded_date: item.recorded_date,
+        });
         applyCounts(row);
         applySession(row);
         showResult(row);
@@ -721,9 +752,14 @@
       showMessage('バーコードを入力してください。', 'bad');
       return;
     }
-    scanQueue.push({ direction: PAGE_DIRECTION, barcode });
+    const recordedDate = recordDateValue();
     $('#cs-barcode').value = '';
     $('#cs-barcode').focus();
+    if (!validRecordDate(recordedDate)) {
+      showMessage('日付を確認してください。', 'bad');
+      return;
+    }
+    scanQueue.push({ direction: PAGE_DIRECTION, barcode, recorded_date: recordedDate });
     drainQueue();
   });
 
@@ -762,6 +798,7 @@
     });
   }
 
+  initRecordDate();
   setScanEnabled();
   renderGroup();
   renderCustomer();
