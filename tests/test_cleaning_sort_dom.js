@@ -762,6 +762,32 @@ function mixedHistory() {
   assert.strictEqual(missing.document.getElementById('cs-message').textContent, 'このバーコードは見つかりません。')
   assert.strictEqual(missing.document.getElementById('cs-result').hidden, true)
 
+  const pulled = await openPage({ recordError: '引き上げ洗いか廃棄してください' })
+  scan(pulled.document, 'UNIT001')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(pulled.document.getElementById('cs-message').textContent, '引き上げ洗いか廃棄してください')
+  assert.strictEqual(pulled.document.getElementById('cs-result').hidden, true)
+  assert.ok(pulled.document.getElementById('cs-count').textContent.includes('未確定の入荷: 0点'))
+  assert.strictEqual(pulled.document.querySelectorAll('#cs-history-rows tr').length, 0)
+
+  const pulledOut = await openPage({ page: 'outbound', recordError: '引き上げ洗いか廃棄してください' })
+  scan(pulledOut.document, 'UNIT001')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(pulledOut.document.getElementById('cs-message').textContent, '引き上げ洗いか廃棄してください')
+  assert.ok(pulledOut.document.getElementById('cs-count').textContent.includes('未確定の出荷: 0点'))
+
+  const returnFailed = await openPage({ recordError: 'このバーコードを返却済にできませんでした。' })
+  scan(returnFailed.document, 'UNIT001')
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(returnFailed.document.getElementById('cs-message').textContent, 'このバーコードを返却済にできませんでした。')
+  assert.ok(!returnFailed.document.getElementById('cs-message').textContent.includes('引き上げ洗いか廃棄してください'))
+
   let releaseMatch
   const held = new Promise((resolve) => { releaseMatch = resolve })
   const fast = await openPage({ holdMatch: held, recordDelay: 30 })
