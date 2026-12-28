@@ -17,7 +17,6 @@ CUSTOMER_MISMATCH = '現在読み込み中の顧客の商品ではありませ�
 RANGE_MISMATCH = '現在読み込み中の範囲の商品ではありません'
 NEED_SCOPE = '範囲を選んでください。'
 NEED_CUSTOMER = '顧客が決まっていません。'
-SCOPE_LOCKED = '範囲を解除してから切り替えてください。'
 MISMATCH = '点数とバーコードの中身が一致していないため、確定できません。'
 SCOPE_LEVELS = ('customer', 'site', 'department')
 CONFIRMED_CANCEL = '確定済みの記録は取り消せません。'
@@ -470,15 +469,6 @@ def _assert_group_inbound(found, group):
         raise ValueError(GROUP_MISMATCH)
     if baseline_category and category != baseline_category:
         raise ValueError(GROUP_MISMATCH)
-
-
-def _scope_has_range(scope):
-    scope = scope or _empty_scope()
-    return bool(
-        _int_or_none(scope.get('customer_id')) is not None
-        or _text(scope.get('site_id'))
-        or _text(scope.get('department'))
-    )
 
 
 def _scope_complete(scope):
@@ -1485,6 +1475,21 @@ def _clear_scope_range(scope):
     return cleared
 
 
+def _retarget_scope_level(scope, chosen):
+    next_scope = dict(scope or _empty_scope())
+    current = next_scope.get('level') if next_scope.get('level') in SCOPE_LEVELS else ''
+    if current == chosen:
+        return next_scope
+    next_scope['level'] = chosen
+    if chosen == 'customer':
+        next_scope['site_id'] = ''
+        next_scope['site_name'] = ''
+        next_scope['department'] = ''
+    elif chosen == 'site':
+        next_scope['department'] = ''
+    return next_scope
+
+
 def set_inbound_level(path, user, level, stock_path=None):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
@@ -1498,10 +1503,9 @@ def set_inbound_level(path, user, level, stock_path=None):
     try:
         conn.execute('BEGIN IMMEDIATE')
         group = _read_group_state(conn, user_id)
-        inbound_customer = _read_inbound_customer(conn, user_id)
-        if _scope_has_range(inbound_customer) and inbound_customer.get('level') != chosen:
-            raise ValueError(SCOPE_LOCKED)
-        inbound_customer['level'] = chosen
+        if group['active']:
+            raise ValueError('グループ入荷中は顧客を変更できません。')
+        inbound_customer = _retarget_scope_level(_read_inbound_customer(conn, user_id), chosen)
         _write_scope(conn, 'inbound_customer', user_id, inbound_customer)
         inbound_customer = _refresh_customer_name(stock_path, _read_inbound_customer(conn, user_id))
         conn.execute('COMMIT')
@@ -1651,10 +1655,7 @@ def set_outbound_level(path, user, level, stock_path=None):
     conn = _connect_immediate(path)
     try:
         conn.execute('BEGIN IMMEDIATE')
-        outbound_customer = _read_outbound_customer(conn, user_id)
-        if _scope_has_range(outbound_customer) and outbound_customer.get('level') != chosen:
-            raise ValueError(SCOPE_LOCKED)
-        outbound_customer['level'] = chosen
+        outbound_customer = _retarget_scope_level(_read_outbound_customer(conn, user_id), chosen)
         _write_scope(conn, 'outbound_customer', user_id, outbound_customer)
         outbound_customer = _refresh_customer_name(stock_path, _read_outbound_customer(conn, user_id))
         conn.execute('COMMIT')

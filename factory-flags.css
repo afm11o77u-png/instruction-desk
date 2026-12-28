@@ -14,6 +14,10 @@ button:disabled,input:disabled{opacity:.5;cursor:default}
 .workspace-back{display:block;color:#fff;text-decoration:none;border:1px solid #8eafc2;border-radius:8px;padding:10px 12px;margin:12px 0;font-size:13px}
 .workspace-back:hover{background:#ffffff18}
 #brandtitle{font-size:15px;font-weight:700}
+.cs-nav{display:flex;flex-direction:column;gap:8px;margin:16px 0 0}
+.cs-nav-link{display:block;color:#f4f8fb;text-decoration:none;border:1px solid #8eafc2;border-radius:8px;padding:12px 14px;font-size:18px;font-weight:700}
+.cs-nav-link:hover{background:#ffffff18}
+.cs-nav-link.is-current{background:#f4f8fb;color:#1f3d52;border-color:#f4f8fb}
 .ff-user{margin:8px 0 0;font-size:13px;color:#d5e6f0}
 .ff-main{flex:1;min-width:0;padding:28px 32px 40px}
 .ff-heading h1{margin:0 0 8px;font-size:42px;line-height:1.15;letter-spacing:.04em;color:#1f3d52}

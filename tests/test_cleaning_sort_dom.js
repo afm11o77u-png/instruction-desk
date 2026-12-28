@@ -90,6 +90,17 @@ async function openPage(options = {}) {
   function scopePrefix(direction) {
     return direction === '出荷' ? 'outbound' : 'inbound'
   }
+  function retargetScope(scope, prefix, level) {
+    if (scope[prefix + '_scope_level'] === level) return
+    scope[prefix + '_scope_level'] = level
+    if (level === 'customer') {
+      scope[prefix + '_site_id'] = ''
+      scope[prefix + '_site_name'] = ''
+      scope[prefix + '_department'] = ''
+    } else if (level === 'site') {
+      scope[prefix + '_department'] = ''
+    }
+  }
   function fillScope(direction, found) {
     const scope = scopeOf(direction)
     const prefix = scopePrefix(direction)
@@ -279,10 +290,7 @@ async function openPage(options = {}) {
         return jsonResponse(400, { error: 'グループ入荷中は顧客を変更できません。' })
       }
       if (body.action === 'level') {
-        if ((inboundCustomer.inbound_customer_id != null || inboundCustomer.inbound_site_id || inboundCustomer.inbound_department) && inboundCustomer.inbound_scope_level && inboundCustomer.inbound_scope_level !== body.level) {
-          return jsonResponse(400, { error: '範囲を解除してから切り替えてください。' })
-        }
-        inboundCustomer.inbound_scope_level = body.level
+        retargetScope(inboundCustomer, 'inbound', body.level)
         return jsonResponse(200, { ...group, ...inboundCustomer })
       }
       if (body.action === 'select') {
@@ -323,10 +331,7 @@ async function openPage(options = {}) {
       const body = JSON.parse(init.body)
       outboundCustomerCalls.push(body)
       if (body.action === 'level') {
-        if ((outboundCustomer.outbound_customer_id != null || outboundCustomer.outbound_site_id || outboundCustomer.outbound_department) && outboundCustomer.outbound_scope_level && outboundCustomer.outbound_scope_level !== body.level) {
-          return jsonResponse(400, { error: '範囲を解除してから切り替えてください。' })
-        }
-        outboundCustomer.outbound_scope_level = body.level
+        retargetScope(outboundCustomer, 'outbound', body.level)
         return jsonResponse(200, { ...outboundCustomer })
       }
       if (body.action === 'select') {
@@ -551,20 +556,27 @@ function mixedHistory() {
 ;(async () => {
   assert.ok(INDEX.includes('data-workspace="cleaning"'))
   assert.ok(INDEX.includes('クリーニング仕分け'))
-  assert.ok(INDEX.includes('data-workspace="factory"'))
-  assert.ok(INDEX.includes('工場フラグ'))
+  assert.ok(!INDEX.includes('data-workspace="factory"'))
+  assert.ok(!INDEX.includes('06　工場フラグ'))
   assert.ok(!INDEX.includes('data-workspace="inbound"'))
   assert.ok(!INDEX.includes('入出荷を開く'))
   assert.ok(!INDEX.includes('06　入出荷'))
   assert.ok(!INDEX.includes('>入出荷<'))
   assert.ok(INDEX.indexOf('data-workspace="mark"') < INDEX.indexOf('data-workspace="cleaning"'))
-  assert.ok(INDEX.indexOf('data-workspace="cleaning"') < INDEX.indexOf('data-workspace="factory"'))
   assert.ok(SWITCHER.includes("['cleaning','クリーニング仕分け'"))
   assert.ok(SWITCHER.includes("'/cleaning-sort','05'"))
-  assert.ok(SWITCHER.includes("['factory','工場フラグ'"))
-  assert.ok(SWITCHER.includes("'/factory-flags','06'"))
+  assert.ok(!SWITCHER.includes("['factory','工場フラグ'"))
+  assert.ok(!SWITCHER.includes("'/factory-flags','06'"))
   assert.ok(!SWITCHER.includes("['inbound','入出荷'"))
   assert.ok(!SWITCHER.includes('/inbound-outbound'))
+  assert.ok(HTML.includes('href="/factory-flags"'))
+  assert.ok(OUTBOUND_HTML.includes('href="/factory-flags"'))
+  const inboundNav = HTML.slice(HTML.indexOf('<nav class="cs-nav"'), HTML.indexOf('</nav>'))
+  const outboundNav = OUTBOUND_HTML.slice(OUTBOUND_HTML.indexOf('<nav class="cs-nav"'), OUTBOUND_HTML.indexOf('</nav>'))
+  assert.ok(inboundNav.indexOf('入荷') < inboundNav.indexOf('出荷'))
+  assert.ok(inboundNav.indexOf('出荷') < inboundNav.indexOf('工場フラグ'))
+  assert.ok(outboundNav.indexOf('入荷') < outboundNav.indexOf('出荷'))
+  assert.ok(outboundNav.indexOf('出荷') < outboundNav.indexOf('工場フラグ'))
   assert.ok(!HTML.includes('同じ顧客の未確定分を突き合わせて確定する'))
   assert.ok(!HTML.includes('確定したまとまり'))
   assert.ok(!HTML.includes('id="cs-match-rows"'))
@@ -600,6 +612,8 @@ function mixedHistory() {
   assert.strictEqual(document.getElementById('cs-direction-mark').textContent, '入荷')
   assert.strictEqual(document.querySelector('a.cs-nav-link[href="/cleaning-sort"]').getAttribute('aria-current'), 'page')
   assert.strictEqual(document.querySelector('a.cs-nav-link[href="/cleaning-sort/outbound"]').textContent, '出荷')
+  assert.strictEqual(document.querySelector('a.cs-nav-link[href="/factory-flags"]').textContent, '工場フラグ')
+  assert.deepStrictEqual([...document.querySelectorAll('a.cs-nav-link')].map((link) => link.textContent), ['入荷', '出荷', '工場フラグ'])
   assert.strictEqual(document.querySelectorAll('input[name="cs-direction"]').length, 0)
   assert.strictEqual(document.getElementById('cs-barcode').disabled, false)
   assert.ok(document.getElementById('cs-group-start'))
@@ -639,6 +653,8 @@ function mixedHistory() {
   assert.strictEqual(outboundPage.document.querySelector('h1').textContent, '出荷')
   assert.strictEqual(outboundPage.document.getElementById('cs-direction-mark').textContent, '出荷')
   assert.strictEqual(outboundPage.document.querySelector('a.cs-nav-link[href="/cleaning-sort/outbound"]').getAttribute('aria-current'), 'page')
+  assert.strictEqual(outboundPage.document.querySelector('a.cs-nav-link[href="/factory-flags"]').textContent, '工場フラグ')
+  assert.deepStrictEqual([...outboundPage.document.querySelectorAll('a.cs-nav-link')].map((link) => link.textContent), ['入荷', '出荷', '工場フラグ'])
   assert.strictEqual(outboundPage.document.querySelectorAll('input[name="cs-direction"]').length, 0)
   assert.strictEqual(outboundPage.document.getElementById('cs-group-start'), null)
   assert.ok(outboundPage.document.getElementById('cs-customer-pick'))
@@ -819,6 +835,15 @@ function mixedHistory() {
   assert.strictEqual(grouped.document.getElementById('cs-group-clear').hidden, false)
   assert.strictEqual(grouped.document.getElementById('cs-group').hidden, false)
   assert.ok(grouped.document.getElementById('cs-group').textContent.includes('顧客A'))
+  assert.strictEqual(grouped.document.querySelector('[data-scope-level="customer"]').disabled, true)
+  assert.strictEqual(grouped.document.querySelector('[data-scope-level="site"]').disabled, true)
+  assert.strictEqual(grouped.document.querySelector('[data-scope-level="department"]').disabled, true)
+  grouped.document.querySelector('[data-scope-level="site"]').click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(grouped.document.querySelector('[data-scope-level="customer"]').classList.contains('is-current'), true)
+  assert.strictEqual(grouped.inboundCustomer.inbound_scope_level, 'customer')
   scan(grouped.document, 'NONE')
   await delay(0)
   await delay(0)
@@ -1397,6 +1422,85 @@ function mixedHistory() {
   const outboundKeepsScope = await openPage({ page: 'outbound', noLevel: true })
   assert.strictEqual(outboundKeepsScope.document.querySelector('[data-scope-level="customer"]').classList.contains('is-current'), false)
   assert.strictEqual(outboundKeepsScope.outboundCustomer.outbound_customer_id, null)
+
+  const inboundSwitch = await openPage({
+    inboundLevel: 'department',
+    inboundCustomerId: 1,
+    inboundCustomerName: '顧客A',
+    inboundSiteId: 'site1',
+    inboundSiteName: '札幌店',
+    inboundDepartment: '営業',
+  })
+  assert.strictEqual(inboundSwitch.document.querySelector('[data-scope-level="customer"]').disabled, false)
+  assert.strictEqual(inboundSwitch.document.querySelector('[data-scope-level="site"]').disabled, false)
+  assert.strictEqual(inboundSwitch.document.querySelector('[data-scope-level="department"]').disabled, false)
+  inboundSwitch.document.querySelector('[data-scope-level="site"]').click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(inboundSwitch.inboundCustomer.inbound_scope_level, 'site')
+  assert.strictEqual(inboundSwitch.inboundCustomer.inbound_customer_id, 1)
+  assert.strictEqual(inboundSwitch.inboundCustomer.inbound_site_id, 'site1')
+  assert.strictEqual(inboundSwitch.inboundCustomer.inbound_department, '')
+  assert.ok(inboundSwitch.document.getElementById('cs-customer-name').textContent.includes('顧客A'))
+  assert.ok(inboundSwitch.document.getElementById('cs-customer-name').textContent.includes('札幌店'))
+  assert.ok(!inboundSwitch.document.getElementById('cs-customer-name').textContent.includes('営業'))
+  inboundSwitch.document.querySelector('[data-scope-level="site"]').click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(inboundSwitch.inboundCustomer.inbound_scope_level, 'site')
+  assert.strictEqual(inboundSwitch.inboundCustomer.inbound_site_id, 'site1')
+  inboundSwitch.document.querySelector('[data-scope-level="customer"]').click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(inboundSwitch.inboundCustomer.inbound_scope_level, 'customer')
+  assert.strictEqual(inboundSwitch.inboundCustomer.inbound_customer_id, 1)
+  assert.strictEqual(inboundSwitch.inboundCustomer.inbound_site_id, '')
+  assert.strictEqual(inboundSwitch.inboundCustomer.inbound_department, '')
+  inboundSwitch.document.querySelector('[data-scope-level="site"]').click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(inboundSwitch.inboundCustomer.inbound_scope_level, 'site')
+  assert.strictEqual(inboundSwitch.inboundCustomer.inbound_customer_id, 1)
+  assert.strictEqual(inboundSwitch.inboundCustomer.inbound_site_id, '')
+  assert.strictEqual(inboundSwitch.document.getElementById('cs-site-pick').hidden, false)
+  inboundSwitch.document.querySelector('[data-scope-level="department"]').click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(inboundSwitch.inboundCustomer.inbound_scope_level, 'department')
+  assert.strictEqual(inboundSwitch.inboundCustomer.inbound_customer_id, 1)
+  assert.strictEqual(inboundSwitch.inboundCustomer.inbound_site_id, '')
+  assert.strictEqual(inboundSwitch.inboundCustomer.inbound_department, '')
+  inboundSwitch.document.getElementById('cs-customer-clear').click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(inboundSwitch.inboundCustomer.inbound_scope_level, 'department')
+  assert.strictEqual(inboundSwitch.inboundCustomer.inbound_customer_id, null)
+
+  const outboundSwitch = await openPage({
+    page: 'outbound',
+    outboundLevel: 'department',
+    outboundCustomerId: 1,
+    outboundCustomerName: '顧客A',
+    outboundSiteId: 'site1',
+    outboundSiteName: '札幌店',
+    outboundDepartment: '営業',
+  })
+  outboundSwitch.document.querySelector('[data-scope-level="customer"]').click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.strictEqual(outboundSwitch.outboundCustomer.outbound_scope_level, 'customer')
+  assert.strictEqual(outboundSwitch.outboundCustomer.outbound_customer_id, 1)
+  assert.strictEqual(outboundSwitch.outboundCustomer.outbound_site_id, '')
+  assert.strictEqual(outboundSwitch.outboundCustomer.outbound_department, '')
+  assert.strictEqual(outboundSwitch.inboundCustomer.inbound_scope_level, 'customer')
+  assert.strictEqual(outboundSwitch.inboundCustomer.inbound_customer_id, null)
 
   console.log('ok')
 })().catch((error) => {

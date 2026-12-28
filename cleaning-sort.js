@@ -183,7 +183,7 @@
     document.querySelectorAll('[data-scope-level]').forEach((button) => {
       const selected = button.dataset.scopeLevel === scope.level;
       button.classList.toggle('is-current', selected);
-      button.disabled = locked || (scopeHasRange(scope) && !selected);
+      button.disabled = locked;
     });
     const canPick = !!scope.level && !locked;
     pick.hidden = !(canPick && scope.customer_id == null);
