@@ -19,6 +19,7 @@
   const FLOW = '履歴無し → 工場入荷 → 染み抜き → 染み抜き完了 → 修理中 → 修理完了または破損交換 → 客先';
 
   let current = null;
+  let selected = '';
 
   function showMessage(text, kind) {
     const node = $('#ff-message');
@@ -30,8 +31,7 @@
     const box = $('#ff-states');
     box.innerHTML = STATES.map((status) => (
       '<button type="button" data-factory-flag="' + esc(status) + '"'
-      + (current && current.factory_flag === status ? ' class="is-current"' : '')
-      + (current ? '' : ' disabled')
+      + (selected === status ? ' class="is-current"' : '')
       + '>' + esc(status) + '</button>'
     )).join('');
   }
@@ -95,10 +95,22 @@
 
   async function lookup(barcode) {
     const row = await api('/api/factory-flags/lookup?barcode=' + encodeURIComponent(barcode));
-    current = row;
-    renderResult(row);
+    if (!selected) {
+      current = row;
+      renderResult(row);
+      renderStates();
+      showMessage('状態を選んでいません。', 'bad');
+      return;
+    }
+    const saved = await api('/api/factory-flags/set', {
+      barcode: row.barcode,
+      status: selected,
+    });
+    current = saved;
+    renderResult(saved);
     renderStates();
-    showMessage('', '');
+    showMessage('工場フラグを設定しました。', 'ok');
+    await loadList();
   }
 
   $('#ff-flow').textContent = FLOW;
@@ -123,22 +135,11 @@
     }
   });
 
-  $('#ff-states').addEventListener('click', async (event) => {
+  $('#ff-states').addEventListener('click', (event) => {
     const button = event.target.closest('[data-factory-flag]');
-    if (!button || !current) return;
-    try {
-      const row = await api('/api/factory-flags/set', {
-        barcode: current.barcode,
-        status: button.dataset.factoryFlag,
-      });
-      current = row;
-      renderResult(row);
-      renderStates();
-      showMessage('工場フラグを設定しました。', 'ok');
-      await loadList();
-    } catch (error) {
-      showMessage(error.message, 'bad');
-    }
+    if (!button) return;
+    selected = button.dataset.factoryFlag;
+    renderStates();
   });
 
   async function boot() {
