@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>入荷 | クリーニング仕分け</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/cleaning-sort.css?v=20261228_scan_info">
+  <link rel="stylesheet" href="/cleaning-sort.css?v=20261228_two_row">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261228_factory_flags">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -30,31 +30,43 @@
     </aside>
     <main class="cs-main">
       <section class="cs-card cs-scan-card" aria-label="バーコードを記録する">
-        <div id="cs-customer-bar" class="cs-customer-bar">
-          <p id="cs-scope-note" class="cs-scope-note">顧客を選んでから、必要なら拠点、部署の順に選びます。選んだところまでが範囲になります。範囲が決まっていないときにバーコードを読むと、そのバーコードの拠点までが範囲になります。</p>
-          <button type="button" id="cs-customer-pick">顧客を選ぶ</button>
-          <button type="button" id="cs-site-pick" hidden>拠点を選ぶ</button>
-          <button type="button" id="cs-department-pick" hidden>部署を選ぶ</button>
-          <p id="cs-customer-name" class="cs-customer-name" hidden></p>
-          <div class="cs-scope-clears">
-            <button type="button" id="cs-customer-clear" hidden>解除</button>
-            <button type="button" id="cs-department-clear" hidden>部署を解除</button>
-            <button type="button" id="cs-site-clear" hidden>拠点を解除</button>
+        <div class="cs-scan-top">
+          <div class="cs-scan-row">
+            <div class="cs-scan-col cs-scan-left">
+              <label class="cs-record-date" for="cs-record-date">入荷日
+                <input id="cs-record-date" name="recorded_date" type="date">
+              </label>
+            </div>
+            <div class="cs-scan-col cs-scan-right">
+              <p id="cs-scope-note" class="cs-scope-note">顧客を選んでから、必要なら拠点、部署の順に選びます。選んだところまでが範囲になります。範囲が決まっていないときにバーコードを読むと、そのバーコードの拠点までが範囲になります。</p>
+              <button type="button" id="cs-customer-pick">顧客を選ぶ</button>
+              <button type="button" id="cs-site-pick" hidden>拠点を選ぶ</button>
+              <button type="button" id="cs-department-pick" hidden>部署を選ぶ</button>
+            </div>
+          </div>
+          <div class="cs-scan-row">
+            <div class="cs-scan-col cs-scan-left">
+              <form id="cs-scan-form">
+                <label class="cs-barcode-field" for="cs-barcode">
+                  <span class="cs-sr-only">バーコード</span>
+                  <input id="cs-barcode" name="barcode" autocomplete="off" inputmode="text">
+                </label>
+                <button type="submit" class="primary" id="cs-record">記録する</button>
+                <button type="button" id="cs-group-start">グループ入荷</button>
+                <button type="button" id="cs-group-clear" hidden>解除</button>
+              </form>
+            </div>
+            <div id="cs-customer-bar" class="cs-scan-col cs-scan-right cs-customer-bar">
+              <p id="cs-customer-name" class="cs-customer-name" hidden></p>
+              <div class="cs-scope-clears">
+                <button type="button" id="cs-customer-clear" hidden>解除</button>
+                <button type="button" id="cs-department-clear" hidden>部署を解除</button>
+                <button type="button" id="cs-site-clear" hidden>拠点を解除</button>
+              </div>
+            </div>
           </div>
         </div>
-        <form id="cs-scan-form">
-          <label class="cs-barcode-field" for="cs-barcode">
-            <span class="cs-sr-only">バーコード</span>
-            <input id="cs-barcode" name="barcode" autocomplete="off" inputmode="text">
-          </label>
-          <button type="submit" class="primary" id="cs-record">記録する</button>
-          <button type="button" id="cs-group-start">グループ入荷</button>
-          <button type="button" id="cs-group-clear" hidden>解除</button>
-        </form>
         <div id="cs-result" class="cs-result" hidden></div>
-        <label class="cs-record-date" for="cs-record-date">入荷日
-          <input id="cs-record-date" name="recorded_date" type="date">
-        </label>
         <p id="cs-group" class="cs-group" hidden></p>
         <p id="cs-count" class="cs-count">入荷: —</p>
         <p id="cs-message" role="status"></p>
