@@ -169,6 +169,21 @@
     return parts.join(' / ');
   }
 
+  function inboundScopeLabel(level) {
+    if (level === 'customer') return '入荷時の区分け: 顧客まで';
+    if (level === 'site') return '入荷時の区分け: 拠点まで';
+    if (level === 'department') return '入荷時の区分け: 部署まで';
+    return '';
+  }
+
+  function outboundRangeDecided(scope) {
+    if (!scope || scope.customer_id == null) return false;
+    if (scope.level === 'customer') return true;
+    if (scope.level === 'site') return !!scope.site_id;
+    if (scope.level === 'department') return !!scope.site_id && !!scope.department;
+    return false;
+  }
+
   function renderCustomer() {
     const bar = $('#cs-customer-bar');
     const pick = $('#cs-customer-pick');
@@ -176,7 +191,8 @@
     const departmentPick = $('#cs-department-pick');
     const name = $('#cs-customer-name');
     const clear = $('#cs-customer-clear');
-    if (!bar || !pick || !name || !clear) return;
+    const inboundScope = $('#cs-inbound-scope');
+    if (!bar || !name || !clear) return;
     const locked = INBOUND_PAGE && groupInbound.active;
     bar.hidden = false;
     const scope = currentScope();
@@ -185,6 +201,20 @@
       button.classList.toggle('is-current', selected);
       button.disabled = locked;
     });
+    if (OUTBOUND_PAGE) {
+      const decided = outboundRangeDecided(scope);
+      if (inboundScope) {
+        const label = decided ? inboundScopeLabel(scope.level) : '';
+        inboundScope.hidden = !label;
+        inboundScope.textContent = label;
+      }
+      const range = decided ? rangeLabel(scope) : '';
+      name.hidden = !range;
+      name.textContent = range;
+      clear.hidden = !decided;
+      return;
+    }
+    if (!pick) return;
     const canPick = !!scope.level && !locked;
     pick.hidden = !(canPick && scope.customer_id == null);
     if (sitePick) {
@@ -297,7 +327,7 @@
     if (!OUTBOUND_PAGE) return;
     const card = $('#cs-outbound-compare');
     if (!card) return;
-    const decided = outboundScope.customer_id != null;
+    const decided = outboundRangeDecided(outboundScope);
     card.hidden = !decided;
     if (!decided) {
       outboundCompare = null;
@@ -479,7 +509,7 @@
   async function loadOutboundCompare() {
     if (!OUTBOUND_PAGE) return;
     const seq = ++compareSeq;
-    if (outboundScope.customer_id == null) {
+    if (!outboundRangeDecided(outboundScope)) {
       outboundCompare = null;
       renderOutboundCompare();
       return;
@@ -580,9 +610,11 @@
     });
   });
 
-  $('#cs-customer-pick').addEventListener('click', () => {
-    openPicker('customer');
-  });
+  if ($('#cs-customer-pick')) {
+    $('#cs-customer-pick').addEventListener('click', () => {
+      openPicker('customer');
+    });
+  }
 
   if ($('#cs-site-pick')) {
     $('#cs-site-pick').addEventListener('click', () => {
@@ -596,21 +628,28 @@
     });
   }
 
-  $('#cs-customer-close').addEventListener('click', () => {
-    closeCustomerPopup();
-    if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
-  });
-
-  $('#cs-customer-popup').addEventListener('click', (event) => {
-    if (event.target === $('#cs-customer-popup')) {
+  if ($('#cs-customer-close')) {
+    $('#cs-customer-close').addEventListener('click', () => {
       closeCustomerPopup();
       if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
-    }
-  });
+    });
+  }
 
-  $('#cs-customer-search').addEventListener('input', renderPickerChoices);
+  if ($('#cs-customer-popup')) {
+    $('#cs-customer-popup').addEventListener('click', (event) => {
+      if (event.target === $('#cs-customer-popup')) {
+        closeCustomerPopup();
+        if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
+      }
+    });
+  }
 
-  $('#cs-customer-list').addEventListener('click', async (event) => {
+  if ($('#cs-customer-search')) {
+    $('#cs-customer-search').addEventListener('input', renderPickerChoices);
+  }
+
+  if ($('#cs-customer-list')) {
+    $('#cs-customer-list').addEventListener('click', async (event) => {
     const customerButton = event.target.closest('[data-pick-customer-id]');
     const siteButton = event.target.closest('[data-pick-site-id]');
     const departmentButton = event.target.closest('[data-pick-department]');
@@ -639,7 +678,8 @@
     } catch (error) {
       showMessage(error.message, 'bad');
     }
-  });
+    });
+  }
 
   $('#cs-customer-clear').addEventListener('click', async () => {
     try {

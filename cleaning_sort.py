@@ -20,6 +20,7 @@ CUSTOMER_MISMATCH = '現在読み込み中の顧客の商品ではありませ�
 RANGE_MISMATCH = '現在読み込み中の範囲の商品ではありません'
 NEED_SCOPE = '範囲を選んでください。'
 NEED_CUSTOMER = '顧客が決まっていません。'
+NO_INBOUND_SCOPE = '入荷時の区分けは残っていません'
 MISMATCH = '点数とバーコードの中身が一致していないため、確定できません。'
 SCOPE_LEVELS = ('customer', 'site', 'department')
 CONFIRMED_CANCEL = '確定済みの記録は取り消せません。'
@@ -56,6 +57,7 @@ CREATE TABLE IF NOT EXISTS records(
   site_name TEXT NOT NULL DEFAULT '',
   site_id TEXT NOT NULL DEFAULT '',
   department TEXT NOT NULL DEFAULT '',
+  scope_level TEXT NOT NULL DEFAULT '',
   cancelled INTEGER NOT NULL DEFAULT 0,
   confirmed INTEGER NOT NULL DEFAULT 0,
   confirmation_id INTEGER
@@ -570,6 +572,8 @@ def _upgrade_records(conn):
         conn.execute("ALTER TABLE records ADD COLUMN site_id TEXT NOT NULL DEFAULT ''")
     if 'department' not in columns:
         conn.execute("ALTER TABLE records ADD COLUMN department TEXT NOT NULL DEFAULT ''")
+    if 'scope_level' not in columns:
+        conn.execute("ALTER TABLE records ADD COLUMN scope_level TEXT NOT NULL DEFAULT ''")
     if 'factory_flag_before' not in columns:
         conn.execute('ALTER TABLE records ADD COLUMN factory_flag_before TEXT')
     conn.execute('UPDATE records SET confirmed=0 WHERE confirmed IS NULL')
@@ -1065,6 +1069,7 @@ def _record_payload(row):
         site_name=row['site_name'],
         site_id=_text(row['site_id']) if 'site_id' in keys else '',
         department=_text(row['department']) if 'department' in keys else '',
+        scope_level=_text(row['scope_level']) if 'scope_level' in keys else '',
         confirmed=bool(int(row['confirmed'] or 0)) if 'confirmed' in keys else False,
         confirmation_id=row['confirmation_id'] if 'confirmation_id' in keys else None,
         user_id=row['user_id'],
@@ -1103,10 +1108,11 @@ def _open_duplicate(conn, barcode, direction):
     ).fetchone()
 
 
-def _insert_record(conn, user, found, kind, now):
+def _insert_record(conn, user, found, kind, now, scope_level=''):
+    level = scope_level if scope_level in SCOPE_LEVELS else ''
     cur = conn.execute(
-        'INSERT INTO records(barcode,direction,recorded_at,user_id,user_name,customer_id,customer_name,wearer_name,product_name,size,site_name,site_id,department,cancelled,confirmed) '
-        'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0,0)',
+        'INSERT INTO records(barcode,direction,recorded_at,user_id,user_name,customer_id,customer_name,wearer_name,product_name,size,site_name,site_id,department,scope_level,cancelled,confirmed) '
+        'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,0)',
         (
             found['barcode'],
             kind,
@@ -1121,6 +1127,7 @@ def _insert_record(conn, user, found, kind, now):
             found['site_name'],
             _text(found.get('site_id')),
             _text(found.get('department')),
+            level if kind == '入荷' else '',
         ),
     )
     return conn.execute('SELECT * FROM records WHERE id=?', (cur.lastrowid,)).fetchone()
@@ -1154,12 +1161,58 @@ def _set_inbound_customer_from_found(conn, user_id, found, inbound_customer):
     return inbound_customer
 
 
-def _set_outbound_customer_from_found(conn, user_id, found, outbound_customer):
-    filled = _fill_scope_from_found(outbound_customer, found)
-    if filled != outbound_customer:
-        _write_scope(conn, 'outbound_customer', user_id, filled)
-        return _read_outbound_customer(conn, user_id)
-    return outbound_customer
+def _open_unconfirmed_inbound(conn, barcode):
+    return conn.execute(
+        "SELECT * FROM records WHERE barcode=? AND direction='入荷' AND cancelled=0 AND confirmed=0",
+        (_text(barcode),),
+    ).fetchone()
+
+
+def _scope_from_inbound_record(row):
+    if not row:
+        return None
+    keys = row.keys()
+    level = _text(row['scope_level']) if 'scope_level' in keys else ''
+    if level not in SCOPE_LEVELS:
+        return None
+    customer_id = _int_or_none(row['customer_id'] if 'customer_id' in keys else None)
+    if customer_id is None:
+        return None
+    scope = _empty_scope()
+    scope['level'] = level
+    scope['customer_id'] = customer_id
+    scope['customer_name'] = _text(row['customer_name'])
+    if level in ('site', 'department'):
+        site_id = _text(row['site_id']) if 'site_id' in keys else ''
+        if not site_id:
+            return None
+        scope['site_id'] = site_id
+        scope['site_name'] = _text(row['site_name'])
+    if level == 'department':
+        department = _text(row['department']) if 'department' in keys else ''
+        if not department:
+            return None
+        scope['department'] = department
+    if not _scope_complete(scope):
+        return None
+    return scope
+
+
+def _outbound_range_decided(scope):
+    return _scope_complete(scope)
+
+
+def _decide_outbound_range(conn, user_id, found, outbound_customer):
+    if _outbound_range_decided(outbound_customer):
+        _assert_outbound_customer(found, outbound_customer)
+        return outbound_customer
+    inbound = _open_unconfirmed_inbound(conn, found.get('barcode'))
+    derived = _scope_from_inbound_record(inbound)
+    if not derived:
+        raise ValueError(NO_INBOUND_SCOPE)
+    _assert_scope(found, derived)
+    _write_scope(conn, 'outbound_customer', user_id, derived)
+    return _read_outbound_customer(conn, user_id)
 
 
 def _normalize_factory_flag(value):
@@ -1247,7 +1300,7 @@ def _record_inbound(path, user, found):
             conn.execute('COMMIT')
             return payload
         try:
-            row = _insert_record(conn, user, found, '入荷', now)
+            row = _insert_record(conn, user, found, '入荷', now, inbound_customer.get('level'))
         except sqlite3.IntegrityError:
             existing = _open_duplicate(conn, found['barcode'], '入荷')
             if not existing:
@@ -1294,7 +1347,7 @@ def _record_outbound(path, user, found):
         group = _read_group_state(conn, user_id)
         inbound_customer = _read_inbound_customer(conn, user_id)
         outbound_customer = _read_outbound_customer(conn, user_id)
-        _assert_outbound_customer(found, outbound_customer)
+        outbound_customer = _decide_outbound_range(conn, user_id, found, outbound_customer)
         existing = _open_duplicate(conn, found['barcode'], '出荷')
         if existing:
             payload = _duplicate_payload(conn, existing, group, inbound_customer, outbound_customer)
@@ -1310,7 +1363,6 @@ def _record_outbound(path, user, found):
             conn.execute('COMMIT')
             return payload
         _apply_factory_flag_on_new_record(conn, row, found)
-        outbound_customer = _set_outbound_customer_from_found(conn, user_id, found, outbound_customer)
         payload = _stored_payload(conn, row, group, inbound_customer, outbound_customer)
         conn.execute('COMMIT')
         return payload
@@ -1908,7 +1960,7 @@ def clear_outbound_customer(path, user):
     conn = _connect_immediate(path)
     try:
         conn.execute('BEGIN IMMEDIATE')
-        outbound_customer = _clear_scope_range(_read_outbound_customer(conn, user_id))
+        outbound_customer = _empty_scope()
         _write_scope(conn, 'outbound_customer', user_id, outbound_customer)
         outbound_customer = _read_outbound_customer(conn, user_id)
         conn.execute('COMMIT')
@@ -2277,7 +2329,7 @@ def outbound_compare(path, user, rental_path=None, stock_path=None, desk=None):
     outbound_customer = _refresh_customer_name(stock_path, _outbound_customer_for_user(path, user))
     payload = _outbound_customer_payload(outbound_customer)
     customer_id = _int_or_none(outbound_customer.get('customer_id'))
-    if customer_id is None:
+    if customer_id is None or not _outbound_range_decided(outbound_customer):
         payload.update(_empty_outbound_compare())
         return payload
     with closing(_connect(path)) as c:
