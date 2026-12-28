@@ -1158,7 +1158,81 @@ def _record_payload(row):
         confirmation_id=row['confirmation_id'] if 'confirmation_id' in keys else None,
         user_id=row['user_id'],
         user_name=row['user_name'],
+        employee_code=_text(row['employee_code']) if 'employee_code' in keys else '',
+        inbound_date=_text(row['inbound_date']) if 'inbound_date' in keys else '',
     )
+
+
+def _date_only(value):
+    text = _text(value)
+    if len(text) >= 10 and text[4:5] == '-' and text[7:8] == '-':
+        return text[:10]
+    return ''
+
+
+def _inbound_date_for_barcode(conn, barcode):
+    row = _open_unconfirmed_inbound(conn, barcode)
+    if not row:
+        return ''
+    return _date_only(row['recorded_at'])
+
+
+def _wearer_history_fields(rental_path, barcode):
+    empty = dict(employee_code='', department='')
+    code = _text(barcode)
+    if not code or not rental_path:
+        return empty
+    conn = _readonly(rental_path)
+    if conn is None:
+        return empty
+    try:
+        unit_row = conn.execute('SELECT id FROM units WHERE barcode=?', (code,)).fetchone()
+        if not unit_row:
+            return empty
+        active = conn.execute(
+            'SELECT wearer_id FROM loans WHERE unit_id=? AND returned_date IS NULL ORDER BY id DESC LIMIT 1',
+            (unit_row['id'],),
+        ).fetchone()
+        if not active:
+            return empty
+        wearer = conn.execute(
+            'SELECT employee_code, department FROM wearers WHERE id=?',
+            (active['wearer_id'],),
+        ).fetchone()
+        if not wearer:
+            return empty
+        keys = wearer.keys()
+        return dict(
+            employee_code=_text(wearer['employee_code']) if 'employee_code' in keys else '',
+            department=_text(wearer['department']) if 'department' in keys else '',
+        )
+    except sqlite3.Error:
+        return empty
+    finally:
+        conn.close()
+
+
+def _with_history_fields(payload, rental_path, conn=None, path=None):
+    if not payload:
+        return payload
+    updated = dict(payload)
+    wearer = _wearer_history_fields(rental_path, updated.get('barcode'))
+    updated['employee_code'] = wearer.get('employee_code') or _text(updated.get('employee_code'))
+    if wearer.get('department'):
+        updated['department'] = wearer['department']
+    else:
+        updated['department'] = _text(updated.get('department'))
+    inbound_date = ''
+    if updated.get('direction') == '出荷':
+        if conn is not None:
+            inbound_date = _inbound_date_for_barcode(conn, updated.get('barcode'))
+        elif path:
+            with closing(_connect(path)) as opened:
+                inbound_date = _inbound_date_for_barcode(opened, updated.get('barcode'))
+        else:
+            inbound_date = _date_only(updated.get('inbound_date'))
+    updated['inbound_date'] = inbound_date
+    return updated
 
 
 def _counts(conn):
@@ -1175,7 +1249,10 @@ def history_from_conn(conn, rental_path=None, stock_path=None, desk=None):
     rows = conn.execute(
         'SELECT * FROM records WHERE cancelled=0 AND confirmed=0 ORDER BY recorded_at DESC, id DESC'
     ).fetchall()
-    payload = dict(rows=[_record_payload(row) for row in _rows_with_display_names(rows, rental_path, stock_path, desk)])
+    payload = dict(rows=[
+        _with_history_fields(_record_payload(row), rental_path, conn=conn)
+        for row in _rows_with_display_names(rows, rental_path, stock_path, desk)
+    ])
     payload.update(_counts(conn))
     return payload
 
@@ -1799,7 +1876,11 @@ def record(path, rental_path, stock_path, desk, user, direction, barcode, record
         payload = _record_inbound(path, user, found, now)
     else:
         payload = _record_outbound(path, user, found, now)
-    return _payload_with_display_name(payload, rental_path, stock_path, desk)
+    return _with_history_fields(
+        _payload_with_display_name(payload, rental_path, stock_path, desk),
+        rental_path,
+        path=path,
+    )
 
 
 def group_inbound_state(path, user, stock_path=None):

@@ -70,12 +70,14 @@ body.cs-barcode-delete .cs-scan-card #cs-message{margin:8px 0 0;min-height:0}
 .cs-result dd,.ff-result dd{margin:0;font-weight:600;text-align:right}
 body.cs-inbound .cs-scan-card .cs-result dd,
 body.cs-outbound .cs-scan-card .cs-result dd{font-size:16px}
-.cs-history-list{display:flex;flex-direction:column}
-.cs-history-item{display:grid;grid-template-columns:minmax(7.5em,auto) minmax(0,1fr) auto;gap:8px 14px;align-items:start;padding:10px 0;border-bottom:1px solid #cfc8bc}
-.cs-history-time{font-size:12px;color:#5c574f;white-space:nowrap}
-.cs-history-barcode{font-size:1.2rem;font-weight:600;letter-spacing:.02em}
-.cs-history-meta{margin-top:2px;font-size:13px;color:#4a453e}
-.cs-history-action{justify-self:end}
+body.cs-inbound .cs-split,
+body.cs-outbound .cs-split{grid-template-columns:minmax(280px,1fr) minmax(0,2fr)}
+.cs-history-list{display:flex;flex-direction:column;overflow:auto}
+.cs-history-table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.2}
+.cs-history-table th,.cs-history-table td{border:1px solid #cfc8bc;padding:3px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:14em;vertical-align:middle;line-height:1.2}
+.cs-history-table th{font-size:12px;color:#5c574f;font-weight:600;background:#f3f0ea}
+.cs-history-action{width:1%;max-width:none;text-align:right}
+.cs-history-action button{padding:1px 8px;font-size:12px;line-height:1.2}
 .cs-table-wrap,.ff-table-wrap{overflow:auto}
 table{border-collapse:collapse;width:100%;font-size:14px}
 th,td{text-align:left;border-bottom:1px solid #cfc8bc;padding:8px 10px;white-space:nowrap}
@@ -97,7 +99,7 @@ button.cs-confirm:disabled{background:#ddd8d0;border-color:#ddd8d0;color:#6b655c
   .cs-user{margin-left:auto}
   .cs-main{padding:12px 12px 24px}
   .cs-split{grid-template-columns:1fr}
+  body.cs-inbound .cs-split,
+  body.cs-outbound .cs-split{grid-template-columns:1fr}
   .cs-pane-scan{border-right:0;border-bottom:1px solid #cfc8bc}
-  .cs-history-item{grid-template-columns:1fr auto}
-  .cs-history-time{grid-column:1/-1}
 }

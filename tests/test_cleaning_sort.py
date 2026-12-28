@@ -909,8 +909,10 @@ class CleaningSortTest(unittest.TestCase):
         self.assertLess(outbound.index('id="cs-scan-heading"'), outbound.index('cs-scan-card'))
         self.assertLess(outbound.index('id="cs-scan-heading"'), outbound.index('class="cs-scan-top"'))
         self.assertNotIn('出荷処理', html)
-        self.assertIn('/cleaning-sort.css?v=20261229_ink_layout', html)
-        self.assertIn('/cleaning-sort.css?v=20261229_ink_layout', outbound)
+        self.assertIn('/cleaning-sort.css?v=20261229_history_table', html)
+        self.assertIn('/cleaning-sort.css?v=20261229_history_table', outbound)
+        self.assertIn('/cleaning-sort.js?v=20261229_history_table', html)
+        self.assertIn('/cleaning-sort.js?v=20261229_history_table', outbound)
         self.assertIn('id="cs-barcode"', html)
         self.assertIn('id="cs-barcode"', outbound)
         self.assertIn('<span class="cs-sr-only">バーコード</span>', html)
@@ -955,10 +957,13 @@ class CleaningSortTest(unittest.TestCase):
         self.assertLess(outbound.index('id="cs-record-date"'), outbound.index('id="cs-count"'))
         css = (ROOT / 'cleaning-sort.css').read_text(encoding='utf-8')
         self.assertIn('.cs-split{display:grid;grid-template-columns:minmax(280px,0.9fr) minmax(0,1.1fr)', css)
+        self.assertIn('body.cs-inbound .cs-split,\nbody.cs-outbound .cs-split{grid-template-columns:minmax(280px,1fr) minmax(0,2fr)}', css)
+        self.assertIn('.cs-history-table th,.cs-history-table td{border:1px solid #cfc8bc;', css)
         self.assertIn('.cs-scope-clears,.cs-scope-levels{display:flex;gap:8px;flex-wrap:wrap}', css)
         self.assertIn('.cs-scope-note{margin:10px 0 0;font-size:13px;color:#5c574f}', css)
         self.assertIn('.cs-main{flex:1;min-width:0;padding:16px 20px 32px}', css)
         self.assertIn('.cs-split{grid-template-columns:1fr}', css)
+        self.assertIn('body.cs-inbound .cs-split,\n  body.cs-outbound .cs-split{grid-template-columns:1fr}', css)
         self.assertIn('.cs-card{background:transparent;border:0;border-radius:0;padding:0;margin:0;box-shadow:none}', css)
         self.assertIn('.cs-scan-heading{margin:0 0 10px;font-size:13px;font-weight:600;line-height:1.3;letter-spacing:.04em;text-align:left;color:#2c2a27}', css)
         self.assertIn('.cs-topbar{position:sticky;top:0;z-index:40;display:flex;flex-flow:row wrap;align-items:center;gap:6px 12px;padding:6px 16px;background:#2c2a27;color:#f7f5f1}', css)
@@ -2720,6 +2725,26 @@ class CleaningSortTest(unittest.TestCase):
         restored = self.outbound_compare()
         self.assertEqual(restored['remaining_inbound_count'], 2)
         self.assertEqual(sorted(row['barcode'] for row in restored['remaining_inbound_barcodes']), ['UNIT001', 'UNIT002'])
+
+    def test_history_includes_wearer_code_and_inbound_date(self):
+        item = self.setup_in_use(barcode='UNIT040', wearer_name='着用者Z', employee_code='EMP40', department='営業')
+        inbound = self.record('入荷', item['barcode'], recorded_date='2026-12-18')
+        outbound = self.record('出荷', item['barcode'], recorded_date='2026-12-19')
+        self.assertEqual(inbound['employee_code'], 'EMP40')
+        self.assertEqual(inbound['department'], '営業')
+        self.assertEqual(outbound['employee_code'], 'EMP40')
+        self.assertEqual(outbound['department'], '営業')
+        self.assertEqual(outbound['inbound_date'], '2026-12-18')
+        history = {(row['barcode'], row['direction']): row for row in self.history_rows()}
+        self.assertEqual(history[('UNIT040', '入荷')]['employee_code'], 'EMP40')
+        self.assertEqual(history[('UNIT040', '入荷')]['department'], '営業')
+        self.assertEqual(history[('UNIT040', '出荷')]['inbound_date'], '2026-12-18')
+        self.assertEqual(history[('UNIT040', '出荷')]['recorded_at'][:10], '2026-12-19')
+
+        bare = self.setup_in_use(barcode='UNIT041', wearer_name='着用者Y', employee_code='', department='')
+        inbound_bare = self.record('入荷', bare['barcode'])
+        self.assertEqual(inbound_bare['employee_code'], '')
+        self.assertEqual(inbound_bare['department'], '')
 
 
 class CleaningSortHTTPTest(unittest.TestCase):

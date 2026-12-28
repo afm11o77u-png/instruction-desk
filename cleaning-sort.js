@@ -430,31 +430,74 @@
       + '</dl>';
   }
 
+  function dash(value) {
+    const text = String(value ?? '').trim();
+    return text || '—';
+  }
+
+  function dateOnly(value) {
+    const text = String(value || '').trim();
+    return /^\d{4}-\d{2}-\d{2}/.test(text) ? text.slice(0, 10) : '';
+  }
+
+  function historyHeadHtml() {
+    if (INBOUND_PAGE) {
+      return '<thead><tr class="cs-history-head">'
+        + '<th>バーコード</th><th>部署名</th><th>管理番号</th><th>個人名</th>'
+        + '<th>商品名</th><th>サイズ</th><th>状態</th><th></th>'
+        + '</tr></thead>';
+    }
+    return '<thead><tr class="cs-history-head">'
+      + '<th>バーコード</th><th>入荷日</th><th>部署名</th><th>個人名</th>'
+      + '<th>商品名</th><th>サイズ</th><th></th>'
+      + '</tr></thead>';
+  }
+
+  function historyActionHtml(row) {
+    return row.confirmed
+      ? '確定済'
+      : '<button type="button" data-cancel-id="' + esc(row.id) + '">取り消す</button>';
+  }
+
+  function historyRowHtml(row) {
+    const action = '<td class="cs-history-action">' + historyActionHtml(row) + '</td>';
+    if (INBOUND_PAGE) {
+      return '<tr class="cs-history-item" data-record-id="' + esc(row.id) + '">'
+        + '<td>' + esc(dash(row.barcode)) + '</td>'
+        + '<td>' + esc(dash(row.department)) + '</td>'
+        + '<td>' + esc(dash(row.employee_code)) + '</td>'
+        + '<td>' + esc(row.wearer_name || '着用者なし') + '</td>'
+        + '<td>' + esc(dash(row.product_name)) + '</td>'
+        + '<td>' + esc(dash(row.size)) + '</td>'
+        + '<td>工場入荷</td>'
+        + action
+        + '</tr>';
+    }
+    return '<tr class="cs-history-item" data-record-id="' + esc(row.id) + '">'
+      + '<td>' + esc(dash(row.barcode)) + '</td>'
+      + '<td>' + esc(dash(dateOnly(row.inbound_date))) + '</td>'
+      + '<td>' + esc(dash(row.department)) + '</td>'
+      + '<td>' + esc(row.wearer_name || '着用者なし') + '</td>'
+      + '<td>' + esc(dash(row.product_name)) + '</td>'
+      + '<td>' + esc(dash(row.size)) + '</td>'
+      + action
+      + '</tr>';
+  }
+
   function renderHistory(rows) {
     historyRows = pageHistory(rows);
     const body = $('#cs-history-rows');
     const empty = $('#cs-history-empty');
-    body.innerHTML = historyRows.map((row) => (
-      '<div class="cs-history-item" data-record-id="' + esc(row.id) + '">'
-      + '<div class="cs-history-time">' + esc(row.recorded_at) + '</div>'
-      + '<div class="cs-history-main">'
-      + '<div class="cs-history-barcode">' + esc(row.barcode) + '</div>'
-      + '<div class="cs-history-meta">'
-      + esc(row.direction)
-      + '　' + esc(row.customer_name || '—')
-      + '　' + esc(row.wearer_name || '着用者なし')
-      + '　' + esc(row.product_name || '—')
-      + '　' + esc(row.size || '—')
-      + '　' + esc(row.site_name || '—')
-      + '</div>'
-      + '</div>'
-      + '<div class="cs-history-action">' + (row.confirmed
-        ? '確定済'
-        : '<button type="button" data-cancel-id="' + esc(row.id) + '">取り消す</button>')
-      + '</div>'
-      + '</div>'
-    )).join('');
-    empty.hidden = !!historyRows.length;
+    if (!historyRows.length) {
+      body.innerHTML = '';
+      empty.hidden = false;
+      return;
+    }
+    body.innerHTML = '<table class="cs-history-table">'
+      + historyHeadHtml()
+      + '<tbody>' + historyRows.map(historyRowHtml).join('') + '</tbody>'
+      + '</table>';
+    empty.hidden = true;
   }
 
   function prependHistory(row) {
