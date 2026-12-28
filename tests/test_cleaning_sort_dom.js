@@ -13,6 +13,18 @@ const OUTBOUND_HTML = fs.readFileSync(path.join(ROOT, 'cleaning-sort-outbound.ht
 const SRC = fs.readFileSync(path.join(ROOT, 'cleaning-sort.js'), 'utf8')
 const INDEX = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
 const SWITCHER = fs.readFileSync(path.join(ROOT, 'workspace-switcher.js'), 'utf8')
+const SCOPE_NOTE = '顧客まで・拠点まで・部署までを押してから、一覧で選ぶかバーコードを読むと、その範囲に設定されます。'
+const OLD_SCOPE_NOTE = '一覧で選ぶか、バーコードを読んでも範囲を設定できます。'
+
+function assertScopeNote(document) {
+  const note = document.getElementById('cs-scope-note')
+  const levels = document.getElementById('cs-scope-levels')
+  assert.ok(note)
+  assert.ok(levels)
+  assert.strictEqual(note.textContent, SCOPE_NOTE)
+  assert.strictEqual(note.hidden, false)
+  assert.strictEqual(levels.nextElementSibling, note)
+}
 
 function jsonResponse(status, body) {
   return {
@@ -585,6 +597,14 @@ function mixedHistory() {
   assert.ok(HTML.includes('拠点まで'))
   assert.ok(HTML.includes('部署まで'))
   assert.ok(OUTBOUND_HTML.includes('顧客まで'))
+  assert.ok(HTML.includes(SCOPE_NOTE))
+  assert.ok(OUTBOUND_HTML.includes(SCOPE_NOTE))
+  assert.ok(!HTML.includes(OLD_SCOPE_NOTE))
+  assert.ok(!OUTBOUND_HTML.includes(OLD_SCOPE_NOTE))
+  assert.ok(HTML.indexOf('部署まで') < HTML.indexOf(SCOPE_NOTE))
+  assert.ok(OUTBOUND_HTML.indexOf('部署まで') < OUTBOUND_HTML.indexOf(SCOPE_NOTE))
+  assert.ok(HTML.includes('/cleaning-sort.css?v=20261228_scope_note'))
+  assert.ok(OUTBOUND_HTML.includes('/cleaning-sort.css?v=20261228_scope_note'))
   assert.ok(OUTBOUND_HTML.indexOf('記録した履歴') < OUTBOUND_HTML.indexOf('同じ顧客の未確定分を突き合わせて確定する'))
   assert.ok(OUTBOUND_HTML.indexOf('同じ顧客の未確定分を突き合わせて確定する') < OUTBOUND_HTML.indexOf('確定したまとまり'))
   assert.ok(HTML.includes('<h1>入荷</h1>'))
@@ -618,6 +638,7 @@ function mixedHistory() {
   assert.strictEqual(document.getElementById('cs-barcode').disabled, false)
   assert.ok(document.getElementById('cs-group-start'))
   assert.ok(document.getElementById('cs-customer-pick'))
+  assertScopeNote(document)
   assert.ok(document.getElementById('cs-count').textContent.includes('未確定の入荷: 0点'))
   scan(document, 'UNIT001')
   await delay(0)
@@ -635,6 +656,7 @@ function mixedHistory() {
   assert.ok(document.getElementById('cs-count').textContent.includes('未確定の入荷: 1点'))
   assert.ok(document.getElementById('cs-history-rows').textContent.includes('UNIT001'))
   assert.ok(document.getElementById('cs-history-rows').textContent.includes('入荷'))
+  assertScopeNote(document)
 
   scan(document, 'UNIT001')
   await delay(0)
@@ -659,6 +681,7 @@ function mixedHistory() {
   assert.strictEqual(outboundPage.document.getElementById('cs-group-start'), null)
   assert.ok(outboundPage.document.getElementById('cs-customer-pick'))
   assert.ok(outboundPage.document.getElementById('cs-customer-bar'))
+  assertScopeNote(outboundPage.document)
   assert.ok(outboundPage.document.getElementById('cs-customer-popup'))
   assert.strictEqual(outboundPage.document.getElementById('cs-outbound-compare').hidden, true)
   assert.strictEqual(outboundPage.inboundApiCalls.length, 0)
@@ -813,6 +836,7 @@ function mixedHistory() {
   assert.strictEqual(grouped.document.getElementById('cs-customer-name').hidden, false)
   assert.strictEqual(grouped.document.getElementById('cs-customer-name').textContent, '顧客A')
   assert.strictEqual(grouped.document.getElementById('cs-customer-pick').hidden, true)
+  assertScopeNote(grouped.document)
   scan(grouped.document, 'UNITB01')
   await delay(0)
   await delay(0)
@@ -835,6 +859,7 @@ function mixedHistory() {
   assert.strictEqual(grouped.document.getElementById('cs-group-clear').hidden, false)
   assert.strictEqual(grouped.document.getElementById('cs-group').hidden, false)
   assert.ok(grouped.document.getElementById('cs-group').textContent.includes('顧客A'))
+  assertScopeNote(grouped.document)
   assert.strictEqual(grouped.document.querySelector('[data-scope-level="customer"]').disabled, true)
   assert.strictEqual(grouped.document.querySelector('[data-scope-level="site"]').disabled, true)
   assert.strictEqual(grouped.document.querySelector('[data-scope-level="department"]').disabled, true)
@@ -1037,6 +1062,7 @@ function mixedHistory() {
   assert.strictEqual(outboundSeparate.document.getElementById('cs-customer-name').hidden, false)
   assert.strictEqual(outboundSeparate.outboundCustomer.outbound_customer_id, 1)
   assert.ok(outboundSeparate.document.getElementById('cs-history-rows').textContent.includes('UNIT001'))
+  assertScopeNote(outboundSeparate.document)
 
   const outboundPick = await openPage({
     page: 'outbound',
