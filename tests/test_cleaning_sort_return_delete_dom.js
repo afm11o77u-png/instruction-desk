@@ -20,7 +20,7 @@ const INDEX = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
 const SWITCHER = fs.readFileSync(path.join(ROOT, 'workspace-switcher.js'), 'utf8')
 const DELETED_HTML = fs.readFileSync(path.join(ROOT, 'cleaning-sort-deleted-data.html'), 'utf8')
 const CSS = fs.readFileSync(path.join(ROOT, 'cleaning-sort.css'), 'utf8')
-const NAV = ['入荷', '出荷', '工場フラグ', '返却済にする', 'バーコード削除', '削除したデータ']
+const NAV = ['入荷', '出荷', '工場フラグ', '返却済にする', 'バーコード削除', '削除したデータ', '納品書発行']
 
 function jsonResponse(status, body) {
   return {
@@ -126,9 +126,9 @@ function navLabels(html) {
   assert.ok(!DELETE_HTML.includes('まとめて抹消'))
   assert.ok(!RETURNS_SRC.includes('まとめて抹消'))
   assert.ok(!DELETE_SRC.includes('まとめて抹消'))
-  assert.ok(RETURNS_HTML.includes('/cleaning-sort.css?v=20261229_history_table'))
-  assert.ok(DELETE_HTML.includes('/cleaning-sort.css?v=20261229_history_table'))
-  assert.ok(DELETED_HTML.includes('/cleaning-sort.css?v=20261229_history_table'))
+  assert.ok(RETURNS_HTML.includes('/cleaning-sort.css?v=20261229_delivery_slips'))
+  assert.ok(DELETE_HTML.includes('/cleaning-sort.css?v=20261229_delivery_slips'))
+  assert.ok(DELETED_HTML.includes('/cleaning-sort.css?v=20261229_delivery_slips'))
   assert.ok(CSS.includes('.cs-heading h1{margin:0 0 10px;font-size:18px;line-height:1.3;font-weight:600;letter-spacing:.02em}'))
   assert.ok(CSS.includes('.cs-main{flex:1;min-width:0;padding:16px 20px 32px}'))
   assert.ok(CSS.includes('body.cs-returns .cs-scan-card #cs-message,\nbody.cs-barcode-delete .cs-scan-card #cs-message{margin:8px 0 0;min-height:0}'))
@@ -287,6 +287,7 @@ function navLabels(html) {
   assert.deepStrictEqual([...deletedDoc.querySelectorAll('a.cs-nav-link')].map((link) => link.textContent), NAV)
   const deletedNav = DELETED_HTML.slice(DELETED_HTML.indexOf('<nav class="cs-nav"'), DELETED_HTML.indexOf('</nav>'))
   assert.ok(deletedNav.indexOf('バーコード削除') < deletedNav.indexOf('削除したデータ'))
+  assert.ok(deletedNav.indexOf('削除したデータ') < deletedNav.indexOf('納品書発行'))
   assert.deepStrictEqual([...deletedDoc.querySelectorAll('#cs-deleted-list-title')].map((node) => node.textContent), ['削除したデータ'])
   assert.deepStrictEqual([...deletedDoc.querySelectorAll('thead th')].map((node) => node.textContent), ['バーコード番号', '顧客名', '商品名', 'サイズ', '総丈', '廃棄日'])
   assert.strictEqual(deletedDoc.getElementById('cs-deleted-month').value, '2026-12')

@@ -66,6 +66,16 @@
     if (input) input.value = todayValue();
   }
 
+  function deliveryDateValue() {
+    const input = $('#cs-delivery-date');
+    return input ? String(input.value || '').trim() : '';
+  }
+
+  function initDeliveryDate() {
+    const input = $('#cs-delivery-date');
+    if (input) input.value = todayValue();
+  }
+
   function pageHistory(rows) {
     return (rows || []).filter((row) => row.direction === PAGE_DIRECTION);
   }
@@ -856,8 +866,13 @@
     $('#cs-match-rows').addEventListener('click', async (event) => {
       const button = event.target.closest('[data-confirm-id]');
       if (!button || button.disabled) return;
+      const deliveryDate = deliveryDateValue();
+      if (!validRecordDate(deliveryDate)) {
+        showMatchMessage('日付を確認してください。', 'bad');
+        return;
+      }
       try {
-        const result = await api('/api/cleaning-sort/confirm', { customer_id: Number(button.dataset.confirmId) });
+        const result = await api('/api/cleaning-sort/confirm', { customer_id: Number(button.dataset.confirmId), delivery_date: deliveryDate });
         applyCounts(result);
         renderHistory(result.rows || []);
         showMatchMessage('確定しました。納品日 ' + (result.confirmation && result.confirmation.delivery_date || ''), 'ok');
@@ -872,6 +887,7 @@
   }
 
   initRecordDate();
+  initDeliveryDate();
   setScanEnabled();
   renderGroup();
   renderCustomer();

@@ -18,7 +18,7 @@ import web_requests
 from rental_management import service as rental
 
 ROOT = Path(__file__).resolve().parents[1]
-NAV = ['入荷', '出荷', '工場フラグ', '返却済にする', 'バーコード削除', '削除したデータ']
+NAV = ['入荷', '出荷', '工場フラグ', '返却済にする', 'バーコード削除', '削除したデータ', '納品書発行']
 
 
 class CleaningSortReturnDeleteTest(unittest.TestCase):
@@ -118,6 +118,7 @@ class CleaningSortReturnDeleteTest(unittest.TestCase):
             'cleaning-sort-returns.html': '返却済にする',
             'cleaning-sort-barcode-delete.html': 'バーコード削除',
             'cleaning-sort-deleted-data.html': '削除したデータ',
+            'cleaning-sort-delivery-slips.html': '納品書発行',
         }
         for name, current in pages.items():
             html = (ROOT / name).read_text(encoding='utf-8')
@@ -127,6 +128,7 @@ class CleaningSortReturnDeleteTest(unittest.TestCase):
             self.assertIn('href="/cleaning-sort/returns"', html)
             self.assertIn('href="/cleaning-sort/barcode-delete"', html)
             self.assertIn('href="/cleaning-sort/deleted-data"', html)
+            self.assertIn('href="/cleaning-sort/delivery-slips"', html)
             self.assertIn('>' + current + '</a>', nav)
         returns = (ROOT / 'cleaning-sort-returns.html').read_text(encoding='utf-8')
         deleted = (ROOT / 'cleaning-sort-barcode-delete.html').read_text(encoding='utf-8')

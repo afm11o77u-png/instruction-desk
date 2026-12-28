@@ -7,6 +7,7 @@
   let rows = [], key = null, dir = 1;
   const text = {
     login: u => u.login || '', name: u => u.name || '', role: u => roleNames[u.role] || u.role,
+    factory: u => u.factory_auth_code || '我支店',
     admin: u => (u.manage || u.overview) ? '○' : '',
     sales_manager: u => (u.role === 'owner' || u.sales_manager) ? '○' : '',
     mark: u => (u.role === 'owner' || u.mark_kintai) ? '○' : '',
