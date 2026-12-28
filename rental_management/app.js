@@ -2367,6 +2367,10 @@
     return sortedCopy(list, (row) => row.status || '', 'text', uniformsWearerSort.dir);
   }
 
+  function loanFactoryFlagLabel(loan) {
+    return (loan && loan.factory_flag) || '履歴無し';
+  }
+
   function sortLoanRows(list, sortState, productNameOf) {
     if (!sortState.key) return list || [];
     const dir = sortState.dir;
@@ -2862,6 +2866,7 @@
         + sortHeadHtml('uniforms-loan', 'product', '商品')
         + sortHeadHtml('uniforms-loan', 'size', 'サイズ')
         + sortHeadHtml('uniforms-loan', 'kind', '区分')
+        + `<th>状態</th>`
         + `<th></th></tr></thead><tbody>`
         + visibleLoans.map((l) => {
           const kind = loanStatusKind(l);
@@ -2882,6 +2887,7 @@
             <td class="wrap">${esc(uniformListProductName(l.customer_product_id, l.product_id, l.contract_display_name, l.custom_item_name))}${l.relabel_needed ? '<small>ラベル替え</small>' : ''}${l.branch_no ? '<small>枝番 ' + esc(l.branch_no) + '</small>' : ''}</td>
             <td>${sizeWithBadge(l.size, l.customer_product_id, l.custom_item_key)}${inseamUnderSizeHtml(l.inseam_cm)}</td>
             <td><span class="badge">${esc(serviceType || '—')}</span></td>
+            <td>${esc(loanFactoryFlagLabel(l))}</td>
             <td><button type="button" data-detail-loan="${l.id}">詳細</button>
               ${catalog.canWrite && kind !== 'returned' ? `<button type="button" data-return-loan="${l.id}">${loanReturnLabel(l)}</button>` : ''}
               ${transferBtn}
@@ -4119,6 +4125,7 @@
         + sortHeadHtml('roster-dialog', 'product', '商品')
         + sortHeadHtml('roster-dialog', 'size', 'サイズ')
         + sortHeadHtml('roster-dialog', 'kind', '区分')
+        + `<th>状態</th>`
         + sortHeadHtml('roster-dialog', 'wash', '洗濯回数')
         + sortHeadHtml('roster-dialog', 'inseam', '股下')
         + sortHeadHtml('roster-dialog', 'branch', '枝番')
@@ -4157,6 +4164,7 @@
             <td class="wrap">${esc(productLabel(l.customer_product_id, l.product_id, l.contract_display_name, l.custom_item_name))}</td>
             <td>${sizeWithBadge(l.size, l.customer_product_id, l.custom_item_key)}</td>
             <td><span class="badge">${esc(serviceType || '—')}</span></td>
+            <td>${esc(loanFactoryFlagLabel(l))}</td>
             <td>${esc(wash)}</td>
             <td>${esc(formatInseamCm(l.inseam_cm) || '—')}</td>
             <td>${esc(l.branch_no || '—')}</td>

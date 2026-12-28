@@ -240,7 +240,7 @@ function headersOf(table) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261227_qty_site_inseam_merged'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261229_barcode_factory_status'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20261227_qty_site_inseam_merged'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(!HTML_RAW.includes('20261220_idcode_empty_size_v2'))
@@ -255,7 +255,7 @@ function headersOf(table) {
 
   const activeTable = $('#uniforms-active table')
   assert.ok(activeTable)
-  assert.deepStrictEqual(headersOf(activeTable), ['', 'バーコード', '商品', 'サイズ', '区分', ''])
+  assert.deepStrictEqual(headersOf(activeTable), ['', 'バーコード', '商品', 'サイズ', '区分', '状態', ''])
   const activeText = $('#uniforms-active').textContent
   assert.ok(activeText.includes('作業ズボン'), activeText)
   assert.ok(!activeText.includes('P1 /'), activeText)

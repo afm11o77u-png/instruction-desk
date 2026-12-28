@@ -45,6 +45,16 @@ FACTORY_FLAG_STATES = (
 FACTORY_FLAG_NONE = '履歴無し'
 FACTORY_FLAG_INBOUND = '工場入荷'
 FACTORY_FLAG_CUSTOMER = '客先'
+LEGACY_FACTORY_FLAG_BY_CODE = {
+    '0': '履歴無し',
+    '1': '工場入荷',
+    '2': '客先',
+    '3': '染み抜き',
+    '4': '染み抜き完了',
+    '5': '修理中',
+    '6': '修理完了',
+    '7': '破損交換',
+}
 FACTORY_FLAG_FLOW = '履歴無し → 工場入荷 → 染み抜き → 染み抜き完了 → 修理中 → 修理完了または破損交換 → 客先'
 INVALID_FACTORY_FLAG = '工場フラグの状態を確認してください。'
 MIGRATION_KEY = 'inbound_outbound'
@@ -174,6 +184,7 @@ def initialize(path, rental_path=None, inbound_path=None):
     if rental_path:
         ensure_unit_delete_columns(rental_path)
         fill_customer_ids(path, rental_path)
+        backfill_factory_flags_from_legacy(path, rental_path)
     if inbound_path:
         migrate_inbound_outbound(path, inbound_path, rental_path)
 
@@ -1321,6 +1332,195 @@ def _write_factory_flag(conn, barcode, status, product_name=''):
         'updated_at=excluded.updated_at',
         (code, next_status, name, _now()),
     )
+
+
+def factory_flag_from_legacy_status(value):
+    """識別コード控えの状態フラグを、工場フラグの表示名へ揃える。"""
+    text = _text(value)
+    if text in FACTORY_FLAG_STATES:
+        return text
+    if text in LEGACY_FACTORY_FLAG_BY_CODE:
+        return LEGACY_FACTORY_FLAG_BY_CODE[text]
+    try:
+        number = float(text)
+    except (TypeError, ValueError):
+        return FACTORY_FLAG_NONE
+    if number.is_integer():
+        mapped = LEGACY_FACTORY_FLAG_BY_CODE.get(str(int(number)))
+        if mapped:
+            return mapped
+    return FACTORY_FLAG_NONE
+
+
+def sort_db_beside_rental(rental_path):
+    return str(Path(rental_path).resolve().parent / 'cleaning_sort.sqlite3')
+
+
+def _ensure_factory_flags_table(path):
+    target = Path(path)
+    if not target.exists():
+        initialize(path)
+        return
+    with closing(_connect(path)) as c:
+        row = c.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='factory_flags'"
+        ).fetchone()
+        if row:
+            return
+    initialize(path)
+
+
+def seed_factory_flag_if_missing(path, barcode, status, product_name=''):
+    """工場フラグがまだないバーコードだけ、指定した状態を保存する。"""
+    code = _text(barcode)
+    if not code:
+        return False
+    _ensure_factory_flags_table(path)
+    conn = _connect_immediate(path)
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        existing = conn.execute(
+            'SELECT 1 FROM factory_flags WHERE barcode=?',
+            (code,),
+        ).fetchone()
+        if existing:
+            conn.execute('COMMIT')
+            return False
+        _write_factory_flag(conn, code, factory_flag_from_legacy_status(status), product_name)
+        conn.execute('COMMIT')
+        return True
+    except Exception:
+        try:
+            conn.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
+def _legacy_status_from_payload(payload):
+    if not payload:
+        return ''
+    if isinstance(payload, dict):
+        data = payload
+    else:
+        try:
+            data = json.loads(payload)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return ''
+    if not isinstance(data, dict):
+        return ''
+    return data.get('状態フラグ', '')
+
+
+def backfill_factory_flags_from_legacy(path, rental_path):
+    """取り込み控えがあるバーコードのうち、工場フラグ未保存のものだけ控えの状態を入れる。"""
+    if rental_path in (None, ''):
+        return 0
+    rental = Path(rental_path)
+    if not rental.exists():
+        return 0
+    _ensure_factory_flags_table(path)
+    try:
+        rental_conn = sqlite3.connect(rental.resolve().as_uri() + '?mode=ro', uri=True, timeout=15)
+    except sqlite3.Error:
+        return 0
+    rental_conn.row_factory = sqlite3.Row
+    try:
+        tables = {
+            row[0]
+            for row in rental_conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        if 'units' not in tables or 'unit_legacy' not in tables:
+            return 0
+        rows = rental_conn.execute(
+            'SELECT u.barcode, l.payload FROM units u JOIN unit_legacy l ON l.unit_id=u.id'
+        ).fetchall()
+    except sqlite3.Error:
+        return 0
+    finally:
+        rental_conn.close()
+    saved = 0
+    for row in rows:
+        barcode = _text(row['barcode'])
+        if not barcode:
+            continue
+        if seed_factory_flag_if_missing(
+            path,
+            barcode,
+            _legacy_status_from_payload(row['payload']),
+        ):
+            saved += 1
+    return saved
+
+
+def current_factory_flags_for_barcodes(path, rental_path, barcodes):
+    """一覧表示用。工場フラグがあればその値、なければ控え、どちらもなければ履歴無し。"""
+    codes = []
+    seen = set()
+    for raw in barcodes or []:
+        code = _text(raw)
+        if code and code not in seen:
+            seen.add(code)
+            codes.append(code)
+    result = {code: FACTORY_FLAG_NONE for code in codes}
+    if not codes:
+        return result
+    stored = {}
+    sort_path = Path(path) if path not in (None, '') else None
+    if sort_path and sort_path.exists():
+        try:
+            with closing(_connect(sort_path)) as c:
+                tables = {
+                    row[0]
+                    for row in c.execute("SELECT name FROM sqlite_master WHERE type='table'")
+                }
+                if 'factory_flags' in tables:
+                    placeholders = ','.join('?' for _ in codes)
+                    for row in c.execute(
+                        'SELECT barcode, status FROM factory_flags WHERE barcode IN (' + placeholders + ')',
+                        codes,
+                    ):
+                        stored[_text(row['barcode'])] = _normalize_factory_flag(row['status'])
+        except sqlite3.Error:
+            stored = {}
+    missing = [code for code in codes if code not in stored]
+    legacy = {}
+    if missing and rental_path not in (None, '') and Path(rental_path).exists():
+        try:
+            rental_conn = sqlite3.connect(
+                Path(rental_path).resolve().as_uri() + '?mode=ro',
+                uri=True,
+                timeout=15,
+            )
+            rental_conn.row_factory = sqlite3.Row
+            try:
+                tables = {
+                    row[0]
+                    for row in rental_conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+                }
+                if 'units' in tables and 'unit_legacy' in tables:
+                    placeholders = ','.join('?' for _ in missing)
+                    for row in rental_conn.execute(
+                        'SELECT u.barcode, l.payload FROM units u '
+                        'JOIN unit_legacy l ON l.unit_id=u.id '
+                        'WHERE u.barcode IN (' + placeholders + ')',
+                        missing,
+                    ):
+                        legacy[_text(row['barcode'])] = factory_flag_from_legacy_status(
+                            _legacy_status_from_payload(row['payload'])
+                        )
+            finally:
+                rental_conn.close()
+        except sqlite3.Error:
+            legacy = {}
+    for code in codes:
+        if code in stored:
+            result[code] = stored[code]
+        elif code in legacy:
+            result[code] = legacy[code]
+    return result
 
 
 def _apply_factory_flag_on_new_record(conn, row, found):
