@@ -29,6 +29,25 @@ function historyItems(document) {
   return [...document.querySelectorAll('#cs-history-rows .cs-history-item')]
 }
 
+function historyHeadLabels(document) {
+  return [...document.querySelectorAll('#cs-history-rows .cs-history-head th')].map((cell) => cell.textContent)
+}
+
+function historyCellTexts(item) {
+  return [...item.querySelectorAll('td')].map((cell) => cell.textContent)
+}
+
+function inboundDateOf(rows, barcode) {
+  const inbound = (rows || []).find((row) => row.barcode === barcode && row.direction === '入荷')
+  return inbound ? String(inbound.recorded_at || '').slice(0, 10) : ''
+}
+
+function withHistoryFields(row, rows) {
+  const copy = { ...row }
+  if (copy.direction === '出荷' && !copy.inbound_date) copy.inbound_date = inboundDateOf(rows, copy.barcode)
+  return copy
+}
+
 function assertTopbar(document) {
   const topbar = document.querySelector('.cs-topbar')
   assert.ok(topbar)
@@ -169,15 +188,15 @@ async function openPage(options = {}) {
     unconfirmed_outbound: history.filter((row) => row.direction === '出荷').length,
   }
   const catalog = options.catalog || {
-    UNIT001: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者A', product_name: '白衣', size: 'M', site_id: 'site1', site_name: '札幌店', department: '営業', category: 'レンタル' },
-    UNIT002: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者B', product_name: '白衣', size: 'M', site_id: 'site1', site_name: '札幌店', department: '製造', category: 'レンタル' },
-    UNIT004: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者E', product_name: '白衣', size: 'M', site_id: 'site1', site_name: '札幌店', department: '営業', category: 'レンタル' },
-    UNIT003: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者C', product_name: '白衣', size: 'M', site_id: 'site1', site_name: '札幌店', department: '営業', category: 'リース' },
-    UNITB01: { customer_id: 2, customer_name: '顧客B', wearer_name: '着用者D', product_name: '白衣', size: 'M', site_id: 'site2', site_name: '函館店', department: '営業', category: 'レンタル' },
-    UNITP01: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者P', product_name: 'パンツ', size: 'M', site_id: 'site1', site_name: '札幌店', department: '営業', category: 'レンタル' },
-    UNITS2: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者S', product_name: '白衣', size: 'M', site_id: 'site1b', site_name: '旭川店', department: '営業', category: 'レンタル' },
-    WAIT001: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者なし', product_name: '白衣', size: 'M', site_id: '', site_name: '', department: '', category: '' },
-    NOCUST1: { customer_id: null, customer_name: '', wearer_name: '着用者なし', product_name: '白衣', size: 'M', site_id: '', site_name: '', department: '', category: 'レンタル' },
+    UNIT001: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者A', employee_code: 'EMP01', product_name: '白衣', size: 'M', site_id: 'site1', site_name: '札幌店', department: '営業', category: 'レンタル' },
+    UNIT002: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者B', employee_code: 'EMP02', product_name: '白衣', size: 'M', site_id: 'site1', site_name: '札幌店', department: '製造', category: 'レンタル' },
+    UNIT004: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者E', employee_code: 'EMP05', product_name: '白衣', size: 'M', site_id: 'site1', site_name: '札幌店', department: '営業', category: 'レンタル' },
+    UNIT003: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者C', employee_code: 'EMP03', product_name: '白衣', size: 'M', site_id: 'site1', site_name: '札幌店', department: '営業', category: 'リース' },
+    UNITB01: { customer_id: 2, customer_name: '顧客B', wearer_name: '着用者D', employee_code: 'EMP04', product_name: '白衣', size: 'M', site_id: 'site2', site_name: '函館店', department: '営業', category: 'レンタル' },
+    UNITP01: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者P', employee_code: 'EMP07', product_name: 'パンツ', size: 'M', site_id: 'site1', site_name: '札幌店', department: '営業', category: 'レンタル' },
+    UNITS2: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者S', employee_code: 'EMP06', product_name: '白衣', size: 'M', site_id: 'site1b', site_name: '旭川店', department: '営業', category: 'レンタル' },
+    WAIT001: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者なし', employee_code: '', product_name: '白衣', size: 'M', site_id: '', site_name: '', department: '', category: '' },
+    NOCUST1: { customer_id: null, customer_name: '', wearer_name: '着用者なし', employee_code: '', product_name: '白衣', size: 'M', site_id: '', site_name: '', department: '', category: 'レンタル' },
   }
   const group = {
     group_inbound: false,
@@ -416,7 +435,8 @@ async function openPage(options = {}) {
       return jsonResponse(200, { user: { name: '現場担当', role: 'floor', must_change: 0 } })
     }
     if (url === '/api/cleaning-sort/history') {
-      return jsonResponse(200, { rows: history.filter((row) => !cancelled.includes(row.id)), ...counts })
+      const open = history.filter((row) => !cancelled.includes(row.id))
+      return jsonResponse(200, { rows: open.map((row) => withHistoryFields(row, open)), ...counts })
     }
     if (url === '/api/cleaning-sort/group-inbound' && (!init.method || init.method === 'GET')) {
       inboundApiCalls.push(url)
@@ -679,11 +699,13 @@ async function openPage(options = {}) {
         customer_id: found.customer_id,
         customer_name: found.customer_name,
         wearer_name: found.wearer_name,
+        employee_code: found.employee_code || '',
         product_name: found.product_name,
         size: found.size,
         site_name: found.site_name,
         site_id: found.site_id,
         department: found.department,
+        inbound_date: body.direction === '出荷' ? inboundDateOf(history.filter((item) => !cancelled.includes(item.id)), body.barcode) : '',
         scope_level: body.direction === '入荷' ? (inboundCustomer.inbound_customer_id == null ? 'site' : inboundCustomer.inbound_scope_level) : '',
         confirmed: false,
       }
@@ -730,7 +752,8 @@ async function openPage(options = {}) {
       }
       counts.unconfirmed_inbound = history.filter((row) => row.direction === '入荷' && !cancelled.includes(row.id)).length
       counts.unconfirmed_outbound = history.filter((row) => row.direction === '出荷' && !cancelled.includes(row.id)).length
-      return jsonResponse(200, { ok: true, confirmation, rows: history.filter((row) => !cancelled.includes(row.id)), ...counts })
+      const remaining = history.filter((row) => !cancelled.includes(row.id))
+      return jsonResponse(200, { ok: true, confirmation, rows: remaining.map((row) => withHistoryFields(row, remaining)), ...counts })
     }
     throw new Error('unexpected ' + url)
   }
@@ -772,6 +795,7 @@ function inboundHistory(barcodes) {
     customer_id: 1,
     customer_name: '顧客A',
     wearer_name: '着用者A',
+    employee_code: 'EMP01',
     product_name: '白衣',
     size: 'M',
     site_id: 'site1',
@@ -792,9 +816,11 @@ function mixedHistory() {
       customer_id: 1,
       customer_name: '顧客A',
       wearer_name: '着用者A',
+      employee_code: 'EMP01',
       product_name: '白衣',
       size: 'M',
       site_name: '札幌店',
+      department: '営業',
       confirmed: false,
     },
     {
@@ -805,9 +831,12 @@ function mixedHistory() {
       customer_id: 1,
       customer_name: '顧客A',
       wearer_name: '着用者A',
+      employee_code: 'EMP01',
       product_name: '白衣',
       size: 'M',
       site_name: '札幌店',
+      department: '営業',
+      inbound_date: '2026-12-01',
       confirmed: false,
     },
   ]
@@ -863,8 +892,10 @@ function mixedHistory() {
   assert.ok(HTML.includes('拠点を解除'))
   assert.ok(HTML.indexOf('id="cs-customer-clear"') < HTML.indexOf('id="cs-site-clear"'))
   assert.ok(HTML.indexOf('id="cs-site-clear"') < HTML.indexOf('id="cs-department-clear"'))
-  assert.ok(HTML.includes('/cleaning-sort.css?v=20261229_ink_layout'))
-  assert.ok(OUTBOUND_HTML.includes('/cleaning-sort.css?v=20261229_ink_layout'))
+  assert.ok(HTML.includes('/cleaning-sort.css?v=20261229_history_table'))
+  assert.ok(OUTBOUND_HTML.includes('/cleaning-sort.css?v=20261229_history_table'))
+  assert.ok(HTML.includes('/cleaning-sort.js?v=20261229_history_table'))
+  assert.ok(OUTBOUND_HTML.includes('/cleaning-sort.js?v=20261229_history_table'))
   assert.ok(HTML.includes('class="cs-topbar"'))
   assert.ok(OUTBOUND_HTML.includes('class="cs-topbar"'))
   assert.ok(!HTML.includes('class="cs-sidebar"'))
@@ -887,10 +918,13 @@ function mixedHistory() {
   assert.ok(OUTBOUND_HTML.indexOf('id="cs-record-date"') < OUTBOUND_HTML.indexOf('id="cs-record"'))
   assert.ok(HTML.indexOf('id="cs-record-date"') < HTML.indexOf('id="cs-group-clear"'))
   assert.ok(CSS.includes('.cs-split{display:grid;grid-template-columns:minmax(280px,0.9fr) minmax(0,1.1fr)'))
+  assert.ok(CSS.includes('body.cs-inbound .cs-split,\nbody.cs-outbound .cs-split{grid-template-columns:minmax(280px,1fr) minmax(0,2fr)}'))
+  assert.ok(CSS.includes('.cs-history-table th,.cs-history-table td{border:1px solid #cfc8bc;'))
   assert.ok(CSS.includes('.cs-scope-clears,.cs-scope-levels{display:flex;gap:8px;flex-wrap:wrap}'))
   assert.ok(CSS.includes('.cs-scope-note{margin:10px 0 0;font-size:13px;color:#5c574f}'))
   assert.ok(CSS.includes('.cs-main{flex:1;min-width:0;padding:16px 20px 32px}'))
   assert.ok(CSS.includes('.cs-split{grid-template-columns:1fr}'))
+  assert.ok(CSS.includes('body.cs-inbound .cs-split,\n  body.cs-outbound .cs-split{grid-template-columns:1fr}'))
   assert.ok(CSS.includes('.cs-card{background:transparent;border:0;border-radius:0;padding:0;margin:0;box-shadow:none}'))
   assert.ok(CSS.includes('.cs-scan-heading{margin:0 0 10px;font-size:13px;font-weight:600;line-height:1.3;letter-spacing:.04em;text-align:left;color:#2c2a27}'))
   assert.ok(CSS.includes('.cs-topbar{position:sticky;top:0;z-index:40;display:flex;flex-flow:row wrap;align-items:center;gap:6px 12px;padding:6px 16px;background:#2c2a27;color:#f7f5f1}'))
@@ -983,6 +1017,13 @@ function mixedHistory() {
   assert.ok(document.getElementById('cs-count').textContent.includes('入荷: 1点'))
   assert.ok(document.getElementById('cs-history-rows').textContent.includes('UNIT001'))
   assert.ok(document.getElementById('cs-history-rows').textContent.includes('入荷'))
+  assert.deepStrictEqual(historyHeadLabels(document), ['バーコード', '部署名', '管理番号', '個人名', '商品名', 'サイズ', '状態', ''])
+  assert.deepStrictEqual(historyCellTexts(historyItems(document)[0]).slice(0, 7), ['UNIT001', '営業', 'EMP01', '着用者A', '白衣', 'M', '工場入荷'])
+  assert.ok(historyItems(document)[0].querySelector('[data-cancel-id]'))
+  assert.strictEqual(historyItems(document)[0].querySelector('[data-cancel-id]').textContent, '取り消す')
+  assert.ok(document.querySelector('#cs-result dt'))
+  assert.strictEqual(document.querySelector('#cs-result dt').textContent, 'バーコード')
+  assert.ok(document.getElementById('cs-result').innerHTML.includes('<dt>着用者</dt>'))
   assertScopeNote(document)
 
   scan(document, 'UNIT001')
@@ -1048,8 +1089,11 @@ function mixedHistory() {
   assert.ok(outboundPage.document.querySelector('.cs-pane-scan').contains(outboundPage.document.getElementById('cs-result')))
   assert.ok(outboundPage.document.getElementById('cs-count').textContent.includes('未確定の出荷: 1点'))
   assert.ok(outboundPage.document.getElementById('cs-history-rows').textContent.includes('UNIT001'))
-  assert.ok(outboundPage.document.getElementById('cs-history-rows').textContent.includes('出荷'))
-  assert.ok(!outboundPage.document.getElementById('cs-history-rows').textContent.includes('入荷'))
+  assert.deepStrictEqual(historyHeadLabels(outboundPage.document), ['バーコード', '入荷日', '部署名', '個人名', '商品名', 'サイズ', ''])
+  assert.deepStrictEqual(historyCellTexts(historyItems(outboundPage.document)[0]).slice(0, 6), ['UNIT001', todayValue(), '営業', '着用者A', '白衣', 'M'])
+  assert.ok(historyItems(outboundPage.document)[0].querySelector('[data-cancel-id]'))
+  assert.strictEqual(historyItems(outboundPage.document).length, 1)
+  assert.ok(outboundPage.document.getElementById('cs-result').innerHTML.includes('<dt>着用者</dt>'))
   const mismatchButton = outboundPage.document.querySelector('[data-confirm-id="1"]')
   assert.ok(mismatchButton)
   assert.strictEqual(mismatchButton.disabled, true)
@@ -1092,15 +1136,55 @@ function mixedHistory() {
   assert.strictEqual(historyItems(outboundPage.document).length, 0)
 
   const inboundConfirm = await openPage({ history: mixedHistory() })
-  assert.ok(inboundConfirm.document.getElementById('cs-history-rows').textContent.includes('入荷'))
+  assert.ok(inboundConfirm.document.getElementById('cs-history-rows').textContent.includes('工場入荷'))
   assert.ok(!inboundConfirm.document.getElementById('cs-history-rows').textContent.includes('出荷'))
+  assert.strictEqual(historyItems(inboundConfirm.document).length, 1)
   assert.strictEqual(inboundConfirm.document.getElementById('cs-match-rows'), null)
   assert.strictEqual(inboundConfirm.document.getElementById('cs-confirm-rows'), null)
 
   const outboundHistory = await openPage({ page: 'outbound', history: mixedHistory() })
-  assert.ok(outboundHistory.document.getElementById('cs-history-rows').textContent.includes('出荷'))
-  assert.ok(!outboundHistory.document.getElementById('cs-history-rows').textContent.includes('入荷'))
+  assert.deepStrictEqual(historyHeadLabels(outboundHistory.document), ['バーコード', '入荷日', '部署名', '個人名', '商品名', 'サイズ', ''])
+  assert.deepStrictEqual(historyCellTexts(historyItems(outboundHistory.document)[0]).slice(0, 6), ['UNIT001', '2026-12-01', '営業', '着用者A', '白衣', 'M'])
   assert.strictEqual(historyItems(outboundHistory.document).length, 1)
+
+  const outboundMissingInboundDate = await openPage({
+    page: 'outbound',
+    history: [{
+      id: 61,
+      barcode: 'UNIT001',
+      direction: '出荷',
+      recorded_at: '2026-12-21 11:00:00',
+      customer_id: 1,
+      customer_name: '顧客A',
+      wearer_name: '着用者なし',
+      employee_code: '',
+      product_name: '',
+      size: '',
+      department: '',
+      confirmed: false,
+    }],
+  })
+  assert.deepStrictEqual(historyCellTexts(historyItems(outboundMissingInboundDate.document)[0]).slice(0, 6), ['UNIT001', '—', '—', '着用者なし', '—', '—'])
+  assert.ok(outboundMissingInboundDate.document.getElementById('cs-history-empty').hidden)
+
+  const inboundNoWearer = await openPage({
+    history: [{
+      id: 62,
+      barcode: 'WAIT001',
+      direction: '入荷',
+      recorded_at: '2026-12-20 10:00:00',
+      customer_id: 1,
+      customer_name: '顧客A',
+      wearer_name: '着用者なし',
+      employee_code: '',
+      product_name: '白衣',
+      size: '',
+      department: '',
+      confirmed: true,
+    }],
+  })
+  assert.deepStrictEqual(historyCellTexts(historyItems(inboundNoWearer.document)[0]).slice(0, 7), ['WAIT001', '—', '—', '着用者なし', '白衣', '—', '工場入荷'])
+  assert.strictEqual(historyItems(inboundNoWearer.document)[0].querySelector('.cs-history-action').textContent, '確定済')
 
   const missing = await openPage({ recordError: 'このバーコードは見つかりません。' })
   scan(missing.document, 'NONE')
@@ -2278,7 +2362,8 @@ function mixedHistory() {
   await delay(0)
   await delay(20)
   assert.strictEqual(inboundDatePage.recordCalls[0].recorded_date, '2026-12-20')
-  assert.ok(inboundDatePage.document.getElementById('cs-history-rows').textContent.includes('2026-12-20'))
+  assert.ok(inboundDatePage.document.getElementById('cs-history-rows').textContent.includes('UNIT001'))
+  assert.ok(inboundDatePage.document.getElementById('cs-history-rows').textContent.includes('工場入荷'))
   scan(inboundDatePage.document, 'UNIT002')
   await delay(0)
   await delay(0)
@@ -2294,7 +2379,8 @@ function mixedHistory() {
   await delay(0)
   await delay(20)
   assert.strictEqual(outboundDatePage.recordCalls[0].recorded_date, '2026-12-21')
-  assert.ok(outboundDatePage.document.getElementById('cs-history-rows').textContent.includes('2026-12-21'))
+  assert.ok(outboundDatePage.document.getElementById('cs-history-rows').textContent.includes('2026-12-01'))
+  assert.ok(!outboundDatePage.document.getElementById('cs-history-rows').textContent.includes('2026-12-21'))
   scan(outboundDatePage.document, 'UNIT002')
   await delay(0)
   await delay(0)
