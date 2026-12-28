@@ -73,7 +73,16 @@ async function openPage() {
       const body = JSON.parse(options.body)
       setCalls.push(body)
       flags[body.barcode] = body.status
-      const row = { barcode: body.barcode, product_name: '会社表示の白衣', factory_flag: body.status }
+      const row = {
+        barcode: body.barcode,
+        product_name: '会社表示の白衣',
+        factory_flag: body.status,
+        customer_name: '顧客A',
+        site_name: '札幌店',
+        department: '',
+        wearer_name: '着用者A',
+        size: 'M',
+      }
       const index = listed.findIndex((item) => item.barcode === body.barcode)
       if (index >= 0) listed[index] = row
       else listed.push(row)
@@ -107,7 +116,8 @@ function selectedButton(document) {
   assert.ok(SWITCHER.includes("['cleaning','クリーニング仕分け'"))
   assert.ok(!SWITCHER.includes("['inbound','入出荷'"))
   assert.ok(HTML.includes(FLOW))
-  assert.ok(!HTML.includes('顧客名'))
+  assert.ok(HTML.includes('バーコード一覧'))
+  assert.ok(!HTML.includes('状態ごとのバーコード'))
   assert.ok(HTML.includes('id="brandtitle">クリーニング仕分け'))
   assert.ok(HTML.includes('href="/cleaning-sort"'))
   assert.ok(HTML.includes('href="/cleaning-sort/outbound"'))
@@ -120,9 +130,9 @@ function selectedButton(document) {
   assert.ok(nav.indexOf('バーコード削除') < nav.indexOf('削除したデータ'))
   assert.ok(HTML.indexOf('バーコードを読む') < HTML.indexOf('工場フラグを設定する'))
   assert.ok(HTML.indexOf('工場フラグを設定する') < HTML.indexOf('作業の流れ'))
-  assert.ok(HTML.indexOf('作業の流れ') < HTML.indexOf('状態ごとのバーコード'))
-  assert.ok(HTML.includes('/factory-flags.js?v=20261229_topbar'))
-  assert.ok(HTML.includes('/factory-flags.css?v=20261229_ink_layout'))
+  assert.ok(HTML.indexOf('作業の流れ') < HTML.indexOf('バーコード一覧'))
+  assert.ok(HTML.includes('/factory-flags.js?v=20261229_barcode_list'))
+  assert.ok(HTML.includes('/factory-flags.css?v=20261229_barcode_list'))
   assert.ok(HTML.includes('/cleaning-sort.css?v=20261229_history_table'))
   assert.ok(HTML.includes('class="cs-topbar"'))
   assert.ok(!HTML.includes('class="ff-sidebar"'))
@@ -152,11 +162,17 @@ function selectedButton(document) {
     const button = document.querySelector('#ff-states [data-factory-flag="' + status + '"]')
     assert.ok(button)
     assert.strictEqual(button.disabled, false)
-    assert.ok(document.querySelector('[data-factory-group="' + status + '"]'))
   })
+  assert.strictEqual(document.querySelectorAll('.cs-pane-side table').length, 1)
+  assert.strictEqual(document.querySelectorAll('[data-factory-group]').length, 0)
+  assert.strictEqual(document.querySelector('.cs-pane-side h3'), null)
+  assert.deepStrictEqual(
+    [...document.querySelectorAll('.cs-pane-side thead th')].map((node) => node.textContent),
+    ['バーコード', '顧客名', '拠点名', '部署名', '個人名', '商品名', 'サイズ', '状態'],
+  )
   assert.strictEqual(selectedButton(document), null)
-  assert.ok(!document.getElementById('ff-groups').textContent.includes('顧客'))
   assert.strictEqual(document.getElementById('ff-list-empty').hidden, false)
+  assert.strictEqual(document.getElementById('ff-list-empty').textContent, '工場フラグの対象になったバーコードはありません。')
 
   scan(document, 'UNIT001')
   await waitForPage()
@@ -192,8 +208,12 @@ function selectedButton(document) {
   assert.strictEqual(document.getElementById('ff-result-flag').textContent, '修理中')
   assert.strictEqual(document.getElementById('ff-message').textContent, '工場フラグを設定しました。')
   assert.strictEqual(selectedButton(document).dataset.factoryFlag, '修理中')
-  assert.ok(document.querySelector('[data-factory-group="修理中"]').textContent.includes('UNIT001'))
-  assert.ok(document.querySelector('[data-factory-group="修理中"]').textContent.includes('会社表示の白衣'))
+  const firstRow = document.querySelector('#ff-list-rows tr[data-barcode="UNIT001"]')
+  assert.ok(firstRow)
+  assert.deepStrictEqual([...firstRow.querySelectorAll('td')].map((node) => node.textContent), [
+    'UNIT001', '顧客A', '札幌店', '—', '着用者A', '会社表示の白衣', 'M', '修理中',
+  ])
+  assert.strictEqual(document.querySelectorAll('.cs-pane-side table').length, 1)
   assert.strictEqual(document.getElementById('ff-list-empty').hidden, true)
 
   scan(document, 'UNIT002')
@@ -208,8 +228,12 @@ function selectedButton(document) {
   assert.strictEqual(document.getElementById('ff-result-flag').textContent, '修理中')
   assert.strictEqual(document.getElementById('ff-message').textContent, '工場フラグを設定しました。')
   assert.strictEqual(selectedButton(document).dataset.factoryFlag, '修理中')
-  assert.ok(document.querySelector('[data-factory-group="修理中"]').textContent.includes('UNIT001'))
-  assert.ok(document.querySelector('[data-factory-group="修理中"]').textContent.includes('UNIT002'))
+  assert.deepStrictEqual(
+    [...document.querySelectorAll('#ff-list-rows tr')].map((row) => row.dataset.barcode),
+    ['UNIT001', 'UNIT002'],
+  )
+  assert.strictEqual(document.querySelector('#ff-list-rows tr[data-barcode="UNIT001"] td:last-child').textContent, '修理中')
+  assert.strictEqual(document.querySelector('#ff-list-rows tr[data-barcode="UNIT002"] td:last-child').textContent, '修理中')
 
   document.querySelector('#ff-states [data-factory-flag="染み抜き"]').click()
   await delay(0)
@@ -224,8 +248,13 @@ function selectedButton(document) {
   assert.strictEqual(page.flags.UNIT002, '染み抜き')
   assert.strictEqual(document.getElementById('ff-result-flag').textContent, '染み抜き')
   assert.strictEqual(selectedButton(document).dataset.factoryFlag, '染み抜き')
-  assert.ok(document.querySelector('[data-factory-group="染み抜き"]').textContent.includes('UNIT002'))
-  assert.ok(!document.querySelector('[data-factory-group="修理中"]').textContent.includes('UNIT002'))
+  assert.strictEqual(document.querySelectorAll('.cs-pane-side table').length, 1)
+  assert.deepStrictEqual(
+    [...document.querySelectorAll('#ff-list-rows tr')].map((row) => row.dataset.barcode),
+    ['UNIT001', 'UNIT002'],
+  )
+  assert.strictEqual(document.querySelector('#ff-list-rows tr[data-barcode="UNIT001"] td:last-child').textContent, '修理中')
+  assert.strictEqual(document.querySelector('#ff-list-rows tr[data-barcode="UNIT002"] td:last-child').textContent, '染み抜き')
 
   const beforeMissing = Object.assign({}, page.flags)
   const setCount = page.setCalls.length
@@ -235,7 +264,7 @@ function selectedButton(document) {
   assert.strictEqual(page.setCalls.length, setCount)
   assert.deepStrictEqual(page.flags, beforeMissing)
   assert.strictEqual(selectedButton(document).dataset.factoryFlag, '染み抜き')
-  assert.ok(!document.getElementById('ff-groups').textContent.includes('顧客A'))
+  assert.ok(document.getElementById('ff-list-rows').textContent.includes('顧客A'))
 
   console.log('ok')
 })().catch((error) => {

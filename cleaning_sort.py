@@ -2919,14 +2919,25 @@ def factory_flag_list(path, rental_path=None, stock_path=None, desk=None, user=N
         rows = c.execute(
             'SELECT barcode, status, product_name FROM factory_flags ORDER BY barcode'
         ).fetchall()
-    items = [
-        dict(
-            barcode=row['barcode'],
-            product_name=row['product_name'],
+    items = []
+    for row in rows:
+        barcode = row['barcode']
+        found = None
+        if rental_path:
+            try:
+                found = lookup_barcode(rental_path, stock_path, desk, barcode)
+            except ValueError:
+                found = None
+        items.append(dict(
+            barcode=barcode,
+            product_name=(found.get('product_name') if found else None) or row['product_name'] or '',
             factory_flag=_normalize_factory_flag(row['status']),
-        )
-        for row in rows
-    ]
+            customer_name=(found.get('customer_name') if found else '') or '',
+            site_name=(found.get('site_name') if found else '') or '',
+            department=(found.get('department') if found else '') or '',
+            wearer_name=(found.get('wearer_name') if found else '') or '',
+            size=(found.get('size') if found else '') or '',
+        ))
     items = _rows_with_display_names(items, rental_path, stock_path, desk)
     groups = {status: [] for status in FACTORY_FLAG_STATES}
     cleaned = []
@@ -2935,6 +2946,11 @@ def factory_flag_list(path, rental_path=None, stock_path=None, desk=None, user=N
             barcode=item.get('barcode') or '',
             product_name=item.get('product_name') or '',
             factory_flag=_normalize_factory_flag(item.get('factory_flag')),
+            customer_name=item.get('customer_name') or '',
+            site_name=item.get('site_name') or '',
+            department=item.get('department') or '',
+            wearer_name=item.get('wearer_name') or '',
+            size=item.get('size') or '',
         )
         cleaned.append(row)
         groups[row['factory_flag']].append(row)
