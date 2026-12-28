@@ -51,28 +51,38 @@
     $('#ff-result-flag').textContent = row.factory_flag || '履歴無し';
   }
 
-  function renderGroups(payload) {
-    const groups = (payload && payload.groups) || {};
-    const rows = (payload && payload.rows) || [];
+  function dash(value) {
+    const text = String(value ?? '').trim();
+    return text || '—';
+  }
+
+  function wearerName(value) {
+    const text = String(value ?? '').trim();
+    return text || '着用者なし';
+  }
+
+  function renderList(payload) {
+    const rows = ((payload && payload.rows) || []).slice().sort((left, right) => (
+      String(left.barcode || '').localeCompare(String(right.barcode || ''))
+    ));
     const root = $('#ff-groups');
     const empty = $('#ff-list-empty');
-    root.innerHTML = STATES.map((status) => {
-      const list = groups[status] || [];
-      const body = list.map((row) => (
-        '<tr data-barcode="' + esc(row.barcode) + '">'
-        + '<td>' + esc(row.barcode) + '</td>'
-        + '<td>' + esc(row.product_name || '—') + '</td>'
-        + '<td>' + esc(row.factory_flag || status) + '</td>'
-        + '</tr>'
-      )).join('');
-      return '<div class="ff-group" data-factory-group="' + esc(status) + '">'
-        + '<h3>' + esc(status) + '</h3>'
-        + '<div class="ff-table-wrap"><table><thead><tr>'
-        + '<th>バーコード</th><th>商品名</th><th>今の工場フラグ</th>'
-        + '</tr></thead><tbody>' + body + '</tbody></table></div>'
-        + (list.length ? '' : '<p class="ff-empty">この状態のバーコードはありません。</p>')
-        + '</div>';
-    }).join('');
+    const body = rows.map((row) => (
+      '<tr data-barcode="' + esc(row.barcode) + '">'
+      + '<td>' + esc(dash(row.barcode)) + '</td>'
+      + '<td>' + esc(dash(row.customer_name)) + '</td>'
+      + '<td>' + esc(dash(row.site_name)) + '</td>'
+      + '<td>' + esc(dash(row.department)) + '</td>'
+      + '<td>' + esc(wearerName(row.wearer_name)) + '</td>'
+      + '<td>' + esc(dash(row.product_name)) + '</td>'
+      + '<td>' + esc(dash(row.size)) + '</td>'
+      + '<td>' + esc(row.factory_flag || '履歴無し') + '</td>'
+      + '</tr>'
+    )).join('');
+    root.innerHTML = '<div class="ff-table-wrap"><table id="ff-list-table"><thead><tr>'
+      + '<th>バーコード</th><th>顧客名</th><th>拠点名</th><th>部署名</th>'
+      + '<th>個人名</th><th>商品名</th><th>サイズ</th><th>状態</th>'
+      + '</tr></thead><tbody>' + body + '</tbody></table></div>';
     empty.hidden = !!rows.length;
   }
 
@@ -90,7 +100,7 @@
   }
 
   async function loadList() {
-    renderGroups(await api('/api/factory-flags'));
+    renderList(await api('/api/factory-flags'));
   }
 
   async function lookup(barcode) {
