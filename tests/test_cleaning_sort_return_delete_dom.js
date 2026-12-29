@@ -126,9 +126,10 @@ function navLabels(html) {
   assert.ok(!DELETE_HTML.includes('まとめて抹消'))
   assert.ok(!RETURNS_SRC.includes('まとめて抹消'))
   assert.ok(!DELETE_SRC.includes('まとめて抹消'))
-  assert.ok(RETURNS_HTML.includes('/cleaning-sort.css?v=20261230_site_delivery_flags'))
-  assert.ok(DELETE_HTML.includes('/cleaning-sort.css?v=20261230_site_delivery_flags'))
-  assert.ok(DELETED_HTML.includes('/cleaning-sort.css?v=20261230_site_delivery_flags'))
+  assert.ok(RETURNS_HTML.includes('/cleaning-sort.css?v=20261230_table_fit_site_flags'))
+  assert.ok(DELETE_HTML.includes('/cleaning-sort.css?v=20261230_table_fit_site_flags'))
+  assert.ok(DELETED_HTML.includes('/cleaning-sort.css?v=20261230_table_fit_site_flags'))
+  assert.ok(DELETED_HTML.includes('/cleaning-sort-deleted-data.js?v=20261230_table_fit'))
   assert.ok(CSS.includes('.cs-heading h1{margin:0 0 10px;font-size:18px;line-height:1.3;font-weight:600;letter-spacing:.02em}'))
   assert.ok(CSS.includes('.cs-main{flex:1;min-width:0;padding:16px 20px 32px}'))
   assert.ok(CSS.includes('body.cs-returns .cs-scan-card #cs-message,\nbody.cs-barcode-delete .cs-scan-card #cs-message{margin:8px 0 0;min-height:0}'))
@@ -295,6 +296,10 @@ function navLabels(html) {
   assert.strictEqual(deletedDoc.getElementById('cs-deleted-customer').options[0].textContent, 'すべて')
   assert.strictEqual(deletedCalls[0], '/api/cleaning-sort/deleted-data')
   assert.deepStrictEqual([...deletedDoc.querySelectorAll('#cs-deleted-rows tr')].map((row) => row.children[0].textContent), ['UNIT001', 'UNITB01'])
+  for (const table of deletedDoc.querySelectorAll('table')) {
+    assert.ok(table.classList.contains('cs-fit-table'))
+    for (const cell of table.querySelectorAll('th,td')) assert.strictEqual(cell.title, cell.textContent)
+  }
   deletedDoc.getElementById('cs-deleted-month').value = '2026-11'
   deletedDoc.getElementById('cs-deleted-month').dispatchEvent(new deletedDom.window.Event('change', { bubbles: true }))
   await waitForPage()

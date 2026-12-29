@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>納品書発行 | クリーニング仕分け</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/cleaning-sort.css?v=20261230_site_delivery_flags">
+  <link rel="stylesheet" href="/cleaning-sort.css?v=20261230_table_fit_site_flags">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261228_factory_flags">
   <link rel="stylesheet" href="/view-as.css?v=20261230_nav_cache">
 </head>
@@ -53,7 +53,7 @@
           <section class="cs-card" aria-labelledby="cs-delivery-list-title">
             <h2 id="cs-delivery-list-title">確定した顧客</h2>
             <div class="cs-table-wrap">
-              <table>
+              <table class="cs-fit-table cs-cols-delivery">
                 <thead>
                   <tr>
                     <th class="cs-delivery-check">チェック</th>
@@ -73,7 +73,7 @@
               <button type="button" id="cs-delivery-print-one">印刷</button>
             </p>
             <div class="cs-table-wrap">
-              <table>
+              <table class="cs-fit-table cs-cols-delivery-detail">
                 <thead>
                   <tr>
                     <th>バーコード</th>
@@ -95,7 +95,7 @@
   </div>
   <div id="cs-delivery-print" hidden></div>
   <script src="/workspace-switcher.js?v=20261230_ga_subcontractors"></script>
-  <script src="/cleaning-sort-delivery-slips.js?v=20261230_site_delivery_flags"></script>
+  <script src="/cleaning-sort-delivery-slips.js?v=20261230_table_fit_site_flags"></script>
   <script src="/view-as-banner.js?v=20261230_nav_cache"></script>
 </body>
 </html>

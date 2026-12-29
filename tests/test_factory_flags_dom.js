@@ -161,9 +161,9 @@ function selectedButton(document) {
   assert.ok(HTML.indexOf('バーコードを読む') < HTML.indexOf('工場フラグを設定する'))
   assert.ok(HTML.indexOf('工場フラグを設定する') < HTML.indexOf('作業の流れ'))
   assert.ok(HTML.indexOf('作業の流れ') < HTML.indexOf('バーコード一覧'))
-  assert.ok(HTML.includes('/factory-flags.js?v=20261230_pagehide'))
+  assert.ok(HTML.includes('/factory-flags.js?v=20261230_table_fit'))
   assert.ok(HTML.includes('/factory-flags.css?v=20261229_barcode_list'))
-  assert.ok(HTML.includes('/cleaning-sort.css?v=20261230_site_delivery_flags'))
+  assert.ok(HTML.includes('/cleaning-sort.css?v=20261230_table_fit_site_flags'))
   assert.ok(HTML.includes('class="cs-topbar"'))
   assert.ok(!HTML.includes('class="ff-sidebar"'))
   assert.ok(CSS.includes('.ff-heading h1{margin:0 0 10px;font-size:18px;line-height:1.3;letter-spacing:.02em;color:#2c2a27;font-weight:600}'))
@@ -239,6 +239,10 @@ function selectedButton(document) {
   assert.strictEqual(document.querySelectorAll('#ff-groups table').length, 1)
   assert.deepStrictEqual(listCells(document, 'UNIT001'), ['UNIT001', '顧客A', '札幌店', '製造', '着用者A', '会社表示の白衣', 'M', '修理中'])
   assert.strictEqual(document.getElementById('ff-list-empty').hidden, true)
+  for (const table of document.querySelectorAll('table')) {
+    assert.ok(table.classList.contains('cs-fit-table'))
+    for (const cell of table.querySelectorAll('th,td')) assert.strictEqual(cell.title, cell.textContent)
+  }
 
   scan(document, 'UNIT002')
   await waitForPage()

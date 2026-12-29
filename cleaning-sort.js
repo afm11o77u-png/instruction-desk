@@ -370,6 +370,14 @@
     return (data && data.inbound_barcodes || []).filter((row) => !shipped.has(row.barcode));
   }
 
+  function fillCellTitles(root) {
+    if (!root) return;
+    const table = root.closest('table.cs-fit-table') || root;
+    table.querySelectorAll('th,td').forEach((cell) => {
+      if (cell.textContent) cell.title = cell.textContent;
+    });
+  }
+
   function renderBarcodeRows(body, rows) {
     body.innerHTML = (rows || []).map((row) => (
       '<tr>'
@@ -379,6 +387,7 @@
       + '<td>' + esc(row.size || '—') + '</td>'
       + '</tr>'
     )).join('');
+    fillCellTitles(body);
   }
 
   function renderOutboundCompare() {
@@ -411,6 +420,7 @@
       + '<td class="' + markClass(!!row.matched) + '">' + markText(!!row.matched) + '</td>'
       + '</tr>'
     )).join('');
+    fillCellTitles(productBody);
     productEmpty.hidden = !!products.length;
     $('#cs-outbound-inbound-total').textContent = String(data.inbound_count || 0);
     $('#cs-outbound-outbound-total').textContent = String(data.outbound_count || 0);
@@ -509,10 +519,11 @@
       empty.hidden = false;
       return;
     }
-    body.innerHTML = '<table class="cs-history-table">'
+    body.innerHTML = '<table class="cs-history-table cs-fit-table">'
       + historyHeadHtml()
       + '<tbody>' + historyRows.map(historyRowHtml).join('') + '</tbody>'
       + '</table>';
+    fillCellTitles(body);
     empty.hidden = true;
   }
 
@@ -551,11 +562,12 @@
         + '<button type="button" class="primary cs-confirm" data-confirm-id="' + esc(row.customer_id) + '"'
         + (matched ? '' : ' disabled') + '>確定する</button>'
         + '</div>'
-        + '<div class="cs-table-wrap"><table><thead><tr>'
+        + '<div class="cs-table-wrap"><table class="cs-fit-table cs-cols-match"><thead><tr>'
         + '<th>商品名</th><th>入荷枚数</th><th>出荷枚数</th><th>判定</th>'
         + '</tr></thead><tbody>' + productRows + '</tbody></table></div>'
         + '</div>';
     }).join('');
+    fillCellTitles(body);
     empty.hidden = !!list.length;
   }
 
@@ -573,6 +585,7 @@
       + '<td>' + esc(row.outbound_count) + '</td>'
       + '</tr>'
     )).join('');
+    fillCellTitles(body);
     empty.hidden = !!list.length;
   }
 
@@ -662,6 +675,8 @@
     }
     saving = false;
   }
+
+  document.querySelectorAll('table.cs-fit-table').forEach(fillCellTitles);
 
   async function boot() {
     try {

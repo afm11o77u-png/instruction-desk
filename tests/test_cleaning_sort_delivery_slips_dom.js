@@ -120,7 +120,8 @@ function documentFor(html) {
 
 ;(async () => {
   assert.ok(HTML.includes('href="/cleaning-sort/delivery-slips"'))
-  assert.ok(HTML.includes('/cleaning-sort.css?v=20261230_site_delivery_flags'))
+  assert.ok(HTML.includes('/cleaning-sort.css?v=20261230_table_fit_site_flags'))
+  assert.ok(HTML.includes('/cleaning-sort-delivery-slips.js?v=20261230_table_fit_site_flags'))
   assert.ok(CSS.includes('@page{size:A4 portrait;margin:0}'))
   assert.ok(CSS.includes('.cs-slip-vertical{'))
   const nav = HTML.slice(HTML.indexOf('<nav class="cs-nav"'), HTML.indexOf('</nav>'))
@@ -167,6 +168,10 @@ function documentFor(html) {
       ['UNIT001', '営業', '着用者A', '白衣', 'M', '出荷'],
     ],
   )
+  for (const table of document.querySelectorAll('table')) {
+    assert.ok(table.classList.contains('cs-fit-table'))
+    for (const cell of table.querySelectorAll('th,td')) assert.strictEqual(cell.title, cell.textContent)
+  }
 
   document.getElementById('cs-delivery-search').value = '顧客B'
   document.getElementById('cs-delivery-search').dispatchEvent(new document.defaultView.Event('input', { bubbles: true }))

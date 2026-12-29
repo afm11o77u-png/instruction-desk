@@ -33,6 +33,14 @@
     select.value = values.includes(current) ? current : '';
   }
 
+  function fillCellTitles(root) {
+    if (!root) return;
+    const table = root.closest('table.cs-fit-table') || root;
+    table.querySelectorAll('th,td').forEach((cell) => {
+      if (cell.textContent) cell.title = cell.textContent;
+    });
+  }
+
   function renderRows(rows) {
     const body = $('#cs-deleted-rows');
     const empty = $('#cs-deleted-empty');
@@ -46,6 +54,7 @@
       });
       body.appendChild(tr);
     });
+    fillCellTitles(body);
     empty.hidden = Boolean(rows && rows.length);
   }
 
@@ -79,6 +88,8 @@
       if (!aborted(error)) showMessage(error.message, 'bad');
     });
   });
+
+  document.querySelectorAll('table.cs-fit-table').forEach(fillCellTitles);
 
   async function boot() {
     try {

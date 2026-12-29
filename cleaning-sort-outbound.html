@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>出荷 | クリーニング仕分け</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/cleaning-sort.css?v=20261230_site_delivery_flags">
+  <link rel="stylesheet" href="/cleaning-sort.css?v=20261230_table_fit_site_flags">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261228_factory_flags">
   <link rel="stylesheet" href="/view-as.css?v=20261230_nav_cache">
 </head>
@@ -58,7 +58,7 @@
           <section class="cs-card" id="cs-outbound-compare" hidden aria-labelledby="cs-outbound-compare-title">
             <h2 id="cs-outbound-compare-title">未確定の入荷と出荷</h2>
             <div class="cs-table-wrap">
-              <table>
+              <table class="cs-fit-table cs-cols-match">
                 <thead>
                   <tr>
                     <th>商品</th>
@@ -82,7 +82,7 @@
             <h3>未確定の入荷バーコード</h3>
             <p id="cs-outbound-remaining-count" class="cs-count">入荷: 0点</p>
             <div class="cs-table-wrap">
-              <table>
+              <table class="cs-fit-table cs-cols-barcode">
                 <thead>
                   <tr>
                     <th>バーコード</th>
@@ -116,7 +116,7 @@
           <section class="cs-card" aria-labelledby="cs-confirm-title">
             <h2 id="cs-confirm-title">確定したまとまり</h2>
             <div class="cs-table-wrap">
-              <table>
+              <table class="cs-fit-table cs-cols-confirm">
                 <thead>
                   <tr>
                     <th>納品日</th>
@@ -154,7 +154,7 @@
         <button type="button" id="cs-outbound-barcodes-close">閉じる</button>
       </div>
       <div class="cs-table-wrap">
-        <table>
+        <table class="cs-fit-table cs-cols-barcode">
           <thead>
             <tr>
               <th>バーコード</th>
@@ -170,7 +170,7 @@
     </div>
   </div>
   <script src="/workspace-switcher.js?v=20261230_ga_subcontractors"></script>
-  <script src="/cleaning-sort.js?v=20261230_pagehide"></script>
+  <script src="/cleaning-sort.js?v=20261230_table_fit"></script>
   <script src="/view-as-banner.js?v=20261230_nav_cache"></script>
 </body>
 </html>
