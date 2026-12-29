@@ -48,6 +48,12 @@ async function openPage(kind, options = {}) {
   const calls = []
   const seen = new Set()
   const returned = new Set()
+  const history = []
+  const historySignals = []
+  const timeKey = kind === 'delete' ? 'deleted_at' : 'returned_at'
+  const remember = (barcode) => history.unshift({
+    barcode, customer_name: '顧客A', site_name: '拠点A', department: '', wearer_name: '', product_name: '白衣', size: 'M', [timeKey]: '2026-12-30 10:00:00',
+  })
   const dom = new JSDOM(html, {
     url,
     runScripts: 'dangerously',
@@ -58,6 +64,10 @@ async function openPage(kind, options = {}) {
     const pathName = String(href)
     if (pathName === '/api/me') {
       return jsonResponse(200, { user: { name: '現場担当', role: 'floor', must_change: 0 } })
+    }
+    if (pathName === apiPath && !fetchOptions.method) {
+      historySignals.push(fetchOptions.signal)
+      return jsonResponse(200, { rows: history.slice() })
     }
     if (pathName === apiPath && fetchOptions.method === 'POST') {
       const body = JSON.parse(fetchOptions.body)
@@ -71,6 +81,7 @@ async function openPage(kind, options = {}) {
           return jsonResponse(400, { error: 'すでに削除済みです' })
         }
         seen.add(body.barcode)
+        remember(body.barcode)
         return jsonResponse(200, {
           ok: true,
           message: '削除の印を付けました。',
@@ -85,6 +96,7 @@ async function openPage(kind, options = {}) {
         return jsonResponse(400, { error: 'すでに返却済です' })
       }
       returned.add(body.barcode)
+      remember(body.barcode)
       return jsonResponse(200, {
         ok: true,
         message: '返却済にしました。',
@@ -96,7 +108,7 @@ async function openPage(kind, options = {}) {
   }
   window.eval(src)
   await waitForPage()
-  return { window, document: window.document, calls }
+  return { window, document: window.document, calls, historySignals }
 }
 
 function scan(document, barcode) {
@@ -126,10 +138,38 @@ function navLabels(html) {
   assert.ok(!DELETE_HTML.includes('まとめて抹消'))
   assert.ok(!RETURNS_SRC.includes('まとめて抹消'))
   assert.ok(!DELETE_SRC.includes('まとめて抹消'))
-  assert.ok(RETURNS_HTML.includes('/cleaning-sort.css?v=20261230_table_fit_site_flags'))
-  assert.ok(DELETE_HTML.includes('/cleaning-sort.css?v=20261230_table_fit_site_flags'))
-  assert.ok(DELETED_HTML.includes('/cleaning-sort.css?v=20261230_table_fit_site_flags'))
+  assert.ok(RETURNS_HTML.includes('/cleaning-sort.css?v=20261230_fill_history'))
+  assert.ok(DELETE_HTML.includes('/cleaning-sort.css?v=20261230_fill_history'))
+  assert.ok(DELETED_HTML.includes('/cleaning-sort.css?v=20261230_fill_history'))
   assert.ok(DELETED_HTML.includes('/cleaning-sort-deleted-data.js?v=20261230_table_fit'))
+  assert.ok(RETURNS_HTML.includes('/cleaning-sort-returns.js?v=20261230_fill_history'))
+  assert.ok(DELETE_HTML.includes('/cleaning-sort-barcode-delete.js?v=20261230_fill_history'))
+
+  const splitColumns = (html) => {
+    const dom = new JSDOM(html)
+    const style = dom.window.document.createElement('style')
+    style.textContent = CSS
+    dom.window.document.head.append(style)
+    const columns = dom.window.getComputedStyle(dom.window.document.querySelector('.cs-split')).gridTemplateColumns
+    dom.window.close()
+    return columns
+  }
+  const inboundColumns = splitColumns(INBOUND_HTML)
+  assert.strictEqual(inboundColumns, 'minmax(280px,1fr) minmax(0,2fr)')
+  assert.strictEqual(splitColumns(OUTBOUND_HTML), inboundColumns)
+  for (const html of [FACTORY_HTML, RETURNS_HTML, DELETE_HTML]) {
+    assert.match(html, /<body class="[^"]*\bcs-fill-page\b/)
+    assert.strictEqual(splitColumns(html), inboundColumns)
+  }
+  assert.ok(CSS.includes('body.cs-fill-page .cs-split,\nbody.cs-inbound .cs-split,\nbody.cs-outbound .cs-split{grid-template-columns:minmax(280px,1fr) minmax(0,2fr)}'))
+  assert.ok(CSS.includes('body.cs-fill-page .cs-split,\n  body.cs-inbound .cs-split,\n  body.cs-outbound .cs-split{grid-template-columns:1fr}'))
+  const fillStart = CSS.indexOf('@media(min-width:801px){')
+  const fill = CSS.slice(fillStart, CSS.indexOf('@media(max-width:800px){'))
+  assert.ok(fillStart >= 0)
+  assert.ok(fill.includes('body.cs-fill-page .cs-split{flex:1 1 0;min-height:0;grid-template-rows:minmax(0,1fr)}'))
+  assert.ok(fill.includes('body.cs-fill-page .cs-pane-scan{min-height:0;overflow-y:auto}'))
+  assert.ok(fill.includes('body.cs-fill-page .cs-pane-side .ff-table-wrap{flex:0 1 auto;min-height:0;overflow-y:auto}'))
+  assert.ok(fill.includes('.cs-fit-table thead th{position:sticky;top:0;'))
   assert.ok(CSS.includes('.cs-heading h1{margin:0 0 10px;font-size:18px;line-height:1.3;font-weight:600;letter-spacing:.02em}'))
   assert.ok(CSS.includes('.cs-main{flex:1;min-width:0;padding:16px 20px 32px}'))
   assert.ok(CSS.includes('body.cs-returns .cs-scan-card #cs-message,\nbody.cs-barcode-delete .cs-scan-card #cs-message{margin:8px 0 0;min-height:0}'))
@@ -151,15 +191,23 @@ function navLabels(html) {
   assert.ok(returnsDoc.querySelector('.cs-pane-scan').contains(returnsDoc.getElementById('cs-barcode')))
   assert.strictEqual(returnsDoc.querySelector('a.cs-nav-link[href="/cleaning-sort/returns"]').getAttribute('aria-current'), 'page')
   assert.deepStrictEqual([...returnsDoc.querySelectorAll('a.cs-nav-link')].map((link) => link.textContent), NAV)
+  assert.strictEqual(returnsDoc.querySelector('.cs-pane-side #cs-action-title').textContent, '返却済にしたバーコード')
+  assert.strictEqual(returnsDoc.getElementById('cs-action-wrap').hidden, true)
+  assert.strictEqual(returnsDoc.getElementById('cs-action-empty').hidden, false)
+  assert.strictEqual(returnsDoc.getElementById('cs-action-empty').textContent, 'まだありません。')
   scan(returnsDoc, 'UNIT001')
   await waitForPage()
   assert.strictEqual(returnsPage.calls[0].barcode, 'UNIT001')
+  assert.ok(returnsDoc.getElementById('cs-action-table').classList.contains('cs-fit-table'))
+  assert.deepStrictEqual([...returnsDoc.querySelectorAll('#cs-action-table th')].map((node) => node.textContent), ['バーコード', '顧客名', '拠点名', '部署名', '個人名', '商品名', 'サイズ', '返却日時'])
+  assert.deepStrictEqual([...returnsDoc.querySelector('#cs-action-rows tr').children].map((node) => node.textContent), ['UNIT001', '顧客A', '拠点A', '—', '着用者なし', '白衣', 'M', '2026-12-30 10:00:00'])
   assert.strictEqual(returnsDoc.getElementById('cs-message').textContent, '返却済にしました。')
   assert.ok(returnsDoc.getElementById('cs-result').textContent.includes('UNIT001'))
   assert.ok(returnsDoc.getElementById('cs-result').textContent.includes('白衣'))
   scan(returnsDoc, 'UNIT002')
   await waitForPage()
   assert.strictEqual(returnsPage.calls[1].barcode, 'UNIT002')
+  assert.strictEqual(returnsDoc.querySelector('#cs-action-rows td').textContent, 'UNIT002')
   assert.strictEqual(returnsDoc.getElementById('cs-message').textContent, '返却済にしました。')
   scan(returnsDoc, 'UNIT001')
   await waitForPage()
@@ -179,21 +227,34 @@ function navLabels(html) {
   assert.ok(deleteDoc.querySelector('.cs-pane-scan').contains(deleteDoc.getElementById('cs-barcode')))
   assert.strictEqual(deleteDoc.querySelector('a.cs-nav-link[href="/cleaning-sort/barcode-delete"]').getAttribute('aria-current'), 'page')
   assert.deepStrictEqual([...deleteDoc.querySelectorAll('a.cs-nav-link')].map((link) => link.textContent), NAV)
+  assert.strictEqual(deleteDoc.querySelector('.cs-pane-side #cs-action-title').textContent, '削除の印を付けたバーコード')
+  assert.strictEqual(deleteDoc.getElementById('cs-action-wrap').hidden, true)
+  assert.strictEqual(deleteDoc.getElementById('cs-action-empty').textContent, 'まだありません。')
   scan(deleteDoc, 'UNIT001')
   await waitForPage()
   assert.strictEqual(deletePage.calls[0].barcode, 'UNIT001')
+  assert.ok(deleteDoc.getElementById('cs-action-table').classList.contains('cs-fit-table'))
+  assert.deepStrictEqual([...deleteDoc.querySelectorAll('#cs-action-table th')].map((node) => node.textContent), ['バーコード', '顧客名', '拠点名', '部署名', '個人名', '商品名', 'サイズ', '削除日時'])
+  assert.deepStrictEqual([...deleteDoc.querySelector('#cs-action-rows tr').children].map((node) => node.textContent), ['UNIT001', '顧客A', '拠点A', '—', '着用者なし', '白衣', 'M', '2026-12-30 10:00:00'])
   assert.strictEqual(deleteDoc.getElementById('cs-message').textContent, '削除の印を付けました。')
   assert.ok(deleteDoc.getElementById('cs-result').textContent.includes('UNIT001'))
   assert.ok(deleteDoc.getElementById('cs-result').textContent.includes('白衣'))
   scan(deleteDoc, 'UNIT002')
   await waitForPage()
   assert.strictEqual(deletePage.calls[1].barcode, 'UNIT002')
+  assert.strictEqual(deleteDoc.querySelector('#cs-action-rows td').textContent, 'UNIT002')
   scan(deleteDoc, 'UNIT001')
   await waitForPage()
   assert.strictEqual(deleteDoc.getElementById('cs-message').textContent, 'すでに削除済みです')
   scan(deleteDoc, 'NO-SUCH')
   await waitForPage()
   assert.strictEqual(deleteDoc.getElementById('cs-message').textContent, 'このバーコードは見つかりません。')
+
+  for (const page of [returnsPage, deletePage]) {
+    assert.ok(page.historySignals.length >= 3)
+    page.window.dispatchEvent(new page.window.Event('pagehide'))
+    assert.ok(page.historySignals.every((signal) => signal && signal.aborted))
+  }
 
   const returnsAfterError = await openPage('returns', { delay: 30 })
   scan(returnsAfterError.document, 'RETURNED1')

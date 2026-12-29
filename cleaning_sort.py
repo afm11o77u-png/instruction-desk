@@ -163,7 +163,12 @@ CREATE TABLE IF NOT EXISTS deleted_records(
   product_name TEXT NOT NULL DEFAULT '',
   size TEXT NOT NULL DEFAULT '',
   inseam_cm TEXT NOT NULL DEFAULT '',
-  discarded_on TEXT NOT NULL
+  discarded_on TEXT NOT NULL,
+  action TEXT NOT NULL DEFAULT '',
+  acted_at TEXT,
+  site_name TEXT NOT NULL DEFAULT '',
+  department TEXT NOT NULL DEFAULT '',
+  wearer_name TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS deleted_records_month ON deleted_records(discarded_on, customer_id, id);
 CREATE TABLE IF NOT EXISTS customer_delivery_flags(
@@ -201,6 +206,7 @@ def initialize(path, rental_path=None, inbound_path=None):
         _upgrade_records(c)
         _upgrade_scope_tables(c)
         _upgrade_factory_flags(c)
+        _upgrade_deleted_records(c)
         _upgrade_delivery_flags(c, rental_path)
         c.execute(
             'CREATE INDEX IF NOT EXISTS records_open ON records(cancelled, confirmed, direction, customer_id, id)'
@@ -698,6 +704,18 @@ def _upgrade_scope_tables(conn):
 def _upgrade_factory_flags(conn):
     if 'page_set_at' not in _columns(conn, 'factory_flags'):
         conn.execute('ALTER TABLE factory_flags ADD COLUMN page_set_at TEXT')
+
+
+def _upgrade_deleted_records(conn):
+    columns = _columns(conn, 'deleted_records')
+    if 'acted_at' not in columns:
+        conn.execute('ALTER TABLE deleted_records ADD COLUMN acted_at TEXT')
+    for name in ('action', 'site_name', 'department', 'wearer_name'):
+        if name not in columns:
+            conn.execute(f"ALTER TABLE deleted_records ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
+    conn.execute(
+        'CREATE INDEX IF NOT EXISTS deleted_records_action ON deleted_records(action, acted_at, id)'
+    )
 
 
 def _upgrade_delivery_flags(conn, rental_path=None):
@@ -3842,7 +3860,7 @@ def mark_returned(path, rental_path, stock_path, desk, user, barcode):
         raise
     finally:
         conn.close()
-    _record_deleted_item(path, rental_path, stock_path, desk, found)
+    _record_deleted_item(path, rental_path, stock_path, desk, found, 'return', now)
     payload = dict(
         ok=True,
         message=RETURN_DONE,
@@ -3886,7 +3904,7 @@ def mark_deleted(path, rental_path, stock_path, desk, user, barcode):
         raise
     finally:
         conn.close()
-    _record_deleted_item(path, rental_path, stock_path, desk, found)
+    _record_deleted_item(path, rental_path, stock_path, desk, found, 'delete', now)
     payload = dict(
         ok=True,
         message=DELETE_DONE,
@@ -3950,15 +3968,16 @@ def _deleted_item_snapshot(rental_path, stock_path, desk, found):
     )
 
 
-def _record_deleted_item(path, rental_path, stock_path, desk, found):
+def _record_deleted_item(path, rental_path, stock_path, desk, found, action, acted_at):
     snapshot = _deleted_item_snapshot(rental_path, stock_path, desk, found)
     discarded_on = snapshot['discarded_on']
     if len(discarded_on) != 10 or discarded_on[4] != '-' or discarded_on[7] != '-':
         discarded_on = _today()
     with closing(_connect(path)) as conn:
         conn.execute(
-            'INSERT INTO deleted_records(barcode,customer_id,customer_name,product_name,size,inseam_cm,discarded_on) '
-            'VALUES(?,?,?,?,?,?,?)',
+            'INSERT INTO deleted_records(barcode,customer_id,customer_name,product_name,size,inseam_cm,discarded_on,'
+            'action,acted_at,site_name,department,wearer_name) '
+            'VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
             (
                 snapshot['barcode'],
                 snapshot['customer_id'],
@@ -3967,9 +3986,40 @@ def _record_deleted_item(path, rental_path, stock_path, desk, found):
                 snapshot['size'],
                 snapshot['inseam_cm'],
                 discarded_on,
+                action,
+                _text(acted_at).replace('T', ' '),
+                _text(found.get('site_name')),
+                _text(found.get('department')),
+                _text(found.get('wearer_name')),
             ),
         )
         conn.commit()
+
+
+def _action_history(path, user, action, time_key):
+    if not can_open(user):
+        raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+    with closing(_connect(path)) as conn:
+        rows = conn.execute(
+            'SELECT barcode, customer_name, site_name, department, wearer_name, product_name, size, acted_at '
+            "FROM deleted_records WHERE action=? AND acted_at IS NOT NULL AND acted_at<>'' "
+            'ORDER BY acted_at DESC, id DESC LIMIT 200',
+            (action,),
+        ).fetchall()
+    items = []
+    for row in rows:
+        item = {key: _text(row[key]) for key in row.keys() if key != 'acted_at'}
+        item[time_key] = _text(row['acted_at'])
+        items.append(item)
+    return dict(rows=items)
+
+
+def returned_history(path, user):
+    return _action_history(path, user, 'return', 'returned_at')
+
+
+def deleted_history(path, user):
+    return _action_history(path, user, 'delete', 'deleted_at')
 
 
 def _parse_month(value):

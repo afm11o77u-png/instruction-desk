@@ -70,6 +70,7 @@ body.cs-barcode-delete .cs-scan-card #cs-message{margin:8px 0 0;min-height:0}
 .cs-result dd,.ff-result dd{margin:0;font-weight:600;text-align:right}
 body.cs-inbound .cs-scan-card .cs-result dd,
 body.cs-outbound .cs-scan-card .cs-result dd{font-size:16px}
+body.cs-fill-page .cs-split,
 body.cs-inbound .cs-split,
 body.cs-outbound .cs-split{grid-template-columns:minmax(280px,1fr) minmax(0,2fr)}
 .cs-history-list{display:flex;flex-direction:column;overflow:auto}
@@ -104,6 +105,7 @@ body.cs-outbound .cs-history-table th:nth-child(6),
 body.cs-inbound .cs-history-table th:nth-child(7),
 .cs-cols-delivery-detail th:nth-child(6){width:5.5em}
 .cs-cols-flags th:nth-child(8){width:7.5em}
+.cs-cols-flags.cs-cols-action th:nth-child(8){width:11em}
 .cs-cols-match th:nth-child(2),
 .cs-cols-match th:nth-child(3),
 .cs-cols-confirm th:nth-child(4),
@@ -165,12 +167,30 @@ body.cs-outbound .cs-history-table th:nth-child(5),
 .cs-match-head strong{font-size:15px;font-weight:600}
 button.cs-confirm:disabled{background:#ddd8d0;border-color:#ddd8d0;color:#6b655c;opacity:1}
 [hidden]{display:none!important}
+@media(min-width:801px){
+  body.cs-fill-page{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden}
+  body.cs-fill-page > #viewas-banner{flex:none}
+  body.cs-fill-page .cs-shell{flex:1 1 0;min-height:0}
+  body.cs-fill-page .cs-topbar{flex:none}
+  body.cs-fill-page .cs-main{display:flex;flex-direction:column;flex:1 1 0;min-height:0;padding-bottom:16px}
+  body.cs-fill-page .cs-split{flex:1 1 0;min-height:0;grid-template-rows:minmax(0,1fr)}
+  body.cs-fill-page .cs-pane-scan{min-height:0;overflow-y:auto}
+  body.cs-fill-page .cs-pane-side{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+  body.cs-fill-page .cs-pane-side > .cs-card{display:flex;flex-direction:column;flex:1 1 0;min-height:0}
+  body.cs-fill-page .cs-pane-side .cs-card > h2,
+  body.cs-fill-page .cs-pane-side .cs-empty{flex:none}
+  body.cs-fill-page #ff-groups{display:flex;flex-direction:column;flex:0 1 auto;min-height:0}
+  body.cs-fill-page .cs-pane-side .cs-table-wrap,
+  body.cs-fill-page .cs-pane-side .ff-table-wrap{flex:0 1 auto;min-height:0;overflow-y:auto}
+  body.cs-fill-page .cs-pane-side .cs-fit-table thead th{position:sticky;top:0;z-index:1;box-shadow:inset 0 -1px 0 #cfc8bc}
+}
 @media(max-width:800px){
   .cs-topbar{padding:8px 12px}
   .cs-nav{flex:1 1 100%;order:3}
   .cs-user{margin-left:auto}
   .cs-main{padding:12px 12px 24px}
   .cs-split{grid-template-columns:1fr}
+  body.cs-fill-page .cs-split,
   body.cs-inbound .cs-split,
   body.cs-outbound .cs-split{grid-template-columns:1fr}
   .cs-pane-scan{border-right:0;border-bottom:1px solid #cfc8bc}
