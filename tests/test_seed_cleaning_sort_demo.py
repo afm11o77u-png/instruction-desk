@@ -7,7 +7,8 @@ import sys
 import tempfile
 import unittest
 from contextlib import closing
-from datetime import date
+from collections import Counter
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -87,7 +88,7 @@ class SeedCleaningSortDemoTest(unittest.TestCase):
         self.temp.cleanup()
 
     def seed(self, inbound=3, outbound=2, **counts):
-        small = dict(demo_flags=2, demo_returns=2, demo_deletes=2)
+        small = dict(demo_flags=2, demo_returns=2, demo_deletes=2, demo_inbound_customers=0)
         small.update(counts)
         return capture(demo.seed, self.folder, inbound, outbound, random.Random(1), **small)
 
@@ -149,7 +150,7 @@ class SeedCleaningSortDemoTest(unittest.TestCase):
             self.assertNotIn(value, out)
 
     def test_demo_states_and_rerun(self):
-        code, out = capture(demo.seed, self.folder, 3, 2, random.Random(1))
+        code, out = capture(demo.seed, self.folder, 3, 2, random.Random(1), demo_inbound_customers=0)
         self.assertEqual(code, 0, out)
         flags, returns, deletes = self.demo_lists()
         self.assertEqual((len(flags), len(returns), len(deletes)), (60, 60, 60))
@@ -173,7 +174,7 @@ class SeedCleaningSortDemoTest(unittest.TestCase):
         open_rows = cleaning_sort.history(self.sort)['rows']
         self.assertEqual(sum(row['customer_id'] == self.cid for row in open_rows), 1)
 
-        code, out = capture(demo.seed, self.folder, 1, 0, random.Random(1))
+        code, out = capture(demo.seed, self.folder, 1, 0, random.Random(1), demo_inbound_customers=0)
         self.assertEqual(code, 0, out)
         units = [u['barcode'] for u in cleaning_sort.rental_snapshot(self.rental)['units']]
         self.assertEqual(sorted(u for u in units if u.startswith('DEMO')),
@@ -189,7 +190,8 @@ class SeedCleaningSortDemoTest(unittest.TestCase):
     def test_demo_counts_add_only_the_shortfall(self):
         with patch.object(demo, 'data_dir', return_value=self.folder):
             code, out = capture(demo.main, ['seed', '--inbound', '0', '--outbound', '0',
-                                            '--demo-flags', '3', '--demo-returns', '2', '--demo-deletes', '1'])
+                                            '--demo-flags', '3', '--demo-returns', '2', '--demo-deletes', '1',
+                                            '--demo-inbound-customers', '0'])
         self.assertEqual(code, 0, out)
         self.assertEqual(tuple(map(len, self.demo_lists())), (3, 2, 1))
         code, out = self.seed(0, 0, demo_flags=5, demo_returns=1, demo_deletes=4)
@@ -197,6 +199,75 @@ class SeedCleaningSortDemoTest(unittest.TestCase):
         flags, returns, deletes = self.demo_lists()
         self.assertEqual((len(flags), len(returns), len(deletes)), (5, 2, 4))
         self.assertEqual(len({row['barcode'] for row in flags} | set(returns) | set(deletes)), 11)
+
+    def inbound_rows(self):
+        with closing(sqlite3.connect(self.sort)) as conn:
+            conn.row_factory = sqlite3.Row
+            return [dict(row) for row in conn.execute(
+                "SELECT * FROM records WHERE barcode LIKE 'DEMOIN%' AND cancelled=0 ORDER BY id")]
+
+    def test_demo_inbound_defaults(self):
+        code, out = self.seed(0, 0, demo_inbound_customers=demo.INBOUND_CUSTOMERS)
+        self.assertEqual(code, 0, out)
+        for value in HIDDEN:
+            self.assertNotIn(value, out)
+        today = date.today()
+        days = {(today - timedelta(days=n)).isoformat() for n in range(3)}
+        rows = self.inbound_rows()
+        by_name = {}
+        for row in rows:
+            by_name.setdefault(row['customer_name'], []).append(row)
+        names = ['デモ商事' + letter for letter in 'ABCDE']
+        self.assertEqual(sorted(by_name), names)
+        for name in names:
+            inbound = [r for r in by_name[name] if r['direction'] == '入荷']
+            self.assertEqual(Counter(r['recorded_at'][:10] for r in inbound), {d: 30 for d in days})
+            self.assertEqual(len({r['site_id'] for r in inbound}), 2)
+            self.assertEqual(len({r['department'] for r in inbound}), 2)
+            self.assertEqual(len({r['wearer_name'] for r in inbound}), 10)
+            self.assertGreater(len({r['product_name'] for r in inbound}), 1)
+            self.assertGreater(len({r['size'] for r in inbound}), 1)
+        self.assertIn('DEMOIN00001', {r['barcode'] for r in rows})
+
+        matches = {m['customer_name']: m for m in cleaning_sort.match_customers(self.sort, self.rental)['customers']}
+        self.assertEqual((matches[names[0]]['outbound_count'], matches[names[0]]['matched']), (90, True))
+        self.assertEqual((matches[names[1]]['outbound_count'], matches[names[1]]['matched']), (45, False))
+        self.assertNotIn(names[2], matches)
+        confirmed = [c for c in cleaning_sort.confirmations(self.sort) if c['customer_name'] == names[2]]
+        self.assertEqual([(c['customer_code'], c['outbound_count'], c['delivery_date']) for c in confirmed],
+                         [('DEMO-C03', 90, today.isoformat())])
+        slips = cleaning_sort.delivery_slips(self.sort, demo.USER, today.isoformat(), self.rental)['rows']
+        self.assertEqual(sum(r['outbound_count'] for r in slips if r['customer_name'] == names[2]), 90)
+        pending = cleaning_sort.unconfirmed_inbound(self.sort, demo.USER, self.rental, self.stock)['rows']
+        for name in names[3:]:
+            self.assertEqual(matches[name]['outbound_count'], 0)
+            self.assertEqual({r['inbound_date'] for r in pending if r['customer_name'] == name}, days)
+
+    def test_no_existing_and_rerun(self):
+        before = self.snapshot()
+        args = ['seed', '--no-existing', '--demo-flags', '0', '--demo-returns', '0', '--demo-deletes', '0',
+                '--demo-inbound-customers', '4', '--demo-inbound-points', '3', '--demo-inbound-days', '2']
+
+        def totals():
+            snap = cleaning_sort.rental_snapshot(self.rental)
+            return (len(web_requests.catalog(self.stock)['customers']), len(snap['wearers']),
+                    len(snap['units']), len(snap['loans']), len(self.inbound_rows()))
+
+        with patch.object(demo, 'data_dir', return_value=self.folder):
+            code, out = capture(demo.main, args)
+            self.assertEqual(code, 0, out)
+            for value in HIDDEN:
+                self.assertNotIn(value, out)
+            first = totals()
+            self.assertEqual(first[-1], 24 + 6 + 3 + 6)
+            code, out = capture(demo.main, args)
+            self.assertEqual(code, 0, out)
+        self.assertEqual(totals(), first)
+        with closing(sqlite3.connect(self.sort)) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM records WHERE barcode LIKE 'REAL%'").fetchone()[0], 0)
+        self.assertIn('--no-existing', (ROOT / 'プレゼン用データ作成.cmd').read_text(encoding='utf-8'))
+        demo.restore_files(self.folder, demo.backups(self.folder)[0])
+        self.assertEqual(self.snapshot(), before)
 
     def test_restore_returns_backup_contents(self):
         before = self.snapshot()
