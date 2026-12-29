@@ -60,6 +60,14 @@
       .map((input) => input.dataset.rowKey);
   }
 
+  function fillCellTitles(root) {
+    if (!root) return;
+    const table = root.closest('table.cs-fit-table') || root;
+    table.querySelectorAll('th,td').forEach((cell) => {
+      if (cell.textContent) cell.title = cell.textContent;
+    });
+  }
+
   function renderList() {
     const body = $('#cs-delivery-rows');
     const empty = $('#cs-delivery-empty');
@@ -72,6 +80,7 @@
       + '<td>' + esc(row.outbound_count) + '</td>'
       + '</tr>'
     )).join('');
+    fillCellTitles(body);
     empty.hidden = !!rows.length;
   }
 
@@ -96,6 +105,7 @@
       + '<td>' + esc(row.direction || '') + '</td>'
       + '</tr>'
     )).join('');
+    fillCellTitles(body);
     empty.hidden = !!rows.length;
   }
 
@@ -318,6 +328,8 @@
   $('#cs-delivery-site').addEventListener('change', () => {
     loadSetting().catch((error) => showMessage(error.message, 'bad'));
   });
+
+  document.querySelectorAll('table.cs-fit-table').forEach(fillCellTitles);
 
   async function boot() {
     $('#cs-delivery-slip-date').value = todayValue();

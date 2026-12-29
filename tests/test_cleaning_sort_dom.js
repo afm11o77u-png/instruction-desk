@@ -900,10 +900,10 @@ function mixedHistory() {
   assert.ok(HTML.includes('拠点を解除'))
   assert.ok(HTML.indexOf('id="cs-customer-clear"') < HTML.indexOf('id="cs-site-clear"'))
   assert.ok(HTML.indexOf('id="cs-site-clear"') < HTML.indexOf('id="cs-department-clear"'))
-  assert.ok(HTML.includes('/cleaning-sort.css?v=20261229_delivery_slips'))
-  assert.ok(OUTBOUND_HTML.includes('/cleaning-sort.css?v=20261229_delivery_slips'))
-  assert.ok(HTML.includes('/cleaning-sort.js?v=20261230_pagehide'))
-  assert.ok(OUTBOUND_HTML.includes('/cleaning-sort.js?v=20261230_pagehide'))
+  assert.ok(HTML.includes('/cleaning-sort.css?v=20261230_table_fit'))
+  assert.ok(OUTBOUND_HTML.includes('/cleaning-sort.css?v=20261230_table_fit'))
+  assert.ok(HTML.includes('/cleaning-sort.js?v=20261230_table_fit'))
+  assert.ok(OUTBOUND_HTML.includes('/cleaning-sort.js?v=20261230_table_fit'))
   assert.ok(HTML.includes('class="cs-topbar"'))
   assert.ok(OUTBOUND_HTML.includes('class="cs-topbar"'))
   assert.ok(!HTML.includes('class="cs-sidebar"'))
@@ -928,6 +928,8 @@ function mixedHistory() {
   assert.ok(CSS.includes('.cs-split{display:grid;grid-template-columns:minmax(280px,0.9fr) minmax(0,1.1fr)'))
   assert.ok(CSS.includes('body.cs-inbound .cs-split,\nbody.cs-outbound .cs-split{grid-template-columns:minmax(280px,1fr) minmax(0,2fr)}'))
   assert.ok(CSS.includes('.cs-history-table th,.cs-history-table td{border:1px solid #cfc8bc;'))
+  assert.ok(CSS.includes('table.cs-fit-table{table-layout:fixed;width:100%;'))
+  assert.ok(/\.cs-fit-table th,\.cs-fit-table td\{[^}]*white-space:nowrap;overflow:hidden;text-overflow:ellipsis/.test(CSS))
   assert.ok(CSS.includes('.cs-scope-clears,.cs-scope-levels{display:flex;gap:8px;flex-wrap:wrap}'))
   assert.ok(CSS.includes('.cs-scope-note{margin:10px 0 0;font-size:13px;color:#5c574f}'))
   assert.ok(CSS.includes('.cs-main{flex:1;min-width:0;padding:16px 20px 32px}'))
@@ -1030,6 +1032,10 @@ function mixedHistory() {
   assert.deepStrictEqual(historyHeadLabels(document), ['バーコード', '部署名', '管理番号', '個人名', '商品名', 'サイズ', '状態', ''])
   assert.deepStrictEqual(historyCellTexts(historyItems(document)[0]).slice(0, 7), ['UNIT001', '営業', 'EMP01', '着用者A', '白衣', 'M', '工場入荷'])
   assert.ok(historyItems(document)[0].querySelector('[data-cancel-id]'))
+  for (const table of document.querySelectorAll('table')) {
+    assert.ok(table.classList.contains('cs-fit-table'))
+    for (const cell of table.querySelectorAll('th,td')) assert.strictEqual(cell.title, cell.textContent)
+  }
   assert.strictEqual(historyItems(document)[0].querySelector('[data-cancel-id]').textContent, '取り消す')
   assert.ok(document.querySelector('#cs-result dt'))
   assert.strictEqual(document.querySelector('#cs-result dt').textContent, 'バーコード')
@@ -1112,6 +1118,13 @@ function mixedHistory() {
   assert.ok(mismatchShirt.textContent.includes('2'))
   assert.ok(mismatchShirt.textContent.includes('1'))
   assert.ok(mismatchShirt.textContent.includes('×'))
+  for (const id of ['cs-outbound-product-rows', 'cs-outbound-inbound-rows', 'cs-outbound-barcode-rows', 'cs-history-rows', 'cs-match-rows']) {
+    assert.ok(outboundPage.document.querySelector('#' + id + ' td'), id)
+  }
+  for (const table of outboundPage.document.querySelectorAll('table')) {
+    assert.ok(table.classList.contains('cs-fit-table'))
+    for (const cell of table.querySelectorAll('th,td')) assert.strictEqual(cell.title, cell.textContent)
+  }
 
   const historyRows = historyItems(outboundPage.document)
   historyRows[0].querySelector('[data-cancel-id]').click()
@@ -1159,6 +1172,10 @@ function mixedHistory() {
   assert.strictEqual(outboundPage.confirmCalls.length, 1)
   assert.strictEqual(outboundPage.confirmCalls[0].delivery_date, '2026-12-30')
   assert.ok(outboundPage.document.getElementById('cs-confirm-rows').textContent.includes('2026-12-30'))
+  for (const table of outboundPage.document.querySelectorAll('table')) {
+    assert.ok(table.classList.contains('cs-fit-table'))
+    for (const cell of table.querySelectorAll('th,td')) assert.strictEqual(cell.title, cell.textContent)
+  }
   assert.ok(outboundPage.document.getElementById('cs-match-message').textContent.includes('納品日'))
   assert.strictEqual(historyItems(outboundPage.document).length, 0)
 

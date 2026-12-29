@@ -67,6 +67,14 @@
     return text || '着用者なし';
   }
 
+  function fillCellTitles(root) {
+    if (!root) return;
+    const table = root.closest('table.cs-fit-table') || root;
+    table.querySelectorAll('th,td').forEach((cell) => {
+      if (cell.textContent) cell.title = cell.textContent;
+    });
+  }
+
   function renderList(payload) {
     const rows = ((payload && payload.rows) || []).slice().sort((left, right) => (
       String(left.barcode || '').localeCompare(String(right.barcode || ''))
@@ -85,10 +93,11 @@
       + '<td>' + esc(row.factory_flag || '履歴無し') + '</td>'
       + '</tr>'
     )).join('');
-    root.innerHTML = '<div class="ff-table-wrap"><table id="ff-list-table"><thead><tr>'
+    root.innerHTML = '<div class="ff-table-wrap"><table id="ff-list-table" class="cs-fit-table cs-cols-flags"><thead><tr>'
       + '<th>バーコード</th><th>顧客名</th><th>拠点名</th><th>部署名</th>'
       + '<th>個人名</th><th>商品名</th><th>サイズ</th><th>状態</th>'
       + '</tr></thead><tbody>' + body + '</tbody></table></div>';
+    fillCellTitles(root);
     empty.hidden = !!rows.length;
   }
 
