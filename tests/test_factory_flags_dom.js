@@ -161,7 +161,7 @@ function selectedButton(document) {
   assert.ok(HTML.indexOf('バーコードを読む') < HTML.indexOf('工場フラグを設定する'))
   assert.ok(HTML.indexOf('工場フラグを設定する') < HTML.indexOf('作業の流れ'))
   assert.ok(HTML.indexOf('作業の流れ') < HTML.indexOf('バーコード一覧'))
-  assert.ok(HTML.includes('/factory-flags.js?v=20261229_barcode_list'))
+  assert.ok(HTML.includes('/factory-flags.js?v=20261230_pagehide'))
   assert.ok(HTML.includes('/factory-flags.css?v=20261229_barcode_list'))
   assert.ok(HTML.includes('/cleaning-sort.css?v=20261230_site_delivery_flags'))
   assert.ok(HTML.includes('class="cs-topbar"'))
@@ -284,6 +284,61 @@ function selectedButton(document) {
   assert.strictEqual(selectedButton(document).dataset.factoryFlag, '染み抜き')
   assert.strictEqual(document.querySelectorAll('#ff-list-table tbody tr').length, 2)
   assert.ok(!document.getElementById('ff-result').textContent.includes('顧客A'))
+
+  assert.ok(HTML.includes('/view-as.css?v=20261230_nav_cache'))
+  assert.ok(HTML.includes('/view-as-banner.js?v=20261230_nav_cache'))
+
+  let abortCalls = 0
+  let listStarted = false
+  let listSignal = null
+  const abortDom = new JSDOM(HTML, {
+    url: 'http://127.0.0.1/factory-flags',
+    runScripts: 'dangerously',
+    pretendToBeVisual: true,
+  })
+  const abortWindow = abortDom.window
+  const OriginalAbort = abortWindow.AbortController
+  abortWindow.AbortController = class extends OriginalAbort {
+    abort() {
+      abortCalls += 1
+      return super.abort()
+    }
+  }
+  abortWindow.fetch = async (url, options = {}) => {
+    const href = String(url)
+    if (href === '/api/me') {
+      return jsonResponse(200, { user: { name: '現場担当', role: 'floor', must_change: 0 } })
+    }
+    if (href === '/api/factory-flags') {
+      listStarted = true
+      listSignal = options.signal || null
+      await new Promise((resolve, reject) => {
+        if (options.signal) {
+          if (options.signal.aborted) {
+            const err = new Error('aborted')
+            err.name = 'AbortError'
+            reject(err)
+            return
+          }
+          options.signal.addEventListener('abort', () => {
+            const err = new Error('aborted')
+            err.name = 'AbortError'
+            reject(err)
+          })
+        }
+      })
+      return jsonResponse(200, { rows: [], states: STATES, flow: FLOW })
+    }
+    throw new Error('unexpected ' + href)
+  }
+  abortWindow.eval(SRC)
+  for (let i = 0; i < 30 && !listStarted; i += 1) await delay(10)
+  assert.ok(listStarted)
+  assert.ok(listSignal)
+  abortWindow.dispatchEvent(new abortWindow.Event('pagehide'))
+  await delay(20)
+  assert.ok(abortCalls >= 1)
+  assert.strictEqual(listSignal.aborted, true)
 
   console.log('ok')
 })().catch((error) => {

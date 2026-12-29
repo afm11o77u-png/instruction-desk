@@ -1079,10 +1079,23 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             headers = {**(headers or {}), 'Content-Encoding': 'gzip', 'Vary': 'Accept-Encoding'}
         self.send_response(status); self.send_header('Content-Type',ctype); self.send_header('Content-Length',str(len(b)))
         if not any(k.lower() == 'cache-control' for k in (headers or {})):
-            self.send_header('Cache-Control','no-store')
+            self.send_header('Cache-Control', self.default_cache_control(status))
         self.send_header('X-Content-Type-Options','nosniff')
         for key, value in (headers or {}).items(): self.send_header(key, value)
         self.end_headers(); self.wfile.write(b)
+    def default_cache_control(self, status):
+        if status != 200:
+            return 'no-store'
+        raw = self.path or ''
+        path = raw.split('?', 1)[0]
+        if path.startswith('/api/') or not (path.endswith('.css') or path.endswith('.js')):
+            return 'no-store'
+        query = raw.split('?', 1)[1] if '?' in raw else ''
+        from urllib.parse import parse_qs
+        values = parse_qs(query, keep_blank_values=True).get('v')
+        if values is not None:
+            return 'public, max-age=31536000, immutable'
+        return 'no-store'
     def reply_file(self, status, path, ctype='application/octet-stream', headers=None):
         """Stream a file to the client without loading the whole body into RAM."""
         path = Path(path)

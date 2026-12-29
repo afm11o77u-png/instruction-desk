@@ -20,6 +20,12 @@
 
   let current = null;
   let selected = '';
+  const pageAbort = new AbortController();
+  window.addEventListener('pagehide', () => pageAbort.abort());
+
+  function aborted(error) {
+    return Boolean(error && (error.name === 'AbortError' || pageAbort.signal.aborted));
+  }
 
   function showMessage(text, kind) {
     const node = $('#ff-message');
@@ -88,8 +94,8 @@
 
   async function api(url, body) {
     const response = await fetch(url, body
-      ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Desk-Request': '1' }, body: JSON.stringify(body) }
-      : { cache: 'no-store' });
+      ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Desk-Request': '1' }, body: JSON.stringify(body), signal: pageAbort.signal }
+      : { cache: 'no-store', signal: pageAbort.signal });
     const result = await response.json().catch(() => ({}));
     if (response.status === 401) {
       location.replace('/');
@@ -138,6 +144,7 @@
       $('#ff-barcode').value = '';
       $('#ff-barcode').focus();
     } catch (error) {
+      if (aborted(error)) return;
       current = null;
       renderResult(null);
       renderStates();
@@ -154,7 +161,7 @@
 
   async function boot() {
     try {
-      const me = await fetch('/api/me', { cache: 'no-store' });
+      const me = await fetch('/api/me', { cache: 'no-store', signal: pageAbort.signal });
       const payload = await me.json();
       if (!payload.user || payload.user.must_change) {
         location.replace('/');
@@ -164,6 +171,7 @@
       await loadList();
       $('#ff-barcode').focus();
     } catch (error) {
+      if (aborted(error)) return;
       showMessage(error.message, 'bad');
     }
   }
