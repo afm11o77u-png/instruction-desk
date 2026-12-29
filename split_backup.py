@@ -8,6 +8,7 @@
   users    利用者管理       … users / login_gates / user_display_modes / audit / recovery 設定
   uniform  ユニフォーム管理 … rental.sqlite3 全体
   cleaning クリーニング仕分け … cleaning_sort.sqlite3 全体
+  customer_site 顧客・拠点（ユニフォーム・仕分け用） … 参照中の顧客・商品・拠点・部署（追加のみ）
 
 会社PCで取った ZIP を自宅PCで復元する（逆もある）前提:
 - 復元はその区分の表・ファイルだけを置き換える（1トランザクション、移行ロック中）。
@@ -27,6 +28,7 @@ from datetime import datetime
 from pathlib import Path
 
 import migration
+import split_backup_handoff as handoff
 
 FORMAT = 'desk-split-backup'
 FORMAT_VERSION = 1
@@ -35,6 +37,7 @@ STOCK_NAME = 'stock.sqlite3'
 
 DESK, CUSTOMER, STOCK, MARK, USERS = 'desk', 'customer', 'stock', 'mark', 'users'
 UNIFORM, CLEANING = 'uniform', 'cleaning'
+CUSTOMER_SITE = 'customer_site'
 
 CATEGORIES = {
     DESK: {
@@ -67,8 +70,9 @@ CATEGORIES = {
               'required': ('rental_meta', 'contracts', 'wearers', 'units', 'loans')},
     CLEANING: {'label': 'クリーニング仕分け', 'tables': (), 'files': (), 'db': 'cleaning_sort.sqlite3',
                'required': ('records',)},
+    CUSTOMER_SITE: {'label': '顧客・拠点（ユニフォーム・仕分け用）', 'tables': (), 'files': ()},
 }
-ORDER = (DESK, CUSTOMER, STOCK, MARK, USERS, UNIFORM, CLEANING)
+ORDER = (DESK, CUSTOMER, STOCK, MARK, USERS, UNIFORM, CLEANING, CUSTOMER_SITE)
 
 # バックアップしない（一時的なログイン情報）
 SKIP_TABLES = {'sessions', 'auth_attempts', 'sqlite_sequence'}
@@ -224,6 +228,8 @@ def export_category(category, data_dir, *, actor=None):
                 migration._online_backup(stock_db, part)
                 zf.write(part, STOCK_NAME)
                 manifest['counts'] = {'stock.sqlite3': part.stat().st_size}
+            elif category == CUSTOMER_SITE:
+                handoff.export(data_dir, snap, work, zf, manifest)
             elif 'db' in CATEGORIES[category]:
                 name = CATEGORIES[category]['db']
                 src_db = data_dir / name
@@ -278,12 +284,25 @@ def _read_zip(zip_path, work):
     return manifest
 
 
-def inspect(zip_path):
+def inspect(zip_path, data_dir=None, expect_category=None):
     work = Path(tempfile.mkdtemp(prefix='split-inspect-'))
     try:
         m = _read_zip(zip_path, work)
-        return {'category': m.get('category'), 'label': m.get('label'), 'createdAt': m.get('createdAt'),
+        info = {'category': m.get('category'), 'label': m.get('label'), 'createdAt': m.get('createdAt'),
                 'createdBy': m.get('createdBy'), 'counts': m.get('counts') or {}, 'fileCount': len(m.get('files') or [])}
+        category = m.get('category')
+        if data_dir is not None and (not expect_category or expect_category == category):
+            if category == CUSTOMER_SITE:
+                info['handoff'] = handoff.preview(data_dir, work, m)
+            elif category in (UNIFORM, CLEANING):
+                src = work / CATEGORIES[category]['db']
+                if src.is_file() and migration._integrity_ok(src):
+                    c = sqlite3.connect(str(src))
+                    try:
+                        info['remap'] = handoff.remap_status(c, handoff.load_map(data_dir))
+                    finally:
+                        c.close()
+        return info
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -365,6 +384,18 @@ def _safety_backup(data_dir, category):
         if src.is_file():
             dest = folder / f'pre-restore-{category}-{stamp}.sqlite3'
             migration._online_backup(src, dest)
+            out.append(dest.name)
+    elif category == CUSTOMER_SITE:
+        for name, suffix in ((migration.INSTRUCTIONS_DB, ''), (migration.STOCK_DB, '-stock')):
+            src = Path(data_dir) / name
+            if src.is_file():
+                dest = folder / f'pre-restore-{category}-{stamp}{suffix}.sqlite3'
+                migration._online_backup(src, dest)
+                out.append(dest.name)
+        src = Path(data_dir) / handoff.MAP_NAME
+        if src.is_file():
+            dest = folder / f'pre-restore-{category}-{stamp}-{handoff.MAP_NAME}'
+            shutil.copy2(src, dest)
             out.append(dest.name)
     elif category == STOCK:
         src = Path(data_dir) / migration.STOCK_DB
@@ -523,6 +554,9 @@ def _restore_db(data_dir, work, category, manifest, actor):
         if dest_users:
             umap, fb = _user_map(manifest.get('sourceUsers') or [], dest_users, _actor_dest_id(dest_users, actor))
             _remap_db_users(s, umap, fb)
+        idmap = handoff.load_map(data_dir)
+        if idmap:
+            handoff.remap(s, idmap)
         if category == CLEANING and (Path(data_dir) / 'inbound_outbound.sqlite3').is_file():
             import cleaning_sort
             # 再起動時にこのPCの旧入出荷データが混ざらないようにする。
@@ -554,6 +588,8 @@ def restore_category(zip_path, data_dir, *, actor, expect_category=None, prepare
         if category == STOCK:
             _restore_stock(data_dir, work, prepare_stock)
             counts = {'stock.sqlite3': 'replaced'}
+        elif category == CUSTOMER_SITE:
+            counts = handoff.restore(data_dir, work, manifest)
         elif 'db' in CATEGORIES[category]:
             counts = _restore_db(data_dir, work, category, manifest, actor)
         else:

@@ -104,12 +104,14 @@ function migrationFileToBase64(file){
  if(typeof fileToBase64==='function')return fileToBase64(file);
  return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>{const text=String(reader.result||'');resolve(text.slice(text.indexOf(',')+1))};reader.onerror=()=>reject(Error('ZIPを読み込めません。'));reader.readAsDataURL(file)});
 }
-const SPLIT_CATEGORIES=[['desk','指示書デスク','指示書・履歴・ひな形・修正依頼・宛名の記憶・ピッキング・持出し'],['customer','顧客・商品情報','貼付け位置・出荷情報・ネーム情報（画像を含む）'],['stock','在庫管理','在庫データベース全体'],['mark','マーク管理','勤怠・シフト・備品'],['users','利用者管理','利用者・ログイン制限・表示モード・操作記録（パスワードを含む）'],['uniform','ユニフォーム管理','着用者・個体・貸与・異動・レンタル料金'],['cleaning','クリーニング仕分け','入荷・出荷・確定・納品書・工場フラグ・返却・削除・担当工場']];
+const SPLIT_CATEGORIES=[['desk','指示書デスク','指示書・履歴・ひな形・修正依頼・宛名の記憶・ピッキング・持出し'],['customer','顧客・商品情報','貼付け位置・出荷情報・ネーム情報（画像を含む）'],['stock','在庫管理','在庫データベース全体'],['mark','マーク管理','勤怠・シフト・備品'],['users','利用者管理','利用者・ログイン制限・表示モード・操作記録（パスワードを含む）'],['uniform','ユニフォーム管理','着用者・個体・貸与・異動・レンタル料金'],['cleaning','クリーニング仕分け','入荷・出荷・確定・納品書・工場フラグ・返却・削除・担当工場'],['customer_site','顧客・拠点（ユニフォーム・仕分け用）','参照中の顧客・商品・拠点・部署（追加のみ）']];
+const SPLIT_HANDOFF_STEPS='推奨手順：顧客・拠点 → ユニフォーム管理 → クリーニング仕分け';
+const SPLIT_HANDOFF_KINDS=[['customer','顧客'],['product','商品'],['site','拠点'],['department','部署']];
 const SPLIT_PAIR_NOTE='ユニフォーム管理とクリーニング仕分けは同じPCのものをセットで復元してください。\n参照先の「在庫管理」（顧客・商品）と「指示書デスク」（拠点・契約）も同じPCのものを復元してください。';
 function splitLabel(key){return (SPLIT_CATEGORIES.find(c=>c[0]===key)||[key,key])[1]}
 function openSplitBackup(){
  if(currentUser?.role!=='owner')return;
- repairDialog.innerHTML=`<div class="dialoghead"><div><h2>メニュー別バックアップ・復元</h2><p>主管理者専用 ／ 会社PCでダウンロードしたZIPを自宅PCで復元できます（逆も可）。</p></div><button type="button" id="repair-close">閉じる</button></div><div class="repairbody"><div class="repairtools"><button type="button" id="repair-home">管理・修正に戻る</button><button type="button" id="split-all">すべてダウンロード</button></div><table class="splittable"><tbody>${SPLIT_CATEGORIES.map(([k,l,d])=>`<tr><th>${esc(l)}</th><td>${esc(d)}</td><td><button type="button" data-split-export="${k}">ダウンロード</button></td><td><button type="button" data-split-restore="${k}">ZIPから復元</button></td></tr>`).join('')}</tbody></table><input type="file" id="split-file" accept=".zip" hidden><p>復元はその区分だけを置き換えます。復元前に、このPCの現在のデータを data/backups に自動で保存します。</p><p id="repair-message" role="status"></p></div>`;
+ repairDialog.innerHTML=`<div class="dialoghead"><div><h2>メニュー別バックアップ・復元</h2><p>主管理者専用 ／ 会社PCでダウンロードしたZIPを自宅PCで復元できます（逆も可）。</p></div><button type="button" id="repair-close">閉じる</button></div><div class="repairbody"><div class="repairtools"><button type="button" id="repair-home">管理・修正に戻る</button><button type="button" id="split-all">すべてダウンロード</button></div><table class="splittable"><tbody>${SPLIT_CATEGORIES.map(([k,l,d])=>`<tr><th>${esc(l)}</th><td>${esc(d)}${k==='customer_site'?`<br><span class="split-steps">${esc(SPLIT_HANDOFF_STEPS)}</span>`:''}</td><td><button type="button" data-split-export="${k}">ダウンロード</button></td><td><button type="button" data-split-restore="${k}">ZIPから復元</button></td></tr>`).join('')}</tbody></table><input type="file" id="split-file" accept=".zip" hidden><p>復元はその区分だけを置き換えます（「顧客・拠点（ユニフォーム・仕分け用）」は追加のみ）。復元前に、このPCの現在のデータを data/backups に自動で保存します。</p><p id="repair-message" role="status"></p></div>`;
  repairDialog.querySelector('#repair-close').onclick=closeRepair;
  repairDialog.querySelector('#repair-home').onclick=()=>{if(!repairBusy)openRepair()};
  repairDialog.querySelectorAll('[data-split-export]').forEach(b=>b.onclick=()=>repairRun(()=>exportSplitBackup(b.dataset.splitExport)));
@@ -128,15 +130,26 @@ async function exportSplitBackup(key){
  const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),15000);
  repairMessage('ダウンロードしました：'+name);
 }
+function splitRemapNote(remap){
+ if(!remap)return '';
+ const m=remap.missing||{};
+ const text=`顧客 ${m.customer||0}件 ／ 商品 ${m.product||0}件 ／ 拠点 ${m.site||0}件`;
+ if(!remap.hasMap)return `\n\n顧客・拠点のID対応表がありません。付け替えずに復元するID：${text}`;
+ return (m.customer||m.product||m.site)?`\n\n付け替え先が見つからないID：${text}`:'';
+}
 async function restoreSplitBackup(key,file){
  repairMessage('ZIPを確認しています…');
  const data=await migrationFileToBase64(file);
- const info=await api('/api/migration/split-inspect',{data,filename:file.name});
+ const info=await api('/api/migration/split-inspect',{data,filename:file.name,category:key});
  if(info.category!==key)throw Error(`このZIPは「${splitLabel(info.category)}」のバックアップです。「${splitLabel(key)}」の行から復元してください。`);
- if((key==='uniform'||key==='cleaning')&&!confirm(SPLIT_PAIR_NOTE))return;
+ const pairNote=info.remap?.hasMap?SPLIT_PAIR_NOTE.split('\n')[0]+'\n顧客・商品・拠点のIDは「顧客・拠点（ユニフォーム・仕分け用）」の対応表で付け替えます。':SPLIT_PAIR_NOTE;
+ if((key==='uniform'||key==='cleaning')&&!confirm(pairNote))return;
  const counts=Object.entries(info.counts||{}).map(([t,n])=>`${t}：${n}`).join('\n');
- const extra=key==='users'?'\n\n利用者・パスワードもZIPの内容になります。復元後は全員ログインし直しになります。':'';
- if(!confirm(`「${splitLabel(key)}」をこのZIPの内容で置き換えます。\nZIP作成：${info.createdAt||'-'}（${info.createdBy||'-'}）\n${counts}${info.fileCount?'\nファイル：'+info.fileCount+'件':''}${extra}\n\n他の区分は変更しません。現在のデータは自動で保存されます。よろしいですか？`))return;
+ const extra=(key==='users'?'\n\n利用者・パスワードもZIPの内容になります。復元後は全員ログインし直しになります。':'')+splitRemapNote(info.remap);
+ if(key==='customer_site'){
+  const lines=SPLIT_HANDOFF_KINDS.map(([k,l])=>{const v=info.handoff?.[k]||{};return `${l}：追加 ${v.add||0}件 ／ 既存と一致 ${v.match||0}件`}).join('\n');
+  if(!confirm(`「${splitLabel(key)}」を追加します（既存の内容は変更しません）。\n${lines}\n\n現在のデータは自動で保存されます。よろしいですか？`))return;
+ }else if(!confirm(`「${splitLabel(key)}」をこのZIPの内容で置き換えます。\nZIP作成：${info.createdAt||'-'}（${info.createdBy||'-'}）\n${counts}${info.fileCount?'\nファイル：'+info.fileCount+'件':''}${extra}\n\n他の区分は変更しません。現在のデータは自動で保存されます。よろしいですか？`))return;
  repairMessage('復元しています…');
  const r=await api('/api/migration/split-restore',{data,filename:file.name,category:key,confirm:true});
  repairMessage(`「${r.label}」を復元しました。安全バックアップ：${(r.safetyBackup||[]).join('、')}`);

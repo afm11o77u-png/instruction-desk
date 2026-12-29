@@ -2532,7 +2532,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                         tmp.write(base64.b64decode(raw))
                         upload = Path(tmp.name)
                     if route == '/api/migration/split-inspect':
-                        return self.reply(200, split_backup.inspect(upload))
+                        return self.reply(200, split_backup.inspect(upload, DATA, d.get('category')))
                     if d.get('confirm') is not True:
                         raise split_backup.SplitBackupError('復元するには、置き換えることに同意してください。')
                     result = split_backup.restore_category(
