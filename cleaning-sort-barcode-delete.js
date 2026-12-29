@@ -4,6 +4,12 @@
   const $ = (sel) => document.querySelector(sel);
   const scanQueue = [];
   let saving = false;
+  const pageAbort = new AbortController();
+  window.addEventListener('pagehide', () => pageAbort.abort());
+
+  function aborted(error) {
+    return Boolean(error && (error.name === 'AbortError' || pageAbort.signal.aborted));
+  }
 
   function showMessage(text, kind) {
     const node = $('#cs-message');
@@ -72,7 +78,7 @@
 
   async function boot() {
     try {
-      const me = await fetch('/api/me', { cache: 'no-store' });
+      const me = await fetch('/api/me', { cache: 'no-store', signal: pageAbort.signal });
       const payload = await me.json();
       if (!payload.user || payload.user.must_change) {
         location.replace('/');
@@ -81,6 +87,7 @@
       $('#cs-user-name').textContent = payload.user.name || '';
       $('#cs-barcode').focus();
     } catch (error) {
+      if (aborted(error)) return;
       showMessage(error.message, 'bad');
     }
   }

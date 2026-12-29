@@ -23,6 +23,12 @@
   let outboundCompare = null;
   let pickerKind = 'customer';
   let pickerChoices = [];
+  const pageAbort = new AbortController();
+  window.addEventListener('pagehide', () => pageAbort.abort());
+
+  function aborted(error) {
+    return Boolean(error && (error.name === 'AbortError' || pageAbort.signal.aborted));
+  }
 
   function emptyScope() {
     return {
@@ -572,8 +578,8 @@
 
   async function api(url, body) {
     const response = await fetch(url, body
-      ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Desk-Request': '1' }, body: JSON.stringify(body) }
-      : { cache: 'no-store' });
+      ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Desk-Request': '1' }, body: JSON.stringify(body), signal: pageAbort.signal }
+      : { cache: 'no-store', signal: pageAbort.signal });
     const result = await response.json().catch(() => ({}));
     if (response.status === 401) {
       location.replace('/');
@@ -602,7 +608,7 @@
       if (seq !== matchSeq) return;
       renderMatch(data.customers || []);
     }).catch((error) => {
-      if (seq !== matchSeq) return;
+      if (seq !== matchSeq || aborted(error)) return;
       showMatchMessage(error.message, 'bad');
     });
   }
@@ -622,7 +628,7 @@
       outboundCompare = data;
       renderOutboundCompare();
     } catch (error) {
-      if (seq !== compareSeq) return;
+      if (seq !== compareSeq || aborted(error)) return;
       showMessage(error.message, 'bad');
     }
   }
@@ -659,7 +665,7 @@
 
   async function boot() {
     try {
-      const me = await fetch('/api/me', { cache: 'no-store' });
+      const me = await fetch('/api/me', { cache: 'no-store', signal: pageAbort.signal });
       const payload = await me.json();
       if (!payload.user || payload.user.must_change) {
         location.replace('/');
@@ -678,6 +684,7 @@
       await loadConfirmations();
       refreshMatch();
     } catch (error) {
+      if (aborted(error)) return;
       showMessage(error.message, 'bad');
     }
   }
