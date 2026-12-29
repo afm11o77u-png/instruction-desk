@@ -2,6 +2,12 @@
   'use strict';
 
   const $ = (sel) => document.querySelector(sel);
+  const pageAbort = new AbortController();
+  window.addEventListener('pagehide', () => pageAbort.abort());
+
+  function aborted(error) {
+    return Boolean(error && (error.name === 'AbortError' || pageAbort.signal.aborted));
+  }
 
   function showMessage(text, kind) {
     const node = $('#cs-message');
@@ -50,7 +56,7 @@
     if (month) params.set('month', month);
     if (customerId) params.set('customer_id', customerId);
     const query = params.toString();
-    const response = await fetch('/api/cleaning-sort/deleted-data' + (query ? '?' + query : ''), { cache: 'no-store' });
+    const response = await fetch('/api/cleaning-sort/deleted-data' + (query ? '?' + query : ''), { cache: 'no-store', signal: pageAbort.signal });
     const payload = await response.json().catch(() => ({}));
     if (response.status === 401) {
       location.replace('/');
@@ -64,15 +70,19 @@
   }
 
   $('#cs-deleted-month').addEventListener('change', () => {
-    loadList().catch((error) => showMessage(error.message, 'bad'));
+    loadList().catch((error) => {
+      if (!aborted(error)) showMessage(error.message, 'bad');
+    });
   });
   $('#cs-deleted-customer').addEventListener('change', () => {
-    loadList().catch((error) => showMessage(error.message, 'bad'));
+    loadList().catch((error) => {
+      if (!aborted(error)) showMessage(error.message, 'bad');
+    });
   });
 
   async function boot() {
     try {
-      const me = await fetch('/api/me', { cache: 'no-store' });
+      const me = await fetch('/api/me', { cache: 'no-store', signal: pageAbort.signal });
       const payload = await me.json();
       if (!payload.user || payload.user.must_change) {
         location.replace('/');
@@ -81,6 +91,7 @@
       $('#cs-user-name').textContent = payload.user.name || '';
       await loadList();
     } catch (error) {
+      if (aborted(error)) return;
       showMessage(error.message, 'bad');
     }
   }

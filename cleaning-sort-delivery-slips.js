@@ -151,10 +151,17 @@
     window.print();
   }
 
+  const pageAbort = new AbortController();
+  window.addEventListener('pagehide', () => pageAbort.abort());
+
+  function aborted(error) {
+    return Boolean(error && (error.name === 'AbortError' || pageAbort.signal.aborted));
+  }
+
   async function api(url, body) {
     const options = body
-      ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Desk-Request': '1' }, body: JSON.stringify(body), cache: 'no-store' }
-      : { cache: 'no-store' };
+      ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Desk-Request': '1' }, body: JSON.stringify(body), cache: 'no-store', signal: pageAbort.signal }
+      : { cache: 'no-store', signal: pageAbort.signal };
     const response = await fetch(url, options);
     const result = await response.json().catch(() => ({}));
     if (response.status === 401) {
@@ -315,7 +322,7 @@
   async function boot() {
     $('#cs-delivery-slip-date').value = todayValue();
     try {
-      const me = await fetch('/api/me', { cache: 'no-store' });
+      const me = await fetch('/api/me', { cache: 'no-store', signal: pageAbort.signal });
       const payload = await me.json();
       if (!payload.user || payload.user.must_change) {
         location.replace('/');
@@ -335,6 +342,7 @@
       }
       await loadList();
     } catch (error) {
+      if (aborted(error)) return;
       showMessage(error.message, 'bad');
     }
   }
