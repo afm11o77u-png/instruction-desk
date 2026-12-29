@@ -14,7 +14,6 @@ const SWITCHER = fs.readFileSync(path.join(ROOT, 'workspace-switcher.js'), 'utf8
 const ADMIN_ITEMS = [
   ['manageusers', '利用者管理'],
   ['customer-data', '顧客・契約のデータ管理'],
-  ['customerids', '顧客ID管理'],
   ['repair', '管理・修正'],
   ['stockmemo', '在庫メモ'],
   ['memo', '構想メモ'],
@@ -32,7 +31,6 @@ const DESK_OPEN = {
 const HREFS = {
   manageusers: '/?module=desk&open=manageusers',
   'customer-data': '/customer-contracts?page=customer-data',
-  customerids: '/customer-accounts',
   repair: '/?module=desk&open=repair',
   stockmemo: '/?module=desk&open=stockmemo',
   memo: '/?module=desk&open=memo',
@@ -59,7 +57,7 @@ function expectedAdmin(user) {
   const owner = user.role === 'owner'
   const manage = !!user.manage
   return ADMIN_ITEMS.filter(([key]) => {
-    if (key === 'manageusers' || key === 'customerids') return owner || manage
+    if (key === 'manageusers') return owner || manage
     return owner
   }).map(([key]) => key)
 }
@@ -131,7 +129,7 @@ async function bootDesk(user, url = 'http://127.0.0.1/?module=desk') {
   })
   const { window } = dom
   window.showCatalog = async () => {}
-  for (const file of ['app.js', 'size-sheets.js', 'memos.js', 'repair.js', 'account.js', 'workspace-switcher.js']) {
+  for (const file of ['app.js', 'size-sheets.js', 'memos.js', 'repair.js', 'users-admin.js', 'account.js', 'workspace-switcher.js']) {
     const script = window.document.createElement('script')
     script.textContent = fs.readFileSync(path.join(ROOT, file), 'utf8')
     window.document.body.appendChild(script)
@@ -170,7 +168,7 @@ async function testDeskMenu() {
   assert.strictEqual(btn.parentElement, nav)
   assert.strictEqual(nav.lastElementChild, btn)
   assert.strictEqual(btn.hidden, false)
-  for (const id of ['manageusers', 'customer-data-open', 'customerids-open', 'repair-open', 'stockmemo-open', 'memo-open', 'procedure-open', 'olddata-open']) {
+  for (const id of ['manageusers', 'customer-data-open', 'repair-open', 'stockmemo-open', 'memo-open', 'procedure-open', 'olddata-open']) {
     assert.strictEqual(window.document.getElementById(id), null, id)
   }
 }
@@ -281,7 +279,7 @@ async function testOtherPageLinks() {
   assert.ok(group)
   assert.strictEqual(group.querySelector('[data-workspace-option="manageusers"]').getAttribute('href'), '/?module=desk&open=manageusers')
   assert.strictEqual(group.querySelector('[data-workspace-option="customer-data"]').getAttribute('href'), '/customer-contracts?page=customer-data')
-  assert.strictEqual(group.querySelector('[data-workspace-option="customerids"]').getAttribute('href'), '/customer-accounts')
+  assert.strictEqual(group.querySelector('[data-workspace-option="customerids"]'), null)
 }
 
 ;(async () => {

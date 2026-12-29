@@ -54,8 +54,8 @@ class WorkspaceSwitcherLayoutSourceTest(unittest.TestCase):
         self.assertLess(managed.index("['contracts','顧客・契約管理'"), managed.index("['web','WEB依頼'"))
         desk_admin = src[src.index('const deskAdmin='):src.index('let panel=')]
         self.assertLess(desk_admin.index("['manageusers','利用者管理'"), desk_admin.index("['customer-data','顧客・契約のデータ管理'"))
-        self.assertLess(desk_admin.index("['customer-data','顧客・契約のデータ管理'"), desk_admin.index("['customerids','顧客ID管理'"))
-        self.assertLess(desk_admin.index("['customerids','顧客ID管理'"), desk_admin.index("['repair','管理・修正'"))
+        self.assertLess(desk_admin.index("['customer-data','顧客・契約のデータ管理'"), desk_admin.index("['repair','管理・修正'"))
+        self.assertNotIn("['customerids','顧客ID管理'", desk_admin)
         self.assertLess(desk_admin.index("['repair','管理・修正'"), desk_admin.index("['stockmemo','在庫メモ'"))
         self.assertLess(desk_admin.index("['stockmemo','在庫メモ'"), desk_admin.index("['memo','構想メモ'"))
         self.assertLess(desk_admin.index("['memo','構想メモ'"), desk_admin.index("['procedure','手順メモ'"))
@@ -101,7 +101,7 @@ class WorkspaceSwitcherLayoutSourceTest(unittest.TestCase):
         ):
             html = (ROOT / name).read_text(encoding='utf-8')
             self.assertIn('workspace-switcher.css?v=20261228_factory_flags', html)
-            self.assertIn('workspace-switcher.js?v=20261230_desk_admin', html)
+            self.assertIn('workspace-switcher.js?v=20261230_subcontractors', html)
 
 
 class WorkspaceSwitcherLayoutDomTest(unittest.TestCase):

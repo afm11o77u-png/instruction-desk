@@ -98,6 +98,15 @@ async function openPage(options = {}) {
       if (!details[id]) return jsonResponse(400, { error: '確定を確認してください。' })
       return jsonResponse(200, details[id])
     }
+    if (parsed.pathname === '/api/cleaning-sort/customers') {
+      return jsonResponse(200, { customers: [] })
+    }
+    if (parsed.pathname === '/api/cleaning-sort/subcontractor-options') {
+      return jsonResponse(200, { rows: [] })
+    }
+    if (parsed.pathname === '/api/cleaning-sort/sites') {
+      return jsonResponse(200, { sites: [] })
+    }
     throw new Error('unexpected ' + url)
   }
   window.eval(SRC)
@@ -120,7 +129,7 @@ function documentFor(html) {
 
 ;(async () => {
   assert.ok(HTML.includes('href="/cleaning-sort/delivery-slips"'))
-  assert.ok(HTML.includes('/cleaning-sort.css?v=20261229_delivery_slips'))
+  assert.ok(HTML.includes('/cleaning-sort.css?v=20261230_subcontractors'))
   assert.ok(CSS.includes('@page{size:A4 portrait;margin:0}'))
   assert.ok(CSS.includes('.cs-slip-vertical{'))
   const nav = HTML.slice(HTML.indexOf('<nav class="cs-nav"'), HTML.indexOf('</nav>'))
@@ -137,13 +146,13 @@ function documentFor(html) {
   assert.strictEqual(document.getElementById('cs-delivery-slip-date').value, todayValue())
   assert.deepStrictEqual([...document.querySelectorAll('#cs-delivery-list-title')].map((node) => node.textContent), ['確定した顧客'])
   assert.deepStrictEqual([...document.querySelectorAll('#cs-delivery-rows')].length, 1)
-  assert.deepStrictEqual([...document.querySelectorAll('thead th')].slice(0, 3).map((node) => node.textContent), ['チェック', '顧客名', '納品数'])
+  assert.deepStrictEqual([...document.querySelectorAll('thead th')].slice(0, 4).map((node) => node.textContent), ['チェック', '顧客名', '拠点名', '納品数'])
 
   document.getElementById('cs-delivery-slip-date').value = '2026-12-30'
   document.getElementById('cs-delivery-slip-date').dispatchEvent(new document.defaultView.Event('change', { bubbles: true }))
   await waitForPage()
   assert.deepStrictEqual(rowNames(document), ['顧客A', '顧客A', '顧客B'])
-  assert.deepStrictEqual([...document.querySelectorAll('#cs-delivery-rows tr')].map((row) => row.children[2].textContent), ['2', '1', '3'])
+  assert.deepStrictEqual([...document.querySelectorAll('#cs-delivery-rows tr')].map((row) => row.children[3].textContent), ['2', '1', '3'])
   assert.ok(!document.getElementById('cs-delivery-rows').textContent.includes('顧客C'))
 
   document.getElementById('cs-delivery-search').value = '顧客B'

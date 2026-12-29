@@ -40,17 +40,18 @@ class DeskAdminSwitcherSourceTest(unittest.TestCase):
         self.assertGreater(nav.rindex('id="sizesheet-open"'), nav.rindex('指南ビデオ'))
         self.assertIn("manageusers:owner||manage", switcher)
         self.assertIn("'customer-data':owner", switcher)
-        self.assertIn("customerids:owner||manage", switcher)
+        self.assertNotIn("customerids:owner||manage", switcher)
         self.assertIn("repair:owner", switcher)
         self.assertIn('/customer-contracts?page=customer-data', switcher)
-        self.assertIn('/customer-accounts', switcher)
+        self.assertNotIn("['customerids','顧客ID管理'", switcher)
         self.assertIn('/?module=desk&open=manageusers', switcher)
         self.assertIn("if(!(currentUser?.manage||currentUser?.role==='owner'))return;", account)
         self.assertIn("ssNav.hidden=!['owner','floor2','floor3'].includes(role)", account)
         self.assertNotIn('syncDeskSettings', account)
-        self.assertIn('/account.js?v=20261230_desk_admin', index)
-        self.assertIn('/account.css?v=20261230_desk_admin', index)
-        self.assertIn('/workspace-switcher.js?v=20261230_desk_admin', index)
+        self.assertIn('/account.js?v=20261230_subcontractors', index)
+        self.assertIn('/account.css?v=20261230_subcontractors', index)
+        self.assertIn('/users-admin.js?v=20261230_subcontractors', index)
+        self.assertIn('/workspace-switcher.js?v=20261230_subcontractors', index)
 
     def test_server_permissions_unchanged(self):
         server = (ROOT / 'server.py').read_text(encoding='utf-8')
@@ -78,7 +79,7 @@ class DeskAdminSwitcherDomTest(unittest.TestCase):
         self.assertIn('ok', result.stdout)
 
     def test_javascript_syntax(self):
-        for name in ('workspace-switcher.js', 'account.js'):
+        for name in ('workspace-switcher.js', 'account.js', 'users-admin.js'):
             js = subprocess.run(
                 ['node', '--check', str(ROOT / name)],
                 cwd=ROOT,

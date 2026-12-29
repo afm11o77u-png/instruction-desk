@@ -172,6 +172,13 @@ CREATE TABLE IF NOT EXISTS customer_delivery_flags(
   customer_id INTEGER
 );
 CREATE INDEX IF NOT EXISTS customer_delivery_flags_customer ON customer_delivery_flags(customer_id);
+CREATE TABLE IF NOT EXISTS site_delivery_flags(
+  customer_id INTEGER NOT NULL,
+  site_id TEXT NOT NULL,
+  factory_auth_code TEXT NOT NULL DEFAULT '',
+  copy_flag INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(customer_id, site_id)
+);
 """
 
 
@@ -187,7 +194,7 @@ def initialize(path, rental_path=None, inbound_path=None):
         c.executescript(SCHEMA)
         _upgrade_records(c)
         _upgrade_scope_tables(c)
-        _upgrade_delivery_flags(c)
+        _upgrade_delivery_flags(c, rental_path)
         c.execute(
             'CREATE INDEX IF NOT EXISTS records_open ON records(cancelled, confirmed, direction, customer_id, id)'
         )
@@ -681,7 +688,7 @@ def _upgrade_scope_tables(conn):
         )
 
 
-def _upgrade_delivery_flags(conn):
+def _upgrade_delivery_flags(conn, rental_path=None):
     conn.execute(
         '''CREATE TABLE IF NOT EXISTS customer_delivery_flags(
           customer_code TEXT PRIMARY KEY,
@@ -693,9 +700,20 @@ def _upgrade_delivery_flags(conn):
     conn.execute(
         'CREATE INDEX IF NOT EXISTS customer_delivery_flags_customer ON customer_delivery_flags(customer_id)'
     )
+    conn.execute(
+        '''CREATE TABLE IF NOT EXISTS site_delivery_flags(
+          customer_id INTEGER NOT NULL,
+          site_id TEXT NOT NULL,
+          factory_auth_code TEXT NOT NULL DEFAULT '',
+          copy_flag INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY(customer_id, site_id)
+        )'''
+    )
     columns = _columns(conn, 'confirmations')
     if columns and 'customer_code' not in columns:
         conn.execute("ALTER TABLE confirmations ADD COLUMN customer_code TEXT NOT NULL DEFAULT ''")
+    if rental_path:
+        _migrate_customer_flags_to_sites(conn, rental_path)
 
 
 def _ensure_open_unique_index(conn):
@@ -2955,11 +2973,13 @@ IMPORT_COLUMNS = ('顧客コード', '認証コード_顧客', '納品書複写�
 
 
 def factory_auth_of(user):
-    return _text(_user_field(user, 'factory_auth_code', ''))
+    import subcontractors
+    return subcontractors.responsible_factory(_user_field(user, 'factory_auth_code', ''))
 
 
 def responsible_factory(factory_auth_code):
-    return _text(factory_auth_code)
+    import subcontractors
+    return subcontractors.responsible_factory(factory_auth_code)
 
 
 def can_manage_delivery_flags(user):
@@ -3080,7 +3100,7 @@ def parse_customer_delivery_import(payload):
             continue
         parsed.append(dict(
             customer_code=code,
-            factory_auth_code=_text(raw.get('認証コード_顧客') if '認証コード_顧客' in raw else raw.get('factory_auth_code')),
+            factory_auth_code=responsible_factory(raw.get('認証コード_顧客') if '認証コード_顧客' in raw else raw.get('factory_auth_code')),
             copy_flag=_copy_flag_value(raw.get('納品書複写フラグ') if '納品書複写フラグ' in raw else raw.get('copy_flag')),
         ))
     return parsed
@@ -3095,7 +3115,9 @@ def _rental_code_maps(rental_path):
     try:
         names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if 'legacy_import_customer_map' in names:
-            for row in conn.execute('SELECT old_code, customer_id FROM legacy_import_customer_map'):
+            cols = {row[1] for row in conn.execute('PRAGMA table_info(legacy_import_customer_map)')}
+            site_sql = ', site_id' if 'site_id' in cols else ", '' AS site_id"
+            for row in conn.execute('SELECT old_code, customer_id' + site_sql + ' FROM legacy_import_customer_map'):
                 code = _text(row['old_code'])
                 ident = _int_or_none(row['customer_id'])
                 if not code or ident is None:
@@ -3118,6 +3140,112 @@ def _rental_code_maps(rental_path):
     finally:
         conn.close()
     return by_id, by_code
+
+
+def _rental_code_sites(rental_path):
+    found = {}
+    conn = _readonly(rental_path)
+    if conn is None:
+        return found
+    try:
+        names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if 'legacy_import_customer_map' in names:
+            cols = {row[1] for row in conn.execute('PRAGMA table_info(legacy_import_customer_map)')}
+            site_sql = ', site_id' if 'site_id' in cols else ", '' AS site_id"
+            for row in conn.execute('SELECT old_code, customer_id' + site_sql + ' FROM legacy_import_customer_map'):
+                code = _text(row['old_code'])
+                ident = _int_or_none(row['customer_id'])
+                if not code or ident is None:
+                    continue
+                found[code] = (ident, _text(row['site_id']) if 'site_id' in row.keys() else '')
+        if 'wearer_legacy' in names and 'wearers' in names:
+            wearer_cols = {row[1] for row in conn.execute('PRAGMA table_info(wearers)')}
+            site_sql = ', w.site_id AS site_id' if 'site_id' in wearer_cols else ", '' AS site_id"
+            for row in conn.execute(
+                'SELECT w.customer_id AS customer_id, l.old_customer_code AS old_customer_code' + site_sql +
+                ' FROM wearer_legacy l JOIN wearers w ON w.id=l.wearer_id'
+            ):
+                code = _text(row['old_customer_code'])
+                ident = _int_or_none(row['customer_id'])
+                if not code or ident is None:
+                    continue
+                current = found.get(code)
+                site_id = _text(row['site_id']) if 'site_id' in row.keys() else ''
+                if current is None:
+                    found[code] = (ident, site_id)
+                elif not current[1] and site_id:
+                    found[code] = (current[0] or ident, site_id)
+    except sqlite3.Error:
+        return found
+    finally:
+        conn.close()
+    return found
+
+
+def _save_site_delivery_flag(conn, customer_id, site_id, factory_auth_code, copy_flag):
+    ident = _int_or_none(customer_id)
+    site = _text(site_id)
+    if ident is None or not site:
+        return
+    conn.execute(
+        'INSERT INTO site_delivery_flags(customer_id,site_id,factory_auth_code,copy_flag) VALUES(?,?,?,?) '
+        'ON CONFLICT(customer_id, site_id) DO UPDATE SET '
+        'factory_auth_code=excluded.factory_auth_code, copy_flag=excluded.copy_flag',
+        (ident, site, responsible_factory(factory_auth_code), 1 if _copy_flag_value(copy_flag) == 1 else 0),
+    )
+
+
+def _migrate_customer_flags_to_sites(conn, rental_path):
+    targets = _rental_code_sites(rental_path)
+    if not targets:
+        _attach_flag_customer_ids(conn, rental_path)
+        return
+    rows = conn.execute(
+        'SELECT customer_code, factory_auth_code, copy_flag, customer_id FROM customer_delivery_flags'
+    ).fetchall()
+    for row in rows:
+        code = _text(row['customer_code'])
+        mapped = targets.get(code)
+        ident = mapped[0] if mapped else _int_or_none(row['customer_id'])
+        site_id = mapped[1] if mapped else ''
+        factory = responsible_factory(row['factory_auth_code'])
+        flag = 1 if int(row['copy_flag'] or 0) == 1 else 0
+        if ident is not None and _int_or_none(row['customer_id']) != ident:
+            conn.execute(
+                'UPDATE customer_delivery_flags SET customer_id=? WHERE customer_code=?',
+                (ident, code),
+            )
+        if ident is not None and site_id:
+            existing = conn.execute(
+                'SELECT customer_id FROM site_delivery_flags WHERE customer_id=? AND site_id=?',
+                (ident, site_id),
+            ).fetchone()
+            if not existing:
+                _save_site_delivery_flag(conn, ident, site_id, factory, flag)
+            conn.execute('DELETE FROM customer_delivery_flags WHERE customer_code=?', (code,))
+        else:
+            conn.execute(
+                'UPDATE customer_delivery_flags SET factory_auth_code=?, copy_flag=? WHERE customer_code=?',
+                (factory, flag, code),
+            )
+
+
+def remap_factory_auth_code(path, old_code, new_code):
+    previous = responsible_factory(old_code)
+    nxt = responsible_factory(new_code)
+    if not previous or previous == nxt:
+        return
+    with closing(_connect(path)) as conn:
+        _upgrade_delivery_flags(conn)
+        conn.execute(
+            'UPDATE site_delivery_flags SET factory_auth_code=? WHERE factory_auth_code=?',
+            (nxt, previous),
+        )
+        conn.execute(
+            'UPDATE customer_delivery_flags SET factory_auth_code=? WHERE factory_auth_code=?',
+            (nxt, previous),
+        )
+        conn.commit()
 
 
 def _customer_code_for_id(rental_path, customer_id):
@@ -3151,10 +3279,27 @@ def save_customer_delivery_flag(path, customer_code, factory_auth_code='', copy_
     factory = responsible_factory(factory_auth_code)
     flag = 1 if _copy_flag_value(copy_flag) == 1 else 0
     ident = _int_or_none(customer_id)
+    site_id = ''
     with closing(_connect(path)) as conn:
-        _upgrade_delivery_flags(conn)
-        if ident is None and rental_path:
+        _upgrade_delivery_flags(conn, rental_path)
+        mapped = _rental_code_sites(rental_path).get(code) if rental_path else None
+        if mapped:
+            ident = ident or mapped[0]
+            site_id = mapped[1]
+        elif ident is None and rental_path:
             ident = _rental_code_maps(rental_path)[1].get(code)
+        if ident is not None and site_id:
+            _save_site_delivery_flag(conn, ident, site_id, factory, flag)
+            conn.execute('DELETE FROM customer_delivery_flags WHERE customer_code=?', (code,))
+            conn.commit()
+            return dict(
+                customer_code=code,
+                factory_auth_code=factory,
+                copy_flag=flag,
+                customer_id=ident,
+                site_id=site_id,
+                own_branch=factory == OWN_BRANCH_FACTORY,
+            )
         conn.execute(
             'INSERT INTO customer_delivery_flags(customer_code,factory_auth_code,copy_flag,customer_id) '
             'VALUES(?,?,?,?) '
@@ -3173,6 +3318,7 @@ def save_customer_delivery_flag(path, customer_code, factory_auth_code='', copy_
             factory_auth_code=_text(row['factory_auth_code']),
             copy_flag=int(row['copy_flag'] or 0),
             customer_id=_int_or_none(row['customer_id']),
+            site_id='',
             own_branch=responsible_factory(row['factory_auth_code']) == OWN_BRANCH_FACTORY,
         )
 
@@ -3183,32 +3329,51 @@ def import_customer_delivery_flags(path, user, payload, rental_path=None):
     rows = parse_customer_delivery_import(payload)
     saved = []
     with closing(_connect(path)) as conn:
-        _upgrade_delivery_flags(conn)
+        _upgrade_delivery_flags(conn, rental_path)
+        targets = _rental_code_sites(rental_path)
         _by_id, by_code = _rental_code_maps(rental_path)
         for row in rows:
-            ident = by_code.get(row['customer_code'])
-            conn.execute(
-                'INSERT INTO customer_delivery_flags(customer_code,factory_auth_code,copy_flag,customer_id) '
-                'VALUES(?,?,?,?) '
-                'ON CONFLICT(customer_code) DO UPDATE SET '
-                'factory_auth_code=excluded.factory_auth_code, copy_flag=excluded.copy_flag, '
-                'customer_id=COALESCE(excluded.customer_id, customer_delivery_flags.customer_id)',
-                (row['customer_code'], row['factory_auth_code'], row['copy_flag'], ident),
-            )
+            factory = responsible_factory(row['factory_auth_code'])
+            mapped = targets.get(row['customer_code'])
+            ident = mapped[0] if mapped else by_code.get(row['customer_code'])
+            site_id = mapped[1] if mapped else ''
+            if ident is not None and site_id:
+                _save_site_delivery_flag(conn, ident, site_id, factory, row['copy_flag'])
+                conn.execute('DELETE FROM customer_delivery_flags WHERE customer_code=?', (row['customer_code'],))
+            else:
+                conn.execute(
+                    'INSERT INTO customer_delivery_flags(customer_code,factory_auth_code,copy_flag,customer_id) '
+                    'VALUES(?,?,?,?) '
+                    'ON CONFLICT(customer_code) DO UPDATE SET '
+                    'factory_auth_code=excluded.factory_auth_code, copy_flag=excluded.copy_flag, '
+                    'customer_id=COALESCE(excluded.customer_id, customer_delivery_flags.customer_id)',
+                    (row['customer_code'], factory, row['copy_flag'], ident),
+                )
             saved.append(dict(
                 customer_code=row['customer_code'],
-                factory_auth_code=row['factory_auth_code'],
+                factory_auth_code=factory,
                 copy_flag=row['copy_flag'],
-                own_branch=row['factory_auth_code'] == OWN_BRANCH_FACTORY,
+                customer_id=ident,
+                site_id=site_id,
+                own_branch=factory == OWN_BRANCH_FACTORY,
             ))
         _attach_flag_customer_ids(conn, rental_path)
         conn.commit()
     return dict(ok=True, count=len(saved), rows=saved)
 
 
-def _flag_for_confirmation(conn, confirmation, rental_path=None):
-    code = _text(confirmation['customer_code']) if 'customer_code' in confirmation.keys() else ''
-    ident = _int_or_none(confirmation['customer_id'])
+def _flag_for_site(conn, customer_id, site_id, rental_path=None, customer_code=''):
+    ident = _int_or_none(customer_id)
+    site = _text(site_id)
+    if ident is not None and site:
+        row = conn.execute(
+            'SELECT customer_id, site_id, factory_auth_code, copy_flag FROM site_delivery_flags '
+            'WHERE customer_id=? AND site_id=?',
+            (ident, site),
+        ).fetchone()
+        if row:
+            return row
+    code = _text(customer_code)
     if not code and ident is not None:
         mapped = conn.execute(
             'SELECT customer_code FROM customer_delivery_flags WHERE customer_id=? ORDER BY customer_code LIMIT 1',
@@ -3218,13 +3383,26 @@ def _flag_for_confirmation(conn, confirmation, rental_path=None):
             code = _text(mapped['customer_code'])
     if not code:
         code = _customer_code_for_id(rental_path, ident)
-    if not code:
-        return None
-    row = conn.execute(
-        'SELECT customer_code, factory_auth_code, copy_flag, customer_id FROM customer_delivery_flags WHERE customer_code=?',
-        (code,),
-    ).fetchone()
-    return row
+    if code:
+        row = conn.execute(
+            'SELECT customer_code, factory_auth_code, copy_flag, customer_id FROM customer_delivery_flags WHERE customer_code=?',
+            (code,),
+        ).fetchone()
+        if row:
+            return row
+    if ident is not None:
+        return conn.execute(
+            'SELECT customer_code, factory_auth_code, copy_flag, customer_id FROM customer_delivery_flags '
+            'WHERE customer_id=? ORDER BY customer_code LIMIT 1',
+            (ident,),
+        ).fetchone()
+    return None
+
+
+def _flag_for_confirmation(conn, confirmation, rental_path=None, site_id=''):
+    ident = _int_or_none(confirmation['customer_id'])
+    code = _text(confirmation['customer_code']) if 'customer_code' in confirmation.keys() else ''
+    return _flag_for_site(conn, ident, site_id, rental_path, code)
 
 
 def _slip_allowed_for_user(user, flag_row):
@@ -3235,12 +3413,35 @@ def _slip_allowed_for_user(user, flag_row):
     return responsible_factory(flag_row['factory_auth_code']) == factory_auth_of(user)
 
 
+def _confirmation_sites(conn, confirmation_id):
+    rows = conn.execute(
+        'SELECT site_id, site_name, direction FROM records '
+        'WHERE confirmation_id=? AND cancelled=0 ORDER BY id',
+        (confirmation_id,),
+    ).fetchall()
+    grouped = []
+    seen = {}
+    for row in rows:
+        site_id = _text(row['site_id']) if 'site_id' in row.keys() else ''
+        site_name = _text(row['site_name']) if 'site_name' in row.keys() else ''
+        if site_id not in seen:
+            seen[site_id] = dict(site_id=site_id, site_name=site_name, outbound_count=0)
+            grouped.append(seen[site_id])
+        elif site_name and not seen[site_id]['site_name']:
+            seen[site_id]['site_name'] = site_name
+        if _text(row['direction']) == '出荷':
+            seen[site_id]['outbound_count'] += 1
+    if not grouped:
+        grouped.append(dict(site_id='', site_name='', outbound_count=0))
+    return grouped
+
+
 def delivery_slips(path, user, delivery_date=None, rental_path=None):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
     day = _today() if delivery_date in (None, '') else _parse_record_date(delivery_date)
     with closing(_connect(path)) as conn:
-        _upgrade_delivery_flags(conn)
+        _upgrade_delivery_flags(conn, rental_path)
         _attach_flag_customer_ids(conn, rental_path)
         conn.commit()
         rows = conn.execute(
@@ -3250,18 +3451,21 @@ def delivery_slips(path, user, delivery_date=None, rental_path=None):
         ).fetchall()
         visible = []
         for row in rows:
-            flag_row = _flag_for_confirmation(conn, row, rental_path)
-            if not _slip_allowed_for_user(user, flag_row):
-                continue
-            visible.append(
-                dict(
-                    confirmation_id=row['id'],
-                    customer_id=_int_or_none(row['customer_id']),
-                    customer_name=_text(row['customer_name']),
-                    delivery_date=_text(row['delivery_date']),
-                    outbound_count=int(row['outbound_count'] or 0),
+            for site in _confirmation_sites(conn, row['id']):
+                flag_row = _flag_for_confirmation(conn, row, rental_path, site['site_id'])
+                if not _slip_allowed_for_user(user, flag_row):
+                    continue
+                visible.append(
+                    dict(
+                        confirmation_id=row['id'],
+                        customer_id=_int_or_none(row['customer_id']),
+                        customer_name=_text(row['customer_name']),
+                        site_id=site['site_id'],
+                        site_name=site['site_name'],
+                        delivery_date=_text(row['delivery_date']),
+                        outbound_count=int(site['outbound_count'] or 0),
+                    )
                 )
-            )
         return dict(
             delivery_date=day,
             today=_today(),
@@ -3269,32 +3473,40 @@ def delivery_slips(path, user, delivery_date=None, rental_path=None):
         )
 
 
-def delivery_slip_detail(path, user, confirmation_id, rental_path=None):
+def delivery_slip_detail(path, user, confirmation_id, rental_path=None, site_id=None):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
     ident = _int_or_none(confirmation_id)
     if ident is None:
         raise ValueError('確定を確認してください。')
+    site = None if site_id is None else _text(site_id)
     with closing(_connect(path)) as conn:
-        _upgrade_delivery_flags(conn)
+        _upgrade_delivery_flags(conn, rental_path)
         confirmation = conn.execute('SELECT * FROM confirmations WHERE id=?', (ident,)).fetchone()
         if not confirmation:
             raise ValueError('確定を確認してください。')
-        flag_row = _flag_for_confirmation(conn, confirmation, rental_path)
+        sites = _confirmation_sites(conn, ident)
+        if site is None:
+            site = sites[0]['site_id'] if len(sites) == 1 else None
+        if site is None:
+            raise ValueError('拠点を確認してください。')
+        chosen = next((item for item in sites if item['site_id'] == site), None)
+        if chosen is None:
+            raise ValueError(SLIP_NOT_ALLOWED)
+        flag_row = _flag_for_confirmation(conn, confirmation, rental_path, site)
         if not _slip_allowed_for_user(user, flag_row):
             raise ValueError(SLIP_NOT_ALLOWED)
         records = conn.execute(
-            'SELECT barcode, department, wearer_name, product_name, size, direction '
+            'SELECT barcode, department, wearer_name, product_name, size, direction, site_id '
             'FROM records WHERE confirmation_id=? AND cancelled=0 ORDER BY id',
             (ident,),
         ).fetchall()
-        return dict(
-            confirmation_id=confirmation['id'],
-            customer_id=_int_or_none(confirmation['customer_id']),
-            customer_name=_text(confirmation['customer_name']),
-            delivery_date=_text(confirmation['delivery_date']),
-            outbound_count=int(confirmation['outbound_count'] or 0),
-            rows=[
+        detail_rows = []
+        for row in records:
+            row_site = _text(row['site_id']) if 'site_id' in row.keys() else ''
+            if row_site != site:
+                continue
+            detail_rows.append(
                 dict(
                     barcode=_text(row['barcode']),
                     department=_text(row['department']) if 'department' in row.keys() else '',
@@ -3303,8 +3515,64 @@ def delivery_slip_detail(path, user, confirmation_id, rental_path=None):
                     size=_text(row['size']),
                     direction=_text(row['direction']),
                 )
-                for row in records
-            ],
+            )
+        return dict(
+            confirmation_id=confirmation['id'],
+            customer_id=_int_or_none(confirmation['customer_id']),
+            customer_name=_text(confirmation['customer_name']),
+            site_id=site,
+            site_name=chosen['site_name'],
+            delivery_date=_text(confirmation['delivery_date']),
+            outbound_count=int(chosen['outbound_count'] or 0),
+            rows=detail_rows,
+        )
+
+
+def save_site_delivery_setting(path, user, customer_id, site_id, factory_auth_code='', copy_flag=0):
+    if not can_manage_delivery_flags(user):
+        raise PermissionError('利用者管理の権限が必要です。')
+    ident = _int_or_none(customer_id)
+    site = _text(site_id)
+    if ident is None or not site:
+        raise ValueError('顧客と拠点を確認してください。')
+    factory = responsible_factory(factory_auth_code)
+    flag = 1 if _copy_flag_value(copy_flag) == 1 else 0
+    with closing(_connect(path)) as conn:
+        _upgrade_delivery_flags(conn)
+        _save_site_delivery_flag(conn, ident, site, factory, flag)
+        conn.commit()
+        row = conn.execute(
+            'SELECT customer_id, site_id, factory_auth_code, copy_flag FROM site_delivery_flags '
+            'WHERE customer_id=? AND site_id=?',
+            (ident, site),
+        ).fetchone()
+        return dict(
+            customer_id=ident,
+            site_id=site,
+            factory_auth_code=_text(row['factory_auth_code']),
+            copy_flag=int(row['copy_flag'] or 0),
+            own_branch=responsible_factory(row['factory_auth_code']) == OWN_BRANCH_FACTORY,
+        )
+
+
+def site_delivery_setting(path, user, customer_id, site_id, rental_path=None):
+    if not can_manage_delivery_flags(user):
+        raise PermissionError('利用者管理の権限が必要です。')
+    ident = _int_or_none(customer_id)
+    site = _text(site_id)
+    if ident is None or not site:
+        raise ValueError('顧客と拠点を確認してください。')
+    with closing(_connect(path)) as conn:
+        _upgrade_delivery_flags(conn, rental_path)
+        flag_row = _flag_for_site(conn, ident, site, rental_path)
+        factory = responsible_factory(flag_row['factory_auth_code']) if flag_row else ''
+        copy_flag = int(flag_row['copy_flag'] or 0) if flag_row else 0
+        return dict(
+            customer_id=ident,
+            site_id=site,
+            factory_auth_code=factory,
+            copy_flag=copy_flag,
+            own_branch=factory == OWN_BRANCH_FACTORY,
         )
 
 

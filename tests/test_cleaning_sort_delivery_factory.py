@@ -228,7 +228,7 @@ class CleaningSortDeliveryFactoryTest(unittest.TestCase):
             cleaning_sort.delivery_slip_detail(self.sort, self.factory_a, allowed['confirmation']['id'], self.rental)
         js = (ROOT / 'cleaning-sort-delivery-slips.js').read_text(encoding='utf-8')
         self.assertIn('printRows(listRows)', js)
-        self.assertIn("printRows(listRows.filter((row) => ids.has(row.confirmation_id)))", js)
+        self.assertIn('printRows(listRows.filter((row) => keys.has(rowKey(row))))', js)
 
     def test_user_management_can_set_factory_assignment(self):
         handler = _AuthHandler(self.owner)
@@ -239,46 +239,32 @@ class CleaningSortDeliveryFactoryTest(unittest.TestCase):
             'factory_auth_code': 'FA',
         }, self.desk_conn)
         self.assertEqual(code, 200, created)
-        self.assertNotIn('password', created)
-        self.desk_conn.commit()
-        listed = handler.auth_get('/api/users', self.desk_conn)[1]
-        staff = next(row for row in listed if row['login'] == 'staff@example.com')
-        self.assertEqual(staff['factory_auth_code'], 'FA')
-        self.assertNotIn('password', staff)
-        code, updated = handler.auth_post('/api/users/update', {
-            'id': staff['id'],
-            'version': staff['version'],
-            'name': staff['name'],
-            'role': 'floor',
-            'active': 1,
-            'factory_auth_code': '',
-        }, self.desk_conn)
-        self.assertEqual(code, 200, updated)
         self.desk_conn.commit()
         listed = handler.auth_get('/api/users', self.desk_conn)[1]
         staff = next(row for row in listed if row['login'] == 'staff@example.com')
         self.assertEqual(staff['factory_auth_code'], '')
-        code, factory = handler.auth_post('/api/users/create-factory', {
+        import subcontractors
+        created_sub = subcontractors.create(self.desk_conn, self.owner, {
+            'name': '工場A',
+            'auth_code': 'fa',
             'login': 'FACTORYA',
-            'factory_auth_code': 'FA',
             'password': 'factory-pass-1',
-        }, self.desk_conn)
-        self.assertEqual(code, 200, factory)
+            'permission': 'slips',
+        })
         self.desk_conn.commit()
-        self.assertEqual(factory['login'], 'FACTORYA')
-        self.assertEqual(factory['factory_auth_code'], 'FA')
-        self.assertNotIn('password', factory)
-        self.assertNotIn('temporary', factory)
+        self.assertEqual(created_sub['auth_code'], 'FA')
+        self.assertNotIn('password', created_sub)
+        listed = handler.auth_get('/api/users', self.desk_conn)[1]
+        self.assertFalse(any(row['login'] == 'FACTORYA' for row in listed))
         stored = self.desk_conn.execute('SELECT password, factory_auth_code FROM users WHERE login=?', ('FACTORYA',)).fetchone()
         self.assertEqual(stored['factory_auth_code'], 'FA')
         self.assertNotEqual(stored['password'], 'factory-pass-1')
         audit = ' '.join(row['action'] + row['target'] for row in self.desk_conn.execute('SELECT action, target FROM audit'))
         self.assertNotIn('factory-pass-1', audit)
-        account = (ROOT / 'account.js').read_text(encoding='utf-8')
-        self.assertIn('所属工場', account)
-        self.assertIn('/api/users/create-factory', account)
-        self.assertIn('createfactory', account)
-        self.assertNotIn('password', factory)
+        account = (ROOT / 'users-admin.js').read_text(encoding='utf-8')
+        self.assertNotIn('所属工場', account)
+        self.assertNotIn('/api/users/create-factory', account)
+        self.assertIn('下請け先', account)
 
     def test_previous_delivery_slip_shape_remains(self):
         html = (ROOT / 'cleaning-sort-delivery-slips.html').read_text(encoding='utf-8')
