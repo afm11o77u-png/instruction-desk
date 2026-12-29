@@ -91,9 +91,11 @@ class AdminOwnerPowerTest(unittest.TestCase):
 
     def test_admin_menu_nav_stays_owner_only_in_account_js(self):
         acct = (ROOT / 'account.js').read_text(encoding='utf-8')
-        self.assertIn("repairNav.hidden=role!=='owner'", acct)
-        self.assertIn("memoNav.hidden=role!=='owner'", acct)
-        self.assertIn("customerData.hidden=role!=='owner'", acct)
+        switcher = (ROOT / 'workspace-switcher.js').read_text(encoding='utf-8')
+        self.assertIn("repair:owner", switcher)
+        self.assertIn("memo:owner", switcher)
+        self.assertIn("'customer-data':owner", switcher)
+        self.assertIn("return role==='owner'&&['repair','stockmemo','memo','procedure','olddata'].includes(key)", acct)
         self.assertIn("nsNav.hidden=!hasOwnerPower(currentUser)", acct)
 
 

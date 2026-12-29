@@ -36,9 +36,10 @@ class SidebarLogoBesideGenreTest(unittest.TestCase):
     def test_footer_has_no_logo_or_logout_brand_row(self):
         aside = _aside()
         footer = aside[aside.index('id="sidebarfooter"'):]
-        self.assertIn('id="desksettings"', footer)
-        self.assertIn('id="manageusers"', footer)
-        self.assertIn('id="repair-open"', footer)
+        self.assertNotIn('id="desksettings"', footer)
+        self.assertNotIn('id="manageusers"', footer)
+        self.assertNotIn('id="repair-open"', footer)
+        self.assertNotIn('id="sizesheet-open"', footer)
         self.assertNotIn('logo.jpg', footer)
         self.assertNotIn('mascots.png', footer)
         self.assertNotIn('id="logoutrow"', footer)
