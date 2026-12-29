@@ -2,6 +2,7 @@
 """クリーニング仕分けの動作確認用データを作る・元に戻す。
 
   py -3 -X utf8 tools/seed_cleaning_sort_demo.py [--inbound 30] [--outbound 20]
+      [--demo-flags 60] [--demo-returns 60] [--demo-deletes 60]
   py -3 -X utf8 tools/seed_cleaning_sort_demo.py restore
 
 既存バーコードについては件数とエラーの種類だけを表示する。
@@ -11,6 +12,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import io
+import itertools
 import json
 import logging
 import os
@@ -64,12 +66,18 @@ def demo_code(number):
     return 'DEMO%05d' % number
 
 
-FLAG_CODES = [demo_code(i) for i in range(1, 9)]
-RETURN_CODES = [demo_code(i) for i in range(9, 12)]
-DELETE_CODES = [demo_code(i) for i in range(12, 15)]
+DEMO_CODE_RE = re.compile(r'^DEMO\d{5,}$')
+DEMO_COUNT = 60
+CONTRACT_QTY = 17
 SLIP_CODES = [demo_code(i) for i in range(15, 17)]
 OPEN_CODES = [demo_code(17)]
-DEMO_CODES = FLAG_CODES + RETURN_CODES + DELETE_CODES + SLIP_CODES + OPEN_CODES
+FIXED_CODES = SLIP_CODES + OPEN_CODES
+# 拠点A・Bが交互になる着用者の割り当て順。
+WEARER_ORDER = (0, 2, 1, 3)
+
+
+def is_demo_code(code):
+    return bool(DEMO_CODE_RE.match(code or ''))
 
 
 class DemoError(Exception):
@@ -276,7 +284,7 @@ def restore(folder, ask=input):
 # ---- 確認用データ ----
 
 class Seeder:
-    def __init__(self, folder, report, rng=None):
+    def __init__(self, folder, report, rng=None, demo_counts=(DEMO_COUNT, DEMO_COUNT, DEMO_COUNT)):
         import cleaning_sort
         import common_contracts
         import common_customers
@@ -304,6 +312,9 @@ class Seeder:
         self.today = datetime.now().strftime('%Y-%m-%d')
         self.desk = None
         self.group = '既存'
+        self.demo_counts = demo_counts
+        self.demo_plan = {}
+        self.demo_codes = set(FIXED_CODES)
 
     def prepare(self):
         if not self.stock.is_file():
@@ -405,10 +416,10 @@ class Seeder:
         changed = not profile['version']
         if not any(k.get('id') == CONTRACT_KEY for k in rows):
             rows.append(dict(
-                id=CONTRACT_KEY, name='テスト契約', kind='個人レンタル', default_qty=len(DEMO_CODES),
+                id=CONTRACT_KEY, name='テスト契約', kind='個人レンタル', default_qty=CONTRACT_QTY,
                 active=True, service_type='レンタル', start_date=self.today,
                 uniforms=[dict(id='demo-cleaning-uniform', customer_product_id=handle_id, product_id=product_id,
-                               default_qty=len(DEMO_CODES), active=True)],
+                               default_qty=CONTRACT_QTY, active=True)],
             ))
             changed = True
         departments = cfg.setdefault('departments', [])
@@ -471,7 +482,8 @@ class Seeder:
             wearers.append(wearer)
 
         loaned = {loan['unit_id'] for loan in self.cs.rental_snapshot(self.rental)['loans']}
-        for number, code in enumerate(DEMO_CODES):
+
+        def issue(code, index):
             found = self.lookup(code)
             if found and found['customer_id'] != cid:
                 raise DemoError('DEMO_BARCODE_CONFLICT')
@@ -479,15 +491,60 @@ class Seeder:
                 entity='unit', customer_id=cid, barcode=code, customer_product_id=handle_id, size=SIZE, status='待機',
             ))
             if unit not in loaned and not (found and found['deleted']):
-                save(dict(entity='loan', action='issue', unit_id=unit, wearer_id=wearers[number % len(wearers)],
+                save(dict(entity='loan', action='issue', unit_id=unit,
+                          wearer_id=wearers[WEARER_ORDER[index % len(WEARER_ORDER)]],
                           contract_id=contract_id, issued_date=self.today))
+
+        for number, code in enumerate(FIXED_CODES):
+            issue(code, number)
+
+        done, used, taken = self.demo_progress(cid)
+        free = (code for code in map(demo_code, itertools.count(1)) if code not in taken)
+        for kind, target in zip(('flags', 'returns', 'deletes'), self.demo_counts):
+            start = len(done[kind])
+            codes = []
+            for index in range(start, target):
+                code = next(free)
+                issue(code, index)
+                codes.append(code)
+            used.update(codes)
+            self.demo_plan[kind] = (start, codes)
+        self.demo_codes = used | set(FIXED_CODES)
+        demo_codes = sorted(self.demo_codes, key=lambda code: int(code[4:]))
 
         self.report.demo_lines.append(f'架空データ: {CUSTOMER_NAME}（{CUSTOMER_CODE}）')
         self.report.demo_lines.append('拠点: ' + '、'.join(name for _id, name in SITES))
         self.report.demo_lines.append('部署: ' + '、'.join(name for _id, name in DEPARTMENTS))
         self.report.demo_lines.append('着用者: ' + '、'.join(name for _code, name, _i in WEARERS))
-        self.report.demo_lines.append(f'バーコード: {DEMO_CODES[0]}〜{DEMO_CODES[-1]}（{len(DEMO_CODES)}件）')
+        self.report.demo_lines.append(f'バーコード: {demo_codes[0]}〜{demo_codes[-1]}（{len(demo_codes)}件）')
         return cid, sites
+
+    def demo_progress(self, cid):
+        """一覧に出ている架空バーコードを種類ごとに数える。"""
+        with closing(self.cs._readonly(self.rental)) as conn:
+            rows = [row for row in conn.execute(
+                "SELECT barcode, customer_id, deleted FROM units WHERE barcode LIKE 'DEMO%'"
+            ) if is_demo_code(row['barcode'])]
+        taken = {row['barcode'] for row in rows} | set(FIXED_CODES)
+        units = {row['barcode']: int(row['deleted'] or 0) == 1 for row in rows if row['customer_id'] == cid}
+        done = dict(flags=set(), returns=set(), deletes=set())
+        with closing(self.cs._readonly(self.sort)) as conn:
+            done['flags'] = {row['barcode'] for row in conn.execute(
+                'SELECT barcode FROM factory_flags WHERE page_set_at IS NOT NULL') if row['barcode'] in units}
+            columns = {row[1] for row in conn.execute('PRAGMA table_info(deleted_records)')}
+            if {'action', 'acted_at'} <= columns:
+                for row in conn.execute(
+                    "SELECT barcode, action FROM deleted_records WHERE acted_at IS NOT NULL AND acted_at<>''"
+                ):
+                    kind = {'return': 'returns', 'delete': 'deletes'}.get(row['action'])
+                    if kind and row['barcode'] in units:
+                        done[kind].add(row['barcode'])
+            else:
+                for row in conn.execute('SELECT barcode FROM deleted_records'):
+                    code = row['barcode']
+                    if code in units:
+                        done['deletes' if units[code] else 'returns'].add(code)
+        return done, set(units), taken
 
     # 入荷・出荷・確定
 
@@ -537,10 +594,9 @@ class Seeder:
     def existing_candidates(self):
         snapshot = self.cs.rental_snapshot(self.rental)
         active = {loan['unit_id'] for loan in snapshot['loans'] if not loan['returned_date']}
-        demo = set(DEMO_CODES)
         codes = [
             unit['barcode'] for unit in snapshot['units']
-            if unit['id'] in active and unit['barcode'] not in demo
+            if unit['id'] in active and unit['barcode'] not in self.demo_codes
             and not unit['unreturned'] and not unit['relabel_needed']
         ]
         self.rng.shuffle(codes)
@@ -586,7 +642,7 @@ class Seeder:
             rows = self.cs.history(self.sort)['rows']
             pending_in = {r['barcode'] for r in rows if r['direction'] == '入荷' and r.get('customer_id') == cid}
             pending_out = {r['barcode'] for r in rows if r['direction'] == '出荷' and r.get('customer_id') == cid}
-            if pending_in <= set(DEMO_CODES) and pending_out <= pending_in:
+            if pending_in <= self.demo_codes and pending_out <= pending_in:
                 for code in sorted(pending_in - pending_out):
                     self.record('出荷', code, cid)
             else:
@@ -596,24 +652,31 @@ class Seeder:
         for code in OPEN_CODES:
             self.record('入荷', code, cid)
 
-        for code, status in zip(FLAG_CODES, FLAG_STATES):
+        start, codes = self.demo_plan['flags']
+        added = 0
+        for index, code in enumerate(codes, start):
+            status = FLAG_STATES[index % len(FLAG_STATES)]
             try:
                 self.cs.factory_flag_set(self.sort, self.rental, self.stock, self.desk, USER, code, status)
                 self.report.ok('工場フラグ')
-                self.report.demo_lines.append(f'工場フラグ {code}: {status}')
+                added += 1
             except Exception as error:
                 self.report.fail('工場フラグ', error)
             finally:
                 self.release()
+        self.report.demo_lines.append(f'工場フラグ: {start + added}件（今回追加 {added}件）')
 
-        for step, codes, fn, already in (
-            ('返却済にする', RETURN_CODES, self.cs.mark_returned, (self.cs.ALREADY_RETURNED, self.cs.RETURN_DELETED)),
-            ('バーコード削除', DELETE_CODES, self.cs.mark_deleted, (self.cs.ALREADY_DELETED,)),
+        for kind, step, fn, already in (
+            ('returns', '返却済にする', self.cs.mark_returned, (self.cs.ALREADY_RETURNED, self.cs.RETURN_DELETED)),
+            ('deletes', 'バーコード削除', self.cs.mark_deleted, (self.cs.ALREADY_DELETED,)),
         ):
+            start, codes = self.demo_plan[kind]
+            added = 0
             for code in codes:
                 try:
                     fn(self.sort, self.rental, self.stock, self.desk, USER, code)
                     self.report.ok(step)
+                    added += 1
                 except Exception as error:
                     if str(error) in already:
                         self.report.skip(step)
@@ -621,14 +684,15 @@ class Seeder:
                         self.report.fail(step, error)
                 finally:
                     self.release()
-            self.report.demo_lines.append(f'{step}: ' + '、'.join(codes))
+            self.report.demo_lines.append(f'{step}: {start + added}件（今回追加 {added}件）')
 
     def clear_scopes(self):
         self.cs.clear_inbound_customer(self.sort, USER)
         self.cs.clear_outbound_customer(self.sort, USER)
 
 
-def seed(folder, inbound=30, outbound=20, rng=None):
+def seed(folder, inbound=30, outbound=20, rng=None,
+         demo_flags=DEMO_COUNT, demo_returns=DEMO_COUNT, demo_deletes=DEMO_COUNT):
     report = Report()
     try:
         backup = create_backup(folder)
@@ -639,7 +703,7 @@ def seed(folder, inbound=30, outbound=20, rng=None):
     seeder = None
     try:
         with quiet():
-            seeder = Seeder(folder, report, rng)
+            seeder = Seeder(folder, report, rng, (demo_flags, demo_returns, demo_deletes))
             seeder.prepare()
             try:
                 cid, sites = seeder.ensure_demo()
@@ -662,13 +726,18 @@ def main(argv=None):
     parser.add_argument('action', nargs='?', default='seed', choices=('seed', 'restore'))
     parser.add_argument('--inbound', type=int, default=30, help='既存バーコードの入荷件数（既定 30）')
     parser.add_argument('--outbound', type=int, default=20, help='入荷のうち出荷する件数（既定 20）')
+    parser.add_argument('--demo-flags', type=int, default=DEMO_COUNT, help=f'工場フラグを設定する架空バーコードの件数（既定 {DEMO_COUNT}）')
+    parser.add_argument('--demo-returns', type=int, default=DEMO_COUNT, help=f'返却済にする架空バーコードの件数（既定 {DEMO_COUNT}）')
+    parser.add_argument('--demo-deletes', type=int, default=DEMO_COUNT, help=f'削除の印を付ける架空バーコードの件数（既定 {DEMO_COUNT}）')
     args = parser.parse_args(argv)
     if args.inbound < 0 or args.outbound < 0 or args.outbound > args.inbound:
         parser.error('件数は 0 以上で、出荷件数は入荷件数以下にしてください。')
+    if min(args.demo_flags, args.demo_returns, args.demo_deletes) < 0:
+        parser.error('架空データの件数は 0 以上にしてください。')
     try:
         if args.action == 'restore':
             return restore(data_dir())
-        return seed(data_dir(), args.inbound, args.outbound)
+        return seed(data_dir(), args.inbound, args.outbound, None, args.demo_flags, args.demo_returns, args.demo_deletes)
     except Exception as error:
         print(f'処理を中止しました。（{error_kind(error)}）')
         return 1
