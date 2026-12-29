@@ -39,23 +39,24 @@ class GeneralAdminSourceTest(unittest.TestCase):
         self.assertIn('class="brandlogo"', html)
         self.assertIn("['users','利用者管理'", js)
         self.assertLess(js.index("['users','利用者管理'"), js.index("['customer-data','顧客・契約のデータ管理'"))
-        self.assertLess(js.index("['customer-data','顧客・契約のデータ管理'"), js.index("['customerids','顧客ID管理'"))
-        self.assertLess(js.index("['customerids','顧客ID管理'"), js.index("['repair','管理・修正'"))
+        self.assertLess(js.index("['customer-data','顧客・契約のデータ管理'"), js.index("['repair','管理・修正'"))
         self.assertLess(js.index("['repair','管理・修正'"), js.index("['stockmemo','在庫メモ'"))
         self.assertLess(js.index("['stockmemo','在庫メモ'"), js.index("['memo','構想メモ'"))
         self.assertLess(js.index("['memo','構想メモ'"), js.index("['procedure','手順メモ'"))
         self.assertLess(js.index("['procedure','手順メモ'"), js.index("['olddata','旧データの取り出し方'"))
+        self.assertNotIn("['customerids','顧客ID管理'", js)
         self.assertIn("u.role==='owner'||!!u.manage", js)
         self.assertIn("/customer-contracts?page=customer-data&embed=1", js)
-        self.assertIn("/customer-accounts?embed=1", js)
+        self.assertNotIn("/customer-accounts?embed=1", js)
+        self.assertIn('/users-admin.js?v=20261230_ga_subcontractors', html)
         self.assertIn("['general-admin','総合管理','/general-admin','']", switcher)
         self.assertIn("'general-admin':owner||manage", switcher)
         self.assertIn("location.pathname==='/general-admin'", switcher)
         self.assertNotIn('/?module=desk&open=manageusers', switcher)
         self.assertIn("if path=='/general-admin':", server)
         self.assertIn("'/general-admin.js':'general-admin.js'", server)
-        self.assertIn('/general-admin.js?v=20261230_general_admin', html)
-        self.assertIn('/workspace-switcher.js?v=20261230_general_admin', html)
+        self.assertIn('/general-admin.js?v=20261230_ga_subcontractors', html)
+        self.assertIn('/workspace-switcher.js?v=20261230_ga_subcontractors', html)
         self.assertIn('/general-admin.css?v=20261230_ga_fullwidth', html)
         self.assertNotIn('/general-admin.css?v=20261230_general_admin', html)
 
@@ -94,9 +95,9 @@ class GeneralAdminSourceTest(unittest.TestCase):
     def test_existing_pages_still_served(self):
         server = (ROOT / 'server.py').read_text(encoding='utf-8')
         self.assertIn("'/customer-contracts':'request-web.html'", server)
-        self.assertIn("if path in ('/customer-accounts','/customer-accounts.js','/customer-accounts.css'):", server)
-        html = (ROOT / 'customer-accounts.html').read_text(encoding='utf-8')
-        self.assertIn('顧客ID管理', html)
+        self.assertIn("if path=='/customer-accounts':", server)
+        self.assertIn("/general-admin?page=users&tab=customers", server)
+        self.assertIn("if path in ('/customer-accounts.js','/customer-accounts.css'):", server)
         request_html = (ROOT / 'request-web.html').read_text(encoding='utf-8')
         self.assertIn('顧客・契約のデータ管理', request_html)
         self.assertIn("embed')==='1'", request_html)
@@ -116,7 +117,7 @@ class GeneralAdminDomTest(unittest.TestCase):
         self.assertIn('ok', result.stdout)
 
     def test_javascript_syntax(self):
-        for name in ('general-admin.js', 'workspace-switcher.js', 'account.js', 'memos.js', 'repair.js', 'customer-accounts.js'):
+        for name in ('general-admin.js', 'workspace-switcher.js', 'account.js', 'users-admin.js', 'memos.js', 'repair.js', 'customer-accounts.js'):
             js = subprocess.run(
                 ['node', '--check', str(ROOT / name)],
                 cwd=ROOT,

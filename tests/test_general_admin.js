@@ -14,7 +14,6 @@ const SWITCHER = fs.readFileSync(path.join(ROOT, 'workspace-switcher.js'), 'utf8
 const ITEMS = [
   ['users', '利用者管理'],
   ['customer-data', '顧客・契約のデータ管理'],
-  ['customerids', '顧客ID管理'],
   ['repair', '管理・修正'],
   ['stockmemo', '在庫メモ'],
   ['memo', '構想メモ'],
@@ -41,7 +40,7 @@ function expectedItems(user) {
   const owner = user.role === 'owner'
   const manage = !!user.manage
   return ITEMS.filter(([key]) => {
-    if (key === 'users' || key === 'customerids') return owner || manage
+    if (key === 'users') return owner || manage
     return owner
   }).map(([key]) => key)
 }
@@ -99,6 +98,8 @@ async function bootAdmin(user, url = 'http://127.0.0.1/general-admin') {
         if (pathName === '/api/me') return jsonResponse({ user, show_top_menu: false })
         if (pathName === '/api/users') return jsonResponse([])
         if (pathName === '/api/audit') return jsonResponse([])
+        if (pathName === '/api/customer-accounts') return jsonResponse({ customers: [], accounts: [] })
+        if (pathName === '/api/subcontractors') return jsonResponse({ rows: [] })
         if (pathName === '/api/orders') return jsonResponse([])
         if (pathName === '/api/templates/admin') return jsonResponse({ templates: [], users: [] })
         if (pathName === '/api/memos') {
@@ -139,7 +140,7 @@ async function bootAdmin(user, url = 'http://127.0.0.1/general-admin') {
     }
   `
   window.document.body.appendChild(inline)
-  for (const file of ['memos.js', 'repair.js', 'account.js', 'workspace-switcher.js', 'general-admin.js']) {
+  for (const file of ['memos.js', 'repair.js', 'users-admin.js', 'account.js', 'workspace-switcher.js', 'general-admin.js']) {
     const script = window.document.createElement('script')
     script.textContent = fs.readFileSync(path.join(ROOT, file), 'utf8')
     window.document.body.appendChild(script)
@@ -213,9 +214,8 @@ async function testMenuVisibility() {
 async function testOpenInline() {
   const { window } = await bootAdmin(dummyUser('owner'))
   const checks = [
-    ['users', () => window.document.getElementById('ga-content').textContent.includes('利用者管理') && window.document.getElementById('accounts')],
+    ['users', () => window.document.getElementById('ga-content').textContent.includes('利用者管理') && window.document.getElementById('accounts') && window.document.querySelector('[data-user-tab="employees"]') && window.document.querySelector('[data-user-tab="customers"]') && window.document.querySelector('[data-user-tab="subcontractors"]')],
     ['customer-data', () => window.document.querySelector('#ga-content iframe')?.getAttribute('src') === '/customer-contracts?page=customer-data&embed=1'],
-    ['customerids', () => window.document.querySelector('#ga-content iframe')?.getAttribute('src') === '/customer-accounts?embed=1'],
     ['repair', () => window.document.getElementById('ga-content').textContent.includes('管理・修正') && window.document.getElementById('repairdesk')],
     ['stockmemo', () => window.document.getElementById('ga-content').textContent.includes('在庫メモ')],
     ['memo', () => window.document.getElementById('ga-content').textContent.includes('構想メモ')],
@@ -239,8 +239,14 @@ async function testQueryAndDenied() {
   await waitFor(() => owner.window.document.getElementById('ga-content').textContent.includes('構想メモ'), 'page=memo')
   assert.strictEqual(owner.window.document.querySelector('#ga-menu a[aria-current="page"]').dataset.page, 'memo')
 
+  const customers = await bootAdmin(dummyUser('owner'), 'http://127.0.0.1/general-admin?page=users&tab=customers')
+  await waitFor(() => customers.window.document.querySelector('#ga-content #customer-new'), 'page=users&tab=customers で顧客')
+  assert.strictEqual(customers.window.document.querySelector('#ga-menu a[aria-current="page"]').dataset.page, 'users')
+  assert.ok(!customers.window.document.querySelector('#ga-menu a[data-page="customerids"]'))
+
   const reload = await bootAdmin(dummyUser('owner'), 'http://127.0.0.1/general-admin?page=customerids')
-  await waitFor(() => reload.window.document.querySelector('#ga-content iframe')?.getAttribute('src') === '/customer-accounts?embed=1', '再読み込みで顧客ID管理')
+  await waitFor(() => reload.window.document.getElementById('ga-content').textContent.includes('利用者管理'), '外した顧客ID管理は利用者管理へ')
+  assert.strictEqual(new URL(reload.window.location.href).searchParams.get('page'), 'users')
 
   const manage = await bootAdmin(dummyUser('sales', { manage: 1 }), 'http://127.0.0.1/general-admin?page=repair')
   await waitFor(() => manage.window.document.getElementById('ga-content').textContent.includes('利用者管理'), '権限のない項目は出ない')
@@ -341,12 +347,6 @@ async function testContentFillsRightPane() {
     ['customer-data', () => {
       const frame = window.document.createElement('iframe')
       frame.src = '/customer-contracts?page=customer-data&embed=1'
-      content.append(frame)
-      return frame
-    }],
-    ['customerids', () => {
-      const frame = window.document.createElement('iframe')
-      frame.src = '/customer-accounts?embed=1'
       content.append(frame)
       return frame
     }],

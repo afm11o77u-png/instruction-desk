@@ -13,8 +13,10 @@
   const DETAIL_ROWS = 6;
 
   let listRows = [];
-  let selectedId = null;
+  let selectedKey = null;
   let detail = null;
+  let customers = [];
+  let factories = [];
 
   function todayValue() {
     const now = new Date();
@@ -49,9 +51,13 @@
     return listRows.filter((row) => String(row.customer_name || '').includes(query));
   }
 
-  function checkedIds() {
-    return [...document.querySelectorAll('#cs-delivery-rows input[data-confirmation-id]:checked')]
-      .map((input) => Number(input.dataset.confirmationId));
+  function rowKey(row) {
+    return String(row.confirmation_id) + ':' + String(row.site_id || '');
+  }
+
+  function checkedKeys() {
+    return [...document.querySelectorAll('#cs-delivery-rows input[data-row-key]:checked')]
+      .map((input) => input.dataset.rowKey);
   }
 
   function renderList() {
@@ -59,9 +65,10 @@
     const empty = $('#cs-delivery-empty');
     const rows = visibleRows();
     body.innerHTML = rows.map((row) => (
-      '<tr class="cs-delivery-row' + (selectedId === row.confirmation_id ? ' is-current' : '') + '" data-confirmation-id="' + esc(row.confirmation_id) + '">'
-      + '<td class="cs-delivery-check"><input type="checkbox" data-confirmation-id="' + esc(row.confirmation_id) + '"></td>'
+      '<tr class="cs-delivery-row' + (selectedKey === rowKey(row) ? ' is-current' : '') + '" data-confirmation-id="' + esc(row.confirmation_id) + '" data-site-id="' + esc(row.site_id || '') + '" data-row-key="' + esc(rowKey(row)) + '">'
+      + '<td class="cs-delivery-check"><input type="checkbox" data-row-key="' + esc(rowKey(row)) + '" data-confirmation-id="' + esc(row.confirmation_id) + '"></td>'
       + '<td>' + esc(row.customer_name || '') + '</td>'
+      + '<td>' + esc(row.site_name || '') + '</td>'
       + '<td>' + esc(row.outbound_count) + '</td>'
       + '</tr>'
     )).join('');
@@ -128,7 +135,7 @@
 
   function slipSheet(row) {
     const date = row.delivery_date || '';
-    return '<article class="cs-slip-sheet" data-confirmation-id="' + esc(row.confirmation_id) + '">'
+    return '<article class="cs-slip-sheet" data-confirmation-id="' + esc(row.confirmation_id) + '" data-site-id="' + esc(row.site_id || '') + '">'
       + SLIP_TITLES.map((title) => slipCopy(title, date)).join('')
       + '</article>';
   }
@@ -194,7 +201,7 @@
 
   async function loadList() {
     const date = String($('#cs-delivery-slip-date').value || '').trim();
-    selectedId = null;
+    selectedKey = null;
     detail = null;
     renderDetail();
     if (!validDate(date)) {
@@ -210,12 +217,59 @@
     showMessage('');
   }
 
-  async function loadDetail(confirmationId) {
-    const data = await api('/api/cleaning-sort/delivery-slip?confirmation_id=' + encodeURIComponent(confirmationId));
-    selectedId = confirmationId;
+  async function loadDetail(confirmationId, siteId) {
+    const data = await api('/api/cleaning-sort/delivery-slip?confirmation_id=' + encodeURIComponent(confirmationId) + '&site_id=' + encodeURIComponent(siteId || ''));
+    selectedKey = String(confirmationId) + ':' + String(siteId || '');
     detail = data;
     renderList();
     renderDetail();
+  }
+
+  function fillFactoryOptions(selected) {
+    const select = $('#cs-delivery-factory');
+    if (!select) return;
+    select.innerHTML = '<option value="">我支店</option>' + factories.map((row) => (
+      '<option value="' + esc(row.auth_code) + '"' + (selected === row.auth_code ? ' selected' : '') + '>' + esc(row.name || row.auth_code) + '</option>'
+    )).join('');
+  }
+
+  async function loadSites(customerId) {
+    const select = $('#cs-delivery-site');
+    select.innerHTML = '';
+    if (!customerId) return;
+    const data = await api('/api/cleaning-sort/sites?customer_id=' + encodeURIComponent(customerId));
+    select.innerHTML = (data.sites || []).map((site) => (
+      '<option value="' + esc(site.id) + '">' + esc(site.name || site.id) + '</option>'
+    )).join('');
+    await loadSetting();
+  }
+
+  async function loadSetting() {
+    const customerId = $('#cs-delivery-customer').value;
+    const siteId = $('#cs-delivery-site').value;
+    if (!customerId || !siteId) return;
+    const data = await api('/api/cleaning-sort/site-delivery-setting?customer_id=' + encodeURIComponent(customerId) + '&site_id=' + encodeURIComponent(siteId));
+    fillFactoryOptions(data.factory_auth_code || '');
+    $('#cs-delivery-copy-flag').value = String(data.copy_flag ? 1 : 0);
+  }
+
+  function renderCustomerChoices() {
+    const query = String($('#cs-delivery-customer-search').value || '').trim();
+    const select = $('#cs-delivery-customer');
+    const rows = customers.filter((row) => !query || String(row.name || '').includes(query));
+    select.innerHTML = rows.map((row) => (
+      '<option value="' + esc(row.id) + '">' + esc(row.name || '') + '</option>'
+    )).join('');
+  }
+
+  async function saveSetting() {
+    await api('/api/cleaning-sort/site-delivery-setting', {
+      customer_id: Number($('#cs-delivery-customer').value),
+      site_id: $('#cs-delivery-site').value,
+      factory_auth_code: $('#cs-delivery-factory').value,
+      copy_flag: $('#cs-delivery-copy-flag').value,
+    });
+    showMessage('保存しました。');
   }
 
   $('#cs-delivery-slip-date').addEventListener('change', () => {
@@ -228,14 +282,14 @@
     if (event.target.closest('input[type="checkbox"]')) return;
     const row = event.target.closest('[data-confirmation-id]');
     if (!row) return;
-    loadDetail(Number(row.dataset.confirmationId)).catch((error) => showMessage(error.message, 'bad'));
+    loadDetail(Number(row.dataset.confirmationId), row.dataset.siteId || '').catch((error) => showMessage(error.message, 'bad'));
   });
   $('#cs-delivery-print-all').addEventListener('click', () => {
     printRows(listRows);
   });
   $('#cs-delivery-print-checked').addEventListener('click', () => {
-    const ids = new Set(checkedIds());
-    printRows(listRows.filter((row) => ids.has(row.confirmation_id)));
+    const keys = new Set(checkedKeys());
+    printRows(listRows.filter((row) => keys.has(rowKey(row))));
   });
   $('#cs-delivery-print-one').addEventListener('click', () => {
     if (!detail) return;
@@ -243,6 +297,19 @@
   });
   $('#cs-delivery-import').addEventListener('click', () => {
     importFlags().catch((error) => showMessage(error.message, 'bad'));
+  });
+  $('#cs-delivery-save-setting').addEventListener('click', () => {
+    saveSetting().catch((error) => showMessage(error.message, 'bad'));
+  });
+  $('#cs-delivery-customer-search').addEventListener('input', () => {
+    renderCustomerChoices();
+    loadSites($('#cs-delivery-customer').value).catch((error) => showMessage(error.message, 'bad'));
+  });
+  $('#cs-delivery-customer').addEventListener('change', () => {
+    loadSites($('#cs-delivery-customer').value).catch((error) => showMessage(error.message, 'bad'));
+  });
+  $('#cs-delivery-site').addEventListener('change', () => {
+    loadSetting().catch((error) => showMessage(error.message, 'bad'));
   });
 
   async function boot() {
@@ -257,6 +324,15 @@
       $('#cs-user-name').textContent = payload.user.name || '';
       const manage = payload.user.role === 'owner' || payload.user.manage;
       $('#cs-delivery-import-card').hidden = !manage;
+      if (manage) {
+        const customerData = await api('/api/cleaning-sort/customers');
+        customers = customerData.customers || [];
+        const factoryData = await api('/api/cleaning-sort/subcontractor-options');
+        factories = factoryData.rows || [];
+        fillFactoryOptions('');
+        renderCustomerChoices();
+        await loadSites($('#cs-delivery-customer').value);
+      }
       await loadList();
     } catch (error) {
       showMessage(error.message, 'bad');

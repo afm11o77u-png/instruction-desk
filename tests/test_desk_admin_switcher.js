@@ -106,7 +106,7 @@ async function bootDesk(user, url = 'http://127.0.0.1/?module=desk') {
   })
   const { window } = dom
   window.showCatalog = async () => {}
-  for (const file of ['app.js', 'size-sheets.js', 'memos.js', 'repair.js', 'account.js', 'workspace-switcher.js']) {
+  for (const file of ['app.js', 'size-sheets.js', 'memos.js', 'repair.js', 'users-admin.js', 'account.js', 'workspace-switcher.js']) {
     const script = window.document.createElement('script')
     script.textContent = fs.readFileSync(path.join(ROOT, file), 'utf8')
     window.document.body.appendChild(script)

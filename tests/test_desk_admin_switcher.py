@@ -41,12 +41,14 @@ class DeskAdminSwitcherSourceTest(unittest.TestCase):
         self.assertIn("'general-admin':owner||manage", switcher)
         self.assertIn("['general-admin','総合管理','/general-admin','']", switcher)
         self.assertNotIn('/?module=desk&open=manageusers', switcher)
+        self.assertNotIn("['customerids','顧客ID管理'", switcher)
         self.assertIn("if(!(currentUser?.manage||currentUser?.role==='owner'))return;", account)
         self.assertIn("ssNav.hidden=!['owner','floor2','floor3'].includes(role)", account)
         self.assertNotIn('syncDeskSettings', account)
-        self.assertIn('/account.js?v=20261230_general_admin', index)
-        self.assertIn('/account.css?v=20261230_general_admin', index)
-        self.assertIn('/workspace-switcher.js?v=20261230_general_admin', index)
+        self.assertIn('/account.js?v=20261230_ga_subcontractors', index)
+        self.assertIn('/account.css?v=20261230_ga_subcontractors', index)
+        self.assertIn('/users-admin.js?v=20261230_ga_subcontractors', index)
+        self.assertIn('/workspace-switcher.js?v=20261230_ga_subcontractors', index)
 
     def test_server_permissions_unchanged(self):
         server = (ROOT / 'server.py').read_text(encoding='utf-8')
@@ -74,7 +76,7 @@ class DeskAdminSwitcherDomTest(unittest.TestCase):
         self.assertIn('ok', result.stdout)
 
     def test_javascript_syntax(self):
-        for name in ('workspace-switcher.js', 'account.js'):
+        for name in ('workspace-switcher.js', 'account.js', 'users-admin.js'):
             js = subprocess.run(
                 ['node', '--check', str(ROOT / name)],
                 cwd=ROOT,

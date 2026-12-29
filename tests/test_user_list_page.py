@@ -47,10 +47,11 @@ class UserListPageTest(unittest.TestCase):
         server = (ROOT / 'server.py').read_text(encoding='utf-8')
         for k in ("'/users':'users.html'", "'/users.js':'users.js'", "'/users.css':'users.css'"):
             self.assertIn(k, server)
-        self.assertIn('href="/users" target="_blank"', (ROOT / 'account.js').read_text(encoding='utf-8'))
+        self.assertIn('href="/users" target="_blank"', (ROOT / 'users-admin.js').read_text(encoding='utf-8'))
         html = (ROOT / 'users.html').read_text(encoding='utf-8')
-        for h in ('ログインID', '氏名', '業務権限', '所属工場', '管理者', 'マーク管理', '利用状態', '仮パスワード'):
+        for h in ('ログインID', '氏名', '業務権限', '管理者', 'マーク管理', '利用状態', '仮パスワード'):
             self.assertIn(f'>{h}</th>', html)
+        self.assertNotIn('所属工場', html)
         self.assertNotIn('<input', html)
         js = (ROOT / 'users.js').read_text(encoding='utf-8')
         self.assertIn("fetch('/api/users')", js)

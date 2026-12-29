@@ -55,6 +55,7 @@ class WorkspaceSwitcherLayoutSourceTest(unittest.TestCase):
         desk_admin = src[src.index('const deskAdmin='):src.index('let panel=')]
         self.assertIn("['general-admin','総合管理','/general-admin','']", desk_admin)
         self.assertNotIn("['manageusers','利用者管理'", desk_admin)
+        self.assertNotIn("['customerids','顧客ID管理'", desk_admin)
         self.assertIn('class="ws-registry"', src)
         self.assertIn('>登録・管理</p>', src)
         self.assertIn('>管理</p>', src)
@@ -96,7 +97,7 @@ class WorkspaceSwitcherLayoutSourceTest(unittest.TestCase):
         ):
             html = (ROOT / name).read_text(encoding='utf-8')
             self.assertIn('workspace-switcher.css?v=20261228_factory_flags', html)
-            self.assertIn('workspace-switcher.js?v=20261230_general_admin', html)
+            self.assertIn('workspace-switcher.js?v=20261230_ga_subcontractors', html)
 
 
 class WorkspaceSwitcherLayoutDomTest(unittest.TestCase):

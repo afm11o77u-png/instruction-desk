@@ -2,7 +2,6 @@
 const GA_ITEMS=[
  ['users','利用者管理',u=>u.role==='owner'||!!u.manage],
  ['customer-data','顧客・契約のデータ管理',u=>u.role==='owner'],
- ['customerids','顧客ID管理',u=>u.role==='owner'||!!u.manage],
  ['repair','管理・修正',u=>u.role==='owner'],
  ['stockmemo','在庫メモ',u=>u.role==='owner'],
  ['memo','構想メモ',u=>u.role==='owner'],
@@ -64,7 +63,6 @@ async function gaShow(page){
  gaClearContent();
  if(page==='users'){await openAccounts();return true}
  if(page==='customer-data'){gaEmbed('/customer-contracts?page=customer-data&embed=1','顧客・契約のデータ管理');return true}
- if(page==='customerids'){gaEmbed('/customer-accounts?embed=1','顧客ID管理');return true}
  if(page==='repair'){await openRepair();return true}
  if(page==='stockmemo'){await openStockMemo();return true}
  if(page==='memo'){await openMemos();return true}

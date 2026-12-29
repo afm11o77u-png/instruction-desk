@@ -36,6 +36,7 @@ import personal_notes
 import personal_formats
 import rental_management
 import cleaning_sort
+import subcontractors
 import common_contracts
 import workspace_config
 from requirements import METHODS, check_posting
@@ -1176,6 +1177,13 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if path in ('/cleaning-sort','/cleaning-sort/outbound','/factory-flags','/cleaning-sort/returns','/cleaning-sort/barcode-delete','/cleaning-sort/deleted-data','/cleaning-sort/delivery-slips'):
                     return self.reply(403, '最初に仮パスワードを変更してください。', 'text/plain; charset=utf-8')
                 return self.reply(403, {'error':'最初に仮パスワードを変更してください。'})
+            if subcontractors.is_subcontractor_user(user) and path not in subcontractors.FACTORY_PAGE_PATHS and path not in subcontractors.FACTORY_API_GET and path not in (
+                '/api/cleaning-sort/record','/api/cleaning-sort/cancel','/api/cleaning-sort/confirm',
+                '/api/cleaning-sort/group-inbound','/api/cleaning-sort/inbound-customer','/api/cleaning-sort/outbound-customer',
+            ):
+                if path in ('/cleaning-sort','/cleaning-sort/outbound','/factory-flags','/cleaning-sort/returns','/cleaning-sort/barcode-delete','/cleaning-sort/deleted-data','/cleaning-sort/delivery-slips'):
+                    return self.reply(403, 'この画面は利用できません。', 'text/plain; charset=utf-8')
+                return self.reply(403, {'error':'この操作は利用できません。'})
             if path=='/cleaning-sort':
                 return self.reply(200, (ROOT/'cleaning-sort.html').read_bytes(), 'text/html; charset=utf-8')
             if path=='/cleaning-sort/outbound':
@@ -1221,9 +1229,15 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if path=='/api/cleaning-sort/delivery-slips' and not mutating:
                     return self.reply(200, cleaning_sort.delivery_slips(CLEANING_SORT_DB, user, (query.get('delivery_date') or [None])[0], RENTAL_DB), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/delivery-slip' and not mutating:
-                    return self.reply(200, cleaning_sort.delivery_slip_detail(CLEANING_SORT_DB, user, (query.get('confirmation_id') or [None])[0], RENTAL_DB), headers={'Cache-Control':'no-store'})
+                    return self.reply(200, cleaning_sort.delivery_slip_detail(CLEANING_SORT_DB, user, (query.get('confirmation_id') or [None])[0], RENTAL_DB, (query.get('site_id') or [None])[0]), headers={'Cache-Control':'no-store'})
+                if path=='/api/cleaning-sort/site-delivery-setting' and not mutating:
+                    return self.reply(200, cleaning_sort.site_delivery_setting(CLEANING_SORT_DB, user, (query.get('customer_id') or [None])[0], (query.get('site_id') or [None])[0], RENTAL_DB), headers={'Cache-Control':'no-store'})
+                if path=='/api/cleaning-sort/subcontractor-options' and not mutating:
+                    if not cleaning_sort.can_manage_delivery_flags(user):
+                        raise PermissionError('利用者管理の権限が必要です。')
+                    return self.reply(200, {'rows': subcontractors.options(c)}, headers={'Cache-Control':'no-store'})
                 length=int(self.headers.get('Content-Length') or 0)
-                limit=200000 if path=='/api/cleaning-sort/customer-delivery-flags' else 10000
+                limit=200000 if path in ('/api/cleaning-sort/customer-delivery-flags','/api/subcontractors') else 10000
                 if not 0<length<=limit: raise ValueError('送信する内容を確認してください。')
                 body=json.loads(self.rfile.read(length))
                 if record:
@@ -1273,6 +1287,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     return self.reply(200, cleaning_sort.factory_flag_set(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c, user, body.get('barcode'), body.get('status')))
                 if path=='/api/cleaning-sort/customer-delivery-flags':
                     return self.reply(200, cleaning_sort.import_customer_delivery_flags(CLEANING_SORT_DB, user, body, RENTAL_DB))
+                if path=='/api/cleaning-sort/site-delivery-setting':
+                    return self.reply(200, cleaning_sort.save_site_delivery_setting(CLEANING_SORT_DB, user, body.get('customer_id'), body.get('site_id'), body.get('factory_auth_code'), body.get('copy_flag')))
                 if mark_returned:
                     return self.reply(200, cleaning_sort.mark_returned(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c, user, body.get('barcode')))
                 if mark_deleted:
@@ -1808,9 +1824,25 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         except sqlite3.Error:
             return self.reply(503, {'error': '書式を処理できませんでした。'})
 
+    def reject_subcontractor_access(self, path, method='GET'):
+        with closing(connect()) as c:
+            user=self.session_user(c)
+        if not subcontractors.is_subcontractor_user(user):
+            return None
+        must_change=bool(user['must_change'])
+        if path=='/' and not must_change:
+            return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': '/cleaning-sort'})
+        if subcontractors.factory_path_allowed(path, method, must_change):
+            return None
+        if path.startswith('/api/'):
+            return self.reply(403, {'error':'この操作は利用できません。'})
+        return self.reply(403, 'この画面は利用できません。', 'text/plain; charset=utf-8')
+
     def do_GET(self):
         if self.headers.get('Host') not in ALLOWED_HOSTS: return self.reply(403, {'error':'接続先アドレスを確認してください。'})
         path=self.path.split('?')[0]
+        blocked=self.reject_subcontractor_access(path, 'GET')
+        if blocked: return blocked
         if path == '/workspace-config.js':
             return self.reply(200, workspace_config.browser_script().encode('ascii'), 'text/javascript; charset=utf-8')
         if path == '/local-terms.js':
@@ -1829,10 +1861,17 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if path in ('/rental','/rental/uniforms','/rental/wearers','/rental/transfers','/rental/transfer-schedules','/rental/rental-fees','/rental/app.js','/rental/style.css','/api/rental/catalog','/api/rental/records','/api/rental/organization','/api/rental/wearer_roster','/api/rental/wearer_roster.xlsx','/api/rental/wearer_transfers','/api/rental/unit_transfer_lookup','/api/rental/rental_fees'):return self.serve_rental(path)
         if path=='/inbound-outbound':
             return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': '/cleaning-sort'})
-        if path in ('/cleaning-sort','/cleaning-sort/outbound','/factory-flags','/cleaning-sort/returns','/cleaning-sort/barcode-delete','/cleaning-sort/deleted-data','/cleaning-sort/delivery-slips','/api/cleaning-sort/history','/api/cleaning-sort/match','/api/cleaning-sort/confirmations','/api/cleaning-sort/group-inbound','/api/cleaning-sort/inbound-customer','/api/cleaning-sort/outbound-customer','/api/cleaning-sort/outbound-compare','/api/cleaning-sort/customers','/api/cleaning-sort/sites','/api/cleaning-sort/departments','/api/cleaning-sort/deleted-data','/api/cleaning-sort/delivery-slips','/api/cleaning-sort/delivery-slip','/api/cleaning-sort/customer-delivery-flags','/api/factory-flags','/api/factory-flags/lookup'):return self.serve_cleaning_sort(path)
+        if path in ('/cleaning-sort','/cleaning-sort/outbound','/factory-flags','/cleaning-sort/returns','/cleaning-sort/barcode-delete','/cleaning-sort/deleted-data','/cleaning-sort/delivery-slips','/api/cleaning-sort/history','/api/cleaning-sort/match','/api/cleaning-sort/confirmations','/api/cleaning-sort/group-inbound','/api/cleaning-sort/inbound-customer','/api/cleaning-sort/outbound-customer','/api/cleaning-sort/outbound-compare','/api/cleaning-sort/customers','/api/cleaning-sort/sites','/api/cleaning-sort/departments','/api/cleaning-sort/deleted-data','/api/cleaning-sort/delivery-slips','/api/cleaning-sort/delivery-slip','/api/cleaning-sort/customer-delivery-flags','/api/cleaning-sort/site-delivery-setting','/api/cleaning-sort/subcontractor-options','/api/factory-flags','/api/factory-flags/lookup'):return self.serve_cleaning_sort(path)
         if path == '/api/contact-note': return self.serve_personal_note(shared=True)
         if path == '/api/personal-formats': return self.serve_personal_formats()
         if path == '/api/personal-note': return self.serve_personal_note()
+        if path=='/api/subcontractors':
+            with connect() as c:
+                u=self.session_user(c)
+                if not u or u['must_change'] or not (u['role']=='owner' or u['manage']):
+                    return self.reply(403, {'error':'利用者管理の権限が必要です。'})
+                subcontractors.schema(c)
+                return self.reply(200, {'rows': subcontractors.listing(c)}, headers={'Cache-Control':'no-store'})
         if path=='/api/customer-accounts':
             with connect() as c:
                 u=self.session_user(c)
@@ -2181,7 +2220,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             return self.reply(200,rows)
         if path in ('/kintai', '/kintai/attendance', '/kintai/register', '/kintai/summary', '/kintai/daily'):
             path = '/'
-        files={'/contract-products.js':'contract-products.js','/customer-data.js':'customer-data.js','/workspace-switcher.js':'workspace-switcher.js','/workspace-switcher.css':'workspace-switcher.css','/customer-directory.js':'customer-directory.js','/customer-contracts':'request-web.html','/request-organizations.js':'request-organizations.js','/request-web':'request-web.html','/request-web.css':'request-web.css','/request-web.js':'request-web.js','/web-request-extras.js':'web-request-extras.js','/web-request-desk.js':'web-request-desk.js','/cleaning-fees-desk.js':'cleaning-fees-desk.js','/collection-days-import.js':'collection-days-import.js','/request-building.png':'request-building.png','/memos.js':'memos.js','/repair.js':'repair.js','/repair.css':'repair.css','/shipping.js':'shipping.js','/placement.js':'placement.js','/names.js':'names.js','/name-source.js':'name-source.js','/name-source.css':'name-source.css','/size-sheets.js':'size-sheets.js','/size-sheets.css':'size-sheets.css','/kintai.js':'kintai.js','/kintai-tot-attendance.js':'kintai-tot-attendance.js','/kintai-shift.js':'kintai-shift.js','/kintai-bihin.js':'kintai-bihin.js','/kintai-crimp.js':'kintai-crimp.js','/picking':'picking.html','/picking-history':'picking-history.html','/users':'users.html','/users.js':'users.js','/users.css':'users.css','/picking-history.js':'picking-history.js','/picking-board':'picking-board.html','/picking-board.js':'picking-board.js','/picking.js':'picking.js','/picking-route.js':'picking-route.js','/picking.css':'picking.css','/':'index.html','/personal-formats.js':'personal-formats.js','/app.js':'app.js','/work-batches.js':'work-batches.js','/picking-sort.js':'picking-sort.js','/processed-stats.js':'processed-stats.js','/barcode-delivery.js':'barcode-delivery.js','/barcode-label.js':'barcode-label.js','/style.css':'style.css','/account.js':'account.js','/account.css':'account.css','/view-as-banner.js':'view-as-banner.js','/view-as.css':'view-as.css','/box_ticket.js':'box_ticket.js','/fixed_label.js':'fixed_label.js','/handwrite_label.js':'handwrite_label.js','/label_paste.js':'label_paste.js','/sheet.js':'sheet.js','/sheet.css':'sheet.css','/display-mode.js':'display-mode.js','/display-mode.css':'display-mode.css','/desk-views.js':'desk-views.js','/desk-views.css':'desk-views.css','/org-diagram-height.js':'org-diagram-height.js','/logo.jpg':'logo.jpg','/favicon.png':'favicon.png','/mascots.png':'mascots.png','/general-admin.js':'general-admin.js','/general-admin.css':'general-admin.css'}
+        files={'/contract-products.js':'contract-products.js','/customer-data.js':'customer-data.js','/workspace-switcher.js':'workspace-switcher.js','/workspace-switcher.css':'workspace-switcher.css','/customer-directory.js':'customer-directory.js','/customer-contracts':'request-web.html','/request-organizations.js':'request-organizations.js','/request-web':'request-web.html','/request-web.css':'request-web.css','/request-web.js':'request-web.js','/web-request-extras.js':'web-request-extras.js','/web-request-desk.js':'web-request-desk.js','/cleaning-fees-desk.js':'cleaning-fees-desk.js','/collection-days-import.js':'collection-days-import.js','/request-building.png':'request-building.png','/memos.js':'memos.js','/repair.js':'repair.js','/repair.css':'repair.css','/shipping.js':'shipping.js','/placement.js':'placement.js','/names.js':'names.js','/name-source.js':'name-source.js','/name-source.css':'name-source.css','/size-sheets.js':'size-sheets.js','/size-sheets.css':'size-sheets.css','/kintai.js':'kintai.js','/kintai-tot-attendance.js':'kintai-tot-attendance.js','/kintai-shift.js':'kintai-shift.js','/kintai-bihin.js':'kintai-bihin.js','/kintai-crimp.js':'kintai-crimp.js','/picking':'picking.html','/picking-history':'picking-history.html','/users':'users.html','/users.js':'users.js','/users.css':'users.css','/picking-history.js':'picking-history.js','/picking-board':'picking-board.html','/picking-board.js':'picking-board.js','/picking.js':'picking.js','/picking-route.js':'picking-route.js','/picking.css':'picking.css','/':'index.html','/personal-formats.js':'personal-formats.js','/app.js':'app.js','/work-batches.js':'work-batches.js','/picking-sort.js':'picking-sort.js','/processed-stats.js':'processed-stats.js','/barcode-delivery.js':'barcode-delivery.js','/barcode-label.js':'barcode-label.js','/style.css':'style.css','/account.js':'account.js','/account.css':'account.css','/users-admin.js':'users-admin.js','/view-as-banner.js':'view-as-banner.js','/view-as.css':'view-as.css','/box_ticket.js':'box_ticket.js','/fixed_label.js':'fixed_label.js','/handwrite_label.js':'handwrite_label.js','/label_paste.js':'label_paste.js','/sheet.js':'sheet.js','/sheet.css':'sheet.css','/display-mode.js':'display-mode.js','/display-mode.css':'display-mode.css','/desk-views.js':'desk-views.js','/desk-views.css':'desk-views.css','/org-diagram-height.js':'org-diagram-height.js','/logo.jpg':'logo.jpg','/favicon.png':'favicon.png','/mascots.png':'mascots.png','/general-admin.js':'general-admin.js','/general-admin.css':'general-admin.css'}
         if path=='/general-admin':
             with closing(connect()) as c:
                 ga_user=self.session_user(c)
@@ -2214,12 +2253,18 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if not estimates.can_open(est_user):
                     return self.reply(403, '見積管理は主管理者・営業管理者だけが利用できます。', 'text/plain; charset=utf-8')
             files[path] = 'estimates.html' if path == '/estimates' else path[1:]
-        if path in ('/customer-accounts','/customer-accounts.js','/customer-accounts.css'):
+        if path=='/customer-accounts':
             with connect() as c:
                 u=self.session_user(c)
                 if not u or u['must_change'] or not (u['role']=='owner' or u['manage']):
                     return self.reply(403, '主管理者・管理者だけが利用できます。', 'text/plain; charset=utf-8')
-            files[path]='customer-accounts.html' if path=='/customer-accounts' else path[1:]
+            return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': '/general-admin?page=users&tab=customers'})
+        if path in ('/customer-accounts.js','/customer-accounts.css'):
+            with connect() as c:
+                u=self.session_user(c)
+                if not u or u['must_change'] or not (u['role']=='owner' or u['manage']):
+                    return self.reply(403, '主管理者・管理者だけが利用できます。', 'text/plain; charset=utf-8')
+            files[path]=path[1:]
         if path in files:
             f=local_assets.path(files[path]) if files[path] in local_assets.MOVED else ROOT/files[path]
             if not f.is_file(): return self.reply(404,{'error':'not found'})
@@ -2243,6 +2288,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
     def do_POST(self):
         if self.headers.get('Host') not in ALLOWED_HOSTS: return self.reply(403, {'error':'接続先アドレスを確認してください。'})
         route=self.path.split('?')[0]
+        blocked_factory=self.reject_subcontractor_access(route, 'POST')
+        if blocked_factory: return blocked_factory
         with connect() as c:
             blocked=self.reject_view_as_mutation(route, c)
             if blocked: return self.reply(*blocked)
@@ -2264,6 +2311,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if route == '/api/cleaning-sort/returns':return self.serve_cleaning_sort(route, mark_returned=True)
         if route == '/api/cleaning-sort/barcode-delete':return self.serve_cleaning_sort(route, mark_deleted=True)
         if route == '/api/cleaning-sort/customer-delivery-flags':return self.serve_cleaning_sort(route)
+        if route == '/api/cleaning-sort/site-delivery-setting':return self.serve_cleaning_sort(route)
         if route == '/api/rental/save':return self.serve_rental(route,save=True)
         if route == '/api/rental/wearer_leave':return self.serve_rental(route,leave=True)
         if route == '/api/rental/wearer_leave_batch':return self.serve_rental(route,leave_batch=True)
@@ -2281,6 +2329,41 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if route == '/api/contact-note': return self.serve_personal_note(save=True, shared=True)
         if route == '/api/personal-formats': return self.serve_personal_formats(save=True)
         if route == '/api/personal-note': return self.serve_personal_note(save=True)
+        if route == '/api/subcontractors':
+            with connect() as c:
+                u=self.session_user(c)
+                if not u or u['must_change'] or not (u['role']=='owner' or u['manage']):
+                    return self.reply(403, {'error':'利用者管理の権限が必要です。'})
+                try:
+                    n=int(self.headers.get('Content-Length') or 0)
+                    if not 0<n<=200000: raise ValueError('送信内容を確認してください。')
+                    d=json.loads(self.rfile.read(n))
+                    subcontractors.schema(c)
+                    action=d.get('action')
+                    if action=='preview-import':
+                        return self.reply(200, subcontractors.preview_import(c, d))
+                    if action=='import':
+                        result=subcontractors.import_codes(c, u, d)
+                        c.commit()
+                        return self.reply(200, result)
+                    if action=='create':
+                        result=subcontractors.create(c, u, d)
+                        c.commit()
+                        return self.reply(200, result)
+                    if action=='update':
+                        result=subcontractors.update(
+                            c, u, d,
+                            remap_auth=lambda old, new: cleaning_sort.remap_factory_auth_code(CLEANING_SORT_DB, old, new),
+                        )
+                        c.commit()
+                        return self.reply(200, result)
+                    if action=='reset':
+                        result=subcontractors.reset_password(c, u, d)
+                        c.commit()
+                        return self.reply(200, result)
+                    raise ValueError('操作を確認してください。')
+                except ValueError as e:
+                    return self.reply(400, {'error':str(e)})
         if route == '/api/customer-accounts':
             with connect() as c:
                 u=self.session_user(c)
