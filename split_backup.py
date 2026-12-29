@@ -6,6 +6,8 @@
   stock    在庫管理         … stock.sqlite3 全体
   mark     マーク管理       … kintai_*（勤怠・シフト・備品）
   users    利用者管理       … users / login_gates / user_display_modes / audit / recovery 設定
+  uniform  ユニフォーム管理 … rental.sqlite3 全体
+  cleaning クリーニング仕分け … cleaning_sort.sqlite3 全体
 
 会社PCで取った ZIP を自宅PCで復元する（逆もある）前提:
 - 復元はその区分の表・ファイルだけを置き換える（1トランザクション、移行ロック中）。
@@ -32,6 +34,7 @@ DB_NAME = 'data.sqlite3'
 STOCK_NAME = 'stock.sqlite3'
 
 DESK, CUSTOMER, STOCK, MARK, USERS = 'desk', 'customer', 'stock', 'mark', 'users'
+UNIFORM, CLEANING = 'uniform', 'cleaning'
 
 CATEGORIES = {
     DESK: {
@@ -60,8 +63,12 @@ CATEGORIES = {
         'tables': ('users', 'login_gates', 'user_display_modes', 'audit'),
         'files': (),
     },
+    UNIFORM: {'label': 'ユニフォーム管理', 'tables': (), 'files': (), 'db': 'rental.sqlite3',
+              'required': ('rental_meta', 'contracts', 'wearers', 'units', 'loans')},
+    CLEANING: {'label': 'クリーニング仕分け', 'tables': (), 'files': (), 'db': 'cleaning_sort.sqlite3',
+               'required': ('records',)},
 }
-ORDER = (DESK, CUSTOMER, STOCK, MARK, USERS)
+ORDER = (DESK, CUSTOMER, STOCK, MARK, USERS, UNIFORM, CLEANING)
 
 # バックアップしない（一時的なログイン情報）
 SKIP_TABLES = {'sessions', 'auth_attempts', 'sqlite_sequence'}
@@ -200,7 +207,7 @@ def export_category(category, data_dir, *, actor=None):
         sc = sqlite3.connect(str(snap))
         try:
             users = _users_list(sc)
-            tables = category_tables(sc, category) if category != STOCK else []
+            tables = category_tables(sc, category) if category != STOCK and 'db' not in CATEGORIES[category] else []
         finally:
             sc.close()
         manifest = {
@@ -217,6 +224,20 @@ def export_category(category, data_dir, *, actor=None):
                 migration._online_backup(stock_db, part)
                 zf.write(part, STOCK_NAME)
                 manifest['counts'] = {'stock.sqlite3': part.stat().st_size}
+            elif 'db' in CATEGORIES[category]:
+                name = CATEGORIES[category]['db']
+                src_db = data_dir / name
+                if not src_db.is_file():
+                    raise SplitBackupError(f"{CATEGORIES[category]['label']}のデータベースがありません。")
+                part = work / name
+                migration._online_backup(src_db, part)
+                pc = sqlite3.connect(str(part))
+                try:
+                    pc.execute('PRAGMA journal_mode=DELETE')
+                    manifest['counts'] = _db_counts(pc)
+                finally:
+                    pc.close()
+                zf.write(part, name)
             else:
                 part = work / DB_NAME
                 manifest['counts'] = _copy_tables(
@@ -339,7 +360,13 @@ def _safety_backup(data_dir, category):
     folder.mkdir(parents=True, exist_ok=True)
     stamp = _now()
     out = []
-    if category == STOCK:
+    if 'db' in CATEGORIES[category]:
+        src = Path(data_dir) / CATEGORIES[category]['db']
+        if src.is_file():
+            dest = folder / f'pre-restore-{category}-{stamp}.sqlite3'
+            migration._online_backup(src, dest)
+            out.append(dest.name)
+    elif category == STOCK:
         src = Path(data_dir) / migration.STOCK_DB
         if src.exists():
             dest = folder / f'pre-restore-stock-{stamp}.sqlite3'
@@ -398,6 +425,117 @@ def _restore_stock(data_dir, work, prepare_stock=None):
         s.close(); d.close()
 
 
+def _db_counts(c):
+    return {t: c.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0]
+            for t in _tables(c) if t != 'sqlite_sequence'}
+
+
+def _db_schema(c):
+    return {t: set(_cols(c, t)) for t in _tables(c) if t != 'sqlite_sequence'}
+
+
+def _upgrade_db(category, path):
+    """ZIP の DB をこのPCのアプリの版へそろえる。"""
+    if category == UNIFORM:
+        import rental_management
+        rental_management.initialize(path)
+    else:
+        import cleaning_sort
+        cleaning_sort.initialize(path)
+
+
+def _remap_db_users(c, umap, fallback):
+    for t in _tables(c):
+        info = list(c.execute(f'PRAGMA table_info("{t}")'))
+        names = [r[1] for r in info]
+        for i, r in enumerate(info):
+            col = r[1]
+            if not (col in USER_ID_COLUMN_NAMES or col.endswith('_by_id') or col.endswith('_user_id')):
+                continue
+            if r[5]:
+                # 利用者ごとの作業状態。照合できない利用者の分は引き継がない。
+                rows = c.execute(f'SELECT * FROM "{t}"').fetchall()
+                c.execute(f'DELETE FROM "{t}"')
+                marks = ','.join('?' for _ in names)
+                for row in rows:
+                    row = list(row)
+                    try:
+                        new = umap.get(int(row[i]))
+                    except (TypeError, ValueError):
+                        new = None
+                    if new is None:
+                        continue
+                    row[i] = new
+                    c.execute(f'INSERT OR REPLACE INTO "{t}" VALUES({marks})', row)
+            else:
+                rows = c.execute(f'SELECT rowid, "{col}" FROM "{t}" WHERE "{col}" IS NOT NULL').fetchall()
+                c.executemany(f'UPDATE "{t}" SET "{col}"=? WHERE rowid=?',
+                              [(_remap_value(v, umap, fallback), rid) for rid, v in rows])
+
+
+def _restore_db(data_dir, work, category, manifest, actor):
+    spec = CATEGORIES[category]
+    label, name = spec['label'], spec['db']
+    src = Path(work) / name
+    if not src.is_file():
+        raise SplitBackupError(f'ZIPに{label}のデータがありません。')
+    if not migration._integrity_ok(src):
+        raise SplitBackupError(f'ZIP内の{label}のデータが壊れています。')
+    s = sqlite3.connect(str(src))
+    try:
+        schema = _db_schema(s)
+    finally:
+        s.close()
+    if not set(spec['required']) <= set(schema):
+        raise SplitBackupError(f'ZIP内のデータが{label}のものではありません。')
+    auth_tables = set(CATEGORIES[USERS]['tables']) | {'sessions', 'auth_attempts'}
+    if auth_tables & set(schema):
+        raise SplitBackupError('ZIPに利用者の表が含まれているため復元を中止しました。')
+    live = Path(data_dir) / name
+    live_schema = {}
+    if live.is_file():
+        d = sqlite3.connect(str(live), timeout=30)
+        try:
+            live_schema = _db_schema(d)
+        finally:
+            d.close()
+    if not live_schema or any(t not in schema or not cols <= schema[t] for t, cols in live_schema.items()):
+        try:
+            _upgrade_db(category, src)
+        except Exception as e:
+            raise SplitBackupError(f'{label}のデータをこのPCの形式へそろえられませんでした: {e}') from e
+    ic = sqlite3.connect(str(Path(data_dir) / migration.INSTRUCTIONS_DB), timeout=30)
+    try:
+        dest_users = _users_list(ic)
+    finally:
+        ic.close()
+    s = sqlite3.connect(str(src))
+    d = sqlite3.connect(str(live), timeout=30)
+    try:
+        if live_schema:
+            tables = list(_db_schema(s))
+            problems = _check_schema(d, s, tables)
+            missing = sorted(set(live_schema) - set(tables))
+            if missing:
+                problems.append(f'ZIPに無い{label}の表があります: ' + ', '.join(missing))
+            if problems:
+                raise SplitBackupError('このPCのデータ形式と合わないため復元を中止しました。\n' + '\n'.join(problems))
+        if dest_users:
+            umap, fb = _user_map(manifest.get('sourceUsers') or [], dest_users, _actor_dest_id(dest_users, actor))
+            _remap_db_users(s, umap, fb)
+        if category == CLEANING and (Path(data_dir) / 'inbound_outbound.sqlite3').is_file():
+            import cleaning_sort
+            # 再起動時にこのPCの旧入出荷データが混ざらないようにする。
+            s.execute('INSERT OR IGNORE INTO migrations(name, migrated_at) VALUES(?,?)',
+                      (cleaning_sort.MIGRATION_KEY, datetime.now().strftime('%Y-%m-%d %H:%M:%S')))
+        s.commit()
+        counts = _db_counts(s)
+        s.backup(d)
+        return counts
+    finally:
+        s.close(); d.close()
+
+
 def restore_category(zip_path, data_dir, *, actor, expect_category=None, prepare_stock=None):
     """ZIP の区分だけを置き換える。戻り値: dict（件数・安全バックアップ名など）。"""
     data_dir = Path(data_dir)
@@ -416,6 +554,8 @@ def restore_category(zip_path, data_dir, *, actor, expect_category=None, prepare
         if category == STOCK:
             _restore_stock(data_dir, work, prepare_stock)
             counts = {'stock.sqlite3': 'replaced'}
+        elif 'db' in CATEGORIES[category]:
+            counts = _restore_db(data_dir, work, category, manifest, actor)
         else:
             counts = _restore_instruction_tables(data_dir, work, category, manifest, actor)
         _restore_files(data_dir, work, category, manifest)
