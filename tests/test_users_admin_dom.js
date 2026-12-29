@@ -8,7 +8,7 @@ const path = require('path')
 const { JSDOM, VirtualConsole } = require('jsdom')
 
 const ROOT = path.join(__dirname, '..')
-const INDEX = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
+const HTML = fs.readFileSync(path.join(ROOT, 'general-admin.html'), 'utf8')
 const SWITCHER = fs.readFileSync(path.join(ROOT, 'workspace-switcher.js'), 'utf8')
 const INBOUND = fs.readFileSync(path.join(ROOT, 'cleaning-sort.html'), 'utf8')
 
@@ -44,8 +44,8 @@ function dummyOwner() {
   }
 }
 
-async function bootDesk(url = 'http://127.0.0.1/?module=desk&open=manageusers') {
-  const html = INDEX.replace(/<script[\s\S]*?<\/script>/g, '')
+async function bootAdmin(url = 'http://127.0.0.1/general-admin?page=users') {
+  const html = HTML.replace(/<script[\s\S]*?<\/script>/g, '')
   const errors = []
   const virtualConsole = new VirtualConsole()
   virtualConsole.on('jsdomError', (err) => errors.push(String(err && err.message ? err.message : err)))
@@ -56,7 +56,6 @@ async function bootDesk(url = 'http://127.0.0.1/?module=desk&open=manageusers') 
     pretendToBeVisual: true,
     virtualConsole,
     beforeParse(window) {
-      window.SHOW_TOP_MENU = false
       window.confirm = () => true
       if (window.HTMLDialogElement) {
         window.HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); this.open = true }
@@ -94,14 +93,37 @@ async function bootDesk(url = 'http://127.0.0.1/?module=desk&open=manageusers') 
     },
   })
   const { window } = dom
-  window.showCatalog = async () => {}
-  for (const file of ['app.js', 'size-sheets.js', 'memos.js', 'repair.js', 'users-admin.js', 'account.js', 'workspace-switcher.js']) {
+  const inline = window.document.createElement('script')
+  inline.textContent = `
+    const $ = (s) => document.querySelector(s)
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+    let dirty = false
+    let orders = []
+    async function api(path, data) {
+      const headers = { 'X-Desk-Request': '1' }
+      if (data) headers['Content-Type'] = 'application/json'
+      const r = await fetch(path, data ? { method: 'POST', headers, body: JSON.stringify(data) } : { headers })
+      const result = await r.json()
+      if (!r.ok) {
+        const err = Error(result.error || '処理できませんでした。')
+        err.status = r.status
+        throw err
+      }
+      return result
+    }
+    function toast(s) {
+      const box = $('#toast')
+      box.textContent = s
+    }
+  `
+  window.document.body.appendChild(inline)
+  for (const file of ['memos.js', 'repair.js', 'users-admin.js', 'account.js', 'workspace-switcher.js', 'general-admin.js']) {
     const script = window.document.createElement('script')
     script.textContent = fs.readFileSync(path.join(ROOT, file), 'utf8')
     window.document.body.appendChild(script)
   }
   await waitFor(() => window.document.body.classList.contains('authenticated'), `ログインできること: ${errors.join(' / ')}`)
-  await waitFor(() => window.document.getElementById('accounts')?.open, '利用者管理が開くこと')
+  await waitFor(() => window.document.getElementById('ga-content')?.querySelector('#accounts [data-user-tab]'), '利用者管理が右側に出ること')
   return window
 }
 
@@ -110,8 +132,10 @@ function tabBody(window) {
 }
 
 ;(async () => {
-  const employees = await bootDesk()
+  const employees = await bootAdmin()
   const dialog = employees.document.getElementById('accounts')
+  assert.ok(employees.document.getElementById('ga-content').contains(dialog), '利用者管理は総合管理の右側')
+  assert.ok(!employees.document.querySelector('#ga-menu a[data-page="customerids"]'), '顧客ID管理は左メニューに出ない')
   assert.deepStrictEqual(
     [...dialog.querySelectorAll('[data-user-tab]')].map((btn) => btn.textContent),
     ['従業員', '顧客', '下請け先'],
@@ -138,7 +162,7 @@ function tabBody(window) {
   assert.ok(!tabBody(employees).querySelector('#customer-new'))
   assert.ok(!tabBody(employees).textContent.includes('factory-pass'))
 
-  const customers = await bootDesk('http://127.0.0.1/?module=desk&open=manageusers&tab=customers')
+  const customers = await bootAdmin('http://127.0.0.1/general-admin?page=users&tab=customers')
   await waitFor(() => tabBody(customers)?.querySelector('#customer-new'), 'URLから顧客タブ')
   assert.ok(!tabBody(customers).querySelector('#createuser'))
 

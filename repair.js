@@ -1,12 +1,15 @@
 'use strict';
-const repairDialog=document.createElement('dialog');repairDialog.id='repairdesk';document.body.append(repairDialog);
+const repairGaInline=location.pathname==='/general-admin';
+const repairDialog=document.createElement(repairGaInline?'section':'dialog');repairDialog.id='repairdesk';document.body.append(repairDialog);
+function repairVisible(){return repairGaInline?repairDialog.isConnected&&!!repairDialog.childNodes.length:repairDialog.open}
+function presentRepair(){if(repairGaInline){const host=document.getElementById('ga-content');if(host&&repairDialog.parentNode!==host)host.append(repairDialog);const close=repairDialog.querySelector('#repair-close');if(close)close.hidden=true}else if(!repairDialog.open)repairDialog.showModal()}
 let repairData={templates:[],users:[]},repairCurrent=null,repairDirty=false,repairBusy=false;
 const repairFields=['customer','code','department','employee','phonetic','sex','management','employeeNumber','owner','received','request','contract','employmentDate','nameRequired','nameColor','barcodeColor','repair','finishDate','markShipDate','delivery','packing','method','methodNote','car','advance','advanceCondition','enclosures','notes'];
 const repairItems=[['name','商品名'],['maker','メーカー'],['sku','品番'],['size','サイズ'],['condition','新古'],['quantity','数量'],['stock','在庫場所'],['note','備考'],['note2','備考②']];
-function resetRepair(){repairDialog.close();repairDialog.replaceChildren();repairData={templates:[],users:[]};repairCurrent=null;repairDirty=false}
+function resetRepair(){if(typeof repairDialog.close==='function')repairDialog.close();repairDialog.replaceChildren();repairData={templates:[],users:[]};repairCurrent=null;repairDirty=false}
 function repairMessage(s){repairDialog.querySelector('#repair-message').textContent=s}
 function repairOwner(id){return repairData.users.find(u=>u.id===id)?.name||'利用者不明'}
-async function repairRun(fn){if(repairBusy)return;repairBusy=true;repairDialog.querySelectorAll('button').forEach(b=>b.disabled=true);try{repairMessage('');await fn()}catch(e){if(repairDialog.open)repairMessage(e.message)}finally{repairBusy=false;repairDialog.querySelectorAll('button').forEach(b=>b.disabled=false)}}
+async function repairRun(fn){if(repairBusy)return;repairBusy=true;repairDialog.querySelectorAll('button').forEach(b=>b.disabled=true);try{repairMessage('');await fn()}catch(e){if(repairVisible())repairMessage(e.message)}finally{repairBusy=false;repairDialog.querySelectorAll('button').forEach(b=>b.disabled=false)}}
 async function openTemplateRepair(){
  if(currentUser?.role!=='owner')return;
  if(dirty){toast('開いている指示書の変更を保存してから管理・修正を開いてください。');return}
@@ -17,9 +20,9 @@ async function openTemplateRepair(){
  repairDialog.querySelector('#repair-home').onclick=()=>{if(closeRepair())openRepair()};
  repairDialog.oncancel=e=>{e.preventDefault();closeRepair()};
  repairDialog.querySelector('#repair-refresh').onclick=()=>repairRun(async()=>{if(repairDirty&&!confirm('未保存の修正を破棄して一覧を更新しますか？'))return;repairData=await api('/api/templates/admin');repairDirty=false;repairCurrent=null;showRepairLibrary()});
- repairDialog.querySelector('#repair-orders').onclick=()=>{if(!closeRepair())return;document.querySelector('.nav[data-view="all"]').click();toast('修正する指示書を検索して「開く」を押してください。保存すると変更履歴が残ります。')};
+ repairDialog.querySelector('#repair-orders').onclick=()=>{if(!closeRepair())return;const nav=document.querySelector('.nav[data-view="all"]');if(nav)nav.click();else location.href='/?module=desk';toast('修正する指示書を検索して「開く」を押してください。保存すると変更履歴が残ります。')};
  repairDialog.querySelector('#repair-search').oninput=drawRepairList;repairDialog.querySelector('#repair-owner-filter').onchange=drawRepairList;
- drawRepairList();repairDialog.showModal();
+ drawRepairList();presentRepair();
 }
 function closeRepair(){if(repairBusy)return false;if(repairDirty&&!confirm('未保存の修正を破棄して閉じますか？'))return false;resetRepair();return true}
 function showRepairLibrary(){repairDialog.querySelector('#repair-library').hidden=false;repairDialog.querySelector('#repair-editor').hidden=true;drawRepairList()}
@@ -84,7 +87,9 @@ async function openRepair(){
   const uid=currentUser.id;
   const workers=await api('/api/ship-workers');
   if(currentUser?.id!==uid||currentUser?.role!=='owner')return;
-  repairDialog.close();paintDebugDesk(workers);
+  if(typeof repairDialog.close==='function')repairDialog.close();
+  if(repairGaInline&&typeof api==='function'){try{orders=await api('/api/orders')}catch(e){toast(e.message);return}}
+  paintDebugDesk(workers);
   const box=document.querySelector('#debugdeskdialog');
   box.onclose=()=>{box.onclose=null;if(currentUser?.id===uid&&currentUser?.role==='owner')openRepair()};
  });
@@ -92,7 +97,7 @@ async function openRepair(){
  repairDialog.querySelector('#repair-migrate-export').onclick=()=>repairRun(exportMigrationBackup);
  repairDialog.querySelector('#repair-migrate-restore').onclick=()=>openMigrationRestore();
  repairDialog.querySelector('#repair-test-reset').onclick=()=>openTestReset();
- if(!repairDialog.open)repairDialog.showModal();
+ presentRepair();
 }
 
 function migrationFileToBase64(file){
@@ -318,7 +323,7 @@ function openMigrationRestore(){
   repairDialog.innerHTML=`<div class="dialoghead"><div><h2>復元が完了しました</h2><p>主管理者専用 ／ 利用者・ネーム情報は変更していません</p></div></div><div class="repairbody"><p id="repair-message" role="status">作成日時 ${esc(result.createdAt||'')} の業務データを反映しました。自動バックアップ：${esc(result.autoBackup||'—')}</p><pre class="migcounts">${esc(migrationCountLines(result.keyCounts))}</pre><h3>ネーム情報の結果</h3><pre class="migcounts">${esc(nameReport||'対象なし')}</pre><p class="testwarn">つぎの手順で続けてください。</p><pre class="migcounts">${esc(steps)}</pre><button type="button" class="primary" id="mig-relogin">ログイン画面へ</button></div>`;
   repairDialog.querySelector('#mig-relogin').onclick=()=>{resetRepair();currentUser=null;dirty=false;authScreen('login')};
  });
- if(!repairDialog.open)repairDialog.showModal();
+ presentRepair();
 }
 
 const testResetWarning='この操作はテストをやり直すためのものです。送信したメールや、倉庫にある添付Excelは取り消せません。実際の倉庫へ依頼したリストには使用しないでください。';
@@ -377,7 +382,7 @@ function openTestReset(batchId = 0, onReset){
   paintPlan();
  };
  repairDialog.querySelector('#test-search').onsubmit=e=>{e.preventDefault();repairRun(async()=>{plan=null;paintPlan();const box=repairDialog.querySelector('#test-results');box.textContent='検索しています。';const found=await api('/api/picking/test-reset/search',{q:repairDialog.querySelector('#test-q').value.trim()});paintList(found.items||[]);if(!(found.items||[]).length){repairMessage('該当するリストはありません。');box.textContent='該当するリストはありません。'}})};
- if(!repairDialog.open)repairDialog.showModal();
+ presentRepair();
  if(batchId){
   repairDialog.querySelector('#repair-home').hidden=true;
   repairDialog.querySelector('#test-search').hidden=true;

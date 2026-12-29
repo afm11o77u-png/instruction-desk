@@ -454,10 +454,13 @@ class SubcontractorHttpTest(unittest.TestCase):
     def test_customer_accounts_redirects_and_menu_has_no_customer_ids(self):
         status, _body, location = self.request('GET', '/customer-accounts', 'owner', extra={'X-Test-Manage': '1'})
         self.assertEqual(status, 302)
-        self.assertEqual(location, '/?module=desk&open=manageusers&tab=customers')
+        self.assertEqual(location, '/general-admin?page=users&tab=customers')
         switcher = (ROOT / 'workspace-switcher.js').read_text(encoding='utf-8')
+        admin = (ROOT / 'general-admin.js').read_text(encoding='utf-8')
         self.assertNotIn('顧客ID管理', switcher)
         self.assertNotIn('customerids', switcher)
+        self.assertNotIn('顧客ID管理', admin)
+        self.assertNotIn('customerids', admin)
 
     def test_subcontractor_login_allows_only_cleaning_sort_slips(self):
         extra = {'X-Test-Factory': 'FA'}
@@ -474,6 +477,7 @@ class SubcontractorHttpTest(unittest.TestCase):
             '/rental',
             '/users',
             '/estimates',
+            '/general-admin',
         ):
             self.assertEqual(self.request('GET', path, 'floor', extra=extra)[0], 403, path)
         self.assertEqual(self.request('GET', '/api/cleaning-sort/delivery-slips?delivery_date=2026-12-30', 'floor', extra=extra)[0], 200)

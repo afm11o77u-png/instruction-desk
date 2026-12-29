@@ -2,7 +2,8 @@ let currentUser=null;
 let showTopMenu=true;
 const roleNames={owner:'主管理者',sales:'営業',floor:'現場',floor2:'現場２',floor3:'現場３',warehouse:'倉庫担当'};
 const accountRoot=document.createElement('section');accountRoot.id='authscreen';document.body.append(accountRoot);
-const manageDialog=document.createElement('dialog');manageDialog.id='accounts';document.body.append(manageDialog);
+const accountGaInline=location.pathname==='/general-admin';
+const manageDialog=document.createElement(accountGaInline?'section':'dialog');manageDialog.id='accounts';document.body.append(manageDialog);
 const secretDialog=document.createElement('dialog');secretDialog.id='secret';document.body.append(secretDialog);
 let accountMode='login';
 function clearDesk(){window.resetLabelBilling?.();window.resetPersonalFormatsPage?.();window.resetWebRequestsDesk?.();window.resetCleaningFeesDesk?.();if(typeof resetRepair==='function')resetRepair();if(typeof DisplayMode!=='undefined'&&DisplayMode.resetCache)DisplayMode.resetCache();orders=[];view='all';$('#rows').innerHTML='';$('#stats').innerHTML='';$('#printarea').innerHTML='';const ship=$('#shipresult');if(ship){ship.textContent='';ship.className=''}const code=$('#shipcode');if(code)code.value='';for(const pickingFrame of document.querySelectorAll('#pickingdesk iframe'))pickingFrame.src='about:blank';if(typeof resetLabelCards==='function')resetLabelCards();for(const id of ['search','status','from','to','author']){const el=$('#'+id);if(el)el.value=''}document.querySelectorAll('.nav[data-view]').forEach(n=>{n.hidden=false;n.classList.toggle('active',n.dataset.view==='all')});if(typeof resetMemos==='function')resetMemos();document.querySelectorAll('#markguide-open,#sizesheet-open,#markmanage,#requestweb-open,#rental-open,#common-contracts-open,#nav-web-requests,#nav-cleaning-fees').forEach(n=>{n.hidden=true;n.classList.remove('active')});document.querySelectorAll('#desknav .navgroup').forEach(g=>{g.hidden=false});if(typeof listChrome==='function')listChrome()}
@@ -219,4 +220,4 @@ async function openDeskAdminFromLocation(){
  try{await openDeskAdmin(key)}catch(e){toast(e.message)}
 }
 window.openDeskAdmin=openDeskAdmin;
-startAuth();
+if(!accountGaInline)startAuth();

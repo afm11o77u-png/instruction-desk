@@ -92,9 +92,11 @@ class AdminOwnerPowerTest(unittest.TestCase):
     def test_admin_menu_nav_stays_owner_only_in_account_js(self):
         acct = (ROOT / 'account.js').read_text(encoding='utf-8')
         switcher = (ROOT / 'workspace-switcher.js').read_text(encoding='utf-8')
-        self.assertIn("repair:owner", switcher)
-        self.assertIn("memo:owner", switcher)
-        self.assertIn("'customer-data':owner", switcher)
+        self.assertIn("'general-admin':owner||manage", switcher)
+        admin = (ROOT / 'general-admin.js').read_text(encoding='utf-8')
+        self.assertIn("['repair','管理・修正',u=>u.role==='owner']", admin)
+        self.assertIn("['memo','構想メモ',u=>u.role==='owner']", admin)
+        self.assertIn("['customer-data','顧客・契約のデータ管理',u=>u.role==='owner']", admin)
         self.assertIn("return role==='owner'&&['repair','stockmemo','memo','procedure','olddata'].includes(key)", acct)
         self.assertIn("nsNav.hidden=!hasOwnerPower(currentUser)", acct)
 

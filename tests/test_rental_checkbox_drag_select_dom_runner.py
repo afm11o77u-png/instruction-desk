@@ -38,7 +38,7 @@ class CheckboxDragSelectDomTest(unittest.TestCase):
         self.assertIn(f'/rental/app.js?v={APP_VERSION}', HTML)
         self.assertIn(f'/rental/style.css?v={STYLE_VERSION}', HTML)
         self.assertIn('/workspace-switcher.css?v=20261228_factory_flags', HTML)
-        self.assertIn('/workspace-switcher.js?v=20261230_subcontractors', HTML)
+        self.assertIn('/workspace-switcher.js?v=20261230_ga_subcontractors', HTML)
         self.assertIn('check-drag-selecting', APP)
         self.assertIn('data-roster-wearer-check', APP)
         self.assertIn('data-roster-loan-check', APP)

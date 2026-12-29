@@ -12,8 +12,17 @@
   let customerMode = 'create';
   let importPreview = [];
 
+  const gaInline = location.pathname === '/general-admin';
+
   function dialog() {
-    return document.getElementById('accounts');
+    if (typeof manageDialog !== 'undefined' && manageDialog) return manageDialog;
+    let node = document.getElementById('accounts');
+    if (!node) {
+      node = document.createElement(gaInline ? 'section' : 'dialog');
+      node.id = 'accounts';
+      document.body.append(node);
+    }
+    return node;
   }
 
   function $(sel) {
@@ -326,8 +335,13 @@
 <p id="accounterror" role="alert"></p>
 <div id="usertabbody">${body}</div>
 </div>`;
-    $('#accountclose').onclick = () => dialog().close();
-    if (!dialog().open) dialog().showModal();
+    if (gaInline) {
+      const host = document.getElementById('ga-content');
+      if (host && dialog().parentNode !== host) host.append(dialog());
+    }
+    $('#accountclose').onclick = () => { if (typeof dialog().close === 'function') dialog().close(); };
+    if (gaInline) $('#accountclose').hidden = true;
+    else if (!dialog().open) dialog().showModal();
     dialog().querySelectorAll('[data-user-tab]').forEach((btn) => {
       btn.onclick = () => openUserManagement(btn.dataset.userTab);
     });
