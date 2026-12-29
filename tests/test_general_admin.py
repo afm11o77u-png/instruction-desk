@@ -1,0 +1,107 @@
+"""総合管理ページと業務切り替えの「総合管理」。"""
+from __future__ import annotations
+
+import subprocess
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+JS = ROOT / 'tests' / 'test_general_admin.js'
+
+
+def _ensure_jsdom() -> None:
+    check = subprocess.run(
+        ['node', '-e', "require('jsdom')"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if check.returncode == 0:
+        return
+    install = subprocess.run(
+        ['npm', 'install', '--no-save', 'jsdom@24'],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if install.returncode != 0:
+        raise RuntimeError(install.stdout + install.stderr)
+
+
+class GeneralAdminSourceTest(unittest.TestCase):
+    def test_page_menu_and_switcher(self):
+        html = (ROOT / 'general-admin.html').read_text(encoding='utf-8')
+        js = (ROOT / 'general-admin.js').read_text(encoding='utf-8')
+        switcher = (ROOT / 'workspace-switcher.js').read_text(encoding='utf-8')
+        server = (ROOT / 'server.py').read_text(encoding='utf-8')
+        self.assertIn('総合管理', html)
+        self.assertIn('業務を切り替える', html)
+        self.assertIn('class="brandlogo"', html)
+        self.assertIn("['users','利用者管理'", js)
+        self.assertLess(js.index("['users','利用者管理'"), js.index("['customer-data','顧客・契約のデータ管理'"))
+        self.assertLess(js.index("['customer-data','顧客・契約のデータ管理'"), js.index("['customerids','顧客ID管理'"))
+        self.assertLess(js.index("['customerids','顧客ID管理'"), js.index("['repair','管理・修正'"))
+        self.assertLess(js.index("['repair','管理・修正'"), js.index("['stockmemo','在庫メモ'"))
+        self.assertLess(js.index("['stockmemo','在庫メモ'"), js.index("['memo','構想メモ'"))
+        self.assertLess(js.index("['memo','構想メモ'"), js.index("['procedure','手順メモ'"))
+        self.assertLess(js.index("['procedure','手順メモ'"), js.index("['olddata','旧データの取り出し方'"))
+        self.assertIn("u.role==='owner'||!!u.manage", js)
+        self.assertIn("/customer-contracts?page=customer-data&embed=1", js)
+        self.assertIn("/customer-accounts?embed=1", js)
+        self.assertIn("['general-admin','総合管理','/general-admin','']", switcher)
+        self.assertIn("'general-admin':owner||manage", switcher)
+        self.assertIn("location.pathname==='/general-admin'", switcher)
+        self.assertNotIn('/?module=desk&open=manageusers', switcher)
+        self.assertIn("if path=='/general-admin':", server)
+        self.assertIn("'/general-admin.js':'general-admin.js'", server)
+        self.assertIn('/general-admin.js?v=20261230_general_admin', html)
+        self.assertIn('/workspace-switcher.js?v=20261230_general_admin', html)
+
+    def test_server_permissions_unchanged(self):
+        server = (ROOT / 'server.py').read_text(encoding='utf-8')
+        auth = (ROOT / 'auth.py').read_text(encoding='utf-8')
+        repair = (ROOT / 'repair.py').read_text(encoding='utf-8')
+        customer_data = (ROOT / 'customer_data.py').read_text(encoding='utf-8')
+        self.assertIn("if not (u['role']=='owner' or u['manage']): return 403,{'error':'利用者管理の権限が必要です。'}", auth)
+        self.assertIn("if u['role']!='owner': return 403,{'error':'構想メモは主管理者だけが見られます。'}", auth)
+        self.assertIn("if u['role']!='owner': return 403,{'error':'管理・修正は主管理者だけが使用できます。'}", repair)
+        self.assertIn("if not u or u['must_change'] or not (u['role']=='owner' or u['manage']):", server)
+        self.assertIn("if not web_requests.can_open(user) or user['role']!='owner':raise PermissionError('データ管理は主管理者だけが利用できます。')", customer_data)
+
+    def test_existing_pages_still_served(self):
+        server = (ROOT / 'server.py').read_text(encoding='utf-8')
+        self.assertIn("'/customer-contracts':'request-web.html'", server)
+        self.assertIn("if path in ('/customer-accounts','/customer-accounts.js','/customer-accounts.css'):", server)
+        html = (ROOT / 'customer-accounts.html').read_text(encoding='utf-8')
+        self.assertIn('顧客ID管理', html)
+        request_html = (ROOT / 'request-web.html').read_text(encoding='utf-8')
+        self.assertIn('顧客・契約のデータ管理', request_html)
+        self.assertIn("embed')==='1'", request_html)
+
+
+class GeneralAdminDomTest(unittest.TestCase):
+    def test_roles_menu_query_and_switcher(self):
+        _ensure_jsdom()
+        result = subprocess.run(
+            ['node', str(JS)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('ok', result.stdout)
+
+    def test_javascript_syntax(self):
+        for name in ('general-admin.js', 'workspace-switcher.js', 'account.js', 'memos.js', 'repair.js', 'customer-accounts.js'):
+            js = subprocess.run(
+                ['node', '--check', str(ROOT / name)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(js.returncode, 0, name + '\n' + js.stdout + js.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main()

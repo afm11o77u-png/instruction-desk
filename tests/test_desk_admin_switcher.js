@@ -11,16 +11,6 @@ const ROOT = path.join(__dirname, '..')
 const INDEX = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
 const SWITCHER = fs.readFileSync(path.join(ROOT, 'workspace-switcher.js'), 'utf8')
 
-const ADMIN_ITEMS = [
-  ['manageusers', '利用者管理'],
-  ['customer-data', '顧客・契約のデータ管理'],
-  ['customerids', '顧客ID管理'],
-  ['repair', '管理・修正'],
-  ['stockmemo', '在庫メモ'],
-  ['memo', '構想メモ'],
-  ['procedure', '手順メモ'],
-  ['olddata', '旧データの取り出し方'],
-]
 const DESK_OPEN = {
   manageusers: 'manageusers',
   repair: 'repair',
@@ -28,16 +18,6 @@ const DESK_OPEN = {
   memo: 'memo',
   procedure: 'procedure',
   olddata: 'olddata',
-}
-const HREFS = {
-  manageusers: '/?module=desk&open=manageusers',
-  'customer-data': '/customer-contracts?page=customer-data',
-  customerids: '/customer-accounts',
-  repair: '/?module=desk&open=repair',
-  stockmemo: '/?module=desk&open=stockmemo',
-  memo: '/?module=desk&open=memo',
-  procedure: '/?module=desk&open=procedure',
-  olddata: '/?module=desk&open=olddata',
 }
 
 function dummyUser(role, extra = {}) {
@@ -55,13 +35,8 @@ function dummyUser(role, extra = {}) {
   }, extra)
 }
 
-function expectedAdmin(user) {
-  const owner = user.role === 'owner'
-  const manage = !!user.manage
-  return ADMIN_ITEMS.filter(([key]) => {
-    if (key === 'manageusers' || key === 'customerids') return owner || manage
-    return owner
-  }).map(([key]) => key)
+function canSeeGeneralAdmin(user) {
+  return user.role === 'owner' || !!user.manage
 }
 
 function jsonResponse(window, body, status = 200) {
@@ -190,9 +165,8 @@ async function testVisibility() {
   for (const person of people) {
     const { window } = await bootDesk(person)
     const panel = await openSwitcher(window)
-    const expected = expectedAdmin(person)
     const group = adminGroup(panel)
-    if (!expected.length) {
+    if (!canSeeGeneralAdmin(person)) {
       assert.strictEqual(group, null, `${person.role} manage=${person.manage} は管理見出しなし`)
       assert.strictEqual(panel.querySelector('#ws-admin-title'), null)
       continue
@@ -200,42 +174,15 @@ async function testVisibility() {
     assert.ok(group, `${person.role} manage=${person.manage} は管理見出しあり`)
     assert.deepStrictEqual(
       [...group.querySelectorAll('[data-workspace-option]')].map((link) => link.dataset.workspaceOption),
-      expected,
+      ['general-admin'],
     )
-    for (const [key, label] of ADMIN_ITEMS) {
-      const link = group.querySelector(`[data-workspace-option="${key}"]`)
-      if (!expected.includes(key)) {
-        assert.strictEqual(link, null, `${person.role} に ${label} は出ない`)
-        continue
-      }
-      assert.ok(link, label)
-      assert.strictEqual(link.querySelector('strong').textContent, label)
-      assert.strictEqual(link.getAttribute('href'), HREFS[key])
-      if (DESK_OPEN[key]) assert.strictEqual(link.dataset.deskOpen, DESK_OPEN[key])
-    }
+    const link = group.querySelector('[data-workspace-option="general-admin"]')
+    assert.ok(link)
+    assert.strictEqual(link.querySelector('strong').textContent, '総合管理')
+    assert.strictEqual(link.getAttribute('href'), '/general-admin')
     const registry = registryGroup(panel)
     assert.strictEqual(panel.querySelector('.ws-options').lastElementChild, group)
     if (registry) assert.ok(registry.compareDocumentPosition(group) & 4)
-  }
-}
-
-async function testOpenFromDesk() {
-  const { window } = await bootDesk(dummyUser('owner'))
-  const checks = [
-    ['manageusers', () => window.document.getElementById('accounts')?.open && window.document.getElementById('accounts').textContent.includes('利用者管理')],
-    ['repair', () => window.document.getElementById('repairdesk')?.open && window.document.getElementById('repairdesk').textContent.includes('管理・修正')],
-    ['stockmemo', () => window.document.getElementById('memodesk')?.open && window.document.getElementById('memodesk').textContent.includes('在庫メモ')],
-    ['memo', () => window.document.getElementById('memodesk')?.open && window.document.getElementById('memodesk').textContent.includes('構想メモ')],
-    ['procedure', () => window.document.getElementById('memodesk')?.open && window.document.getElementById('memodesk').textContent.includes('手順メモ')],
-    ['olddata', () => window.document.getElementById('memodesk')?.open && window.document.getElementById('memodesk').textContent.includes('旧データの取り出し方')],
-  ]
-  for (const [key, opened] of checks) {
-    window.document.querySelectorAll('dialog[open]').forEach((dialog) => dialog.close())
-    const panel = await openSwitcher(window)
-    const link = panel.querySelector(`[data-workspace-option="${key}"]`)
-    assert.ok(link, key)
-    link.click()
-    await waitFor(opened, `${key} の画面が開くこと`)
   }
 }
 
@@ -279,15 +226,13 @@ async function testOtherPageLinks() {
   const panel = window.document.getElementById('workspace-switcher')
   const group = adminGroup(panel)
   assert.ok(group)
-  assert.strictEqual(group.querySelector('[data-workspace-option="manageusers"]').getAttribute('href'), '/?module=desk&open=manageusers')
-  assert.strictEqual(group.querySelector('[data-workspace-option="customer-data"]').getAttribute('href'), '/customer-contracts?page=customer-data')
-  assert.strictEqual(group.querySelector('[data-workspace-option="customerids"]').getAttribute('href'), '/customer-accounts')
+  assert.strictEqual(group.querySelector('[data-workspace-option="general-admin"]').getAttribute('href'), '/general-admin')
+  assert.strictEqual(group.querySelector('[data-workspace-option="manageusers"]'), null)
 }
 
 ;(async () => {
   await testDeskMenu()
   await testVisibility()
-  await testOpenFromDesk()
   await testOpenFromUrl()
   await testOtherPageLinks()
   console.log('ok')

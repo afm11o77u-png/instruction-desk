@@ -44,7 +44,8 @@ class OwnerMemosTest(unittest.TestCase):
         for text in ('シフト準備', '15日締め', '月末締め', '10日 幹部会議', '前月16日〜当月15日', '入力者名を載せない'):
             self.assertIn(text, memo['markdown'])
         switcher = (ROOT / 'workspace-switcher.js').read_text(encoding='utf-8')
-        self.assertIn("['procedure','手順メモ','/?module=desk&open=procedure','procedure']", switcher)
+        self.assertIn("['general-admin','総合管理','/general-admin','']", switcher)
+        self.assertIn("['procedure','手順メモ'", (ROOT / 'general-admin.js').read_text(encoding='utf-8'))
         self.assertIn("only:'04-mark-workflow'", (ROOT / 'memos.js').read_text(encoding='utf-8'))
 
     def test_red_memo_tanaoroshi(self):
@@ -72,10 +73,12 @@ class OwnerMemosTest(unittest.TestCase):
     def test_wiring(self):
         index = (ROOT / 'index.html').read_text(encoding='utf-8')
         switcher = (ROOT / 'workspace-switcher.js').read_text(encoding='utf-8')
-        self.assertIn("['memo','構想メモ','/?module=desk&open=memo','memo']", switcher)
-        self.assertLess(switcher.index("['memo','構想メモ'"), switcher.index("['olddata','旧データの取り出し方'"))
-        self.assertIn("['olddata','旧データの取り出し方','/?module=desk&open=olddata','olddata']", switcher)
-        self.assertIn('src="/memos.js"', index)
+        admin = (ROOT / 'general-admin.js').read_text(encoding='utf-8')
+        self.assertIn("['memo','構想メモ'", admin)
+        self.assertLess(admin.index("['memo','構想メモ'"), admin.index("['olddata','旧データの取り出し方'"))
+        self.assertIn("['olddata','旧データの取り出し方'", admin)
+        self.assertIn("['general-admin','総合管理','/general-admin','']", switcher)
+        self.assertIn('src="/memos.js?v=20261230_general_admin"', index)
         self.assertIn("'/memos.js':'memos.js'", (ROOT / 'server.py').read_text(encoding='utf-8'))
         acct = (ROOT / 'account.js').read_text(encoding='utf-8')
         self.assertIn("return role==='owner'&&['repair','stockmemo','memo','procedure','olddata'].includes(key)", acct)
