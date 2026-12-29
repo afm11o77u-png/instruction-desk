@@ -39,9 +39,11 @@ class WorkspaceSwitcherLayoutSourceTest(unittest.TestCase):
         self.assertIn("['rental','ユニフォーム管理','顧客・契約の登録内容を使用','/rental','04']", src)
         self.assertIn("['cleaning','クリーニング仕分け','バーコードの入荷と出荷を記録し、同じ顧客の未確定分を突き合わせて確定','/cleaning-sort','05']", src)
         self.assertNotIn("['factory','工場フラグ','バーコードごとの工場の作業状態を確認し、止まっている場所を見る','/factory-flags','06']", src)
-        self.assertIn("location.pathname==='/factory-flags'", src)
-        self.assertIn("location.pathname==='/cleaning-sort/returns'", src)
-        self.assertIn("location.pathname==='/cleaning-sort/barcode-delete'", src)
+        self.assertIn("location.pathname==='/cleaning-sort'||location.pathname.startsWith('/cleaning-sort/')||location.pathname==='/factory-flags'", src)
+        self.assertNotIn("location.pathname==='/cleaning-sort/returns'", src)
+        self.assertNotIn("location.pathname==='/cleaning-sort/barcode-delete'", src)
+        self.assertNotIn("location.pathname==='/cleaning-sort/deleted-data'", src)
+        self.assertNotIn("location.pathname==='/cleaning-sort/delivery-slips'", src)
         self.assertNotIn("['returns','返却済にする'", src)
         self.assertNotIn("['barcode-delete','バーコード削除'", src)
         self.assertNotIn("['inbound','入出荷'", src)
@@ -75,10 +77,22 @@ class WorkspaceSwitcherLayoutSourceTest(unittest.TestCase):
         self.assertIn('border-top:1px solid #d5e3d9', separate.group(1))
 
     def test_cache_query_on_pages_that_load_the_switcher(self):
-        for name in ('index.html', 'estimates.html', 'rental_management/index.html', 'cleaning-sort.html', 'cleaning-sort-outbound.html', 'factory-flags.html'):
+        for name in (
+            'index.html',
+            'estimates.html',
+            'rental_management/index.html',
+            'request-web.html',
+            'cleaning-sort.html',
+            'cleaning-sort-outbound.html',
+            'factory-flags.html',
+            'cleaning-sort-returns.html',
+            'cleaning-sort-barcode-delete.html',
+            'cleaning-sort-deleted-data.html',
+            'cleaning-sort-delivery-slips.html',
+        ):
             html = (ROOT / name).read_text(encoding='utf-8')
             self.assertIn('workspace-switcher.css?v=20261228_factory_flags', html)
-            self.assertIn('workspace-switcher.js?v=20261228_scope_nav', html)
+            self.assertIn('workspace-switcher.js?v=20261229_cleaning_paths', html)
 
 
 class WorkspaceSwitcherLayoutDomTest(unittest.TestCase):

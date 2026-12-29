@@ -180,38 +180,54 @@ function assertRegistry(panel, present) {
   assert.strictEqual(label(rentalPage.panel, 'rental'), '04\u3000ユニフォーム管理')
   assertRegistry(rentalPage.panel, true)
 
+  function assertCleaningCurrent(page) {
+    assert.strictEqual(page.panel.querySelector('[aria-current="page"]').dataset.workspaceOption, 'cleaning')
+    assert.strictEqual(label(page.panel, 'cleaning'), '05\u3000クリーニング仕分け')
+    assert.strictEqual(page.panel.querySelector('[data-workspace-option="cleaning"]').getAttribute('href'), '/cleaning-sort')
+    assert.strictEqual(page.panel.querySelector('[data-workspace-option="cleaning"]').querySelector('span:last-child').textContent, '現在')
+    assert.strictEqual(page.panel.querySelector('[data-workspace-option="desk"]').getAttribute('aria-current'), null)
+    assert.strictEqual(page.panel.querySelector('[data-workspace-option="desk"]').querySelector('span:last-child').textContent, '→')
+    assert.strictEqual(page.panel.querySelector('[data-workspace-option="desk"]').getAttribute('href'), '/?module=desk')
+    assertRegistry(page.panel, false)
+  }
+
+  function clickPrevented(window, link) {
+    let prevented = false
+    link.addEventListener('click', (event) => {
+      prevented = event.defaultPrevented
+      event.preventDefault()
+    })
+    link.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }))
+    return prevented
+  }
+
   const cleaningPage = await openPanel(user({ role: 'floor' }), { pathname: '/cleaning-sort' })
-  assert.strictEqual(cleaningPage.panel.querySelector('[aria-current="page"]').dataset.workspaceOption, 'cleaning')
-  assert.strictEqual(label(cleaningPage.panel, 'cleaning'), '05\u3000クリーニング仕分け')
-  assert.strictEqual(cleaningPage.panel.querySelector('[data-workspace-option="cleaning"]').getAttribute('href'), '/cleaning-sort')
-  assertRegistry(cleaningPage.panel, false)
+  assertCleaningCurrent(cleaningPage)
 
   const outboundPage = await openPanel(user({ role: 'floor' }), { pathname: '/cleaning-sort/outbound' })
-  assert.strictEqual(outboundPage.panel.querySelector('[aria-current="page"]').dataset.workspaceOption, 'cleaning')
-  assert.strictEqual(label(outboundPage.panel, 'cleaning'), '05\u3000クリーニング仕分け')
-  assert.strictEqual(outboundPage.panel.querySelector('[data-workspace-option="cleaning"]').getAttribute('href'), '/cleaning-sort')
+  assertCleaningCurrent(outboundPage)
   assert.ok(!keys(outboundPage.panel).includes('inbound'))
-  assertRegistry(outboundPage.panel, false)
 
   const factoryPage = await openPanel(user({ role: 'floor' }), { pathname: '/factory-flags' })
-  assert.strictEqual(factoryPage.panel.querySelector('[aria-current="page"]').dataset.workspaceOption, 'cleaning')
-  assert.strictEqual(label(factoryPage.panel, 'cleaning'), '05\u3000クリーニング仕分け')
-  assert.strictEqual(factoryPage.panel.querySelector('[data-workspace-option="cleaning"]').getAttribute('href'), '/cleaning-sort')
+  assertCleaningCurrent(factoryPage)
   assert.ok(!keys(factoryPage.panel).includes('factory'))
   assert.ok(!keys(factoryPage.panel).includes('inbound'))
-  assertRegistry(factoryPage.panel, false)
 
   const returnsPage = await openPanel(user({ role: 'floor' }), { pathname: '/cleaning-sort/returns' })
-  assert.strictEqual(returnsPage.panel.querySelector('[aria-current="page"]').dataset.workspaceOption, 'cleaning')
-  assert.strictEqual(returnsPage.panel.querySelector('[data-workspace-option="cleaning"]').getAttribute('href'), '/cleaning-sort')
+  assertCleaningCurrent(returnsPage)
   assert.ok(!keys(returnsPage.panel).includes('returns'))
-  assertRegistry(returnsPage.panel, false)
 
   const deletePage = await openPanel(user({ role: 'floor' }), { pathname: '/cleaning-sort/barcode-delete' })
-  assert.strictEqual(deletePage.panel.querySelector('[aria-current="page"]').dataset.workspaceOption, 'cleaning')
-  assert.strictEqual(deletePage.panel.querySelector('[data-workspace-option="cleaning"]').getAttribute('href'), '/cleaning-sort')
+  assertCleaningCurrent(deletePage)
   assert.ok(!keys(deletePage.panel).includes('barcode-delete'))
-  assertRegistry(deletePage.panel, false)
+
+  const deletedPage = await openPanel(user({ role: 'floor' }), { pathname: '/cleaning-sort/deleted-data' })
+  assertCleaningCurrent(deletedPage)
+
+  const slipsPage = await openPanel(user({ role: 'floor' }), { pathname: '/cleaning-sort/delivery-slips' })
+  assertCleaningCurrent(slipsPage)
+  const deskLink = slipsPage.panel.querySelector('[data-workspace-option="desk"]')
+  assert.strictEqual(clickPrevented(slipsPage.window, deskLink), false)
 
   const hiddenTop = await openPanel(user({ role: 'owner', manage: 1 }), { showTop: false })
   assert.strictEqual(hiddenTop.panel.querySelector('.ws-top').hidden, true)
