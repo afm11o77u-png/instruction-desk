@@ -214,6 +214,8 @@ body.desk-common-page[data-request-page=settings] #contract-editing-label{displa
 /* 裾上げ（他）and 拠点の詳細, org multi-select */
 .hem-processing-fields{display:grid;gap:8px;margin:12px 0;padding:12px;border:1px solid #d5e4da;border-radius:8px;background:#f7fbf8}
 .hem-processing-fields .check{display:flex;align-items:center;gap:8px;font-weight:600}
+.details-factory-import{margin:0 0 16px}
+.details-factory-import h3{margin:0 0 8px}
 .site-details-layout{display:grid;grid-template-columns:minmax(220px,280px) 1fr;gap:16px;align-items:start}
 @media (max-width:860px){.site-details-layout{grid-template-columns:1fr}}
 .site-details-list ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
