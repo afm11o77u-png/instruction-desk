@@ -138,9 +138,9 @@ function navLabels(html) {
   assert.ok(!DELETE_HTML.includes('まとめて抹消'))
   assert.ok(!RETURNS_SRC.includes('まとめて抹消'))
   assert.ok(!DELETE_SRC.includes('まとめて抹消'))
-  assert.ok(RETURNS_HTML.includes('/cleaning-sort.css?v=20261230_outbound_pending'))
-  assert.ok(DELETE_HTML.includes('/cleaning-sort.css?v=20261230_outbound_pending'))
-  assert.ok(DELETED_HTML.includes('/cleaning-sort.css?v=20261230_outbound_pending'))
+  assert.ok(RETURNS_HTML.includes('/cleaning-sort.css?v=20261230_inbound_category'))
+  assert.ok(DELETE_HTML.includes('/cleaning-sort.css?v=20261230_inbound_category'))
+  assert.ok(DELETED_HTML.includes('/cleaning-sort.css?v=20261230_inbound_category'))
   assert.ok(DELETED_HTML.includes('/cleaning-sort-deleted-data.js?v=20261230_table_fit'))
   assert.ok(RETURNS_HTML.includes('/cleaning-sort-returns.js?v=20261230_fill_history'))
   assert.ok(DELETE_HTML.includes('/cleaning-sort-barcode-delete.js?v=20261230_fill_history'))
@@ -154,14 +154,14 @@ function navLabels(html) {
     dom.window.close()
     return columns
   }
-  const inboundColumns = splitColumns(INBOUND_HTML)
-  assert.strictEqual(inboundColumns, 'minmax(280px,1fr) minmax(0,2fr)')
-  assert.strictEqual(splitColumns(OUTBOUND_HTML), inboundColumns)
+  assert.strictEqual(splitColumns(INBOUND_HTML), 'minmax(240px,1fr) minmax(0,3fr)')
+  const outboundColumns = splitColumns(OUTBOUND_HTML)
+  assert.strictEqual(outboundColumns, 'minmax(280px,1fr) minmax(0,2fr)')
   for (const html of [FACTORY_HTML, RETURNS_HTML, DELETE_HTML]) {
     assert.match(html, /<body class="[^"]*\bcs-fill-page\b/)
-    assert.strictEqual(splitColumns(html), inboundColumns)
+    assert.strictEqual(splitColumns(html), outboundColumns)
   }
-  assert.ok(CSS.includes('body.cs-fill-page .cs-split,\nbody.cs-inbound .cs-split,\nbody.cs-outbound .cs-split{grid-template-columns:minmax(280px,1fr) minmax(0,2fr)}'))
+  assert.ok(CSS.includes('body.cs-fill-page .cs-split,\nbody.cs-outbound .cs-split{grid-template-columns:minmax(280px,1fr) minmax(0,2fr)}'))
   assert.ok(CSS.includes('body.cs-fill-page .cs-split,\n  body.cs-inbound .cs-split,\n  body.cs-outbound .cs-split{grid-template-columns:1fr}'))
   const fillStart = CSS.indexOf('@media(min-width:801px){')
   const fill = CSS.slice(fillStart, CSS.indexOf('@media(max-width:800px){'))

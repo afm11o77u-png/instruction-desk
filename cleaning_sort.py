@@ -24,7 +24,7 @@ PULL_OR_DISCARD = '引き上げ洗いか廃棄してください'
 RETURN_FAILED = 'このバーコードを返却済にできませんでした。'
 NO_WEARER = '着用者なし'
 DUPLICATE = 'このバーコードは、同じ向きの未確定記録にすでにあります。'
-GROUP_MISMATCH = '現在読み込み中のグループの商品ではありません'
+CATEGORY_MISMATCH = '選んだ区分の商品ではありません'
 CUSTOMER_MISMATCH = '現在読み込み中の顧客の商品ではありません'
 RANGE_MISMATCH = '現在読み込み中の範囲の商品ではありません'
 NEED_SCOPE = '範囲を選んでください。'
@@ -136,6 +136,7 @@ CREATE TABLE IF NOT EXISTS inbound_customer(
   site_id TEXT NOT NULL DEFAULT '',
   site_name TEXT NOT NULL DEFAULT '',
   department TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS outbound_customer(
@@ -342,7 +343,9 @@ def _empty_scope():
 
 
 def _empty_inbound_customer():
-    return _empty_scope()
+    state = _empty_scope()
+    state['category'] = ''
+    return state
 
 
 def _empty_outbound_customer():
@@ -368,6 +371,7 @@ def _inbound_customer_payload(state):
         inbound_site_id=state.get('site_id') or '',
         inbound_site_name=state.get('site_name') or '',
         inbound_department=state.get('department') or '',
+        inbound_category=state.get('category') or '',
     )
 
 
@@ -504,7 +508,21 @@ def _write_scope(conn, table, user_id, state):
 
 
 def _read_inbound_customer(conn, user_id):
-    return _read_scope(conn, 'inbound_customer', user_id)
+    if user_id is None:
+        return _empty_inbound_customer()
+    row = conn.execute('SELECT * FROM inbound_customer WHERE user_id=?', (user_id,)).fetchone()
+    state = _scope_from_row(row)
+    category = _text(row['category']) if row and 'category' in row.keys() else ''
+    state['category'] = category if category in GROUP_CATEGORIES else ''
+    return state
+
+
+def _write_inbound_category(conn, user_id, category):
+    conn.execute('INSERT OR IGNORE INTO inbound_customer(user_id) VALUES(?)', (user_id,))
+    conn.execute(
+        'UPDATE inbound_customer SET category=?, updated_at=? WHERE user_id=?',
+        (category, _now(), user_id),
+    )
 
 
 def _write_inbound_customer(conn, user_id, customer_id=None, customer_name='', state=None):
@@ -555,6 +573,8 @@ def _refresh_customer_name(stock_path, state):
     if customer_id is None:
         refreshed = _empty_scope()
         refreshed['level'] = state.get('level') if state.get('level') in SCOPE_LEVELS else ''
+        if 'category' in state:
+            refreshed['category'] = state['category']
         return refreshed
     name = _stock_name(stock_path, 'customers', customer_id) if stock_path else ''
     state['customer_id'] = customer_id
@@ -562,21 +582,15 @@ def _refresh_customer_name(stock_path, state):
     return state
 
 
-def _assert_group_inbound(found, group):
-    customer_id = _int_or_none(found.get('customer_id'))
+def _assert_inbound_category(found, inbound_customer):
+    chosen = (inbound_customer or {}).get('category')
+    if chosen not in GROUP_CATEGORIES:
+        return
     category = group_category(found.get('category')) or (
         found.get('category') if found.get('category') in GROUP_CATEGORIES else None
     )
-    if customer_id is None or not category:
-        raise ValueError(GROUP_MISMATCH)
-    baseline_id = _int_or_none(group.get('customer_id'))
-    baseline_category = group.get('category') if group.get('category') in GROUP_CATEGORIES else None
-    if baseline_id is None:
-        return
-    if customer_id != baseline_id:
-        raise ValueError(GROUP_MISMATCH)
-    if baseline_category and category != baseline_category:
-        raise ValueError(GROUP_MISMATCH)
+    if category != chosen:
+        raise ValueError(CATEGORY_MISMATCH)
 
 
 def _scope_complete(scope):
@@ -597,7 +611,7 @@ def _inbound_range_undecided(scope):
 
 def _inbound_record_level(scope):
     if _inbound_range_undecided(scope):
-        return 'site'
+        return 'customer'
     level = (scope or {}).get('level')
     return level if level in SCOPE_LEVELS else 'customer'
 
@@ -650,14 +664,13 @@ def _fill_scope_from_found(scope, found):
     if not _inbound_range_undecided(scope):
         return scope
     customer_id = _int_or_none(found.get('customer_id'))
-    site_id = _text(found.get('site_id'))
-    if customer_id is None or not site_id:
+    if customer_id is None:
         return scope
-    scope['level'] = 'site'
+    scope['level'] = 'customer'
     scope['customer_id'] = customer_id
     scope['customer_name'] = _text(found.get('customer_name'))
-    scope['site_id'] = site_id
-    scope['site_name'] = _text(found.get('site_name'))
+    scope['site_id'] = ''
+    scope['site_name'] = ''
     scope['department'] = ''
     return scope
 
@@ -699,6 +712,8 @@ def _upgrade_scope_tables(conn):
         conn.execute(
             f"UPDATE {table} SET level='customer' WHERE customer_id IS NOT NULL AND (level IS NULL OR level='')"
         )
+    if 'category' not in _columns(conn, 'inbound_customer'):
+        conn.execute("ALTER TABLE inbound_customer ADD COLUMN category TEXT NOT NULL DEFAULT ''")
 
 
 def _upgrade_factory_flags(conn):
@@ -1398,7 +1413,12 @@ def _stored_payload(conn, row, group, inbound_customer, outbound_customer=None):
     return payload
 
 
-def _set_inbound_customer_from_found(conn, user_id, found, inbound_customer):
+def _set_inbound_customer_from_found(conn, user, found, inbound_customer, stock_path):
+    if not _inbound_range_undecided(inbound_customer):
+        return inbound_customer
+    if not _selectable_customer(stock_path, user, found.get('customer_id')):
+        return inbound_customer
+    user_id = _user_id(user)
     filled = _fill_scope_from_found(inbound_customer, found)
     if filled != inbound_customer:
         _write_scope(conn, 'inbound_customer', user_id, filled)
@@ -1743,7 +1763,7 @@ def _restore_factory_flag_on_cancel(conn, row):
         _write_factory_flag(conn, row['barcode'], previous, row['product_name'])
 
 
-def _record_inbound(path, user, found, now=None):
+def _record_inbound(path, user, found, now=None, stock_path=None):
     now = now or _now()
     user_id = _user_id(user)
     conn = _connect_immediate(path)
@@ -1752,29 +1772,12 @@ def _record_inbound(path, user, found, now=None):
         group = _read_group_state(conn, user_id)
         inbound_customer = _read_inbound_customer(conn, user_id)
         undecided = _inbound_range_undecided(inbound_customer)
-        if group['active']:
-            _assert_group_inbound(found, group)
+        if undecided:
             if _int_or_none(found.get('customer_id')) is None:
                 raise ValueError(NEED_CUSTOMER)
-            selected_site = _text(inbound_customer.get('site_id'))
-            selected_department = _text(inbound_customer.get('department'))
-            found_site = _text(found.get('site_id'))
-            found_department = _text(found.get('department'))
-            if undecided and not found_site:
-                raise ValueError(RANGE_MISMATCH)
-            if inbound_customer.get('level') in ('site', 'department') and selected_site:
-                if not found_site or found_site != selected_site:
-                    raise ValueError(RANGE_MISMATCH)
-            if inbound_customer.get('level') == 'department' and selected_department:
-                if not found_department or found_site != selected_site or found_department != selected_department:
-                    raise ValueError(RANGE_MISMATCH)
-        elif undecided:
-            if _int_or_none(found.get('customer_id')) is None:
-                raise ValueError(NEED_CUSTOMER)
-            if not _text(found.get('site_id')):
-                raise ValueError(RANGE_MISMATCH)
         else:
             _assert_inbound_customer(found, inbound_customer)
+        _assert_inbound_category(found, inbound_customer)
         existing = _open_duplicate(conn, found['barcode'], '入荷')
         if existing:
             payload = _duplicate_payload(conn, existing, group, inbound_customer)
@@ -1790,22 +1793,7 @@ def _record_inbound(path, user, found, now=None):
             conn.execute('COMMIT')
             return payload
         _apply_factory_flag_on_new_record(conn, row, found)
-        inbound_customer = _set_inbound_customer_from_found(conn, user_id, found, inbound_customer)
-        if group['active']:
-            customer_id = _int_or_none(found.get('customer_id'))
-            category = found.get('category') if found.get('category') in GROUP_CATEGORIES else None
-            needs_baseline = group['customer_id'] is None or not group['category']
-            if needs_baseline and customer_id is not None and category:
-                if group['customer_id'] is None or group['customer_id'] == customer_id:
-                    _write_group_state(
-                        conn,
-                        user_id,
-                        True,
-                        customer_id,
-                        found.get('customer_name') or '',
-                        category,
-                    )
-                    group = _read_group_state(conn, user_id)
+        inbound_customer = _set_inbound_customer_from_found(conn, user, found, inbound_customer, stock_path)
         payload = _stored_payload(conn, row, group, inbound_customer)
         conn.execute('COMMIT')
         return payload
@@ -1991,7 +1979,7 @@ def record(path, rental_path, stock_path, desk, user, direction, barcode, record
         raise ValueError('\n'.join(found['reasons']))
     now = _recorded_at(recorded_date)
     if kind == '入荷':
-        payload = _record_inbound(path, user, found, now)
+        payload = _record_inbound(path, user, found, now, stock_path)
     else:
         payload = _record_outbound(path, user, found, now)
     return _with_history_fields(
@@ -2095,6 +2083,12 @@ def _stock_customer(stock_path, customer_id):
         conn.close()
 
 
+def _selectable_customer(stock_path, user, customer_id):
+    if not can_open(user):
+        return None
+    return _stock_customer(stock_path, customer_id)
+
+
 def list_customers(stock_path, user):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
@@ -2166,8 +2160,6 @@ def set_inbound_level(path, user, level, stock_path=None):
     try:
         conn.execute('BEGIN IMMEDIATE')
         group = _read_group_state(conn, user_id)
-        if group['active']:
-            raise ValueError('グループ入荷中は顧客を変更できません。')
         inbound_customer = _retarget_scope_level(_read_inbound_customer(conn, user_id), chosen)
         _write_scope(conn, 'inbound_customer', user_id, inbound_customer)
         inbound_customer = _refresh_customer_name(stock_path, _read_inbound_customer(conn, user_id))
@@ -2189,15 +2181,13 @@ def select_inbound_customer(path, user, customer_id, stock_path):
     user_id = _user_id(user)
     if user_id is None:
         raise ValueError('利用者を確認してください。')
-    found = _stock_customer(stock_path, customer_id)
+    found = _selectable_customer(stock_path, user, customer_id)
     if not found:
         raise ValueError('顧客を確認してください。')
     conn = _connect_immediate(path)
     try:
         conn.execute('BEGIN IMMEDIATE')
         group = _read_group_state(conn, user_id)
-        if group['active']:
-            raise ValueError('グループ入荷中は顧客を変更できません。')
         inbound_customer = _read_inbound_customer(conn, user_id)
         inbound_customer['level'] = 'customer'
         inbound_customer['customer_id'] = found['id']
@@ -2229,8 +2219,6 @@ def select_inbound_site(path, user, site_id, stock_path, desk):
     try:
         conn.execute('BEGIN IMMEDIATE')
         group = _read_group_state(conn, user_id)
-        if group['active']:
-            raise ValueError('グループ入荷中は顧客を変更できません。')
         inbound_customer = _read_inbound_customer(conn, user_id)
         if inbound_customer.get('customer_id') is None:
             raise ValueError('顧客を選んでください。')
@@ -2268,8 +2256,6 @@ def select_inbound_department(path, user, department, stock_path, desk, rental_p
     try:
         conn.execute('BEGIN IMMEDIATE')
         group = _read_group_state(conn, user_id)
-        if group['active']:
-            raise ValueError('グループ入荷中は顧客を変更できません。')
         inbound_customer = _read_inbound_customer(conn, user_id)
         if inbound_customer.get('customer_id') is None or not _text(inbound_customer.get('site_id')):
             raise ValueError('拠点を選んでください。')
@@ -2470,11 +2456,39 @@ def clear_inbound_customer(path, user):
     try:
         conn.execute('BEGIN IMMEDIATE')
         group = _read_group_state(conn, user_id)
-        if group['active']:
-            raise ValueError('グループ入荷中は顧客を変更できません。')
         inbound_customer = _clear_scope_range(_read_inbound_customer(conn, user_id))
         _write_scope(conn, 'inbound_customer', user_id, inbound_customer)
+        _write_inbound_category(conn, user_id, '')
         inbound_customer = _read_inbound_customer(conn, user_id)
+        conn.execute('COMMIT')
+        return _session_payload(group, inbound_customer)
+    except Exception:
+        try:
+            conn.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
+def select_inbound_category(path, user, category, stock_path=None):
+    if not can_open(user):
+        raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+    user_id = _user_id(user)
+    if user_id is None:
+        raise ValueError('利用者を確認してください。')
+    chosen = _text(category)
+    if chosen == 'すべて':
+        chosen = ''
+    if chosen and chosen not in GROUP_CATEGORIES:
+        raise ValueError('区分を確認してください。')
+    conn = _connect_immediate(path)
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        group = _read_group_state(conn, user_id)
+        _write_inbound_category(conn, user_id, chosen)
+        inbound_customer = _refresh_customer_name(stock_path, _read_inbound_customer(conn, user_id))
         conn.execute('COMMIT')
         return _session_payload(group, inbound_customer)
     except Exception:
@@ -2497,8 +2511,6 @@ def clear_inbound_department(path, user, stock_path=None):
     try:
         conn.execute('BEGIN IMMEDIATE')
         group = _read_group_state(conn, user_id)
-        if group['active']:
-            raise ValueError('グループ入荷中は顧客を変更できません。')
         inbound_customer = _read_inbound_customer(conn, user_id)
         if not _text(inbound_customer.get('department')):
             raise ValueError('部署が選ばれていません。')
@@ -2528,8 +2540,6 @@ def clear_inbound_site(path, user, stock_path=None):
     try:
         conn.execute('BEGIN IMMEDIATE')
         group = _read_group_state(conn, user_id)
-        if group['active']:
-            raise ValueError('グループ入荷中は顧客を変更できません。')
         inbound_customer = _read_inbound_customer(conn, user_id)
         if inbound_customer.get('customer_id') is None or not _text(inbound_customer.get('site_id')):
             raise ValueError('拠点が選ばれていません。')

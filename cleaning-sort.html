@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>入荷 | クリーニング仕分け</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/cleaning-sort.css?v=20261230_outbound_pending">
+  <link rel="stylesheet" href="/cleaning-sort.css?v=20261230_inbound_category">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261228_factory_flags">
   <link rel="stylesheet" href="/view-as.css?v=20261230_nav_cache">
 </head>
@@ -41,14 +41,16 @@
                   <input id="cs-barcode" name="barcode" autocomplete="off" inputmode="text">
                 </label>
                 <button type="submit" class="primary" id="cs-record">記録する</button>
-                <button type="button" id="cs-group-start">グループ入荷</button>
-                <button type="button" id="cs-group-clear" hidden>解除</button>
               </form>
             </div>
             <div id="cs-customer-bar" class="cs-customer-bar">
               <p id="cs-customer-name" class="cs-customer-name" hidden></p>
               <div class="cs-scope-picks">
                 <button type="button" id="cs-customer-pick">顧客を選ぶ</button>
+                <span class="cs-category">
+                  <button type="button" id="cs-category-pick" aria-haspopup="dialog">区分</button>
+                  <span id="cs-category-value" class="cs-category-value">すべて</span>
+                </span>
                 <button type="button" id="cs-site-pick" hidden>拠点を選ぶ</button>
                 <button type="button" id="cs-department-pick" hidden>部署を選ぶ</button>
               </div>
@@ -60,7 +62,6 @@
             </div>
             <p id="cs-scope-note" class="cs-scope-note">顧客を選んでから、必要なら拠点、部署の順に選びます。選んだところまでが範囲になります。</p>
             <div id="cs-result" class="cs-result" hidden></div>
-            <p id="cs-group" class="cs-group" hidden></p>
             <p id="cs-count" class="cs-count">入荷: —</p>
             <p id="cs-message" role="status"></p>
           </section>
@@ -87,8 +88,22 @@
       <div id="cs-customer-list" class="cs-popup-list"></div>
     </div>
   </div>
+  <div id="cs-category-popup" class="cs-popup" hidden>
+    <div class="cs-popup-card cs-category-card" role="dialog" aria-modal="true" aria-labelledby="cs-category-popup-title">
+      <div class="cs-popup-head">
+        <h2 id="cs-category-popup-title">区分</h2>
+        <button type="button" id="cs-category-close">閉じる</button>
+      </div>
+      <div id="cs-category-list" class="cs-popup-list">
+        <button type="button" data-pick-category="">すべて</button>
+        <button type="button" data-pick-category="レンタル">レンタル</button>
+        <button type="button" data-pick-category="リース">リース</button>
+        <button type="button" data-pick-category="CL">CL</button>
+      </div>
+    </div>
+  </div>
   <script src="/workspace-switcher.js?v=20261230_ga_subcontractors"></script>
-  <script src="/cleaning-sort.js?v=20261230_outbound_pending"></script>
+  <script src="/cleaning-sort.js?v=20261230_inbound_category"></script>
   <script src="/view-as-banner.js?v=20261230_nav_cache"></script>
 </body>
 </html>
