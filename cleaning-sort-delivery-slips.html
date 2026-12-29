@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>納品書発行 | クリーニング仕分け</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/cleaning-sort.css?v=20261230_table_fit">
+  <link rel="stylesheet" href="/cleaning-sort.css?v=20261230_table_fit_site_flags">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261228_factory_flags">
   <link rel="stylesheet" href="/view-as.css?v=20261230_nav_cache">
 </head>
@@ -47,40 +47,6 @@
               <button type="button" id="cs-delivery-print-checked">チェックした顧客を印刷</button>
             </div>
             <p id="cs-message" role="status"></p>
-          </section>
-          <section class="cs-card" id="cs-delivery-import-card" hidden aria-labelledby="cs-delivery-import-title">
-            <h2 id="cs-delivery-import-title">担当工場</h2>
-            <div class="cs-delivery-filters">
-              <label for="cs-delivery-customer-search">顧客
-                <input id="cs-delivery-customer-search" type="search" autocomplete="off">
-              </label>
-              <label for="cs-delivery-customer">顧客名
-                <select id="cs-delivery-customer"></select>
-              </label>
-              <label for="cs-delivery-site">拠点
-                <select id="cs-delivery-site"></select>
-              </label>
-              <label for="cs-delivery-factory">担当工場
-                <select id="cs-delivery-factory"></select>
-              </label>
-              <label for="cs-delivery-copy-flag">納品書複写フラグ
-                <select id="cs-delivery-copy-flag">
-                  <option value="1">1</option>
-                  <option value="0">0</option>
-                </select>
-              </label>
-            </div>
-            <div class="cs-delivery-actions">
-              <button type="button" id="cs-delivery-save-setting">保存</button>
-            </div>
-            <div class="cs-delivery-filters">
-              <label for="cs-delivery-import-file">ファイル
-                <input id="cs-delivery-import-file" type="file" accept=".csv,.txt,.xlsx">
-              </label>
-            </div>
-            <div class="cs-delivery-actions">
-              <button type="button" id="cs-delivery-import">取り込む</button>
-            </div>
           </section>
         </div>
         <div class="cs-pane cs-pane-side">
@@ -129,7 +95,7 @@
   </div>
   <div id="cs-delivery-print" hidden></div>
   <script src="/workspace-switcher.js?v=20261230_ga_subcontractors"></script>
-  <script src="/cleaning-sort-delivery-slips.js?v=20261230_table_fit"></script>
+  <script src="/cleaning-sort-delivery-slips.js?v=20261230_table_fit_site_flags"></script>
   <script src="/view-as-banner.js?v=20261230_nav_cache"></script>
 </body>
 </html>

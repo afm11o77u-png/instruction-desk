@@ -124,7 +124,6 @@ body.cs-outbound .cs-history-table th:nth-child(5),
 .cs-deleted-filters,.cs-delivery-filters{display:flex;flex-direction:column;gap:12px;align-items:stretch}
 .cs-deleted-filters label,.cs-delivery-filters label{display:flex;flex-direction:column;gap:6px;font-weight:600;min-width:0}
 .cs-delivery-actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}
-#cs-delivery-import-card{margin-top:12px}
 .cs-delivery-row{cursor:pointer}
 .cs-delivery-row.is-current{background:#f3f0ea}
 .cs-delivery-check{text-align:center}
