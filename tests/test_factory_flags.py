@@ -208,7 +208,7 @@ class FactoryFlagsTest(unittest.TestCase):
         self.record('入荷', same['barcode'])
         with self.assertRaises(ValueError) as err:
             self.record('入荷', other['barcode'])
-        self.assertEqual(str(err.exception), cleaning_sort.GROUP_MISMATCH)
+        self.assertEqual(str(err.exception), cleaning_sort.RANGE_MISMATCH)
         self.assertEqual(self.flag(first['barcode']), '工場入荷')
         self.assertEqual(self.flag(same['barcode']), '工場入荷')
         self.assertEqual(self.flag(other['barcode']), '履歴無し')
@@ -376,7 +376,7 @@ class FactoryFlagsTest(unittest.TestCase):
         self.assertIn('id="brandtitle">クリーニング仕分け', html)
         self.assertIn('<h1>工場フラグ</h1>', html)
         self.assertIn('/factory-flags.css?v=20261229_barcode_list', html)
-        self.assertIn('/cleaning-sort.css?v=20261230_outbound_pending', html)
+        self.assertIn('/cleaning-sort.css?v=20261230_inbound_category', html)
         css = (ROOT / 'factory-flags.css').read_text(encoding='utf-8')
         shared = (ROOT / 'cleaning-sort.css').read_text(encoding='utf-8')
         self.assertIn('.ff-heading h1{margin:0 0 10px;font-size:18px;line-height:1.3;letter-spacing:.02em;color:#2c2a27;font-weight:600}', css)

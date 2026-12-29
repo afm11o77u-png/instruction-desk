@@ -41,9 +41,13 @@ button:disabled,input:disabled{opacity:.5;cursor:default}
 .cs-scope-note{margin:10px 0 0;font-size:13px;color:#5c574f}
 .cs-customer-name{margin:0;font-weight:600}
 .cs-inbound-scope{margin:10px 0 0;font-weight:600}
-.cs-group{margin:10px 0 0;font-weight:600}
+.cs-category{display:inline-flex;align-items:center;gap:8px}
+.cs-category-value{font-weight:600}
 .cs-popup{position:fixed;inset:0;background:#2c2a2766;display:flex;align-items:center;justify-content:center;padding:16px;z-index:20}
 .cs-popup-card{background:#f7f5f1;border:1px solid #cfc8bc;border-radius:4px;padding:16px;width:min(360px,100%);max-height:min(420px,90vh);display:flex;flex-direction:column;gap:10px}
+.cs-category-card{width:min(220px,100%)}
+.cs-category-card .cs-popup-list{min-height:0}
+.cs-category-card .cs-popup-list button.is-current{background:#2c2a27;color:#f7f5f1}
 .cs-popup-wide{width:min(560px,100%);max-height:min(520px,90vh)}
 .cs-outbound-totals{margin:12px 0;font-weight:600}
 #cs-outbound-compare h3{margin:16px 0 10px;font-size:14px;font-weight:600}
@@ -71,8 +75,8 @@ body.cs-barcode-delete .cs-scan-card #cs-message{margin:8px 0 0;min-height:0}
 body.cs-inbound .cs-scan-card .cs-result dd,
 body.cs-outbound .cs-scan-card .cs-result dd{font-size:16px}
 body.cs-fill-page .cs-split,
-body.cs-inbound .cs-split,
 body.cs-outbound .cs-split{grid-template-columns:minmax(280px,1fr) minmax(0,2fr)}
+body.cs-inbound .cs-split{grid-template-columns:minmax(240px,1fr) minmax(0,3fr)}
 .cs-history-list{display:flex;flex-direction:column;overflow:auto}
 .cs-table-wrap,.ff-table-wrap{overflow:auto}
 table{border-collapse:collapse;width:100%;font-size:14px}
@@ -95,14 +99,14 @@ body.cs-outbound .cs-history-table th:nth-child(2),
 .cs-cols-confirm th:nth-child(1),
 .cs-cols-deleted th:nth-child(6){width:7em}
 .cs-cols-confirm th:nth-child(2){width:12em}
-body.cs-inbound .cs-history-table th:nth-child(6),
+body.cs-inbound .cs-history-table th:nth-child(8),
 body.cs-outbound .cs-history-table th:nth-child(6),
 .cs-cols-barcode th:nth-child(4),
 .cs-cols-flags th:nth-child(7),
 .cs-cols-deleted th:nth-child(4),
 .cs-cols-deleted th:nth-child(5),
 .cs-cols-delivery-detail th:nth-child(5){width:4.5em}
-body.cs-inbound .cs-history-table th:nth-child(7),
+body.cs-inbound .cs-history-table th:nth-child(9),
 .cs-cols-delivery-detail th:nth-child(6){width:5.5em}
 .cs-cols-flags th:nth-child(8){width:7.5em}
 .cs-cols-flags.cs-cols-action th:nth-child(8){width:11em}
@@ -113,10 +117,10 @@ body.cs-inbound .cs-history-table th:nth-child(7),
 .cs-cols-delivery th:nth-child(4){width:5.5em}
 .cs-cols-match th:nth-child(4),
 .cs-cols-delivery th:nth-child(1){width:4em}
-body.cs-inbound .cs-history-table th:nth-child(8),
+body.cs-inbound .cs-history-table th:nth-child(10),
 body.cs-outbound .cs-history-table th:nth-child(7){width:6.5em}
-body.cs-inbound .cs-history-table th:nth-child(3){width:14%}
-body.cs-inbound .cs-history-table th:nth-child(5),
+body.cs-inbound .cs-history-table th:nth-child(n+2):nth-child(-n+6){width:auto}
+body.cs-inbound .cs-history-table th:nth-child(7){width:18%}
 body.cs-outbound .cs-history-table th:nth-child(5),
 .cs-cols-barcode th:nth-child(3),
 .cs-cols-flags th:nth-child(6),

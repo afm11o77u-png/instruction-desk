@@ -17,7 +17,7 @@
   let compareSeq = 0;
   let counts = { unconfirmed_inbound: 0, unconfirmed_outbound: 0 };
   let historyRows = [];
-  let groupInbound = { active: false, customer_id: null, customer_name: '', category: '' };
+  let inboundCategory = '';
   let inboundScope = emptyScope();
   let outboundScope = emptyScope();
   let outboundCompare = null;
@@ -132,19 +132,6 @@
     renderCount();
   }
 
-  function applyGroup(data) {
-    if (!INBOUND_PAGE) return;
-    if (!data || typeof data.group_inbound !== 'boolean') return;
-    groupInbound = {
-      active: !!data.group_inbound,
-      customer_id: data.group_customer_id == null ? null : data.group_customer_id,
-      customer_name: data.group_customer_name || '',
-      category: data.group_category || '',
-    };
-    renderGroup();
-    renderCustomer();
-  }
-
   function scopeFromInbound(data) {
     return {
       level: data.inbound_scope_level || '',
@@ -171,6 +158,7 @@
     if (!INBOUND_PAGE) return;
     if (!data || !('inbound_customer_id' in data || 'inbound_scope_level' in data)) return;
     inboundScope = scopeFromInbound(data);
+    inboundCategory = data.inbound_category || '';
     renderCustomer();
   }
 
@@ -184,29 +172,8 @@
   }
 
   function applySession(data) {
-    applyGroup(data);
     applyCustomer(data);
     applyOutboundCustomer(data);
-  }
-
-  function renderGroup() {
-    if (!INBOUND_PAGE) return;
-    const start = $('#cs-group-start');
-    const clear = $('#cs-group-clear');
-    const box = $('#cs-group');
-    if (!start || !clear || !box) return;
-    start.hidden = !!groupInbound.active;
-    clear.hidden = !groupInbound.active;
-    if (groupInbound.active && groupInbound.customer_id != null && groupInbound.category) {
-      box.hidden = false;
-      box.textContent = (groupInbound.customer_name || '—') + ' / ' + groupInbound.category;
-    } else if (groupInbound.active && groupInbound.customer_id != null) {
-      box.hidden = false;
-      box.textContent = groupInbound.customer_name || '—';
-    } else {
-      box.hidden = true;
-      box.textContent = '';
-    }
   }
 
   function rangeLabel(scope) {
@@ -247,7 +214,6 @@
     const siteClear = $('#cs-site-clear');
     const inboundScope = $('#cs-inbound-scope');
     if (!bar || !name || !clear) return;
-    const locked = INBOUND_PAGE && groupInbound.active;
     bar.hidden = false;
     const scope = currentScope();
     if (OUTBOUND_PAGE) {
@@ -268,23 +234,17 @@
       return;
     }
     if (!pick) return;
-    pick.hidden = locked || scope.customer_id != null;
-    pick.disabled = locked;
-    if (sitePick) {
-      sitePick.hidden = locked || scope.customer_id == null || !!scope.site_id;
-      sitePick.disabled = locked;
-    }
-    if (departmentPick) {
-      departmentPick.hidden = locked || !scope.site_id || !!scope.department;
-      departmentPick.disabled = locked;
-    }
+    pick.hidden = scope.customer_id != null;
+    if (sitePick) sitePick.hidden = scope.customer_id == null || !!scope.site_id;
+    if (departmentPick) departmentPick.hidden = !scope.site_id || !!scope.department;
     const label = rangeLabel(scope);
     name.hidden = !label;
     name.textContent = label;
-    clear.hidden = locked || !scopeHasRange(scope);
-    if (departmentClear) departmentClear.hidden = locked || !scope.department;
-    if (siteClear) siteClear.hidden = locked || !scope.site_id;
-    if (locked) closeCustomerPopup();
+    clear.hidden = !scopeHasRange(scope);
+    if (departmentClear) departmentClear.hidden = !scope.department;
+    if (siteClear) siteClear.hidden = !scope.site_id;
+    const categoryValue = $('#cs-category-value');
+    if (categoryValue) categoryValue.textContent = inboundCategory || 'すべて';
   }
 
   function closeCustomerPopup() {
@@ -514,7 +474,9 @@
 
   function historyHeadHtml() {
     return '<thead><tr class="cs-history-head">'
-      + '<th>バーコード</th><th>部署名</th><th>管理番号</th><th>個人名</th>'
+      + '<th>バーコード</th>'
+      + (INBOUND_PAGE ? '<th>顧客名</th><th>拠点名</th>' : '')
+      + '<th>部署名</th><th>管理番号</th><th>個人名</th>'
       + '<th>商品名</th><th>サイズ</th><th>状態</th><th></th>'
       + '</tr></thead>';
   }
@@ -529,6 +491,9 @@
     const action = '<td class="cs-history-action">' + historyActionHtml(row) + '</td>';
     return '<tr class="cs-history-item" data-record-id="' + esc(row.id) + '">'
       + '<td>' + esc(dash(row.barcode)) + '</td>'
+      + (INBOUND_PAGE
+        ? '<td>' + esc(dash(row.customer_name)) + '</td><td>' + esc(dash(row.site_name)) + '</td>'
+        : '')
       + '<td>' + esc(dash(row.department)) + '</td>'
       + '<td>' + esc(dash(row.employee_code)) + '</td>'
       + '<td>' + esc(row.wearer_name || '着用者なし') + '</td>'
@@ -737,7 +702,6 @@
       }
       $('#cs-user-name').textContent = payload.user.name || '';
       if (INBOUND_PAGE) {
-        applySession(await api('/api/cleaning-sort/group-inbound'));
         applyCustomer(await api('/api/cleaning-sort/inbound-customer'));
       }
       if (OUTBOUND_PAGE) {
@@ -754,21 +718,33 @@
     }
   }
 
-  if (INBOUND_PAGE) {
-    $('#cs-group-start').addEventListener('click', async () => {
-      try {
-        applySession(await api('/api/cleaning-sort/group-inbound', { action: 'start' }));
-        if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
-      } catch (error) {
-        showMessage(error.message, 'bad');
-      }
+  if (INBOUND_PAGE && $('#cs-category-pick')) {
+    const categoryPopup = $('#cs-category-popup');
+    const categoryList = $('#cs-category-list');
+    const closeCategoryPopup = () => {
+      categoryPopup.hidden = true;
+      if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
+    };
+    $('#cs-category-pick').addEventListener('click', () => {
+      categoryList.querySelectorAll('[data-pick-category]').forEach((button) => {
+        const current = button.dataset.pickCategory === inboundCategory;
+        button.classList.toggle('is-current', current);
+        button.setAttribute('aria-pressed', current ? 'true' : 'false');
+      });
+      categoryPopup.hidden = false;
     });
-
-    $('#cs-group-clear').addEventListener('click', async () => {
+    $('#cs-category-close').addEventListener('click', closeCategoryPopup);
+    categoryPopup.addEventListener('click', (event) => {
+      if (event.target === categoryPopup) closeCategoryPopup();
+    });
+    categoryList.addEventListener('click', async (event) => {
+      const button = event.target.closest('[data-pick-category]');
+      if (!button) return;
       try {
-        applySession(await api('/api/cleaning-sort/group-inbound', { action: 'clear' }));
-        if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
+        applySession(await api(SCOPE_URL, { action: 'select_category', category: button.dataset.pickCategory }));
+        closeCategoryPopup();
       } catch (error) {
+        closeCategoryPopup();
         showMessage(error.message, 'bad');
       }
     });
@@ -1002,7 +978,6 @@
   initRecordDate();
   initDeliveryDate();
   setScanEnabled();
-  renderGroup();
   renderCustomer();
   renderOutboundCompare();
   boot();

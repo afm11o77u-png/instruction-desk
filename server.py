@@ -1278,6 +1278,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                         return self.reply(200, cleaning_sort.select_inbound_site(CLEANING_SORT_DB, user, body.get('site_id'), STOCK_DB, c))
                     if action=='select_department':
                         return self.reply(200, cleaning_sort.select_inbound_department(CLEANING_SORT_DB, user, body.get('department'), STOCK_DB, c, RENTAL_DB))
+                    if action=='select_category':
+                        return self.reply(200, cleaning_sort.select_inbound_category(CLEANING_SORT_DB, user, body.get('category'), STOCK_DB))
                     if action=='clear':
                         return self.reply(200, cleaning_sort.clear_inbound_customer(CLEANING_SORT_DB, user))
                     if action=='clear_department':
