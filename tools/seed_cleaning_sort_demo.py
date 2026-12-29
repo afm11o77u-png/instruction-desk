@@ -1,0 +1,678 @@
+#!/usr/bin/env python3
+"""クリーニング仕分けの動作確認用データを作る・元に戻す。
+
+  py -3 -X utf8 tools/seed_cleaning_sort_demo.py [--inbound 30] [--outbound 20]
+  py -3 -X utf8 tools/seed_cleaning_sort_demo.py restore
+
+既存バーコードについては件数とエラーの種類だけを表示する。
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import io
+import json
+import logging
+import os
+import random
+import re
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+import warnings
+from collections import Counter, defaultdict
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+STOCK_ROOT = ROOT / 'stock-desk'
+if str(STOCK_ROOT) not in sys.path:
+    sys.path.append(str(STOCK_ROOT))
+
+DB_NAMES = ('cleaning_sort.sqlite3', 'rental.sqlite3', 'stock.sqlite3', 'instructions.sqlite3')
+BACKUP_RE = re.compile(r'^backup-demo-(\d{8}-\d{6})(?:-(\d+))?$')
+SIDECARS = ('-wal', '-shm', '-journal')
+MANIFEST = 'manifest.json'
+
+# 実在の利用者の範囲選択に触れないよう、確認用の利用者IDを使う。
+USER = dict(id=-9001, name='確認用データ作成', role='owner', manage=1, must_change=0)
+
+CUSTOMER_NAME = 'テスト顧客'
+CUSTOMER_CODE = 'TEST-DEMO'
+COMPANY_ID = 'demo-cleaning-company'
+SITES = (('demo-cleaning-site-a', 'テスト拠点A'), ('demo-cleaning-site-b', 'テスト拠点B'))
+PRODUCT_CODE = 'DEMO-0001'
+PRODUCT_NAME = 'テスト制服'
+SIZE = 'M'
+CONTRACT_KEY = 'demo-cleaning-contract'
+DEPARTMENTS = (('demo-cleaning-dep-a', 'テスト部署A'), ('demo-cleaning-dep-b', 'テスト部署B'))
+WEARERS = (
+    ('DEMO-E01', 'テスト太郎', 0),
+    ('DEMO-E02', 'テスト花子', 0),
+    ('DEMO-E03', 'テスト次郎', 1),
+    ('DEMO-E04', 'テスト三郎', 1),
+)
+FLAG_STATES = ('履歴無し', '工場入荷', '客先', '染み抜き', '染み抜き完了', '修理中', '修理完了', '破損交換')
+
+
+def demo_code(number):
+    return 'DEMO%05d' % number
+
+
+FLAG_CODES = [demo_code(i) for i in range(1, 9)]
+RETURN_CODES = [demo_code(i) for i in range(9, 12)]
+DELETE_CODES = [demo_code(i) for i in range(12, 15)]
+SLIP_CODES = [demo_code(i) for i in range(15, 17)]
+OPEN_CODES = [demo_code(17)]
+DEMO_CODES = FLAG_CODES + RETURN_CODES + DELETE_CODES + SLIP_CODES + OPEN_CODES
+
+
+class DemoError(Exception):
+    """確認用データ作成の中止理由。メッセージは固定文言だけにする。"""
+
+
+def data_dir():
+    return Path(os.environ.get('INSTRUCTION_DATA', str(ROOT / 'data')))
+
+
+@contextlib.contextmanager
+def quiet():
+    """アプリ側の出力に実データが混ざらないよう、処理中は出力を捨てる。"""
+    sink = io.StringIO()
+    previous = logging.root.manager.disable
+    logging.disable(logging.CRITICAL)
+    try:
+        with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink), warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            yield
+    finally:
+        logging.disable(previous)
+
+
+def error_kind(error):
+    import cleaning_sort
+    if isinstance(error, DemoError):
+        return str(error)
+    text = str(error)
+    for name, value in vars(cleaning_sort).items():
+        if name.isupper() and isinstance(value, str) and value == text:
+            return name
+    return type(error).__name__
+
+
+class Report:
+    def __init__(self):
+        self.counts = defaultdict(Counter)
+        self.errors = Counter()
+        self.demo_lines = []
+
+    def ok(self, step):
+        self.counts[step]['ok'] += 1
+
+    def skip(self, step):
+        self.counts[step]['skip'] += 1
+
+    def fail(self, step, error):
+        self.counts[step]['fail'] += 1
+        self.errors[error_kind(error) if isinstance(error, BaseException) else error] += 1
+
+    def failed(self):
+        return sum(c['fail'] for c in self.counts.values())
+
+    def show(self):
+        for line in self.demo_lines:
+            print(line)
+        for step, c in self.counts.items():
+            print(f"{step}: 成功 {c['ok']} / 失敗 {c['fail']} / 対象外 {c['skip']}")
+        for kind, n in sorted(self.errors.items()):
+            print(f'エラーの種類 {kind}: {n}')
+
+
+# ---- バックアップと復元 ----
+
+def copy_database(src_path, dest_path):
+    """SQLite のバックアップ機能で、稼働中でも整合した写しを作る。"""
+    with closing(sqlite3.connect(Path(src_path).resolve().as_uri() + '?mode=ro', uri=True, timeout=30)) as src:
+        with closing(sqlite3.connect(dest_path, timeout=30)) as dst:
+            src.backup(dst)
+            if dst.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
+                raise DemoError('BACKUP_CHECK')
+            dst.execute('PRAGMA journal_mode=DELETE')
+
+
+def backups(folder):
+    found = []
+    if Path(folder).is_dir():
+        for path in Path(folder).iterdir():
+            match = BACKUP_RE.match(path.name)
+            if match and path.is_dir():
+                found.append(((match.group(1), int(match.group(2) or 0)), path))
+    return [path for _key, path in sorted(found)]
+
+
+def create_backup(folder):
+    folder = Path(folder)
+    if not (folder / 'instructions.sqlite3').is_file():
+        raise DemoError('DB_NOT_FOUND')
+    present = [name for name in DB_NAMES if (folder / name).is_file()]
+    stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
+    target = folder / f'backup-demo-{stamp}'
+    suffix = 1
+    while target.exists():
+        target = folder / f'backup-demo-{stamp}-{suffix}'
+        suffix += 1
+    work = folder / f'.backup-demo-work-{stamp}-{os.getpid()}'
+    work.mkdir()
+    try:
+        for name in present:
+            copy_database(folder / name, work / name)
+        (work / MANIFEST).write_text(json.dumps(present), encoding='utf-8')
+        work.rename(target)
+    except BaseException:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
+    return target
+
+
+def restore_files(folder, backup):
+    folder, backup = Path(folder), Path(backup)
+    present = json.loads((backup / MANIFEST).read_text(encoding='utf-8'))
+    if 'instructions.sqlite3' not in present or not set(present) <= set(DB_NAMES):
+        raise DemoError('BACKUP_INCOMPLETE')
+    for name in present:
+        source = backup / name
+        if not source.is_file():
+            raise DemoError('BACKUP_INCOMPLETE')
+        with closing(sqlite3.connect(source.resolve().as_uri() + '?mode=ro', uri=True, timeout=30)) as conn:
+            if conn.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
+                raise DemoError('BACKUP_CHECK')
+    staged = []
+    try:
+        for name in present:
+            temp = folder / f'.restore-demo-{name}'
+            shutil.copyfile(backup / name, temp)
+            staged.append((name, temp))
+        for name, temp in staged:
+            for suffix in SIDECARS:
+                side = folder / (name + suffix)
+                if side.exists():
+                    side.unlink()
+            os.replace(temp, folder / name)
+        for name in DB_NAMES:
+            if name not in present:
+                for suffix in ('',) + SIDECARS:
+                    (folder / (name + suffix)).unlink(missing_ok=True)
+    finally:
+        for _name, temp in staged:
+            if temp.exists():
+                temp.unlink()
+
+
+def server_port():
+    config_path = ROOT / 'network.json'
+    config = json.loads(config_path.read_text(encoding='utf-8-sig')) if config_path.exists() else {}
+    return int(config.get('port', 8765))
+
+
+def server_running():
+    port = server_port()
+    if sys.platform == 'win32':
+        import win_listeners
+        return bool(win_listeners._netstat_pids(port))
+    with socket.socket() as sock:
+        sock.settimeout(0.5)
+        return sock.connect_ex(('127.0.0.1', port)) == 0
+
+
+def stop_server():
+    if sys.platform != 'win32':
+        raise DemoError('SERVER_STOP_UNSUPPORTED')
+    import restart
+    import win_listeners
+    code = win_listeners.stop_our_listeners(restart.root, restart.port, restart.url, restart.context, action='restart')
+    if code:
+        raise DemoError('SERVER_STOP_FAILED')
+
+
+def start_server():
+    code = subprocess.call([sys.executable, '-X', 'utf8', str(ROOT / 'launch.py'), '--no-browser'], cwd=ROOT)
+    if code:
+        raise DemoError('SERVER_START_FAILED')
+
+
+def restore(folder, ask=input):
+    found = backups(folder)
+    if not found:
+        print('戻せるバックアップ（data\\backup-demo-*）がありません。')
+        return 1
+    backup = found[-1]
+    print(f'バックアップ {backup.name} の内容に戻します。')
+    try:
+        answer = ask('現在のDBは上書きされます。よろしいですか？ (y/N): ')
+    except EOFError:
+        answer = ''
+    if answer.strip().lower() not in ('y', 'yes'):
+        print('中止しました。')
+        return 1
+    running = server_running()
+    if running:
+        print('サーバーを停止します。')
+        stop_server()
+    try:
+        restore_files(folder, backup)
+    finally:
+        if running:
+            print('サーバーを起動し直します。')
+            start_server()
+    print('DBを元に戻しました。')
+    return 0
+
+
+# ---- 確認用データ ----
+
+class Seeder:
+    def __init__(self, folder, report, rng=None):
+        import cleaning_sort
+        import common_contracts
+        import common_customers
+        import stock
+        import web_request_organizations
+        import web_requests
+        from rental_management import legacy_import
+        from rental_management import service as rental
+
+        self.cs = cleaning_sort
+        self.contracts = common_contracts
+        self.customers = common_customers
+        self.stock_mod = stock
+        self.orgs = web_request_organizations
+        self.web = web_requests
+        self.legacy = legacy_import
+        self.rental_mod = rental
+        folder = Path(folder)
+        self.sort = folder / 'cleaning_sort.sqlite3'
+        self.rental = folder / 'rental.sqlite3'
+        self.stock = folder / 'stock.sqlite3'
+        self.desk_path = folder / 'instructions.sqlite3'
+        self.report = report
+        self.rng = rng or random.Random()
+        self.today = datetime.now().strftime('%Y-%m-%d')
+        self.desk = None
+        self.group = '既存'
+
+    def prepare(self):
+        if not self.stock.is_file():
+            with closing(self.stock_mod.connect(self.stock)) as conn, conn:
+                self.stock_mod.initialize(conn)
+        self.rental_mod.initialize(self.rental)
+        self.cs.initialize(self.sort, self.rental)
+        self.desk = sqlite3.connect(self.desk_path, timeout=15)
+        self.desk.row_factory = sqlite3.Row
+
+    def close(self):
+        if self.desk is not None:
+            self.desk.close()
+            self.desk = None
+
+    def release(self):
+        # 表示名の計算が指示書DBに書き込むことがあるので、ロックを持ち続けない。
+        if self.desk is not None and self.desk.in_transaction:
+            self.desk.commit()
+
+    def lookup(self, code):
+        return self.cs.lookup_barcode(self.rental, self.stock, self.desk, code)
+
+    def stock_write(self, fn, body):
+        with closing(self.stock_mod.connect(self.stock)) as conn, conn:
+            conn.execute('BEGIN IMMEDIATE')
+            return fn(conn, body)
+
+    # 架空の顧客・拠点・部署・着用者・バーコード
+
+    def ensure_customer(self):
+        mapped = self.legacy.remembered_map(self.rental).get(CUSTOMER_CODE)
+        customers = self.web.catalog(self.stock)['customers']
+        if mapped:
+            found = next((c for c in customers if c['id'] == mapped['customer_id']), None)
+            if not found:
+                raise DemoError('DEMO_CUSTOMER_INACTIVE')
+            return found['id']
+        found = next((c for c in customers if c['name'] == CUSTOMER_NAME), None)
+        if found:
+            return found['id']
+        row = self.customers.save(self.stock, USER, dict(name=CUSTOMER_NAME, kana='テストコキャク', active=True))
+        return row['id']
+
+    def ensure_sites(self, cid):
+        org = self.orgs.read(self.desk)
+        version = org.pop('version')
+        nodes = org['nodes']
+        changed = False
+        company = next((n for n in nodes if n.get('kind') == 'company' and n.get('customer_id') == cid), None)
+        if company is None:
+            company = dict(id=COMPANY_ID, parent_id=None, kind='company', name=CUSTOMER_NAME, customer_id=cid)
+            nodes.append(company)
+            changed = True
+        sites = []
+        for site_id, name in SITES:
+            node = next((n for n in nodes if n.get('kind') == 'site' and n.get('customer_id') == cid
+                         and (n.get('id') == site_id or n.get('name') == name)), None)
+            if node is None:
+                node = dict(id=site_id, parent_id=company['id'], kind='site', name=name, customer_id=cid, site_type='事業所')
+                nodes.append(node)
+                changed = True
+            sites.append(dict(id=node['id'], name=node['name'], customer_id=cid))
+        if changed:
+            # 既存の組織構成をそのまま保つため、登録済みの参照IDも許可する。
+            customers = {c['id'] for c in self.web.catalog(self.stock)['customers']}
+            customers |= {n.get('customer_id') for n in nodes if n.get('kind') == 'company'}
+            customers |= {p.get('customer_id') for p in org.get('request_pages', [])}
+            customers |= {s.get('customer_id') for s in org.get('staff_scope_settings', [])}
+            staff = {s.get('user_id') for key in ('staff_scopes', 'staff_scope_settings') for s in org.get(key, [])}
+            self.release()
+            self.orgs.save(self.desk, org, version, customers, staff, USER)
+        return sites
+
+    def ensure_product(self, cid):
+        products = self.web.catalog(self.stock)['products']
+        product = next((p for p in products if p['code'] == PRODUCT_CODE), None)
+        if product is None:
+            created = self.stock_write(self.stock_mod.save_product, dict(
+                code=PRODUCT_CODE, name=PRODUCT_NAME, category='制服', sizes=[SIZE],
+                links=[dict(customerId=cid, isStandard=True)],
+            ))
+            product_id = created['id']
+        else:
+            product_id = product['id']
+        handle = self.stock_write(self.stock_mod.ensure_customer_product, dict(customerId=cid, productId=product_id))
+        return product_id, handle['id']
+
+    def ensure_contract(self, cid, product_id, handle_id, data):
+        ref = f'{cid}:company:{CONTRACT_KEY}'
+        registry = self.web.department_registry
+        profile = registry.library(self.desk, self.web.read_config(self.desk, cid))
+        cfg = profile['draft']
+        rows = cfg.get('company_contracts')
+        if not isinstance(rows, list):
+            if cfg.get('departments'):
+                raise DemoError('DEMO_CONFIG_CONFLICT')
+            rows = cfg['company_contracts'] = []
+        changed = not profile['version']
+        if not any(k.get('id') == CONTRACT_KEY for k in rows):
+            rows.append(dict(
+                id=CONTRACT_KEY, name='テスト契約', kind='個人レンタル', default_qty=len(DEMO_CODES),
+                active=True, service_type='レンタル', start_date=self.today,
+                uniforms=[dict(id='demo-cleaning-uniform', customer_product_id=handle_id, product_id=product_id,
+                               default_qty=len(DEMO_CODES), active=True)],
+            ))
+            changed = True
+        departments = cfg.setdefault('departments', [])
+        for dep_id, name in DEPARTMENTS:
+            if not any(d.get('id') == dep_id or d.get('name') == name for d in departments):
+                departments.append(dict(id=dep_id, name=name, contract_ids=[CONTRACT_KEY]))
+                changed = True
+        if changed:
+            self.release()
+            self.web.save(self.desk, self.stock, dict(customer_id=cid, version=profile['version'], action='department_library', config=cfg), USER)
+        library = registry.library(self.desk, self.web.read_config(self.desk, cid))
+        org = self.orgs.read(self.desk)
+        for site, (dep_id, name) in zip(data['sites'], DEPARTMENTS):
+            node = next(n for n in org['nodes'] if n['id'] == site['id'])
+            dep = next(d for d in library['draft']['departments'] if d['id'] == dep_id or d['name'] == name)
+            chosen = registry.selection(self.desk, library, org, node)
+            if dep['id'] not in chosen['department_ids']:
+                self.release()
+                self.web.save(self.desk, self.stock, dict(
+                    action='assign_department', customer_id=cid, operation='add', department_ids=[dep['id']],
+                    library_version=library['version'], targets=[dict(node_id=node['id'], version=chosen['version'])],
+                ), USER)
+        data['common_contracts'] = self.contracts.records(self.desk, {cid})
+        self.release()
+        self.contracts.synchronize(self.rental, data)
+        found = self.rental_mod.get(self.rental, data, dict(entity='contracts', customer_id=cid))['rows']
+        contract = next((k for k in found if k.get('source_ref') == ref), None)
+        if contract is None:
+            raise DemoError('DEMO_CONTRACT_MISSING')
+        return contract['id']
+
+    def ensure_demo(self):
+        cid = self.ensure_customer()
+        sites = self.ensure_sites(cid)
+        with self.rental_mod.connection(self.rental) as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            self.legacy.save_site_map(conn, {CUSTOMER_CODE: dict(customer_id=cid, site_id=sites[0]['id'])})
+            conn.commit()
+        product_id, handle_id = self.ensure_product(cid)
+        data = dict(
+            customers=[dict(id=cid, name=CUSTOMER_NAME)],
+            products=[dict(id=product_id, code=PRODUCT_CODE, name=PRODUCT_NAME, sizes=[SIZE])],
+            handles=[dict(id=handle_id, customer_id=cid, product_id=product_id, embroidery='')],
+            sites=sites,
+            presets=[],
+        )
+        contract_id = self.ensure_contract(cid, product_id, handle_id, data)
+
+        def save(body):
+            return self.rental_mod.save(self.rental, data, USER, body)['id']
+
+        existing = {w['employee_code']: w['id'] for w in self.rental_mod.get(
+            self.rental, data, dict(entity='wearers', customer_id=cid, all='1'))['rows']}
+        wearers = []
+        for code, name, index in WEARERS:
+            wearer = existing.get(code) or save(dict(
+                entity='wearer', customer_id=cid, employee_code=code, name=name, status='在籍',
+                contract_ids=[contract_id], site_id=sites[index]['id'], department=DEPARTMENTS[index][1],
+            ))
+            wearers.append(wearer)
+
+        loaned = {loan['unit_id'] for loan in self.cs.rental_snapshot(self.rental)['loans']}
+        for number, code in enumerate(DEMO_CODES):
+            found = self.lookup(code)
+            if found and found['customer_id'] != cid:
+                raise DemoError('DEMO_BARCODE_CONFLICT')
+            unit = found['unit_id'] if found else save(dict(
+                entity='unit', customer_id=cid, barcode=code, customer_product_id=handle_id, size=SIZE, status='待機',
+            ))
+            if unit not in loaned and not (found and found['deleted']):
+                save(dict(entity='loan', action='issue', unit_id=unit, wearer_id=wearers[number % len(wearers)],
+                          contract_id=contract_id, issued_date=self.today))
+
+        self.report.demo_lines.append(f'架空データ: {CUSTOMER_NAME}（{CUSTOMER_CODE}）')
+        self.report.demo_lines.append('拠点: ' + '、'.join(name for _id, name in SITES))
+        self.report.demo_lines.append('部署: ' + '、'.join(name for _id, name in DEPARTMENTS))
+        self.report.demo_lines.append('着用者: ' + '、'.join(name for _code, name, _i in WEARERS))
+        self.report.demo_lines.append(f'バーコード: {DEMO_CODES[0]}〜{DEMO_CODES[-1]}（{len(DEMO_CODES)}件）')
+        return cid, sites
+
+    # 入荷・出荷・確定
+
+    def record(self, direction, code, cid):
+        step = f'{self.group}の{direction}'
+        try:
+            if direction == '入荷':
+                self.cs.clear_inbound_customer(self.sort, USER)
+                try:
+                    self.cs.select_inbound_customer(self.sort, USER, cid, self.stock)
+                except ValueError:
+                    pass
+            else:
+                self.cs.clear_outbound_customer(self.sort, USER)
+            result = self.cs.record(self.sort, self.rental, self.stock, self.desk, USER, direction, code, self.today)
+            if result.get('stored'):
+                self.report.ok(step)
+                return True
+            self.report.skip(step)
+            return False
+        except Exception as error:
+            self.report.fail(step, error)
+            return False
+        finally:
+            self.release()
+
+    def ship_and_confirm(self, items):
+        shipped = defaultdict(list)
+        for code, cid in items:
+            if self.record('入荷', code, cid) and self.record('出荷', code, cid):
+                shipped[cid].append(code)
+        for cid in shipped:
+            try:
+                self.cs.confirm(self.sort, USER, cid, self.rental, self.stock, self.desk, self.today)
+                self.report.ok(f'{self.group}の確定')
+            except Exception as error:
+                self.report.fail(f'{self.group}の確定', error)
+            finally:
+                self.release()
+
+    def open_state(self):
+        rows = self.cs.history(self.sort)['rows']
+        codes = {row['barcode'] for row in rows}
+        customers = {self.cs._resolved_customer_id(row, self.rental) for row in rows}
+        return codes, customers
+
+    def existing_candidates(self):
+        snapshot = self.cs.rental_snapshot(self.rental)
+        active = {loan['unit_id'] for loan in snapshot['loans'] if not loan['returned_date']}
+        demo = set(DEMO_CODES)
+        codes = [
+            unit['barcode'] for unit in snapshot['units']
+            if unit['id'] in active and unit['barcode'] not in demo
+            and not unit['unreturned'] and not unit['relabel_needed']
+        ]
+        self.rng.shuffle(codes)
+        return codes
+
+    def seed_existing(self, demo_cid, inbound, outbound):
+        open_codes, busy = self.open_state()
+        to_ship, to_hold = [], []
+        for code in self.existing_candidates():
+            if len(to_ship) + len(to_hold) >= inbound:
+                break
+            if code in open_codes:
+                continue
+            found = self.lookup(code)
+            if not found or found['reasons'] or not found['active_loan']:
+                continue
+            cid = found['customer_id']
+            if cid is None or cid == demo_cid:
+                continue
+            if not found['site_id'] and not self.cs._stock_customer(self.stock, cid):
+                continue
+            if len(to_ship) < outbound and cid not in busy:
+                to_ship.append((code, cid))
+            elif len(to_hold) < inbound - outbound:
+                to_hold.append((code, cid))
+        # 確定は顧客単位で入荷と出荷が一致している必要があるため、出荷分を先に確定する。
+        self.ship_and_confirm(to_ship)
+        for code, cid in to_hold:
+            self.record('入荷', code, cid)
+        missing = inbound - len(to_ship) - len(to_hold)
+        if missing > 0:
+            self.report.counts['既存の入荷']['skip'] += missing
+            self.report.errors['NOT_ENOUGH_BARCODES'] += 1
+
+    def seed_demo_states(self, cid, sites):
+        self.group = '架空'
+        for site in sites:
+            self.cs.save_site_delivery_setting(self.sort, USER, cid, site['id'], '', 1)
+        open_codes, busy = self.open_state()
+        slip = [(code, cid) for code in SLIP_CODES if code not in open_codes]
+        if cid in busy:
+            # 前回の未確定分が残っている場合は、それを出荷して確定する。
+            rows = self.cs.history(self.sort)['rows']
+            pending_in = {r['barcode'] for r in rows if r['direction'] == '入荷' and r.get('customer_id') == cid}
+            pending_out = {r['barcode'] for r in rows if r['direction'] == '出荷' and r.get('customer_id') == cid}
+            if pending_in <= set(DEMO_CODES) and pending_out <= pending_in:
+                for code in sorted(pending_in - pending_out):
+                    self.record('出荷', code, cid)
+            else:
+                slip = []
+                self.report.fail('架空の確定', 'DEMO_CUSTOMER_BUSY')
+        self.ship_and_confirm(slip)
+        for code in OPEN_CODES:
+            self.record('入荷', code, cid)
+
+        for code, status in zip(FLAG_CODES, FLAG_STATES):
+            try:
+                self.cs.factory_flag_set(self.sort, self.rental, self.stock, self.desk, USER, code, status)
+                self.report.ok('工場フラグ')
+                self.report.demo_lines.append(f'工場フラグ {code}: {status}')
+            except Exception as error:
+                self.report.fail('工場フラグ', error)
+            finally:
+                self.release()
+
+        for step, codes, fn, already in (
+            ('返却済にする', RETURN_CODES, self.cs.mark_returned, (self.cs.ALREADY_RETURNED, self.cs.RETURN_DELETED)),
+            ('バーコード削除', DELETE_CODES, self.cs.mark_deleted, (self.cs.ALREADY_DELETED,)),
+        ):
+            for code in codes:
+                try:
+                    fn(self.sort, self.rental, self.stock, self.desk, USER, code)
+                    self.report.ok(step)
+                except Exception as error:
+                    if str(error) in already:
+                        self.report.skip(step)
+                    else:
+                        self.report.fail(step, error)
+                finally:
+                    self.release()
+            self.report.demo_lines.append(f'{step}: ' + '、'.join(codes))
+
+    def clear_scopes(self):
+        self.cs.clear_inbound_customer(self.sort, USER)
+        self.cs.clear_outbound_customer(self.sort, USER)
+
+
+def seed(folder, inbound=30, outbound=20, rng=None):
+    report = Report()
+    try:
+        backup = create_backup(folder)
+    except Exception as error:
+        print(f'バックアップに失敗したため、何も変更せずに終了します。（{error_kind(error)}）')
+        return 1
+    print(f'バックアップを作成しました: {backup.name}')
+    seeder = None
+    try:
+        with quiet():
+            seeder = Seeder(folder, report, rng)
+            seeder.prepare()
+            try:
+                cid, sites = seeder.ensure_demo()
+                seeder.seed_existing(cid, inbound, outbound)
+                seeder.seed_demo_states(cid, sites)
+            finally:
+                seeder.release()
+                seeder.clear_scopes()
+    except Exception as error:
+        report.fail('処理', error)
+    finally:
+        if seeder is not None:
+            seeder.close()
+    report.show()
+    return 1 if report.failed() else 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description='クリーニング仕分けの確認用データを作成・復元します。')
+    parser.add_argument('action', nargs='?', default='seed', choices=('seed', 'restore'))
+    parser.add_argument('--inbound', type=int, default=30, help='既存バーコードの入荷件数（既定 30）')
+    parser.add_argument('--outbound', type=int, default=20, help='入荷のうち出荷する件数（既定 20）')
+    args = parser.parse_args(argv)
+    if args.inbound < 0 or args.outbound < 0 or args.outbound > args.inbound:
+        parser.error('件数は 0 以上で、出荷件数は入荷件数以下にしてください。')
+    try:
+        if args.action == 'restore':
+            return restore(data_dir())
+        return seed(data_dir(), args.inbound, args.outbound)
+    except Exception as error:
+        print(f'処理を中止しました。（{error_kind(error)}）')
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

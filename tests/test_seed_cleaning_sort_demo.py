@@ -1,0 +1,183 @@
+"""確認用データ作成スクリプト（ダミーDBのみ）。"""
+import contextlib
+import io
+import random
+import sqlite3
+import sys
+import tempfile
+import unittest
+from contextlib import closing
+from datetime import date
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+
+import seed_cleaning_sort_demo as demo  # noqa: E402
+import auth  # noqa: E402
+import cleaning_sort  # noqa: E402
+import customer_accounts  # noqa: E402
+import stock  # noqa: E402
+import web_request_organizations as orgs  # noqa: E402
+import web_requests  # noqa: E402
+from rental_management import service as rental  # noqa: E402
+
+HIDDEN = ('秘匿顧客', '秘匿拠点', '秘匿部署', '秘匿着用者', '秘匿商品', 'REAL0001')
+
+
+def dump(path):
+    with closing(sqlite3.connect(path)) as conn:
+        return list(conn.iterdump())
+
+
+def capture(fn, *args, **kwargs):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        code = fn(*args, **kwargs)
+    return code, out.getvalue()
+
+
+class SeedCleaningSortDemoTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.temp.name)
+        self.sort = self.folder / 'cleaning_sort.sqlite3'
+        self.rental = self.folder / 'rental.sqlite3'
+        self.stock = self.folder / 'stock.sqlite3'
+        self.desk = self.folder / 'instructions.sqlite3'
+        rental.initialize(self.rental)
+        cleaning_sort.initialize(self.sort, self.rental)
+        with closing(stock.connect(self.stock)) as conn, conn:
+            stock.initialize(conn)
+            self.cid = stock.save_customer(conn, dict(name='秘匿顧客'))['id']
+            pid = stock.save_product(conn, dict(code='R01', name='秘匿商品', category='制服', sizes=['M'],
+                                                links=[dict(customerId=self.cid)]))['id']
+            hid = stock.ensure_customer_product(conn, dict(customerId=self.cid, productId=pid))['id']
+        with closing(sqlite3.connect(self.desk)) as conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute('CREATE TABLE history (id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL, at TEXT NOT NULL, action TEXT NOT NULL)')
+            auth.schema(conn)
+            web_requests.schema(conn)
+            customer_accounts.schema(conn)
+            conn.commit()
+            orgs.save(conn, dict(nodes=[
+                dict(id='co', parent_id=None, kind='company', name='秘匿顧客', customer_id=self.cid),
+                dict(id='site', parent_id='co', kind='site', name='秘匿拠点', customer_id=self.cid),
+            ]), 0, {self.cid}, set(), demo.USER)
+        data = dict(customers=[dict(id=self.cid, name='秘匿顧客')],
+                    products=[dict(id=pid, code='R01', name='秘匿商品', sizes=['M'])],
+                    handles=[dict(id=hid, customer_id=self.cid, product_id=pid, embroidery='')],
+                    sites=[dict(id='site', customer_id=self.cid, name='秘匿拠点')], presets=[])
+
+        def save(body):
+            return rental.save(self.rental, data, demo.USER, body)['id']
+
+        contract = save(dict(entity='contract', customer_id=self.cid, name='契約', kind='個人レンタル',
+                             start_date='2026-01-01', active=True, lines=[dict(customer_product_id=hid, quantity=5)]))
+        wearer = save(dict(entity='wearer', customer_id=self.cid, name='秘匿着用者', status='在籍',
+                           contract_id=contract, site_id='site', department='秘匿部署'))
+        for n in range(1, 5):
+            unit = save(dict(entity='unit', customer_id=self.cid, barcode='REAL%04d' % n,
+                             customer_product_id=hid, size='M', status='待機'))
+            save(dict(entity='loan', action='issue', unit_id=unit, wearer_id=wearer,
+                      contract_id=contract, issued_date='2026-01-02'))
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def seed(self, inbound=3, outbound=2):
+        return capture(demo.seed, self.folder, inbound, outbound, random.Random(1))
+
+    def snapshot(self, folder=None):
+        return {name: dump((folder or self.folder) / name) for name in demo.DB_NAMES}
+
+    def test_backup_is_made_before_writes(self):
+        before = self.snapshot()
+        seen = []
+        original = demo.Seeder.prepare
+
+        def prepare(seeder):
+            found = demo.backups(self.folder)
+            seen.append(self.snapshot(found[-1]) == before and self.snapshot() == before)
+            return original(seeder)
+
+        with patch.object(demo.Seeder, 'prepare', prepare):
+            code, out = self.seed()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(seen, [True])
+
+        after = self.snapshot()
+        with patch.object(demo, 'copy_database', side_effect=OSError('秘匿顧客')):
+            code, out = self.seed()
+        self.assertEqual(code, 1)
+        self.assertNotIn('秘匿顧客', out)
+        self.assertEqual(self.snapshot(), after)
+        self.assertEqual(len(demo.backups(self.folder)), 1)
+
+    def test_existing_names_are_not_printed(self):
+        code, out = self.seed()
+        self.assertEqual(code, 0, out)
+        self.assertIn('テスト顧客', out)
+        for value in HIDDEN:
+            self.assertNotIn(value, out)
+        self.assertNotIn('REAL', out)
+        with patch.object(cleaning_sort, 'record', side_effect=ValueError('秘匿顧客 REAL0001')):
+            code, out = self.seed()
+        self.assertEqual(code, 1)
+        self.assertIn('ValueError', out)
+        for value in HIDDEN:
+            self.assertNotIn(value, out)
+
+    def test_demo_states_and_rerun(self):
+        code, out = self.seed()
+        self.assertEqual(code, 0, out)
+        flags = {cleaning_sort.factory_flag_of(self.sort, c) for c in demo.FLAG_CODES}
+        self.assertEqual(flags, set(cleaning_sort.FACTORY_FLAG_STATES))
+        deleted = {row['barcode'] for row in cleaning_sort.deleted_data(self.sort, demo.USER)['rows']}
+        self.assertEqual(deleted, set(demo.RETURN_CODES + demo.DELETE_CODES))
+        for c in demo.RETURN_CODES:
+            self.assertIn(cleaning_sort.RETURNED, cleaning_sort.lookup_barcode(self.rental, self.stock, None, c)['reasons'])
+        for c in demo.DELETE_CODES:
+            self.assertTrue(cleaning_sort.lookup_barcode(self.rental, self.stock, None, c)['deleted'])
+        today = date.today().isoformat()
+        slips = cleaning_sort.delivery_slips(self.sort, demo.USER, today, self.rental)['rows']
+        self.assertTrue(slips)
+        self.assertEqual({row['customer_name'] for row in slips}, {'テスト顧客'})
+        confirmations = cleaning_sort.confirmations(self.sort)
+        real = [row for row in confirmations if row['customer_id'] == self.cid]
+        self.assertEqual([(row['outbound_count'], row['delivery_date']) for row in real], [(2, today)])
+        self.assertIn('TEST-DEMO', {row['customer_code'] for row in confirmations})
+        open_rows = cleaning_sort.history(self.sort)['rows']
+        self.assertEqual(sum(row['customer_id'] == self.cid for row in open_rows), 1)
+
+        code, out = self.seed(1, 0)
+        self.assertEqual(code, 0, out)
+        units = [u['barcode'] for u in cleaning_sort.rental_snapshot(self.rental)['units']]
+        self.assertEqual(sorted(u for u in units if u.startswith('DEMO')), sorted(demo.DEMO_CODES))
+        names = [c['name'] for c in web_requests.catalog(self.stock)['customers']]
+        self.assertEqual(names.count('テスト顧客'), 1)
+        self.assertEqual(len(cleaning_sort.deleted_data(self.sort, demo.USER)['rows']), 6)
+        open_rows = cleaning_sort.history(self.sort)['rows']
+        self.assertEqual(sum(row['customer_id'] == self.cid for row in open_rows), 2)
+
+    def test_restore_returns_backup_contents(self):
+        before = self.snapshot()
+        self.seed()
+        changed = self.snapshot()
+        self.assertNotEqual(changed, before)
+        calls = []
+        with patch.object(demo, 'server_running', return_value=True), \
+                patch.object(demo, 'stop_server', side_effect=lambda: calls.append('stop')), \
+                patch.object(demo, 'start_server', side_effect=lambda: calls.append('start')):
+            code, _out = capture(demo.restore, self.folder, lambda _p: 'n')
+            self.assertEqual(code, 1)
+            self.assertEqual(self.snapshot(), changed)
+            code, out = capture(demo.restore, self.folder, lambda _p: 'y')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(calls, ['stop', 'start'])
+        self.assertEqual(self.snapshot(), before)
+
+
+if __name__ == '__main__':
+    unittest.main()
