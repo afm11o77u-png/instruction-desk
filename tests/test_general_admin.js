@@ -300,11 +300,101 @@ async function testSwitcher() {
   }
 }
 
+function injectAdminCss(document) {
+  const files = ['style.css', 'account.css', 'repair.css', 'cleaning-sort.css', 'workspace-switcher.css', 'general-admin.css']
+  const style = document.createElement('style')
+  style.textContent = files.map((name) => fs.readFileSync(path.join(ROOT, name), 'utf8')).join('\n')
+  document.head.appendChild(style)
+}
+
+function gapValue(value) {
+  return String(value || '').trim().toLowerCase()
+}
+
+function assertNoLeftGap(window, node, label) {
+  assert.ok(node, label)
+  const style = window.getComputedStyle(node)
+  const marginLeft = gapValue(style.marginLeft)
+  const margin = gapValue(style.margin)
+  const maxWidth = gapValue(style.maxWidth)
+  assert.ok(marginLeft === '0px' || marginLeft === '0', `${label} margin-left=${style.marginLeft}`)
+  assert.ok(!/\bauto\b/.test(margin), `${label} margin=${style.margin}`)
+  assert.ok(maxWidth === 'none' || maxWidth === '' || maxWidth === '100%', `${label} max-width=${style.maxWidth}`)
+}
+
+async function testContentFillsRightPane() {
+  const html = HTML.replace(/<script[\s\S]*?<\/script>/g, '')
+  const dom = new JSDOM(html, {
+    url: 'http://127.0.0.1/general-admin?page=users',
+    pretendToBeVisual: true,
+  })
+  const { window } = dom
+  injectAdminCss(window.document)
+  window.document.body.classList.add('authenticated')
+  const layout = window.document.getElementById('ga-layout')
+  layout.hidden = false
+  const content = window.document.getElementById('ga-content')
+  assertNoLeftGap(window, content, 'ga-content')
+  assertNoLeftGap(window, layout, 'ga-layout')
+
+  const hosts = [
+    ['users', () => {
+      const box = window.document.createElement('section')
+      box.id = 'accounts'
+      content.append(box)
+      return box
+    }],
+    ['customer-data', () => {
+      const frame = window.document.createElement('iframe')
+      frame.src = '/customer-contracts?page=customer-data&embed=1'
+      content.append(frame)
+      return frame
+    }],
+    ['repair', () => {
+      const box = window.document.createElement('section')
+      box.id = 'repairdesk'
+      content.append(box)
+      return box
+    }],
+    ['stockmemo', () => {
+      const box = window.document.createElement('section')
+      box.id = 'memodesk'
+      content.append(box)
+      return box
+    }],
+    ['memo', () => {
+      const box = window.document.createElement('section')
+      box.id = 'memodesk'
+      content.append(box)
+      return box
+    }],
+    ['procedure', () => {
+      const box = window.document.createElement('section')
+      box.id = 'memodesk'
+      content.append(box)
+      return box
+    }],
+    ['olddata', () => {
+      const box = window.document.createElement('section')
+      box.id = 'memodesk'
+      content.append(box)
+      return box
+    }],
+  ]
+  for (const [key, mount] of hosts) {
+    content.replaceChildren()
+    const node = mount()
+    assertNoLeftGap(window, content, `${key} の右側領域`)
+    assertNoLeftGap(window, node, `${key} の中身`)
+  }
+}
+
 ;(async () => {
   await testMenuVisibility()
   await testOpenInline()
   await testQueryAndDenied()
   await testSwitcher()
+  await testContentFillsRightPane()
   console.log('ok')
 })().catch((error) => {
   console.error(error)
