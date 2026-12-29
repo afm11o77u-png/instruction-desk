@@ -609,9 +609,9 @@ def _inbound_range_undecided(scope):
     return _int_or_none((scope or {}).get('customer_id')) is None
 
 
-def _inbound_record_level(scope):
+def _inbound_record_level(scope, site=None):
     if _inbound_range_undecided(scope):
-        return 'customer'
+        return 'site' if site else 'customer'
     level = (scope or {}).get('level')
     return level if level in SCOPE_LEVELS else 'customer'
 
@@ -659,18 +659,18 @@ def _outbound_customer_selected(scope):
     return _int_or_none((scope or {}).get('customer_id')) is not None
 
 
-def _fill_scope_from_found(scope, found):
+def _fill_scope_from_found(scope, found, site=None):
     scope = dict(scope or _empty_scope())
     if not _inbound_range_undecided(scope):
         return scope
     customer_id = _int_or_none(found.get('customer_id'))
     if customer_id is None:
         return scope
-    scope['level'] = 'customer'
+    scope['level'] = 'site' if site else 'customer'
     scope['customer_id'] = customer_id
     scope['customer_name'] = _text(found.get('customer_name'))
-    scope['site_id'] = ''
-    scope['site_name'] = ''
+    scope['site_id'] = site['id'] if site else ''
+    scope['site_name'] = site['name'] if site else ''
     scope['department'] = ''
     return scope
 
@@ -1413,13 +1413,13 @@ def _stored_payload(conn, row, group, inbound_customer, outbound_customer=None):
     return payload
 
 
-def _set_inbound_customer_from_found(conn, user, found, inbound_customer, stock_path):
+def _set_inbound_customer_from_found(conn, user, found, inbound_customer, stock_path, site=None):
     if not _inbound_range_undecided(inbound_customer):
         return inbound_customer
     if not _selectable_customer(stock_path, user, found.get('customer_id')):
         return inbound_customer
     user_id = _user_id(user)
-    filled = _fill_scope_from_found(inbound_customer, found)
+    filled = _fill_scope_from_found(inbound_customer, found, site)
     if filled != inbound_customer:
         _write_scope(conn, 'inbound_customer', user_id, filled)
         return _read_inbound_customer(conn, user_id)
@@ -1763,7 +1763,7 @@ def _restore_factory_flag_on_cancel(conn, row):
         _write_factory_flag(conn, row['barcode'], previous, row['product_name'])
 
 
-def _record_inbound(path, user, found, now=None, stock_path=None):
+def _record_inbound(path, user, found, now=None, stock_path=None, desk=None):
     now = now or _now()
     user_id = _user_id(user)
     conn = _connect_immediate(path)
@@ -1783,8 +1783,9 @@ def _record_inbound(path, user, found, now=None, stock_path=None):
             payload = _duplicate_payload(conn, existing, group, inbound_customer)
             conn.execute('COMMIT')
             return payload
+        site = _selectable_site(desk, user, found.get('customer_id'), found.get('site_id')) if undecided else None
         try:
-            row = _insert_record(conn, user, found, '入荷', now, _inbound_record_level(inbound_customer))
+            row = _insert_record(conn, user, found, '入荷', now, _inbound_record_level(inbound_customer, site))
         except sqlite3.IntegrityError:
             existing = _open_duplicate(conn, found['barcode'], '入荷')
             if not existing:
@@ -1793,7 +1794,7 @@ def _record_inbound(path, user, found, now=None, stock_path=None):
             conn.execute('COMMIT')
             return payload
         _apply_factory_flag_on_new_record(conn, row, found)
-        inbound_customer = _set_inbound_customer_from_found(conn, user, found, inbound_customer, stock_path)
+        inbound_customer = _set_inbound_customer_from_found(conn, user, found, inbound_customer, stock_path, site)
         payload = _stored_payload(conn, row, group, inbound_customer)
         conn.execute('COMMIT')
         return payload
@@ -1979,7 +1980,7 @@ def record(path, rental_path, stock_path, desk, user, direction, barcode, record
         raise ValueError('\n'.join(found['reasons']))
     now = _recorded_at(recorded_date)
     if kind == '入荷':
-        payload = _record_inbound(path, user, found, now, stock_path)
+        payload = _record_inbound(path, user, found, now, stock_path, desk)
     else:
         payload = _record_outbound(path, user, found, now)
     return _with_history_fields(
@@ -2087,6 +2088,12 @@ def _selectable_customer(stock_path, user, customer_id):
     if not can_open(user):
         return None
     return _stock_customer(stock_path, customer_id)
+
+
+def _selectable_site(desk, user, customer_id, site_id):
+    if not can_open(user):
+        return None
+    return _customer_site(desk, customer_id, site_id)
 
 
 def list_customers(stock_path, user):
@@ -2222,7 +2229,7 @@ def select_inbound_site(path, user, site_id, stock_path, desk):
         inbound_customer = _read_inbound_customer(conn, user_id)
         if inbound_customer.get('customer_id') is None:
             raise ValueError('顧客を選んでください。')
-        found = _customer_site(desk, inbound_customer['customer_id'], site_id)
+        found = _selectable_site(desk, user, inbound_customer['customer_id'], site_id)
         if not found:
             raise ValueError('拠点を確認してください。')
         inbound_customer['level'] = 'site'
