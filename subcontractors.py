@@ -469,6 +469,7 @@ FACTORY_API_GET = {
     '/api/cleaning-sort/inbound-customer',
     '/api/cleaning-sort/outbound-customer',
     '/api/cleaning-sort/outbound-compare',
+    '/api/cleaning-sort/unconfirmed-inbound',
     '/api/cleaning-sort/customers',
     '/api/cleaning-sort/sites',
     '/api/cleaning-sort/departments',

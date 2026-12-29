@@ -21,6 +21,9 @@
   let inboundScope = emptyScope();
   let outboundScope = emptyScope();
   let outboundCompare = null;
+  let matchCustomers = [];
+  let pendingSeq = 0;
+  let pendingInbound = [];
   let pickerKind = 'customer';
   let pickerChoices = [];
   const pageAbort = new AbortController();
@@ -176,6 +179,8 @@
     if (!data || !('outbound_customer_id' in data || 'outbound_scope_level' in data)) return;
     outboundScope = scopeFromOutbound(data);
     renderCustomer();
+    renderMatch(matchCustomers);
+    renderPendingInbound();
   }
 
   function applySession(data) {
@@ -258,6 +263,8 @@
       name.hidden = !customerName;
       name.textContent = customerName;
       clear.hidden = !selected;
+      const matchClear = $('#cs-match-customer-clear');
+      if (matchClear) matchClear.hidden = !selected;
       return;
     }
     if (!pick) return;
@@ -390,6 +397,50 @@
     fillCellTitles(body);
   }
 
+  function outboundDeletable(row) {
+    return row.id != null && !row.confirmed && row.confirmation_id == null;
+  }
+
+  function renderOutboundBarcodeRows(body, rows) {
+    body.innerHTML = (rows || []).map((row) => (
+      '<tr>'
+      + '<td>' + esc(row.barcode) + '</td>'
+      + '<td>' + esc(row.wearer_name || '着用者なし') + '</td>'
+      + '<td>' + esc(row.product_name || '—') + '</td>'
+      + '<td>' + esc(row.size || '—') + '</td>'
+      + '<td class="cs-history-action">'
+      + (outboundDeletable(row) ? '<button type="button" data-cancel-id="' + esc(row.id) + '">削除</button>' : '')
+      + '</td>'
+      + '</tr>'
+    )).join('');
+    fillCellTitles(body);
+  }
+
+  function showOutboundBarcodeMessage(text) {
+    const node = $('#cs-outbound-barcode-message');
+    if (!node) return;
+    node.textContent = text || '';
+    node.hidden = !text;
+  }
+
+  function renderPendingInbound() {
+    if (!OUTBOUND_PAGE) return;
+    const body = $('#cs-pending-inbound-rows');
+    const empty = $('#cs-pending-inbound-empty');
+    if (!body || !empty) return;
+    body.innerHTML = pendingInbound.map((row) => {
+      const current = outboundCustomerSelected(outboundScope) && String(row.customer_id) === String(outboundScope.customer_id);
+      return '<tr class="cs-pending-row' + (current ? ' is-current' : '') + '" data-pending-customer-id="' + esc(row.customer_id) + '"'
+        + ' tabindex="0"' + (current ? ' aria-current="true"' : '') + '>'
+        + '<td>' + esc(row.customer_name || '—') + '</td>'
+        + '<td>' + esc(row.count) + '</td>'
+        + '<td>' + esc(row.inbound_date || '—') + '</td>'
+        + '</tr>';
+    }).join('');
+    fillCellTitles(body);
+    empty.hidden = !!pendingInbound.length;
+  }
+
   function renderOutboundCompare() {
     if (!OUTBOUND_PAGE) return;
     const card = $('#cs-outbound-compare');
@@ -433,7 +484,7 @@
     renderBarcodeRows($('#cs-outbound-inbound-rows'), remainingRows);
     $('#cs-outbound-inbound-empty').hidden = !!remainingRows.length;
     const outboundRows = data.outbound_barcodes || [];
-    renderBarcodeRows($('#cs-outbound-barcode-rows'), outboundRows);
+    renderOutboundBarcodeRows($('#cs-outbound-barcode-rows'), outboundRows);
     $('#cs-outbound-barcode-empty').hidden = !!outboundRows.length;
   }
 
@@ -461,21 +512,10 @@
     return text || '—';
   }
 
-  function dateOnly(value) {
-    const text = String(value || '').trim();
-    return /^\d{4}-\d{2}-\d{2}/.test(text) ? text.slice(0, 10) : '';
-  }
-
   function historyHeadHtml() {
-    if (INBOUND_PAGE) {
-      return '<thead><tr class="cs-history-head">'
-        + '<th>バーコード</th><th>部署名</th><th>管理番号</th><th>個人名</th>'
-        + '<th>商品名</th><th>サイズ</th><th>状態</th><th></th>'
-        + '</tr></thead>';
-    }
     return '<thead><tr class="cs-history-head">'
-      + '<th>バーコード</th><th>入荷日</th><th>部署名</th><th>個人名</th>'
-      + '<th>商品名</th><th>サイズ</th><th></th>'
+      + '<th>バーコード</th><th>部署名</th><th>管理番号</th><th>個人名</th>'
+      + '<th>商品名</th><th>サイズ</th><th>状態</th><th></th>'
       + '</tr></thead>';
   }
 
@@ -487,25 +527,14 @@
 
   function historyRowHtml(row) {
     const action = '<td class="cs-history-action">' + historyActionHtml(row) + '</td>';
-    if (INBOUND_PAGE) {
-      return '<tr class="cs-history-item" data-record-id="' + esc(row.id) + '">'
-        + '<td>' + esc(dash(row.barcode)) + '</td>'
-        + '<td>' + esc(dash(row.department)) + '</td>'
-        + '<td>' + esc(dash(row.employee_code)) + '</td>'
-        + '<td>' + esc(row.wearer_name || '着用者なし') + '</td>'
-        + '<td>' + esc(dash(row.product_name)) + '</td>'
-        + '<td>' + esc(dash(row.size)) + '</td>'
-        + '<td>工場入荷</td>'
-        + action
-        + '</tr>';
-    }
     return '<tr class="cs-history-item" data-record-id="' + esc(row.id) + '">'
       + '<td>' + esc(dash(row.barcode)) + '</td>'
-      + '<td>' + esc(dash(dateOnly(row.inbound_date))) + '</td>'
       + '<td>' + esc(dash(row.department)) + '</td>'
+      + '<td>' + esc(dash(row.employee_code)) + '</td>'
       + '<td>' + esc(row.wearer_name || '着用者なし') + '</td>'
       + '<td>' + esc(dash(row.product_name)) + '</td>'
       + '<td>' + esc(dash(row.size)) + '</td>'
+      + '<td>工場入荷</td>'
       + action
       + '</tr>';
   }
@@ -514,6 +543,7 @@
     historyRows = pageHistory(rows);
     const body = $('#cs-history-rows');
     const empty = $('#cs-history-empty');
+    if (!body || !empty) return;
     if (!historyRows.length) {
       body.innerHTML = '';
       empty.hidden = false;
@@ -544,7 +574,12 @@
     const body = $('#cs-match-rows');
     const empty = $('#cs-match-empty');
     if (!body || !empty) return;
-    const list = customers || [];
+    matchCustomers = customers || [];
+    const selected = outboundCustomerSelected(outboundScope);
+    const list = selected
+      ? matchCustomers.filter((row) => String(row.customer_id) === String(outboundScope.customer_id))
+      : [];
+    empty.textContent = selected ? '突き合わせる未確定の記録はありません。' : '顧客を選んでください。';
     body.innerHTML = list.map((row) => {
       const matched = !!row.matched;
       const products = row.products || [];
@@ -626,6 +661,19 @@
     });
   }
 
+  function refreshPendingInbound() {
+    if (!OUTBOUND_PAGE || !$('#cs-pending-inbound-rows')) return;
+    const seq = ++pendingSeq;
+    api('/api/cleaning-sort/unconfirmed-inbound').then((data) => {
+      if (seq !== pendingSeq) return;
+      pendingInbound = data.rows || [];
+      renderPendingInbound();
+    }).catch((error) => {
+      if (seq !== pendingSeq || aborted(error)) return;
+      showMessage(error.message, 'bad');
+    });
+  }
+
   async function loadOutboundCompare() {
     if (!OUTBOUND_PAGE) return;
     const seq = ++compareSeq;
@@ -667,6 +715,7 @@
           showMessage(PAGE_DIRECTION + 'を記録しました。', 'ok');
         }
         refreshMatch();
+        refreshPendingInbound();
         await loadOutboundCompare();
       } catch (error) {
         showResult(null);
@@ -698,6 +747,7 @@
       await loadHistory();
       await loadConfirmations();
       refreshMatch();
+      refreshPendingInbound();
     } catch (error) {
       if (aborted(error)) return;
       showMessage(error.message, 'bad');
@@ -762,6 +812,13 @@
     $('#cs-customer-search').addEventListener('input', renderPickerChoices);
   }
 
+  async function selectScope(body) {
+    applySession(await api(SCOPE_URL, body));
+    closeCustomerPopup();
+    await loadOutboundCompare();
+    if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
+  }
+
   if ($('#cs-customer-list')) {
     $('#cs-customer-list').addEventListener('click', async (event) => {
     const customerButton = event.target.closest('[data-pick-customer-id]');
@@ -769,33 +826,28 @@
     const departmentButton = event.target.closest('[data-pick-department]');
     try {
       if (customerButton) {
-        applySession(await api(SCOPE_URL, {
+        await selectScope({
           action: 'select',
           customer_id: Number(customerButton.dataset.pickCustomerId),
-        }));
+        });
       } else if (siteButton) {
-        applySession(await api(SCOPE_URL, {
+        await selectScope({
           action: 'select_site',
           site_id: siteButton.dataset.pickSiteId,
-        }));
+        });
       } else if (departmentButton) {
-        applySession(await api(SCOPE_URL, {
+        await selectScope({
           action: 'select_department',
           department: departmentButton.dataset.pickDepartment,
-        }));
-      } else {
-        return;
+        });
       }
-      closeCustomerPopup();
-      await loadOutboundCompare();
-      if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
     } catch (error) {
       showMessage(error.message, 'bad');
     }
     });
   }
 
-  $('#cs-customer-clear').addEventListener('click', async () => {
+  async function clearCustomer() {
     try {
       applySession(await api(SCOPE_URL, { action: 'clear' }));
       await loadOutboundCompare();
@@ -803,7 +855,9 @@
     } catch (error) {
       showMessage(error.message, 'bad');
     }
-  });
+  }
+
+  $('#cs-customer-clear').addEventListener('click', clearCustomer);
 
   if ($('#cs-department-clear')) {
     $('#cs-department-clear').addEventListener('click', async () => {
@@ -828,8 +882,36 @@
   }
 
   if (OUTBOUND_PAGE) {
+    $('#cs-match-customer-pick').addEventListener('click', () => {
+      openPicker('customer');
+    });
+    $('#cs-match-customer-clear').addEventListener('click', clearCustomer);
+
+    const pendingRows = $('#cs-pending-inbound-rows');
+    const pickPending = async (event) => {
+      const row = event.target.closest('[data-pending-customer-id]');
+      if (!row) return;
+      try {
+        await selectScope({ action: 'select', customer_id: Number(row.dataset.pendingCustomerId) });
+      } catch (error) {
+        showMessage(error.message, 'bad');
+      }
+    };
+    pendingRows.addEventListener('click', pickPending);
+    pendingRows.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      pickPending(event);
+    });
+
+    $('#cs-outbound-barcode-rows').addEventListener('click', (event) => {
+      const button = event.target.closest('[data-cancel-id]');
+      if (button) cancelRecord(button, 'この出荷記録を削除しますか？');
+    });
+
     $('#cs-outbound-barcodes-open').addEventListener('click', async () => {
       try {
+        showOutboundBarcodeMessage('');
         await loadOutboundCompare();
         $('#cs-outbound-barcodes-popup').hidden = false;
       } catch (error) {
@@ -868,21 +950,29 @@
     drainQueue();
   });
 
-  $('#cs-history-rows').addEventListener('click', async (event) => {
-    const button = event.target.closest('[data-cancel-id]');
-    if (!button) return;
-    if (!confirm('この記録を取り消しますか？')) return;
+  async function cancelRecord(button, question) {
+    if (!confirm(question)) return;
+    showOutboundBarcodeMessage('');
     try {
       const result = await api('/api/cleaning-sort/cancel', { id: Number(button.dataset.cancelId) });
       applyCounts(result);
       showMessage('記録を取り消しました。', 'ok');
       await loadHistory();
       refreshMatch();
+      refreshPendingInbound();
       await loadOutboundCompare();
     } catch (error) {
       showMessage(error.message, 'bad');
+      showOutboundBarcodeMessage(error.message);
     }
-  });
+  }
+
+  if ($('#cs-history-rows')) {
+    $('#cs-history-rows').addEventListener('click', (event) => {
+      const button = event.target.closest('[data-cancel-id]');
+      if (button) cancelRecord(button, 'この記録を取り消しますか？');
+    });
+  }
 
   if ($('#cs-match-rows')) {
     $('#cs-match-rows').addEventListener('click', async (event) => {
@@ -900,6 +990,7 @@
         showMatchMessage('確定しました。納品日 ' + (result.confirmation && result.confirmation.delivery_date || ''), 'ok');
         await loadConfirmations();
         refreshMatch();
+        refreshPendingInbound();
         await loadOutboundCompare();
       } catch (error) {
         showMatchMessage(error.message, 'bad');

@@ -2752,6 +2752,15 @@ def _barcode_list_row(row):
     )
 
 
+def _outbound_barcode_row(row):
+    item = _barcode_list_row(row)
+    keys = row.keys()
+    item['id'] = row['id']
+    item['confirmed'] = bool(int(row['confirmed'] or 0)) if 'confirmed' in keys else False
+    item['confirmation_id'] = row['confirmation_id'] if 'confirmation_id' in keys else None
+    return item
+
+
 def _product_key(row):
     return _text(row['product_name']) or '—'
 
@@ -2830,7 +2839,7 @@ def _compare_from_rows(rows):
         outbound_count=len(outbound_barcodes),
         matched=_barcodes_matched(inbound_barcodes, outbound_barcodes),
         inbound_barcodes=[_barcode_list_row(row) for row in inbound_rows],
-        outbound_barcodes=[_barcode_list_row(row) for row in outbound_rows],
+        outbound_barcodes=[_outbound_barcode_row(row) for row in outbound_rows],
         remaining_inbound_count=len(remaining_rows),
         remaining_inbound_barcodes=[_barcode_list_row(row) for row in remaining_rows],
     )
@@ -2894,6 +2903,37 @@ def outbound_compare(path, user, rental_path=None, stock_path=None, desk=None):
         c.commit()
         payload.update(_compare_from_rows(_rows_with_display_names(rows, rental_path, stock_path, desk)))
         return payload
+
+
+def unconfirmed_inbound(path, user, rental_path=None, stock_path=None):
+    """未確定の入荷を顧客と入荷日ごとに集計する。顧客は顧客選択と同じ範囲に限る。"""
+    if not can_open(user):
+        raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+    customers = {item['id']: item['name'] for item in list_customers(stock_path, user)['customers']}
+    with closing(_connect(path)) as c:
+        rows = c.execute(
+            "SELECT barcode, customer_id, recorded_at FROM records "
+            "WHERE cancelled=0 AND confirmed=0 AND direction='入荷' ORDER BY id"
+        ).fetchall()
+    codes = list(dict.fromkeys(_text(row['barcode']) for row in rows))
+    units = {}
+    for start in range(0, len(codes), 500):
+        units.update(_units_by_barcodes(rental_path, codes[start:start + 500]))
+    counts = Counter()
+    for row in rows:
+        unit = units.get(_text(row['barcode']))
+        customer_id = _int_or_none(unit.get('customer_id')) if unit else None
+        if customer_id is None:
+            customer_id = _int_or_none(row['customer_id'])
+        if customer_id not in customers:
+            continue
+        counts[(customer_id, _date_only(row['recorded_at']))] += 1
+    result = [
+        dict(customer_id=customer_id, customer_name=customers[customer_id], count=count, inbound_date=day)
+        for (customer_id, day), count in counts.items()
+    ]
+    result.sort(key=lambda item: (item['inbound_date'], item['customer_name'], item['customer_id']))
+    return dict(rows=result)
 
 
 def _records_by_ids(conn, record_ids):

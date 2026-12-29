@@ -166,8 +166,21 @@ body.cs-outbound .cs-history-table th:nth-child(5),
 .cs-match-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px}
 .cs-match-head strong{font-size:15px;font-weight:600}
 button.cs-confirm:disabled{background:#ddd8d0;border-color:#ddd8d0;color:#6b655c;opacity:1}
+.cs-match-titlebar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 10px}
+.cs-card .cs-match-titlebar h2{margin:0}
+.cs-cols-barcode th:nth-child(5){width:4.5em}
+.cs-popup-message{margin:0;color:#943e32;font-weight:700}
+.cs-pending-inbound{border-top:1px solid #cfc8bc;margin-top:16px;padding-top:16px}
+.cs-cols-pending th:nth-child(1){width:auto}
+.cs-cols-pending th:nth-child(2){width:4em}
+.cs-cols-pending th:nth-child(3){width:7em}
+.cs-pending-row{cursor:pointer}
+.cs-pending-row:hover{background:#f3f0ea}
+.cs-pending-row.is-current{background:#e3dccf;font-weight:700}
+.cs-pending-row.is-current td:first-child{box-shadow:inset 3px 0 0 #2c2a27}
 [hidden]{display:none!important}
 @media(min-width:801px){
+  body.cs-outbound .cs-pane-scroll{position:sticky;top:64px;max-height:calc(100vh - 96px);max-height:calc(100dvh - 96px);overflow-y:auto}
   body.cs-fill-page{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden}
   body.cs-fill-page > #viewas-banner{flex:none}
   body.cs-fill-page .cs-shell{flex:1 1 0;min-height:0}

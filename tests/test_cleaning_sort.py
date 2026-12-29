@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 import cleaning_sort
 import rental_management
 import server
+import subcontractors
 import web_requests
 from rental_management import service as rental
 
@@ -909,10 +910,10 @@ class CleaningSortTest(unittest.TestCase):
         self.assertLess(outbound.index('id="cs-scan-heading"'), outbound.index('cs-scan-card'))
         self.assertLess(outbound.index('id="cs-scan-heading"'), outbound.index('class="cs-scan-top"'))
         self.assertNotIn('出荷処理', html)
-        self.assertIn('/cleaning-sort.css?v=20261230_fill_history', html)
-        self.assertIn('/cleaning-sort.css?v=20261230_fill_history', outbound)
-        self.assertIn('/cleaning-sort.js?v=20261230_table_fit', html)
-        self.assertIn('/cleaning-sort.js?v=20261230_table_fit', outbound)
+        self.assertIn('/cleaning-sort.css?v=20261230_outbound_pending', html)
+        self.assertIn('/cleaning-sort.css?v=20261230_outbound_pending', outbound)
+        self.assertIn('/cleaning-sort.js?v=20261230_outbound_pending', html)
+        self.assertIn('/cleaning-sort.js?v=20261230_outbound_pending', outbound)
         self.assertIn('id="cs-barcode"', html)
         self.assertIn('id="cs-barcode"', outbound)
         self.assertIn('<span class="cs-sr-only">バーコード</span>', html)
@@ -953,7 +954,7 @@ class CleaningSortTest(unittest.TestCase):
         self.assertLess(outbound.index('id="cs-result"'), outbound.index('id="cs-count"'))
         self.assertLess(outbound.index('id="cs-count"'), outbound.index('id="cs-message"'))
         self.assertLess(outbound.index('id="cs-message"'), outbound.index('未確定の入荷と出荷'))
-        self.assertLess(outbound.index('未確定の入荷と出荷'), outbound.index('記録した履歴'))
+        self.assertNotIn('記録した履歴', outbound)
         self.assertLess(outbound.index('id="cs-record-date"'), outbound.index('id="cs-count"'))
         css = (ROOT / 'cleaning-sort.css').read_text(encoding='utf-8')
         self.assertIn('.cs-split{display:grid;grid-template-columns:minmax(280px,0.9fr) minmax(0,1.1fr)', css)
@@ -1033,11 +1034,11 @@ class CleaningSortTest(unittest.TestCase):
         self.assertIn('出荷したバーコード', outbound)
         self.assertLess(outbound.index('id="cs-barcode"'), outbound.index('id="cs-customer-clear"'))
         self.assertLess(outbound.index('id="cs-scan-form"'), outbound.index('id="cs-outbound-compare"'))
-        self.assertLess(outbound.index('id="cs-outbound-compare"'), outbound.index('記録した履歴'))
+        self.assertLess(outbound.index('id="cs-outbound-compare"'), outbound.index('id="cs-match-card"'))
         self.assertLess(html.index('id="brandtitle"'), html.index('<nav class="cs-nav"'))
         self.assertLess(html.index('</nav>'), html.index('data-workspace-switch'))
         self.assertLess(html.index('data-workspace-switch'), html.index('class="brandlogo"'))
-        self.assertLess(outbound.index('class="cs-pane cs-pane-scan"'), outbound.index('記録した履歴'))
+        self.assertLess(outbound.index('id="cs-pending-inbound"'), outbound.index('class="cs-pane cs-pane-side"'))
         self.assertNotIn('id="cs-group-start"', outbound)
         self.assertIn('id="cs-match-rows"', outbound)
         self.assertIn('id="cs-confirm-rows"', outbound)
@@ -1576,6 +1577,37 @@ class CleaningSortTest(unittest.TestCase):
         self.assertTrue(products['パンツ']['matched'])
         self.assertEqual(sorted(row['barcode'] for row in matched['outbound_barcodes']), ['UNIT001', 'UNITP01'])
         self.assertEqual([row['barcode'] for row in matched['inbound_barcodes']], ['UNIT001', 'UNITP01'])
+
+    def test_unconfirmed_inbound_groups_by_customer_and_date(self):
+        first = self.setup_in_use(barcode='UNIT001')
+        second = self.setup_in_use(barcode='UNIT002', wearer_name='着用者B', employee_code='EMP02')
+        third = self.setup_in_use(barcode='UNIT003', wearer_name='着用者C', employee_code='EMP03')
+        other = self.setup_in_use(barcode='UNITB01', wearer_name='着用者D', employee_code='EMP04', customer_id=2, handle=20, site_id='site2')
+        self.record('入荷', third['barcode'], recorded_date='2026-12-03')
+        self.record('入荷', first['barcode'], recorded_date='2026-12-01')
+        self.record('入荷', second['barcode'], recorded_date='2026-12-01')
+        self.clear_customer()
+        self.record('入荷', other['barcode'], recorded_date='2026-12-01')
+        shipped = self.record('出荷', other['barcode'])
+
+        def listed():
+            return cleaning_sort.unconfirmed_inbound(self.sort, self.floor, self.rental, self.stock)['rows']
+
+        self.assertEqual([(row['customer_name'], row['count'], row['inbound_date']) for row in listed()], [
+            ('顧客A', 2, '2026-12-01'),
+            ('顧客B', 1, '2026-12-01'),
+            ('顧客A', 1, '2026-12-03'),
+        ])
+        row = self.outbound_compare()['outbound_barcodes'][0]
+        self.assertEqual(row['id'], shipped['id'])
+        self.assertFalse(row['confirmed'])
+        self.confirm(2, '2026-12-05')
+        self.assertEqual([item['customer_id'] for item in listed()], [1, 1])
+        with sqlite3.connect(self.stock) as stock:
+            stock.execute('UPDATE customers SET active=0 WHERE id=1')
+        self.assertEqual(listed(), [])
+        with self.assertRaises(PermissionError):
+            cleaning_sort.unconfirmed_inbound(self.sort, dict(self.floor, must_change=1), self.rental, self.stock)
 
     def test_outbound_compare_without_inbound_is_not_matched(self):
         first = self.setup_in_use(barcode='UNIT001')
@@ -3069,6 +3101,16 @@ class CleaningSortHTTPTest(unittest.TestCase):
         outbound = json.loads(self.request('/api/cleaning-sort/outbound-customer', 'floor')[1])
         self.assertEqual(outbound['outbound_scope_level'], 'customer')
         self.assertIsNone(outbound['outbound_customer_id'])
+
+    def test_unconfirmed_inbound_over_http_requires_access(self):
+        path = '/api/cleaning-sort/unconfirmed-inbound'
+        self.assertEqual(self.request(path)[0], 401)
+        self.assertEqual(self.request(path, extra={'X-Test-Role': 'floor', 'X-Test-Must-Change': '1'})[0], 403)
+        self.assertEqual(self.request('/api/cleaning-sort/record', 'floor', {'direction': '入荷', 'barcode': 'UNIT001'})[0], 200)
+        code, body = self.request(path, 'floor')
+        self.assertEqual(code, 200, body)
+        self.assertEqual([(row['customer_id'], row['count']) for row in json.loads(body)['rows']], [(1, 1)])
+        self.assertTrue(subcontractors.factory_path_allowed(path))
 
     def test_outbound_customer_over_http_is_enforced_on_server(self):
         selected_inbound = json.loads(self.request('/api/cleaning-sort/inbound-customer', 'floor', {'action': 'select', 'customer_id': 1})[1])
