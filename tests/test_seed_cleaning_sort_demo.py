@@ -86,8 +86,27 @@ class SeedCleaningSortDemoTest(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def seed(self, inbound=3, outbound=2):
-        return capture(demo.seed, self.folder, inbound, outbound, random.Random(1))
+    def seed(self, inbound=3, outbound=2, **counts):
+        small = dict(demo_flags=2, demo_returns=2, demo_deletes=2)
+        small.update(counts)
+        return capture(demo.seed, self.folder, inbound, outbound, random.Random(1), **small)
+
+    def demo_lists(self):
+        with closing(sqlite3.connect(self.desk)) as desk:
+            desk.row_factory = sqlite3.Row
+            flags = cleaning_sort.factory_flag_list(self.sort, self.rental, self.stock, desk, demo.USER)['rows']
+        if hasattr(cleaning_sort, 'returned_history'):
+            returns = cleaning_sort.returned_history(self.sort, demo.USER)['rows']
+            deletes = cleaning_sort.deleted_history(self.sort, demo.USER)['rows']
+            self.assertTrue(all(row['returned_at'] for row in returns))
+            self.assertTrue(all(row['deleted_at'] for row in deletes))
+        else:
+            rows = cleaning_sort.deleted_data(self.sort, demo.USER)['rows']
+            with closing(sqlite3.connect(self.rental)) as conn:
+                gone = {code for code, in conn.execute('SELECT barcode FROM units WHERE deleted=1')}
+            returns = [row for row in rows if row['barcode'] not in gone]
+            deletes = [row for row in rows if row['barcode'] in gone]
+        return flags, [row['barcode'] for row in returns], [row['barcode'] for row in deletes]
 
     def snapshot(self, folder=None):
         return {name: dump((folder or self.folder) / name) for name in demo.DB_NAMES}
@@ -130,15 +149,18 @@ class SeedCleaningSortDemoTest(unittest.TestCase):
             self.assertNotIn(value, out)
 
     def test_demo_states_and_rerun(self):
-        code, out = self.seed()
+        code, out = capture(demo.seed, self.folder, 3, 2, random.Random(1))
         self.assertEqual(code, 0, out)
-        flags = {cleaning_sort.factory_flag_of(self.sort, c) for c in demo.FLAG_CODES}
-        self.assertEqual(flags, set(cleaning_sort.FACTORY_FLAG_STATES))
-        deleted = {row['barcode'] for row in cleaning_sort.deleted_data(self.sort, demo.USER)['rows']}
-        self.assertEqual(deleted, set(demo.RETURN_CODES + demo.DELETE_CODES))
-        for c in demo.RETURN_CODES:
+        flags, returns, deletes = self.demo_lists()
+        self.assertEqual((len(flags), len(returns), len(deletes)), (60, 60, 60))
+        flag_codes = [row['barcode'] for row in flags]
+        self.assertEqual(len(set(flag_codes + returns + deletes)), 180)
+        self.assertEqual([row['factory_flag'] for row in flags], [demo.FLAG_STATES[i % 8] for i in range(60)])
+        self.assertEqual({row['site_name'] for row in flags}, {'テスト拠点A', 'テスト拠点B'})
+        self.assertEqual({row['department'] for row in flags}, {'テスト部署A', 'テスト部署B'})
+        for c in returns:
             self.assertIn(cleaning_sort.RETURNED, cleaning_sort.lookup_barcode(self.rental, self.stock, None, c)['reasons'])
-        for c in demo.DELETE_CODES:
+        for c in deletes:
             self.assertTrue(cleaning_sort.lookup_barcode(self.rental, self.stock, None, c)['deleted'])
         today = date.today().isoformat()
         slips = cleaning_sort.delivery_slips(self.sort, demo.USER, today, self.rental)['rows']
@@ -151,15 +173,30 @@ class SeedCleaningSortDemoTest(unittest.TestCase):
         open_rows = cleaning_sort.history(self.sort)['rows']
         self.assertEqual(sum(row['customer_id'] == self.cid for row in open_rows), 1)
 
-        code, out = self.seed(1, 0)
+        code, out = capture(demo.seed, self.folder, 1, 0, random.Random(1))
         self.assertEqual(code, 0, out)
         units = [u['barcode'] for u in cleaning_sort.rental_snapshot(self.rental)['units']]
-        self.assertEqual(sorted(u for u in units if u.startswith('DEMO')), sorted(demo.DEMO_CODES))
+        self.assertEqual(sorted(u for u in units if u.startswith('DEMO')),
+                         sorted(flag_codes + returns + deletes + demo.FIXED_CODES))
+        again = self.demo_lists()
+        self.assertEqual(tuple(map(len, again)), (60, 60, 60))
         names = [c['name'] for c in web_requests.catalog(self.stock)['customers']]
         self.assertEqual(names.count('テスト顧客'), 1)
-        self.assertEqual(len(cleaning_sort.deleted_data(self.sort, demo.USER)['rows']), 6)
+        self.assertEqual(len(cleaning_sort.deleted_data(self.sort, demo.USER)['rows']), 120)
         open_rows = cleaning_sort.history(self.sort)['rows']
         self.assertEqual(sum(row['customer_id'] == self.cid for row in open_rows), 2)
+
+    def test_demo_counts_add_only_the_shortfall(self):
+        with patch.object(demo, 'data_dir', return_value=self.folder):
+            code, out = capture(demo.main, ['seed', '--inbound', '0', '--outbound', '0',
+                                            '--demo-flags', '3', '--demo-returns', '2', '--demo-deletes', '1'])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(tuple(map(len, self.demo_lists())), (3, 2, 1))
+        code, out = self.seed(0, 0, demo_flags=5, demo_returns=1, demo_deletes=4)
+        self.assertEqual(code, 0, out)
+        flags, returns, deletes = self.demo_lists()
+        self.assertEqual((len(flags), len(returns), len(deletes)), (5, 2, 4))
+        self.assertEqual(len({row['barcode'] for row in flags} | set(returns) | set(deletes)), 11)
 
     def test_restore_returns_backup_contents(self):
         before = self.snapshot()
