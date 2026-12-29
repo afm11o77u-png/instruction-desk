@@ -1,6 +1,6 @@
 'use strict'
 /**
- * 現場２でサイズ表作成の管理メニューと画面が使えること（jsdom・ダミー利用者のみ）。
+ * 現場２でサイズ表作成の通常メニューと画面が使えること（jsdom・ダミー利用者のみ）。
  */
 const assert = require('assert')
 const fs = require('fs')
@@ -86,11 +86,13 @@ async function boot(role) {
 
 async function testFloor2MenuAndDesk() {
   const {window, calls} = await boot('floor2')
-  const menu = window.document.getElementById('desksettings')
+  const nav = window.document.getElementById('desknav')
   const btn = window.document.getElementById('sizesheet-open')
-  assert.ok(menu, '管理メニュー')
-  assert.strictEqual(menu.hidden, false)
+  assert.strictEqual(window.document.getElementById('desksettings'), null)
+  assert.ok(nav, '指示書デスクのメニュー')
   assert.ok(btn, 'サイズ表作成')
+  assert.strictEqual(btn.parentElement, nav)
+  assert.strictEqual(nav.lastElementChild, btn)
   assert.strictEqual(btn.hidden, false)
   assert.strictEqual(btn.textContent, 'サイズ表作成')
 
@@ -143,7 +145,9 @@ async function testOtherRoles() {
 ;(async () => {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
   assert.ok(html.includes('/size-sheets.js?v=20261225_ss_line'))
-  assert.ok(html.includes('/account.js?v=20261228_scope_nav'))
+  assert.ok(html.includes('/account.js?v=20261230_desk_admin'))
+  assert.ok(!html.includes('desksettings'))
+  assert.ok(!html.includes('管理メニュー'))
   assert.ok(html.includes('/app.js?v=20261222_floor2_ss'))
   await testFloor2MenuAndDesk()
   await testOtherRoles()

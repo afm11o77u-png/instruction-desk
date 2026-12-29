@@ -50,11 +50,20 @@ class WorkspaceSwitcherLayoutSourceTest(unittest.TestCase):
         self.assertNotIn('/inbound-outbound', src)
         separated = src[src.index('const separated='):src.index('const managed=')]
         self.assertLess(separated.index("['estimates','見積管理'"), separated.index("['mark','マーク管理'"))
-        managed = src[src.index('const managed='):src.index('let panel=')]
+        managed = src[src.index('const managed='):src.index('const deskAdmin=')]
         self.assertLess(managed.index("['contracts','顧客・契約管理'"), managed.index("['web','WEB依頼'"))
+        desk_admin = src[src.index('const deskAdmin='):src.index('let panel=')]
+        self.assertLess(desk_admin.index("['manageusers','利用者管理'"), desk_admin.index("['customer-data','顧客・契約のデータ管理'"))
+        self.assertLess(desk_admin.index("['customer-data','顧客・契約のデータ管理'"), desk_admin.index("['customerids','顧客ID管理'"))
+        self.assertLess(desk_admin.index("['customerids','顧客ID管理'"), desk_admin.index("['repair','管理・修正'"))
+        self.assertLess(desk_admin.index("['repair','管理・修正'"), desk_admin.index("['stockmemo','在庫メモ'"))
+        self.assertLess(desk_admin.index("['stockmemo','在庫メモ'"), desk_admin.index("['memo','構想メモ'"))
+        self.assertLess(desk_admin.index("['memo','構想メモ'"), desk_admin.index("['procedure','手順メモ'"))
+        self.assertLess(desk_admin.index("['procedure','手順メモ'"), desk_admin.index("['olddata','旧データの取り出し方'"))
         self.assertIn('class="ws-registry"', src)
         self.assertIn('>登録・管理</p>', src)
-        self.assertIn('admin.length?', src)
+        self.assertIn('>管理</p>', src)
+        self.assertIn('adminVisible.length?', src)
         self.assertIn("index===0", src)
         self.assertIn("['ArrowDown','ArrowUp','Home','End']", src)
         self.assertIn("e.key==='Escape'", src)
@@ -92,7 +101,7 @@ class WorkspaceSwitcherLayoutSourceTest(unittest.TestCase):
         ):
             html = (ROOT / name).read_text(encoding='utf-8')
             self.assertIn('workspace-switcher.css?v=20261228_factory_flags', html)
-            self.assertIn('workspace-switcher.js?v=20261229_cleaning_paths', html)
+            self.assertIn('workspace-switcher.js?v=20261230_desk_admin', html)
 
 
 class WorkspaceSwitcherLayoutDomTest(unittest.TestCase):

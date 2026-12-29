@@ -40,22 +40,28 @@ class DeskNavGroupsTest(unittest.TestCase):
         self.assertIn('data-view="labels"', nav)
         self.assertIn('>宛名書き・管理票印刷<', nav)
         self.assertNotIn('>宛名書き<', nav)
-        # 利用者管理・管理・修正は区切り線下の desksettings（desknav外）
+        # 利用者管理・管理・修正は業務切り替えの「管理」へ移した
         self.assertNotIn('id="manageusers"', nav)
         self.assertNotIn('id="repair-open"', nav)
         self.assertNotIn('設定・管理', nav)
-        aside = INDEX[INDEX.index('<aside>'):INDEX.index('</aside>')]
-        footer = aside[aside.index('id="sidebarfooter"'):]
-        self.assertIn('id="desksettings"', footer)
-        self.assertIn('id="manageusers"', footer)
-        self.assertIn('id="repair-open"', footer)
-        self.assertLess(footer.index('manageusers'), footer.index('repair-open'))
         self.assertNotIn('管理担当者の処理', nav)
         self.assertNotIn('管理担当持込(入力)', nav)
         self.assertNotIn('管理担当持込(出力)', nav)
         # 2ボタンは横並び1行
         self.assertIn('class="navrow"', nav)
         self.assertEqual(nav.count('class="navrow"'), 2)
+
+    def test_sizesheet_stays_and_settings_menu_removed(self):
+        nav = _desknav()
+        self.assertIn('id="sizesheet-open"', nav)
+        self.assertGreater(nav.rindex('id="sizesheet-open"'), nav.rindex('指南ビデオ'))
+        aside = INDEX[INDEX.index('<aside>'):INDEX.index('</aside>')]
+        footer = aside[aside.index('id="sidebarfooter"'):]
+        self.assertNotIn('id="desksettings"', INDEX)
+        self.assertNotIn('管理メニュー', INDEX)
+        self.assertNotIn('id="manageusers"', INDEX)
+        self.assertNotIn('id="repair-open"', INDEX)
+        self.assertNotIn('id="sizesheet-open"', footer)
 
     def test_view_targets_unchanged(self):
         nav = _desknav()
@@ -81,8 +87,10 @@ class DeskNavGroupsTest(unittest.TestCase):
         self.assertIn('>備品棚卸<', kintai)
 
     def test_settings_stay_permissioned(self):
-        self.assertIn("manageNav.hidden=!(currentUser.manage||role==='owner')", ACCOUNT)
-        self.assertIn("repairNav.hidden=role!=='owner'", ACCOUNT)
+        switcher = (ROOT / 'workspace-switcher.js').read_text(encoding='utf-8')
+        self.assertIn("manageusers:owner||manage", switcher)
+        self.assertIn("repair:owner", switcher)
+        self.assertIn("ssNav.hidden=!['owner','floor2','floor3'].includes(role)", ACCOUNT)
         self.assertNotIn('id="modekintai"', INDEX)
         self.assertNotIn('>勤怠管理<', INDEX)
         self.assertNotIn('data-catalog="kintai"', INDEX.split('id="modes"')[1].split('id="desknav"')[0])
@@ -93,7 +101,7 @@ class DeskNavGroupsTest(unittest.TestCase):
         self.assertIn("showCatalog('kintai')", ACCOUNT)
         self.assertIn("openAccounts()", ACCOUNT)
         self.assertIn("openRepair()", ACCOUNT)
-        # ログイン欄からは業務メニューへ移した（利用者管理・管理・修正は desksettings のまま）
+        # ログイン欄からは業務メニューへ移した（利用者管理・管理・修正は業務切り替えの「管理」）
         self.assertNotIn('利用者管理</button>', ACCOUNT.split('block.innerHTML')[1].split('`;')[0])
         self.assertNotIn('管理・修正</button>', ACCOUNT.split('block.innerHTML')[1].split('`;')[0])
         # マーク管理はログイン者ブロック内（氏名・権限の上、パスワード変更の前）
