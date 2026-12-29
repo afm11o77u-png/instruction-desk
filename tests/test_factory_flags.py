@@ -134,6 +134,8 @@ class FactoryFlagsTest(unittest.TestCase):
         self.assertTrue(inbound['stored'])
         self.assertEqual(self.flag(item['barcode']), '工場入荷')
         self.assertEqual(cleaning_sort.factory_flag_before(self.sort, inbound['id']), '履歴無し')
+        self.assertEqual(self.listed()['rows'], [])
+        self.set_flag(item['barcode'], '工場入荷')
         listed = self.listed()
         self.assertEqual([row['barcode'] for row in listed['rows']], ['UNIT001'])
         self.assertEqual(listed['rows'][0]['factory_flag'], '工場入荷')
@@ -210,7 +212,53 @@ class FactoryFlagsTest(unittest.TestCase):
         self.assertEqual(self.flag(first['barcode']), '工場入荷')
         self.assertEqual(self.flag(same['barcode']), '工場入荷')
         self.assertEqual(self.flag(other['barcode']), '履歴無し')
-        self.assertEqual(sorted(row['barcode'] for row in self.listed()['rows']), ['UNIT001', 'UNIT002'])
+        self.assertEqual(self.listed()['rows'], [])
+
+    def page_set_at(self, barcode):
+        with sqlite3.connect(self.sort) as c:
+            return c.execute('SELECT page_set_at FROM factory_flags WHERE barcode=?', (barcode,)).fetchone()[0]
+
+    def test_backfilled_rows_are_not_listed(self):
+        item = self.setup_in_use()
+        now = '2026-01-01T00:00:00'
+        with sqlite3.connect(self.rental) as c:
+            c.execute(
+                'INSERT INTO unit_legacy(unit_id,payload,created_at,updated_at) VALUES(?,?,?,?)',
+                (item['unit'], json.dumps({'状態フラグ': '5'}, ensure_ascii=False), now, now),
+            )
+        self.assertEqual(cleaning_sort.backfill_factory_flags_from_legacy(self.sort, self.rental), 1)
+        self.assertIsNone(self.page_set_at(item['barcode']))
+        listed = self.listed()
+        self.assertEqual(listed['rows'], [])
+        self.assertEqual(listed['groups']['修理中'], [])
+        self.assertEqual(self.lookup(item['barcode'])['factory_flag'], '修理中')
+
+    def test_other_writes_keep_page_set_at(self):
+        item = self.setup_in_use()
+        with patch.object(cleaning_sort, '_now', return_value='2026-01-02 03:04:05'):
+            self.set_flag(item['barcode'], '修理中')
+        self.assertEqual(self.page_set_at(item['barcode']), '2026-01-02 03:04:05')
+        inbound = self.record('入荷', item['barcode'])
+        self.assertEqual(self.flag(item['barcode']), '工場入荷')
+        self.assertEqual(self.page_set_at(item['barcode']), '2026-01-02 03:04:05')
+        cleaning_sort.cancel(self.sort, self.floor, inbound['id'])
+        self.assertEqual(self.flag(item['barcode']), '修理中')
+        self.assertEqual(self.page_set_at(item['barcode']), '2026-01-02 03:04:05')
+        self.assertEqual(self.listed()['rows'][0]['factory_flag'], '修理中')
+
+    def test_existing_db_gets_page_set_at_column(self):
+        old = self.root / 'old_sort.sqlite3'
+        with sqlite3.connect(old) as c:
+            c.execute(
+                "CREATE TABLE factory_flags(barcode TEXT PRIMARY KEY, status TEXT NOT NULL, "
+                "product_name TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '')"
+            )
+            c.execute("INSERT INTO factory_flags VALUES('UNIT001', '修理中', '白衣', '2026-01-01 00:00:00')")
+        cleaning_sort.initialize(old)
+        cleaning_sort.initialize(old)
+        with sqlite3.connect(old) as c:
+            self.assertEqual(c.execute('SELECT status, page_set_at FROM factory_flags').fetchall(), [('修理中', None)])
+        self.assertEqual(cleaning_sort.factory_flag_list(old)['rows'], [])
 
     def test_manual_set_accepts_any_of_eight_states(self):
         item = self.setup_in_use()
@@ -476,6 +524,7 @@ class FactoryFlagsHTTPTest(unittest.TestCase):
         self.assertEqual(code, 200, body)
         code, body = self.request('/api/factory-flags/lookup?barcode=UNIT001', 'floor')
         self.assertEqual(json.loads(body)['factory_flag'], '工場入荷')
+        self.assertEqual(json.loads(self.request('/api/factory-flags', 'floor')[1])['rows'], [])
         code, body = self.request('/api/factory-flags/set', 'floor', {'barcode': 'UNIT001', 'status': '修理中'})
         self.assertEqual(code, 200, body)
         self.assertEqual(json.loads(body)['factory_flag'], '修理中')
@@ -486,6 +535,7 @@ class FactoryFlagsHTTPTest(unittest.TestCase):
         self.assertEqual(listed['rows'][0]['customer_name'], '顧客A')
         self.assertEqual(listed['rows'][0]['wearer_name'], '着用者A')
         self.assertEqual(listed['rows'][0]['size'], 'M')
+        self.assertEqual([row['barcode'] for row in listed['groups']['修理中']], ['UNIT001'])
 
 
 if __name__ == '__main__':

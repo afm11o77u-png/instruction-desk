@@ -152,7 +152,8 @@ CREATE TABLE IF NOT EXISTS factory_flags(
   barcode TEXT PRIMARY KEY,
   status TEXT NOT NULL,
   product_name TEXT NOT NULL DEFAULT '',
-  updated_at TEXT NOT NULL DEFAULT ''
+  updated_at TEXT NOT NULL DEFAULT '',
+  page_set_at TEXT
 );
 CREATE TABLE IF NOT EXISTS deleted_records(
   id INTEGER PRIMARY KEY,
@@ -194,6 +195,7 @@ def initialize(path, rental_path=None, inbound_path=None):
         c.executescript(SCHEMA)
         _upgrade_records(c)
         _upgrade_scope_tables(c)
+        _upgrade_factory_flags(c)
         _upgrade_delivery_flags(c, rental_path)
         c.execute(
             'CREATE INDEX IF NOT EXISTS records_open ON records(cancelled, confirmed, direction, customer_id, id)'
@@ -686,6 +688,11 @@ def _upgrade_scope_tables(conn):
         conn.execute(
             f"UPDATE {table} SET level='customer' WHERE customer_id IS NOT NULL AND (level IS NULL OR level='')"
         )
+
+
+def _upgrade_factory_flags(conn):
+    if 'page_set_at' not in _columns(conn, 'factory_flags'):
+        conn.execute('ALTER TABLE factory_flags ADD COLUMN page_set_at TEXT')
 
 
 def _upgrade_delivery_flags(conn, rental_path=None):
@@ -3622,7 +3629,7 @@ def factory_flag_list(path, rental_path=None, stock_path=None, desk=None, user=N
         raise PermissionError('ログインしてから工場フラグを開いてください。')
     with closing(_connect(path)) as c:
         rows = c.execute(
-            'SELECT barcode, status, product_name FROM factory_flags ORDER BY barcode'
+            'SELECT barcode, status, product_name FROM factory_flags WHERE page_set_at IS NOT NULL ORDER BY barcode'
         ).fetchall()
     items = [
         dict(
@@ -3666,6 +3673,10 @@ def factory_flag_set(path, rental_path, stock_path, desk, user, barcode, status)
     try:
         conn.execute('BEGIN IMMEDIATE')
         _write_factory_flag(conn, found['barcode'], next_status, found.get('product_name') or '')
+        conn.execute(
+            'UPDATE factory_flags SET page_set_at=? WHERE barcode=?',
+            (_now(), _text(found['barcode'])),
+        )
         conn.execute('COMMIT')
     except Exception:
         try:
