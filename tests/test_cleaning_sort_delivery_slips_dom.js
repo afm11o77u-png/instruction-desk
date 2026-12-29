@@ -98,15 +98,6 @@ async function openPage(options = {}) {
       if (!details[id]) return jsonResponse(400, { error: '確定を確認してください。' })
       return jsonResponse(200, details[id])
     }
-    if (parsed.pathname === '/api/cleaning-sort/customers') {
-      return jsonResponse(200, { customers: [] })
-    }
-    if (parsed.pathname === '/api/cleaning-sort/subcontractor-options') {
-      return jsonResponse(200, { rows: [] })
-    }
-    if (parsed.pathname === '/api/cleaning-sort/sites') {
-      return jsonResponse(200, { sites: [] })
-    }
     throw new Error('unexpected ' + url)
   }
   window.eval(SRC)
@@ -238,6 +229,12 @@ function documentFor(html) {
   document.getElementById('cs-delivery-slip-date').dispatchEvent(new document.defaultView.Event('change', { bubbles: true }))
   await waitForPage()
   assert.deepStrictEqual(rowNames(document), ['顧客C'])
+
+  for (const id of ['cs-delivery-import-card', 'cs-delivery-import', 'cs-delivery-import-file', 'cs-delivery-customer-search', 'cs-delivery-customer', 'cs-delivery-site', 'cs-delivery-factory', 'cs-delivery-copy-flag', 'cs-delivery-save-setting']) {
+    assert.strictEqual(document.getElementById(id), null, id)
+  }
+  assert.ok(!document.body.textContent.includes('担当工場'))
+  assert.ok(!/customer-delivery-flags|site-delivery-setting|subcontractor-options/.test(SRC))
 
   console.log('ok')
 })().catch((error) => {

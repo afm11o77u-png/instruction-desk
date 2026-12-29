@@ -37,6 +37,7 @@ import personal_formats
 import rental_management
 import cleaning_sort
 import subcontractors
+import web_request_delivery_flags
 import common_contracts
 import workspace_config
 from requirements import METHODS, check_posting
@@ -50,7 +51,7 @@ RENTAL_DB = DATA / 'rental.sqlite3'
 CLEANING_SORT_DB = DATA / 'cleaning_sort.sqlite3'
 INBOUND_OUTBOUND_DB = DATA / 'inbound_outbound.sqlite3'
 VIEW_AS_HTML_INJECT = '<link rel="stylesheet" href="/view-as.css"><script src="/view-as-banner.js"></script>'
-REQUEST_WEB_ASSET_VERSION = '20261227_contract_diagram_compact'
+REQUEST_WEB_ASSET_VERSION = '20261230_site_delivery_flags'
 REQUEST_WEB_VERSIONED_ASSETS = (
     'request-web.css',
     'request-web.js',
@@ -58,6 +59,7 @@ REQUEST_WEB_VERSIONED_ASSETS = (
     'web-request-extras.js',
     'collection-days-import.js',
     'customer-directory.js',
+    'customer-data.js',
 )
 
 
@@ -1230,12 +1232,6 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     return self.reply(200, cleaning_sort.delivery_slips(CLEANING_SORT_DB, user, (query.get('delivery_date') or [None])[0], RENTAL_DB), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/delivery-slip' and not mutating:
                     return self.reply(200, cleaning_sort.delivery_slip_detail(CLEANING_SORT_DB, user, (query.get('confirmation_id') or [None])[0], RENTAL_DB, (query.get('site_id') or [None])[0]), headers={'Cache-Control':'no-store'})
-                if path=='/api/cleaning-sort/site-delivery-setting' and not mutating:
-                    return self.reply(200, cleaning_sort.site_delivery_setting(CLEANING_SORT_DB, user, (query.get('customer_id') or [None])[0], (query.get('site_id') or [None])[0], RENTAL_DB), headers={'Cache-Control':'no-store'})
-                if path=='/api/cleaning-sort/subcontractor-options' and not mutating:
-                    if not cleaning_sort.can_manage_delivery_flags(user):
-                        raise PermissionError('利用者管理の権限が必要です。')
-                    return self.reply(200, {'rows': subcontractors.options(c)}, headers={'Cache-Control':'no-store'})
                 length=int(self.headers.get('Content-Length') or 0)
                 limit=200000 if path in ('/api/cleaning-sort/customer-delivery-flags','/api/subcontractors') else 10000
                 if not 0<length<=limit: raise ValueError('送信する内容を確認してください。')
@@ -1287,8 +1283,6 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     return self.reply(200, cleaning_sort.factory_flag_set(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c, user, body.get('barcode'), body.get('status')))
                 if path=='/api/cleaning-sort/customer-delivery-flags':
                     return self.reply(200, cleaning_sort.import_customer_delivery_flags(CLEANING_SORT_DB, user, body, RENTAL_DB))
-                if path=='/api/cleaning-sort/site-delivery-setting':
-                    return self.reply(200, cleaning_sort.save_site_delivery_setting(CLEANING_SORT_DB, user, body.get('customer_id'), body.get('site_id'), body.get('factory_auth_code'), body.get('copy_flag')))
                 if mark_returned:
                     return self.reply(200, cleaning_sort.mark_returned(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c, user, body.get('barcode')))
                 if mark_deleted:
@@ -1861,7 +1855,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if path in ('/rental','/rental/uniforms','/rental/wearers','/rental/transfers','/rental/transfer-schedules','/rental/rental-fees','/rental/app.js','/rental/style.css','/api/rental/catalog','/api/rental/records','/api/rental/organization','/api/rental/wearer_roster','/api/rental/wearer_roster.xlsx','/api/rental/wearer_transfers','/api/rental/unit_transfer_lookup','/api/rental/rental_fees'):return self.serve_rental(path)
         if path=='/inbound-outbound':
             return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': '/cleaning-sort'})
-        if path in ('/cleaning-sort','/cleaning-sort/outbound','/factory-flags','/cleaning-sort/returns','/cleaning-sort/barcode-delete','/cleaning-sort/deleted-data','/cleaning-sort/delivery-slips','/api/cleaning-sort/history','/api/cleaning-sort/match','/api/cleaning-sort/confirmations','/api/cleaning-sort/group-inbound','/api/cleaning-sort/inbound-customer','/api/cleaning-sort/outbound-customer','/api/cleaning-sort/outbound-compare','/api/cleaning-sort/customers','/api/cleaning-sort/sites','/api/cleaning-sort/departments','/api/cleaning-sort/deleted-data','/api/cleaning-sort/delivery-slips','/api/cleaning-sort/delivery-slip','/api/cleaning-sort/customer-delivery-flags','/api/cleaning-sort/site-delivery-setting','/api/cleaning-sort/subcontractor-options','/api/factory-flags','/api/factory-flags/lookup'):return self.serve_cleaning_sort(path)
+        if path in ('/cleaning-sort','/cleaning-sort/outbound','/factory-flags','/cleaning-sort/returns','/cleaning-sort/barcode-delete','/cleaning-sort/deleted-data','/cleaning-sort/delivery-slips','/api/cleaning-sort/history','/api/cleaning-sort/match','/api/cleaning-sort/confirmations','/api/cleaning-sort/group-inbound','/api/cleaning-sort/inbound-customer','/api/cleaning-sort/outbound-customer','/api/cleaning-sort/outbound-compare','/api/cleaning-sort/customers','/api/cleaning-sort/sites','/api/cleaning-sort/departments','/api/cleaning-sort/deleted-data','/api/cleaning-sort/delivery-slips','/api/cleaning-sort/delivery-slip','/api/cleaning-sort/customer-delivery-flags','/api/factory-flags','/api/factory-flags/lookup'):return self.serve_cleaning_sort(path)
         if path == '/api/contact-note': return self.serve_personal_note(shared=True)
         if path == '/api/personal-formats': return self.serve_personal_formats()
         if path == '/api/personal-note': return self.serve_personal_note()
@@ -1921,6 +1915,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     )
                     if isinstance(state, dict):
                         state['localTerms']={k:local_terms.get(k) for k in ('wr.default.part','wr.default.name') if local_terms.get(k)}
+                        if account_id is None and page_id is None and preview_customer is None:
+                            state['deliveryFlags']=web_request_delivery_flags.state(c, CLEANING_SORT_DB, u, state)
                     return self.reply(200, state)
                 except PermissionError as e: return self.reply(403, {'error':str(e)})
                 except ValueError as e: return self.reply(400, {'error':str(e)})
@@ -2311,7 +2307,6 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if route == '/api/cleaning-sort/returns':return self.serve_cleaning_sort(route, mark_returned=True)
         if route == '/api/cleaning-sort/barcode-delete':return self.serve_cleaning_sort(route, mark_deleted=True)
         if route == '/api/cleaning-sort/customer-delivery-flags':return self.serve_cleaning_sort(route)
-        if route == '/api/cleaning-sort/site-delivery-setting':return self.serve_cleaning_sort(route)
         if route == '/api/rental/save':return self.serve_rental(route,save=True)
         if route == '/api/rental/wearer_leave':return self.serve_rental(route,leave=True)
         if route == '/api/rental/wearer_leave_batch':return self.serve_rental(route,leave_batch=True)
@@ -2440,6 +2435,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     if n < 1 or n > web_request_body_limit(): raise ValueError('送信内容が大きすぎます。顧客台帳と商品マスタは、それぞれ15MB以下のファイルを選んでください。')
                     d = json.loads(self.rfile.read(n))
                     if not isinstance(d, dict): raise ValueError('送信内容を確認してください。')
+                    if d.get('action')=='save_site_details' and 'deliveryFlag' in d:
+                        return self.reply(200, web_request_delivery_flags.save(c, STOCK_DB, CLEANING_SORT_DB, d, u))
                     return self.reply(200, web_requests.save(c, STOCK_DB, d, u))
                 except PermissionError as e:
                     return self.reply(403, {'error':str(e)})

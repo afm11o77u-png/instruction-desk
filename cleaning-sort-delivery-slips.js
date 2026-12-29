@@ -15,8 +15,6 @@
   let listRows = [];
   let selectedKey = null;
   let detail = null;
-  let customers = [];
-  let factories = [];
 
   function todayValue() {
     const now = new Date();
@@ -165,40 +163,6 @@
     return result;
   }
 
-  function readFilePayload(file) {
-    return new Promise((resolve, reject) => {
-      const name = String(file.name || '').toLowerCase();
-      const reader = new FileReader();
-      reader.onerror = () => reject(Error('取り込むファイルを確認してください。'));
-      if (name.endsWith('.xlsx')) {
-        reader.onload = () => {
-          const bytes = new Uint8Array(reader.result);
-          let binary = '';
-          bytes.forEach((value) => { binary += String.fromCharCode(value); });
-          resolve({ xlsx_base64: btoa(binary), filename: file.name });
-        };
-        reader.readAsArrayBuffer(file);
-        return;
-      }
-      reader.onload = () => resolve({ csv: String(reader.result || ''), filename: file.name });
-      reader.readAsText(file);
-    });
-  }
-
-  async function importFlags() {
-    const input = $('#cs-delivery-import-file');
-    const file = input && input.files && input.files[0];
-    if (!file) {
-      showMessage('取り込むファイルを確認してください。', 'bad');
-      return;
-    }
-    const payload = await readFilePayload(file);
-    await api('/api/cleaning-sort/customer-delivery-flags', payload);
-    input.value = '';
-    await loadList();
-    showMessage('取り込みました。');
-  }
-
   async function loadList() {
     const date = String($('#cs-delivery-slip-date').value || '').trim();
     selectedKey = null;
@@ -225,53 +189,6 @@
     renderDetail();
   }
 
-  function fillFactoryOptions(selected) {
-    const select = $('#cs-delivery-factory');
-    if (!select) return;
-    select.innerHTML = '<option value="">我支店</option>' + factories.map((row) => (
-      '<option value="' + esc(row.auth_code) + '"' + (selected === row.auth_code ? ' selected' : '') + '>' + esc(row.name || row.auth_code) + '</option>'
-    )).join('');
-  }
-
-  async function loadSites(customerId) {
-    const select = $('#cs-delivery-site');
-    select.innerHTML = '';
-    if (!customerId) return;
-    const data = await api('/api/cleaning-sort/sites?customer_id=' + encodeURIComponent(customerId));
-    select.innerHTML = (data.sites || []).map((site) => (
-      '<option value="' + esc(site.id) + '">' + esc(site.name || site.id) + '</option>'
-    )).join('');
-    await loadSetting();
-  }
-
-  async function loadSetting() {
-    const customerId = $('#cs-delivery-customer').value;
-    const siteId = $('#cs-delivery-site').value;
-    if (!customerId || !siteId) return;
-    const data = await api('/api/cleaning-sort/site-delivery-setting?customer_id=' + encodeURIComponent(customerId) + '&site_id=' + encodeURIComponent(siteId));
-    fillFactoryOptions(data.factory_auth_code || '');
-    $('#cs-delivery-copy-flag').value = String(data.copy_flag ? 1 : 0);
-  }
-
-  function renderCustomerChoices() {
-    const query = String($('#cs-delivery-customer-search').value || '').trim();
-    const select = $('#cs-delivery-customer');
-    const rows = customers.filter((row) => !query || String(row.name || '').includes(query));
-    select.innerHTML = rows.map((row) => (
-      '<option value="' + esc(row.id) + '">' + esc(row.name || '') + '</option>'
-    )).join('');
-  }
-
-  async function saveSetting() {
-    await api('/api/cleaning-sort/site-delivery-setting', {
-      customer_id: Number($('#cs-delivery-customer').value),
-      site_id: $('#cs-delivery-site').value,
-      factory_auth_code: $('#cs-delivery-factory').value,
-      copy_flag: $('#cs-delivery-copy-flag').value,
-    });
-    showMessage('保存しました。');
-  }
-
   $('#cs-delivery-slip-date').addEventListener('change', () => {
     loadList().catch((error) => showMessage(error.message, 'bad'));
   });
@@ -295,22 +212,6 @@
     if (!detail) return;
     printRows([detail]);
   });
-  $('#cs-delivery-import').addEventListener('click', () => {
-    importFlags().catch((error) => showMessage(error.message, 'bad'));
-  });
-  $('#cs-delivery-save-setting').addEventListener('click', () => {
-    saveSetting().catch((error) => showMessage(error.message, 'bad'));
-  });
-  $('#cs-delivery-customer-search').addEventListener('input', () => {
-    renderCustomerChoices();
-    loadSites($('#cs-delivery-customer').value).catch((error) => showMessage(error.message, 'bad'));
-  });
-  $('#cs-delivery-customer').addEventListener('change', () => {
-    loadSites($('#cs-delivery-customer').value).catch((error) => showMessage(error.message, 'bad'));
-  });
-  $('#cs-delivery-site').addEventListener('change', () => {
-    loadSetting().catch((error) => showMessage(error.message, 'bad'));
-  });
 
   async function boot() {
     $('#cs-delivery-slip-date').value = todayValue();
@@ -322,17 +223,6 @@
         return;
       }
       $('#cs-user-name').textContent = payload.user.name || '';
-      const manage = payload.user.role === 'owner' || payload.user.manage;
-      $('#cs-delivery-import-card').hidden = !manage;
-      if (manage) {
-        const customerData = await api('/api/cleaning-sort/customers');
-        customers = customerData.customers || [];
-        const factoryData = await api('/api/cleaning-sort/subcontractor-options');
-        factories = factoryData.rows || [];
-        fillFactoryOptions('');
-        renderCustomerChoices();
-        await loadSites($('#cs-delivery-customer').value);
-      }
       await loadList();
     } catch (error) {
       showMessage(error.message, 'bad');

@@ -179,6 +179,11 @@ CREATE TABLE IF NOT EXISTS site_delivery_flags(
   copy_flag INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(customer_id, site_id)
 );
+CREATE TABLE IF NOT EXISTS company_delivery_flags(
+  customer_id INTEGER PRIMARY KEY,
+  factory_auth_code TEXT NOT NULL DEFAULT '',
+  copy_flag INTEGER NOT NULL DEFAULT 0
+);
 """
 
 
@@ -707,6 +712,13 @@ def _upgrade_delivery_flags(conn, rental_path=None):
           factory_auth_code TEXT NOT NULL DEFAULT '',
           copy_flag INTEGER NOT NULL DEFAULT 0,
           PRIMARY KEY(customer_id, site_id)
+        )'''
+    )
+    conn.execute(
+        '''CREATE TABLE IF NOT EXISTS company_delivery_flags(
+          customer_id INTEGER PRIMARY KEY,
+          factory_auth_code TEXT NOT NULL DEFAULT '',
+          copy_flag INTEGER NOT NULL DEFAULT 0
         )'''
     )
     columns = _columns(conn, 'confirmations')
@@ -3242,6 +3254,10 @@ def remap_factory_auth_code(path, old_code, new_code):
             (nxt, previous),
         )
         conn.execute(
+            'UPDATE company_delivery_flags SET factory_auth_code=? WHERE factory_auth_code=?',
+            (nxt, previous),
+        )
+        conn.execute(
             'UPDATE customer_delivery_flags SET factory_auth_code=? WHERE factory_auth_code=?',
             (nxt, previous),
         )
@@ -3370,6 +3386,13 @@ def _flag_for_site(conn, customer_id, site_id, rental_path=None, customer_code='
             'SELECT customer_id, site_id, factory_auth_code, copy_flag FROM site_delivery_flags '
             'WHERE customer_id=? AND site_id=?',
             (ident, site),
+        ).fetchone()
+        if row:
+            return row
+    if ident is not None:
+        row = conn.execute(
+            'SELECT customer_id, factory_auth_code, copy_flag FROM company_delivery_flags WHERE customer_id=?',
+            (ident,),
         ).fetchone()
         if row:
             return row
@@ -3574,6 +3597,71 @@ def site_delivery_setting(path, user, customer_id, site_id, rental_path=None):
             copy_flag=copy_flag,
             own_branch=factory == OWN_BRANCH_FACTORY,
         )
+
+
+def delivery_flags_snapshot(path, customer_ids):
+    allowed = {ident for ident in (_int_or_none(x) for x in customer_ids) if ident is not None}
+    result = dict(companies={}, sites={}, customers={})
+    conn = _readonly(path)
+    if conn is None:
+        return result
+
+    def value(row):
+        return dict(
+            factory_auth_code=responsible_factory(row['factory_auth_code']),
+            copy_flag=1 if int(row['copy_flag'] or 0) == 1 else 0,
+        )
+
+    try:
+        names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if 'company_delivery_flags' in names:
+            for row in conn.execute('SELECT customer_id, factory_auth_code, copy_flag FROM company_delivery_flags'):
+                ident = _int_or_none(row['customer_id'])
+                if ident in allowed:
+                    result['companies'][str(ident)] = value(row)
+        if 'site_delivery_flags' in names:
+            for row in conn.execute('SELECT customer_id, site_id, factory_auth_code, copy_flag FROM site_delivery_flags'):
+                ident = _int_or_none(row['customer_id'])
+                if ident in allowed:
+                    result['sites'].setdefault(str(ident), {})[_text(row['site_id'])] = value(row)
+        if 'customer_delivery_flags' in names:
+            for row in conn.execute(
+                'SELECT customer_id, factory_auth_code, copy_flag FROM customer_delivery_flags '
+                'WHERE customer_id IS NOT NULL ORDER BY customer_code'
+            ):
+                ident = _int_or_none(row['customer_id'])
+                if ident in allowed:
+                    result['customers'].setdefault(str(ident), value(row))
+    finally:
+        conn.close()
+    return result
+
+
+def save_node_delivery_flag(path, user, customer_id, site_id, setting):
+    """site_id が空なら会社の設定。setting が None なら設定を外す。"""
+    if not can_manage_delivery_flags(user):
+        raise PermissionError('担当下請け先と納品書複写フラグは主管理者・管理者が変更してください。')
+    ident = _int_or_none(customer_id)
+    if ident is None:
+        raise ValueError('会社を確認してください。')
+    site = _text(site_id)
+    with closing(_connect(path)) as conn:
+        _upgrade_delivery_flags(conn)
+        if setting is None:
+            if site:
+                conn.execute('DELETE FROM site_delivery_flags WHERE customer_id=? AND site_id=?', (ident, site))
+            else:
+                conn.execute('DELETE FROM company_delivery_flags WHERE customer_id=?', (ident,))
+        elif site:
+            _save_site_delivery_flag(conn, ident, site, setting['factory_auth_code'], setting['copy_flag'])
+        else:
+            conn.execute(
+                'INSERT INTO company_delivery_flags(customer_id,factory_auth_code,copy_flag) VALUES(?,?,?) '
+                'ON CONFLICT(customer_id) DO UPDATE SET '
+                'factory_auth_code=excluded.factory_auth_code, copy_flag=excluded.copy_flag',
+                (ident, responsible_factory(setting['factory_auth_code']), _copy_flag_value(setting['copy_flag'])),
+            )
+        conn.commit()
 
 
 def factory_flag_of(path, barcode):
