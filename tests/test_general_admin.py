@@ -56,6 +56,29 @@ class GeneralAdminSourceTest(unittest.TestCase):
         self.assertIn("'/general-admin.js':'general-admin.js'", server)
         self.assertIn('/general-admin.js?v=20261230_general_admin', html)
         self.assertIn('/workspace-switcher.js?v=20261230_general_admin', html)
+        self.assertIn('/general-admin.css?v=20261230_ga_fullwidth', html)
+        self.assertNotIn('/general-admin.css?v=20261230_general_admin', html)
+
+    def test_right_pane_css_cancels_desk_main_gap(self):
+        css = (ROOT / 'general-admin.css').read_text(encoding='utf-8')
+        style = (ROOT / 'style.css').read_text(encoding='utf-8')
+        self.assertIn('main{margin-left:248px;padding:20px 28px 32px;max-width:1900px}', style)
+        self.assertIn('body.general-admin main.ga-content', css)
+        self.assertIn('body.general-admin .ga-content{', css)
+        pane = css[css.index('body.general-admin main.ga-content'):css.index('.ga-content iframe')]
+        self.assertIn('margin:0', pane)
+        self.assertIn('margin-left:0', pane)
+        self.assertIn('max-width:none', pane)
+        self.assertNotIn('margin-left:248px', pane)
+        self.assertNotIn('margin:auto', pane)
+        inner = css[css.index('body.general-admin .ga-content > *'):css.index('body.general-admin #accounts .dialoghead')]
+        self.assertIn('width:100%', inner)
+        self.assertIn('max-width:none', inner)
+        self.assertIn('margin:0', inner)
+        self.assertIn('margin-left:0', inner)
+        self.assertNotIn('margin:auto', inner)
+        self.assertIn('@media(max-width:1100px){body.general-admin main.ga-content,body.general-admin .ga-content{margin:0;margin-left:0;max-width:none;width:auto}}', css)
+        self.assertIn('@media(max-width:720px){body.general-admin main.ga-content,body.general-admin .ga-content{margin:0;margin-left:0;max-width:none;width:auto;padding:16px 12px 24px}}', css)
 
     def test_server_permissions_unchanged(self):
         server = (ROOT / 'server.py').read_text(encoding='utf-8')
