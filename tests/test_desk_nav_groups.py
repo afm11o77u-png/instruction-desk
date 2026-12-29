@@ -88,8 +88,8 @@ class DeskNavGroupsTest(unittest.TestCase):
 
     def test_settings_stay_permissioned(self):
         switcher = (ROOT / 'workspace-switcher.js').read_text(encoding='utf-8')
-        self.assertIn("manageusers:owner||manage", switcher)
-        self.assertIn("repair:owner", switcher)
+        self.assertIn("'general-admin':owner||manage", switcher)
+        self.assertIn("['general-admin','総合管理','/general-admin','']", switcher)
         self.assertIn("ssNav.hidden=!['owner','floor2','floor3'].includes(role)", ACCOUNT)
         self.assertNotIn('id="modekintai"', INDEX)
         self.assertNotIn('>勤怠管理<', INDEX)
