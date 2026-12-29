@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>バーコード削除 | クリーニング仕分け</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/cleaning-sort.css?v=20261230_table_fit_site_flags">
+  <link rel="stylesheet" href="/cleaning-sort.css?v=20261230_fill_history">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261228_factory_flags">
   <link rel="stylesheet" href="/view-as.css?v=20261230_nav_cache">
 </head>
-<body class="cs-barcode-delete">
+<body class="cs-barcode-delete cs-fill-page">
   <div class="cs-shell">
     <header class="cs-topbar">
       <span id="brandtitle">クリーニング仕分け</span>
@@ -49,12 +49,34 @@
             </div>
           </section>
         </div>
-        <div class="cs-pane cs-pane-side"></div>
+        <div class="cs-pane cs-pane-side">
+          <section class="cs-card" aria-labelledby="cs-action-title">
+            <h2 id="cs-action-title">削除の印を付けたバーコード</h2>
+            <div id="cs-action-wrap" class="cs-table-wrap" hidden>
+              <table id="cs-action-table" class="cs-fit-table cs-cols-flags cs-cols-action">
+                <thead>
+                  <tr>
+                    <th>バーコード</th>
+                    <th>顧客名</th>
+                    <th>拠点名</th>
+                    <th>部署名</th>
+                    <th>個人名</th>
+                    <th>商品名</th>
+                    <th>サイズ</th>
+                    <th>削除日時</th>
+                  </tr>
+                </thead>
+                <tbody id="cs-action-rows"></tbody>
+              </table>
+            </div>
+            <p id="cs-action-empty" class="cs-empty" hidden>まだありません。</p>
+          </section>
+        </div>
       </div>
     </main>
   </div>
   <script src="/workspace-switcher.js?v=20261230_ga_subcontractors"></script>
-  <script src="/cleaning-sort-barcode-delete.js?v=20261230_pagehide"></script>
+  <script src="/cleaning-sort-barcode-delete.js?v=20261230_fill_history"></script>
   <script src="/view-as-banner.js?v=20261230_nav_cache"></script>
 </body>
 </html>

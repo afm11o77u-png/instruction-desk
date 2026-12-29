@@ -454,6 +454,47 @@ class CleaningSortReturnDeleteTest(unittest.TestCase):
         self.assertEqual(self.history_count(), 2)
         self.assertEqual(cleaning_sort.factory_flag_of(self.sort, inbound['barcode']), '修理中')
 
+    def test_return_and_delete_history_lists_newest_first(self):
+        first = self.setup_in_use()
+        second = self.setup_in_use(barcode='UNIT002', wearer_name='着用者B', employee_code='EMP02')
+        for item in (first, second):
+            self.mark_returned(item['barcode'])
+        returned = cleaning_sort.returned_history(self.sort, self.floor)['rows']
+        self.assertEqual([row['barcode'] for row in returned], ['UNIT002', 'UNIT001'])
+        self.assertEqual(returned[0]['customer_name'], '顧客A')
+        self.assertEqual(returned[0]['site_name'], '札幌店')
+        self.assertEqual(returned[0]['wearer_name'], '着用者B')
+        self.assertEqual(returned[0]['product_name'], '白衣')
+        self.assertEqual(returned[0]['size'], 'M')
+        self.assertRegex(returned[0]['returned_at'], r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$')
+        self.assertEqual(cleaning_sort.deleted_history(self.sort, self.floor)['rows'], [])
+        for item in (first, second):
+            self.mark_deleted(item['barcode'])
+        deleted = cleaning_sort.deleted_history(self.sort, self.floor)['rows']
+        self.assertEqual([row['barcode'] for row in deleted], ['UNIT002', 'UNIT001'])
+        self.assertEqual(deleted[0]['deleted_at'], self.unit_row('UNIT002')['deleted_at'].replace('T', ' '))
+        self.assertEqual(deleted[0]['wearer_name'], '着用者なし')
+
+    def test_history_works_on_existing_db_without_time_column(self):
+        legacy = self.root / 'legacy_sort.sqlite3'
+        with sqlite3.connect(legacy) as conn:
+            conn.executescript("""
+            CREATE TABLE deleted_records(
+              id INTEGER PRIMARY KEY, barcode TEXT NOT NULL, customer_id INTEGER,
+              customer_name TEXT NOT NULL DEFAULT '', product_name TEXT NOT NULL DEFAULT '',
+              size TEXT NOT NULL DEFAULT '', inseam_cm TEXT NOT NULL DEFAULT '', discarded_on TEXT NOT NULL
+            );
+            INSERT INTO deleted_records(barcode, discarded_on) VALUES('OLD001', '2026-12-01');
+            """)
+        cleaning_sort.initialize(legacy, self.rental)
+        self.assertEqual(cleaning_sort.returned_history(legacy, self.floor)['rows'], [])
+        self.assertEqual(cleaning_sort.deleted_history(legacy, self.floor)['rows'], [])
+        with sqlite3.connect(legacy) as conn:
+            self.assertIsNone(conn.execute("SELECT acted_at FROM deleted_records WHERE barcode='OLD001'").fetchone()[0])
+        self.sort = legacy
+        self.mark_returned(self.setup_in_use()['barcode'])
+        self.assertEqual([row['barcode'] for row in cleaning_sort.returned_history(legacy, self.floor)['rows']], ['UNIT001'])
+
 
 class CleaningSortReturnDeleteHTTPTest(unittest.TestCase):
     def setUp(self):
@@ -610,6 +651,13 @@ class CleaningSortReturnDeleteHTTPTest(unittest.TestCase):
         self.assertEqual(listed['rows'][0]['size'], 'M')
         self.assertEqual(listed['rows'][0]['discarded_on'], date.today().isoformat())
         self.assertNotIn(':', listed['rows'][0]['discarded_on'])
+        for path, key in (('/api/cleaning-sort/returns', 'returned_at'), ('/api/cleaning-sort/barcode-delete', 'deleted_at')):
+            self.assertEqual(self.request(path)[0], 401)
+            code, body = self.request(path, 'floor')
+            self.assertEqual(code, 200, body)
+            rows = json.loads(body)['rows']
+            self.assertEqual([row['barcode'] for row in rows], ['UNIT001'])
+            self.assertTrue(rows[0][key])
 
 
 if __name__ == '__main__':
