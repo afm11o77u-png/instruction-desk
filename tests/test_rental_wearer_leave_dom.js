@@ -82,6 +82,21 @@ const inUseLoan = {
   return_notes: '',
 }
 
+function futureIso(days) {
+  const now = new Date()
+  now.setDate(now.getDate() + days)
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return now.getFullYear() + '-' + month + '-' + day
+}
+
+function monthDayLabel(iso) {
+  const matched = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  return Number(matched[2]) + '/' + Number(matched[3])
+}
+
+const FUTURE_LEAVE_DATE = futureIso(30)
+
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms))
 }
@@ -218,7 +233,7 @@ async function boot(search, { canWrite = true, rosterPayload, loans } = {}) {
 
   const scheduled = await boot('/rental/wearers?customer_id=1', {
     rosterPayload: {
-      rows: [wearer({ leave_scheduled_date: '2026-12-28' })],
+      rows: [wearer({ leave_scheduled_date: FUTURE_LEAVE_DATE })],
       total: 1,
       products: [],
       departments: ['営業部'],
@@ -227,12 +242,12 @@ async function boot(search, { canWrite = true, rosterPayload, loans } = {}) {
     },
   })
   const scheduledRow = scheduled.document.querySelector('[data-roster-wearer="7"]')
-  assert.ok(scheduledRow.textContent.includes('12/28 退社予定'), scheduledRow.textContent)
+  assert.ok(scheduledRow.textContent.includes(monthDayLabel(FUTURE_LEAVE_DATE) + ' 退社予定'), scheduledRow.textContent)
   scheduledRow.querySelector('[data-roster-ops="7"]').click()
   await settle()
   scheduled.document.querySelector('#roster-ops-menu [data-leave-wearer="7"]').click()
   await settle()
-  assert.strictEqual(scheduled.$('#wearer-leave-date').value, '2026-12-28')
+  assert.strictEqual(scheduled.$('#wearer-leave-date').value, FUTURE_LEAVE_DATE)
   assert.strictEqual(scheduled.$('#wearer-leave-cancel-schedule').hidden, false)
   scheduled.$('#wearer-leave-cancel-schedule').click()
   await settle()
