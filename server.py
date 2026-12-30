@@ -1230,7 +1230,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if path=='/api/cleaning-sort/outbound-compare' and not mutating:
                     return self.reply(200, cleaning_sort.outbound_compare(CLEANING_SORT_DB, user, RENTAL_DB, STOCK_DB, c), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/unconfirmed-inbound' and not mutating:
-                    return self.reply(200, cleaning_sort.unconfirmed_inbound(CLEANING_SORT_DB, user, RENTAL_DB, STOCK_DB), headers={'Cache-Control':'no-store'})
+                    return self.reply(200, cleaning_sort.unconfirmed_inbound(CLEANING_SORT_DB, user, RENTAL_DB, STOCK_DB, (query.get('inbound_date') or [None])[0]), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/customers' and not mutating:
                     return self.reply(200, cleaning_sort.list_customers(STOCK_DB, user), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/sites' and not mutating:
