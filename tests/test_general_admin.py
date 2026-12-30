@@ -57,7 +57,8 @@ class GeneralAdminSourceTest(unittest.TestCase):
         self.assertIn("'/general-admin.js':'general-admin.js'", server)
         self.assertIn('/general-admin.js?v=20261230_ga_subcontractors', html)
         self.assertIn('/workspace-switcher.js?v=20261230_ga_subcontractors', html)
-        self.assertIn('/general-admin.css?v=20261230_ga_fullwidth', html)
+        self.assertIn('/general-admin.css?v=20261230_ga_accounts_scroll', html)
+        self.assertNotIn('/general-admin.css?v=20261230_ga_fullwidth', html)
         self.assertNotIn('/general-admin.css?v=20261230_general_admin', html)
 
     def test_right_pane_css_cancels_desk_main_gap(self):
@@ -80,6 +81,18 @@ class GeneralAdminSourceTest(unittest.TestCase):
         self.assertNotIn('margin:auto', inner)
         self.assertIn('@media(max-width:1100px){body.general-admin main.ga-content,body.general-admin .ga-content{margin:0;margin-left:0;max-width:none;width:auto}}', css)
         self.assertIn('@media(max-width:720px){body.general-admin main.ga-content,body.general-admin .ga-content{margin:0;margin-left:0;max-width:none;width:auto;padding:16px 12px 24px}}', css)
+
+    def test_accounts_inner_vertical_scroll_removed_on_general_admin_only(self):
+        css = (ROOT / 'general-admin.css').read_text(encoding='utf-8')
+        style = (ROOT / 'style.css').read_text(encoding='utf-8')
+        self.assertIn('body.general-admin #accounts .tablewrap{max-height:none;height:auto;overflow-x:auto;overflow-y:visible}', css)
+        self.assertIn('body.general-admin #accounts .accountpad', css)
+        self.assertIn('max-height:none;height:auto;overflow:visible', css)
+        self.assertIn('.tablewrap{overflow:auto;max-height:min(74vh,920px)}', style)
+        self.assertIn('dialog{border:none;padding:0;border-radius:12px;width:min(1120px,94vw);max-height:92vh;', style)
+        self.assertIn('.dialogbody{overflow:auto;padding:0 28px 24px}', style)
+        self.assertNotIn('body.general-admin #repairdesk .tablewrap', css)
+        self.assertNotIn('body.general-admin #memodesk .tablewrap', css)
 
     def test_server_permissions_unchanged(self):
         server = (ROOT / 'server.py').read_text(encoding='utf-8')
