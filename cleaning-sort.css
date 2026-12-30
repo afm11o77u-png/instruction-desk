@@ -127,8 +127,15 @@ body.cs-outbound .cs-history-table th:nth-child(5),
 .cs-cols-deleted th:nth-child(3),
 .cs-cols-delivery-detail th:nth-child(4){width:30%}
 .cs-empty,.ff-empty{color:#6b655c}
-.cs-deleted-filters,.cs-delivery-filters{display:flex;flex-direction:column;gap:12px;align-items:stretch}
-.cs-deleted-filters label,.cs-delivery-filters label{display:flex;flex-direction:column;gap:6px;font-weight:600;min-width:0}
+.cs-history-filters{display:flex;flex-direction:column;gap:8px;margin:0 0 10px}
+.cs-history-dates,.cs-history-customer{display:flex;flex-wrap:wrap;align-items:end;gap:8px}
+.cs-history-dates label{display:flex;flex-direction:column;gap:4px;font-weight:600;min-width:0}
+.cs-history-period{font-weight:600;align-self:center}
+.cs-history-customer-name{margin:0;font-weight:600}
+.cs-history-more{margin:10px 0 0}
+.cs-undone{color:#6b655c}
+.cs-delivery-filters{display:flex;flex-direction:column;gap:12px;align-items:stretch}
+.cs-delivery-filters label{display:flex;flex-direction:column;gap:6px;font-weight:600;min-width:0}
 .cs-delivery-actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}
 .cs-delivery-row{cursor:pointer}
 .cs-delivery-row.is-current{background:#f3f0ea}

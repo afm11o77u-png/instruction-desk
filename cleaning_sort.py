@@ -22,6 +22,10 @@ RETURN_DONE = '返却済にしました。'
 DELETE_DONE = '削除の印を付けました。'
 PULL_OR_DISCARD = '引き上げ洗いか廃棄してください'
 RETURN_FAILED = 'このバーコードを返却済にできませんでした。'
+LATER_ACTION = 'この後に別の操作があるため取り消せません。'
+UNDO_MISSING = 'この記録は見つかりません。'
+HISTORY_PAGE_SIZE = 200
+SCAN_UNDO_KINDS = ('factory', 'return', 'delete')
 NO_WEARER = '着用者なし'
 DUPLICATE = 'このバーコードは、同じ向きの未確定記録にすでにあります。'
 CATEGORY_MISMATCH = '選んだ区分の商品ではありません'
@@ -173,6 +177,30 @@ CREATE TABLE IF NOT EXISTS deleted_records(
   wearer_name TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS deleted_records_month ON deleted_records(discarded_on, customer_id, id);
+CREATE TABLE IF NOT EXISTS scan_undo(
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL,
+  barcode TEXT NOT NULL,
+  acted_at TEXT NOT NULL,
+  user_id INTEGER,
+  user_name TEXT NOT NULL DEFAULT '',
+  customer_id INTEGER,
+  customer_name TEXT NOT NULL DEFAULT '',
+  site_name TEXT NOT NULL DEFAULT '',
+  department TEXT NOT NULL DEFAULT '',
+  wearer_name TEXT NOT NULL DEFAULT '',
+  product_name TEXT NOT NULL DEFAULT '',
+  size TEXT NOT NULL DEFAULT '',
+  inseam_cm TEXT NOT NULL DEFAULT '',
+  discarded_on TEXT NOT NULL DEFAULT '',
+  factory_flag TEXT NOT NULL DEFAULT '',
+  deleted_record_id INTEGER,
+  undone INTEGER NOT NULL DEFAULT 0,
+  undone_at TEXT,
+  before_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS scan_undo_kind_acted ON scan_undo(kind, acted_at, id);
+CREATE INDEX IF NOT EXISTS scan_undo_barcode ON scan_undo(barcode, id);
 CREATE TABLE IF NOT EXISTS customer_delivery_flags(
   customer_code TEXT PRIMARY KEY,
   factory_auth_code TEXT NOT NULL DEFAULT '',
@@ -209,6 +237,7 @@ def initialize(path, rental_path=None, inbound_path=None):
         _upgrade_scope_tables(c)
         _upgrade_factory_flags(c)
         _upgrade_deleted_records(c)
+        _upgrade_scan_undo(c)
         _upgrade_delivery_flags(c, rental_path)
         c.execute(
             'CREATE INDEX IF NOT EXISTS records_open ON records(cancelled, confirmed, direction, customer_id, id)'
@@ -734,6 +763,35 @@ def _upgrade_deleted_records(conn):
     conn.execute(
         'CREATE INDEX IF NOT EXISTS deleted_records_action ON deleted_records(action, acted_at, id)'
     )
+
+
+def _upgrade_scan_undo(conn):
+    conn.execute(
+        '''CREATE TABLE IF NOT EXISTS scan_undo(
+          id INTEGER PRIMARY KEY,
+          kind TEXT NOT NULL,
+          barcode TEXT NOT NULL,
+          acted_at TEXT NOT NULL,
+          user_id INTEGER,
+          user_name TEXT NOT NULL DEFAULT '',
+          customer_id INTEGER,
+          customer_name TEXT NOT NULL DEFAULT '',
+          site_name TEXT NOT NULL DEFAULT '',
+          department TEXT NOT NULL DEFAULT '',
+          wearer_name TEXT NOT NULL DEFAULT '',
+          product_name TEXT NOT NULL DEFAULT '',
+          size TEXT NOT NULL DEFAULT '',
+          inseam_cm TEXT NOT NULL DEFAULT '',
+          discarded_on TEXT NOT NULL DEFAULT '',
+          factory_flag TEXT NOT NULL DEFAULT '',
+          deleted_record_id INTEGER,
+          undone INTEGER NOT NULL DEFAULT 0,
+          undone_at TEXT,
+          before_json TEXT NOT NULL DEFAULT '{}'
+        )'''
+    )
+    conn.execute('CREATE INDEX IF NOT EXISTS scan_undo_kind_acted ON scan_undo(kind, acted_at, id)')
+    conn.execute('CREATE INDEX IF NOT EXISTS scan_undo_barcode ON scan_undo(barcode, id)')
 
 
 def _upgrade_delivery_flags(conn, rental_path=None):
@@ -3893,13 +3951,40 @@ def factory_flag_set(path, rental_path, stock_path, desk, user, barcode, status)
     found = lookup_barcode(rental_path, stock_path, desk, barcode)
     if not found:
         raise ValueError(NOT_FOUND)
+    now = _now()
     conn = _connect_immediate(path)
     try:
         conn.execute('BEGIN IMMEDIATE')
+        previous = conn.execute(
+            'SELECT status, product_name, page_set_at FROM factory_flags WHERE barcode=?',
+            (_text(found['barcode']),),
+        ).fetchone()
+        last_record = conn.execute(
+            'SELECT MAX(id) FROM records WHERE barcode=?',
+            (_text(found['barcode']),),
+        ).fetchone()
         _write_factory_flag(conn, found['barcode'], next_status, found.get('product_name') or '')
         conn.execute(
             'UPDATE factory_flags SET page_set_at=? WHERE barcode=?',
-            (_now(), _text(found['barcode'])),
+            (now, _text(found['barcode'])),
+        )
+        _insert_scan_undo(
+            conn,
+            kind='factory',
+            barcode=found['barcode'],
+            acted_at=now,
+            user=user,
+            found=found,
+            factory_flag=next_status,
+            before=dict(
+                existed=bool(previous),
+                status=_normalize_factory_flag(previous['status']) if previous else FACTORY_FLAG_NONE,
+                product_name=_text(previous['product_name']) if previous else '',
+                page_set_at=_text(previous['page_set_at']) if previous and previous['page_set_at'] else '',
+                last_record_id=_int_or_none(last_record[0]) if last_record else None,
+                after_status=next_status,
+                after_page_set_at=now,
+            ),
         )
         conn.execute('COMMIT')
     except Exception:
@@ -3949,6 +4034,11 @@ def mark_returned(path, rental_path, stock_path, desk, user, barcode):
         if not loan and unreturned == 0:
             conn.execute('ROLLBACK')
             raise ValueError(ALREADY_RETURNED)
+        before_return = dict(
+            loan_id=loan['id'] if loan else None,
+            returned_date=_text(loan['returned_date']) if loan else '',
+            unreturned=unreturned,
+        )
         today = _today()
         now = datetime.now().isoformat(timespec='seconds')
         if loan:
@@ -3978,7 +4068,25 @@ def mark_returned(path, rental_path, stock_path, desk, user, barcode):
         raise
     finally:
         conn.close()
-    _record_deleted_item(path, rental_path, stock_path, desk, found, 'return', now)
+    deleted_id = _record_deleted_item(path, rental_path, stock_path, desk, found, 'return', now)
+    _write_scan_undo_row(
+        path,
+        kind='return',
+        barcode=found['barcode'],
+        acted_at=now,
+        user=user,
+        found=found,
+        rental_path=rental_path,
+        deleted_record_id=deleted_id,
+        before=dict(
+            loan_id=before_return['loan_id'],
+            returned_date=before_return['returned_date'],
+            unreturned=before_return['unreturned'],
+            after_returned_date=today,
+            after_unreturned=0,
+            last_record_id=_last_record_id(path, found['barcode']),
+        ),
+    )
     payload = dict(
         ok=True,
         message=RETURN_DONE,
@@ -4008,6 +4116,10 @@ def mark_deleted(path, rental_path, stock_path, desk, user, barcode):
         if int(unit['deleted'] or 0) == 1:
             conn.execute('ROLLBACK')
             raise ValueError(ALREADY_DELETED)
+        before_delete = dict(
+            deleted=int(unit['deleted'] or 0),
+            deleted_at=_text(unit['deleted_at'] if 'deleted_at' in unit.keys() else ''),
+        )
         now = datetime.now().isoformat(timespec='seconds')
         conn.execute(
             'UPDATE units SET deleted=1, deleted_at=?, version=version+1, updated_at=? WHERE id=?',
@@ -4022,7 +4134,24 @@ def mark_deleted(path, rental_path, stock_path, desk, user, barcode):
         raise
     finally:
         conn.close()
-    _record_deleted_item(path, rental_path, stock_path, desk, found, 'delete', now)
+    deleted_id = _record_deleted_item(path, rental_path, stock_path, desk, found, 'delete', now)
+    _write_scan_undo_row(
+        path,
+        kind='delete',
+        barcode=found['barcode'],
+        acted_at=now,
+        user=user,
+        found=found,
+        rental_path=rental_path,
+        deleted_record_id=deleted_id,
+        before=dict(
+            deleted=before_delete['deleted'],
+            deleted_at=before_delete['deleted_at'],
+            after_deleted=1,
+            after_deleted_at=now,
+            last_record_id=_last_record_id(path, found['barcode']),
+        ),
+    )
     payload = dict(
         ok=True,
         message=DELETE_DONE,
@@ -4112,32 +4241,418 @@ def _record_deleted_item(path, rental_path, stock_path, desk, found, action, act
             ),
         )
         conn.commit()
+        return conn.execute('SELECT last_insert_rowid()').fetchone()[0]
 
 
-def _action_history(path, user, action, time_key):
+def _last_record_id(path, barcode):
+    with closing(_connect(path)) as conn:
+        row = conn.execute('SELECT MAX(id) FROM records WHERE barcode=?', (_text(barcode),)).fetchone()
+        return _int_or_none(row[0]) if row else None
+
+
+def _insert_scan_undo(conn, kind, barcode, acted_at, user, found, before, factory_flag='', rental_path=None, deleted_record_id=None):
+    snapshot = dict(
+        barcode=_text((found or {}).get('barcode') or barcode),
+        customer_id=_int_or_none((found or {}).get('customer_id')),
+        customer_name=_text((found or {}).get('customer_name')),
+        product_name=_text((found or {}).get('product_name')),
+        size=_text((found or {}).get('size')),
+        inseam_cm=_inseam_text(_unit_inseam_cm(rental_path, barcode)) if rental_path else '',
+        discarded_on=_today(),
+        site_name=_text((found or {}).get('site_name')),
+        department=_text((found or {}).get('department')),
+        wearer_name=_text((found or {}).get('wearer_name')),
+    )
+    conn.execute(
+        'INSERT INTO scan_undo(kind,barcode,acted_at,user_id,user_name,customer_id,customer_name,site_name,department,'
+        'wearer_name,product_name,size,inseam_cm,discarded_on,factory_flag,deleted_record_id,before_json) '
+        'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        (
+            kind,
+            snapshot['barcode'],
+            _text(acted_at).replace('T', ' '),
+            _user_id(user),
+            _text(_user_field(user, 'name')),
+            snapshot['customer_id'],
+            snapshot['customer_name'],
+            snapshot['site_name'],
+            snapshot['department'],
+            snapshot['wearer_name'],
+            snapshot['product_name'],
+            snapshot['size'],
+            snapshot['inseam_cm'],
+            snapshot['discarded_on'],
+            _text(factory_flag),
+            _int_or_none(deleted_record_id),
+            json.dumps(before or {}, ensure_ascii=False),
+        ),
+    )
+
+
+def _write_scan_undo_row(path, kind, barcode, acted_at, user, found, before, rental_path=None, deleted_record_id=None, factory_flag=''):
+    with closing(_connect(path)) as conn:
+        _insert_scan_undo(
+            conn,
+            kind=kind,
+            barcode=barcode,
+            acted_at=acted_at,
+            user=user,
+            found=found,
+            before=before,
+            factory_flag=factory_flag,
+            rental_path=rental_path,
+            deleted_record_id=deleted_record_id,
+        )
+        conn.commit()
+
+
+def _parse_history_date(value):
+    text = _text(value)
+    if not text:
+        return ''
+    return _parse_record_date(text)
+
+
+def _history_offset(value):
+    if value in (None, ''):
+        return 0
+    try:
+        offset = int(value)
+    except (TypeError, ValueError):
+        raise ValueError('表示する位置を確認してください。')
+    if offset < 0:
+        raise ValueError('表示する位置を確認してください。')
+    return offset
+
+
+def _history_customer_id(stock_path, user, customer_id):
+    ident = _int_or_none(customer_id)
+    if ident is None:
+        return None
+    if stock_path:
+        allowed = {row['id'] for row in list_customers(stock_path, user).get('customers') or []}
+        if ident not in allowed:
+            raise ValueError('顧客を確認してください。')
+    return ident
+
+
+def _scan_undo_history(path, user, kind, time_key, date_from=None, date_to=None, customer_id=None, offset=0, stock_path=None):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+    if kind not in SCAN_UNDO_KINDS:
+        raise ValueError('記録の種類を確認してください。')
+    start = _parse_history_date(date_from)
+    end = _parse_history_date(date_to)
+    ident = _history_customer_id(stock_path, user, customer_id)
+    skip = _history_offset(offset)
+    action = 'return' if kind == 'return' else ('delete' if kind == 'delete' else '')
+    filters = []
+    params = []
+    if start:
+        filters.append('acted_at>=?')
+        params.append(start + ' 00:00:00')
+    if end:
+        filters.append('acted_at<=?')
+        params.append(end + ' 23:59:59')
+    if ident is not None:
+        filters.append('customer_id=?')
+        params.append(ident)
+    extra = (' AND ' + ' AND '.join(filters)) if filters else ''
     with closing(_connect(path)) as conn:
-        rows = conn.execute(
-            'SELECT barcode, customer_name, site_name, department, wearer_name, product_name, size, acted_at '
-            "FROM deleted_records WHERE action=? AND acted_at IS NOT NULL AND acted_at<>'' "
-            'ORDER BY acted_at DESC, id DESC LIMIT 200',
-            (action,),
-        ).fetchall()
+        _upgrade_scan_undo(conn)
+        sql = (
+            'SELECT id, barcode, customer_id, customer_name, site_name, department, wearer_name, product_name, size, '
+            'inseam_cm, discarded_on, factory_flag, acted_at, undone FROM scan_undo WHERE kind=?' + extra
+        )
+        query_params = [kind] + params
+        if action:
+            sql += (
+                ' UNION ALL SELECT NULL AS id, barcode, customer_id, customer_name, site_name, department, wearer_name, '
+                'product_name, size, inseam_cm, discarded_on, \'\' AS factory_flag, acted_at, 0 AS undone '
+                "FROM deleted_records WHERE action=? AND acted_at IS NOT NULL AND acted_at<>'' "
+                'AND id NOT IN (SELECT deleted_record_id FROM scan_undo WHERE kind=? AND deleted_record_id IS NOT NULL)'
+                + extra
+            )
+            query_params.extend([action, kind] + params)
+        sql += ' ORDER BY acted_at DESC, id DESC LIMIT ? OFFSET ?'
+        query_params.extend([HISTORY_PAGE_SIZE + 1, skip])
+        rows = conn.execute(sql, query_params).fetchall()
+    has_more = len(rows) > HISTORY_PAGE_SIZE
     items = []
-    for row in rows:
-        item = {key: _text(row[key]) for key in row.keys() if key != 'acted_at'}
+    for row in rows[:HISTORY_PAGE_SIZE]:
+        item = dict(
+            id=_int_or_none(row['id']),
+            barcode=_text(row['barcode']),
+            customer_id=_int_or_none(row['customer_id']),
+            customer_name=_text(row['customer_name']),
+            site_name=_text(row['site_name']),
+            department=_text(row['department']),
+            wearer_name=_text(row['wearer_name']),
+            product_name=_text(row['product_name']),
+            size=_text(row['size']),
+            inseam_cm=_text(row['inseam_cm']),
+            discarded_on=_text(row['discarded_on']),
+            factory_flag=_text(row['factory_flag']),
+            undone=bool(int(row['undone'] or 0)),
+        )
         item[time_key] = _text(row['acted_at'])
+        item['can_undo'] = bool(item['id']) and not item['undone']
         items.append(item)
-    return dict(rows=items)
+    return dict(rows=items, has_more=has_more, offset=skip, limit=HISTORY_PAGE_SIZE)
 
 
-def returned_history(path, user):
-    return _action_history(path, user, 'return', 'returned_at')
+def factory_flag_history(path, user, date_from=None, date_to=None, customer_id=None, offset=0, stock_path=None):
+    return _scan_undo_history(path, user, 'factory', 'acted_at', date_from, date_to, customer_id, offset, stock_path)
 
 
-def deleted_history(path, user):
-    return _action_history(path, user, 'delete', 'deleted_at')
+def returned_history(path, user, date_from=None, date_to=None, customer_id=None, offset=0, stock_path=None):
+    return _scan_undo_history(path, user, 'return', 'returned_at', date_from, date_to, customer_id, offset, stock_path)
+
+
+def deleted_history(path, user, date_from=None, date_to=None, customer_id=None, offset=0, stock_path=None):
+    return _scan_undo_history(path, user, 'delete', 'deleted_at', date_from, date_to, customer_id, offset, stock_path)
+
+
+def _load_before(row):
+    try:
+        data = json.loads(row['before_json'] or '{}')
+    except (TypeError, ValueError, json.JSONDecodeError):
+        data = {}
+    return data if isinstance(data, dict) else {}
+
+
+def _later_scan_action(conn, barcode, undo_id):
+    later = conn.execute(
+        'SELECT 1 FROM scan_undo WHERE barcode=? AND id>? AND undone=0 LIMIT 1',
+        (_text(barcode), int(undo_id)),
+    ).fetchone()
+    return bool(later)
+
+
+def _later_sort_record(conn, barcode, last_record_id):
+    if last_record_id is None:
+        row = conn.execute('SELECT 1 FROM records WHERE barcode=? LIMIT 1', (_text(barcode),)).fetchone()
+    else:
+        row = conn.execute(
+            'SELECT 1 FROM records WHERE barcode=? AND id>? LIMIT 1',
+            (_text(barcode), int(last_record_id)),
+        ).fetchone()
+    return bool(row)
+
+
+def _rental_snapshot_unit(conn, barcode):
+    unit = conn.execute('SELECT * FROM units WHERE barcode=?', (_text(barcode),)).fetchone()
+    if not unit:
+        return None
+    loans = [dict(row) for row in conn.execute('SELECT * FROM loans WHERE unit_id=? ORDER BY id', (unit['id'],))]
+    return dict(unit=dict(unit), loans=loans)
+
+
+def _restore_rental_snapshot(conn, snapshot):
+    if not snapshot:
+        return
+    unit = snapshot['unit']
+    conn.execute(
+        'UPDATE units SET unreturned=?, deleted=?, deleted_at=?, version=?, updated_at=? WHERE id=?',
+        (
+            unit.get('unreturned'),
+            unit.get('deleted'),
+            unit.get('deleted_at'),
+            unit.get('version'),
+            unit.get('updated_at'),
+            unit['id'],
+        ),
+    )
+    for loan in snapshot.get('loans') or []:
+        conn.execute(
+            'UPDATE loans SET returned_date=?, version=?, updated_at=? WHERE id=?',
+            (loan.get('returned_date'), loan.get('version'), loan.get('updated_at'), loan['id']),
+        )
+
+
+def undo_scan_action(path, rental_path, user, kind, undo_id):
+    if not can_open(user):
+        raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+    if kind not in SCAN_UNDO_KINDS:
+        raise ValueError('記録の種類を確認してください。')
+    ident = _int_or_none(undo_id)
+    if ident is None:
+        raise ValueError(UNDO_MISSING)
+    with closing(_connect(path)) as conn:
+        _upgrade_scan_undo(conn)
+        row = conn.execute('SELECT * FROM scan_undo WHERE id=? AND kind=?', (ident, kind)).fetchone()
+        if not row or int(row['undone'] or 0):
+            raise ValueError(UNDO_MISSING)
+        before = _load_before(row)
+        barcode = _text(row['barcode'])
+        if _later_scan_action(conn, barcode, ident) or _later_sort_record(conn, barcode, before.get('last_record_id')):
+            raise ValueError(LATER_ACTION)
+        if kind == 'factory':
+            current = conn.execute(
+                'SELECT status, page_set_at FROM factory_flags WHERE barcode=?',
+                (barcode,),
+            ).fetchone()
+            after_status = _normalize_factory_flag(before.get('after_status') or row['factory_flag'])
+            after_page = _text(before.get('after_page_set_at'))
+            if not current or _normalize_factory_flag(current['status']) != after_status:
+                raise ValueError(LATER_ACTION)
+            if after_page and _text(current['page_set_at']) != after_page:
+                raise ValueError(LATER_ACTION)
+    if kind == 'factory':
+        return _undo_factory_flag(path, user, ident, barcode, before)
+    return _undo_rental_scan(path, rental_path, user, kind, ident, barcode, before, row['deleted_record_id'])
+
+
+def _undo_factory_flag(path, user, ident, barcode, before):
+    conn = _connect_immediate(path)
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        row = conn.execute('SELECT * FROM scan_undo WHERE id=? AND kind=?', (ident, 'factory')).fetchone()
+        if not row or int(row['undone'] or 0):
+            raise ValueError(UNDO_MISSING)
+        if _later_scan_action(conn, barcode, ident) or _later_sort_record(conn, barcode, before.get('last_record_id')):
+            raise ValueError(LATER_ACTION)
+        if before.get('existed'):
+            conn.execute(
+                'UPDATE factory_flags SET status=?, product_name=?, page_set_at=?, updated_at=? WHERE barcode=?',
+                (
+                    _normalize_factory_flag(before.get('status')),
+                    _text(before.get('product_name')),
+                    _text(before.get('page_set_at')) or None,
+                    _now(),
+                    barcode,
+                ),
+            )
+        else:
+            conn.execute('DELETE FROM factory_flags WHERE barcode=?', (barcode,))
+        conn.execute(
+            'UPDATE scan_undo SET undone=1, undone_at=? WHERE id=? AND undone=0',
+            (_now(), ident),
+        )
+        conn.execute('COMMIT')
+    except Exception:
+        try:
+            conn.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
+    return dict(ok=True, id=ident, barcode=barcode)
+
+
+def _undo_rental_scan(path, rental_path, user, kind, ident, barcode, before, deleted_record_id):
+    ensure_unit_delete_columns(rental_path)
+    rental = _rental_write(rental_path)
+    snapshot = None
+    try:
+        rental.execute('BEGIN IMMEDIATE')
+        snapshot = _rental_snapshot_unit(rental, barcode)
+        if not snapshot:
+            rental.execute('ROLLBACK')
+            raise ValueError(NOT_FOUND)
+        unit = snapshot['unit']
+        now = datetime.now().isoformat(timespec='seconds')
+        if kind == 'return':
+            if int(unit.get('unreturned') or 0) != int(before.get('after_unreturned') or 0):
+                rental.execute('ROLLBACK')
+                raise ValueError(LATER_ACTION)
+            loan_id = _int_or_none(before.get('loan_id'))
+            if loan_id is not None:
+                loan = rental.execute('SELECT * FROM loans WHERE id=?', (loan_id,)).fetchone()
+                if not loan or _text(loan['returned_date']) != _text(before.get('after_returned_date')):
+                    rental.execute('ROLLBACK')
+                    raise ValueError(LATER_ACTION)
+                previous_date = _text(before.get('returned_date')) or None
+                rental.execute(
+                    'UPDATE loans SET returned_date=?, version=version+1, updated_at=? WHERE id=?',
+                    (previous_date, now, loan_id),
+                )
+            rental.execute(
+                'UPDATE units SET unreturned=?, version=version+1, updated_at=? WHERE id=?',
+                (int(before.get('unreturned') or 0), now, unit['id']),
+            )
+        else:
+            if int(unit.get('deleted') or 0) != 1:
+                rental.execute('ROLLBACK')
+                raise ValueError(LATER_ACTION)
+            previous_deleted_at = _text(before.get('deleted_at'))
+            rental.execute(
+                'UPDATE units SET deleted=?, deleted_at=?, version=version+1, updated_at=? WHERE id=?',
+                (int(before.get('deleted') or 0), previous_deleted_at, now, unit['id']),
+            )
+        sort = _connect_immediate(path)
+        sort_done = False
+        current = None
+        try:
+            sort.execute('BEGIN IMMEDIATE')
+            current = sort.execute('SELECT * FROM scan_undo WHERE id=? AND kind=?', (ident, kind)).fetchone()
+            if not current or int(current['undone'] or 0):
+                raise ValueError(UNDO_MISSING)
+            if _later_scan_action(sort, barcode, ident) or _later_sort_record(sort, barcode, before.get('last_record_id')):
+                raise ValueError(LATER_ACTION)
+            record_id = _int_or_none(deleted_record_id)
+            if record_id is not None:
+                sort.execute('DELETE FROM deleted_records WHERE id=?', (record_id,))
+            sort.execute(
+                'UPDATE scan_undo SET undone=1, undone_at=? WHERE id=? AND undone=0',
+                (_now(), ident),
+            )
+            sort.execute('COMMIT')
+            sort_done = True
+        except Exception:
+            try:
+                sort.execute('ROLLBACK')
+            except sqlite3.Error:
+                pass
+            raise
+        finally:
+            sort.close()
+        try:
+            rental.execute('COMMIT')
+        except Exception:
+            if sort_done:
+                _revert_sort_undo(path, ident, kind, deleted_record_id, current)
+            raise
+    except Exception:
+        try:
+            rental.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        rental.close()
+    return dict(ok=True, id=ident, barcode=barcode)
+
+
+def _revert_sort_undo(path, ident, kind, deleted_record_id, current):
+    with closing(_connect(path)) as conn:
+        conn.execute(
+            'UPDATE scan_undo SET undone=0, undone_at=NULL WHERE id=? AND kind=?',
+            (ident, kind),
+        )
+        record_id = _int_or_none(deleted_record_id)
+        if record_id is not None and current is not None:
+            conn.execute(
+                'INSERT OR IGNORE INTO deleted_records(id,barcode,customer_id,customer_name,product_name,size,inseam_cm,'
+                'discarded_on,action,acted_at,site_name,department,wearer_name) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                (
+                    record_id,
+                    _text(current['barcode']),
+                    _int_or_none(current['customer_id']),
+                    _text(current['customer_name']),
+                    _text(current['product_name']),
+                    _text(current['size']),
+                    _text(current['inseam_cm']),
+                    _text(current['discarded_on']) or _today(),
+                    'return' if kind == 'return' else 'delete',
+                    _text(current['acted_at']),
+                    _text(current['site_name']),
+                    _text(current['department']),
+                    _text(current['wearer_name']),
+                ),
+            )
+        conn.commit()
 
 
 def _parse_month(value):

@@ -8,6 +8,7 @@ from datetime import date
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
+from http.client import HTTPConnection
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -18,7 +19,7 @@ import web_requests
 from rental_management import service as rental
 
 ROOT = Path(__file__).resolve().parents[1]
-NAV = ['入荷', '出荷', '工場フラグ', '返却済にする', 'バーコード削除', '削除したデータ', '納品書発行']
+NAV = ['入荷', '出荷', '工場フラグ', '返却済にする', 'バーコード削除', '納品書発行']
 
 
 class CleaningSortReturnDeleteTest(unittest.TestCase):
@@ -117,7 +118,6 @@ class CleaningSortReturnDeleteTest(unittest.TestCase):
             'factory-flags.html': '工場フラグ',
             'cleaning-sort-returns.html': '返却済にする',
             'cleaning-sort-barcode-delete.html': 'バーコード削除',
-            'cleaning-sort-deleted-data.html': '削除したデータ',
             'cleaning-sort-delivery-slips.html': '納品書発行',
         }
         for name, current in pages.items():
@@ -127,9 +127,12 @@ class CleaningSortReturnDeleteTest(unittest.TestCase):
             self.assertEqual(labels, NAV, name)
             self.assertIn('href="/cleaning-sort/returns"', html)
             self.assertIn('href="/cleaning-sort/barcode-delete"', html)
-            self.assertIn('href="/cleaning-sort/deleted-data"', html)
+            self.assertNotIn('href="/cleaning-sort/deleted-data"', html)
+            self.assertNotIn('削除したデータ', html)
             self.assertIn('href="/cleaning-sort/delivery-slips"', html)
             self.assertIn('>' + current + '</a>', nav)
+        self.assertFalse((ROOT / 'cleaning-sort-deleted-data.html').exists())
+        self.assertFalse((ROOT / 'cleaning-sort-deleted-data.js').exists())
         returns = (ROOT / 'cleaning-sort-returns.html').read_text(encoding='utf-8')
         deleted = (ROOT / 'cleaning-sort-barcode-delete.html').read_text(encoding='utf-8')
         self.assertIn('<h1>返却済にする</h1>', returns)
@@ -607,14 +610,16 @@ class CleaningSortReturnDeleteHTTPTest(unittest.TestCase):
             delete_page = body.decode('utf-8')
             self.assertIn('バーコード削除', delete_page)
             self.assertIn('href="/cleaning-sort/returns"', delete_page)
-            code, body = self.request('/cleaning-sort/deleted-data', role)
-            self.assertEqual(code, 200, role)
-            deleted_page = body.decode('utf-8')
-            self.assertIn('削除したデータ', deleted_page)
-            self.assertIn('href="/cleaning-sort/barcode-delete"', deleted_page)
+            conn = HTTPConnection('127.0.0.1', self.http.server_address[1], timeout=5)
+            conn.request('GET', '/cleaning-sort/deleted-data', headers={'X-Test-Role': role})
+            response = conn.getresponse()
+            self.assertEqual(response.status, 302, role)
+            self.assertEqual(response.getheader('Location'), '/cleaning-sort/barcode-delete')
+            response.read()
+            conn.close()
 
         self.assertEqual(self.request('/cleaning-sort/deleted-data')[0], 401)
-        self.assertEqual(self.request('/api/cleaning-sort/deleted-data')[0], 401)
+        self.assertEqual(self.request('/api/cleaning-sort/deleted-data', 'floor')[0], 404)
 
     def test_return_and_delete_over_http(self):
         code, body = self.request('/api/cleaning-sort/returns', 'floor', {'barcode': 'UNIT001'})
@@ -641,10 +646,7 @@ class CleaningSortReturnDeleteHTTPTest(unittest.TestCase):
         with sqlite3.connect(self.rental) as conn:
             row = conn.execute('SELECT deleted FROM units WHERE barcode=?', ('UNIT001',)).fetchone()
             self.assertEqual(int(row[0]), 1)
-        code, body = self.request('/api/cleaning-sort/deleted-data', 'floor')
-        self.assertEqual(code, 200, body)
-        listed = json.loads(body)
-        self.assertEqual(listed['month'], date.today().isoformat()[:7])
+        listed = cleaning_sort.deleted_data(self.sort, dict(id=1, name='検証者', role='floor', manage=0, must_change=0))
         self.assertEqual([row['barcode'] for row in listed['rows']], ['UNIT001', 'UNIT001'])
         self.assertEqual(listed['rows'][0]['customer_name'], '顧客A')
         self.assertEqual(listed['rows'][0]['product_name'], '白衣')

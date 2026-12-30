@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>工場フラグ</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/cleaning-sort.css?v=20261231_pending_inbound_date">
+  <link rel="stylesheet" href="/cleaning-sort.css?v=20261231_scan_history">
   <link rel="stylesheet" href="/factory-flags.css?v=20261229_barcode_list">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261228_factory_flags">
   <link rel="stylesheet" href="/view-as.css?v=20261230_nav_cache">
@@ -20,7 +20,6 @@
         <a class="cs-nav-link is-current" href="/factory-flags" aria-current="page">工場フラグ</a>
         <a class="cs-nav-link" href="/cleaning-sort/returns">返却済にする</a>
         <a class="cs-nav-link" href="/cleaning-sort/barcode-delete">バーコード削除</a>
-        <a class="cs-nav-link" href="/cleaning-sort/deleted-data">削除したデータ</a>
         <a class="cs-nav-link" href="/cleaning-sort/delivery-slips">納品書発行</a>
       </nav>
       <p class="cs-user" id="cs-user-name"></p>
@@ -68,12 +67,65 @@
             <div id="ff-groups"></div>
             <p id="ff-list-empty" class="ff-empty cs-empty">工場フラグの対象になったバーコードはありません。</p>
           </section>
+          <section class="cs-card ff-card" aria-labelledby="ff-history-title">
+            <h2 id="ff-history-title">設定した工場フラグ</h2>
+            <div class="cs-history-filters">
+              <div class="cs-history-dates">
+                <span class="cs-history-period">期間</span>
+                <label for="cs-history-from">開始日
+                  <input id="cs-history-from" type="date">
+                </label>
+                <label for="cs-history-to">終了日
+                  <input id="cs-history-to" type="date">
+                </label>
+              </div>
+              <div class="cs-history-customer">
+                <button type="button" id="cs-history-customer-pick">顧客を選ぶ</button>
+                <p id="cs-history-customer-name" class="cs-history-customer-name" hidden></p>
+                <button type="button" id="cs-history-customer-clear" hidden>すべて</button>
+              </div>
+            </div>
+            <div id="ff-history-wrap" class="cs-table-wrap" hidden>
+              <table id="ff-history-table" class="cs-fit-table cs-cols-flags cs-cols-action">
+                <thead>
+                  <tr>
+                    <th>バーコード</th>
+                    <th>顧客名</th>
+                    <th>拠点名</th>
+                    <th>部署名</th>
+                    <th>個人名</th>
+                    <th>商品名</th>
+                    <th>サイズ</th>
+                    <th>状態</th>
+                    <th>設定日時</th>
+                    <th>取り消し</th>
+                  </tr>
+                </thead>
+                <tbody id="ff-history-rows"></tbody>
+              </table>
+            </div>
+            <p id="ff-history-empty" class="cs-empty">まだありません。</p>
+            <button type="button" id="cs-history-more" class="cs-history-more" hidden>＋200件</button>
+          </section>
         </div>
       </div>
     </main>
   </div>
+  <div id="cs-customer-popup" class="cs-popup" hidden>
+    <div class="cs-popup-card" role="dialog" aria-modal="true" aria-labelledby="cs-customer-popup-title">
+      <div class="cs-popup-head">
+        <h2 id="cs-customer-popup-title">顧客</h2>
+        <button type="button" id="cs-customer-close">閉じる</button>
+      </div>
+      <label class="cs-popup-search" for="cs-customer-search">検索
+        <input id="cs-customer-search" type="search" autocomplete="off">
+      </label>
+      <div id="cs-customer-list" class="cs-popup-list"></div>
+    </div>
+  </div>
   <script src="/workspace-switcher.js?v=20261230_ga_subcontractors"></script>
-  <script src="/factory-flags.js?v=20261230_table_fit"></script>
+  <script src="/cleaning-sort-action-history.js?v=20261231_scan_history"></script>
+  <script src="/factory-flags.js?v=20261231_scan_history"></script>
   <script src="/view-as-banner.js?v=20261230_nav_cache"></script>
 </body>
 </html>
