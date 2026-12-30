@@ -7,7 +7,7 @@
   }[ch]));
   const scanQueue = [];
   let saving = false;
-  let historyRequest = 0;
+  let historyApi = null;
   const pageAbort = new AbortController();
   window.addEventListener('pagehide', () => pageAbort.abort());
 
@@ -59,11 +59,18 @@
     return text || '着用者なし';
   }
 
-  function renderHistory(payload) {
-    const rows = (payload && payload.rows) || [];
+  function undoCell(row) {
+    if (row.undone) return '<td class="cs-history-action cs-undone">取り消し済み</td>';
+    if (row.can_undo && row.id) {
+      return '<td class="cs-history-action"><button type="button" data-undo-id="' + esc(row.id) + '">取り消す</button></td>';
+    }
+    return '<td class="cs-history-action"></td>';
+  }
+
+  function renderHistory(rows) {
     const wrap = $('#cs-action-wrap');
     const empty = $('#cs-action-empty');
-    $('#cs-action-rows').innerHTML = rows.map((row) => (
+    $('#cs-action-rows').innerHTML = (rows || []).map((row) => (
       '<tr data-barcode="' + esc(row.barcode) + '">'
       + '<td>' + esc(dash(row.barcode)) + '</td>'
       + '<td>' + esc(dash(row.customer_name)) + '</td>'
@@ -73,6 +80,7 @@
       + '<td>' + esc(dash(row.product_name)) + '</td>'
       + '<td>' + esc(dash(row.size)) + '</td>'
       + '<td>' + esc(dash(row.returned_at)) + '</td>'
+      + undoCell(row)
       + '</tr>'
     )).join('');
     $('#cs-action-table').querySelectorAll('th,td').forEach((cell) => {
@@ -84,26 +92,6 @@
     empty.hidden = !!rows.length;
   }
 
-  async function loadHistory() {
-    const request = ++historyRequest;
-    try {
-      const response = await fetch('/api/cleaning-sort/returns', { cache: 'no-store', signal: pageAbort.signal });
-      const result = await response.json().catch(() => ({}));
-      if (response.status === 401) {
-        location.replace('/');
-        return;
-      }
-      if (!response.ok) throw Error(result.error || '一覧を読み込めませんでした。');
-      if (request !== historyRequest || pageAbort.signal.aborted) return;
-      renderHistory(result);
-    } catch (error) {
-      if (aborted(error) || request !== historyRequest) return;
-      const empty = $('#cs-action-empty');
-      empty.textContent = error.message;
-      empty.hidden = false;
-    }
-  }
-
   async function drainQueue() {
     if (saving) return;
     saving = true;
@@ -113,7 +101,7 @@
         const saved = await api('/api/cleaning-sort/returns', { barcode });
         renderResult(saved);
         showMessage(saved.message || '返却済にしました。', 'ok');
-        loadHistory();
+        if (historyApi) historyApi.reload();
       } catch (error) {
         renderResult(null);
         showMessage(error.message, 'bad');
@@ -146,7 +134,19 @@
       }
       $('#cs-user-name').textContent = payload.user.name || '';
       $('#cs-barcode').focus();
-      loadHistory();
+      historyApi = window.CleaningSortActionHistory.attach({
+        historyUrl: '/api/cleaning-sort/returns',
+        undoUrl: '/api/cleaning-sort/returns/undo',
+        signal: pageAbort.signal,
+        showMessage,
+        render: renderHistory,
+        onLoadError(error) {
+          const empty = $('#cs-action-empty');
+          empty.textContent = error.message;
+          empty.hidden = false;
+        },
+      });
+      historyApi.reload();
     } catch (error) {
       if (aborted(error)) return;
       showMessage(error.message, 'bad');

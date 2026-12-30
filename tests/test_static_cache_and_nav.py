@@ -113,8 +113,9 @@ class StaticCacheAndNavTest(unittest.TestCase):
 
     def test_versioned_css_js_are_cacheable(self):
         for path in (
-            '/cleaning-sort.css?v=20261230_inbound_category',
-            '/factory-flags.js?v=20261230_table_fit',
+            '/cleaning-sort.css?v=20261231_scan_history',
+            '/factory-flags.js?v=20261231_scan_history',
+            '/cleaning-sort-action-history.js?v=20261231_scan_history',
             '/view-as.css?v=20261230_nav_cache',
             '/view-as-banner.js?v=20261230_nav_cache',
             '/workspace-switcher.js?v=20261230_ga_subcontractors',
@@ -141,7 +142,7 @@ class StaticCacheAndNavTest(unittest.TestCase):
         status, headers, body = self.request('/factory-flags')
         self.assertEqual(status, 200)
         self.assertEqual(headers['Cache-Control'], 'no-store')
-        self.assertIn('/cleaning-sort.css?v=20261230_inbound_category', body.decode('utf-8'))
+        self.assertIn('/cleaning-sort.css?v=20261231_scan_history', body.decode('utf-8'))
         status, headers, body = self.request('/api/factory-flags')
         self.assertEqual(status, 200, body)
         self.assertEqual(headers['Cache-Control'], 'no-store')
@@ -171,7 +172,7 @@ class StaticCacheAndNavTest(unittest.TestCase):
             self.assertTrue(started.wait(5))
             status, headers, body = self.request('/cleaning-sort/returns')
             results['returns'] = (status, headers, body)
-            css_status, css_headers, _ = self.request('/cleaning-sort.css?v=20261230_inbound_category', cookie=False)
+            css_status, css_headers, _ = self.request('/cleaning-sort.css?v=20261231_scan_history', cookie=False)
             release.set()
             worker.join(5)
         self.assertEqual(results['returns'][0], 200, results['returns'][2])
@@ -192,7 +193,6 @@ class StaticCacheAndNavTest(unittest.TestCase):
             'factory-flags.html',
             'cleaning-sort-returns.html',
             'cleaning-sort-barcode-delete.html',
-            'cleaning-sort-deleted-data.html',
             'cleaning-sort-delivery-slips.html',
         )
         for name in pages:

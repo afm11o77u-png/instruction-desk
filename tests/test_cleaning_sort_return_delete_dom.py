@@ -47,7 +47,7 @@ class CleaningSortReturnDeleteDomTest(unittest.TestCase):
         for name in (
             'cleaning-sort-returns.js',
             'cleaning-sort-barcode-delete.js',
-            'cleaning-sort-deleted-data.js',
+            'cleaning-sort-action-history.js',
             'workspace-switcher.js',
             'factory-flags.js',
             'cleaning-sort.js',
