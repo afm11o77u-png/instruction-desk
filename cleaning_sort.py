@@ -2954,10 +2954,14 @@ def _pending_inbound_scope(row):
     )
 
 
-def unconfirmed_inbound(path, user, rental_path=None, stock_path=None):
-    """未確定の入荷を会社、入荷時の範囲、入荷日ごとに集計する。顧客は顧客選択と同じ範囲に限る。"""
+def unconfirmed_inbound(path, user, rental_path=None, stock_path=None, inbound_date=None):
+    """未確定の入荷を会社、入荷時の範囲、入荷日ごとに集計する。顧客は顧客選択と同じ範囲に限る。
+    inbound_date を指定したときは、その入荷日の未確定だけを返す。指定がなければ全件。"""
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+    day_filter = None
+    if inbound_date not in (None, ''):
+        day_filter = _parse_record_date(inbound_date)
     customers = {item['id']: item['name'] for item in list_customers(stock_path, user)['customers']}
     with closing(_connect(path)) as c:
         rows = c.execute(
@@ -2977,6 +2981,8 @@ def unconfirmed_inbound(path, user, rental_path=None, stock_path=None):
         if customer_id not in customers:
             continue
         day = _date_only(row['recorded_at'])
+        if day_filter and day != day_filter:
+            continue
         scope = _pending_inbound_scope(row)
         key = (customer_id, day, scope['site_id'], scope['department'], scope['category'])
         item = grouped.get(key)
