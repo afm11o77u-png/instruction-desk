@@ -11,6 +11,7 @@ const ROOT = path.join(__dirname, '..')
 const HTML = fs.readFileSync(path.join(ROOT, 'factory-flags.html'), 'utf8')
 const CSS = fs.readFileSync(path.join(ROOT, 'factory-flags.css'), 'utf8')
 const SRC = fs.readFileSync(path.join(ROOT, 'factory-flags.js'), 'utf8')
+const HISTORY_SRC = fs.readFileSync(path.join(ROOT, 'cleaning-sort-action-history.js'), 'utf8')
 const INDEX = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
 const SWITCHER = fs.readFileSync(path.join(ROOT, 'workspace-switcher.js'), 'utf8')
 const FLOW = '履歴無し → 工場入荷 → 染み抜き → 染み抜き完了 → 修理中 → 修理完了または破損交換 → 客先'
@@ -66,6 +67,12 @@ async function openPage() {
         factory_flag: flags[barcode] || '履歴無し',
       })
     }
+    if (href.startsWith('/api/factory-flags/history')) {
+      return jsonResponse(200, { rows: [], has_more: false })
+    }
+    if (href === '/api/cleaning-sort/customers') {
+      return jsonResponse(200, { customers: [{ id: 1, name: '顧客A' }] })
+    }
     if (href === '/api/factory-flags/set' && options.method === 'POST') {
       const body = JSON.parse(options.body)
       setCalls.push(body)
@@ -78,6 +85,7 @@ async function openPage() {
     }
     throw new Error('unexpected ' + href)
   }
+  window.eval(HISTORY_SRC)
   window.eval(SRC)
   await waitForPage()
   return { window, document: window.document, flags, listed, setCalls, lookupCalls }
@@ -156,14 +164,15 @@ function selectedButton(document) {
   assert.ok(nav.indexOf('出荷') < nav.indexOf('工場フラグ'))
   assert.ok(nav.indexOf('工場フラグ') < nav.indexOf('返却済にする'))
   assert.ok(nav.indexOf('返却済にする') < nav.indexOf('バーコード削除'))
-  assert.ok(nav.indexOf('バーコード削除') < nav.indexOf('削除したデータ'))
-  assert.ok(nav.indexOf('削除したデータ') < nav.indexOf('納品書発行'))
+  assert.ok(nav.indexOf('バーコード削除') < nav.indexOf('納品書発行'))
+  assert.ok(!nav.includes('削除したデータ'))
   assert.ok(HTML.indexOf('バーコードを読む') < HTML.indexOf('工場フラグを設定する'))
   assert.ok(HTML.indexOf('工場フラグを設定する') < HTML.indexOf('作業の流れ'))
   assert.ok(HTML.indexOf('作業の流れ') < HTML.indexOf('バーコード一覧'))
-  assert.ok(HTML.includes('/factory-flags.js?v=20261230_table_fit'))
+  assert.ok(HTML.includes('/factory-flags.js?v=20261231_scan_history'))
+  assert.ok(HTML.includes('/cleaning-sort-action-history.js?v=20261231_scan_history'))
   assert.ok(HTML.includes('/factory-flags.css?v=20261229_barcode_list'))
-  assert.ok(HTML.includes('/cleaning-sort.css?v=20261231_scope_bar_pending_date'))
+  assert.ok(HTML.includes('/cleaning-sort.css?v=20261231_scope_bar_scan_history'))
   assert.ok(HTML.includes('class="cs-topbar"'))
   assert.ok(!HTML.includes('class="ff-sidebar"'))
   assert.ok(CSS.includes('.ff-heading h1{margin:0 0 10px;font-size:18px;line-height:1.3;letter-spacing:.02em;color:#2c2a27;font-weight:600}'))
@@ -184,7 +193,7 @@ function selectedButton(document) {
   assert.ok(document.querySelector('.cs-pane-side').contains(document.getElementById('ff-groups')))
   assert.strictEqual(document.querySelector('h1').textContent, '工場フラグ')
   assert.strictEqual(document.getElementById('ff-list-title').textContent, 'バーコード一覧')
-  assert.deepStrictEqual([...document.querySelectorAll('a.cs-nav-link')].map((link) => link.textContent), ['入荷', '出荷', '工場フラグ', '返却済にする', 'バーコード削除', '削除したデータ', '納品書発行'])
+  assert.deepStrictEqual([...document.querySelectorAll('a.cs-nav-link')].map((link) => link.textContent), ['入荷', '出荷', '工場フラグ', '返却済にする', 'バーコード削除', '納品書発行'])
   assert.strictEqual(document.querySelector('a.cs-nav-link[href="/factory-flags"]').getAttribute('aria-current'), 'page')
   assert.strictEqual(document.getElementById('ff-flow').textContent, FLOW)
   assert.strictEqual(document.getElementById('ff-flow').querySelector('button'), null)
@@ -313,6 +322,9 @@ function selectedButton(document) {
     if (href === '/api/me') {
       return jsonResponse(200, { user: { name: '現場担当', role: 'floor', must_change: 0 } })
     }
+    if (href.startsWith('/api/factory-flags/history')) {
+      return jsonResponse(200, { rows: [], has_more: false })
+    }
     if (href === '/api/factory-flags') {
       listStarted = true
       listSignal = options.signal || null
@@ -335,6 +347,7 @@ function selectedButton(document) {
     }
     throw new Error('unexpected ' + href)
   }
+  abortWindow.eval(HISTORY_SRC)
   abortWindow.eval(SRC)
   for (let i = 0; i < 30 && !listStarted; i += 1) await delay(10)
   assert.ok(listStarted)

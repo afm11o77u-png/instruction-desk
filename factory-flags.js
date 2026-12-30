@@ -20,6 +20,7 @@
 
   let current = null;
   let selected = '';
+  let historyApi = null;
   const pageAbort = new AbortController();
   window.addEventListener('pagehide', () => pageAbort.abort());
 
@@ -114,8 +115,39 @@
     return result;
   }
 
+  function undoCell(row) {
+    if (row.undone) return '<td class="cs-history-action cs-undone">取り消し済み</td>';
+    if (row.can_undo && row.id) {
+      return '<td class="cs-history-action"><button type="button" data-undo-id="' + esc(row.id) + '">取り消す</button></td>';
+    }
+    return '<td class="cs-history-action"></td>';
+  }
+
+  function renderHistory(rows) {
+    const wrap = $('#ff-history-wrap');
+    const empty = $('#ff-history-empty');
+    $('#ff-history-rows').innerHTML = (rows || []).map((row) => (
+      '<tr data-history-id="' + esc(row.id || '') + '" data-barcode="' + esc(row.barcode) + '">'
+      + '<td>' + esc(dash(row.barcode)) + '</td>'
+      + '<td>' + esc(dash(row.customer_name)) + '</td>'
+      + '<td>' + esc(dash(row.site_name)) + '</td>'
+      + '<td>' + esc(dash(row.department)) + '</td>'
+      + '<td>' + esc(wearerName(row.wearer_name)) + '</td>'
+      + '<td>' + esc(dash(row.product_name)) + '</td>'
+      + '<td>' + esc(dash(row.size)) + '</td>'
+      + '<td>' + esc(row.factory_flag || '履歴無し') + '</td>'
+      + '<td>' + esc(dash(row.acted_at)) + '</td>'
+      + undoCell(row)
+      + '</tr>'
+    )).join('');
+    fillCellTitles($('#ff-history-table'));
+    wrap.hidden = !rows.length;
+    empty.hidden = !!rows.length;
+  }
+
   async function loadList() {
     renderList(await api('/api/factory-flags'));
+    if (historyApi) await historyApi.reload();
   }
 
   async function lookup(barcode) {
@@ -177,6 +209,14 @@
         return;
       }
       $('#cs-user-name').textContent = payload.user.name || '';
+      historyApi = window.CleaningSortActionHistory.attach({
+        historyUrl: '/api/factory-flags/history',
+        undoUrl: '/api/factory-flags/undo',
+        signal: pageAbort.signal,
+        showMessage,
+        render: renderHistory,
+        afterUndo: loadList,
+      });
       await loadList();
       $('#ff-barcode').focus();
     } catch (error) {

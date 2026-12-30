@@ -92,7 +92,6 @@ class WorkspaceSwitcherLayoutSourceTest(unittest.TestCase):
             'factory-flags.html',
             'cleaning-sort-returns.html',
             'cleaning-sort-barcode-delete.html',
-            'cleaning-sort-deleted-data.html',
             'cleaning-sort-delivery-slips.html',
         ):
             html = (ROOT / name).read_text(encoding='utf-8')

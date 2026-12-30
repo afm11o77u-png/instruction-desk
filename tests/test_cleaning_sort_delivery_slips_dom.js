@@ -11,7 +11,7 @@ const ROOT = path.join(__dirname, '..')
 const HTML = fs.readFileSync(path.join(ROOT, 'cleaning-sort-delivery-slips.html'), 'utf8')
 const SRC = fs.readFileSync(path.join(ROOT, 'cleaning-sort-delivery-slips.js'), 'utf8')
 const CSS = fs.readFileSync(path.join(ROOT, 'cleaning-sort.css'), 'utf8')
-const NAV = ['入荷', '出荷', '工場フラグ', '返却済にする', 'バーコード削除', '削除したデータ', '納品書発行']
+const NAV = ['入荷', '出荷', '工場フラグ', '返却済にする', 'バーコード削除', '納品書発行']
 
 function jsonResponse(status, body) {
   return {
@@ -120,12 +120,13 @@ function documentFor(html) {
 
 ;(async () => {
   assert.ok(HTML.includes('href="/cleaning-sort/delivery-slips"'))
-  assert.ok(HTML.includes('/cleaning-sort.css?v=20261231_scope_bar_pending_date'))
+  assert.ok(HTML.includes('/cleaning-sort.css?v=20261231_scope_bar_scan_history'))
   assert.ok(HTML.includes('/cleaning-sort-delivery-slips.js?v=20261230_table_fit_site_flags'))
   assert.ok(CSS.includes('@page{size:A4 portrait;margin:0}'))
   assert.ok(CSS.includes('.cs-slip-vertical{'))
   const nav = HTML.slice(HTML.indexOf('<nav class="cs-nav"'), HTML.indexOf('</nav>'))
-  assert.ok(nav.indexOf('削除したデータ') < nav.indexOf('納品書発行'))
+  assert.ok(nav.indexOf('バーコード削除') < nav.indexOf('納品書発行'))
+  assert.ok(!nav.includes('削除したデータ'))
 
   const page = await openPage()
   const { document } = page
