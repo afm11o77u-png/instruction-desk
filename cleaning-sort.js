@@ -259,6 +259,8 @@
     clear.hidden = !scopeHasRange(scope);
     if (departmentClear) departmentClear.hidden = !scope.department;
     if (siteClear) siteClear.hidden = !scope.site_id;
+    const category = $('.cs-category');
+    if (category) category.hidden = scope.customer_id == null;
     const categoryValue = $('#cs-category-value');
     if (categoryValue) categoryValue.textContent = inboundCategory || 'すべて';
   }

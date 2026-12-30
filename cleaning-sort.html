@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>入荷 | クリーニング仕分け</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/cleaning-sort.css?v=20261231_scan_history">
+  <link rel="stylesheet" href="/cleaning-sort.css?v=20261231_scope_bar_scan_history">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261228_factory_flags">
   <link rel="stylesheet" href="/view-as.css?v=20261230_nav_cache">
 </head>
@@ -46,17 +46,15 @@
               <p id="cs-customer-name" class="cs-customer-name" hidden></p>
               <div class="cs-scope-picks">
                 <button type="button" id="cs-customer-pick">顧客を選ぶ</button>
-                <span class="cs-category">
+                <button type="button" id="cs-customer-clear" hidden>解除</button>
+                <button type="button" id="cs-site-pick" hidden>拠点を選ぶ</button>
+                <button type="button" id="cs-site-clear" hidden>拠点を解除</button>
+                <button type="button" id="cs-department-pick" hidden>部署を選ぶ</button>
+                <button type="button" id="cs-department-clear" hidden>部署を解除</button>
+                <span class="cs-category cs-category-end" hidden>
                   <button type="button" id="cs-category-pick" aria-haspopup="dialog">区分</button>
                   <span id="cs-category-value" class="cs-category-value">すべて</span>
                 </span>
-                <button type="button" id="cs-site-pick" hidden>拠点を選ぶ</button>
-                <button type="button" id="cs-department-pick" hidden>部署を選ぶ</button>
-              </div>
-              <div class="cs-scope-clears">
-                <button type="button" id="cs-customer-clear" hidden>解除</button>
-                <button type="button" id="cs-site-clear" hidden>拠点を解除</button>
-                <button type="button" id="cs-department-clear" hidden>部署を解除</button>
               </div>
             </div>
             <p id="cs-scope-note" class="cs-scope-note">顧客を選んでから、必要なら拠点、部署の順に選びます。選んだところまでが範囲になります。</p>
@@ -102,7 +100,7 @@
     </div>
   </div>
   <script src="/workspace-switcher.js?v=20261230_ga_subcontractors"></script>
-  <script src="/cleaning-sort.js?v=20261231_pending_inbound_date"></script>
+  <script src="/cleaning-sort.js?v=20261231_scope_bar_pending_date"></script>
   <script src="/view-as-banner.js?v=20261230_nav_cache"></script>
 </body>
 </html>
