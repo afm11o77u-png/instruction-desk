@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS records(
   site_id TEXT NOT NULL DEFAULT '',
   department TEXT NOT NULL DEFAULT '',
   scope_level TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT '',
   cancelled INTEGER NOT NULL DEFAULT 0,
   confirmed INTEGER NOT NULL DEFAULT 0,
   confirmation_id INTEGER
@@ -722,6 +723,8 @@ def _upgrade_records(conn):
         conn.execute("ALTER TABLE records ADD COLUMN department TEXT NOT NULL DEFAULT ''")
     if 'scope_level' not in columns:
         conn.execute("ALTER TABLE records ADD COLUMN scope_level TEXT NOT NULL DEFAULT ''")
+    if 'category' not in columns:
+        conn.execute("ALTER TABLE records ADD COLUMN category TEXT NOT NULL DEFAULT ''")
     if 'factory_flag_before' not in columns:
         conn.execute('ALTER TABLE records ADD COLUMN factory_flag_before TEXT')
     conn.execute('UPDATE records SET confirmed=0 WHERE confirmed IS NULL')
@@ -1426,11 +1429,12 @@ def _open_duplicate(conn, barcode, direction):
     ).fetchone()
 
 
-def _insert_record(conn, user, found, kind, now, scope_level=''):
+def _insert_record(conn, user, found, kind, now, scope_level='', category=''):
     level = scope_level if scope_level in SCOPE_LEVELS else ''
+    saved_category = _text(category) if kind == '入荷' and _text(category) in GROUP_CATEGORIES else ''
     cur = conn.execute(
-        'INSERT INTO records(barcode,direction,recorded_at,user_id,user_name,customer_id,customer_name,wearer_name,product_name,size,site_name,site_id,department,scope_level,cancelled,confirmed) '
-        'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,0)',
+        'INSERT INTO records(barcode,direction,recorded_at,user_id,user_name,customer_id,customer_name,wearer_name,product_name,size,site_name,site_id,department,scope_level,category,cancelled,confirmed) '
+        'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,0)',
         (
             found['barcode'],
             kind,
@@ -1446,6 +1450,7 @@ def _insert_record(conn, user, found, kind, now, scope_level=''):
             _text(found.get('site_id')),
             _text(found.get('department')),
             level if kind == '入荷' else '',
+            saved_category,
         ),
     )
     return conn.execute('SELECT * FROM records WHERE id=?', (cur.lastrowid,)).fetchone()
@@ -1843,7 +1848,15 @@ def _record_inbound(path, user, found, now=None, stock_path=None, desk=None):
             return payload
         site = _selectable_site(desk, user, found.get('customer_id'), found.get('site_id')) if undecided else None
         try:
-            row = _insert_record(conn, user, found, '入荷', now, _inbound_record_level(inbound_customer, site))
+            row = _insert_record(
+                conn,
+                user,
+                found,
+                '入荷',
+                now,
+                _inbound_record_level(inbound_customer, site),
+                inbound_customer.get('category'),
+            )
         except sqlite3.IntegrityError:
             existing = _open_duplicate(conn, found['barcode'], '入荷')
             if not existing:
@@ -2980,21 +2993,40 @@ def outbound_compare(path, user, rental_path=None, stock_path=None, desk=None):
         return payload
 
 
+def _pending_inbound_scope(row):
+    """入荷時の範囲。拠点・部署の記録は拠点ごと、会社単位は会社ごと。部署と区分は記録があれば分ける。"""
+    keys = row.keys()
+    level = _text(row['scope_level']) if 'scope_level' in keys else ''
+    site_id = _text(row['site_id']) if 'site_id' in keys else ''
+    site_name = _text(row['site_name']) if 'site_name' in keys else ''
+    department = _text(row['department']) if 'department' in keys else ''
+    category = _text(row['category']) if 'category' in keys else ''
+    if category not in GROUP_CATEGORIES:
+        category = ''
+    by_site = level in ('site', 'department')
+    return dict(
+        site_id=site_id if by_site else '',
+        site_name=(site_name if site_id else '') if by_site else '',
+        department=department,
+        category=category,
+    )
+
+
 def unconfirmed_inbound(path, user, rental_path=None, stock_path=None):
-    """未確定の入荷を顧客と入荷日ごとに集計する。顧客は顧客選択と同じ範囲に限る。"""
+    """未確定の入荷を会社、入荷時の範囲、入荷日ごとに集計する。顧客は顧客選択と同じ範囲に限る。"""
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
     customers = {item['id']: item['name'] for item in list_customers(stock_path, user)['customers']}
     with closing(_connect(path)) as c:
         rows = c.execute(
-            "SELECT barcode, customer_id, recorded_at FROM records "
+            "SELECT * FROM records "
             "WHERE cancelled=0 AND confirmed=0 AND direction='入荷' ORDER BY id"
         ).fetchall()
     codes = list(dict.fromkeys(_text(row['barcode']) for row in rows))
     units = {}
     for start in range(0, len(codes), 500):
         units.update(_units_by_barcodes(rental_path, codes[start:start + 500]))
-    counts = Counter()
+    grouped = {}
     for row in rows:
         unit = units.get(_text(row['barcode']))
         customer_id = _int_or_none(unit.get('customer_id')) if unit else None
@@ -3002,12 +3034,35 @@ def unconfirmed_inbound(path, user, rental_path=None, stock_path=None):
             customer_id = _int_or_none(row['customer_id'])
         if customer_id not in customers:
             continue
-        counts[(customer_id, _date_only(row['recorded_at']))] += 1
-    result = [
-        dict(customer_id=customer_id, customer_name=customers[customer_id], count=count, inbound_date=day)
-        for (customer_id, day), count in counts.items()
-    ]
-    result.sort(key=lambda item: (item['inbound_date'], item['customer_name'], item['customer_id']))
+        day = _date_only(row['recorded_at'])
+        scope = _pending_inbound_scope(row)
+        key = (customer_id, day, scope['site_id'], scope['department'], scope['category'])
+        item = grouped.get(key)
+        if item is None:
+            grouped[key] = dict(
+                customer_id=customer_id,
+                customer_name=customers[customer_id],
+                site_id=scope['site_id'],
+                site_name=scope['site_name'],
+                department=scope['department'],
+                category=scope['category'],
+                count=1,
+                inbound_date=day,
+            )
+            continue
+        item['count'] += 1
+        if not item['site_name'] and scope['site_name']:
+            item['site_name'] = scope['site_name']
+    result = list(grouped.values())
+    result.sort(key=lambda item: (
+        item['inbound_date'],
+        item['customer_name'],
+        item['site_name'],
+        item['department'],
+        item['category'],
+        item['customer_id'],
+        item['site_id'],
+    ))
     return dict(rows=result)
 
 
