@@ -910,10 +910,10 @@ class CleaningSortTest(unittest.TestCase):
         self.assertLess(outbound.index('id="cs-scan-heading"'), outbound.index('cs-scan-card'))
         self.assertLess(outbound.index('id="cs-scan-heading"'), outbound.index('class="cs-scan-top"'))
         self.assertNotIn('出荷処理', html)
-        self.assertIn('/cleaning-sort.css?v=20261230_inbound_category', html)
-        self.assertIn('/cleaning-sort.css?v=20261230_inbound_category', outbound)
-        self.assertIn('/cleaning-sort.js?v=20261230_inbound_category', html)
-        self.assertIn('/cleaning-sort.js?v=20261230_inbound_category', outbound)
+        self.assertIn('/cleaning-sort.css?v=20261231_pending_inbound_scope', html)
+        self.assertIn('/cleaning-sort.css?v=20261231_pending_inbound_scope', outbound)
+        self.assertIn('/cleaning-sort.js?v=20261231_pending_inbound_scope', html)
+        self.assertIn('/cleaning-sort.js?v=20261231_pending_inbound_scope', outbound)
         self.assertIn('id="cs-barcode"', html)
         self.assertIn('id="cs-barcode"', outbound)
         self.assertIn('<span class="cs-sr-only">バーコード</span>', html)
@@ -1508,6 +1508,123 @@ class CleaningSortTest(unittest.TestCase):
         self.assertEqual(listed(), [])
         with self.assertRaises(PermissionError):
             cleaning_sort.unconfirmed_inbound(self.sort, dict(self.floor, must_change=1), self.rental, self.stock)
+
+    def pending_inbound_rows(self):
+        return cleaning_sort.unconfirmed_inbound(self.sort, self.floor, self.rental, self.stock)['rows']
+
+    def stored_category(self, barcode):
+        with sqlite3.connect(self.sort) as conn:
+            row = conn.execute(
+                "SELECT category FROM records WHERE barcode=? AND direction='入荷' AND cancelled=0 AND confirmed=0",
+                (barcode,),
+            ).fetchone()
+        return row[0] if row else None
+
+    def test_unconfirmed_inbound_groups_by_inbound_scope(self):
+        self.add_second_site()
+        sapporo_sales = self.setup_in_use(barcode='UNIT001', site_id='site1', department='営業')
+        sapporo_make = self.setup_in_use(barcode='UNIT002', wearer_name='着用者B', employee_code='EMP02', site_id='site1', department='製造')
+        asahikawa = self.setup_in_use(barcode='UNIT003', wearer_name='着用者C', employee_code='EMP03', site_id='site1b', department='営業')
+        company_a = self.setup_in_use(barcode='UNIT004', wearer_name='着用者E', employee_code='EMP05', site_id='site1', department='営業')
+        company_b = self.setup_in_use(barcode='UNITS2', wearer_name='着用者S', employee_code='EMP06', site_id='site1b', department='製造')
+        company_plain_a = self.setup_in_use(barcode='UNIT005', wearer_name='着用者F', employee_code='EMP08', site_id='site1')
+        company_plain_b = self.setup_in_use(barcode='UNIT006', wearer_name='着用者G', employee_code='EMP09', site_id='site1b')
+
+        self.select_customer(1)
+        cleaning_sort.select_inbound_site(self.sort, self.floor, 'site1', self.stock, self.desk_conn)
+        cleaning_sort.select_inbound_department(self.sort, self.floor, '営業', self.stock, self.desk_conn, self.rental)
+        self.record('入荷', sapporo_sales['barcode'], recorded_date='2026-12-01')
+        cleaning_sort.select_inbound_department(self.sort, self.floor, '製造', self.stock, self.desk_conn, self.rental)
+        self.record('入荷', sapporo_make['barcode'], recorded_date='2026-12-01')
+        cleaning_sort.select_inbound_site(self.sort, self.floor, 'site1b', self.stock, self.desk_conn)
+        self.record('入荷', asahikawa['barcode'], recorded_date='2026-12-01')
+
+        self.clear_customer()
+        self.select_customer(1)
+        self.record('入荷', company_a['barcode'], recorded_date='2026-12-01')
+        self.record('入荷', company_b['barcode'], recorded_date='2026-12-01')
+        self.record('入荷', company_plain_a['barcode'], recorded_date='2026-12-01')
+        self.record('入荷', company_plain_b['barcode'], recorded_date='2026-12-01')
+
+        listed = [
+            (row['customer_name'], row['site_name'], row['department'], row['category'], row['count'], row['inbound_date'])
+            for row in self.pending_inbound_rows()
+        ]
+        self.assertEqual(listed, [
+            ('顧客A', '', '', '', 2, '2026-12-01'),
+            ('顧客A', '', '営業', '', 1, '2026-12-01'),
+            ('顧客A', '', '製造', '', 1, '2026-12-01'),
+            ('顧客A', '旭川店', '営業', '', 1, '2026-12-01'),
+            ('顧客A', '札幌店', '営業', '', 1, '2026-12-01'),
+            ('顧客A', '札幌店', '製造', '', 1, '2026-12-01'),
+        ])
+        company_rows = [row for row in self.pending_inbound_rows() if not row['site_id']]
+        self.assertEqual(sorted((row['department'], row['count']) for row in company_rows), [('', 2), ('営業', 1), ('製造', 1)])
+        self.assertTrue(all(row['site_name'] == '' for row in company_rows))
+
+    def test_inbound_saves_selected_category_and_groups_legacy_blank(self):
+        rental_item = self.setup_in_use(barcode='UNIT001', service_type='レンタル')
+        lease_item = self.setup_in_use(barcode='UNIT002', wearer_name='着用者B', employee_code='EMP02', service_type='リース')
+        legacy = self.setup_in_use(barcode='UNIT003', wearer_name='着用者C', employee_code='EMP03', service_type='レンタル')
+
+        self.select_category('レンタル')
+        recorded = self.record('入荷', rental_item['barcode'], recorded_date='2026-12-02')
+        self.assertTrue(recorded['stored'])
+        self.assertEqual(self.stored_category('UNIT001'), 'レンタル')
+        self.select_category('リース')
+        self.record('入荷', lease_item['barcode'], recorded_date='2026-12-02')
+        self.assertEqual(self.stored_category('UNIT002'), 'リース')
+        self.select_category('すべて')
+        self.record('入荷', legacy['barcode'], recorded_date='2026-12-02')
+        self.assertEqual(self.stored_category('UNIT003'), '')
+
+        with sqlite3.connect(self.sort) as conn:
+            conn.execute("UPDATE records SET category='' WHERE barcode='UNIT003'")
+            conn.commit()
+        listed = [
+            (row['category'], row['count'], row['inbound_date'])
+            for row in self.pending_inbound_rows()
+        ]
+        self.assertEqual(listed, [
+            ('', 1, '2026-12-02'),
+            ('リース', 1, '2026-12-02'),
+            ('レンタル', 1, '2026-12-02'),
+        ])
+        self.assertEqual(self.stored_category('UNIT003'), '')
+
+        old = self.root / 'legacy_category.sqlite3'
+        with sqlite3.connect(old) as conn:
+            conn.executescript("""
+            CREATE TABLE records(
+              id INTEGER PRIMARY KEY,
+              barcode TEXT NOT NULL,
+              direction TEXT NOT NULL,
+              recorded_at TEXT NOT NULL,
+              user_id INTEGER,
+              user_name TEXT NOT NULL,
+              customer_id INTEGER,
+              customer_name TEXT NOT NULL DEFAULT '',
+              wearer_name TEXT NOT NULL DEFAULT '',
+              product_name TEXT NOT NULL DEFAULT '',
+              size TEXT NOT NULL DEFAULT '',
+              site_name TEXT NOT NULL DEFAULT '',
+              site_id TEXT NOT NULL DEFAULT '',
+              department TEXT NOT NULL DEFAULT '',
+              scope_level TEXT NOT NULL DEFAULT '',
+              cancelled INTEGER NOT NULL DEFAULT 0,
+              confirmed INTEGER NOT NULL DEFAULT 0
+            );
+            INSERT INTO records(barcode,direction,recorded_at,user_id,user_name,customer_id,customer_name,wearer_name,product_name,size,site_name,site_id,department,scope_level,cancelled,confirmed)
+            VALUES('UNIT001','入荷','2026-12-02 10:00:00',2,'現場担当',1,'顧客A','着用者A','白衣','M','札幌店','site1','営業','customer',0,0);
+            """)
+        cleaning_sort.initialize(old, self.rental)
+        with sqlite3.connect(old) as conn:
+            columns = {row[1] for row in conn.execute('PRAGMA table_info(records)')}
+            saved = conn.execute("SELECT category FROM records WHERE barcode='UNIT001'").fetchone()[0]
+        self.assertIn('category', columns)
+        self.assertEqual(saved, '')
+        legacy_rows = cleaning_sort.unconfirmed_inbound(old, self.floor, self.rental, self.stock)['rows']
+        self.assertEqual([(row['category'], row['count'], row['site_name'], row['department']) for row in legacy_rows], [('', 1, '', '営業')])
 
     def test_outbound_compare_without_inbound_is_not_matched(self):
         first = self.setup_in_use(barcode='UNIT001')
