@@ -2,10 +2,16 @@
 import json
 import sqlite3
 import tempfile
+import threading
 import unittest
+from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 import cleaning_sort
+import server
 import web_requests
 from rental_management import rental_fees as fees
 from rental_management import service as rental
@@ -253,6 +259,176 @@ class CleaningSortExchangeTest(unittest.TestCase):
         with sqlite3.connect(self.sort) as conn:
             count = conn.execute('SELECT COUNT(*) FROM exchanges').fetchone()[0]
         self.assertEqual(count, 0)
+
+    def test_cancel_after_confirm_is_rejected(self):
+        item = self.setup_in_use()
+        self.record('入荷', item['barcode'])
+        pending = self.accept(item['barcode'])
+        cleaning_sort.confirm(self.sort, self.floor, 1, self.rental, self.stock, self.desk_conn)
+        with self.assertRaises(ValueError) as locked:
+            cleaning_sort.cancel_exchange(self.sort, self.rental, self.floor, pending['id'])
+        self.assertEqual(str(locked.exception), cleaning_sort.EXCHANGE_CONFIRMED_LOCKED)
+        loan = self.loan_row(item['loan'])
+        unit = self.unit_row(item['barcode'])
+        self.assertTrue(loan['returned_date'])
+        self.assertEqual(int(unit['unreturned'] or 0), 0)
+        listed = cleaning_sort.list_exchanges(self.sort, self.floor)['rows']
+        self.assertEqual(listed[0]['status'], '交換待ち')
+
+    def test_confirm_counts_exchange_without_inbound_once(self):
+        item = self.setup_in_use()
+        pending = self.accept(item['barcode'])
+        confirmed = cleaning_sort.confirm(self.sort, self.floor, 1, self.rental, self.stock, self.desk_conn)
+        self.assertEqual(confirmed['confirmation']['inbound_count'], 0)
+        self.assertEqual(confirmed['confirmation']['outbound_count'], 0)
+        self.assertEqual(confirmed['confirmation']['exchange_count'], 1)
+        self.assertEqual(confirmed['confirmation']['exchanges'], [
+            dict(old_barcode=item['barcode'], new_barcode='', status='交換待ち'),
+        ])
+        with self.assertRaises(ValueError):
+            cleaning_sort.confirm(self.sort, self.floor, 1, self.rental, self.stock, self.desk_conn)
+        saved = cleaning_sort.confirmations(self.sort)
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(saved[0]['exchange_count'], 1)
+        self.assertEqual(saved[0]['exchanges'][0]['old_barcode'], pending['old_barcode'])
+
+    def add_pants(self):
+        with sqlite3.connect(self.stock) as stock:
+            stock.execute("INSERT INTO products VALUES(2, 'A02', 'ズボン', '紺', 1, NULL, '制服')")
+            stock.execute("INSERT INTO product_sizes VALUES(2, 2, 'M', 1)")
+            stock.execute("INSERT INTO customer_products VALUES(11, 1, 2, '', 1)")
+            stock.commit()
+        self.data['products'].append(dict(id=2, code='A02', name='ズボン', color='紺', sizes=['M']))
+        self.data['handles'].append(dict(id=11, customer_id=1, product_id=2, embroidery=''))
+
+    def setup_pants(self, barcode, employee_code):
+        contract = self.save_id(dict(
+            entity='contract', customer_id=1, name='ズボン契約', kind='個人レンタル',
+            start_date='2026-01-01', end_date='', active=True, service_type='レンタル',
+            lines=[dict(customer_product_id=11, quantity=3)],
+        ))
+        wearer = self.save_id(dict(
+            entity='wearer', customer_id=1, employee_code=employee_code, name='着用者P',
+            status='在籍', contract_id=contract, site_id='site1', department='営業',
+            service_start_date='2026-01-01',
+        ))
+        unit = self.save_id(dict(
+            entity='unit', customer_id=1, barcode=barcode, customer_product_id=11,
+            size='M', status='待機', inseam_cm=72,
+        ))
+        loan = self.save_id(dict(
+            entity='loan', action='issue', unit_id=unit, wearer_id=wearer,
+            contract_id=contract, issued_date='2026-11-01',
+        ))
+        return dict(contract=contract, wearer=wearer, unit=unit, loan=loan, barcode=barcode)
+
+    def test_unrelated_product_keeps_count_match_when_exchange_pending(self):
+        self.add_pants()
+        shirt = self.setup_in_use(barcode='UNIT001')
+        pants_in = self.setup_pants('UNITP01', 'PANTS1')
+        pants_out = self.setup_pants('UNITP02', 'PANTS2')
+        self.record('入荷', shirt['barcode'])
+        self.record('入荷', pants_in['barcode'])
+        self.accept(shirt['barcode'])
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        cleaning_sort.set_outbound_level(self.sort, self.floor, 'customer', self.stock)
+        self.record('出荷', pants_out['barcode'])
+        status = cleaning_sort.match_customers(self.sort, self.rental, self.stock, self.desk_conn)['customers'][0]
+        products = {row['product_name']: row for row in status['products']}
+        self.assertTrue(products['白衣']['matched'])
+        self.assertEqual(products['ズボン']['inbound_count'], 1)
+        self.assertEqual(products['ズボン']['outbound_count'], 1)
+        self.assertTrue(products['ズボン']['matched'])
+        self.assertTrue(cleaning_sort._count_products_from_rows(
+            [
+                dict(direction='入荷', barcode='UNITP01', product_name='ズボン'),
+                dict(direction='出荷', barcode='UNITP02', product_name='ズボン'),
+            ],
+            [dict(old_barcode='UNIT001', new_barcode='')],
+        )[0]['matched'])
+
+
+class CleaningSortExchangeHttpTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.sort = self.root / 'cleaning_sort.sqlite3'
+        self.rental = self.root / 'rental.sqlite3'
+        self.stock = self.root / 'stock.sqlite3'
+        self.desk = self.root / 'desk.sqlite3'
+        cleaning_sort.initialize(self.sort)
+        rental.initialize(self.rental)
+        with sqlite3.connect(self.stock) as stock:
+            stock.executescript("""
+            CREATE TABLE customers(id INTEGER, name TEXT, active INTEGER, kana TEXT DEFAULT '');
+            INSERT INTO customers(id, name, active) VALUES(1, '顧客A', 1);
+            """)
+        with sqlite3.connect(self.desk) as desk:
+            web_requests.schema(desk)
+
+        class Handler(server.Handler):
+            def session_user(self, c, apply_view_as=True):
+                role = self.headers.get('X-Test-Role')
+                if not role:
+                    return None
+                user = dict(id=1, name='検証者', role=role, manage=0, must_change=0)
+                if self.headers.get('X-Test-Factory'):
+                    user['factory_auth_code'] = self.headers.get('X-Test-Factory')
+                return user
+
+            def log_message(self, *args):
+                pass
+
+        self.http = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.host = '127.0.0.1:' + str(self.http.server_address[1])
+        self.url = 'http://' + self.host
+        self.patches = [
+            patch.object(server, 'DB', str(self.desk)),
+            patch.object(server, 'STOCK_DB', str(self.stock)),
+            patch.object(server, 'RENTAL_DB', str(self.rental)),
+            patch.object(server, 'CLEANING_SORT_DB', str(self.sort)),
+            patch.object(server, 'ALLOWED_HOSTS', {self.host}),
+            patch.object(server, 'ALLOWED_ORIGINS', {self.url}),
+        ]
+        for item in self.patches:
+            item.start()
+        self.thread = threading.Thread(target=self.http.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.http.shutdown()
+        self.http.server_close()
+        for item in self.patches:
+            item.stop()
+        self.temp.cleanup()
+
+    def request(self, path, body=None, factory=False):
+        headers = {'X-Test-Role': 'floor'}
+        if factory:
+            headers['X-Test-Factory'] = 'F001'
+        if body is not None:
+            headers['Content-Type'] = 'application/json'
+            headers['X-Desk-Request'] = '1'
+        req = Request(
+            self.url + path,
+            data=json.dumps(body).encode() if body is not None else None,
+            headers=headers,
+        )
+        try:
+            with urlopen(req, timeout=5) as response:
+                return response.status, response.read()
+        except HTTPError as err:
+            return err.code, err.read()
+
+    def test_subcontractor_cannot_list_or_cancel_exchanges(self):
+        source = Path(server.__file__).read_text(encoding='utf-8')
+        allow = source[source.index("if subcontractors.is_subcontractor_user(user)"):source.index("if path=='/cleaning-sort':")]
+        self.assertNotIn('/api/cleaning-sort/exchanges', allow)
+        self.assertNotIn('/api/cleaning-sort/exchange-cancel', allow)
+        self.assertEqual(self.request('/api/cleaning-sort/exchanges')[0], 200)
+        self.assertEqual(self.request('/api/cleaning-sort/exchanges', factory=True)[0], 403)
+        self.assertEqual(self.request('/api/cleaning-sort/exchanges', {'barcode': 'UNIT001', 'page': '出荷'}, factory=True)[0], 403)
+        self.assertEqual(self.request('/api/cleaning-sort/exchange-cancel', {'id': 1}, factory=True)[0], 403)
 
 
 if __name__ == '__main__':

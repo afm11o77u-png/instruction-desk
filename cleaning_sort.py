@@ -40,6 +40,7 @@ EXCHANGE_ALREADY_ISSUED = 'すでに発行済みです'
 EXCHANGE_NOT_PENDING = '交換待ちではありません。'
 EXCHANGE_ISSUED_LOCKED = '発行済みの交換は取り消せません。'
 EXCHANGE_LATER_ACTION = 'この番号はそのあと別の操作があったため、取り消せません。'
+EXCHANGE_CONFIRMED_LOCKED = '確定済みの交換は取り消せません。'
 EXCHANGE_CANCEL_CONFIRM = 'この交換を取り消しますか？'
 EXCHANGE_PAGES = ('入荷', '出荷')
 SCOPE_LEVELS = ('customer', 'site', 'department')
@@ -2996,6 +2997,17 @@ def _empty_outbound_compare():
     )
 
 
+def _exchanges_for_product(barcodes, exchanges):
+    codes = {_text(code) for code in barcodes or [] if _text(code)}
+    related = []
+    for item in exchanges or []:
+        old = _text(item.get('old_barcode'))
+        new = _text(item.get('new_barcode'))
+        if (old and old in codes) or (new and new in codes):
+            related.append(item)
+    return related
+
+
 def _count_products_from_rows(rows, exchanges=None):
     inbound_rows = [row for row in rows if row['direction'] == '入荷']
     outbound_rows = [row for row in rows if row['direction'] == '出荷']
@@ -3014,6 +3026,10 @@ def _count_products_from_rows(rows, exchanges=None):
     for name in sorted(products):
         inbound = products[name]['inbound']
         outbound = products[name]['outbound']
+        related = _exchanges_for_product(
+            products[name]['inbound_barcodes'] + products[name]['outbound_barcodes'],
+            exchanges,
+        )
         product_rows.append(dict(
             product_name=name,
             inbound_count=inbound,
@@ -3021,8 +3037,8 @@ def _count_products_from_rows(rows, exchanges=None):
             matched=_matched_after_exchanges(
                 products[name]['inbound_barcodes'],
                 products[name]['outbound_barcodes'],
-                exchanges,
-            ) if exchanges else inbound == outbound,
+                related,
+            ) if related else inbound == outbound,
         ))
     return product_rows
 
@@ -3055,11 +3071,12 @@ def _compare_from_rows(rows, exchanges=None):
     for name in sorted(products):
         inbound = products[name]['inbound']
         outbound = products[name]['outbound']
+        related = _exchanges_for_product(inbound + outbound, exchanges)
         product_rows.append(dict(
             product_name=name,
             inbound_count=len(inbound),
             outbound_count=len(outbound),
-            matched=_matched_after_exchanges(inbound, outbound, exchanges) if exchanges else _barcodes_matched(inbound, outbound),
+            matched=_matched_after_exchanges(inbound, outbound, related) if related else _barcodes_matched(inbound, outbound),
         ))
     matched = (
         _matched_after_exchanges(inbound_barcodes, outbound_barcodes, exchanges)
@@ -3309,6 +3326,13 @@ def confirm(path, user, customer_id, rental_path=None, stock_path=None, desk=Non
             conn.execute(
                 'UPDATE exchanges SET confirmation_id=?, replacement_shipped=CASE WHEN ?=1 THEN 1 ELSE replacement_shipped END WHERE id=?',
                 (confirmation_id, shipped, item['exchange_id']),
+            )
+        if outbound_barcodes:
+            placeholders = ','.join('?' for _ in outbound_barcodes)
+            conn.execute(
+                f'UPDATE exchanges SET replacement_shipped=1 WHERE cancelled=0 AND customer_id=? '
+                f'AND IFNULL(replacement_shipped,0)=0 AND new_barcode IN ({placeholders})',
+                (ident, *sorted(outbound_barcodes)),
             )
         conn.execute('COMMIT')
         confirmation = conn.execute('SELECT * FROM confirmations WHERE id=?', (confirmation_id,)).fetchone()
@@ -4434,23 +4458,18 @@ def deleted_data(path, user, month=None, customer_id=None):
 
 
 def _exchanges_for_confirmation(conn, customer_id, open_rows):
-    barcodes = {_text(row['barcode']) for row in open_rows or []}
-    outbound = {_text(row['barcode']) for row in open_rows or [] if row['direction'] == '出荷'}
     matched = []
+    seen = set()
     for row in conn.execute(
-        'SELECT * FROM exchanges WHERE cancelled=0 AND customer_id=? ORDER BY id',
-        (customer_id,),
+        'SELECT * FROM exchanges WHERE cancelled=0 AND customer_id=? AND confirmation_id IS NULL '
+        'AND status IN (?, ?) ORDER BY id',
+        (customer_id, EXCHANGE_PENDING, EXCHANGE_ISSUED),
     ):
         item = dict(row)
-        old = _text(item.get('old_barcode'))
-        new = _text(item.get('new_barcode'))
-        shipped = int(item.get('replacement_shipped') or 0)
-        if shipped:
+        if item['id'] in seen:
             continue
-        if item.get('confirmation_id') and not (new and new in outbound):
-            continue
-        if old in barcodes or (new and new in outbound):
-            matched.append(item)
+        seen.add(item['id'])
+        matched.append(item)
     return matched
 
 
@@ -4697,6 +4716,8 @@ def cancel_exchange(path, rental_path, user, exchange_id):
         row = conn.execute('SELECT * FROM exchanges WHERE id=?', (ident,)).fetchone()
         if not row or int(row['cancelled'] or 0):
             raise ValueError(EXCHANGE_NOT_PENDING)
+        if row['confirmation_id']:
+            raise ValueError(EXCHANGE_CONFIRMED_LOCKED)
         if _text(row['status']) == EXCHANGE_ISSUED or _text(row['new_barcode']):
             raise ValueError(EXCHANGE_ISSUED_LOCKED)
         if _text(row['status']) != EXCHANGE_PENDING:

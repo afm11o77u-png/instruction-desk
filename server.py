@@ -1195,7 +1195,6 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             if subcontractors.is_subcontractor_user(user) and path not in subcontractors.FACTORY_PAGE_PATHS and path not in subcontractors.FACTORY_API_GET and path not in (
                 '/api/cleaning-sort/record','/api/cleaning-sort/cancel','/api/cleaning-sort/confirm',
                 '/api/cleaning-sort/group-inbound','/api/cleaning-sort/inbound-customer','/api/cleaning-sort/outbound-customer',
-                '/api/cleaning-sort/exchanges','/api/cleaning-sort/exchange-cancel',
             ):
                 if path in ('/cleaning-sort','/cleaning-sort/outbound','/factory-flags','/cleaning-sort/returns','/cleaning-sort/barcode-delete','/cleaning-sort/deleted-data','/cleaning-sort/delivery-slips'):
                     return self.reply(403, 'この画面は利用できません。', 'text/plain; charset=utf-8')
