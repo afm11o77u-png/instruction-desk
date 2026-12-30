@@ -47,7 +47,7 @@ class DeskAdminSwitcherSourceTest(unittest.TestCase):
         self.assertNotIn('syncDeskSettings', account)
         self.assertIn('/account.js?v=20261230_ga_subcontractors', index)
         self.assertIn('/account.css?v=20261230_ga_subcontractors', index)
-        self.assertIn('/users-admin.js?v=20261230_ga_subcontractors', index)
+        self.assertIn('/users-admin.js?v=20261230_ga_accounts_fit', index)
         self.assertIn('/workspace-switcher.js?v=20261230_ga_subcontractors', index)
 
     def test_server_permissions_unchanged(self):

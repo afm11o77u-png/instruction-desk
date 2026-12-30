@@ -42,6 +42,23 @@
     )).join('');
   }
 
+  function accountsTable(kind) {
+    return gaInline ? `<table class="ga-accounts-table ga-accounts-${kind}">` : '<table>';
+  }
+
+  function fillAccountsCellTitles() {
+    if (!gaInline) return;
+    dialog().querySelectorAll('.tablewrap th, .tablewrap td').forEach((cell) => {
+      if (cell.querySelector('input,select,textarea,button')) {
+        cell.removeAttribute('title');
+        return;
+      }
+      const text = String(cell.textContent || '').replace(/\s+/g, ' ').trim();
+      if (text) cell.title = text;
+      else cell.removeAttribute('title');
+    });
+  }
+
   function employeeRows(users) {
     return users.map((u) => {
       const locked = u.role === 'owner' || u.id === currentUser.id || (currentUser.role !== 'owner' && u.manage);
@@ -56,7 +73,7 @@
 <h3>利用者を追加</h3>
 <form id="createuser" class="grid"><label>ログインID（メールアドレス）<input name="login" type="email" maxlength="80" placeholder="現場の作業者は空欄で氏名だけ"></label><label>氏名<input name="name" required maxlength="80"></label><label>業務権限<select name="role"><option value="sales">営業</option><option value="floor" selected>現場</option><option value="floor2">現場２</option><option value="floor3">現場３</option><option value="warehouse">倉庫担当</option></select></label>${currentUser.role === 'owner' ? '<label class="checklabel"><input type="checkbox" name="admin">管理者</label><label class="checklabel"><input type="checkbox" name="sales_manager">営業管理者</label>' : ''}<button class="primary" type="submit">追加</button></form>
 <h3>登録済みの利用者</h3>
-<div class="tablewrap"><table><thead><tr><th>ID / 氏名</th><th>業務権限</th><th>管理者</th><th>営業管理者</th><th>マーク管理</th><th>利用状態</th><th>操作</th></tr></thead><tbody>${employeeRows(users)}</tbody></table></div>
+<div class="tablewrap">${accountsTable('employees')}<thead><tr><th>ID / 氏名</th><th>業務権限</th><th>管理者</th><th>営業管理者</th><th>マーク管理</th><th>利用状態</th><th>操作</th></tr></thead><tbody>${employeeRows(users)}</tbody></table></div>
 <details><summary>利用者管理・ログインの履歴（最新200件）</summary>${logs.map((x) => `<p>${esc(x.at)}　${esc(x.actor)}<br>${esc(x.action)} ／ ${esc(x.target)}</p>`).join('') || '<p>履歴はありません。</p>'}</details>`;
   }
 
@@ -64,7 +81,7 @@
     return `<button type="button" id="customer-new">顧客IDを追加</button>
 <label>一覧を検索<input id="customer-search" placeholder="顧客名・担当者名・メールアドレス"></label>
 <p id="customer-message" role="status"></p>
-<div class="tablewrap"><table><thead><tr><th>顧客</th><th>担当者</th><th>ログインID（メール）</th><th>通知先</th><th>状態</th><th>操作</th></tr></thead><tbody id="customer-rows"></tbody></table></div>
+<div class="tablewrap">${accountsTable('customers')}<thead><tr><th>顧客</th><th>担当者</th><th>ログインID（メール）</th><th>通知先</th><th>状態</th><th>操作</th></tr></thead><tbody id="customer-rows"></tbody></table></div>
 <dialog id="customer-editor"><form id="customer-form"><h2 id="customer-title"></h2>
 <label>顧客<select name="customer_id" required></select></label>
 <label>担当者名<input name="name" maxlength="80" required></label>
@@ -93,10 +110,10 @@
 <label>ファイル<input id="importauthfile" name="file" type="file" accept=".csv,.txt,.xlsx"></label>
 <button type="submit">プレビュー</button></form>
 <div id="importpreview" hidden>
-<div class="tablewrap"><table><thead><tr><th>取り込む</th><th>認証コード</th></tr></thead><tbody id="importpreviewrows"></tbody></table></div>
+<div class="tablewrap">${accountsTable('import')}<thead><tr><th>取り込む</th><th>認証コード</th></tr></thead><tbody id="importpreviewrows"></tbody></table></div>
 <button type="button" id="importauthgo">取り込む</button></div>
 <h3>登録済みの下請け先</h3>
-<div class="tablewrap"><table><thead><tr><th>工場名</th><th>認証コード</th><th>ログインID</th><th>権限</th><th>利用状態</th><th>操作</th></tr></thead><tbody>${rows.map((row) => `<tr data-sub="${row.id}">
+<div class="tablewrap">${accountsTable('subcontractors')}<thead><tr><th>工場名</th><th>認証コード</th><th>ログインID</th><th>権限</th><th>利用状態</th><th>操作</th></tr></thead><tbody>${rows.map((row) => `<tr data-sub="${row.id}">
 <td><input data-field="name" value="${esc(row.name)}" maxlength="80" aria-label="${esc(row.auth_code)}の工場名"></td>
 <td><input data-field="auth_code" value="${esc(row.auth_code)}" maxlength="80" aria-label="${esc(row.auth_code)}の認証コード"></td>
 <td><input data-field="login" value="${esc(row.login)}" maxlength="80" autocomplete="off" aria-label="${esc(row.auth_code)}のログインID"></td>
@@ -181,6 +198,7 @@
     $('#customer-rows').querySelectorAll('button').forEach((b) => {
       b.onclick = () => openCustomer(customerState.accounts.find((a) => a.id === +(b.dataset.edit || b.dataset.reset)), b.dataset.reset ? 'reset' : 'update');
     });
+    fillAccountsCellTitles();
   }
 
   function openCustomer(account, action) {
@@ -262,6 +280,7 @@
     $('#importpreviewrows').innerHTML = importPreview.map((row, index) => (
       `<tr><td><input type="checkbox" data-import-index="${index}" ${row.excluded ? '' : 'checked'}></td><td>${esc(row.auth_code || '（空欄）')}</td></tr>`
     )).join('');
+    fillAccountsCellTitles();
   }
 
   function bindSubcontractors(rows) {
@@ -348,6 +367,7 @@
     if (currentTab === 'employees') bindEmployees(users);
     if (currentTab === 'customers') await bindCustomers();
     if (currentTab === 'subcontractors') bindSubcontractors(subs.rows || []);
+    fillAccountsCellTitles();
   }
 
   window.openUserManagement = openUserManagement;

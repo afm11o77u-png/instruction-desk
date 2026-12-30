@@ -352,7 +352,7 @@ async function testAccountsPageScroll() {
   const content = ga.document.getElementById('ga-content')
   const accounts = ga.document.createElement('section')
   accounts.id = 'accounts'
-  accounts.innerHTML = '<div class="dialoghead"><h2>利用者管理</h2></div><div class="accountpad"><div id="usertabbody"><div class="tablewrap"><table><tbody><tr><td>行</td></tr></tbody></table></div></div></div>'
+  accounts.innerHTML = '<div class="dialoghead"><h2>利用者管理</h2></div><div class="accountpad"><div id="usertabbody"><div class="tablewrap"><table class="ga-accounts-table ga-accounts-employees"><thead><tr><th>ID / 氏名</th><th>業務権限</th><th>管理者</th><th>営業管理者</th><th>マーク管理</th><th>利用状態</th><th>操作</th></tr></thead><tbody><tr><td>行</td><td>営業</td><td></td><td></td><td></td><td>有効</td><td></td></tr></tbody></table></div></div></div>'
   content.append(accounts)
   assertNoInnerVerticalScroll(ga, accounts, '総合管理 #accounts')
   assertNoInnerVerticalScroll(ga, accounts.querySelector('.accountpad'), '総合管理 .accountpad')
@@ -361,7 +361,15 @@ async function testAccountsPageScroll() {
   assertNoInnerVerticalScroll(ga, wrap, '総合管理 .tablewrap')
   const wrapStyle = ga.getComputedStyle(wrap)
   const overflowX = String(wrapStyle.overflowX || wrapStyle.overflow || '').trim().toLowerCase()
-  assert.ok(overflowX === 'auto' || overflowX === 'scroll', `総合管理の表は横スクロールを残す overflow-x=${wrapStyle.overflowX || wrapStyle.overflow}`)
+  assert.ok(overflowX !== 'auto' && overflowX !== 'scroll', `総合管理の表は横スクロールしない overflow-x=${wrapStyle.overflowX || wrapStyle.overflow}`)
+  const table = wrap.querySelector('table')
+  const tableStyle = ga.getComputedStyle(table)
+  assert.strictEqual(String(tableStyle.tableLayout || '').trim().toLowerCase(), 'fixed', `総合管理の表 table-layout=${tableStyle.tableLayout}`)
+  const nameInput = ga.document.createElement('input')
+  nameInput.setAttribute('data-field', 'name')
+  table.querySelector('td').append(nameInput)
+  const nameStyle = ga.getComputedStyle(nameInput)
+  assert.ok(String(nameStyle.minWidth || '').trim() === '0px' || String(nameStyle.minWidth || '').trim() === '0', `総合管理の氏名欄 min-width=${nameStyle.minWidth}`)
 
   const deskDom = new JSDOM('<!doctype html><html><body class="authenticated"><dialog id="accounts"><div class="dialoghead"><h2>利用者管理</h2></div><div class="accountpad"><div class="tablewrap"><table><tbody><tr><td>行</td></tr></tbody></table></div></div></dialog><div class="dialogbody">本体</div></body></html>', {
     url: 'http://127.0.0.1/',
@@ -380,6 +388,8 @@ async function testAccountsPageScroll() {
   assert.ok(maxHeightValue(deskWrapStyle) !== 'none' && maxHeightValue(deskWrapStyle) !== '', `社内 .tablewrap max-height=${deskWrapStyle.maxHeight}`)
   assert.ok(['auto', 'scroll'].includes(overflowY(deskWrapStyle)), `社内 .tablewrap overflow-y=${deskWrapStyle.overflowY || deskWrapStyle.overflow}`)
   assert.ok(['auto', 'scroll'].includes(overflowY(deskBodyStyle)), `社内 .dialogbody overflow-y=${deskBodyStyle.overflowY || deskBodyStyle.overflow}`)
+  const deskTableStyle = desk.getComputedStyle(deskWrap.querySelector('table'))
+  assert.ok(String(deskTableStyle.minWidth || '').includes('760'), `社内ダイアログの表 min-width=${deskTableStyle.minWidth}`)
 }
 
 async function testContentFillsRightPane() {

@@ -48,7 +48,7 @@ class GeneralAdminSourceTest(unittest.TestCase):
         self.assertIn("u.role==='owner'||!!u.manage", js)
         self.assertIn("/customer-contracts?page=customer-data&embed=1", js)
         self.assertNotIn("/customer-accounts?embed=1", js)
-        self.assertIn('/users-admin.js?v=20261230_ga_subcontractors', html)
+        self.assertIn('/users-admin.js?v=20261230_ga_accounts_fit', html)
         self.assertIn("['general-admin','総合管理','/general-admin','']", switcher)
         self.assertIn("'general-admin':owner||manage", switcher)
         self.assertIn("location.pathname==='/general-admin'", switcher)
@@ -57,7 +57,8 @@ class GeneralAdminSourceTest(unittest.TestCase):
         self.assertIn("'/general-admin.js':'general-admin.js'", server)
         self.assertIn('/general-admin.js?v=20261230_ga_subcontractors', html)
         self.assertIn('/workspace-switcher.js?v=20261230_ga_subcontractors', html)
-        self.assertIn('/general-admin.css?v=20261230_ga_accounts_scroll', html)
+        self.assertIn('/general-admin.css?v=20261230_ga_accounts_fit', html)
+        self.assertNotIn('/general-admin.css?v=20261230_ga_accounts_scroll', html)
         self.assertNotIn('/general-admin.css?v=20261230_ga_fullwidth', html)
         self.assertNotIn('/general-admin.css?v=20261230_general_admin', html)
 
@@ -85,7 +86,7 @@ class GeneralAdminSourceTest(unittest.TestCase):
     def test_accounts_inner_vertical_scroll_removed_on_general_admin_only(self):
         css = (ROOT / 'general-admin.css').read_text(encoding='utf-8')
         style = (ROOT / 'style.css').read_text(encoding='utf-8')
-        self.assertIn('body.general-admin #accounts .tablewrap{max-height:none;height:auto;overflow-x:auto;overflow-y:visible}', css)
+        self.assertIn('body.general-admin #accounts .tablewrap{max-height:none;height:auto;max-width:100%;overflow:visible}', css)
         self.assertIn('body.general-admin #accounts .accountpad', css)
         self.assertIn('max-height:none;height:auto;overflow:visible', css)
         self.assertIn('.tablewrap{overflow:auto;max-height:min(74vh,920px)}', style)
@@ -93,6 +94,22 @@ class GeneralAdminSourceTest(unittest.TestCase):
         self.assertIn('.dialogbody{overflow:auto;padding:0 28px 24px}', style)
         self.assertNotIn('body.general-admin #repairdesk .tablewrap', css)
         self.assertNotIn('body.general-admin #memodesk .tablewrap', css)
+
+    def test_accounts_table_fits_general_admin_width_only(self):
+        css = (ROOT / 'general-admin.css').read_text(encoding='utf-8')
+        account = (ROOT / 'account.css').read_text(encoding='utf-8')
+        wrap = css[css.index('body.general-admin #accounts .tablewrap{'):css.index('body.general-admin #memodesk .memo-layout')]
+        self.assertIn('table-layout:fixed', wrap)
+        self.assertIn('width:100%', wrap)
+        self.assertIn('min-width:0', wrap)
+        self.assertIn('text-overflow:ellipsis', wrap)
+        self.assertIn('body.general-admin #accounts .tablewrap [data-field=name]', wrap)
+        self.assertIn('width:100%;min-width:0;max-width:100%;box-sizing:border-box', wrap)
+        self.assertNotIn('overflow-x:auto', wrap)
+        self.assertNotIn('overflow-x:scroll', wrap)
+        self.assertIn('#accounts .tablewrap table{width:100%;min-width:760px;max-width:none;table-layout:fixed;white-space:normal}', account)
+        self.assertIn('#accounts [data-field=name],#accounts [data-field=login]{width:100%;min-width:12em}', account)
+        self.assertIn('.tablewrap{overflow:auto;max-height:min(74vh,920px)}', (ROOT / 'style.css').read_text(encoding='utf-8'))
 
     def test_server_permissions_unchanged(self):
         server = (ROOT / 'server.py').read_text(encoding='utf-8')
