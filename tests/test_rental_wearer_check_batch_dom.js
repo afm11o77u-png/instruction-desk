@@ -128,6 +128,14 @@ function todayIso() {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')
 }
 
+function futureIso(days) {
+  const d = new Date()
+  d.setDate(d.getDate() + days)
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')
+}
+
+const FUTURE_LEAVE_DATE = futureIso(30)
+
 function findWearer(state, id) {
   return (state.rosterPayload.rows || []).find((row) => Number(row.id) === Number(id)) || null
 }
@@ -430,11 +438,11 @@ async function fillUnitTransferDialog(ctx) {
   checkWearer(futureLeave, 8)
   futureLeave.$('#wearers-batch-leave').click()
   await settle()
-  futureLeave.$('#wearer-leave-date').value = '2026-12-31'
+  futureLeave.$('#wearer-leave-date').value = FUTURE_LEAVE_DATE
   futureLeave.$('#wearer-leave-form').dispatchEvent(new futureLeave.window.Event('submit', { bubbles: true, cancelable: true }))
   await settle()
-  assert.strictEqual(futureLeave.state.leaveBatchCalls[0].left_date, '2026-12-31')
-  assert.strictEqual(findWearer(futureLeave.state, 7).leave_scheduled_date, '2026-12-31')
+  assert.strictEqual(futureLeave.state.leaveBatchCalls[0].left_date, FUTURE_LEAVE_DATE)
+  assert.strictEqual(findWearer(futureLeave.state, 7).leave_scheduled_date, FUTURE_LEAVE_DATE)
   assert.strictEqual(findWearer(futureLeave.state, 7).status, '在籍')
 
   const transfer = await boot('/rental/wearers?customer_id=1')

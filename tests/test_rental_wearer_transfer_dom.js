@@ -25,6 +25,21 @@ const sites = [
 const products = [{ id: 1, code: 'P1', name: '作業ズボン', color: '紺', sizes: ['M'] }]
 const handles = [{ id: 10, customer_id: 1, product_id: 1, embroidery: '' }]
 
+function futureIso(days) {
+  const now = new Date()
+  now.setDate(now.getDate() + days)
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return now.getFullYear() + '-' + month + '-' + day
+}
+
+function monthDayLabel(iso) {
+  const matched = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  return Number(matched[2]) + '/' + Number(matched[3])
+}
+
+const FUTURE_TRANSFER_DATE = futureIso(30)
+
 function wearer(overrides) {
   return Object.assign({
     id: 7,
@@ -131,12 +146,12 @@ async function boot(search, { canWrite = true, rosterPayload, transferLists } = 
         rows: [
           {
             id: 21, customer_id: 1, customer_name: 'ダミー顧客甲', wearer_id: 7,
-            wearer_name: 'ダミー太郎', transfer_date: '2026-12-28',
+            wearer_name: 'ダミー太郎', transfer_date: FUTURE_TRANSFER_DATE,
             from_site_name: '本店', to_site_name: '札幌店',
           },
           {
             id: 22, customer_id: 2, customer_name: 'ダミー顧客乙', wearer_id: 8,
-            wearer_name: 'ダミー花子', transfer_date: '2026-12-30',
+            wearer_name: 'ダミー花子', transfer_date: FUTURE_TRANSFER_DATE,
             from_site_name: '函館店', to_site_name: '函館店',
           },
         ],
@@ -228,7 +243,7 @@ async function boot(search, { canWrite = true, rosterPayload, transferLists } = 
 
   const scheduled = await boot('/rental/wearers?customer_id=1', {
     rosterPayload: {
-      rows: [wearer({ transfer_scheduled_date: '2026-12-28' })],
+      rows: [wearer({ transfer_scheduled_date: FUTURE_TRANSFER_DATE })],
       total: 1,
       products: [],
       departments: ['営業部'],
@@ -237,7 +252,7 @@ async function boot(search, { canWrite = true, rosterPayload, transferLists } = 
     },
   })
   const scheduledRow = scheduled.document.querySelector('[data-roster-wearer="7"]')
-  assert.ok(scheduledRow.textContent.includes('12/28 異動予定'), scheduledRow.textContent)
+  assert.ok(scheduledRow.textContent.includes(monthDayLabel(FUTURE_TRANSFER_DATE) + ' 異動予定'), scheduledRow.textContent)
   scheduledRow.querySelector('[data-roster-ops="7"]').click()
   await settle()
   scheduled.document.querySelector('#roster-ops-menu [data-transfer-wearer="7"]').click()

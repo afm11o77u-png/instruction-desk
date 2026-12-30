@@ -57,12 +57,20 @@
               <p id="cs-message" role="status"></p>
             </section>
             <section class="cs-card cs-pending-inbound" id="cs-pending-inbound" aria-labelledby="cs-pending-inbound-title">
-              <h2 id="cs-pending-inbound-title">未確定の入荷</h2>
+              <div class="cs-pending-inbound-head">
+                <h2 id="cs-pending-inbound-title">未確定の入荷</h2>
+                <label class="cs-pending-inbound-date" for="cs-pending-inbound-date">入荷日
+                  <input id="cs-pending-inbound-date" name="pending_inbound_date" type="date">
+                </label>
+              </div>
               <div class="cs-table-wrap">
                 <table class="cs-fit-table cs-cols-pending">
                   <thead>
                     <tr>
                       <th>顧客名</th>
+                      <th>拠点</th>
+                      <th>部署</th>
+                      <th>区分</th>
                       <th>点数</th>
                       <th>入荷日</th>
                     </tr>

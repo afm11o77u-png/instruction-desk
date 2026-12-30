@@ -76,6 +76,22 @@
     if (input) input.value = todayValue();
   }
 
+  function pendingInboundDateValue() {
+    const input = $('#cs-pending-inbound-date');
+    return input ? String(input.value || '').trim() : '';
+  }
+
+  function initPendingInboundDate() {
+    const input = $('#cs-pending-inbound-date');
+    if (input) input.value = todayValue();
+  }
+
+  function unconfirmedInboundUrl() {
+    const day = pendingInboundDateValue();
+    if (!day) return '/api/cleaning-sort/unconfirmed-inbound';
+    return '/api/cleaning-sort/unconfirmed-inbound?inbound_date=' + encodeURIComponent(day);
+  }
+
   function deliveryDateValue() {
     const input = $('#cs-delivery-date');
     return input ? String(input.value || '').trim() : '';
@@ -445,11 +461,17 @@
       return '<tr class="cs-pending-row' + (current ? ' is-current' : '') + '" data-pending-customer-id="' + esc(row.customer_id) + '"'
         + ' tabindex="0"' + (current ? ' aria-current="true"' : '') + '>'
         + '<td>' + esc(row.customer_name || '—') + '</td>'
+        + '<td>' + esc(row.site_name || '') + '</td>'
+        + '<td>' + esc(row.department || '') + '</td>'
+        + '<td>' + esc(row.category || '') + '</td>'
         + '<td>' + esc(row.count) + '</td>'
         + '<td>' + esc(row.inbound_date || '—') + '</td>'
         + '</tr>';
     }).join('');
     fillCellTitles(body);
+    empty.textContent = pendingInboundDateValue()
+      ? 'この日の未確定の入荷はありません。'
+      : '未確定の入荷はありません。';
     empty.hidden = !!pendingInbound.length;
   }
 
@@ -682,7 +704,7 @@
   function refreshPendingInbound() {
     if (!OUTBOUND_PAGE || !$('#cs-pending-inbound-rows')) return;
     const seq = ++pendingSeq;
-    api('/api/cleaning-sort/unconfirmed-inbound').then((data) => {
+    api(unconfirmedInboundUrl()).then((data) => {
       if (seq !== pendingSeq) return;
       pendingInbound = data.rows || [];
       renderPendingInbound();
@@ -933,6 +955,11 @@
       pickPending(event);
     });
 
+    const pendingDate = $('#cs-pending-inbound-date');
+    if (pendingDate) {
+      pendingDate.addEventListener('change', () => refreshPendingInbound());
+    }
+
     $('#cs-outbound-barcode-rows').addEventListener('click', (event) => {
       const button = event.target.closest('[data-cancel-id]');
       if (button) cancelRecord(button, 'この出荷記録を削除しますか？');
@@ -1100,6 +1127,7 @@
 
   initRecordDate();
   initDeliveryDate();
+  initPendingInboundDate();
   setScanEnabled();
   renderCustomer();
   renderOutboundCompare();

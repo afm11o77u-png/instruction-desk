@@ -462,19 +462,42 @@ async function openPage(options = {}) {
       outboundApiCalls.push(url)
       return jsonResponse(200, { ...outboundCustomer })
     }
-    if (url === '/api/cleaning-sort/unconfirmed-inbound') {
+    if (String(url).startsWith('/api/cleaning-sort/unconfirmed-inbound')) {
       outboundApiCalls.push(url)
       pendingSignals.push(init.signal)
+      const inboundDate = new URL(url, 'http://127.0.0.1').searchParams.get('inbound_date')
       const groups = {}
       openRows().filter((row) => row.direction === '入荷').forEach((row) => {
+        const day = String(row.recorded_at || '').slice(0, 10)
+        if (inboundDate && day !== inboundDate) return
         const customer = customerDirectory.find((item) => item.id === row.customer_id)
         if (!customer) return
-        const day = String(row.recorded_at || '').slice(0, 10)
-        const key = row.customer_id + '|' + day
-        groups[key] = groups[key] || { customer_id: row.customer_id, customer_name: customer.name, count: 0, inbound_date: day }
+        const bySite = row.scope_level === 'site' || row.scope_level === 'department'
+        const siteId = bySite ? (row.site_id || '') : ''
+        const siteName = bySite ? (row.site_name || '') : ''
+        const department = row.department || ''
+        const category = row.category || ''
+        const key = [row.customer_id, day, siteId, department, category].join('|')
+        groups[key] = groups[key] || {
+          customer_id: row.customer_id,
+          customer_name: customer.name,
+          site_id: siteId,
+          site_name: siteName,
+          department,
+          category,
+          count: 0,
+          inbound_date: day,
+        }
         groups[key].count += 1
+        if (!groups[key].site_name && siteName) groups[key].site_name = siteName
       })
-      const rows = Object.values(groups).sort((a, b) => a.inbound_date.localeCompare(b.inbound_date) || a.customer_name.localeCompare(b.customer_name))
+      const rows = Object.values(groups).sort((a, b) => (
+        a.inbound_date.localeCompare(b.inbound_date)
+        || a.customer_name.localeCompare(b.customer_name)
+        || a.site_name.localeCompare(b.site_name)
+        || a.department.localeCompare(b.department)
+        || a.category.localeCompare(b.category)
+      ))
       return jsonResponse(200, { rows })
     }
     if (url === '/api/cleaning-sort/outbound-compare') {
@@ -685,6 +708,7 @@ async function openPage(options = {}) {
         department: found.department,
         inbound_date: body.direction === '出荷' ? inboundDateOf(history.filter((item) => !cancelled.includes(item.id)), body.barcode) : '',
         scope_level: body.direction === '入荷' ? (inboundCustomer.inbound_customer_id == null ? (found.site_id ? 'site' : 'customer') : inboundCustomer.inbound_scope_level) : '',
+        category: body.direction === '入荷' ? (inboundCustomer.inbound_category || '') : '',
         confirmed: false,
       }
       records.push(row)
@@ -780,6 +804,7 @@ function inboundHistory(barcodes) {
     site_name: '札幌店',
     department: '営業',
     scope_level: 'customer',
+    category: '',
     confirmed: false,
   }))
 }
@@ -892,6 +917,9 @@ function mixedHistory() {
   assert.ok(!HTML.includes('>クリーニング仕分け</p>'))
   assert.ok(HTML.includes('入荷日'))
   assert.ok(OUTBOUND_HTML.includes('出荷日'))
+  assert.ok(OUTBOUND_HTML.includes('id="cs-pending-inbound-date"'))
+  assert.ok(OUTBOUND_HTML.indexOf('id="cs-pending-inbound-title"') < OUTBOUND_HTML.indexOf('id="cs-pending-inbound-date"'))
+  assert.ok(!HTML.includes('id="cs-pending-inbound-date"'))
   assert.ok(HTML.includes('id="cs-record-date"'))
   assert.ok(OUTBOUND_HTML.includes('id="cs-record-date"'))
   assert.ok(HTML.indexOf('id="cs-record-date"') < HTML.indexOf('id="cs-record"'))
@@ -2273,6 +2301,11 @@ function mixedHistory() {
   const outboundDatePage = await openPage({ page: 'outbound', history: inboundHistory(['UNIT001', 'UNIT002']) })
   assert.strictEqual(outboundDatePage.document.getElementById('cs-record-date').value, todayValue())
   outboundDatePage.document.getElementById('cs-record-date').value = '2026-12-21'
+  outboundDatePage.document.getElementById('cs-pending-inbound-date').value = ''
+  outboundDatePage.document.getElementById('cs-pending-inbound-date').dispatchEvent(new outboundDatePage.window.Event('change', { bubbles: true }))
+  await delay(0)
+  await delay(0)
+  await delay(20)
   scan(outboundDatePage.document, 'UNIT001')
   await delay(0)
   await delay(0)
@@ -2347,9 +2380,10 @@ function mixedHistory() {
   const pendingHead = (doc) => [...doc.querySelectorAll('#cs-pending-inbound th')].map((cell) => cell.textContent)
   const emptyPending = await openPage({ page: 'outbound' })
   await settle()
-  assert.deepStrictEqual(pendingHead(emptyPending.document), ['顧客名', '点数', '入荷日'])
+  assert.deepStrictEqual(pendingHead(emptyPending.document), ['顧客名', '拠点', '部署', '区分', '点数', '入荷日'])
+  assert.strictEqual(emptyPending.document.getElementById('cs-pending-inbound-date').value, todayValue())
   assert.strictEqual(emptyPending.document.getElementById('cs-pending-inbound-empty').hidden, false)
-  assert.strictEqual(emptyPending.document.getElementById('cs-pending-inbound-empty').textContent, '未確定の入荷はありません。')
+  assert.strictEqual(emptyPending.document.getElementById('cs-pending-inbound-empty').textContent, 'この日の未確定の入荷はありません。')
   assert.ok(emptyPending.document.querySelector('.cs-pane-scan').contains(emptyPending.document.getElementById('cs-pending-inbound')))
 
   const [first, second, third, fourth] = inboundHistory(['UNIT001', 'UNIT002', 'UNIT003', 'UNITB01'])
@@ -2363,15 +2397,21 @@ function mixedHistory() {
     ],
   })
   await settle()
+  linked.document.getElementById('cs-pending-inbound-date').value = ''
+  linked.document.getElementById('cs-pending-inbound-date').dispatchEvent(new linked.window.Event('change', { bubbles: true }))
+  await settle()
   const linkedDoc = linked.document
   const pending = () => [...linkedDoc.querySelectorAll('#cs-pending-inbound-rows tr')]
   const matchIds = () => [...linkedDoc.querySelectorAll('#cs-match-rows .cs-match-customer')].map((node) => node.dataset.customerId)
   assert.deepStrictEqual(pending().map((row) => [...row.children].map((cell) => cell.textContent)), [
-    ['顧客A', '2', '2026-12-01'],
-    ['顧客B', '1', '2026-12-01'],
-    ['顧客A', '1', '2026-12-03'],
+    ['顧客A', '', '営業', '', '2', '2026-12-01'],
+    ['顧客B', '', '営業', '', '1', '2026-12-01'],
+    ['顧客A', '', '営業', '', '1', '2026-12-03'],
   ])
   assert.strictEqual(pending()[0].children[0].title, '顧客A')
+  assert.strictEqual(pending()[0].children[1].textContent, '')
+  assert.strictEqual(pending()[0].children[3].textContent, '')
+  assert.strictEqual(pending()[0].children[2].title, '営業')
   assert.deepStrictEqual(matchIds(), [])
   assert.strictEqual(linkedDoc.getElementById('cs-match-empty').textContent, '顧客を選んでください。')
   linkedDoc.getElementById('cs-match-customer-pick').click()
@@ -2411,6 +2451,79 @@ function mixedHistory() {
   assert.strictEqual(pending().length, 2)
   linked.window.dispatchEvent(new linked.window.Event('pagehide'))
   assert.ok(linked.pendingSignals.every((signal) => signal && signal.aborted))
+
+  const scopedPending = await openPage({
+    page: 'outbound',
+    history: [
+      { ...inboundHistory(['UNIT001'])[0], scope_level: 'site', site_id: 'site1', site_name: '札幌店', department: '営業', category: 'レンタル' },
+      { ...inboundHistory(['UNIT002'])[0], id: 201, scope_level: 'site', site_id: 'site1', site_name: '札幌店', department: '製造', category: 'レンタル' },
+      { ...inboundHistory(['UNITS2'])[0], id: 202, customer_id: 1, customer_name: '顧客A', scope_level: 'site', site_id: 'site1b', site_name: '旭川店', department: '営業', category: '' },
+      { ...inboundHistory(['UNIT003'])[0], id: 203, scope_level: 'customer', site_id: 'site1', site_name: '札幌店', department: '', category: '' },
+    ],
+  })
+  await settle()
+  scopedPending.document.getElementById('cs-pending-inbound-date').value = ''
+  scopedPending.document.getElementById('cs-pending-inbound-date').dispatchEvent(new scopedPending.window.Event('change', { bubbles: true }))
+  await settle()
+  assert.deepStrictEqual(
+    [...scopedPending.document.querySelectorAll('#cs-pending-inbound-rows tr')].map((row) => [...row.children].map((cell) => cell.textContent)),
+    [
+      ['顧客A', '', '', '', '1', '2026-12-01'],
+      ['顧客A', '旭川店', '営業', '', '1', '2026-12-01'],
+      ['顧客A', '札幌店', '営業', 'レンタル', '1', '2026-12-01'],
+      ['顧客A', '札幌店', '製造', 'レンタル', '1', '2026-12-01'],
+    ],
+  )
+  const scopedRows = [...scopedPending.document.querySelectorAll('#cs-pending-inbound-rows tr')]
+  assert.strictEqual(scopedRows[2].children[1].title, '札幌店')
+  assert.strictEqual(scopedRows[2].children[3].title, 'レンタル')
+  scopedRows[1].children[0].click()
+  await settle()
+  assert.strictEqual(scopedPending.outboundCustomer.outbound_customer_id, 1)
+
+  const today = todayValue()
+  const dateFilter = await openPage({
+    page: 'outbound',
+    history: [
+      { ...inboundHistory(['UNIT001'])[0], recorded_at: today + ' 10:00:00' },
+      { ...inboundHistory(['UNIT002'])[0], id: 301, recorded_at: '2020-01-02 10:00:00' },
+      { ...inboundHistory(['UNIT003'])[0], id: 302, recorded_at: '2020-01-03 10:00:00' },
+    ],
+  })
+  await settle()
+  const dateDoc = dateFilter.document
+  const pendingDates = () => [...dateDoc.querySelectorAll('#cs-pending-inbound-rows tr')].map((row) => [...row.children].map((cell) => cell.textContent))
+  const pendingUrl = () => dateFilter.outboundApiCalls.filter((url) => String(url).startsWith('/api/cleaning-sort/unconfirmed-inbound')).at(-1)
+  assert.strictEqual(dateDoc.getElementById('cs-pending-inbound-date').value, today)
+  assert.deepStrictEqual(pendingDates(), [['顧客A', '', '営業', '', '1', today]])
+  assert.strictEqual(pendingUrl(), '/api/cleaning-sort/unconfirmed-inbound?inbound_date=' + today)
+  dateDoc.getElementById('cs-pending-inbound-date').value = '2020-01-02'
+  dateDoc.getElementById('cs-pending-inbound-date').dispatchEvent(new dateFilter.window.Event('change', { bubbles: true }))
+  await settle()
+  assert.deepStrictEqual(pendingDates(), [['顧客A', '', '営業', '', '1', '2020-01-02']])
+  assert.strictEqual(pendingUrl(), '/api/cleaning-sort/unconfirmed-inbound?inbound_date=2020-01-02')
+  dateDoc.getElementById('cs-pending-inbound-date').value = ''
+  dateDoc.getElementById('cs-pending-inbound-date').dispatchEvent(new dateFilter.window.Event('change', { bubbles: true }))
+  await settle()
+  assert.deepStrictEqual(pendingDates(), [
+    ['顧客A', '', '営業', '', '1', '2020-01-02'],
+    ['顧客A', '', '営業', '', '1', '2020-01-03'],
+    ['顧客A', '', '営業', '', '1', today],
+  ])
+  assert.strictEqual(pendingUrl(), '/api/cleaning-sort/unconfirmed-inbound')
+  dateDoc.getElementById('cs-pending-inbound-date').value = '2020-01-04'
+  dateDoc.getElementById('cs-pending-inbound-date').dispatchEvent(new dateFilter.window.Event('change', { bubbles: true }))
+  await settle()
+  assert.deepStrictEqual(pendingHead(dateDoc), ['顧客名', '拠点', '部署', '区分', '点数', '入荷日'])
+  assert.strictEqual(dateDoc.getElementById('cs-pending-inbound-rows').children.length, 0)
+  assert.strictEqual(dateDoc.getElementById('cs-pending-inbound-empty').hidden, false)
+  assert.strictEqual(dateDoc.getElementById('cs-pending-inbound-empty').textContent, 'この日の未確定の入荷はありません。')
+  const keptDate = dateDoc.getElementById('cs-pending-inbound-date').value
+  scan(dateDoc, 'UNIT002')
+  await settle()
+  assert.strictEqual(dateDoc.getElementById('cs-pending-inbound-date').value, keptDate)
+  assert.strictEqual(pendingUrl(), '/api/cleaning-sort/unconfirmed-inbound?inbound_date=2020-01-04')
+  assert.strictEqual(dateDoc.getElementById('cs-pending-inbound-empty').textContent, 'この日の未確定の入荷はありません。')
 
   console.log('ok')
 })().catch((error) => {
