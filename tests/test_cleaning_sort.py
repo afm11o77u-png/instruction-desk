@@ -472,8 +472,8 @@ class CleaningSortTest(unittest.TestCase):
         confirm_result = []
         confirm_errors = []
 
-        def wrapped(customer_id, customer_name, rows):
-            status = original(customer_id, customer_name, rows)
+        def wrapped(customer_id, customer_name, rows, exchanges=None):
+            status = original(customer_id, customer_name, rows, exchanges)
             calls['n'] += 1
             if calls['n'] == 1:
                 matched.set()
@@ -664,8 +664,8 @@ class CleaningSortTest(unittest.TestCase):
         original = cleaning_sort._match_from_rows
         calls = {'n': 0}
 
-        def wrapped(customer_id, customer_name, rows):
-            status = original(customer_id, customer_name, rows)
+        def wrapped(customer_id, customer_name, rows, exchanges=None):
+            status = original(customer_id, customer_name, rows, exchanges)
             calls['n'] += 1
             if calls['n'] == 1:
                 matched.set()
@@ -910,10 +910,10 @@ class CleaningSortTest(unittest.TestCase):
         self.assertLess(outbound.index('id="cs-scan-heading"'), outbound.index('cs-scan-card'))
         self.assertLess(outbound.index('id="cs-scan-heading"'), outbound.index('class="cs-scan-top"'))
         self.assertNotIn('出荷処理', html)
-        self.assertIn('/cleaning-sort.css?v=20261230_inbound_category', html)
-        self.assertIn('/cleaning-sort.css?v=20261230_inbound_category', outbound)
-        self.assertIn('/cleaning-sort.js?v=20261230_inbound_category', html)
-        self.assertIn('/cleaning-sort.js?v=20261230_inbound_category', outbound)
+        self.assertIn('/cleaning-sort.css?v=20261231_exchange', html)
+        self.assertIn('/cleaning-sort.css?v=20261231_exchange', outbound)
+        self.assertIn('/cleaning-sort.js?v=20261231_exchange', html)
+        self.assertIn('/cleaning-sort.js?v=20261231_exchange', outbound)
         self.assertIn('id="cs-barcode"', html)
         self.assertIn('id="cs-barcode"', outbound)
         self.assertIn('<span class="cs-sr-only">バーコード</span>', html)

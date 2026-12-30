@@ -163,7 +163,7 @@ function selectedButton(document) {
   assert.ok(HTML.indexOf('作業の流れ') < HTML.indexOf('バーコード一覧'))
   assert.ok(HTML.includes('/factory-flags.js?v=20261230_table_fit'))
   assert.ok(HTML.includes('/factory-flags.css?v=20261229_barcode_list'))
-  assert.ok(HTML.includes('/cleaning-sort.css?v=20261230_inbound_category'))
+  assert.ok(HTML.includes('/cleaning-sort.css?v=20261231_exchange'))
   assert.ok(HTML.includes('class="cs-topbar"'))
   assert.ok(!HTML.includes('class="ff-sidebar"'))
   assert.ok(CSS.includes('.ff-heading h1{margin:0 0 10px;font-size:18px;line-height:1.3;letter-spacing:.02em;color:#2c2a27;font-weight:600}'))

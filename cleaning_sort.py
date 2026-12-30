@@ -33,6 +33,15 @@ INVALID_DATE = '日付を確認してください。'
 INVALID_MONTH = '月を確認してください。'
 NO_INBOUND_SCOPE = '入荷時の区分けは残っていません'
 MISMATCH = '点数とバーコードの中身が一致していないため、確定できません。'
+EXCHANGE_PENDING = '交換待ち'
+EXCHANGE_ISSUED = '発行済み'
+EXCHANGE_ALREADY_PENDING = 'すでに交換待ちです'
+EXCHANGE_ALREADY_ISSUED = 'すでに発行済みです'
+EXCHANGE_NOT_PENDING = '交換待ちではありません。'
+EXCHANGE_ISSUED_LOCKED = '発行済みの交換は取り消せません。'
+EXCHANGE_LATER_ACTION = 'この番号はそのあと別の操作があったため、取り消せません。'
+EXCHANGE_CANCEL_CONFIRM = 'この交換を取り消しますか？'
+EXCHANGE_PAGES = ('入荷', '出荷')
 SCOPE_LEVELS = ('customer', 'site', 'department')
 CONFIRMED_CANCEL = '確定済みの記録は取り消せません。'
 FACTORY_FLAG_STATES = (
@@ -191,6 +200,51 @@ CREATE TABLE IF NOT EXISTS company_delivery_flags(
   factory_auth_code TEXT NOT NULL DEFAULT '',
   copy_flag INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS exchanges(
+  id INTEGER PRIMARY KEY,
+  old_barcode TEXT NOT NULL,
+  new_barcode TEXT NOT NULL DEFAULT '',
+  customer_id INTEGER,
+  customer_name TEXT NOT NULL DEFAULT '',
+  site_id TEXT NOT NULL DEFAULT '',
+  site_name TEXT NOT NULL DEFAULT '',
+  department TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT '',
+  wearer_id INTEGER,
+  wearer_name TEXT NOT NULL DEFAULT '',
+  customer_product_id INTEGER,
+  product_name TEXT NOT NULL DEFAULT '',
+  size TEXT NOT NULL DEFAULT '',
+  inseam_cm TEXT NOT NULL DEFAULT '',
+  contract_id INTEGER,
+  accepted_at TEXT NOT NULL,
+  user_id INTEGER,
+  user_name TEXT NOT NULL DEFAULT '',
+  page TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT '交換待ち',
+  loan_id INTEGER,
+  returned_date_before TEXT,
+  unreturned_before INTEGER NOT NULL DEFAULT 0,
+  returned_date_after TEXT NOT NULL DEFAULT '',
+  unit_version_after INTEGER,
+  loan_version_after INTEGER,
+  confirmation_id INTEGER,
+  replacement_shipped INTEGER NOT NULL DEFAULT 0,
+  cancelled INTEGER NOT NULL DEFAULT 0,
+  cancelled_at TEXT NOT NULL DEFAULT '',
+  issued_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS exchanges_status ON exchanges(cancelled, status, customer_id, id);
+CREATE INDEX IF NOT EXISTS exchanges_old_barcode ON exchanges(old_barcode, cancelled, id);
+CREATE TABLE IF NOT EXISTS confirmation_exchanges(
+  id INTEGER PRIMARY KEY,
+  confirmation_id INTEGER NOT NULL,
+  exchange_id INTEGER NOT NULL,
+  old_barcode TEXT NOT NULL,
+  new_barcode TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT '交換待ち'
+);
+CREATE INDEX IF NOT EXISTS confirmation_exchanges_confirmation ON confirmation_exchanges(confirmation_id, id);
 """
 
 
@@ -209,6 +263,7 @@ def initialize(path, rental_path=None, inbound_path=None):
         _upgrade_factory_flags(c)
         _upgrade_deleted_records(c)
         _upgrade_delivery_flags(c, rental_path)
+        _upgrade_exchanges(c)
         c.execute(
             'CREATE INDEX IF NOT EXISTS records_open ON records(cancelled, confirmed, direction, customer_id, id)'
         )
@@ -731,6 +786,62 @@ def _upgrade_deleted_records(conn):
     conn.execute(
         'CREATE INDEX IF NOT EXISTS deleted_records_action ON deleted_records(action, acted_at, id)'
     )
+
+
+def _upgrade_exchanges(conn):
+    conn.executescript(
+        '''CREATE TABLE IF NOT EXISTS exchanges(
+          id INTEGER PRIMARY KEY,
+          old_barcode TEXT NOT NULL,
+          new_barcode TEXT NOT NULL DEFAULT '',
+          customer_id INTEGER,
+          customer_name TEXT NOT NULL DEFAULT '',
+          site_id TEXT NOT NULL DEFAULT '',
+          site_name TEXT NOT NULL DEFAULT '',
+          department TEXT NOT NULL DEFAULT '',
+          category TEXT NOT NULL DEFAULT '',
+          wearer_id INTEGER,
+          wearer_name TEXT NOT NULL DEFAULT '',
+          customer_product_id INTEGER,
+          product_name TEXT NOT NULL DEFAULT '',
+          size TEXT NOT NULL DEFAULT '',
+          inseam_cm TEXT NOT NULL DEFAULT '',
+          contract_id INTEGER,
+          accepted_at TEXT NOT NULL,
+          user_id INTEGER,
+          user_name TEXT NOT NULL DEFAULT '',
+          page TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT '交換待ち',
+          loan_id INTEGER,
+          returned_date_before TEXT,
+          unreturned_before INTEGER NOT NULL DEFAULT 0,
+          returned_date_after TEXT NOT NULL DEFAULT '',
+          unit_version_after INTEGER,
+          loan_version_after INTEGER,
+          confirmation_id INTEGER,
+          replacement_shipped INTEGER NOT NULL DEFAULT 0,
+          cancelled INTEGER NOT NULL DEFAULT 0,
+          cancelled_at TEXT NOT NULL DEFAULT '',
+          issued_at TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS exchanges_status ON exchanges(cancelled, status, customer_id, id);
+        CREATE INDEX IF NOT EXISTS exchanges_old_barcode ON exchanges(old_barcode, cancelled, id);
+        CREATE TABLE IF NOT EXISTS confirmation_exchanges(
+          id INTEGER PRIMARY KEY,
+          confirmation_id INTEGER NOT NULL,
+          exchange_id INTEGER NOT NULL,
+          old_barcode TEXT NOT NULL,
+          new_barcode TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT '交換待ち'
+        );
+        CREATE INDEX IF NOT EXISTS confirmation_exchanges_confirmation ON confirmation_exchanges(confirmation_id, id);'''
+    )
+    columns = _columns(conn, 'confirmations')
+    if columns and 'exchange_count' not in columns:
+        conn.execute('ALTER TABLE confirmations ADD COLUMN exchange_count INTEGER NOT NULL DEFAULT 0')
+    exchange_columns = _columns(conn, 'exchanges')
+    if exchange_columns and 'replacement_shipped' not in exchange_columns:
+        conn.execute('ALTER TABLE exchanges ADD COLUMN replacement_shipped INTEGER NOT NULL DEFAULT 0')
 
 
 def _upgrade_delivery_flags(conn, rental_path=None):
@@ -1463,6 +1574,31 @@ def _scope_from_inbound_record(row):
     return scope
 
 
+def _scope_from_replacement_exchange(conn, found):
+    code = _text((found or {}).get('barcode'))
+    if not code:
+        return None
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if 'exchanges' not in tables:
+        return None
+    exchange = conn.execute(
+        "SELECT old_barcode FROM exchanges WHERE cancelled=0 AND status=? AND new_barcode=? "
+        "AND IFNULL(replacement_shipped,0)=0 ORDER BY id DESC LIMIT 1",
+        (EXCHANGE_ISSUED, code),
+    ).fetchone()
+    if not exchange:
+        return None
+    inbound = _open_unconfirmed_inbound(conn, exchange['old_barcode'])
+    derived = _scope_from_inbound_record(inbound)
+    if derived:
+        return derived
+    latest = conn.execute(
+        "SELECT * FROM records WHERE barcode=? AND direction='入荷' AND cancelled=0 ORDER BY id DESC LIMIT 1",
+        (_text(exchange['old_barcode']),),
+    ).fetchone()
+    return _scope_from_inbound_record(latest)
+
+
 def _outbound_range_decided(scope):
     return _scope_complete(scope)
 
@@ -1476,7 +1612,7 @@ def _decide_outbound_range(conn, user_id, found, outbound_customer):
     if selected_id is not None and found_id != selected_id:
         raise ValueError(RANGE_MISMATCH)
     inbound = _open_unconfirmed_inbound(conn, found.get('barcode'))
-    derived = _scope_from_inbound_record(inbound)
+    derived = _scope_from_inbound_record(inbound) or _scope_from_replacement_exchange(conn, found)
     if not derived:
         raise ValueError(NO_INBOUND_SCOPE)
     if selected_id is not None and _int_or_none(derived.get('customer_id')) != selected_id:
@@ -2709,12 +2845,58 @@ def _open_records(conn, customer_id, rental_path=None):
     return matched
 
 
-def _match_from_rows(customer_id, customer_name, rows):
+def _exchange_rows_for_match(conn, customer_id):
+    if 'exchanges' not in {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}:
+        return []
+    return [
+        dict(row)
+        for row in conn.execute(
+            "SELECT * FROM exchanges WHERE cancelled=0 AND customer_id=? AND status IN (?, ?) "
+            "AND IFNULL(replacement_shipped,0)=0 ORDER BY id",
+            (customer_id, EXCHANGE_PENDING, EXCHANGE_ISSUED),
+        )
+    ]
+
+
+def _adjust_barcodes_for_exchanges(inbound, outbound, exchanges):
+    inbound_left = list(inbound)
+    outbound_left = list(outbound)
+    adjusted = False
+
+    def remove_one(items, code):
+        try:
+            items.remove(code)
+            return True
+        except ValueError:
+            return False
+
+    for exchange in exchanges or []:
+        old = _text(exchange.get('old_barcode'))
+        new = _text(exchange.get('new_barcode'))
+        if old and old in inbound_left and old not in outbound_left:
+            if remove_one(inbound_left, old):
+                adjusted = True
+            if new and new in outbound_left and new not in inbound_left:
+                remove_one(outbound_left, new)
+        elif new and new in outbound_left and new not in inbound_left and old not in inbound_left:
+            if remove_one(outbound_left, new):
+                adjusted = True
+    return inbound_left, outbound_left, adjusted
+
+
+def _matched_after_exchanges(inbound, outbound, exchanges):
+    adjusted_in, adjusted_out, adjusted = _adjust_barcodes_for_exchanges(inbound, outbound, exchanges)
+    if Counter(adjusted_in) == Counter(adjusted_out) and (bool(adjusted_in) or adjusted):
+        return True
+    return bool(inbound) and Counter(inbound) == Counter(outbound) and not adjusted
+
+
+def _match_from_rows(customer_id, customer_name, rows, exchanges=None):
     inbound = [row['barcode'] for row in rows if row['direction'] == '入荷']
     outbound = [row['barcode'] for row in rows if row['direction'] == '出荷']
     inbound.sort()
     outbound.sort()
-    matched = bool(inbound) and Counter(inbound) == Counter(outbound)
+    matched = _matched_after_exchanges(inbound, outbound, exchanges)
     return dict(
         customer_id=customer_id,
         customer_name=customer_name,
@@ -2751,9 +2933,11 @@ def match_customers(path, rental_path=None, stock_path=None, desk=None):
         c.commit()
         customers = []
         for customer_id, items in grouped.items():
-            status = _match_from_rows(customer_id, _latest_customer_name(items, customer_id), items)
+            exchanges = _exchange_rows_for_match(c, customer_id)
+            status = _match_from_rows(customer_id, _latest_customer_name(items, customer_id), items, exchanges)
             status['products'] = _count_products_from_rows(
-                _rows_with_display_names(items, rental_path, stock_path, desk)
+                _rows_with_display_names(items, rental_path, stock_path, desk),
+                exchanges,
             )
             customers.append(status)
         customers.sort(key=lambda item: (item['customer_name'] or '', item['customer_id'] or 0))
@@ -2799,18 +2983,20 @@ def _empty_outbound_compare():
     )
 
 
-def _count_products_from_rows(rows):
+def _count_products_from_rows(rows, exchanges=None):
     inbound_rows = [row for row in rows if row['direction'] == '入荷']
     outbound_rows = [row for row in rows if row['direction'] == '出荷']
     products = {}
     for row in inbound_rows:
         key = _product_key(row)
-        products.setdefault(key, dict(inbound=0, outbound=0))
+        products.setdefault(key, dict(inbound=0, outbound=0, inbound_barcodes=[], outbound_barcodes=[]))
         products[key]['inbound'] += 1
+        products[key]['inbound_barcodes'].append(row['barcode'])
     for row in outbound_rows:
         key = _product_key(row)
-        products.setdefault(key, dict(inbound=0, outbound=0))
+        products.setdefault(key, dict(inbound=0, outbound=0, inbound_barcodes=[], outbound_barcodes=[]))
         products[key]['outbound'] += 1
+        products[key]['outbound_barcodes'].append(row['barcode'])
     product_rows = []
     for name in sorted(products):
         inbound = products[name]['inbound']
@@ -2819,18 +3005,30 @@ def _count_products_from_rows(rows):
             product_name=name,
             inbound_count=inbound,
             outbound_count=outbound,
-            matched=inbound == outbound,
+            matched=_matched_after_exchanges(
+                products[name]['inbound_barcodes'],
+                products[name]['outbound_barcodes'],
+                exchanges,
+            ) if exchanges else inbound == outbound,
         ))
     return product_rows
 
 
-def _compare_from_rows(rows):
+def _compare_from_rows(rows, exchanges=None):
     inbound_rows = [row for row in rows if row['direction'] == '入荷']
     outbound_rows = [row for row in rows if row['direction'] == '出荷']
     inbound_barcodes = [row['barcode'] for row in inbound_rows]
     outbound_barcodes = [row['barcode'] for row in outbound_rows]
     shipped = set(outbound_barcodes)
-    remaining_rows = [row for row in inbound_rows if row['barcode'] not in shipped]
+    covered_old = {
+        _text(item.get('old_barcode'))
+        for item in (exchanges or [])
+        if _text(item.get('old_barcode'))
+    }
+    remaining_rows = [
+        row for row in inbound_rows
+        if row['barcode'] not in shipped and row['barcode'] not in covered_old
+    ]
     products = {}
     for row in inbound_rows:
         key = _product_key(row)
@@ -2848,13 +3046,17 @@ def _compare_from_rows(rows):
             product_name=name,
             inbound_count=len(inbound),
             outbound_count=len(outbound),
-            matched=_barcodes_matched(inbound, outbound),
+            matched=_matched_after_exchanges(inbound, outbound, exchanges) if exchanges else _barcodes_matched(inbound, outbound),
         ))
+    matched = (
+        _matched_after_exchanges(inbound_barcodes, outbound_barcodes, exchanges)
+        if exchanges else _barcodes_matched(inbound_barcodes, outbound_barcodes)
+    )
     return dict(
         products=product_rows,
         inbound_count=len(inbound_barcodes),
         outbound_count=len(outbound_barcodes),
-        matched=_barcodes_matched(inbound_barcodes, outbound_barcodes),
+        matched=matched,
         inbound_barcodes=[_barcode_list_row(row) for row in inbound_rows],
         outbound_barcodes=[_outbound_barcode_row(row) for row in outbound_rows],
         remaining_inbound_count=len(remaining_rows),
@@ -2917,8 +3119,9 @@ def outbound_compare(path, user, rental_path=None, stock_path=None, desk=None):
         rows = _open_records(c, customer_id, rental_path)
         if _outbound_range_decided(outbound_customer):
             rows = _rows_in_scope(rows, outbound_customer, rental_path)
+        exchanges = _exchange_rows_for_match(c, customer_id)
         c.commit()
-        payload.update(_compare_from_rows(_rows_with_display_names(rows, rental_path, stock_path, desk)))
+        payload.update(_compare_from_rows(_rows_with_display_names(rows, rental_path, stock_path, desk), exchanges))
         return payload
 
 
@@ -2979,16 +3182,20 @@ def confirm(path, user, customer_id, rental_path=None, stock_path=None, desk=Non
     try:
         conn.execute('BEGIN IMMEDIATE')
         open_rows = _open_records(conn, ident, rental_path)
-        if not open_rows:
+        exchanges = _exchange_rows_for_match(conn, ident)
+        pending_for_confirm = _exchanges_for_confirmation(conn, ident, open_rows)
+        if not open_rows and not pending_for_confirm:
             conn.execute('ROLLBACK')
             raise ValueError('この顧客の未確定記録はありません。')
-        status = _match_from_rows(ident, _latest_customer_name(open_rows, ident), open_rows)
-        if not status['matched']:
+        status = _match_from_rows(ident, _latest_customer_name(open_rows, ident), open_rows, exchanges)
+        if open_rows and not status['matched']:
             conn.execute('ROLLBACK')
             raise ValueError(MISMATCH)
+        if not open_rows and pending_for_confirm:
+            status = dict(status, matched=True, customer_name=status['customer_name'] or _text(pending_for_confirm[0].get('customer_name')))
         matched_ids = list(status['record_ids'])
-        rechecked_rows = _records_by_ids(conn, matched_ids)
-        if (
+        rechecked_rows = _records_by_ids(conn, matched_ids) if matched_ids else []
+        if matched_ids and (
             len(rechecked_rows) != len(matched_ids)
             or any(
                 int(row['cancelled'] or 0)
@@ -2999,35 +3206,49 @@ def confirm(path, user, customer_id, rental_path=None, stock_path=None, desk=Non
         ):
             conn.execute('ROLLBACK')
             raise ValueError('この顧客の未確定記録はありません。')
-        rechecked = _match_from_rows(ident, status['customer_name'], rechecked_rows)
-        if not rechecked['matched']:
+        rechecked = _match_from_rows(ident, status['customer_name'], rechecked_rows, exchanges)
+        if rechecked_rows and not rechecked['matched']:
             conn.execute('ROLLBACK')
             raise ValueError(MISMATCH)
         customer_code = _customer_code_for_id(rental_path, ident)
+        exchange_payload = _confirmation_exchange_payload(pending_for_confirm)
         cur = conn.execute(
-            'INSERT INTO confirmations(customer_id,customer_name,delivery_date,confirmed_at,inbound_count,outbound_count,user_id,user_name,customer_code) '
-            'VALUES(?,?,?,?,?,?,?,?,?)',
+            'INSERT INTO confirmations(customer_id,customer_name,delivery_date,confirmed_at,inbound_count,outbound_count,exchange_count,user_id,user_name,customer_code) '
+            'VALUES(?,?,?,?,?,?,?,?,?,?)',
             (
                 ident,
-                rechecked['customer_name'],
+                rechecked['customer_name'] or status['customer_name'],
                 delivery_date,
                 now,
                 rechecked['inbound_count'],
                 rechecked['outbound_count'],
+                len(exchange_payload),
                 _user_field(user, 'id', None),
                 _text(_user_field(user, 'name')),
                 customer_code,
             ),
         )
         confirmation_id = cur.lastrowid
-        placeholders = ','.join('?' for _ in matched_ids)
-        updated = conn.execute(
-            f'UPDATE records SET confirmed=1, confirmation_id=? WHERE cancelled=0 AND confirmed=0 AND id IN ({placeholders})',
-            (confirmation_id, *matched_ids),
-        )
-        if updated.rowcount != len(matched_ids):
-            conn.execute('ROLLBACK')
-            raise ValueError('この顧客の未確定記録はありません。')
+        if matched_ids:
+            placeholders = ','.join('?' for _ in matched_ids)
+            updated = conn.execute(
+                f'UPDATE records SET confirmed=1, confirmation_id=? WHERE cancelled=0 AND confirmed=0 AND id IN ({placeholders})',
+                (confirmation_id, *matched_ids),
+            )
+            if updated.rowcount != len(matched_ids):
+                conn.execute('ROLLBACK')
+                raise ValueError('この顧客の未確定記録はありません。')
+        outbound_barcodes = {row['barcode'] for row in rechecked_rows if row['direction'] == '出荷'}
+        for item in exchange_payload:
+            conn.execute(
+                'INSERT INTO confirmation_exchanges(confirmation_id,exchange_id,old_barcode,new_barcode,status) VALUES(?,?,?,?,?)',
+                (confirmation_id, item['exchange_id'], item['old_barcode'], item['new_barcode'], item['status']),
+            )
+            shipped = 1 if item['new_barcode'] and item['new_barcode'] in outbound_barcodes else 0
+            conn.execute(
+                'UPDATE exchanges SET confirmation_id=?, replacement_shipped=CASE WHEN ?=1 THEN 1 ELSE replacement_shipped END WHERE id=?',
+                (confirmation_id, shipped, item['exchange_id']),
+            )
         conn.execute('COMMIT')
         confirmation = conn.execute('SELECT * FROM confirmations WHERE id=?', (confirmation_id,)).fetchone()
         remaining = history_from_conn(conn, rental_path, stock_path, desk)
@@ -3049,6 +3270,8 @@ def confirm(path, user, customer_id, rental_path=None, stock_path=None, desk=Non
             confirmed_at=confirmation['confirmed_at'],
             inbound_count=confirmation['inbound_count'],
             outbound_count=confirmation['outbound_count'],
+            exchange_count=int(confirmation['exchange_count'] or 0) if 'exchange_count' in confirmation.keys() else 0,
+            exchanges=_confirmation_exchanges_for(path, confirmation['id']),
             customer_code=_text(confirmation['customer_code']) if 'customer_code' in confirmation.keys() else '',
         ),
         **remaining,
@@ -3058,7 +3281,23 @@ def confirm(path, user, customer_id, rental_path=None, stock_path=None, desk=Non
 def confirmations(path):
     with closing(_connect(path)) as c:
         rows = c.execute('SELECT * FROM confirmations ORDER BY id DESC').fetchall()
-        return [dict(row) for row in rows]
+        result = []
+        for row in rows:
+            item = dict(row)
+            item['exchange_count'] = int(item.get('exchange_count') or 0)
+            item['exchanges'] = [
+                dict(
+                    old_barcode=_text(detail['old_barcode']),
+                    new_barcode=_text(detail['new_barcode']),
+                    status=_text(detail['status']) or EXCHANGE_PENDING,
+                )
+                for detail in c.execute(
+                    'SELECT old_barcode, new_barcode, status FROM confirmation_exchanges WHERE confirmation_id=? ORDER BY id',
+                    (row['id'],),
+                )
+            ] if 'confirmation_exchanges' in {name[0] for name in c.execute("SELECT name FROM sqlite_master WHERE type='table'")} else []
+            result.append(item)
+        return result
 
 
 OWN_BRANCH_FACTORY = ''
@@ -4131,6 +4370,349 @@ def deleted_data(path, user, month=None, customer_id=None):
             for row in conn.execute(sql, params)
         ]
     return dict(month=selected_month, today=_today(), customers=customers, rows=rows)
+
+
+def _exchanges_for_confirmation(conn, customer_id, open_rows):
+    barcodes = {_text(row['barcode']) for row in open_rows or []}
+    outbound = {_text(row['barcode']) for row in open_rows or [] if row['direction'] == '出荷'}
+    matched = []
+    for row in conn.execute(
+        'SELECT * FROM exchanges WHERE cancelled=0 AND customer_id=? ORDER BY id',
+        (customer_id,),
+    ):
+        item = dict(row)
+        old = _text(item.get('old_barcode'))
+        new = _text(item.get('new_barcode'))
+        shipped = int(item.get('replacement_shipped') or 0)
+        if shipped:
+            continue
+        if item.get('confirmation_id') and not (new and new in outbound):
+            continue
+        if old in barcodes or (new and new in outbound):
+            matched.append(item)
+    return matched
+
+
+def _confirmation_exchange_payload(rows):
+    payload = []
+    for row in rows or []:
+        new_barcode = _text(row.get('new_barcode'))
+        status = EXCHANGE_ISSUED if new_barcode else EXCHANGE_PENDING
+        payload.append(dict(
+            exchange_id=row['id'],
+            old_barcode=_text(row.get('old_barcode')),
+            new_barcode=new_barcode,
+            status=status,
+        ))
+    return payload
+
+
+def _confirmation_exchanges_for(path, confirmation_id):
+    with closing(_connect(path)) as conn:
+        return [
+            dict(
+                old_barcode=_text(row['old_barcode']),
+                new_barcode=_text(row['new_barcode']),
+                status=_text(row['status']) or EXCHANGE_PENDING,
+            )
+            for row in conn.execute(
+                'SELECT old_barcode, new_barcode, status FROM confirmation_exchanges WHERE confirmation_id=? ORDER BY id',
+                (confirmation_id,),
+            )
+        ]
+
+
+def _connect_sort_and_rental(sort_path, rental_path):
+    if rental_path in (None, ''):
+        raise ValueError(RETURN_FAILED)
+    rental_target = Path(rental_path)
+    if not rental_target.exists():
+        raise ValueError(RETURN_FAILED)
+    conn = sqlite3.connect(sort_path, timeout=15, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute('PRAGMA foreign_keys=ON')
+    conn.execute('ATTACH DATABASE ? AS rentaldb', (str(rental_target),))
+    return conn
+
+
+def _active_exchange_for_barcode(conn, barcode):
+    return conn.execute(
+        'SELECT * FROM exchanges WHERE old_barcode=? AND cancelled=0 ORDER BY id DESC LIMIT 1',
+        (barcode,),
+    ).fetchone()
+
+
+def _exchange_list_row(row):
+    item = dict(row)
+    status = _text(item.get('status')) or EXCHANGE_PENDING
+    new_barcode = _text(item.get('new_barcode'))
+    return dict(
+        id=item['id'],
+        old_barcode=_text(item.get('old_barcode')),
+        new_barcode=new_barcode,
+        customer_id=_int_or_none(item.get('customer_id')),
+        customer_name=_text(item.get('customer_name')),
+        wearer_id=_int_or_none(item.get('wearer_id')),
+        wearer_name=_text(item.get('wearer_name')) or NO_WEARER,
+        site_id=_text(item.get('site_id')),
+        site_name=_text(item.get('site_name')),
+        department=_text(item.get('department')),
+        category=_text(item.get('category')),
+        customer_product_id=_int_or_none(item.get('customer_product_id')),
+        product_name=_text(item.get('product_name')),
+        size=_text(item.get('size')),
+        inseam_cm=_text(item.get('inseam_cm')),
+        contract_id=_int_or_none(item.get('contract_id')),
+        accepted_at=_text(item.get('accepted_at')),
+        page=_text(item.get('page')),
+        status=status,
+        can_cancel=status == EXCHANGE_PENDING and not int(item.get('cancelled') or 0),
+    )
+
+
+def list_exchanges(path, user, customer_id=None, pending_only=False):
+    if not can_open(user):
+        raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+    ident = _int_or_none(customer_id)
+    with closing(_connect(path)) as conn:
+        sql = 'SELECT * FROM exchanges WHERE cancelled=0'
+        args = []
+        if pending_only:
+            sql += ' AND status=?'
+            args.append(EXCHANGE_PENDING)
+        if ident is not None:
+            sql += ' AND customer_id=?'
+            args.append(ident)
+        sql += ' ORDER BY id DESC'
+        return dict(rows=[_exchange_list_row(row) for row in conn.execute(sql, args)])
+
+
+def pending_exchanges(path, customer_id=None):
+    ident = _int_or_none(customer_id)
+    target = Path(path)
+    if not target.exists():
+        return dict(rows=[])
+    with closing(_connect(path)) as conn:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if 'exchanges' not in tables:
+            return dict(rows=[])
+        sql = 'SELECT * FROM exchanges WHERE cancelled=0 AND status=?'
+        args = [EXCHANGE_PENDING]
+        if ident is not None:
+            sql += ' AND customer_id=?'
+            args.append(ident)
+        sql += ' ORDER BY id DESC'
+        return dict(rows=[_exchange_list_row(row) for row in conn.execute(sql, args)])
+
+
+def accept_exchange(path, rental_path, stock_path, desk, user, barcode, page):
+    if not can_open(user):
+        raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+    code = _text(barcode)
+    if not code:
+        raise ValueError('バーコードを入力してください。')
+    kind = _text(page)
+    if kind not in EXCHANGE_PAGES:
+        raise ValueError('入荷か出荷を選んでください。')
+    ensure_unit_delete_columns(rental_path)
+    found = lookup_barcode(rental_path, stock_path, desk, code)
+    if not found:
+        raise ValueError(NOT_FOUND)
+    if found.get('deleted'):
+        raise ValueError(RETURN_DELETED)
+    now = _now()
+    today = _today()
+    conn = _connect_sort_and_rental(path, rental_path)
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        existing = _active_exchange_for_barcode(conn, code)
+        if existing and _text(existing['status']) == EXCHANGE_PENDING:
+            raise ValueError(EXCHANGE_ALREADY_PENDING)
+        if existing and _text(existing['status']) == EXCHANGE_ISSUED:
+            raise ValueError(EXCHANGE_ALREADY_ISSUED)
+        unit = conn.execute('SELECT * FROM rentaldb.units WHERE barcode=?', (code,)).fetchone()
+        if not unit:
+            raise ValueError(NOT_FOUND)
+        if int(unit['deleted'] or 0) == 1:
+            raise ValueError(RETURN_DELETED)
+        loan = conn.execute(
+            'SELECT * FROM rentaldb.loans WHERE unit_id=? AND returned_date IS NULL ORDER BY id DESC LIMIT 1',
+            (unit['id'],),
+        ).fetchone()
+        unreturned = int(unit['unreturned'] or 0)
+        if not loan and unreturned == 0:
+            raise ValueError(ALREADY_RETURNED)
+        wearer = None
+        contract = None
+        if loan:
+            wearer = conn.execute('SELECT * FROM rentaldb.wearers WHERE id=?', (loan['wearer_id'],)).fetchone()
+            try:
+                contract = conn.execute('SELECT * FROM rentaldb.contracts WHERE id=?', (loan['contract_id'],)).fetchone()
+            except sqlite3.Error:
+                contract = None
+        returned_before = loan['returned_date'] if loan else None
+        if loan:
+            conn.execute(
+                'UPDATE rentaldb.loans SET returned_date=?, version=version+1, updated_at=? WHERE id=? AND returned_date IS NULL',
+                (today, datetime.now().isoformat(timespec='seconds'), loan['id']),
+            )
+        conn.execute(
+            'UPDATE rentaldb.units SET unreturned=0, version=version+1, updated_at=? WHERE id=?',
+            (datetime.now().isoformat(timespec='seconds'), unit['id']),
+        )
+        after_unit = conn.execute('SELECT * FROM rentaldb.units WHERE id=?', (unit['id'],)).fetchone()
+        after_loan = conn.execute('SELECT * FROM rentaldb.loans WHERE id=?', (loan['id'],)).fetchone() if loan else None
+        if int(after_unit['unreturned'] or 0) != 0 or (loan and not _text(after_loan['returned_date'])):
+            raise ValueError(RETURN_FAILED)
+        site_id = _text(wearer['site_id']) if wearer else _text(found.get('site_id'))
+        department = _text(wearer['department']) if wearer else _text(found.get('department'))
+        category = ''
+        if contract:
+            category = group_category(contract['service_type']) or ''
+        elif found.get('category'):
+            category = _text(found.get('category'))
+        wearer_name = _text(wearer['name']) if wearer else (_text(found.get('wearer_name')) or NO_WEARER)
+        cur = conn.execute(
+            'INSERT INTO exchanges(old_barcode,new_barcode,customer_id,customer_name,site_id,site_name,department,category,'
+            'wearer_id,wearer_name,customer_product_id,product_name,size,inseam_cm,contract_id,accepted_at,user_id,user_name,page,status,'
+            'loan_id,returned_date_before,unreturned_before,returned_date_after,unit_version_after,loan_version_after) '
+            'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            (
+                code,
+                '',
+                _int_or_none(unit['customer_id']),
+                _text(found.get('customer_name')),
+                site_id,
+                _site_name(desk, site_id),
+                department,
+                category,
+                loan['wearer_id'] if loan else None,
+                wearer_name or NO_WEARER,
+                _int_or_none(unit['customer_product_id']),
+                _text(found.get('product_name')),
+                _text(unit['size']),
+                _inseam_text(unit['inseam_cm'] if 'inseam_cm' in unit.keys() else None),
+                loan['contract_id'] if loan else None,
+                now,
+                _user_field(user, 'id', None),
+                _text(_user_field(user, 'name')),
+                kind,
+                EXCHANGE_PENDING,
+                loan['id'] if loan else None,
+                returned_before,
+                unreturned,
+                today,
+                int(after_unit['version'] or 0),
+                int(after_loan['version'] or 0) if after_loan else None,
+            ),
+        )
+        conn.execute('COMMIT')
+        saved = conn.execute('SELECT * FROM exchanges WHERE id=?', (cur.lastrowid,)).fetchone()
+    except Exception:
+        try:
+            conn.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
+    payload = _exchange_list_row(saved)
+    payload['ok'] = True
+    payload['message'] = EXCHANGE_PENDING
+    return payload
+
+
+def cancel_exchange(path, rental_path, user, exchange_id):
+    if not can_open(user):
+        raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+    try:
+        ident = int(exchange_id)
+    except (TypeError, ValueError):
+        raise ValueError(EXCHANGE_NOT_PENDING)
+    now = _now()
+    conn = _connect_sort_and_rental(path, rental_path)
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        row = conn.execute('SELECT * FROM exchanges WHERE id=?', (ident,)).fetchone()
+        if not row or int(row['cancelled'] or 0):
+            raise ValueError(EXCHANGE_NOT_PENDING)
+        if _text(row['status']) == EXCHANGE_ISSUED or _text(row['new_barcode']):
+            raise ValueError(EXCHANGE_ISSUED_LOCKED)
+        if _text(row['status']) != EXCHANGE_PENDING:
+            raise ValueError(EXCHANGE_NOT_PENDING)
+        unit = conn.execute('SELECT * FROM rentaldb.units WHERE barcode=?', (row['old_barcode'],)).fetchone()
+        if not unit or int(unit['deleted'] or 0) == 1:
+            raise ValueError(EXCHANGE_LATER_ACTION)
+        loan = None
+        if row['loan_id']:
+            loan = conn.execute('SELECT * FROM rentaldb.loans WHERE id=?', (row['loan_id'],)).fetchone()
+        active = conn.execute(
+            'SELECT id FROM rentaldb.loans WHERE unit_id=? AND returned_date IS NULL LIMIT 1',
+            (unit['id'],),
+        ).fetchone()
+        if (
+            int(unit['unreturned'] or 0) != 0
+            or int(unit['version'] or 0) != int(row['unit_version_after'] or 0)
+            or (loan and _text(loan['returned_date']) != _text(row['returned_date_after']))
+            or (loan and int(loan['version'] or 0) != int(row['loan_version_after'] or 0))
+            or active
+        ):
+            raise ValueError(EXCHANGE_LATER_ACTION)
+        stamp = datetime.now().isoformat(timespec='seconds')
+        if loan:
+            conn.execute(
+                'UPDATE rentaldb.loans SET returned_date=?, version=version+1, updated_at=? WHERE id=?',
+                (row['returned_date_before'], stamp, loan['id']),
+            )
+        conn.execute(
+            'UPDATE rentaldb.units SET unreturned=?, version=version+1, updated_at=? WHERE id=?',
+            (int(row['unreturned_before'] or 0), stamp, unit['id']),
+        )
+        conn.execute(
+            'UPDATE exchanges SET cancelled=1, cancelled_at=?, status=? WHERE id=? AND cancelled=0 AND status=?',
+            (now, EXCHANGE_PENDING, ident, EXCHANGE_PENDING),
+        )
+        conn.execute('COMMIT')
+    except Exception:
+        try:
+            conn.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
+    return dict(ok=True, id=ident)
+
+
+def exchange_issue_target(path, exchange_id):
+    try:
+        ident = int(exchange_id)
+    except (TypeError, ValueError):
+        raise ValueError(EXCHANGE_NOT_PENDING)
+    target = Path(path)
+    if not target.exists():
+        raise ValueError(EXCHANGE_NOT_PENDING)
+    with closing(_connect(path)) as conn:
+        row = conn.execute('SELECT * FROM exchanges WHERE id=?', (ident,)).fetchone()
+        if not row or int(row['cancelled'] or 0) or _text(row['status']) != EXCHANGE_PENDING or _text(row['new_barcode']):
+            raise ValueError(EXCHANGE_NOT_PENDING)
+        return _exchange_list_row(row)
+
+
+def mark_exchange_issued(conn, exchange_id, new_barcode, issued_at=None, schema=''):
+    ident = int(exchange_id)
+    code = _text(new_barcode)
+    if not code:
+        raise ValueError(EXCHANGE_NOT_PENDING)
+    stamp = issued_at or _now()
+    table = (schema + '.exchanges') if schema else 'exchanges'
+    updated = conn.execute(
+        f"UPDATE {table} SET new_barcode=?, status=?, issued_at=? WHERE id=? AND cancelled=0 AND status=? AND IFNULL(new_barcode,'')=''",
+        (code, EXCHANGE_ISSUED, stamp, ident, EXCHANGE_PENDING),
+    )
+    if updated.rowcount != 1:
+        raise ValueError(EXCHANGE_NOT_PENDING)
+    return True
 
 
 def rental_snapshot(rental_path):

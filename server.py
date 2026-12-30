@@ -1176,7 +1176,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 })
         return self.reply(416, b'', content_type, {'Content-Range': f'bytes */{size}'})
 
-    def serve_cleaning_sort(self, path, record=False, cancel=False, confirm=False, group=False, customer=False, outbound_customer=False, factory_set=False, mark_returned=False, mark_deleted=False):
+    def serve_cleaning_sort(self, path, record=False, cancel=False, confirm=False, group=False, customer=False, outbound_customer=False, factory_set=False, mark_returned=False, mark_deleted=False, exchange=False, exchange_cancel=False):
         from urllib.parse import parse_qs, urlparse
         query = parse_qs(urlparse(self.path).query)
         with closing(connect()) as c:
@@ -1195,6 +1195,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             if subcontractors.is_subcontractor_user(user) and path not in subcontractors.FACTORY_PAGE_PATHS and path not in subcontractors.FACTORY_API_GET and path not in (
                 '/api/cleaning-sort/record','/api/cleaning-sort/cancel','/api/cleaning-sort/confirm',
                 '/api/cleaning-sort/group-inbound','/api/cleaning-sort/inbound-customer','/api/cleaning-sort/outbound-customer',
+                '/api/cleaning-sort/exchanges','/api/cleaning-sort/exchange-cancel',
             ):
                 if path in ('/cleaning-sort','/cleaning-sort/outbound','/factory-flags','/cleaning-sort/returns','/cleaning-sort/barcode-delete','/cleaning-sort/deleted-data','/cleaning-sort/delivery-slips'):
                     return self.reply(403, 'この画面は利用できません。', 'text/plain; charset=utf-8')
@@ -1214,7 +1215,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             if path=='/cleaning-sort/delivery-slips':
                 return self.reply(200, (ROOT/'cleaning-sort-delivery-slips.html').read_bytes(), 'text/html; charset=utf-8')
             try:
-                mutating = record or cancel or confirm or group or customer or outbound_customer or factory_set or mark_returned or mark_deleted
+                mutating = record or cancel or confirm or group or customer or outbound_customer or factory_set or mark_returned or mark_deleted or exchange or exchange_cancel
                 if path=='/api/cleaning-sort/history' and not mutating:
                     return self.reply(200, cleaning_sort.history(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/match' and not mutating:
@@ -1231,6 +1232,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     return self.reply(200, cleaning_sort.outbound_compare(CLEANING_SORT_DB, user, RENTAL_DB, STOCK_DB, c), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/unconfirmed-inbound' and not mutating:
                     return self.reply(200, cleaning_sort.unconfirmed_inbound(CLEANING_SORT_DB, user, RENTAL_DB, STOCK_DB), headers={'Cache-Control':'no-store'})
+                if path=='/api/cleaning-sort/exchanges' and not mutating:
+                    return self.reply(200, cleaning_sort.list_exchanges(CLEANING_SORT_DB, user), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/customers' and not mutating:
                     return self.reply(200, cleaning_sort.list_customers(STOCK_DB, user), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/sites' and not mutating:
@@ -1308,6 +1311,10 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     return self.reply(200, cleaning_sort.mark_returned(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c, user, body.get('barcode')))
                 if mark_deleted:
                     return self.reply(200, cleaning_sort.mark_deleted(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c, user, body.get('barcode')))
+                if path=='/api/cleaning-sort/exchanges':
+                    return self.reply(200, cleaning_sort.accept_exchange(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c, user, body.get('barcode'), body.get('page')))
+                if path=='/api/cleaning-sort/exchange-cancel':
+                    return self.reply(200, cleaning_sort.cancel_exchange(CLEANING_SORT_DB, RENTAL_DB, user, body.get('id')))
                 return self.reply(404, {'error':'見つかりません。'})
             except PermissionError as e:
                 return self.reply(403, {'error':str(e)})
@@ -1503,6 +1510,10 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     return self.reply(200,rental_management.wearer_transfer_list(RENTAL_DB,data,params),headers={'Cache-Control':'no-store'})
                 if path=='/api/rental/unit_transfer_lookup':
                     return self.reply(200,rental_management.unit_transfer_lookup(RENTAL_DB,data,params),headers={'Cache-Control':'no-store'})
+                if path=='/api/rental/exchanges':
+                    import cleaning_sort
+                    customer_id=params.get('customer_id')
+                    return self.reply(200, cleaning_sort.pending_exchanges(CLEANING_SORT_DB, customer_id), headers={'Cache-Control':'no-store'})
                 if path=='/api/rental/rental_fees' and not rental_fees:
                     data['canWrite']=bool(rental_management.can_write(user))
                     return self.reply(200,rental_management.rental_fees_state(RENTAL_DB,data,params),headers={'Cache-Control':'no-store'})
@@ -1873,10 +1884,10 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             return self.reply(200, certificate.read_bytes(), 'application/x-x509-ca-cert', {
                 'Content-Disposition': 'attachment; filename="instruction-desk-root.cer"',
             })
-        if path in ('/rental','/rental/uniforms','/rental/wearers','/rental/transfers','/rental/transfer-schedules','/rental/rental-fees','/rental/app.js','/rental/style.css','/api/rental/catalog','/api/rental/records','/api/rental/organization','/api/rental/wearer_roster','/api/rental/wearer_roster.xlsx','/api/rental/wearer_transfers','/api/rental/unit_transfer_lookup','/api/rental/rental_fees'):return self.serve_rental(path)
+        if path in ('/rental','/rental/uniforms','/rental/wearers','/rental/transfers','/rental/transfer-schedules','/rental/rental-fees','/rental/app.js','/rental/style.css','/api/rental/catalog','/api/rental/records','/api/rental/organization','/api/rental/wearer_roster','/api/rental/wearer_roster.xlsx','/api/rental/wearer_transfers','/api/rental/unit_transfer_lookup','/api/rental/rental_fees','/api/rental/exchanges'):return self.serve_rental(path)
         if path=='/inbound-outbound':
             return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': '/cleaning-sort'})
-        if path in ('/cleaning-sort','/cleaning-sort/outbound','/factory-flags','/cleaning-sort/returns','/cleaning-sort/barcode-delete','/cleaning-sort/deleted-data','/cleaning-sort/delivery-slips','/api/cleaning-sort/history','/api/cleaning-sort/match','/api/cleaning-sort/confirmations','/api/cleaning-sort/group-inbound','/api/cleaning-sort/inbound-customer','/api/cleaning-sort/outbound-customer','/api/cleaning-sort/outbound-compare','/api/cleaning-sort/unconfirmed-inbound','/api/cleaning-sort/customers','/api/cleaning-sort/sites','/api/cleaning-sort/departments','/api/cleaning-sort/returns','/api/cleaning-sort/barcode-delete','/api/cleaning-sort/deleted-data','/api/cleaning-sort/delivery-slips','/api/cleaning-sort/delivery-slip','/api/cleaning-sort/customer-delivery-flags','/api/factory-flags','/api/factory-flags/lookup'):return self.serve_cleaning_sort(path)
+        if path in ('/cleaning-sort','/cleaning-sort/outbound','/factory-flags','/cleaning-sort/returns','/cleaning-sort/barcode-delete','/cleaning-sort/deleted-data','/cleaning-sort/delivery-slips','/api/cleaning-sort/history','/api/cleaning-sort/match','/api/cleaning-sort/confirmations','/api/cleaning-sort/group-inbound','/api/cleaning-sort/inbound-customer','/api/cleaning-sort/outbound-customer','/api/cleaning-sort/outbound-compare','/api/cleaning-sort/unconfirmed-inbound','/api/cleaning-sort/customers','/api/cleaning-sort/sites','/api/cleaning-sort/departments','/api/cleaning-sort/returns','/api/cleaning-sort/barcode-delete','/api/cleaning-sort/deleted-data','/api/cleaning-sort/delivery-slips','/api/cleaning-sort/delivery-slip','/api/cleaning-sort/customer-delivery-flags','/api/cleaning-sort/exchanges','/api/factory-flags','/api/factory-flags/lookup'):return self.serve_cleaning_sort(path)
         if path == '/api/contact-note': return self.serve_personal_note(shared=True)
         if path == '/api/personal-formats': return self.serve_personal_formats()
         if path == '/api/personal-note': return self.serve_personal_note()
@@ -2327,6 +2338,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if route == '/api/factory-flags/set':return self.serve_cleaning_sort(route, factory_set=True)
         if route == '/api/cleaning-sort/returns':return self.serve_cleaning_sort(route, mark_returned=True)
         if route == '/api/cleaning-sort/barcode-delete':return self.serve_cleaning_sort(route, mark_deleted=True)
+        if route == '/api/cleaning-sort/exchanges':return self.serve_cleaning_sort(route, exchange=True)
+        if route == '/api/cleaning-sort/exchange-cancel':return self.serve_cleaning_sort(route, exchange_cancel=True)
         if route == '/api/cleaning-sort/customer-delivery-flags':return self.serve_cleaning_sort(route)
         if route == '/api/rental/save':return self.serve_rental(route,save=True)
         if route == '/api/rental/wearer_leave':return self.serve_rental(route,leave=True)
