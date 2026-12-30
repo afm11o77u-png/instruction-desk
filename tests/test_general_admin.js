@@ -322,6 +322,66 @@ function assertNoLeftGap(window, node, label) {
   assert.ok(maxWidth === 'none' || maxWidth === '' || maxWidth === '100%', `${label} max-width=${style.maxWidth}`)
 }
 
+function overflowY(style) {
+  return String(style.overflowY || style.overflow || '').trim().toLowerCase()
+}
+
+function maxHeightValue(style) {
+  return String(style.maxHeight || '').trim().toLowerCase()
+}
+
+function assertNoInnerVerticalScroll(window, node, label) {
+  assert.ok(node, label)
+  const style = window.getComputedStyle(node)
+  const maxHeight = maxHeightValue(style)
+  const overflow = overflowY(style)
+  assert.ok(maxHeight === 'none' || maxHeight === '' || maxHeight === '0px', `${label} max-height=${style.maxHeight}`)
+  assert.ok(overflow !== 'auto' && overflow !== 'scroll', `${label} overflow-y=${style.overflowY || style.overflow}`)
+}
+
+async function testAccountsPageScroll() {
+  const gaHtml = HTML.replace(/<script[\s\S]*?<\/script>/g, '')
+  const gaDom = new JSDOM(gaHtml, {
+    url: 'http://127.0.0.1/general-admin?page=users',
+    pretendToBeVisual: true,
+  })
+  const ga = gaDom.window
+  injectAdminCss(ga.document)
+  ga.document.body.classList.add('authenticated')
+  ga.document.getElementById('ga-layout').hidden = false
+  const content = ga.document.getElementById('ga-content')
+  const accounts = ga.document.createElement('section')
+  accounts.id = 'accounts'
+  accounts.innerHTML = '<div class="dialoghead"><h2>利用者管理</h2></div><div class="accountpad"><div id="usertabbody"><div class="tablewrap"><table><tbody><tr><td>行</td></tr></tbody></table></div></div></div>'
+  content.append(accounts)
+  assertNoInnerVerticalScroll(ga, accounts, '総合管理 #accounts')
+  assertNoInnerVerticalScroll(ga, accounts.querySelector('.accountpad'), '総合管理 .accountpad')
+  assertNoInnerVerticalScroll(ga, accounts.querySelector('#usertabbody'), '総合管理 #usertabbody')
+  const wrap = accounts.querySelector('.tablewrap')
+  assertNoInnerVerticalScroll(ga, wrap, '総合管理 .tablewrap')
+  const wrapStyle = ga.getComputedStyle(wrap)
+  const overflowX = String(wrapStyle.overflowX || wrapStyle.overflow || '').trim().toLowerCase()
+  assert.ok(overflowX === 'auto' || overflowX === 'scroll', `総合管理の表は横スクロールを残す overflow-x=${wrapStyle.overflowX || wrapStyle.overflow}`)
+
+  const deskDom = new JSDOM('<!doctype html><html><body class="authenticated"><dialog id="accounts"><div class="dialoghead"><h2>利用者管理</h2></div><div class="accountpad"><div class="tablewrap"><table><tbody><tr><td>行</td></tr></tbody></table></div></div></dialog><div class="dialogbody">本体</div></body></html>', {
+    url: 'http://127.0.0.1/',
+    pretendToBeVisual: true,
+  })
+  const desk = deskDom.window
+  const deskStyle = desk.document.createElement('style')
+  deskStyle.textContent = ['style.css', 'account.css'].map((name) => fs.readFileSync(path.join(ROOT, name), 'utf8')).join('\n')
+  desk.document.head.appendChild(deskStyle)
+  const deskDialog = desk.document.getElementById('accounts')
+  const deskWrap = deskDialog.querySelector('.tablewrap')
+  const deskDialogStyle = desk.getComputedStyle(deskDialog)
+  const deskWrapStyle = desk.getComputedStyle(deskWrap)
+  const deskBodyStyle = desk.getComputedStyle(desk.document.querySelector('.dialogbody'))
+  assert.ok(maxHeightValue(deskDialogStyle).includes('92vh') || maxHeightValue(deskDialogStyle) !== 'none', `社内ダイアログ max-height=${deskDialogStyle.maxHeight}`)
+  assert.ok(maxHeightValue(deskWrapStyle) !== 'none' && maxHeightValue(deskWrapStyle) !== '', `社内 .tablewrap max-height=${deskWrapStyle.maxHeight}`)
+  assert.ok(['auto', 'scroll'].includes(overflowY(deskWrapStyle)), `社内 .tablewrap overflow-y=${deskWrapStyle.overflowY || deskWrapStyle.overflow}`)
+  assert.ok(['auto', 'scroll'].includes(overflowY(deskBodyStyle)), `社内 .dialogbody overflow-y=${deskBodyStyle.overflowY || deskBodyStyle.overflow}`)
+}
+
 async function testContentFillsRightPane() {
   const html = HTML.replace(/<script[\s\S]*?<\/script>/g, '')
   const dom = new JSDOM(html, {
@@ -395,6 +455,7 @@ async function testContentFillsRightPane() {
   await testQueryAndDenied()
   await testSwitcher()
   await testContentFillsRightPane()
+  await testAccountsPageScroll()
   console.log('ok')
 })().catch((error) => {
   console.error(error)
