@@ -13,6 +13,16 @@ const HTML_RAW = fs.readFileSync(path.join(ROOT, 'rental_management/index.html')
 const HTML = HTML_RAW.replace(/<script[\s\S]*?<\/script>/g, '')
 const CSS = fs.readFileSync(path.join(ROOT, 'rental_management/style.css'), 'utf8')
 
+function futureIso(days) {
+  const now = new Date()
+  now.setDate(now.getDate() + days)
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return now.getFullYear() + '-' + month + '-' + day
+}
+
+const FUTURE_TRANSFER_DATE = futureIso(30)
+
 const customers = [
   { id: 1, name: 'ダミー顧客甲', kana: 'ダミーコウ' },
   { id: 2, name: 'ダミー顧客乙', kana: 'ダミーオツ' },
@@ -260,12 +270,12 @@ async function boot(search, { canWrite = true, rosterPayload, transferLists, loo
           {
             id: 21, kind: 'wearer', customer_id: 1, customer_name: 'ダミー顧客甲', wearer_id: 7,
             wearer_name: 'ダミー太郎', barcode: '', from_wearer_name: '', to_wearer_name: '',
-            transfer_date: '2026-12-28', from_site_name: '本店', to_site_name: '札幌店',
+            transfer_date: FUTURE_TRANSFER_DATE, from_site_name: '本店', to_site_name: '札幌店',
           },
           {
             id: 41, kind: 'unit', customer_id: 2, customer_name: 'ダミー顧客乙', wearer_id: 8,
             wearer_name: 'ダミー次郎', barcode: 'BC-OTSU', from_wearer_name: 'ダミー次郎',
-            to_wearer_name: 'ダミー春子', transfer_date: '2026-12-30',
+            to_wearer_name: 'ダミー春子', transfer_date: FUTURE_TRANSFER_DATE,
             from_site_name: '函館店', to_site_name: '函館店',
           },
         ],

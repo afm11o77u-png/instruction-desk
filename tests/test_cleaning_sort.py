@@ -910,10 +910,10 @@ class CleaningSortTest(unittest.TestCase):
         self.assertLess(outbound.index('id="cs-scan-heading"'), outbound.index('cs-scan-card'))
         self.assertLess(outbound.index('id="cs-scan-heading"'), outbound.index('class="cs-scan-top"'))
         self.assertNotIn('出荷処理', html)
-        self.assertIn('/cleaning-sort.css?v=20261231_scope_bar_pending', html)
-        self.assertIn('/cleaning-sort.css?v=20261231_scope_bar_pending', outbound)
-        self.assertIn('/cleaning-sort.js?v=20261231_scope_bar_pending', html)
-        self.assertIn('/cleaning-sort.js?v=20261231_scope_bar_pending', outbound)
+        self.assertIn('/cleaning-sort.css?v=20261231_scope_bar_pending_date', html)
+        self.assertIn('/cleaning-sort.css?v=20261231_scope_bar_pending_date', outbound)
+        self.assertIn('/cleaning-sort.js?v=20261231_scope_bar_pending_date', html)
+        self.assertIn('/cleaning-sort.js?v=20261231_scope_bar_pending_date', outbound)
         self.assertIn('id="cs-barcode"', html)
         self.assertIn('id="cs-barcode"', outbound)
         self.assertIn('<span class="cs-sr-only">バーコード</span>', html)
@@ -1044,6 +1044,9 @@ class CleaningSortTest(unittest.TestCase):
         self.assertLess(html.index('</nav>'), html.index('data-workspace-switch'))
         self.assertLess(html.index('data-workspace-switch'), html.index('class="brandlogo"'))
         self.assertLess(outbound.index('id="cs-pending-inbound"'), outbound.index('class="cs-pane cs-pane-side"'))
+        self.assertIn('id="cs-pending-inbound-date"', outbound)
+        self.assertLess(outbound.index('id="cs-pending-inbound-title"'), outbound.index('id="cs-pending-inbound-date"'))
+        self.assertNotIn('id="cs-pending-inbound-date"', html)
         self.assertNotIn('id="cs-group-start"', outbound)
         self.assertIn('id="cs-match-rows"', outbound)
         self.assertIn('id="cs-confirm-rows"', outbound)
@@ -1511,6 +1514,36 @@ class CleaningSortTest(unittest.TestCase):
         self.assertEqual(listed(), [])
         with self.assertRaises(PermissionError):
             cleaning_sort.unconfirmed_inbound(self.sort, dict(self.floor, must_change=1), self.rental, self.stock)
+
+    def test_unconfirmed_inbound_filters_by_inbound_date(self):
+        first = self.setup_in_use(barcode='UNIT001')
+        second = self.setup_in_use(barcode='UNIT002', wearer_name='着用者B', employee_code='EMP02')
+        third = self.setup_in_use(barcode='UNIT003', wearer_name='着用者C', employee_code='EMP03')
+        other = self.setup_in_use(barcode='UNITB01', wearer_name='着用者D', employee_code='EMP04', customer_id=2, handle=20, site_id='site2')
+        self.record('入荷', first['barcode'], recorded_date='2026-12-01')
+        self.record('入荷', second['barcode'], recorded_date='2026-12-01')
+        self.record('入荷', third['barcode'], recorded_date='2026-12-03')
+        self.clear_customer()
+        self.record('入荷', other['barcode'], recorded_date='2026-12-01')
+
+        all_rows = cleaning_sort.unconfirmed_inbound(self.sort, self.floor, self.rental, self.stock)['rows']
+        self.assertEqual([(row['customer_name'], row['count'], row['inbound_date']) for row in all_rows], [
+            ('顧客A', 2, '2026-12-01'),
+            ('顧客B', 1, '2026-12-01'),
+            ('顧客A', 1, '2026-12-03'),
+        ])
+        one_day = cleaning_sort.unconfirmed_inbound(self.sort, self.floor, self.rental, self.stock, '2026-12-01')['rows']
+        self.assertEqual([(row['customer_name'], row['count'], row['inbound_date']) for row in one_day], [
+            ('顧客A', 2, '2026-12-01'),
+            ('顧客B', 1, '2026-12-01'),
+        ])
+        self.assertEqual(cleaning_sort.unconfirmed_inbound(self.sort, self.floor, self.rental, self.stock, '2026-12-02')['rows'], [])
+        self.assertEqual(
+            [(row['customer_name'], row['inbound_date']) for row in cleaning_sort.unconfirmed_inbound(self.sort, self.floor, self.rental, self.stock, '')['rows']],
+            [('顧客A', '2026-12-01'), ('顧客B', '2026-12-01'), ('顧客A', '2026-12-03')],
+        )
+        with self.assertRaises(ValueError):
+            cleaning_sort.unconfirmed_inbound(self.sort, self.floor, self.rental, self.stock, '2026-02-30')
 
     def pending_inbound_rows(self):
         return cleaning_sort.unconfirmed_inbound(self.sort, self.floor, self.rental, self.stock)['rows']
@@ -3162,6 +3195,21 @@ class CleaningSortHTTPTest(unittest.TestCase):
         self.assertEqual(code, 200, body)
         self.assertEqual([(row['customer_id'], row['count']) for row in json.loads(body)['rows']], [(1, 1)])
         self.assertTrue(subcontractors.factory_path_allowed(path))
+        self.assertEqual(self.request('/api/cleaning-sort/record', 'floor', {'direction': '入荷', 'barcode': 'UNIT002', 'recorded_date': '2020-01-03'})[0], 200)
+        all_code, all_body = self.request(path, 'floor')
+        self.assertEqual(all_code, 200, all_body)
+        self.assertEqual(sorted(row['inbound_date'] for row in json.loads(all_body)['rows']), sorted([
+            json.loads(body)['rows'][0]['inbound_date'],
+            '2020-01-03',
+        ]))
+        dated = json.loads(self.request(path + '?inbound_date=2020-01-03', 'floor')[1])
+        self.assertEqual([(row['count'], row['inbound_date']) for row in dated['rows']], [(1, '2020-01-03')])
+        missing = json.loads(self.request(path + '?inbound_date=2020-01-04', 'floor')[1])
+        self.assertEqual(missing['rows'], [])
+        empty = json.loads(self.request(path + '?inbound_date=', 'floor')[1])
+        self.assertEqual(len(empty['rows']), 2)
+        bad = self.request(path + '?inbound_date=2026-02-30', 'floor')
+        self.assertEqual(bad[0], 400)
 
     def test_outbound_customer_over_http_is_enforced_on_server(self):
         selected_inbound = json.loads(self.request('/api/cleaning-sort/inbound-customer', 'floor', {'action': 'select', 'customer_id': 1})[1])
