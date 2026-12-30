@@ -1290,13 +1290,7 @@ body:not(.authenticated) #workspace-home{display:none!important}
   font-weight:600;
 }
 
-#cleaningfeesdesk .cleaning-fee-toolbar{display:flex;flex-wrap:wrap;gap:.75rem 1rem;align-items:end;margin:0 0 1rem}
-#cleaningfeesdesk .cleaning-fee-toolbar label{display:grid;gap:.25rem;font-size:.9rem}
-.cleaning-fee-table,.cleaning-fee-history{width:100%;border-collapse:collapse;margin:.5rem 0 1rem}
-.cleaning-fee-table th,.cleaning-fee-table td,.cleaning-fee-history th,.cleaning-fee-history td{border-bottom:1px solid #ddd;padding:.35rem .5rem;text-align:left;vertical-align:top}
-.company-cleaning-fees{margin-top:1.5rem}
-.uniform-fee-inline{display:block;margin-top:.35rem;font-size:.9rem}
-#cleaning-fee-sites-pop,.details-ms-pop{position:absolute;z-index:5;background:#fff;border:1px solid #ccc;padding:.5rem;max-height:240px;overflow:auto}
+.details-ms-pop{position:absolute;z-index:5;background:#fff;border:1px solid #ccc;padding:.5rem;max-height:240px;overflow:auto}
 /* 指示書一覧の絞り込みだけ。幅はそのまま、select と日付の文字を枠内に収める。キーワード欄は 14.5px のまま。 */
 .filters select,
 .filters input[type="date"]{font-size:12.5px}
