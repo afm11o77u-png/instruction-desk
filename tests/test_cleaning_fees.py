@@ -220,15 +220,28 @@ class ScopeIsolationTest(unittest.TestCase):
 class SourceHooksTest(unittest.TestCase):
     def test_hooks(self):
         js = (ROOT / 'request-web.js').read_text(encoding='utf-8')
-        desk = (ROOT / 'cleaning-fees-desk.js').read_text(encoding='utf-8')
         html = (ROOT / 'index.html').read_text(encoding='utf-8')
+        app = (ROOT / 'app.js').read_text(encoding='utf-8')
+        account = (ROOT / 'account.js').read_text(encoding='utf-8')
         server = (ROOT / 'server.py').read_text(encoding='utf-8')
         self.assertIn('feeEligible', js)
         self.assertIn('cleaning_fees_customer', js)
         self.assertIn('company-cleaning-fees', js)
-        self.assertIn('nav-cleaning-fees', html)
-        self.assertIn('cleaningfeesdesk', html)
-        self.assertIn('cleaning_fees_desk', desk)
+        self.assertNotIn('nav-cleaning-fees', html)
+        self.assertNotIn('cleaningfeesdesk', html)
+        self.assertNotIn('cleaning-fees-desk.js', html)
+        self.assertFalse((ROOT / 'cleaning-fees-desk.js').exists())
+        self.assertNotIn('cleaning-fees-desk.js', server)
+        self.assertNotIn('loadCleaningFeesDesk', app)
+        self.assertNotIn('cleaningfeesdesk', app)
+        self.assertNotIn('resetCleaningFeesDesk', account)
+        self.assertNotIn('nav-cleaning-fees', account)
+        self.assertIn("requested==='cleaning-fees'", account)
+        self.assertIn("next==='cleaning-fees')next='all'", app)
+        self.assertIn("view==='cleaning-fees')view='all'", app)
+        self.assertIn('data-view="web-requests"', html)
+        self.assertIn('id="webrequestsdesk"', html)
+        self.assertIn('cleaning_fees_desk', (ROOT / 'web_request_cleaning_fees.py').read_text(encoding='utf-8'))
         self.assertIn('20261230_site_delivery_flags', server)
         self.assertNotIn('cleaning_fee', (ROOT / 'request-web.html').read_text(encoding='utf-8'))
         self.assertIn('data-tab="fees"', js)
@@ -239,6 +252,13 @@ class SourceHooksTest(unittest.TestCase):
         self.assertIn("pageMode==='fees'", js)
         self.assertNotIn('setUniformFee', js)
         self.assertNotIn('uniform-fee-inline', js)
+        subprocess.run(['node', '--check', str(ROOT / 'app.js')], check=True)
+        subprocess.run(['node', '--check', str(ROOT / 'account.js')], check=True)
+        removed = subprocess.run(
+            ['node', str(ROOT / 'tests' / 'test_cleaning_fees_desk_removed.js')],
+            cwd=ROOT, check=True, capture_output=True, text=True,
+        )
+        self.assertEqual(removed.stdout.strip(), 'ok')
 
 
 class FeeHistoryPopupTest(unittest.TestCase):
