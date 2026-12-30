@@ -152,14 +152,46 @@ function openImportedAddressPreview(addresses){
  queuePrint(addresses,true,true,true,false,'4',true);
 }
 
+function importedAddressAddedNumber(label){
+ const match=String(label||'').match(/^追加(\d+)$/);
+ return match?Number(match[1]):0;
+}
+function nextImportedAddressAddedNumber(){
+ let max=0;
+ for(const row of importedAddressRows||[]){
+  if(row.added)max=Math.max(max,importedAddressAddedNumber(row.source_file));
+ }
+ $('#addresspreviewrows')?.querySelectorAll('tr[data-added="1"] th').forEach(th=>{
+  max=Math.max(max,importedAddressAddedNumber(th.textContent));
+ });
+ return max+1;
+}
+function importedAddressPreviewRowHtml(row,i){
+ const number=i+1;
+ const added=!!row.added;
+ const heading=added?(row.source_file||('追加'+number)):(row.source_file||number+'件目');
+ return `<tr${added?' data-added="1"':''}><td><input type="checkbox" name="include" aria-label="${number}行目を印刷" ${row.include?'checked':''}></td>
+    <th scope="row">${esc(heading)}</th>
+    ${importedAddressFields.map(([key,label])=>`<td><input type="text" name="${key}" aria-label="${number}行目の${label}" value="${esc(row[key])}"></td>`).join('')}
+    <td>${added?'<button type="button" class="addresspreviewdelete">削除</button>':''}</td></tr>`;
+}
+function readImportedAddressPreviewRows(){
+ const originals=(importedAddressRows||[]).filter(row=>!row.added);
+ let originalIndex=0;
+ return [...$('#addresspreviewrows').rows].map(tr=>{
+  const added=tr.dataset.added==='1';
+  const base=added?{added:true,source_file:tr.querySelector('th')?.textContent||''}:(originals[originalIndex++]||{});
+  return {
+   ...base,
+   include:tr.querySelector('[name="include"]').checked,
+   ...Object.fromEntries(importedAddressFields.map(([key])=>[key,tr.querySelector('[name="'+key+'"]').value.trim()])),
+  };
+ });
+}
+
 $('#previeweditaddresses').onclick=()=>{
  if(!importedAddressRows || !document.body.classList.contains('previewing'))return;
- $('#addresspreviewrows').innerHTML=importedAddressRows.map((row,i)=>{
-  const number=i+1;
-  return `<tr><td><input type="checkbox" name="include" aria-label="${number}行目を印刷" ${row.include?'checked':''}></td>
-    <th scope="row">${esc(row.source_file||number+'件目')}</th>
-    ${importedAddressFields.map(([key,label])=>`<td><input type="text" name="${key}" aria-label="${number}行目の${label}" value="${esc(row[key])}"></td>`).join('')}</tr>`;
- }).join('');
+ $('#addresspreviewrows').innerHTML=importedAddressRows.map((row,i)=>importedAddressPreviewRowHtml(row,i)).join('');
  $('#addresspreviewerror').textContent='';
  $('#addressprevieweditor').showModal();
  const fit=()=>$('#addresspreviewrows').querySelectorAll('input[type="text"]').forEach(el=>fitAddressInputFont(el));
@@ -171,16 +203,31 @@ $('#addresspreviewrows').addEventListener('input',event=>{
  const el=event.target;
  if(el&&el.matches&&el.matches('input[type="text"]'))fitAddressInputFont(el);
 });
+$('#addresspreviewrows').addEventListener('click',event=>{
+ const button=event.target.closest?.('button.addresspreviewdelete');
+ if(!button)return;
+ const tr=button.closest('tr');
+ if(tr?.dataset.added==='1')tr.remove();
+});
+$('#addresspreviewaddrow').onclick=()=>{
+ if(!importedAddressRows||!$('#addressprevieweditor')?.open)return;
+ const addedNumber=nextImportedAddressAddedNumber();
+ const row={added:true,include:true,source_file:'追加'+addedNumber};
+ importedAddressFields.forEach(([key])=>{row[key]=''});
+ const index=$('#addresspreviewrows').rows.length;
+ $('#addresspreviewrows').insertAdjacentHTML('beforeend',importedAddressPreviewRowHtml(row,index));
+ $('#addresspreviewrows').rows[index].querySelectorAll('input[type="text"]').forEach(el=>fitAddressInputFont(el));
+};
 
 $('#addresspreviewcancel').onclick=()=>$('#addressprevieweditor').close();
 $('#addresspreviewform').onsubmit=event=>{
  event.preventDefault();
  if(!importedAddressRows)return;
- const updated=[...$('#addresspreviewrows').rows].map((tr,i)=>({
-  ...importedAddressRows[i],
-  include:tr.querySelector('[name="include"]').checked,
-  ...Object.fromEntries(importedAddressFields.map(([key])=>[key,tr.querySelector('[name="'+key+'"]').value.trim()])),
- }));
+ const updated=readImportedAddressPreviewRows();
+ if(updated.some(row=>row.added&&row.include&&importedAddressFields.every(([key])=>!row[key]))){
+  $('#addresspreviewerror').textContent='空の宛名枠があります。入力するかチェックを外してください。';
+  return;
+ }
  const included=updated.filter(row=>row.include);
  if(!included.length){
   $('#addresspreviewerror').textContent='印刷する宛名を1件以上選んでください。';
