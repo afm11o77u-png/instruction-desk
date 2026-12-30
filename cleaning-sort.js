@@ -395,6 +395,9 @@
       return '<tr class="cs-pending-row' + (current ? ' is-current' : '') + '" data-pending-customer-id="' + esc(row.customer_id) + '"'
         + ' tabindex="0"' + (current ? ' aria-current="true"' : '') + '>'
         + '<td>' + esc(row.customer_name || '—') + '</td>'
+        + '<td>' + esc(row.site_name || '') + '</td>'
+        + '<td>' + esc(row.department || '') + '</td>'
+        + '<td>' + esc(row.category || '') + '</td>'
         + '<td>' + esc(row.count) + '</td>'
         + '<td>' + esc(row.inbound_date || '—') + '</td>'
         + '</tr>';
