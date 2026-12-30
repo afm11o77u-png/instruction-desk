@@ -51,8 +51,9 @@ async function openPage(kind, options = {}) {
   const history = []
   const historySignals = []
   const timeKey = kind === 'delete' ? 'deleted_at' : 'returned_at'
+  let nextId = 1
   const remember = (barcode) => history.unshift({
-    barcode, customer_name: '顧客A', site_name: '拠点A', department: '', wearer_name: '', product_name: '白衣', size: 'M', [timeKey]: '2026-12-30 10:00:00',
+    id: nextId++, barcode, customer_name: '顧客A', site_name: '拠点A', department: '', wearer_name: '', product_name: '白衣', size: 'M', undone: 0, [timeKey]: '2026-12-30 10:00:00',
   })
   const dom = new JSDOM(html, {
     url,
@@ -68,6 +69,18 @@ async function openPage(kind, options = {}) {
     if (pathName === apiPath && !fetchOptions.method) {
       historySignals.push(fetchOptions.signal)
       return jsonResponse(200, { rows: history.slice() })
+    }
+    if (pathName === apiPath + '/undo' && fetchOptions.method === 'POST') {
+      const body = JSON.parse(fetchOptions.body)
+      const row = history.find((item) => Number(item.id) === Number(body.id))
+      if (!row || row.undone) {
+        return jsonResponse(400, { error: 'この記録は見つかりません。' })
+      }
+      if (options.later) {
+        return jsonResponse(400, { error: 'この後に別の操作があるため取り消せません。' })
+      }
+      row.undone = 1
+      return jsonResponse(200, { ok: true, id: body.id, barcode: row.barcode })
     }
     if (pathName === apiPath && fetchOptions.method === 'POST') {
       const body = JSON.parse(fetchOptions.body)
@@ -106,9 +119,10 @@ async function openPage(kind, options = {}) {
     }
     throw new Error('unexpected ' + pathName)
   }
+  window.confirm = () => true
   window.eval(src)
   await waitForPage()
-  return { window, document: window.document, calls, historySignals }
+  return { window, document: window.document, calls, historySignals, history }
 }
 
 function scan(document, barcode) {
@@ -138,12 +152,14 @@ function navLabels(html) {
   assert.ok(!DELETE_HTML.includes('まとめて抹消'))
   assert.ok(!RETURNS_SRC.includes('まとめて抹消'))
   assert.ok(!DELETE_SRC.includes('まとめて抹消'))
-  assert.ok(RETURNS_HTML.includes('/cleaning-sort.css?v=20261230_inbound_category'))
-  assert.ok(DELETE_HTML.includes('/cleaning-sort.css?v=20261230_inbound_category'))
-  assert.ok(DELETED_HTML.includes('/cleaning-sort.css?v=20261230_inbound_category'))
+  assert.ok(RETURNS_HTML.includes('/cleaning-sort.css?v=20261231_scan_undo'))
+  assert.ok(DELETE_HTML.includes('/cleaning-sort.css?v=20261231_scan_undo'))
+  assert.ok(DELETED_HTML.includes('/cleaning-sort.css?v=20261231_scan_undo'))
   assert.ok(DELETED_HTML.includes('/cleaning-sort-deleted-data.js?v=20261230_table_fit'))
-  assert.ok(RETURNS_HTML.includes('/cleaning-sort-returns.js?v=20261230_fill_history'))
-  assert.ok(DELETE_HTML.includes('/cleaning-sort-barcode-delete.js?v=20261230_fill_history'))
+  assert.ok(RETURNS_HTML.includes('/cleaning-sort-returns.js?v=20261231_scan_undo'))
+  assert.ok(DELETE_HTML.includes('/cleaning-sort-barcode-delete.js?v=20261231_scan_undo'))
+  assert.ok(RETURNS_HTML.includes('30日を過ぎた記録は一覧から消え、取り消しもできなくなります。'))
+  assert.ok(DELETE_HTML.includes('30日を過ぎた記録は一覧から消え、取り消しもできなくなります。'))
 
   const splitColumns = (html) => {
     const dom = new JSDOM(html)
@@ -199,11 +215,14 @@ function navLabels(html) {
   await waitForPage()
   assert.strictEqual(returnsPage.calls[0].barcode, 'UNIT001')
   assert.ok(returnsDoc.getElementById('cs-action-table').classList.contains('cs-fit-table'))
-  assert.deepStrictEqual([...returnsDoc.querySelectorAll('#cs-action-table th')].map((node) => node.textContent), ['バーコード', '顧客名', '拠点名', '部署名', '個人名', '商品名', 'サイズ', '返却日時'])
-  assert.deepStrictEqual([...returnsDoc.querySelector('#cs-action-rows tr').children].map((node) => node.textContent), ['UNIT001', '顧客A', '拠点A', '—', '着用者なし', '白衣', 'M', '2026-12-30 10:00:00'])
+  assert.deepStrictEqual([...returnsDoc.querySelectorAll('#cs-action-table th')].map((node) => node.textContent), ['バーコード', '顧客名', '拠点名', '部署名', '個人名', '商品名', 'サイズ', '返却日時', ''])
+  assert.deepStrictEqual([...returnsDoc.querySelector('#cs-action-rows tr').children].map((node) => node.textContent), ['UNIT001', '顧客A', '拠点A', '—', '着用者なし', '白衣', 'M', '2026-12-30 10:00:00', '取り消す'])
   assert.strictEqual(returnsDoc.getElementById('cs-message').textContent, '返却済にしました。')
   assert.ok(returnsDoc.getElementById('cs-result').textContent.includes('UNIT001'))
   assert.ok(returnsDoc.getElementById('cs-result').textContent.includes('白衣'))
+  returnsDoc.querySelector('#cs-action-rows [data-undo-id]').click()
+  await waitForPage()
+  assert.strictEqual(returnsDoc.querySelector('#cs-action-rows tr td:last-child').textContent, '取り消し済み')
   scan(returnsDoc, 'UNIT002')
   await waitForPage()
   assert.strictEqual(returnsPage.calls[1].barcode, 'UNIT002')
@@ -234,11 +253,14 @@ function navLabels(html) {
   await waitForPage()
   assert.strictEqual(deletePage.calls[0].barcode, 'UNIT001')
   assert.ok(deleteDoc.getElementById('cs-action-table').classList.contains('cs-fit-table'))
-  assert.deepStrictEqual([...deleteDoc.querySelectorAll('#cs-action-table th')].map((node) => node.textContent), ['バーコード', '顧客名', '拠点名', '部署名', '個人名', '商品名', 'サイズ', '削除日時'])
-  assert.deepStrictEqual([...deleteDoc.querySelector('#cs-action-rows tr').children].map((node) => node.textContent), ['UNIT001', '顧客A', '拠点A', '—', '着用者なし', '白衣', 'M', '2026-12-30 10:00:00'])
+  assert.deepStrictEqual([...deleteDoc.querySelectorAll('#cs-action-table th')].map((node) => node.textContent), ['バーコード', '顧客名', '拠点名', '部署名', '個人名', '商品名', 'サイズ', '削除日時', ''])
+  assert.deepStrictEqual([...deleteDoc.querySelector('#cs-action-rows tr').children].map((node) => node.textContent), ['UNIT001', '顧客A', '拠点A', '—', '着用者なし', '白衣', 'M', '2026-12-30 10:00:00', '取り消す'])
   assert.strictEqual(deleteDoc.getElementById('cs-message').textContent, '削除の印を付けました。')
   assert.ok(deleteDoc.getElementById('cs-result').textContent.includes('UNIT001'))
   assert.ok(deleteDoc.getElementById('cs-result').textContent.includes('白衣'))
+  deleteDoc.querySelector('#cs-action-rows [data-undo-id]').click()
+  await waitForPage()
+  assert.strictEqual(deleteDoc.querySelector('#cs-action-rows tr td:last-child').textContent, '取り消し済み')
   scan(deleteDoc, 'UNIT002')
   await waitForPage()
   assert.strictEqual(deletePage.calls[1].barcode, 'UNIT002')

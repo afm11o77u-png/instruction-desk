@@ -110,6 +110,9 @@ body.cs-inbound .cs-history-table th:nth-child(9),
 .cs-cols-delivery-detail th:nth-child(6){width:5.5em}
 .cs-cols-flags th:nth-child(8){width:7.5em}
 .cs-cols-flags.cs-cols-action th:nth-child(8){width:11em}
+.cs-cols-flags.cs-cols-action th:nth-child(9),
+.cs-cols-undo th:last-child{width:7.5em}
+.cs-undo-note{margin:0 0 10px;color:#6b655c;font-size:13px;line-height:1.4}
 .cs-cols-match th:nth-child(2),
 .cs-cols-match th:nth-child(3),
 .cs-cols-confirm th:nth-child(4),

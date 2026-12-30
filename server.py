@@ -1176,7 +1176,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 })
         return self.reply(416, b'', content_type, {'Content-Range': f'bytes */{size}'})
 
-    def serve_cleaning_sort(self, path, record=False, cancel=False, confirm=False, group=False, customer=False, outbound_customer=False, factory_set=False, mark_returned=False, mark_deleted=False):
+    def serve_cleaning_sort(self, path, record=False, cancel=False, confirm=False, group=False, customer=False, outbound_customer=False, factory_set=False, mark_returned=False, mark_deleted=False, undo_factory=False, undo_returned=False, undo_deleted=False):
         from urllib.parse import parse_qs, urlparse
         query = parse_qs(urlparse(self.path).query)
         with closing(connect()) as c:
@@ -1214,7 +1214,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             if path=='/cleaning-sort/delivery-slips':
                 return self.reply(200, (ROOT/'cleaning-sort-delivery-slips.html').read_bytes(), 'text/html; charset=utf-8')
             try:
-                mutating = record or cancel or confirm or group or customer or outbound_customer or factory_set or mark_returned or mark_deleted
+                mutating = record or cancel or confirm or group or customer or outbound_customer or factory_set or mark_returned or mark_deleted or undo_factory or undo_returned or undo_deleted
                 if path=='/api/cleaning-sort/history' and not mutating:
                     return self.reply(200, cleaning_sort.history(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/match' and not mutating:
@@ -1238,7 +1238,9 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if path=='/api/cleaning-sort/departments' and not mutating:
                     return self.reply(200, cleaning_sort.list_departments(c, RENTAL_DB, user, (query.get('customer_id') or [None])[0], (query.get('site_id') or [None])[0]), headers={'Cache-Control':'no-store'})
                 if path=='/api/factory-flags' and not mutating:
-                    return self.reply(200, cleaning_sort.factory_flag_list(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c, user), headers={'Cache-Control':'no-store'})
+                    payload = cleaning_sort.factory_flag_list(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c, user)
+                    payload['history'] = cleaning_sort.factory_flag_history(CLEANING_SORT_DB, user)['rows']
+                    return self.reply(200, payload, headers={'Cache-Control':'no-store'})
                 if path=='/api/factory-flags/lookup' and not mutating:
                     return self.reply(200, cleaning_sort.factory_flag_lookup(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c, user, (query.get('barcode') or [''])[0]), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/returns' and not mutating:
@@ -1302,6 +1304,12 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     raise ValueError('顧客の操作を確認してください。')
                 if factory_set:
                     return self.reply(200, cleaning_sort.factory_flag_set(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c, user, body.get('barcode'), body.get('status')))
+                if undo_factory:
+                    return self.reply(200, cleaning_sort.undo_factory_flag(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c, user, body.get('id')))
+                if undo_returned:
+                    return self.reply(200, cleaning_sort.undo_returned(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c, user, body.get('id')))
+                if undo_deleted:
+                    return self.reply(200, cleaning_sort.undo_deleted(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c, user, body.get('id')))
                 if path=='/api/cleaning-sort/customer-delivery-flags':
                     return self.reply(200, cleaning_sort.import_customer_delivery_flags(CLEANING_SORT_DB, user, body, RENTAL_DB))
                 if mark_returned:
@@ -2325,8 +2333,11 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if route == '/api/cleaning-sort/inbound-customer':return self.serve_cleaning_sort(route, customer=True)
         if route == '/api/cleaning-sort/outbound-customer':return self.serve_cleaning_sort(route, outbound_customer=True)
         if route == '/api/factory-flags/set':return self.serve_cleaning_sort(route, factory_set=True)
+        if route == '/api/factory-flags/undo':return self.serve_cleaning_sort(route, undo_factory=True)
         if route == '/api/cleaning-sort/returns':return self.serve_cleaning_sort(route, mark_returned=True)
+        if route == '/api/cleaning-sort/returns/undo':return self.serve_cleaning_sort(route, undo_returned=True)
         if route == '/api/cleaning-sort/barcode-delete':return self.serve_cleaning_sort(route, mark_deleted=True)
+        if route == '/api/cleaning-sort/barcode-delete/undo':return self.serve_cleaning_sort(route, undo_deleted=True)
         if route == '/api/cleaning-sort/customer-delivery-flags':return self.serve_cleaning_sort(route)
         if route == '/api/rental/save':return self.serve_rental(route,save=True)
         if route == '/api/rental/wearer_leave':return self.serve_rental(route,leave=True)

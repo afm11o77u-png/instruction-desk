@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>返却済にする | クリーニング仕分け</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/cleaning-sort.css?v=20261230_inbound_category">
+  <link rel="stylesheet" href="/cleaning-sort.css?v=20261231_scan_undo">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261228_factory_flags">
   <link rel="stylesheet" href="/view-as.css?v=20261230_nav_cache">
 </head>
@@ -52,6 +52,7 @@
         <div class="cs-pane cs-pane-side">
           <section class="cs-card" aria-labelledby="cs-action-title">
             <h2 id="cs-action-title">返却済にしたバーコード</h2>
+            <p class="cs-undo-note">30日を過ぎた記録は一覧から消え、取り消しもできなくなります。</p>
             <div id="cs-action-wrap" class="cs-table-wrap" hidden>
               <table id="cs-action-table" class="cs-fit-table cs-cols-flags cs-cols-action">
                 <thead>
@@ -64,6 +65,7 @@
                     <th>商品名</th>
                     <th>サイズ</th>
                     <th>返却日時</th>
+                    <th></th>
                   </tr>
                 </thead>
                 <tbody id="cs-action-rows"></tbody>
@@ -76,7 +78,7 @@
     </main>
   </div>
   <script src="/workspace-switcher.js?v=20261230_ga_subcontractors"></script>
-  <script src="/cleaning-sort-returns.js?v=20261230_fill_history"></script>
+  <script src="/cleaning-sort-returns.js?v=20261231_scan_undo"></script>
   <script src="/view-as-banner.js?v=20261230_nav_cache"></script>
 </body>
 </html>

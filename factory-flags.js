@@ -75,6 +75,35 @@
     });
   }
 
+  function undoCell(row) {
+    if (row && row.undone) return '取り消し済み';
+    if (!row || !row.id) return '';
+    return '<button type="button" data-undo-id="' + esc(row.id) + '">取り消す</button>';
+  }
+
+  function renderHistory(rows) {
+    const list = rows || [];
+    const wrap = $('#ff-history-wrap');
+    const empty = $('#ff-history-empty');
+    $('#ff-history-rows').innerHTML = list.map((row) => (
+      '<tr data-id="' + esc(row.id) + '" data-barcode="' + esc(row.barcode) + '">'
+      + '<td>' + esc(dash(row.barcode)) + '</td>'
+      + '<td>' + esc(dash(row.customer_name)) + '</td>'
+      + '<td>' + esc(dash(row.site_name)) + '</td>'
+      + '<td>' + esc(dash(row.department)) + '</td>'
+      + '<td>' + esc(wearerName(row.wearer_name)) + '</td>'
+      + '<td>' + esc(dash(row.product_name)) + '</td>'
+      + '<td>' + esc(dash(row.size)) + '</td>'
+      + '<td>' + esc(row.factory_flag || '履歴無し') + '</td>'
+      + '<td>' + esc(dash(row.acted_at)) + '</td>'
+      + '<td>' + undoCell(row) + '</td>'
+      + '</tr>'
+    )).join('');
+    fillCellTitles($('#ff-history-table'));
+    wrap.hidden = !list.length;
+    empty.hidden = !!list.length;
+  }
+
   function renderList(payload) {
     const rows = ((payload && payload.rows) || []).slice().sort((left, right) => (
       String(left.barcode || '').localeCompare(String(right.barcode || ''))
@@ -115,7 +144,29 @@
   }
 
   async function loadList() {
-    renderList(await api('/api/factory-flags'));
+    const payload = await api('/api/factory-flags');
+    renderList(payload);
+    renderHistory(payload.history || []);
+  }
+
+  async function undoAction(id) {
+    if (!confirm('この操作を取り消しますか？')) return;
+    try {
+      await api('/api/factory-flags/undo', { id: Number(id) });
+      showMessage('', '');
+      if (current && current.barcode) {
+        try {
+          current = await api('/api/factory-flags/lookup?barcode=' + encodeURIComponent(current.barcode));
+          renderResult(current);
+        } catch (error) {
+          if (aborted(error)) return;
+        }
+      }
+      await loadList();
+    } catch (error) {
+      if (aborted(error)) return;
+      showMessage(error.message, 'bad');
+    }
   }
 
   async function lookup(barcode) {
@@ -166,6 +217,12 @@
     if (!button) return;
     selected = button.dataset.factoryFlag;
     renderStates();
+  });
+
+  $('#ff-history-rows').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-undo-id]');
+    if (!button) return;
+    undoAction(button.dataset.undoId);
   });
 
   async function boot() {

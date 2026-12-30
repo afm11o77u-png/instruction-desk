@@ -37,8 +37,11 @@ async function waitForPage() {
 async function openPage() {
   const flags = {}
   const listed = []
+  const history = []
   const setCalls = []
   const lookupCalls = []
+  const undoCalls = []
+  let nextHistoryId = 1
   const dom = new JSDOM(HTML, {
     url: 'http://127.0.0.1/factory-flags',
     runScripts: 'dangerously',
@@ -52,7 +55,20 @@ async function openPage() {
     }
     if (href === '/api/factory-flags') {
       const rows = listed.slice().sort((left, right) => String(left.barcode).localeCompare(String(right.barcode)))
-      return jsonResponse(200, { rows, states: STATES, flow: FLOW })
+      return jsonResponse(200, { rows, history: history.slice(), states: STATES, flow: FLOW })
+    }
+    if (href === '/api/factory-flags/undo' && options.method === 'POST') {
+      const body = JSON.parse(options.body)
+      undoCalls.push(body)
+      const row = history.find((item) => Number(item.id) === Number(body.id))
+      if (!row || row.undone) {
+        return jsonResponse(400, { error: 'この記録は見つかりません。' })
+      }
+      row.undone = 1
+      flags[row.barcode] = '履歴無し'
+      const index = listed.findIndex((item) => item.barcode === row.barcode)
+      if (index >= 0) listed.splice(index, 1)
+      return jsonResponse(200, { ok: true, id: body.id, barcode: row.barcode })
     }
     if (href.startsWith('/api/factory-flags/lookup')) {
       const barcode = decodeURIComponent(href.split('barcode=')[1] || '')
@@ -74,13 +90,27 @@ async function openPage() {
       const index = listed.findIndex((item) => item.barcode === body.barcode)
       if (index >= 0) listed[index] = row
       else listed.push(row)
+      history.unshift({
+        id: nextHistoryId++,
+        barcode: body.barcode,
+        customer_name: row.customer_name,
+        site_name: row.site_name,
+        department: row.department,
+        wearer_name: row.wearer_name,
+        product_name: row.product_name,
+        size: row.size,
+        factory_flag: body.status,
+        acted_at: '2026-12-30 10:00:00',
+        undone: 0,
+      })
       return jsonResponse(200, Object.assign({ ok: true }, row))
     }
     throw new Error('unexpected ' + href)
   }
+  window.confirm = () => true
   window.eval(SRC)
   await waitForPage()
-  return { window, document: window.document, flags, listed, setCalls, lookupCalls }
+  return { window, document: window.document, flags, listed, history, setCalls, lookupCalls, undoCalls }
 }
 
 function dummyListRow(barcode, status) {
@@ -161,9 +191,10 @@ function selectedButton(document) {
   assert.ok(HTML.indexOf('バーコードを読む') < HTML.indexOf('工場フラグを設定する'))
   assert.ok(HTML.indexOf('工場フラグを設定する') < HTML.indexOf('作業の流れ'))
   assert.ok(HTML.indexOf('作業の流れ') < HTML.indexOf('バーコード一覧'))
-  assert.ok(HTML.includes('/factory-flags.js?v=20261230_table_fit'))
+  assert.ok(HTML.includes('/factory-flags.js?v=20261231_scan_undo'))
   assert.ok(HTML.includes('/factory-flags.css?v=20261229_barcode_list'))
-  assert.ok(HTML.includes('/cleaning-sort.css?v=20261230_inbound_category'))
+  assert.ok(HTML.includes('/cleaning-sort.css?v=20261231_scan_undo'))
+  assert.ok(HTML.includes('30日を過ぎた記録は一覧から消え、取り消しもできなくなります。'))
   assert.ok(HTML.includes('class="cs-topbar"'))
   assert.ok(!HTML.includes('class="ff-sidebar"'))
   assert.ok(CSS.includes('.ff-heading h1{margin:0 0 10px;font-size:18px;line-height:1.3;letter-spacing:.02em;color:#2c2a27;font-weight:600}'))
@@ -288,6 +319,15 @@ function selectedButton(document) {
   assert.strictEqual(selectedButton(document).dataset.factoryFlag, '染み抜き')
   assert.strictEqual(document.querySelectorAll('#ff-list-table tbody tr').length, 2)
   assert.ok(!document.getElementById('ff-result').textContent.includes('顧客A'))
+  assert.strictEqual(document.getElementById('ff-history-title').textContent, '設定した工場フラグ')
+  assert.ok(document.querySelector('.cs-undo-note').textContent.includes('30日を過ぎた記録は一覧から消え、取り消しもできなくなります。'))
+  assert.strictEqual(document.querySelectorAll('#ff-history-rows tr').length, 3)
+  assert.strictEqual(document.querySelector('#ff-history-rows tr td:last-child').textContent, '取り消す')
+  document.querySelector('#ff-history-rows [data-undo-id]').click()
+  await waitForPage()
+  assert.strictEqual(page.undoCalls.length, 1)
+  assert.strictEqual(document.querySelector('#ff-history-rows tr td:last-child').textContent, '取り消し済み')
+  assert.strictEqual(document.querySelector('#ff-history-rows tr:first-child [data-undo-id]'), null)
 
   assert.ok(HTML.includes('/view-as.css?v=20261230_nav_cache'))
   assert.ok(HTML.includes('/view-as-banner.js?v=20261230_nav_cache'))

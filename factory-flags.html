@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>工場フラグ</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/cleaning-sort.css?v=20261230_inbound_category">
+  <link rel="stylesheet" href="/cleaning-sort.css?v=20261231_scan_undo">
   <link rel="stylesheet" href="/factory-flags.css?v=20261229_barcode_list">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261228_factory_flags">
   <link rel="stylesheet" href="/view-as.css?v=20261230_nav_cache">
@@ -68,12 +68,36 @@
             <div id="ff-groups"></div>
             <p id="ff-list-empty" class="ff-empty cs-empty">工場フラグの対象になったバーコードはありません。</p>
           </section>
+          <section class="cs-card ff-card" aria-labelledby="ff-history-title">
+            <h2 id="ff-history-title">設定した工場フラグ</h2>
+            <p class="cs-undo-note">30日を過ぎた記録は一覧から消え、取り消しもできなくなります。</p>
+            <div id="ff-history-wrap" class="cs-table-wrap" hidden>
+              <table id="ff-history-table" class="cs-fit-table cs-cols-flags cs-cols-undo">
+                <thead>
+                  <tr>
+                    <th>バーコード</th>
+                    <th>顧客名</th>
+                    <th>拠点名</th>
+                    <th>部署名</th>
+                    <th>個人名</th>
+                    <th>商品名</th>
+                    <th>サイズ</th>
+                    <th>状態</th>
+                    <th>設定日時</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="ff-history-rows"></tbody>
+              </table>
+            </div>
+            <p id="ff-history-empty" class="ff-empty cs-empty">まだありません。</p>
+          </section>
         </div>
       </div>
     </main>
   </div>
   <script src="/workspace-switcher.js?v=20261230_ga_subcontractors"></script>
-  <script src="/factory-flags.js?v=20261230_table_fit"></script>
+  <script src="/factory-flags.js?v=20261231_scan_undo"></script>
   <script src="/view-as-banner.js?v=20261230_nav_cache"></script>
 </body>
 </html>
