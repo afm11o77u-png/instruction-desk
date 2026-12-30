@@ -19,7 +19,6 @@
         <a class="cs-nav-link" href="/factory-flags">工場フラグ</a>
         <a class="cs-nav-link" href="/cleaning-sort/returns">返却済にする</a>
         <a class="cs-nav-link" href="/cleaning-sort/barcode-delete">バーコード削除</a>
-        <a class="cs-nav-link" href="/cleaning-sort/deleted-data">削除したデータ</a>
         <a class="cs-nav-link" href="/cleaning-sort/delivery-slips">納品書発行</a>
       </nav>
       <p class="cs-user" id="cs-user-name"></p>
@@ -48,17 +47,15 @@
               <p id="cs-customer-name" class="cs-customer-name" hidden></p>
               <div class="cs-scope-picks">
                 <button type="button" id="cs-customer-pick">顧客を選ぶ</button>
-                <span class="cs-category">
+                <button type="button" id="cs-customer-clear" hidden>解除</button>
+                <button type="button" id="cs-site-pick" hidden>拠点を選ぶ</button>
+                <button type="button" id="cs-site-clear" hidden>拠点を解除</button>
+                <button type="button" id="cs-department-pick" hidden>部署を選ぶ</button>
+                <button type="button" id="cs-department-clear" hidden>部署を解除</button>
+                <span class="cs-category cs-category-end" hidden>
                   <button type="button" id="cs-category-pick" aria-haspopup="dialog">区分</button>
                   <span id="cs-category-value" class="cs-category-value">すべて</span>
                 </span>
-                <button type="button" id="cs-site-pick" hidden>拠点を選ぶ</button>
-                <button type="button" id="cs-department-pick" hidden>部署を選ぶ</button>
-              </div>
-              <div class="cs-scope-clears">
-                <button type="button" id="cs-customer-clear" hidden>解除</button>
-                <button type="button" id="cs-site-clear" hidden>拠点を解除</button>
-                <button type="button" id="cs-department-clear" hidden>部署を解除</button>
               </div>
             </div>
             <p id="cs-scope-note" class="cs-scope-note">顧客を選んでから、必要なら拠点、部署の順に選びます。選んだところまでが範囲になります。</p>
