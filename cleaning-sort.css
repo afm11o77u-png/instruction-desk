@@ -175,6 +175,9 @@ button.cs-confirm:disabled{background:#ddd8d0;border-color:#ddd8d0;color:#6b655c
 .cs-cols-barcode th:nth-child(5){width:4.5em}
 .cs-popup-message{margin:0;color:#943e32;font-weight:700}
 .cs-pending-inbound{border-top:1px solid #cfc8bc;margin-top:16px;padding-top:16px}
+.cs-pending-inbound-head{display:flex;flex-wrap:wrap;align-items:end;gap:8px 12px;margin:0 0 10px}
+.cs-pending-inbound-head h2{margin:0}
+.cs-pending-inbound-date{display:flex;flex-direction:column;gap:6px;margin:0;max-width:220px;font-weight:600}
 .cs-cols-pending th:nth-child(1),
 .cs-cols-pending th:nth-child(2),
 .cs-cols-pending th:nth-child(3){width:auto}

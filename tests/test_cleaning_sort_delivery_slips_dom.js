@@ -120,7 +120,7 @@ function documentFor(html) {
 
 ;(async () => {
   assert.ok(HTML.includes('href="/cleaning-sort/delivery-slips"'))
-  assert.ok(HTML.includes('/cleaning-sort.css?v=20261231_pending_inbound_scope'))
+  assert.ok(HTML.includes('/cleaning-sort.css?v=20261231_pending_inbound_date'))
   assert.ok(HTML.includes('/cleaning-sort-delivery-slips.js?v=20261230_table_fit_site_flags'))
   assert.ok(CSS.includes('@page{size:A4 portrait;margin:0}'))
   assert.ok(CSS.includes('.cs-slip-vertical{'))
