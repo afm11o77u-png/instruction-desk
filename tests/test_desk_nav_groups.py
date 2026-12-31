@@ -23,10 +23,9 @@ class DeskNavGroupsTest(unittest.TestCase):
     def test_group_order_and_labels(self):
         nav = _desknav()
         expected = [
-            ('指示書の作成・確認', ['指示書一覧', '下書き']),
-            ('現場の作業・出荷', ['現場の作業一覧', 'ピッキングリスト', '出荷仕分け']),
-            ('管理担当持込', ['入力', '出力']),
-            ('印刷', ['宛名書き・管理票印刷']),
+            ('指示書の作成・確認', ['指示書一覧', 'WEB依頼受付', '自分の書式']),
+            ('マーク業務全般', ['現場の作業・出荷', '現場の作業一覧', 'ピッキングリスト', '出荷仕分け', 'バーコード発行', '顧客・商品情報', 'サイズ表作成', '貼付け位置', '出荷情報一覧', 'ネーム情報', '管理担当持込', '入力', '出力', '印刷', '宛名書き・管理票印刷', '旧システム']),
+            ('操作ガイド', ['指南ビデオ']),
         ]
         pos = 0
         for caption, items in expected:
@@ -34,7 +33,7 @@ class DeskNavGroupsTest(unittest.TestCase):
             self.assertGreaterEqual(i, pos)
             pos = i
             for item in items:
-                j = nav.index(f'>{item}<', pos)
+                j = nav.index(item, pos)
                 self.assertGreater(j, pos)
                 pos = j
         self.assertIn('data-view="labels"', nav)
@@ -54,7 +53,7 @@ class DeskNavGroupsTest(unittest.TestCase):
     def test_sizesheet_stays_and_settings_menu_removed(self):
         nav = _desknav()
         self.assertIn('id="sizesheet-open"', nav)
-        self.assertGreater(nav.rindex('id="sizesheet-open"'), nav.rindex('指南ビデオ'))
+        self.assertGreater(nav.rindex('指南ビデオ'), nav.rindex('id="sizesheet-open"'))
         aside = INDEX[INDEX.index('<aside>'):INDEX.index('</aside>')]
         footer = aside[aside.index('id="sidebarfooter"'):]
         self.assertNotIn('id="desksettings"', INDEX)
@@ -65,16 +64,18 @@ class DeskNavGroupsTest(unittest.TestCase):
 
     def test_view_targets_unchanged(self):
         nav = _desknav()
-        for view in ('all', 'draft', 'floor', 'picking', 'ship', 'carry-in', 'carry-out', 'labels'):
+        for view in ('all', 'web-requests', 'floor', 'picking', 'ship', 'carry-in', 'carry-out', 'labels', 'placement', 'shiplist', 'nameinfo', 'namesource', 'sizesheet', 'barcode-issue'):
             self.assertIn(f'data-view="{view}"', nav)
 
     def test_info_and_stock_nav_untouched(self):
         aside = INDEX[INDEX.index('<aside>'):INDEX.index('</aside>')]
-        info = aside[aside.index('id="infonav"'):aside.index('id="stocknav"')]
+        info = aside[aside.index('data-subgroup="customer-info"'):aside.index('data-subgroup="carry"')]
         self.assertIn('data-view="placement"', info)
-        self.assertIn('data-view="shipinfo"', info)
+        self.assertIn('data-view="shiplist"', info)
         self.assertIn('data-view="nameinfo"', info)
-        self.assertNotIn('navgroup', info)
+        self.assertIn('data-view="sizesheet"', info)
+        infonav = aside[aside.index('id="infonav"'):aside.index('id="stocknav"')]
+        self.assertNotIn('data-view="placement"', infonav)
         stock = aside[aside.index('id="stocknav"'):aside.index('id="kintainav"')]
         self.assertIn('data-stock-section="list"', stock)
         self.assertNotIn('navgroup', stock)
@@ -93,7 +94,7 @@ class DeskNavGroupsTest(unittest.TestCase):
         self.assertIn("ssNav.hidden=!['owner','floor2','floor3'].includes(role)", ACCOUNT)
         self.assertNotIn('id="modekintai"', INDEX)
         self.assertNotIn('>勤怠管理<', INDEX)
-        self.assertNotIn('data-catalog="kintai"', INDEX.split('id="modes"')[1].split('id="desknav"')[0])
+        self.assertNotIn('data-catalog="kintai"', INDEX)
         self.assertIn('id="kintainav"', INDEX)
         self.assertNotIn('kintai-open', INDEX)
         self.assertIn('mark_kintai', ACCOUNT)

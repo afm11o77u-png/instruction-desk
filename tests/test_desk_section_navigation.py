@@ -28,11 +28,9 @@ class DeskSectionNavigationTest(unittest.TestCase):
 
     def test_mode_buttons_present(self):
         aside = INDEX[INDEX.index('<aside>'):INDEX.index('</aside>')]
-        self.assertIn('data-catalog="desk"', aside)
-        self.assertIn('data-catalog="info"', aside)
-        self.assertIn('data-catalog="stock"', aside)
         self.assertIn('顧客・商品情報', aside)
-        self.assertIn('在庫管理', aside)
+        self.assertIn('data-view="placement"', aside)
+        self.assertIn('id="stocknav"', aside)
         self.assertIn('id="stocknav"', aside)
         self.assertIn('data-stock-section="list"', aside)
         self.assertNotIn('data-stock-section="move"', aside)
@@ -73,6 +71,8 @@ class DeskSectionNavigationTest(unittest.TestCase):
         self.assertIn("parent.get('customerId')", PLACEMENT)
         self.assertIn("parent.get('code')", PLACEMENT)
         self.assertIn("$('#infonav')", show)
+        self.assertIn("which==='info'", show)
+        self.assertIn("which='desk'", show)
         self.assertIn("syncStockNav('list')", show)
         self.assertIn("#modes .mode", PLACEMENT)
 

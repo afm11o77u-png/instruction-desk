@@ -91,8 +91,8 @@ async function testFloor2MenuAndDesk() {
   assert.strictEqual(window.document.getElementById('desksettings'), null)
   assert.ok(nav, '指示書デスクのメニュー')
   assert.ok(btn, 'サイズ表作成')
-  assert.strictEqual(btn.parentElement, nav)
-  assert.strictEqual(nav.lastElementChild, btn)
+  assert.ok(nav.contains(btn))
+  assert.strictEqual(btn.closest('[data-subgroup="customer-info"]').dataset.subgroup, 'customer-info')
   assert.strictEqual(btn.hidden, false)
   assert.strictEqual(btn.textContent, 'サイズ表作成')
 
@@ -145,10 +145,10 @@ async function testOtherRoles() {
 ;(async () => {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
   assert.ok(html.includes('/size-sheets.js?v=20261225_ss_line'))
-  assert.ok(html.includes('/account.js?v=20261231_remove_fee_desk'))
+  assert.ok(html.includes('/account.js?v=20261231_mark_ops_menu'))
   assert.ok(!html.includes('desksettings'))
   assert.ok(!html.includes('管理メニュー'))
-  assert.ok(html.includes('/app.js?v=20261231_floor_list'))
+  assert.ok(html.includes('/app.js?v=20261231_mark_ops_menu'))
   await testFloor2MenuAndDesk()
   await testOtherRoles()
   console.log('ok')
