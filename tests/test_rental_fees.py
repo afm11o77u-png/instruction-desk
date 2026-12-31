@@ -142,7 +142,7 @@ class RentalFeesServiceTest(unittest.TestCase):
 
         payload = self.state()
         names = {row['name'] for row in payload['people']}
-        self.assertEqual(names, {'在籍太郎', '当月退職', 'レンタルとCL', '翌月退職'})
+        self.assertEqual(names, {'在籍太郎', 'リース次郎', '当月退職', 'レンタルとCL', '翌月退職'})
         retired = self.people_by_name(payload)['当月退職']
         self.assertEqual(retired['period_start'], '2026-12-01')
         self.assertEqual(retired['period_end'], '2026-12-10')
@@ -155,10 +155,21 @@ class RentalFeesServiceTest(unittest.TestCase):
         self.assertEqual(active['period_start'], '2026-12-01')
         self.assertEqual(active['period_end'], '2026-12-31')
         self.assertFalse(active['prorated'])
+        lease_person = self.people_by_name(payload)['リース次郎']
+        self.assertEqual(lease_person['period_start'], '2026-12-01')
+        self.assertEqual(lease_person['period_end'], '2026-12-31')
+        self.assertFalse(lease_person['prorated'])
+        self.assertEqual(lease_person['rental_contract_ids'], [lease])
+        lease_row = next(item for item in payload['rows'] if item['contract_id'] == lease)
+        self.assertEqual(lease_row['service_type'], 'リース')
+        self.assertEqual(lease_row['contract_name'], 'リース契約')
+        rental_row = next(item for item in payload['rows'] if item['contract_id'] == rental)
+        self.assertEqual(rental_row['service_type'], 'レンタル')
+        self.assertFalse(any(item['contract_id'] == cleaning for item in payload['rows']))
         self.assertNotIn('前月退職', names)
         self.assertNotIn('退社日なし', names)
         self.assertNotIn('休止花子', names)
-        self.assertNotIn('リース次郎', names)
+        self.assertNotIn('CL三郎', names)
         self.assertNotIn('翌月開始', names)
 
         january = self.state('2027-01')
@@ -415,6 +426,79 @@ class RentalFeesServiceTest(unittest.TestCase):
         self.assertEqual(saved['rows'][0]['monthly_fee'], 12000)
         self.assertEqual(saved['subtotal'], 12000)
 
+    def test_lease_fee_save_prorate_and_cl_rejected(self):
+        rental = self.contract('夏レンタル')
+        lease = self.contract('リース契約', 'リース')
+        cleaning = self.contract('CL契約', 'CL')
+        cleaning_only = self.contract('クリーニング契約', 'クリーニングのみ')
+        self.wearer('レンタル太郎', 'L1', [rental], service_start_date='2026-01-01')
+        self.wearer('リース途中', 'L2', [lease], service_start_date='2026-12-10')
+        self.wearer('CL三郎', 'L3', [cleaning], service_start_date='2026-01-01')
+        self.wearer('クリーニング花子', 'L4', [cleaning_only], service_start_date='2026-01-01')
+
+        fees.save_rental_fees(self.path, self.data, self.owner, dict(
+            action='save_contract_fee', customer_id=1, contract_id=rental, monthly_fee=31000, month='2026-12',
+        ))
+        saved = fees.save_rental_fees(self.path, self.data, self.owner, dict(
+            action='save_contract_fee', customer_id=1, contract_id=lease, monthly_fee=31000, month='2026-12',
+        ))
+        lease_row = next(item for item in saved['rows'] if item['contract_id'] == lease)
+        self.assertEqual(lease_row['service_type'], 'リース')
+        self.assertEqual(lease_row['monthly_fee'], 31000)
+        lease_person = self.people_by_name(saved)['リース途中']
+        self.assertEqual(lease_person['days'], 22)
+        self.assertEqual(lease_person['amount'], 22000)
+        self.assertTrue(lease_person['prorated'])
+        self.assertEqual(lease_row['subtotal'], 22000)
+        self.assertEqual(saved['subtotal'], 31000 + 22000)
+        self.assertEqual(saved['tax'], fees.tax_amount(saved['subtotal']))
+        self.assertEqual(saved['total'], saved['subtotal'] + saved['tax'])
+        names = {row['name'] for row in saved['people']}
+        self.assertEqual(names, {'レンタル太郎', 'リース途中'})
+        self.assertFalse(any(item['contract_id'] in (cleaning, cleaning_only) for item in saved['rows']))
+
+        with self.assertRaises(ValueError) as cleaning_err:
+            fees.save_rental_fees(self.path, self.data, self.owner, dict(
+                action='save_contract_fee', customer_id=1, contract_id=cleaning, monthly_fee=1000, month='2026-12',
+            ))
+        self.assertEqual(str(cleaning_err.exception), 'レンタル・リース契約の月額だけ登録できます。')
+        with self.assertRaises(ValueError) as cleaning_only_err:
+            fees.save_rental_fees(self.path, self.data, self.owner, dict(
+                action='save_contract_fee', customer_id=1, contract_id=cleaning_only, monthly_fee=1000, month='2026-12',
+            ))
+        self.assertEqual(str(cleaning_only_err.exception), 'レンタル・リース契約の月額だけ登録できます。')
+        leftover = sqlite3.connect(self.path)
+        saved_fees = leftover.execute(
+            'SELECT contract_id FROM rental_contract_fees WHERE customer_id=1 ORDER BY contract_id'
+        ).fetchall()
+        leftover.close()
+        self.assertEqual(saved_fees, [(rental,), (lease,)])
+
+    def test_rental_and_lease_counted_once_on_min_contract(self):
+        rental = self.contract('夏レンタル')
+        lease = self.contract('リース契約', 'リース')
+        self.wearer('両方花子', 'M1', [rental, lease], service_start_date='2026-01-01')
+        fees.save_rental_fees(self.path, self.data, self.owner, dict(
+            action='save_contract_fee', customer_id=1, contract_id=rental, monthly_fee=10000, month='2026-12',
+        ))
+        fees.save_rental_fees(self.path, self.data, self.owner, dict(
+            action='save_contract_fee', customer_id=1, contract_id=lease, monthly_fee=10000, month='2026-12',
+        ))
+        payload = self.state()
+        person = self.people_by_name(payload)['両方花子']
+        self.assertEqual(person['rental_contract_ids'], [rental, lease])
+        self.assertEqual(person['billing_contract_id'], min(rental, lease))
+        self.assertEqual(person['amount'], 10000)
+        billed_rows = [row for row in payload['rows'] if row['subtotal']]
+        self.assertEqual(len(billed_rows), 1)
+        self.assertEqual(billed_rows[0]['contract_id'], person['billing_contract_id'])
+        self.assertEqual(billed_rows[0]['subtotal'], 10000)
+        self.assertEqual({row['contract_id'] for row in payload['rows']}, {rental, lease})
+        self.assertTrue(all(row['headcount'] == 1 for row in payload['rows']))
+        self.assertEqual(payload['subtotal'], 10000)
+        self.assertEqual(payload['tax'], 1000)
+        self.assertEqual(payload['total'], 11000)
+
 
 class RentalFeesHttpTest(unittest.TestCase):
     def setUp(self):
@@ -486,6 +570,9 @@ class RentalFeesHttpTest(unittest.TestCase):
         self.assertIn('レンタル料金', html)
         self.assertIn('data-tab="rental_fees"', html)
         self.assertIn('/rental/rental-fees', html)
+        self.assertIn('<th>取引区分</th>', html)
+        self.assertNotIn('日割りの調整額', html)
+        self.assertIn('部署とレンタル・リース契約ごとの月額、対象月の日割り、合計と消費税を確認します。', html)
         menu = html.split('id="customer-nav"', 1)[1].split('</div>', 1)[0]
         self.assertLess(menu.index('異動一覧'), menu.index('レンタル料金'))
         code, body = self.request('/api/rental/rental_fees?customer_id=1&month=2026-12', 'warehouse')

@@ -64,6 +64,7 @@ function payloadFor(siteId) {
       department: '営業部',
       contract_id: 10,
       contract_name: '夏レンタル',
+      service_type: 'レンタル',
       monthly_fee: 10000,
       headcount: people.length,
       adjustment: 0,
@@ -115,9 +116,13 @@ async function boot(search) {
 
 ;(async () => {
   assert.ok(HTML_RAW.includes('id="rental-fees-site-btn"'))
+  assert.ok(!HTML_RAW.includes('日割りの調整額'))
   const page = await boot('/rental/rental-fees?customer_id=1')
   assert.strictEqual(page.$('#error').textContent, '', page.$('#error').textContent)
   assert.strictEqual(page.$('#rental-fees-site-btn').textContent, '拠点：すべて ▾')
+  const feeHeaders = Array.from(page.document.querySelectorAll('#rental-fees thead th')).map((th) => th.textContent.trim())
+  assert.deepStrictEqual(feeHeaders, ['', '部署', '取引区分', '契約', '月額', '対象人数', '小計'])
+  assert.ok(page.$('#rental-fees-rows').textContent.includes('レンタル'))
   assert.ok(page.$('#rental-fees-subtotal').textContent.includes('30,000'))
   assert.ok(page.$('#rental-fees-tax').textContent.includes('3,000'))
   assert.ok(page.$('#rental-fees-total').textContent.includes('33,000'))
@@ -146,6 +151,8 @@ async function boot(search) {
   assert.ok(opened.includes('札幌花子'), opened)
   assert.ok(!opened.includes('本店太郎'), opened)
   assert.ok(!opened.includes('未設定次郎'), opened)
+  assert.strictEqual(page.document.querySelector('.rental-fees-detail td').getAttribute('colspan'), '7')
+  assert.ok(page.$('#rental-fees-rows').textContent.includes('10,000'))
 
   console.log('ok')
 })().catch((err) => {
