@@ -12,6 +12,13 @@ UNSET_LABEL = '料金未設定'
 EMPTY_DEPARTMENT = '部署未設定'
 SITE_ALL = 'all'
 SITE_UNASSIGNED = '__unassigned__'
+FEE_SERVICE_TYPES = ('レンタル', 'リース')
+_FEE_SERVICE_SQL = ','.join('?' for _ in FEE_SERVICE_TYPES)
+
+
+def is_fee_service_type(value):
+    return str(value or '') in FEE_SERVICE_TYPES
+
 
 FEE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS rental_fee_settings(
@@ -192,7 +199,7 @@ def is_full_month(period_start, period_end, month_start, month_end):
 def rental_contract_ids(contracts):
     ids = []
     for contract in contracts or []:
-        if str(contract.get('service_type') or '') != 'レンタル':
+        if not is_fee_service_type(contract.get('service_type')):
             continue
         ident = contract.get('id')
         if isinstance(ident, int):
@@ -324,8 +331,8 @@ def _load_wearers(c, customer_id):
 def _load_rental_contracts(c, customer_id):
     return [dict(row) for row in c.execute(
         "SELECT id, name, service_type, source_ref FROM contracts "
-        "WHERE customer_id=? AND service_type='レンタル' ORDER BY id",
-        (customer_id,),
+        f"WHERE customer_id=? AND service_type IN ({_FEE_SERVICE_SQL}) ORDER BY id",
+        (customer_id, *FEE_SERVICE_TYPES),
     )]
 
 
@@ -389,7 +396,7 @@ def _person_payload(wearer, *, month_start, month_end, divisor, contract_fee_map
     rental_contracts = [
         dict(id=item['id'], name=item.get('name') or '')
         for item in wearer.get('contracts') or []
-        if str(item.get('service_type') or '') == 'レンタル'
+        if is_fee_service_type(item.get('service_type'))
     ]
     return dict(
         id=int(wearer['id']),
@@ -483,6 +490,7 @@ def rental_fees_state(path, data, params):
             department=department,
             contract_id=contract_id,
             contract_name=contract.get('name') or '',
+            service_type=contract.get('service_type') or '',
             monthly_fee=monthly,
             headcount=len(members),
             adjustment=sum(int(person['adjustment'] or 0) for person in billed),
@@ -536,9 +544,9 @@ def _contract_fallback_fee(c, customer_id, wearer_id):
         for row in c.execute(
             "SELECT k.id FROM wearer_contracts w "
             "JOIN contracts k ON k.id=w.contract_id "
-            "WHERE w.wearer_id=? AND k.customer_id=? AND k.service_type='レンタル' "
+            f"WHERE w.wearer_id=? AND k.customer_id=? AND k.service_type IN ({_FEE_SERVICE_SQL}) "
             "ORDER BY k.id",
-            (wearer_id, customer_id),
+            (wearer_id, customer_id, *FEE_SERVICE_TYPES),
         )
     ]
     fee_map = _contract_fee_map(c, customer_id)
@@ -627,8 +635,8 @@ def save_rental_fees(path, data, user, body):
                 ).fetchone()
                 if not row or int(row['customer_id']) != customer_id:
                     raise ValueError('契約を確認してください。')
-                if str(row['service_type'] or '') != 'レンタル':
-                    raise ValueError('レンタル契約の月額だけ登録できます。')
+                if not is_fee_service_type(row['service_type']):
+                    raise ValueError('レンタル・リース契約の月額だけ登録できます。')
                 fee = parse_optional_fee(body.get('monthly_fee'), '月額')
                 if fee is None:
                     c.execute(

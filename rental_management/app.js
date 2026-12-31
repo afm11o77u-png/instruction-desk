@@ -153,7 +153,7 @@
     wearers_roster: '着用者ごとの使用中制服をサイズ表形式で確認し、Excel出力できます。',
     transfer_schedules: 'まだ反映していない異動予定を、閲覧できる顧客分表示します。',
     transfers: '反映済みで取り消していない異動を、閲覧できる顧客分表示します。',
-    rental_fees: '部署とレンタル契約ごとの月額、対象月の日割り、合計と消費税を確認します。'
+    rental_fees: '部署とレンタル・リース契約ごとの月額、対象月の日割り、合計と消費税を確認します。'
   };
   function isWearerWorkspace() {
     return pageMode === 'uniforms' || pageMode === 'wearers';
@@ -3378,7 +3378,7 @@
     syncRentalFeesSitePicker();
     const rows = rentalFeesState?.rows || [];
     if (!rows.length) {
-      body.innerHTML = '<tr><td colspan="7" class="empty">表示できるレンタル契約がありません。</td></tr>';
+      body.innerHTML = '<tr><td colspan="7" class="empty">表示できるレンタル・リース契約がありません。</td></tr>';
     } else {
       body.innerHTML = rows.map((row) => {
         const key = rentalFeesRowKey(row);
@@ -3390,10 +3390,10 @@
         return '<tr data-rental-fee-row="' + esc(key) + '">'
           + '<td><button type="button" data-rental-fee-toggle="' + esc(key) + '">' + (open ? '閉じる' : '開く') + '</button></td>'
           + '<td class="rental-fees-department" data-rental-fee-toggle="' + esc(key) + '">' + esc(row.department || '') + '</td>'
+          + '<td class="rental-fees-service">' + esc(row.service_type || '') + '</td>'
           + '<td>' + esc(row.contract_name || '') + '</td>'
           + '<td>' + feeCell + '</td>'
           + '<td>' + esc(String(row.headcount || 0)) + '</td>'
-          + '<td>' + esc(yen(row.adjustment || 0)) + '</td>'
           + '<td>' + esc(yen(row.subtotal || 0)) + '</td>'
           + '</tr>'
           + detail;
