@@ -406,8 +406,10 @@ async function showCatalog(which){
     }
     clearKintaiLocation();
   }
-  const titles={desk:'指示書デスク',info:'顧客・商品情報',stock:'在庫管理',kintai:'マーク管理'};
-  document.body.classList.toggle('catalog-info',which==='info');
+  const openInfo=which==='info';
+  if(which==='info')which='desk';
+  const titles={desk:'指示書デスク',info:'指示書デスク',stock:'在庫管理',kintai:'マーク管理'};
+  document.body.classList.toggle('catalog-info',false);
   document.body.classList.toggle('catalog-stock',which==='stock');
   document.body.classList.toggle('catalog-kintai',which==='kintai');
   $('#brandtitle').textContent=titles[which]||titles.desk;
@@ -415,7 +417,7 @@ async function showCatalog(which){
   document.querySelectorAll('#modes .mode').forEach(b=>b.classList.toggle('on',b.dataset.catalog===which));
   const markBtn=$('#markmanage');if(markBtn)markBtn.classList.toggle('on',which==='kintai');
   $('#desknav').hidden=which!=='desk';
-  $('#infonav').hidden=which!=='info';
+  const infoNav=$('#infonav');if(infoNav)infoNav.hidden=true;
   const stockNav=$('#stocknav');if(stockNav)stockNav.hidden=which!=='stock';
   const kintaiNav=$('#kintainav');if(kintaiNav)kintaiNav.hidden=which!=='kintai';
   const stock=$('#stockdesk');if(stock)stock.hidden=which!=='stock';
@@ -444,9 +446,19 @@ async function showCatalog(which){
     // マーク管理から他システムへ戻るときは指示書側の既定ナビへ
     view='all';
   }
-  const box=which==='info'?'#infonav':'#desknav';
-  const current=document.querySelector(`${box} .nav.active:not([hidden])`)||document.querySelector(`${box} .nav:not([hidden])`);
+  if(openInfo){
+    const requested=new URLSearchParams(location.search).get('view');
+    const infoViews=['placement','shiplist','nameinfo','namesource','sizesheet'];
+    let current=null;
+    if(requested&&infoViews.includes(requested))current=document.querySelector(`#desknav .nav[data-view="${requested}"]:not([hidden])`);
+    if(!current)current=infoViews.map(v=>document.querySelector(`#desknav .nav[data-view="${v}"]:not([hidden])`)).find(Boolean);
+    if(current)current.click();
+    if(typeof deskNavSync==='function')deskNavSync();
+    return;
+  }
+  const current=document.querySelector('#desknav .nav.active:not([hidden])')||document.querySelector('#desknav .nav:not([hidden])');
   if(current)current.click();
+  if(typeof deskNavSync==='function')deskNavSync();
 }
 function showDeskCatalog(){showCatalog('desk')}
 function showInfoCatalog(){showCatalog('info')}

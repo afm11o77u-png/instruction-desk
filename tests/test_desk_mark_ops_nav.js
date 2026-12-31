@@ -1,0 +1,173 @@
+'use strict'
+/**
+ * マーク業務全般の小見出し開閉、メニュー折りたたみ、?module=info の行き先。
+ * ダミー利用者のみ。
+ */
+const assert = require('assert')
+const fs = require('fs')
+const path = require('path')
+const { JSDOM, VirtualConsole } = require('jsdom')
+
+const ROOT = path.join(__dirname, '..')
+const INDEX = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
+
+function dummyUser(role, extra = {}) {
+  return Object.assign({
+    id: role === 'owner' ? 1 : 11,
+    login: `${role}@example.test`,
+    name: `${role}ダミー`,
+    role,
+    manage: 0,
+    overview: 0,
+    sales_manager: 0,
+    mark_kintai: 0,
+    must_change: 0,
+    active: 1,
+  }, extra)
+}
+
+function jsonResponse(window, body, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+    blob: async () => new window.Blob(['x']),
+  }
+}
+
+async function waitFor(fn, label) {
+  for (let i = 0; i < 60; i++) {
+    if (fn()) return
+    await new Promise((resolve) => setTimeout(resolve, 40))
+  }
+  assert.fail(label)
+}
+
+async function boot(user, url) {
+  const html = INDEX.replace(/<script[\s\S]*?<\/script>/g, '')
+  const errors = []
+  const virtualConsole = new VirtualConsole()
+  virtualConsole.on('jsdomError', (err) => errors.push(String(err && err.message ? err.message : err)))
+  const store = new Map()
+  const localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)) },
+    removeItem: (k) => { store.delete(k) },
+  }
+  const dom = new JSDOM(html, {
+    url,
+    runScripts: 'dangerously',
+    pretendToBeVisual: true,
+    virtualConsole,
+    beforeParse(window) {
+      window.SHOW_TOP_MENU = true
+      window.confirm = () => true
+      Object.defineProperty(window, 'localStorage', { value: localStorage })
+      if (window.HTMLDialogElement) {
+        window.HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); this.open = true }
+        window.HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); this.open = false }
+      }
+      window.fetch = async (req) => {
+        const pathName = String(req)
+        if (pathName === '/api/me') return jsonResponse(window, { user, show_top_menu: true })
+        if (pathName === '/api/orders') return jsonResponse(window, [])
+        if (pathName === '/api/assignees') return jsonResponse(window, [])
+        if (pathName.startsWith('/api/placements')) return jsonResponse(window, [])
+        if (pathName.startsWith('/api/shipments')) return jsonResponse(window, [])
+        if (pathName.startsWith('/api/name-labels')) return jsonResponse(window, { rows: [] })
+        return jsonResponse(window, { error: 'unmocked ' + pathName }, 404)
+      }
+    },
+  })
+  const { window } = dom
+  for (const file of ['app.js', 'placement.js', 'desk-nav.js', 'account.js']) {
+    const script = window.document.createElement('script')
+    script.textContent = fs.readFileSync(path.join(ROOT, file), 'utf8')
+    window.document.body.appendChild(script)
+  }
+  await waitFor(() => window.document.body.classList.contains('authenticated'), `${user.role} でログインできること: ${errors.join(' / ')}`)
+  return { window, store, errors }
+}
+
+async function testSubgroupToggleAndActiveOpen() {
+  const { window, store } = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=desk')
+  const floor = window.document.querySelector('#desknav details[data-subgroup="floor-work"]')
+  const info = window.document.querySelector('#desknav details[data-subgroup="customer-info"]')
+  assert.ok(floor)
+  assert.ok(info)
+  floor.open = false
+  floor.dispatchEvent(new window.Event('toggle'))
+  assert.strictEqual(store.get('deskNavSubgroup:floor-work'), 'closed')
+  floor.open = true
+  floor.dispatchEvent(new window.Event('toggle'))
+  assert.strictEqual(store.get('deskNavSubgroup:floor-work'), 'open')
+
+  const placement = window.document.querySelector('#desknav .nav[data-view="placement"]')
+  info.open = false
+  placement.click()
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  assert.strictEqual(info.open, true, '今開いている画面の小見出しは開く')
+  assert.strictEqual(window.document.getElementById('title').textContent, '貼付け位置')
+}
+
+async function testSidebarCollapsePersists() {
+  const first = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=desk')
+  const btn = first.window.document.getElementById('sidebar-collapse')
+  assert.ok(btn)
+  assert.strictEqual(first.window.document.body.classList.contains('sidebar-collapsed'), false)
+  btn.click()
+  assert.strictEqual(first.store.get('deskSidebarCollapsed'), '1')
+  assert.strictEqual(first.window.document.body.classList.contains('sidebar-collapsed'), true)
+  assert.strictEqual(btn.textContent, 'メニューを開く')
+
+  const second = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=desk')
+  second.store.set('deskSidebarCollapsed', '1')
+  second.window.deskNavSync()
+  assert.strictEqual(second.window.document.body.classList.contains('sidebar-collapsed'), true)
+}
+
+async function testModuleInfoOpensDeskInfoScreen() {
+  const { window } = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=info')
+  assert.strictEqual(window.document.getElementById('workspace-home').hidden, true)
+  assert.strictEqual(window.document.getElementById('desknav').hidden, false)
+  assert.strictEqual(window.document.getElementById('brandtitle').textContent, '指示書デスク')
+  const info = window.document.querySelector('#desknav details[data-subgroup="customer-info"]')
+  assert.ok(info)
+  assert.strictEqual(info.open, true)
+  assert.strictEqual(window.document.getElementById('title').textContent, '貼付け位置')
+  assert.ok(window.document.querySelector('#desknav .nav[data-view="placement"]').classList.contains('active'))
+}
+
+async function testPermissionsStay() {
+  const sales = await boot(dummyUser('sales'), 'http://127.0.0.1/?module=desk')
+  assert.strictEqual(sales.window.document.getElementById('sizesheet-open').hidden, true)
+  assert.strictEqual(sales.window.document.querySelector('[data-view="namesource"]').hidden, true)
+  assert.strictEqual(sales.window.document.getElementById('nav-barcode-issue').hidden, false)
+  assert.strictEqual(sales.window.document.querySelector('[data-view="floor"]').hidden, true)
+
+  const floor = await boot(dummyUser('floor'), 'http://127.0.0.1/?module=desk')
+  assert.strictEqual(floor.window.document.getElementById('nav-barcode-issue').hidden, true)
+  assert.strictEqual(floor.window.document.querySelector('[data-view="picking"]').hidden, false)
+  assert.strictEqual(floor.window.document.getElementById('sizesheet-open').hidden, true)
+
+  const floor2 = await boot(dummyUser('floor2'), 'http://127.0.0.1/?module=desk')
+  assert.strictEqual(floor2.window.document.getElementById('sizesheet-open').hidden, false)
+  assert.strictEqual(floor2.window.document.getElementById('nav-barcode-issue').hidden, true)
+}
+
+;(async () => {
+  assert.ok(INDEX.includes('/desk-nav.js?v=20261231_mark_ops_menu'))
+  assert.ok(INDEX.includes('/style.css?v=20261231_mark_ops_menu'))
+  assert.ok(INDEX.includes('/app.js?v=20261231_mark_ops_menu'))
+  assert.ok(INDEX.includes('/account.js?v=20261231_mark_ops_menu'))
+  assert.ok(INDEX.includes('/placement.js?v=20261231_mark_ops_menu'))
+  assert.ok(!INDEX.includes('data-workspace="info"'))
+  await testSubgroupToggleAndActiveOpen()
+  await testSidebarCollapsePersists()
+  await testModuleInfoOpensDeskInfoScreen()
+  await testPermissionsStay()
+  console.log('ok')
+})().catch((err) => {
+  console.error(err)
+  process.exit(1)
+})

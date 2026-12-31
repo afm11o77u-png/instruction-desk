@@ -142,8 +142,8 @@ async function testDeskMenu() {
   const btn = window.document.getElementById('sizesheet-open')
   assert.strictEqual(window.document.getElementById('desksettings'), null)
   assert.ok(btn)
-  assert.strictEqual(btn.parentElement, nav)
-  assert.strictEqual(nav.lastElementChild, btn)
+  assert.ok(nav.contains(btn))
+  assert.strictEqual(btn.closest('[data-subgroup="customer-info"]').dataset.subgroup, 'customer-info')
   assert.strictEqual(btn.hidden, false)
   for (const id of ['manageusers', 'customer-data-open', 'customerids-open', 'repair-open', 'stockmemo-open', 'memo-open', 'procedure-open', 'olddata-open']) {
     assert.strictEqual(window.document.getElementById(id), null, id)

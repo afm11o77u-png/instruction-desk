@@ -1133,9 +1133,9 @@ body:not(.authenticated) #workspace-home{display:none!important}
 .workspace-card-mark{grid-column:-2/-1}
 
 /* The shared customer register supplies the two operational workspaces. */
-.workspace-home-grid{grid-template-areas:"desk info stock" "contracts rental ." "contracts web mark" "cleaning cleaning cleaning";align-items:stretch}
-.workspace-card[data-workspace="desk"]{grid-area:desk}.workspace-card[data-workspace="info"]{grid-area:info}.workspace-card[data-workspace="stock"]{grid-area:stock}.workspace-card[data-workspace="contracts"]{grid-area:contracts;justify-content:flex-start;background:#f1f7f2}.workspace-card[data-workspace="rental"]{grid-area:rental}.workspace-card[data-workspace="web"]{grid-area:web}.workspace-card[data-workspace="mark"]{grid-area:mark;min-height:0;align-self:end;padding:22px;max-width:300px;justify-self:end;width:100%;box-sizing:border-box}.workspace-card[data-workspace="cleaning"]{grid-area:cleaning}.workspace-card[data-workspace="mark"] h2{font-size:20px;margin:0 0 12px}.workspace-card[data-workspace="mark"] p{font-size:13px;margin-bottom:18px}.workspace-card .workspace-flow{border-left:3px solid #72a384;padding:14px 16px;line-height:2.1;background:#fff;color:#214b3a;margin-top:12px}.workspace-card .workspace-source{font-size:12px;background:#eaf3ec;color:#276a48;padding:6px 10px;margin-bottom:12px;border-radius:5px}.workspace-card[data-workspace="contracts"] strong{margin-top:18px}
-@media(max-width:950px){.workspace-home-grid{grid-template-areas:"desk info" "stock ." "contracts rental" "contracts web" ". mark" "cleaning cleaning"}}
+.workspace-home-grid{grid-template-areas:"desk stock ." "contracts rental ." "contracts web mark" "cleaning cleaning cleaning";align-items:stretch}
+.workspace-card[data-workspace="desk"]{grid-area:desk}.workspace-card[data-workspace="stock"]{grid-area:stock}.workspace-card[data-workspace="contracts"]{grid-area:contracts;justify-content:flex-start;background:#f1f7f2}.workspace-card[data-workspace="rental"]{grid-area:rental}.workspace-card[data-workspace="web"]{grid-area:web}.workspace-card[data-workspace="mark"]{grid-area:mark;min-height:0;align-self:end;padding:22px;max-width:300px;justify-self:end;width:100%;box-sizing:border-box}.workspace-card[data-workspace="cleaning"]{grid-area:cleaning}.workspace-card[data-workspace="mark"] h2{font-size:20px;margin:0 0 12px}.workspace-card[data-workspace="mark"] p{font-size:13px;margin-bottom:18px}.workspace-card .workspace-flow{border-left:3px solid #72a384;padding:14px 16px;line-height:2.1;background:#fff;color:#214b3a;margin-top:12px}.workspace-card .workspace-source{font-size:12px;background:#eaf3ec;color:#276a48;padding:6px 10px;margin-bottom:12px;border-radius:5px}.workspace-card[data-workspace="contracts"] strong{margin-top:18px}
+@media(max-width:950px){.workspace-home-grid{grid-template-areas:"desk stock" "contracts rental" "contracts web" ". mark" "cleaning cleaning"}}
 @media(max-width:580px){.workspace-home-grid{grid-template-areas:none}.workspace-home-grid .workspace-card{grid-area:auto}.workspace-card[data-workspace="mark"]{max-width:none}.workspace-card[data-workspace="contracts"] strong{margin-top:auto}}
 
 #instruction-contract-products{width:min(850px,94vw);max-height:90vh}#instruction-contract-products .dialogbody{max-height:70vh;overflow:auto;padding:18px}#instruction-contract-products label{display:block;margin:10px 0}#instruction-contract-products select,#icp-search{width:100%;box-sizing:border-box}.icp-product{border:1px solid #cfdfd3;border-radius:8px;margin:12px 0;padding:14px}.icp-product p{font-size:13px}.icp-product-fields{display:flex;gap:12px;align-items:end;flex-wrap:wrap}.icp-product-fields label{flex:1;min-width:110px}.icp-product-fields input{width:100%;box-sizing:border-box}.contract-line-reference{font-size:12px;color:#456e55;margin:4px 0}@media print{#contract-products-open,.contract-line-reference{display:none!important}}
@@ -1296,3 +1296,29 @@ body:not(.authenticated) #workspace-home{display:none!important}
 .filters input[type="date"]{font-size:12.5px}
 .filters select{padding-left:6px;padding-right:18px}
 .filters .display-mode-control select{font-size:12.5px;padding-left:6px;padding-right:18px}
+
+/* 指示書デスク：マーク業務全般の小見出しと、左メニュー全体の折りたたみ */
+#sidebar-collapse{display:block;width:100%;margin:0 0 12px;padding:8px 10px;text-align:left;color:#f4faf6;background:transparent;border:1px solid #7eaa90;border-radius:8px;font-size:13px;font-weight:700}
+#sidebar-collapse:hover{background:#275844;color:#fff}
+#desknav .navsubgroup{margin:4px 0 8px;min-width:0}
+#desknav .navsubgroup[hidden]{display:none!important}
+#desknav .navsubgroup>summary{padding:8px 10px;color:#dbebe2;font-weight:700;cursor:pointer;border-radius:6px;list-style:none}
+#desknav .navsubgroup>summary::-webkit-details-marker{display:none}
+#desknav .navsubgroup>summary::before{content:'▸';display:inline-block;width:1em;color:#c5ddcf}
+#desknav .navsubgroup[open]>summary::before{content:'▾'}
+#desknav .navsubgroup>summary:hover,#desknav .navsubgroup>summary:focus-visible{background:#275844}
+#desknav .legacy-nav{margin:4px 0 8px;padding-left:0;border-left:0}
+body.barcode-issue{overflow:hidden}
+body.barcode-issue main{max-width:none;padding:0;height:100vh;overflow:hidden;display:flex;flex-direction:column}
+body.barcode-issue #barcodeissuedesk:not([hidden]){display:flex;flex:1;min-height:0}
+#barcodeissueframe{flex:1;width:100%;height:100%;min-height:0;border:0;display:block;background:#f4f7f4}
+body.sidebar-collapsed>aside{width:52px;padding:12px 6px;overflow:hidden}
+body.sidebar-collapsed>aside>:not(#sidebar-collapse){display:none!important}
+body.sidebar-collapsed #sidebar-collapse{writing-mode:vertical-rl;text-orientation:mixed;height:auto;min-height:140px;padding:10px 6px;letter-spacing:.08em}
+body.sidebar-collapsed>main{margin-left:52px}
+@media(max-width:720px){
+  body.sidebar-collapsed>aside{width:100%;padding:12px}
+  body.sidebar-collapsed>aside>:not(#sidebar-collapse){display:none!important}
+  body.sidebar-collapsed #sidebar-collapse{writing-mode:horizontal-tb;min-height:0}
+  body.sidebar-collapsed>main{margin-left:0}
+}
