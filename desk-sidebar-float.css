@@ -1,0 +1,27 @@
+/* 左メニューの切り離し。くっつけている間は既存の見た目を変えない。 */
+#sidebar-detach{display:inline-flex;align-items:center;justify-content:center;flex:0 0 32px;width:32px;height:32px;margin:0;padding:0;color:#f4faf6;background:transparent;border:1px solid #7eaa90;border-radius:6px}
+#sidebar-detach:hover{background:#275844;color:#fff}
+.sidebar-detach-icon{display:block;width:12px;height:12px;border:2px solid #f4faf6;border-radius:2px;box-shadow:3px -3px 0 -1px #1e4a36,3px -3px 0 1px #f4faf6}
+body.sidebar-collapsed #sidebar-detach{display:none}
+
+body.sidebar-floating>aside.sidebar-float-window{position:fixed;inset:auto;z-index:90;display:flex;flex-direction:column;padding:0 0 12px;overflow-x:hidden;overflow-y:auto;border:1px solid #7eaa90;border-radius:10px;box-shadow:0 12px 32px #0b2418aa}
+body.sidebar-floating>aside.sidebar-float-window>:not(.sidebar-float-bar):not(.sidebar-float-resize){margin-left:14px;margin-right:14px}
+body.sidebar-floating>aside.sidebar-float-window>.brand{margin-top:10px}
+body.sidebar-floating>main{margin-left:0;max-width:none}
+body.sidebar-floating #sidebar-collapse,body.sidebar-floating #sidebar-detach{display:none!important}
+
+.sidebar-float-bar{display:flex;align-items:center;justify-content:flex-end;flex:0 0 32px;height:32px;margin:0;padding:0 6px;background:#163828;border-bottom:1px solid #7eaa90;cursor:move;touch-action:none;user-select:none;position:sticky;top:0;z-index:2}
+.sidebar-float-dock{margin:0;padding:2px 10px;min-height:0;height:24px;font-size:12px;font-weight:700;color:#f4faf6;background:transparent;border:1px solid #7eaa90;border-radius:6px}
+.sidebar-float-dock:hover{background:#275844;color:#fff}
+.sidebar-float-resize{position:absolute;width:14px;height:14px;z-index:3;touch-action:none}
+.sidebar-float-resize-nw{left:0;top:0;cursor:nwse-resize}
+.sidebar-float-resize-ne{right:0;top:0;cursor:nesw-resize}
+.sidebar-float-resize-sw{left:0;bottom:0;cursor:nesw-resize}
+.sidebar-float-resize-se{right:0;bottom:0;cursor:nwse-resize}
+body.sidebar-float-dragging iframe{pointer-events:none!important}
+body.sidebar-float-dragging{cursor:move;user-select:none}
+
+@media(max-width:720px){
+  body.sidebar-floating>aside.sidebar-float-window{position:fixed;display:flex}
+  body.sidebar-floating>main{margin:0}
+}
