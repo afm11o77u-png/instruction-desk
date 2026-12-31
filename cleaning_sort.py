@@ -27,6 +27,7 @@ UNDO_MISSING = 'この記録は見つかりません。'
 HISTORY_PAGE_SIZE = 200
 SCAN_UNDO_KINDS = ('factory', 'return', 'delete')
 NO_WEARER = '着用者なし'
+UNSET_SITE_NAME = '拠点未設定'
 DUPLICATE = 'このバーコードは、同じ向きの未確定記録にすでにあります。'
 CATEGORY_MISMATCH = '選んだ区分の商品ではありません'
 CUSTOMER_MISMATCH = '現在読み込み中の顧客の商品ではありません'
@@ -3382,27 +3383,34 @@ def outbound_compare(path, user, rental_path=None, stock_path=None, desk=None):
         return payload
 
 
-def _pending_inbound_scope(row):
-    """入荷時の範囲。拠点・部署の記録は拠点ごと、会社単位は会社ごと。部署と区分は記録があれば分ける。"""
+def _pending_inbound_site(row):
+    """保存済みの拠点。顧客単位でも記録の拠点を残し、未記録は拠点未設定にする。"""
     keys = row.keys()
-    level = _text(row['scope_level']) if 'scope_level' in keys else ''
     site_id = _text(row['site_id']) if 'site_id' in keys else ''
     site_name = _text(row['site_name']) if 'site_name' in keys else ''
+    if not site_id and not site_name:
+        site_name = UNSET_SITE_NAME
+    return site_id, site_name
+
+
+def _pending_inbound_scope(row):
+    """未確定の入荷の表示用範囲。拠点は記録どおり、部署と区分は記録があれば分ける。"""
+    keys = row.keys()
+    site_id, site_name = _pending_inbound_site(row)
     department = _text(row['department']) if 'department' in keys else ''
     category = _text(row['category']) if 'category' in keys else ''
     if category not in GROUP_CATEGORIES:
         category = ''
-    by_site = level in ('site', 'department')
     return dict(
-        site_id=site_id if by_site else '',
-        site_name=(site_name if site_id else '') if by_site else '',
+        site_id=site_id,
+        site_name=site_name,
         department=department,
         category=category,
     )
 
 
 def unconfirmed_inbound(path, user, rental_path=None, stock_path=None, inbound_date=None):
-    """未確定の入荷を会社、入荷時の範囲、入荷日ごとに集計する。顧客は顧客選択と同じ範囲に限る。
+    """未確定の入荷を会社、保存済みの拠点、部署、区分、入荷日ごとに集計する。顧客は顧客選択と同じ範囲に限る。
     inbound_date を指定したときは、その入荷日の未確定だけを返す。指定がなければ全件。"""
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
@@ -3431,7 +3439,8 @@ def unconfirmed_inbound(path, user, rental_path=None, stock_path=None, inbound_d
         if day_filter and day != day_filter:
             continue
         scope = _pending_inbound_scope(row)
-        key = (customer_id, day, scope['site_id'], scope['department'], scope['category'])
+        site_group = scope['site_id'] or scope['site_name']
+        key = (customer_id, day, site_group, scope['department'], scope['category'])
         item = grouped.get(key)
         if item is None:
             grouped[key] = dict(

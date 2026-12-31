@@ -74,7 +74,7 @@
       '<tr class="cs-delivery-row' + (selectedKey === rowKey(row) ? ' is-current' : '') + '" data-confirmation-id="' + esc(row.confirmation_id) + '" data-site-id="' + esc(row.site_id || '') + '" data-row-key="' + esc(rowKey(row)) + '">'
       + '<td class="cs-delivery-check"><input type="checkbox" data-row-key="' + esc(rowKey(row)) + '" data-confirmation-id="' + esc(row.confirmation_id) + '"></td>'
       + '<td>' + esc(row.customer_name || '') + '</td>'
-      + '<td>' + esc(row.site_name || '') + '</td>'
+      + '<td>' + esc(row.site_name || '拠点未設定') + '</td>'
       + '<td>' + esc(row.outbound_count) + '</td>'
       + '</tr>'
     )).join('');

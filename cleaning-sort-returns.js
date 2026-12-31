@@ -54,6 +54,11 @@
     return text || '—';
   }
 
+  function siteLabel(value) {
+    const text = String(value ?? '').trim();
+    return text || '拠点未設定';
+  }
+
   function wearerName(value) {
     const text = String(value ?? '').trim();
     return text || '着用者なし';
@@ -74,7 +79,7 @@
       '<tr data-barcode="' + esc(row.barcode) + '">'
       + '<td>' + esc(dash(row.barcode)) + '</td>'
       + '<td>' + esc(dash(row.customer_name)) + '</td>'
-      + '<td>' + esc(dash(row.site_name)) + '</td>'
+      + '<td>' + esc(siteLabel(row.site_name)) + '</td>'
       + '<td>' + esc(dash(row.department)) + '</td>'
       + '<td>' + esc(wearerName(row.wearer_name)) + '</td>'
       + '<td>' + esc(dash(row.product_name)) + '</td>'
