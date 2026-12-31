@@ -88,7 +88,7 @@ class StockListSetupNavUiTest(unittest.TestCase):
     def test_parent_show_catalog_wires_stocknav(self):
         show = _fn(PLACEMENT_JS, 'showCatalog')
         self.assertIn("$('#stocknav')", show)
-        self.assertIn("syncStockNav('list')", show)
+        self.assertIn('syncStockNav(nextSection)', show)
         self.assertIn('tellStockFrame', PLACEMENT_JS)
         self.assertIn("type:'stock-section'", PLACEMENT_JS)
         self.assertIn("e.data.type==='stock-section-changed'", PLACEMENT_JS)
@@ -130,7 +130,7 @@ class StockListSetupNavUiTest(unittest.TestCase):
         boot = _fn(APP_JS, 'boot')
         self.assertIn('normalizeSection(params.get(', boot)
         show = _fn(PLACEMENT_JS, 'showCatalog')
-        self.assertIn("syncStockNav('list')", show)
+        self.assertIn('syncStockNav(nextSection)', show)
 
     def test_setup_remembers_last_register_tab(self):
         self.assertIn("SETUP_TAB_KEY='stock-desk:setup-tab'", APP_JS)

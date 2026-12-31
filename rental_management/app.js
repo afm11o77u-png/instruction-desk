@@ -766,8 +766,11 @@
     const next = url.pathname + url.search + (showImport() ? '#legacy-import' : '');
     const current = location.pathname + location.search + location.hash;
     if (next === current) return;
-    if (mode === 'push') history.pushState({ rental: true }, '', next);
-    else history.replaceState({ rental: true }, '', next);
+    const embedded = rentalEmbedded();
+    const hist = window.DeskHistory;
+    const restoring = !!(hist && hist.isRestoring && hist.isRestoring());
+    if (embedded || restoring || mode !== 'push') history.replaceState({ rental: true }, '', next);
+    else history.pushState({ rental: true }, '', next);
     notifyDeskEmbedNav();
   }
 
@@ -7846,8 +7849,16 @@
     if (promptCustomer) openCustomerSwitchList();
   }
 
+  window.deskEmbedCanLeave = () => confirmLeaveDirty();
+  window.deskDialogIsDirty = (dlg) => !!(dirty && dlg && dlg.id === 'editor');
   window.addEventListener('popstate', () => {
+    const stayCustomer = selectedCustomerId;
+    const stayTab = tab;
+    const wasDirty = !!(editor?.entity && dirty);
     applyLocationFromUrl();
+    if (wasDirty && editor?.entity && dirty && selectedCustomerId === stayCustomer && tab === stayTab) {
+      try { history.go(1); } catch (e) { /* 破棄確認をキャンセルしたので履歴位置を戻す */ }
+    }
   });
 
   // bfcache から戻ったときは JS が最初から動かないので、概要の構成図・件数を読み直す

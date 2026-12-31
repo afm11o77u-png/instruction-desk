@@ -85,7 +85,7 @@ class DraftDialogWiringTest(unittest.TestCase):
     def test_asset_versions_bumped(self):
         self.assertIn('style.css?v=20261231_sales_desk2', INDEX)
         self.assertIn('sheet.css?v=20261205_draftui', INDEX)
-        self.assertIn('app.js?v=20261231_sales_desk', INDEX)
+        self.assertIn('app.js?v=20261231_browser_history3', INDEX)
         self.assertIn('personal-formats.js?v=20261205_draftui', INDEX)
 
     def test_server_preserves_ready_and_posts_any_draft(self):

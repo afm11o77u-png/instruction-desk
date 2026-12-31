@@ -226,7 +226,7 @@ async function boot(search, extra = {}) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_sales_desk2'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_browser_history3'))
 
   const uniforms = await boot('/rental/uniforms?customer_id=1', { loanDelayMs: 80 })
   assert.strictEqual(wearerIdCalls(uniforms.state), 0, '起動時に着用者1人分を先読みしない')

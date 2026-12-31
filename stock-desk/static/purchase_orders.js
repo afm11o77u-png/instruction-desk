@@ -267,7 +267,7 @@ const PurchaseOrders={
       })
       draft.products=[...byCp.values()]
     }
-    const touch=()=>{draft.dirty=true}
+    const touch=()=>{draft.dirty=true;dlg.dataset.deskDirty='1'}
     const render=async()=>{
       const supplier=(state.data.suppliers||[]).find(s=>s.id===draft.supplierId)
       const customer=(state.data.customers||[]).find(c=>c.id===draft.customerId)
@@ -295,8 +295,9 @@ const PurchaseOrders={
           <button type="button" id="poPreview">プレビュー / 印刷</button>
           <button type="button" class="primary" id="poSave">保存する</button>
         </div>`
-      const close=()=>{if(draft.dirty&&!window.confirm('入力中の内容を破棄しますか？'))return;dlg.close();dlg.classList.remove('opening-dialog','po-dialog');dlg.innerHTML=''}
+      const close=()=>{if(draft.dirty&&!window.confirm('入力中の内容を破棄しますか？'))return;draft.dirty=false;delete dlg.dataset.deskDirty;dlg.close();dlg.classList.remove('opening-dialog','po-dialog');dlg.innerHTML=''}
       $('#poEdClose').onclick=close;$('#poEdClose2').onclick=close
+      dlg.oncancel=(ev)=>{ev.preventDefault();close()}
       $('#poRemarks').oninput=()=>{draft.remarks=$('#poRemarks').value;touch()}
       bindOpeningSearchPicker({
         input:$('#poSupplier'),list:$('#poSupplierList'),clearBtn:$('#poSupplierClear'),hint:$('#poSupplierHint'),
@@ -426,6 +427,7 @@ const PurchaseOrders={
           const saved=await api('/api/purchase-orders',collectBody())
           toast(saved.already?'同じ内容は保存済みです。':'発注書を保存しました（まだ未発注です）。')
           draft.dirty=false
+          delete dlg.dataset.deskDirty
           dlg.dataset.poSkipAbandon='1'
           dlg.close();dlg.classList.remove('opening-dialog','po-dialog');dlg.innerHTML=''
           await PurchaseOrders.loadList()

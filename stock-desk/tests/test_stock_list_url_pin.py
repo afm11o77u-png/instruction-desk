@@ -101,7 +101,7 @@ class StockListUrlPinTest(unittest.TestCase):
         self.assertIn('if(state.stockPinCode)q.set(\'code\',state.stockPinCode)', APP)
         self.assertIn('applyStockListUrlParams()', APP)
         self.assertIn('customerLabel(selectedCustomer)', APP)
-        self.assertIn('app.js?v=20261231_stock_order_return2', INDEX)
+        self.assertIn('app.js?v=20261231_browser_history3', INDEX)
         self.assertIn('function stockFrameUrl()', PLACEMENT)
         self.assertIn("parent.get('customerId')", PLACEMENT)
         self.assertIn("parent.get('code')", PLACEMENT)

@@ -245,7 +245,7 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_sales_desk2'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_browser_history3'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_sales_desk2'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(APP.includes('拠点別に分ける'))

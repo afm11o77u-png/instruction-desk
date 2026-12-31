@@ -36,7 +36,7 @@ class PickingEmbedAuthTest(unittest.TestCase):
         self.assertIn('enteringPicking', APP)
         self.assertIn('listChrome(enteringPicking)', APP)
         chrome = APP[APP.index('function listChrome()'):APP.index("document.querySelectorAll('[data-view]')")]
-        self.assertIn('arguments[0]||frame.getAttribute(\'src\')!==want||drifted', chrome)
+        self.assertIn('arguments[0]||deskFrameUrl(frame)!==want||drifted', chrome)
         account = (ROOT / 'account.js').read_text(encoding='utf-8')
         self.assertIn("pickingFrame.src='about:blank'", account)
 

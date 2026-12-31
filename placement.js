@@ -287,7 +287,12 @@ function writeKintaiLocation(section){
       url.searchParams.set('kintai',section);
     }else url.searchParams.delete('kintai');
     const next=url.pathname+url.search+url.hash;
-    if(next!==location.pathname+location.search+location.hash)history.replaceState(null,'',next);
+    if(next!==location.pathname+location.search+location.hash){
+      const hist=window.DeskHistory;
+      const replace=!!window.deskHistoryBooting||!!(hist&&hist.isRestoring&&hist.isRestoring());
+      if(hist){if(replace)hist.replace(next);else hist.push(next)}
+      else history[replace?'replaceState':'pushState'](null,'',next);
+    }
   }catch(_){}
 }
 function clearKintaiLocation(){
@@ -431,11 +436,19 @@ async function showCatalog(which){
     return;
   }
   if(which==='stock'){
-    syncStockNav('list');
+    const routeSection=new URLSearchParams(location.search).get('section');
+    const nextSection=routeSection?normalizeStockSection(routeSection):(stockSection||'list');
+    syncStockNav(nextSection);
     const frame=$('#stockframe');
     const want=stockFrameUrl();
-    if(frame&&frame.getAttribute('src')!==want){frame.src=want;frame.onload=()=>{tellStockFrame(stockSection);frame.onload=null}}
+    const frameUrl=frame?(frame.dataset.frameUrl||frame.getAttribute('src')||''):'';
+    if(frame&&frameUrl!==want){
+      const onload=()=>{tellStockFrame(stockSection);frame.onload=null};
+      if(window.DeskHistory&&DeskHistory.setFrameUrl)DeskHistory.setFrameUrl(frame,want,onload);
+      else{frame.src=want;frame.onload=onload}
+    }
     else tellStockFrame(stockSection);
+    if(typeof recordDeskHistory==='function')recordDeskHistory();
     return;
   }
   if(which==='kintai'){
@@ -443,6 +456,7 @@ async function showCatalog(which){
     document.querySelectorAll('.nav[data-view]').forEach(n=>n.classList.remove('active'));
     document.querySelectorAll('#manageusers,#repair-open').forEach(n=>n.classList.remove('active'));
     await showKintaiSection(kintaiSection||'attendance');
+    if(typeof recordDeskHistory==='function')recordDeskHistory();
     return;
   }
   if(view==='kintai'){
@@ -463,11 +477,12 @@ async function showCatalog(which){
   if(!current)current=document.querySelector(`${box} .nav.active:not([hidden])`)||document.querySelector(`${box} button.nav:not([hidden])`);
   if(current)current.click();
   if(typeof deskNavSync==='function')deskNavSync();
+  if(typeof recordDeskHistory==='function')recordDeskHistory();
 }
 function showDeskCatalog(){showCatalog('desk')}
 function showInfoCatalog(){showCatalog('info')}
 document.querySelectorAll('#modes .mode').forEach(b=>b.onclick=()=>{showCatalog(b.dataset.catalog)});
-document.querySelectorAll('#stocknav .nav').forEach(b=>b.onclick=()=>{if(b.dataset.stockSection===stockSection&&document.body.classList.contains('catalog-stock')){tellStockFrame(stockSection);return}syncStockNav(b.dataset.stockSection);if(!document.body.classList.contains('catalog-stock'))showCatalog('stock');else tellStockFrame(stockSection)});
+document.querySelectorAll('#stocknav .nav').forEach(b=>b.onclick=()=>{if(b.dataset.stockSection===stockSection&&document.body.classList.contains('catalog-stock')){tellStockFrame(stockSection);return}syncStockNav(b.dataset.stockSection);if(!document.body.classList.contains('catalog-stock'))showCatalog('stock');else{tellStockFrame(stockSection);if(typeof recordDeskHistory==='function')recordDeskHistory()}});
 document.querySelectorAll('#kintainav [data-kintai-section]').forEach(b=>b.onclick=async()=>{
   if(b.dataset.kintaiSection===kintaiSection&&document.body.classList.contains('catalog-kintai')){
     await showKintaiSection(kintaiSection);
@@ -478,7 +493,7 @@ document.querySelectorAll('#kintainav [data-kintai-section]').forEach(b=>b.oncli
     await showCatalog('kintai');
   }else await showKintaiSection(b.dataset.kintaiSection);
 });
-window.addEventListener('message',e=>{if(e.origin!==location.origin||!e.data)return;if(e.data.type==='desk-catalog'){if(e.data.mode==='desk'||e.data.mode==='info')showCatalog(e.data.mode);return}if(e.data.type==='rental-embed-nav'&&typeof followRentalEmbedNav==='function'){followRentalEmbedNav(e.data);return}if(stockSection!=='ishikari-shelves'&&e.data.type==='stock-section-changed'&&(e.data.section==='list'||e.data.section==='setup'||e.data.section==='move'||e.data.section==='history'||e.data.section==='period'||e.data.section==='orders'||e.data.section==='stocktake'||e.data.section==='close'||e.data.section==='qrread'))syncStockNav(normalizeStockSection(e.data.section))});
+window.addEventListener('message',e=>{if(e.origin!==location.origin||!e.data)return;if(e.data.type==='desk-catalog'){if(e.data.mode==='desk'||e.data.mode==='info')showCatalog(e.data.mode);return}if(e.data.type==='rental-embed-nav'&&typeof followRentalEmbedNav==='function'){followRentalEmbedNav(e.data);return}if(stockSection!=='ishikari-shelves'&&e.data.type==='stock-section-changed'&&(e.data.section==='list'||e.data.section==='setup'||e.data.section==='move'||e.data.section==='history'||e.data.section==='period'||e.data.section==='orders'||e.data.section==='stocktake'||e.data.section==='close'||e.data.section==='qrread')){const next=normalizeStockSection(e.data.section);const changed=next!==stockSection;syncStockNav(next);if(changed&&typeof recordDeskHistory==='function')recordDeskHistory(!!e.data.replace)}});
 
 const placementAllButton=document.createElement('button');
 placementAllButton.type='button';

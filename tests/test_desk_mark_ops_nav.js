@@ -200,9 +200,9 @@ async function testTopCardAndPermissions() {
 ;(async () => {
   assert.ok(INDEX.includes('/desk-nav.js?v=20261231_sales_desk'))
   assert.ok(INDEX.includes('/style.css?v=20261231_sales_desk2'))
-  assert.ok(INDEX.includes('/app.js?v=20261231_sales_desk2'))
-  assert.ok(INDEX.includes('/account.js?v=20261231_sales_desk'))
-  assert.ok(INDEX.includes('/placement.js?v=20261231_sales_desk'))
+  assert.ok(INDEX.includes('/app.js?v=20261231_browser_history3'))
+  assert.ok(INDEX.includes('/account.js?v=20261231_browser_history'))
+  assert.ok(INDEX.includes('/placement.js?v=20261231_browser_history'))
   assert.ok(INDEX.includes('data-workspace="info"'))
   await testDeskMenuIsSalesOnly()
   await testSubgroupToggleAndActiveOpen()

@@ -44,13 +44,13 @@ class StockOrderReturnTest(unittest.TestCase):
             self.assertEqual(check.returncode, 0, check.stderr)
 
     def test_versions_and_parent_nav_sync(self):
-        self.assertIn('app.js?v=20261231_stock_order_return2', INDEX)
-        self.assertIn('purchase_orders.js?v=20261231_stock_order_return2', INDEX)
+        self.assertIn('app.js?v=20261231_browser_history3', INDEX)
+        self.assertIn('purchase_orders.js?v=20261231_browser_history3', INDEX)
         self.assertIn('finishStockListReturnLeave(leavingReturn)', APP)
         self.assertIn("if(state.section!=='orders')return false", APP)
         self.assertIn("if(typeof state!=='undefined'&&state.section&&state.section!=='orders')return", PO)
         self.assertIn("e.data.type==='stock-section-changed'", PLACEMENT)
-        self.assertIn('syncStockNav(normalizeStockSection(e.data.section))', PLACEMENT)
+        self.assertIn('syncStockNav(next)', PLACEMENT)
 
     def test_cancel_keeps_discard_confirm_and_direct_orders_unchanged(self):
         self.assertIn("if(draft.dirty&&!window.confirm('入力中の内容を破棄しますか？'))return", PO)
