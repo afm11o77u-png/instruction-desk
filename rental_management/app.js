@@ -2919,11 +2919,13 @@
     const split = document.querySelector('.wearers-split');
     const panel = $('#wearers-roster-panel');
     const excel = $('#wearer-roster-excel');
+    const feesExcel = $('#wearer-roster-fees-excel');
     const syncBtn = $('#wearer-contract-sync');
     const pagination = document.querySelector('.wearers-list .pagination');
     if (split) split.hidden = rosterPage;
     if (panel) panel.hidden = !rosterPage;
     if (excel) excel.hidden = !rosterPage;
+    if (feesExcel) feesExcel.hidden = !rosterPage;
     if (syncBtn) syncBtn.hidden = !rosterPage || !catalog.canWrite;
     if (pagination) pagination.hidden = rosterPage;
     syncWearerRosterBatchBar();
@@ -4329,8 +4331,9 @@
     await openEditor('wearer', { id: wearerId });
   }
 
-  async function exportWearerRosterExcel() {
+  async function exportWearerRosterExcel(options) {
     if (!selectedCustomerId) return;
+    const includeFees = !!(options && options.includeFees);
     const query = new URLSearchParams({
       customer_id: String(cid()),
       q: $('#search').value,
@@ -4338,6 +4341,7 @@
       site_id: wearerListSiteId(),
       department: wearerListDepartment()
     });
+    if (includeFees) query.set('include_fees', '1');
     const response = await fetch('/api/rental/wearer_roster.xlsx?' + query, { cache: 'no-store' });
     if (!response.ok) {
       let message = 'Excelを出力できませんでした。';
@@ -4352,7 +4356,7 @@
     const a = document.createElement('a');
     const customer = selectedCustomer();
     a.href = url;
-    a.download = ((customer && customer.name) || '顧客') + '_着用者一覧.xlsx';
+    a.download = ((customer && customer.name) || '顧客') + (includeFees ? '_着用者一覧_料金付き.xlsx' : '_着用者一覧.xlsx');
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -5626,6 +5630,9 @@
   });
   $('#wearer-roster-excel')?.addEventListener('click', () => {
     exportWearerRosterExcel().catch(error);
+  });
+  $('#wearer-roster-fees-excel')?.addEventListener('click', () => {
+    exportWearerRosterExcel({ includeFees: true }).catch(error);
   });
   $('#wearer-contract-sync')?.addEventListener('click', () => {
     previewWearerContractSync().catch(error);

@@ -252,7 +252,7 @@ function assertRegisteredForm($, expectedStart) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_rental_lease'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_wearer_roster_fees'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_rental_lease'))
 
   const uniforms = await boot('/rental/uniforms?customer_id=1')

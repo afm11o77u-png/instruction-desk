@@ -15,7 +15,7 @@ HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 CSS = (ROOT / 'rental_management' / 'style.css').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_barcode_return_steps_dom.js'
-APP_VERSION = '20261231_rental_lease'
+APP_VERSION = '20261231_wearer_roster_fees'
 STYLE_VERSION = '20261231_rental_lease'
 
 

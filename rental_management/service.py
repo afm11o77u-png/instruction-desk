@@ -3589,6 +3589,33 @@ def _roster_department_label(department):
     return str(department).strip()
 
 
+def _roster_include_fees(params):
+    return str((params or {}).get('include_fees') or '').strip()=='1'
+
+
+def _roster_fee_cells_by_wearer(path, customer_id, rows):
+    from rental_management.rental_fees import (
+        LEASE_SERVICE_TYPE,
+        RENTAL_SERVICE_TYPE,
+        load_customer_monthly_fee_maps,
+        roster_monthly_fee_cell,
+    )
+    contract_fee_map,wearer_fee_map=load_customer_monthly_fee_maps(path, customer_id)
+    result={}
+    for row in rows or []:
+        wearer_id=int(row['id'])
+        wearer_fee=None if wearer_fee_map is None else wearer_fee_map.get(wearer_id)
+        result[wearer_id]=(
+            roster_monthly_fee_cell(
+                row.get('contracts'), RENTAL_SERVICE_TYPE, contract_fee_map, wearer_fee, use_wearer_fee=True,
+            ),
+            roster_monthly_fee_cell(
+                row.get('contracts'), LEASE_SERVICE_TYPE, contract_fee_map, use_wearer_fee=False,
+            ),
+        )
+    return result
+
+
 def wearer_roster_xlsx(path, data, params):
     """着用者一覧をサイズ表形式の xlsx にする。"""
     import io
@@ -3601,12 +3628,17 @@ def wearer_roster_xlsx(path, data, params):
     customer_name=roster.get('customer_name') or '顧客'
     products=roster.get('products') or []
     rows=roster.get('rows') or []
+    include_fees=_roster_include_fees(params)
+    fee_cells=_roster_fee_cells_by_wearer(path, roster.get('customer_id'), rows) if include_fees else {}
 
     wb=openpyxl.Workbook()
     ws=wb.active
     ws.title='着用者一覧'
 
-    headers=['社員番号','氏名','フリガナ','在籍状態','利用契約','未返却件数']
+    headers=['社員番号','氏名','フリガナ','在籍状態','利用契約']
+    if include_fees:
+        headers.extend(['レンタル料金（月額・税抜）','リース料金（月額・税抜）'])
+    headers.append('未返却件数')
     for product in products:
         headers.extend([product.get('name') or '', '枚数'])
     ncols=len(headers)
@@ -3632,8 +3664,11 @@ def wearer_roster_xlsx(path, data, params):
     thin=Side(style='thin', color='888888')
     thick=Side(style='medium', color='1F4F37')
     border=Border(left=thin, right=thin, top=thin, bottom=thin)
-    prod_start=7
-    prod_end=6+len(products)*2
+    fee_cols=(6, 7) if include_fees else ()
+    unreturned_col=8 if include_fees else 6
+    prod_start=9 if include_fees else 7
+    prod_end=(8 if include_fees else 6)+len(products)*2
+    center_cols={1, 4, unreturned_col, *fee_cols}
 
     def _cell_border(ci):
         if prod_start<=ci<=prod_end:
@@ -3669,7 +3704,11 @@ def wearer_roster_xlsx(path, data, params):
         ) or '未設定'
         staff=str(row.get('staff_code') or '').strip() or str(row.get('employee_code') or '').strip()
         by_key={item['key']: item for item in (row.get('items') or [])}
-        vals=[staff, row.get('name') or '', row.get('kana') or '', row.get('status') or '', contracts, int(row.get('unreturned_count') or 0)]
+        vals=[staff, row.get('name') or '', row.get('kana') or '', row.get('status') or '', contracts]
+        if include_fees:
+            rental_fee,lease_fee=fee_cells.get(int(row['id']), ('', ''))
+            vals.extend([rental_fee, lease_fee])
+        vals.append(int(row.get('unreturned_count') or 0))
         for product in products:
             item=by_key.get(product.get('key'))
             if item:
@@ -3682,12 +3721,14 @@ def wearer_roster_xlsx(path, data, params):
             cell=ws.cell(rnum, ci, val)
             cell.border=_cell_border(ci)
             cell.font=bold_font if ci==2 or (prod_start<=ci<=prod_end and val not in ('', None)) else body_font
-            if ci in (1, 4, 6) or prod_start<=ci<=prod_end:
+            if ci in center_cols or prod_start<=ci<=prod_end:
                 cell.alignment=Alignment(horizontal='center', vertical='center', wrap_text=True)
             elif ci==5:
                 cell.alignment=Alignment(horizontal='left', vertical='center', wrap_text=True)
             else:
                 cell.alignment=Alignment(horizontal='left', vertical='center')
+            if include_fees and ci in fee_cols and type(val) is int:
+                cell.number_format='#,##0'
             if is_zebra:
                 cell.fill=zebra_fill
 
@@ -3710,7 +3751,7 @@ def wearer_roster_xlsx(path, data, params):
     buf=io.BytesIO()
     wb.save(buf)
     safe_name=''.join(ch for ch in customer_name if ch not in '\\/:*?"<>|')[:60] or '着用者一覧'
-    fname=safe_name+'_着用者一覧.xlsx'
+    fname=safe_name+('_着用者一覧_料金付き.xlsx' if include_fees else '_着用者一覧.xlsx')
     return (
         200,
         buf.getvalue(),
