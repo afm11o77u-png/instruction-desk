@@ -81,6 +81,7 @@ function loadHelpers(window) {
     'state',
     '$',
     'CSS',
+    'setStockSection',
     `${extractHelpers()}
      return {
        captureStockListReturnState,
@@ -92,9 +93,21 @@ function loadHelpers(window) {
        stockOrderCameFromList,
        markStockOrderCompleted,
        clearStockListReturnState,
+       beginStockListReturnLeave,
+       finishStockListReturnLeave,
+       cancelStockListReturnLeave,
+       returnToStockListIfOrderAbandoned,
      };`,
   )
-  return fn(window, window.document, window.sessionStorage, window.state, window.$, window.CSS)
+  return fn(
+    window,
+    window.document,
+    window.sessionStorage,
+    window.state,
+    window.$,
+    window.CSS,
+    (...args) => window.setStockSection(...args),
+  )
 }
 
 function testCaptureAndRestore() {
@@ -153,19 +166,84 @@ function testDirectOrdersDoesNotRestore() {
   assert.strictEqual(api.readStockListReturnState(), null)
 }
 
+async function testLeaveOtherSectionIgnoresDelayedClose() {
+  const window = makeDom()
+  const api = loadHelpers(window)
+  api.saveStockListReturnState()
+  window.state.section = 'orders'
+  let returned = 0
+  let notified = 0
+  window.setStockSection = async () => { returned += 1; return true }
+  window.notifyParentSection = () => { notified += 1 }
+
+  const leaving = api.beginStockListReturnLeave('period')
+  assert.strictEqual(leaving, true)
+  window.state.section = 'period'
+  api.finishStockListReturnLeave(leaving)
+  assert.strictEqual(api.readStockListReturnState(), null)
+  assert.strictEqual(api.stockOrderCameFromList(), false)
+
+  const abandoned = await api.returnToStockListIfOrderAbandoned()
+  assert.strictEqual(abandoned, false)
+  assert.strictEqual(returned, 0)
+  assert.strictEqual(notified, 0)
+}
+
+async function testLeaveClearsStateBeforeDirectOrderClose() {
+  const window = makeDom()
+  const api = loadHelpers(window)
+  api.saveStockListReturnState()
+  const leaving = api.beginStockListReturnLeave('setup')
+  window.state.section = 'setup'
+  api.finishStockListReturnLeave(leaving)
+  assert.strictEqual(api.readStockListReturnState(), null)
+
+  window.state.section = 'orders'
+  let returned = 0
+  window.setStockSection = async () => { returned += 1; return true }
+  const abandoned = await api.returnToStockListIfOrderAbandoned()
+  assert.strictEqual(abandoned, false)
+  assert.strictEqual(returned, 0)
+  assert.strictEqual(api.stockOrderCameFromList(), false)
+}
+
+async function testCancelFromOrdersStillReturns() {
+  const window = makeDom()
+  const api = loadHelpers(window)
+  api.saveStockListReturnState()
+  window.state.section = 'orders'
+  let next = ''
+  window.setStockSection = async (section) => { next = section; return true }
+  const abandoned = await api.returnToStockListIfOrderAbandoned()
+  assert.strictEqual(abandoned, true)
+  assert.strictEqual(next, 'list')
+}
+
 function testSourceContracts() {
   assert.ok(APP.includes('saveStockListReturnState()'))
   assert.ok(APP.includes('maybeApplyStockListReturnOnList()'))
   assert.ok(APP.includes("notifyParentSection()"))
+  assert.ok(APP.includes('finishStockListReturnLeave(leavingReturn)'))
   assert.ok(PO.includes("if(draft.dirty&&!window.confirm('入力中の内容を破棄しますか？'))return"))
   assert.ok(PO.includes('bindPoAbandonOnClose(dlg)'))
   assert.ok(PO.includes('poAfterCompleted()'))
   assert.ok(PO.includes("PurchaseOrders.openEditor(null)"))
-  assert.ok(INDEX.includes('app.js?v=20261231_stock_order_return'))
-  assert.ok(INDEX.includes('purchase_orders.js?v=20261231_stock_order_return'))
+  assert.ok(PO.includes("state.section!=='orders')return"))
+  assert.ok(INDEX.includes('app.js?v=20261231_stock_order_return2'))
+  assert.ok(INDEX.includes('purchase_orders.js?v=20261231_stock_order_return2'))
 }
 
-testCaptureAndRestore()
-testDirectOrdersDoesNotRestore()
-testSourceContracts()
-console.log('ok')
+async function main() {
+  testCaptureAndRestore()
+  testDirectOrdersDoesNotRestore()
+  await testLeaveOtherSectionIgnoresDelayedClose()
+  await testLeaveClearsStateBeforeDirectOrderClose()
+  await testCancelFromOrdersStillReturns()
+  testSourceContracts()
+  console.log('ok')
+}
+
+main().catch((err) => {
+  console.error(err)
+  process.exit(1)
+})

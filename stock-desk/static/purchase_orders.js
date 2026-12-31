@@ -28,6 +28,7 @@ function poCameFromStockList(){
   return typeof stockOrderCameFromList==='function'&&stockOrderCameFromList()
 }
 function poAfterAbandoned(){
+  if(typeof state!=='undefined'&&state.section&&state.section!=='orders')return
   if(typeof returnToStockListIfOrderAbandoned==='function')returnToStockListIfOrderAbandoned()
 }
 function bindPoAbandonOnClose(dlg){

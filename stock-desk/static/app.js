@@ -307,6 +307,10 @@ const STOCK_LIST_RETURN_KEY='stock-desk:stock-list-return'
 let stockListReturnBusy=false
 let stockListReturnView=null
 let stockSectionNavigating=false
+let stockOrderAbandonSuppressed=false
+function stockListReturnKeepsOnSection(section){
+  return section==='list'||section==='orders'
+}
 function stockListCssEscape(value){
   const s=String(value||'')
   if(typeof CSS!=='undefined'&&CSS.escape)return CSS.escape(s)
@@ -381,6 +385,7 @@ function writeStockListReturnState(snap){
   }catch(_){}
 }
 function saveStockListReturnState(){
+  stockOrderAbandonSuppressed=false
   const snap=captureStockListReturnState()
   writeStockListReturnState(snap)
   return snap
@@ -388,6 +393,17 @@ function saveStockListReturnState(){
 function clearStockListReturnState(){
   writeStockListReturnState(null)
   stockListReturnView=null
+}
+function beginStockListReturnLeave(next){
+  if(stockListReturnKeepsOnSection(next))return false
+  stockOrderAbandonSuppressed=true
+  return true
+}
+function finishStockListReturnLeave(left){
+  if(left)clearStockListReturnState()
+}
+function cancelStockListReturnLeave(left){
+  if(left)stockOrderAbandonSuppressed=false
 }
 function stockOrderCameFromList(){
   const snap=readStockListReturnState()
@@ -457,7 +473,8 @@ function finishStockListReturnIfNeeded(){
   clearStockListReturnState()
 }
 async function returnToStockListIfOrderAbandoned(){
-  if(stockListReturnBusy||stockSectionNavigating)return false
+  if(stockListReturnBusy||stockSectionNavigating||stockOrderAbandonSuppressed)return false
+  if(state.section!=='orders')return false
   if(!stockOrderCameFromList())return false
   stockListReturnBusy=true
   try{return await setStockSection('list')}
@@ -931,10 +948,15 @@ async function setStockSection(section,{setupTab,silent}={}){
     if(!silent)notifyParentSection()
     return true
   }
+  const leavingReturn=beginStockListReturnLeave(next)
   stockSectionNavigating=true
   try{
-    if(!(await ensureCanNavigate()))return false
+    if(!(await ensureCanNavigate())){
+      cancelStockListReturnLeave(leavingReturn)
+      return false
+    }
     applySectionState(next,setupTab)
+    finishStockListReturnLeave(leavingReturn)
     if(state.tab==='list'){
       maybeApplyStockListReturnOnList()
       await loadStock()
@@ -956,12 +978,22 @@ async function setStockSection(section,{setupTab,silent}={}){
 async function setSetupTab(tab){
   if(!SETUP_TAB_IDS.has(tab))return false
   if(state.section==='setup'&&state.tab===tab)return true
-  if(!(await ensureCanNavigate()))return false
-  applySectionState('setup',tab)
-  if(state.tab==='opening')await loadOpeningEntries()
-  paint()
-  notifyParentSection()
-  return true
+  const leavingReturn=beginStockListReturnLeave('setup')
+  stockSectionNavigating=true
+  try{
+    if(!(await ensureCanNavigate())){
+      cancelStockListReturnLeave(leavingReturn)
+      return false
+    }
+    applySectionState('setup',tab)
+    finishStockListReturnLeave(leavingReturn)
+    if(state.tab==='opening')await loadOpeningEntries()
+    paint()
+    notifyParentSection()
+    return true
+  }finally{
+    stockSectionNavigating=false
+  }
 }
 const STOCK_LOAD_ERROR='読み込みに失敗しました。再起動.cmdで再起動してください。'
 async function boot(){
