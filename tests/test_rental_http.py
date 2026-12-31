@@ -150,5 +150,22 @@ class RentalHTTPTest(unittest.TestCase):
         )
         self.assertEqual(code, 200)
         self.assertEqual(json.loads(body)['ignored_kids'], ['NOBODY', 'OTHER'])
+    def test_wearer_transfer_process_accepts_query_customer_id_string(self):
+        code, body = self.request('/api/rental/wearer_transfer_process?customer_id=1', 'owner')
+        self.assertEqual(code, 200)
+        payload = json.loads(body)
+        self.assertTrue(payload['ok'])
+        self.assertEqual(payload['customer_id'], 1)
+        for path in (
+            '/api/rental/wearer_transfer_process',
+            '/api/rental/wearer_transfer_process?customer_id=',
+            '/api/rental/wearer_transfer_process?customer_id=all',
+            '/api/rental/wearer_transfer_process?customer_id=0',
+            '/api/rental/wearer_transfer_process?customer_id=abc',
+            '/api/rental/wearer_transfer_process?customer_id=1a',
+            '/api/rental/wearer_transfer_process?customer_id=12345678901',
+        ):
+            self.assertEqual(self.request(path, 'owner')[0], 400, path)
+        self.assertEqual(self.request('/api/rental/wearer_transfer_process?customer_id=999', 'owner')[0], 403)
 
 if __name__=='__main__':unittest.main()

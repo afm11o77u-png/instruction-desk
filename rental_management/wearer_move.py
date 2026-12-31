@@ -213,13 +213,20 @@ def _clean_plan_row(item):
     )
 
 
+def _query_customer_id(value):
+    """GETクエリの顧客ID。ASCII数字のみ・長さ10以下なら整数にする。"""
+    if isinstance(value, str) and value.isascii() and value.isdigit() and len(value) <= 10:
+        return int(value)
+    return value
+
+
 def wearer_transfer_process_state(path, data, user, params, desk=None):
     """異動処理ブロック用。選択中顧客の着用者・拠点・部署・契約と、自分の異動予定。"""
     if not r.can_open(user):
         raise PermissionError('レンタル管理を開く権限がありません。')
     r.apply_due_wearer_leaves(path)
     r.apply_due_transfers(path)
-    cid = r.scope(data, (params or {}).get('customer_id'))
+    cid = r.scope(data, _query_customer_id((params or {}).get('customer_id')))
     sites = [
         dict(
             id=str(site.get('id')),
