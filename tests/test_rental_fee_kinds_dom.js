@@ -146,8 +146,12 @@ async function boot(search) {
     this.dispatchEvent(new window.Event('close'))
   }
   window.fetch = makeFetch(state)
-  window.history.replaceState = () => {}
-  window.history.pushState = () => {}
+  const applyUrl = (url) => {
+    const next = new URL(url, 'http://local')
+    dom.reconfigure({ url: next.href })
+  }
+  window.history.replaceState = (a, b, url) => { if (url) applyUrl(url) }
+  window.history.pushState = (a, b, url) => { if (url) applyUrl(url) }
   new window.Function(APP).call(window)
   await settle()
   return { window, document: window.document, state, $: (s) => window.document.querySelector(s) }
@@ -184,6 +188,28 @@ async function boot(search) {
   assert.ok(page.$('#rental-fees-cleaning-unset').textContent.includes('1'))
   assert.ok(page.$('#rental-fees-subtotal').textContent.includes('300'))
   assert.ok(!page.$('#rental-fees-divisor-wrap') || page.$('#rental-fees-divisor-wrap').hidden)
+
+  page.document.querySelector('[data-rental-fee-kind="レンタル"]').click()
+  await settle()
+  assert.strictEqual(page.document.querySelector('[data-rental-fee-kind="レンタル"]').getAttribute('aria-pressed'), 'true')
+  assert.strictEqual(page.document.querySelector('[data-rental-fee-kind="CL"]').getAttribute('aria-pressed'), 'false')
+  assert.ok(page.$('#rental-fees-rows').textContent.includes('夏レンタル'))
+  page.document.querySelector('[data-rental-fee-kind="CL"]').click()
+  await settle()
+  page.document.querySelector('[data-rental-fee-kind="リース"]').click()
+  await settle()
+  assert.strictEqual(page.document.querySelector('[data-rental-fee-kind="リース"]').getAttribute('aria-pressed'), 'true')
+  assert.ok(page.$('#rental-fees-rows').textContent.includes('春リース'))
+
+  const opened = await boot('/rental/rental-fees?customer_id=1&kind=CL')
+  assert.strictEqual(opened.document.querySelector('[data-rental-fee-kind="CL"]').getAttribute('aria-pressed'), 'true')
+  assert.ok(opened.state.calls.some((u) => String(u).includes('kind=CL')))
+  opened.document.querySelector('[data-rental-fee-kind="レンタル"]').click()
+  await settle()
+  assert.strictEqual(opened.document.querySelector('[data-rental-fee-kind="レンタル"]').getAttribute('aria-pressed'), 'true')
+  opened.document.querySelector('[data-rental-fee-kind="リース"]').click()
+  await settle()
+  assert.strictEqual(opened.document.querySelector('[data-rental-fee-kind="リース"]').getAttribute('aria-pressed'), 'true')
 
   console.log('ok')
 })().catch((err) => {

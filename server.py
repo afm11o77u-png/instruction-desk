@@ -1383,7 +1383,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     data=rental_management.catalog(c,STOCK_DB,user,can_import=can_import,**catalog_kwargs)
                 common_contracts.synchronize(RENTAL_DB,data)
                 if reset:
-                    if not can_import:return self.reply(403, {'error':'着用者・個体・貸与の全消去は主管理者・管理者が行えます。'})
+                    if not can_import:return self.reply(403, {'error':'着用者・個体・貸与の全消去は主管理者だけが行えます。'})
                     length=int(self.headers.get('Content-Length') or 0)
                     if not 0<length<=10000:raise ValueError('送信する内容を確認してください。')
                     body=json.loads(self.rfile.read(length))
@@ -1420,7 +1420,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                         raise ValueError('確認済みKIDの操作を確認してください。')
                     return self.reply(200, {'ok': True, 'ignored_kids': ignored})
                 if legacy:
-                    if not can_import:return self.reply(403, {'error':'旧データの取り込みは主管理者・管理者が行えます。'})
+                    if not can_import:return self.reply(403, {'error':'旧データの取り込みは主管理者だけが行えます。'})
                     length=int(self.headers.get('Content-Length') or 0)
                     request_limit=rental_legacy.MAX_REQUEST_BYTES
                     if path in ('/api/rental/idcode_import_preview','/api/rental/idcode_import'):

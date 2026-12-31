@@ -200,13 +200,23 @@ class ResetWearersUnitsTest(unittest.TestCase):
         self.assertEqual(live['schema'], '7')
         self.assertEqual(live['fk'], [])
 
-    def test_admin_can_reset_when_optional_legacy_tables_are_missing(self):
+    def test_admin_cannot_reset_wearers_units(self):
+        before = counts(self.path)
+        with self.assertRaises(PermissionError) as caught:
+            r.reset_wearers_units(
+                self.path, {'confirm': '全消去'}, backup_dir=self.backup, user=self.admin,
+            )
+        self.assertIn('主管理者', str(caught.exception))
+        self.assertEqual(counts(self.path), before)
+        self.assertEqual(list(self.backup.glob('*.sqlite3')), [])
+
+    def test_owner_can_reset_when_optional_legacy_tables_are_missing(self):
         with r.connection(self.path) as c:
             c.execute('DROP TABLE unit_legacy')
             c.execute('DROP TABLE wearer_legacy')
             c.commit()
         result = r.reset_wearers_units(
-            self.path, {'confirm': '全消去'}, backup_dir=self.backup, user=self.admin,
+            self.path, {'confirm': '全消去'}, backup_dir=self.backup, user=self.owner,
         )
         self.assertEqual(result['deleted']['wearers'], 2)
         self.assertTrue((self.backup / result['backup']).is_file())
@@ -307,6 +317,9 @@ class ResetWearersUnitsHTTPTest(unittest.TestCase):
         self.assertEqual(code, 403)
         code, _ = self.request('floor', {'confirm': '全消去'})
         self.assertEqual(code, 403)
+        code, body = self.request('sales', {'confirm': '全消去'}, manage=1)
+        self.assertEqual(code, 403)
+        self.assertIn('主管理者', body.get('error', ''))
         code, _ = self.request('owner', {'confirm': '全消去'}, view_as='sales')
         self.assertEqual(code, 403)
         code, _ = self.request(None, {'confirm': '全消去'})
@@ -356,7 +369,7 @@ class ResetWearersUnitsUiTest(unittest.TestCase):
         self.assertIn('消去するのは着用者・個体・貸与です。顧客・契約・対応付け記憶は残します。', dialog)
         self.assertIn('id="wearer-reset-confirm"', dialog)
         self.assertIn('disabled', dialog)
-        self.assertIn("/rental/app.js?v=20261231_fee_kinds", html)
+        self.assertIn("/rental/app.js?v=20261231_import_owner_cl", html)
         self.assertIn("!== '全消去'", app)
         self.assertIn('/api/rental/reset_wearers_units', app)
 

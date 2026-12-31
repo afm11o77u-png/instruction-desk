@@ -145,16 +145,20 @@ async function boot(search) {
     this.dispatchEvent(new window.Event('close'))
   }
   window.fetch = makeFetch(state)
-  window.history.replaceState = () => {}
-  window.history.pushState = () => {}
+  const applyUrl = (url) => {
+    const next = new URL(url, 'http://local')
+    dom.reconfigure({ url: next.href })
+  }
+  window.history.replaceState = (a, b, url) => { if (url) applyUrl(url) }
+  window.history.pushState = (a, b, url) => { if (url) applyUrl(url) }
   new window.Function(APP).call(window)
   await settle()
   return { window, document: window.document, state, $: (s) => window.document.querySelector(s) }
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_fee_kinds'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_fee_kinds'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_import_owner_cl'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_import_owner_cl'))
   const menu = HTML_RAW.split('id="customer-nav"')[1].split('</div>')[0]
   assert.ok(menu.indexOf('>料金</a>') < menu.indexOf('データ閲覧'))
   assert.ok(HTML_RAW.includes('data-delivery-view="person"'))
@@ -193,6 +197,32 @@ async function boot(search) {
   assert.ok(page.state.calls.some((u) => String(u).includes('service_type=' + encodeURIComponent('レンタル')) || String(u).includes('service_type=レンタル')))
   assert.ok(page.$('#delivery-view-rows').textContent.includes('白衣'))
   assert.ok(!page.$('#delivery-view-rows').textContent.includes('ズボン'))
+
+  page.$('[data-delivery-service="CL"]').click()
+  await settle()
+  assert.strictEqual(page.$('[data-delivery-service="CL"]').getAttribute('aria-pressed'), 'true')
+  assert.ok(page.window.location.search.includes('service_type=CL'))
+  for (const next of ['all', 'レンタル', 'リース']) {
+    page.$(`[data-delivery-service="${next}"]`).click()
+    await settle()
+    assert.strictEqual(page.$(`[data-delivery-service="${next}"]`).getAttribute('aria-pressed'), 'true', next)
+    assert.strictEqual(page.$('[data-delivery-service="CL"]').getAttribute('aria-pressed'), 'false', next)
+    const last = [...page.state.calls].reverse().find((u) => String(u).includes('/api/rental/delivery_view?'))
+    assert.ok(String(last).includes('service_type=' + next) || String(last).includes('service_type=' + encodeURIComponent(next)), next)
+    page.$('[data-delivery-service="CL"]').click()
+    await settle()
+  }
+
+  const fromFees = await boot('/rental/data-view?customer_id=1&month=2026-12&service_type=CL')
+  assert.strictEqual(fromFees.$('[data-delivery-service="CL"]').getAttribute('aria-pressed'), 'true')
+  assert.ok(fromFees.state.calls.some((u) => String(u).includes('service_type=CL')))
+  fromFees.$('[data-delivery-service="all"]').click()
+  await settle()
+  assert.strictEqual(fromFees.$('[data-delivery-service="all"]').getAttribute('aria-pressed'), 'true')
+  assert.strictEqual(fromFees.$('[data-delivery-service="CL"]').getAttribute('aria-pressed'), 'false')
+  fromFees.$('[data-delivery-service="リース"]').click()
+  await settle()
+  assert.strictEqual(fromFees.$('[data-delivery-service="リース"]').getAttribute('aria-pressed'), 'true')
 
   const fees = await boot('/rental/rental-fees?customer_id=1')
   fees.$('#rental-fees-month').value = '2026-11'

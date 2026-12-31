@@ -20,7 +20,7 @@ from pathlib import Path
 import department_excel as excel
 import site_name_key
 import web_request_organizations as orgs
-from auth import has_owner_power
+from auth import is_primary_owner
 from rental_management import service as rental
 
 MAX_BYTES = 8_000_000
@@ -50,7 +50,7 @@ INVISIBLE = re.compile('[\ufeff\u200b-\u200d\u2060\xa0]')
 
 
 def can_import(user, view_as=None):
-    return bool(user) and has_owner_power(user) and not view_as
+    return bool(user) and is_primary_owner(user) and not view_as
 
 
 def file_hash(blob):

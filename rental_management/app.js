@@ -202,6 +202,18 @@
     if (raw === 'レンタル' || raw === 'リース' || raw === 'CL' || raw === 'all') return raw;
     return '';
   }
+  function applySidePageFiltersFromLocation() {
+    if (isDeliveryViewPage()) {
+      const fromUrl = monthFromLocation();
+      if (fromUrl) deliveryViewMonth = fromUrl;
+      deliveryViewService = deliveryServiceFromLocation() || 'all';
+    }
+    if (isRentalFeesPage()) {
+      const fromUrl = monthFromLocation();
+      if (fromUrl) rentalFeesMonth = fromUrl;
+      rentalFeesKind = feeKindFromLocation() || 'レンタル';
+    }
+  }
   function defaultTab() {
     if (pageMode === 'uniforms') return 'uniforms';
     if (pageMode === 'wearers') return 'wearers_roster';
@@ -2268,6 +2280,7 @@
     deliveryViewService = 'all';
     const deliveryPop = $('#delivery-view-site-pop');
     if (deliveryPop) deliveryPop.hidden = true;
+    applySidePageFiltersFromLocation();
     if (tab === 'uniforms' || tab === 'wearers_roster') {
       assignDefaultWearerSite();
       wearerListDefaultsPending = true;
@@ -2328,14 +2341,17 @@
       ? nextMode
       : 'overview';
     const modeChanged = pageMode !== next;
-    if (next === 'delivery_view') {
-      deliveryViewMonth = rentalFeesMonth || deliveryViewMonth || monthFromLocation() || currentMonthValue();
-      if (pageMode === 'rental_fees' && rentalFeesKind) deliveryViewService = rentalFeesKind;
-    }
+    const fromFees = pageMode === 'rental_fees';
+    const keepFeesKind = rentalFeesKind;
+    const keepFeesMonth = rentalFeesMonth;
     pageMode = next;
     tab = defaultTab();
     importOpen = false;
     if (modeChanged) resetWorkspaceQueryState({ keepWearerDepartment: true });
+    if (next === 'delivery_view') {
+      deliveryViewMonth = keepFeesMonth || deliveryViewMonth || monthFromLocation() || currentMonthValue();
+      if (fromFees && keepFeesKind) deliveryViewService = keepFeesKind;
+    }
     paintCachedStructure();
     syncUrl('push');
     syncWorkspaceChrome();
@@ -3511,6 +3527,7 @@
     if (result.site_id) rentalFeesSiteId = result.site_id;
     if (result.kind) rentalFeesKind = result.kind;
     renderRentalFees();
+    syncUrl('replace');
   }
 
   function rentalFeesDataViewHref(kind) {
@@ -3714,8 +3731,6 @@
 
   async function refreshDeliveryView(current) {
     if (!deliveryViewMonth) deliveryViewMonth = monthFromLocation() || currentMonthValue();
-    const serviceFromUrl = deliveryServiceFromLocation();
-    if (serviceFromUrl) deliveryViewService = serviceFromUrl;
     const monthInput = $('#delivery-view-month');
     if (monthInput && !monthInput.value) monthInput.value = deliveryViewMonth;
     if (monthInput && monthInput.value) deliveryViewMonth = monthInput.value;
@@ -6149,6 +6164,7 @@
       rentalFeesKind = next;
       rentalFeesOpenRows = new Set();
       syncRentalFeesKindButtons();
+      syncUrl('replace');
       refresh().catch(error);
     });
   });
@@ -6164,6 +6180,7 @@
       const next = btn.getAttribute('data-delivery-service') || 'all';
       if (next === deliveryViewService) return;
       deliveryViewService = next;
+      syncUrl('replace');
       refresh().catch(error);
     });
   });
@@ -7222,16 +7239,7 @@
 
   async function loadCatalog() {
     const intent = locationIntent();
-    if (isDeliveryViewPage()) {
-      const fromUrl = monthFromLocation();
-      if (fromUrl) deliveryViewMonth = fromUrl;
-      const serviceFromUrl = deliveryServiceFromLocation();
-      if (serviceFromUrl) deliveryViewService = serviceFromUrl;
-    }
-    if (isRentalFeesPage()) {
-      const kindFromUrl = feeKindFromLocation();
-      if (kindFromUrl) rentalFeesKind = kindFromUrl;
-    }
+    applySidePageFiltersFromLocation();
     const bootCustomerId = intent.customerId || readLastCustomerId();
     const catalogUrl = bootCustomerId
       ? '/api/rental/catalog?customer_id=' + encodeURIComponent(bootCustomerId) + '&include_summary=1'
