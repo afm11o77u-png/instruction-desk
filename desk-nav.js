@@ -17,7 +17,8 @@
     const btn = document.getElementById('sidebar-collapse');
     if (!btn) return;
     btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-    btn.textContent = collapsed ? 'メニューを開く' : 'メニューを閉じる';
+    btn.setAttribute('aria-label', collapsed ? 'メニューを開く' : 'メニューを閉じる');
+    btn.title = collapsed ? 'メニューを開く' : 'メニューを閉じる';
   }
 
   function restoreSubgroups() {

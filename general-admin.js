@@ -28,6 +28,22 @@ function gaEmbed(src, title){
  frame.src=src;
  frame.title=title;
  frame.setAttribute('data-ga-embed', title);
+ frame.addEventListener('load',()=>{
+  try{
+   const doc=frame.contentDocument;
+   if(!doc)return;
+   const fit=()=>{
+    const h=Math.max(doc.documentElement.scrollHeight, doc.body?doc.body.scrollHeight:0);
+    if(h>0)frame.style.height=h+'px';
+   };
+   fit();
+   if(window.ResizeObserver){
+    const ro=new ResizeObserver(fit);
+    ro.observe(doc.documentElement);
+    if(doc.body)ro.observe(doc.body);
+   }
+  }catch(e){}
+ });
  $('#ga-content').append(frame);
 }
 function debugStamp(v){return v?String(v).slice(0,16):''}

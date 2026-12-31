@@ -91,7 +91,8 @@ async function boot(user, url) {
 
 async function testDeskMenuIsSalesOnly() {
   const { window } = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=desk')
-  assert.strictEqual(window.document.getElementById('brandtitle').textContent, '指示書デスク')
+  assert.strictEqual(window.document.title, '指示書デスク')
+  assert.strictEqual(window.document.getElementById('brandtitle'), null)
   assert.strictEqual(window.document.getElementById('desknav').hidden, false)
   assert.strictEqual(window.document.getElementById('markopsnav').hidden, true)
   assert.ok(window.document.querySelector('#desknav .nav[data-view="all"]'))
@@ -130,7 +131,8 @@ async function testSidebarCollapsePersists() {
   btn.click()
   assert.strictEqual(first.store.get('deskSidebarCollapsed'), '1')
   assert.strictEqual(first.window.document.body.classList.contains('sidebar-collapsed'), true)
-  assert.strictEqual(btn.textContent, 'メニューを開く')
+  assert.strictEqual(btn.getAttribute('aria-label'), 'メニューを開く')
+  assert.ok(btn.querySelector('.sidebar-collapse-icon'))
 
   const second = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=info')
   second.store.set('deskSidebarCollapsed', '1')
@@ -143,7 +145,7 @@ async function testModuleInfoOpensMarkOps() {
   assert.strictEqual(window.document.getElementById('workspace-home').hidden, true)
   assert.strictEqual(window.document.getElementById('desknav').hidden, true)
   assert.strictEqual(window.document.getElementById('markopsnav').hidden, false)
-  assert.strictEqual(window.document.getElementById('brandtitle').textContent, 'マーク業務全般')
+  assert.strictEqual(window.document.title, 'マーク業務全般')
   assert.ok(window.document.body.classList.contains('catalog-info'))
   const info = window.document.querySelector('#markopsnav details[data-subgroup="customer-info"]')
   assert.ok(info)
@@ -155,7 +157,7 @@ async function testModuleInfoOpensMarkOps() {
 
 async function testLegacyDeskFloorUrlOpensMarkOps() {
   const { window } = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=desk&view=floor')
-  assert.strictEqual(window.document.getElementById('brandtitle').textContent, 'マーク業務全般')
+  assert.strictEqual(window.document.title, 'マーク業務全般')
   assert.strictEqual(window.document.getElementById('markopsnav').hidden, false)
   assert.strictEqual(window.document.getElementById('title').textContent, '現場の作業一覧')
   assert.ok(window.document.querySelector('#markopsnav .nav[data-view="floor"]').classList.contains('active'))
@@ -163,7 +165,7 @@ async function testLegacyDeskFloorUrlOpensMarkOps() {
 
 async function testDirectViewUrlOpensMarkOps() {
   const { window } = await boot(dummyUser('owner'), 'http://127.0.0.1/?view=placement')
-  assert.strictEqual(window.document.getElementById('brandtitle').textContent, 'マーク業務全般')
+  assert.strictEqual(window.document.title, 'マーク業務全般')
   assert.strictEqual(window.document.getElementById('title').textContent, '貼付け位置')
 }
 
@@ -184,7 +186,7 @@ async function testTopCardAndPermissions() {
   assert.strictEqual(salesCard.hidden, false)
 
   const floor = await boot(dummyUser('floor'), 'http://127.0.0.1/?module=desk')
-  assert.strictEqual(floor.window.document.getElementById('brandtitle').textContent, 'マーク業務全般')
+  assert.strictEqual(floor.window.document.title, 'マーク業務全般')
   assert.strictEqual(floor.window.document.getElementById('nav-barcode-issue').hidden, true)
   assert.strictEqual(floor.window.document.querySelector('[data-view="picking"]').hidden, false)
   assert.strictEqual(floor.window.document.getElementById('sizesheet-open').hidden, true)
@@ -195,11 +197,11 @@ async function testTopCardAndPermissions() {
 }
 
 ;(async () => {
-  assert.ok(INDEX.includes('/desk-nav.js?v=20261231_mark_ops_workspace'))
-  assert.ok(INDEX.includes('/style.css?v=20261231_mark_ops_workspace'))
+  assert.ok(INDEX.includes('/desk-nav.js?v=20261231_sidebar_ui'))
+  assert.ok(INDEX.includes('/style.css?v=20261231_sidebar_ui'))
   assert.ok(INDEX.includes('/app.js?v=20261231_mark_ops_workspace'))
   assert.ok(INDEX.includes('/account.js?v=20261231_mark_ops_workspace'))
-  assert.ok(INDEX.includes('/placement.js?v=20261231_mark_ops_workspace'))
+  assert.ok(INDEX.includes('/placement.js?v=20261231_sidebar_ui'))
   assert.ok(INDEX.includes('data-workspace="info"'))
   await testDeskMenuIsSalesOnly()
   await testSubgroupToggleAndActiveOpen()

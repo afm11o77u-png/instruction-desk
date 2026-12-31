@@ -197,6 +197,9 @@ class DeskMenuItemsPreservedTest(unittest.TestCase):
             '作業のまとめ',
             'ピッキングリスト',
             '出荷仕分け',
+            '入力',
+            '出力',
+            '宛名書き・管理票印刷',
             'バーコード発行',
             '顧客・商品情報',
             'サイズ表作成',
@@ -204,11 +207,6 @@ class DeskMenuItemsPreservedTest(unittest.TestCase):
             '出荷情報一覧',
             'ネーム情報',
             'ネーム情報（ソース）',
-            '管理担当持込',
-            '入力',
-            '出力',
-            '印刷',
-            '宛名書き・管理票印刷',
             '旧システム',
             'バーコード集配確認',
             'バーコードでピッキングリスト作成',
@@ -223,6 +221,12 @@ class DeskMenuItemsPreservedTest(unittest.TestCase):
         self.assertNotIn('指南ビデオ', mark)
         self.assertIn('data-subgroup="floor-work"', mark)
         self.assertIn('data-subgroup="legacy"', mark)
+        floor = mark[mark.index('data-subgroup="floor-work"'):mark.index('data-subgroup="barcode-issue"')]
+        self.assertIn('data-view="carry-in"', floor)
+        self.assertIn('data-view="carry-out"', floor)
+        self.assertIn('data-view="labels"', floor)
+        self.assertNotIn('data-subgroup="carry"', mark)
+        self.assertNotIn('data-subgroup="print"', mark)
         aside = _aside()
         self.assertIn('id="sidebar-collapse"', aside)
         self.assertIn('業務を切り替える', aside)

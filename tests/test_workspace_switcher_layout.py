@@ -96,7 +96,7 @@ class WorkspaceSwitcherLayoutSourceTest(unittest.TestCase):
         ):
             html = (ROOT / name).read_text(encoding='utf-8')
             self.assertIn('workspace-switcher.css?v=20261228_factory_flags', html)
-            self.assertIn('workspace-switcher.js?v=20261231_mark_ops_workspace', html)
+            self.assertIn('workspace-switcher.js?v=20261231_sidebar_ui', html)
 
 
 class WorkspaceSwitcherLayoutDomTest(unittest.TestCase):

@@ -8,7 +8,7 @@ body.general-admin > #accounts,body.general-admin > #repairdesk,body.general-adm
 .ga-menu a[aria-current="page"]{background:#fff;border-color:#2c2a27;font-weight:700}
 body.general-admin main.ga-content,
 body.general-admin .ga-content{display:block;min-width:0;width:auto;max-width:none;margin:0;margin-left:0;margin-right:0;padding:16px 20px 32px;overflow:auto;box-sizing:border-box}
-.ga-content iframe{display:block;width:100%;max-width:none;margin:0;min-height:calc(100vh - 96px);border:0;background:#fff}
+.ga-content iframe{display:block;width:100%;max-width:none;margin:0;min-height:calc(100vh - 96px);height:auto;border:0;background:#fff}
 body.general-admin .ga-content > *,
 body.general-admin #accounts,
 body.general-admin #repairdesk,
