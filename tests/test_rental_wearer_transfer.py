@@ -249,8 +249,9 @@ class WearerTransferServiceTest(unittest.TestCase):
     def test_cannot_cancel_when_site_was_changed_by_hand(self):
         _contract, wearer = self.seed()
         saved = self.transfer(wearer, date.today().isoformat(), 'site-b')
-        row = self.wearer_row(wearer)
-        self.save(dict(row, entity='wearer', site_id='site-c', contract_ids=row.get('contract_ids') or []))
+        with sqlite3.connect(self.path) as conn:
+            conn.execute('UPDATE wearers SET site_id=? WHERE id=?', ('site-c', wearer))
+            conn.commit()
         with self.assertRaises(ValueError) as raised:
             self.cancel(saved['id'])
         self.assertIn('所属拠点が異動先と違うため取り消せません', str(raised.exception))

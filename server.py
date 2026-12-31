@@ -51,7 +51,7 @@ RENTAL_DB = DATA / 'rental.sqlite3'
 CLEANING_SORT_DB = DATA / 'cleaning_sort.sqlite3'
 INBOUND_OUTBOUND_DB = DATA / 'inbound_outbound.sqlite3'
 VIEW_AS_HTML_INJECT = '<link rel="stylesheet" href="/view-as.css"><script src="/view-as-banner.js"></script>'
-REQUEST_WEB_ASSET_VERSION = '20261231_sidebar_ui'
+REQUEST_WEB_ASSET_VERSION = '20261231_import_contract_changes'
 REQUEST_WEB_VERSIONED_ASSETS = (
     'request-web.css',
     'request-web.js',
@@ -1326,7 +1326,34 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             except (ValueError, json.JSONDecodeError, TypeError) as e:
                 return self.reply(400, {'error':str(e)})
 
-    def serve_rental(self, path, save=False, legacy=False, reset=False, sync_wearer_contracts=None, leave=False, transfer=False, unit_transfer=False, unit_transfer_batch=False, rental_fees=False, rental_fee_customers=False, unit_return_batch=False, leave_batch=False, transfer_batch=False, transfer_process=False, transfer_plan=False):
+    def _wearer_outside_snapshot(self, desk, user, customer_id=None):
+        """契約対象の判定用に、今の対象外着用者を控える。失敗時は None。"""
+        try:
+            if not rental_management.can_open(user):
+                return None
+            data = rental_management.catalog(desk, STOCK_DB, user)
+            common_contracts.synchronize(RENTAL_DB, data)
+            import web_request_organizations as rental_orgs
+            return rental_management.wearers_outside_contract_targets(
+                RENTAL_DB, data, customer_id, org=rental_orgs.read(desk),
+            )
+        except Exception:
+            return None
+
+    def _attach_wearer_target_mismatch(self, desk, user, result, customer_id, before=None):
+        """保存によって新しく対象から外れた着用者だけを結果へ付ける。保存自体は止めない。"""
+        if not isinstance(result, dict):
+            return result
+        after = self._wearer_outside_snapshot(desk, user, customer_id)
+        if before is None or after is None:
+            return result
+        mismatch = rental_management.wearers_newly_outside_contract_targets(before, after)
+        if mismatch.get('count'):
+            result = dict(result)
+            result['wearer_target_mismatch'] = dict(count=mismatch['count'], names=mismatch['names'])
+        return result
+
+    def serve_rental(self, path, save=False, legacy=False, reset=False, leave=False, transfer=False, unit_transfer=False, unit_transfer_batch=False, rental_fees=False, rental_fee_customers=False, unit_return_batch=False, leave_batch=False, transfer_batch=False, transfer_process=False, transfer_plan=False):
         with closing(connect()) as c:
             user=self.session_user(c)
             if not user:return self.reply(401, {'error':'ログインしてからレンタル管理を開いてください。'})
@@ -1389,15 +1416,6 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     body=json.loads(self.rfile.read(length))
                     if not isinstance(body,dict):raise ValueError('送信する内容を確認してください。')
                     return self.reply(200,rental_management.reset_wearers_units(RENTAL_DB,body,backup_dir=ROOT/'data'/'backups',user=real,view_as=getattr(self,'view_as',None)))
-                if sync_wearer_contracts is not None:
-                    if not rental_management.can_write(user):return self.reply(403, {'error':'登録・貸与を行う権限がありません。'})
-                    length=int(self.headers.get('Content-Length') or 0)
-                    if not 0<length<=10000:raise ValueError('送信する内容を確認してください。')
-                    body=json.loads(self.rfile.read(length))
-                    if not isinstance(body,dict):raise ValueError('送信する内容を確認してください。')
-                    import web_request_organizations as rental_orgs
-                    org=rental_orgs.read(c)
-                    return self.reply(200,rental_management.sync_wearer_contracts(RENTAL_DB,data,user,sync_wearer_contracts,body,org=org),headers={'Cache-Control':'no-store'})
                 if path=='/api/rental/idcode-import/ignored-kids':
                     if not rental_management.can_write(user):return self.reply(403, {'error':'登録・貸与を行う権限がありません。'})
                     length=int(self.headers.get('Content-Length') or 0)
@@ -1442,7 +1460,9 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                         return self.reply(200,rental_dept.preview(c,RENTAL_DB,data,body,org=org))
                     if path=='/api/rental/legacy_department_import':
                         rental_legacy.attach_department_libraries(data, c)
-                        return self.reply(200,rental_dept.apply(c,RENTAL_DB,data,real,body,org=org))
+                        before=self._wearer_outside_snapshot(c,user)
+                        result=rental_dept.apply(c,RENTAL_DB,data,real,body,org=org)
+                        return self.reply(200,self._attach_wearer_target_mismatch(c,user,result,None,before))
                     if path=='/api/rental/idcode_import_preview':
                         return self.reply(200,rental_idcode.preview(RENTAL_DB,data,body,org=org,desk=c))
                     return self.reply(200,rental_idcode.apply(RENTAL_DB,data,real,body,backup_dir=ROOT/'data'/'backups',org=org,desk=c))
@@ -1450,7 +1470,13 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     if not rental_management.can_write(user):return self.reply(403, {'error':'登録・貸与を行う権限がありません。'})
                     length=int(self.headers.get('Content-Length') or 0)
                     if not 0<length<=200000:raise ValueError('送信する内容を確認してください。')
-                    result=rental_management.save(RENTAL_DB,data,user,json.loads(self.rfile.read(length)))
+                    payload=json.loads(self.rfile.read(length))
+                    before=None
+                    if isinstance(payload,dict) and payload.get('entity')=='contract' and payload.get('customer_id'):
+                        before=self._wearer_outside_snapshot(c,user,payload.get('customer_id'))
+                    result=rental_management.save(RENTAL_DB,data,user,payload)
+                    if before is not None:
+                        result=self._attach_wearer_target_mismatch(c,user,result,payload.get('customer_id'),before)
                     return self.reply(200,result)
                 if leave:
                     if not rental_management.can_write(user):return self.reply(403, {'error':'登録・貸与を行う権限がありません。'})
@@ -2409,8 +2435,6 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if route in ('/api/rental/legacy_import_preview','/api/rental/legacy_import','/api/rental/legacy_department_import_preview','/api/rental/legacy_department_import','/api/rental/idcode_import_preview','/api/rental/idcode_import'):return self.serve_rental(route,legacy=True)
         if route == '/api/rental/idcode-import/ignored-kids':return self.serve_rental(route)
         if route == '/api/rental/reset_wearers_units':return self.serve_rental(route, reset=True)
-        sync_wearer_contracts=re.fullmatch(r'/api/rental/customers/(\d+)/sync-wearer-contracts', route)
-        if sync_wearer_contracts:return self.serve_rental(route, sync_wearer_contracts=int(sync_wearer_contracts.group(1)))
         if route == '/api/contact-note': return self.serve_personal_note(save=True, shared=True)
         if route == '/api/personal-formats': return self.serve_personal_formats(save=True)
         if route == '/api/personal-note': return self.serve_personal_note(save=True)
@@ -2527,7 +2551,13 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     if not isinstance(d, dict): raise ValueError('送信内容を確認してください。')
                     if d.get('action')=='save_site_details' and 'deliveryFlag' in d:
                         return self.reply(200, web_request_delivery_flags.save(c, STOCK_DB, CLEANING_SORT_DB, d, u))
-                    return self.reply(200, web_requests.save(c, STOCK_DB, d, u))
+                    before=None
+                    if d.get('action') in ('department_library','assign_department','save','publish','save_many','department_assignment_import','department_import') and d.get('customer_id'):
+                        before=self._wearer_outside_snapshot(c,u,d.get('customer_id'))
+                    result=web_requests.save(c, STOCK_DB, d, u)
+                    if before is not None:
+                        result=self._attach_wearer_target_mismatch(c,u,result,d.get('customer_id'),before)
+                    return self.reply(200, result)
                 except PermissionError as e:
                     return self.reply(403, {'error':str(e)})
                 except ValueError as e:

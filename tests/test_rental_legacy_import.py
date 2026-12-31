@@ -295,6 +295,26 @@ class LegacyImportTest(unittest.TestCase):
         self.assertEqual(again['1407']['contract_ids'], expected_sales)
         self.assertEqual(again['1408']['contract_ids'], expected_sales)
 
+    def test_reimport_lists_existing_wearers_whose_contracts_changed(self):
+        plan, _c, _m, body = self.preview()
+        first = self.apply_preview(plan, body)
+        self.assertEqual(first.get('contract_changes') or [], [])
+        other_dept = self.add_common_contract('1:dep-other:k9', '総務部', '総務レンタル', 'レンタル')
+        rows = self.sample_contract_rows()
+        rows[0] = dict(rows[0], 部署名='総務部')
+        plan, _c, _m, body = self.preview(contract_rows=rows, existing_kid_policy='update')
+        result = self.apply_preview(plan, body, existing_kid_policy='update')
+        changes = result.get('contract_changes') or []
+        self.assertEqual(len(changes), 1)
+        self.assertEqual(changes[0]['name'], '山田')
+        self.assertEqual(changes[0]['after_contracts'], ['総務レンタル'])
+        self.assertTrue(changes[0]['before_contracts'])
+        self.assertNotEqual(changes[0]['before_contracts'], changes[0]['after_contracts'])
+        wearers = {w['employee_code']: w for w in r.get(self.path, self.data, dict(entity='wearers'))['rows']}
+        self.assertEqual(wearers['1406']['department'], '総務部')
+        self.assertEqual(wearers['1406']['contract_ids'], [other_dept])
+        self.assertEqual(wearers['1407']['department'], '営業部')
+
     def test_new_import_assigns_single_department_contract(self):
         only = self.add_common_contract('1:dep-one:k-one', '製造部', '製造レンタル', 'レンタル')
         rows = [dict(KID='KONE', 顧客コード='OLD1', 契約区分='P', 部署名='製造部',
@@ -1716,8 +1736,8 @@ class LegacyImportTest(unittest.TestCase):
         app = (root / 'rental_management' / 'app.js').read_text(encoding='utf-8')
         self.assertNotIn('name="legacy-department-source"', html)
         self.assertNotIn('legacy-dept-source', html)
-        self.assertIn('/rental/app.js?v=20261231_all_category_summary', html)
-        self.assertIn('/rental/style.css?v=20261231_all_category_summary', html)
+        self.assertIn('/rental/app.js?v=20261231_import_contract_changes', html)
+        self.assertIn('/rental/style.css?v=20261231_import_contract_changes', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertNotIn('legacyDepartmentSource', app)
         self.assertNotIn('department_source:', app)

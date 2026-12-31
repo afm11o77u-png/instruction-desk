@@ -224,7 +224,7 @@ function fieldValues($) {
     name_color: $('[name=name_color]').value,
     name_label: $('[name=name_label]').value,
     notes: $('[name=notes]').value,
-    contract_ids: [...documentCheckedContracts($)].map((el) => el.value),
+    contract_ids: [...($('[name=employee_code]').ownerDocument.querySelectorAll('#wearer-contracts input[name=contract_ids]:checked'))].map((el) => el.value),
   }
 }
 
@@ -248,12 +248,16 @@ function assertRegisteredForm($, expectedStart) {
   assert.strictEqual(values.name_color, '黒')
   assert.strictEqual(values.name_label, 'ダミー太郎ラベル')
   assert.strictEqual(values.notes, '特記メモ')
-  assert.deepStrictEqual(values.contract_ids, ['1'])
+  assert.ok($('#editor').textContent.includes('変更は異動から'))
+  assert.ok(!$('[name=site_id]') || $('[name=site_id]').type === 'hidden')
+  assert.ok(!$('[name=department]') || $('[name=department]').type === 'hidden')
+  assert.ok(!$('#wearer-contract-btn'))
+  assert.ok($('#editor').textContent.includes('夏契約'))
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_all_category_summary'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_all_category_summary'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_import_contract_changes'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_import_contract_changes'))
 
   const uniforms = await boot('/rental/uniforms?customer_id=1')
   uniforms.document.querySelector('[data-select-wearer="7"]').click()

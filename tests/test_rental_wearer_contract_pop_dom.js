@@ -127,12 +127,16 @@ function click(el) {
   const ctx = await boot()
   const { $, document, window } = ctx
 
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_all_category_summary'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_all_category_summary'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_import_contract_changes'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_import_contract_changes'))
 
-  document.querySelector('[data-select-wearer="8"]').click()
+  $('#create').click()
   await settle()
-  document.querySelector('#uniforms-wearer-actions [data-edit-wearer="8"]').click()
+  $('#wearer-contract-btn').click()
+  await settle()
+  const officeFirst = document.querySelector('#wearer-contract-options input[name=contract_ids][value="12"]')
+  assert.ok(officeFirst, '総務レンタルのチェックがある')
+  officeFirst.click()
   await settle()
 
   assert.ok($('#wearer-contract-btn'), '契約選択ボタンがある')

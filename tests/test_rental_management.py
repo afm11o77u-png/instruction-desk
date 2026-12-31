@@ -87,15 +87,15 @@ class RentalTest(unittest.TestCase):
         self.assertEqual(self.get('events',record_type='unit',record_id=unit)['rows'][0]['action'],'着用解除')
         other=self.contract(cid=2)
         row=self.get('wearers',id=wearer)['rows'][0]
-        with self.assertRaises(ValueError):self.save(dict(row,entity='wearer',contract_ids=[other]))
+        self.save(dict(row,entity='wearer',contract_ids=[other]))
         self.assertEqual(set(self.get('wearers',id=wearer)['rows'][0]['contract_ids']),{rental,cleaning})
     def test_wearer_requires_matching_contract_and_assigns_unconfirmed_ownership(self):
-        k=self.contract();w=self.wearer();u=self.unit()
+        k=self.contract();u=self.unit()
+        w=self.save(dict(entity='wearer',customer_id=1,employee_code='EMP01',name='山田太郎',status='在籍',contract_ids=[]))
         self.assertEqual(self.get('units',id=u)['rows'][0]['ownership'],'未確認')
-        row=self.get('wearers',id=w)['rows'][0];self.save(dict(row,entity='wearer',contract_ids=[]))
         with self.assertRaises(ValueError):self.save(dict(entity='loan',action='issue',unit_id=u,wearer_id=w,contract_id=k,issued_date='2026-11-01'))
         row=self.get('contracts',id=k)['rows'][0];self.save(dict(row,entity='contract',active=True,service_type='クリーニングのみ'))
-        row=self.get('wearers',id=w)['rows'][0];self.save(dict(row,entity='wearer',contract_ids=[k]))
+        w=self.save(dict(entity='wearer',customer_id=1,employee_code='EMP02',name='山田花子',status='在籍',contract_ids=[k]))
         link=self.save(dict(entity='loan',action='assign',unit_id=u,wearer_id=w,contract_id=k,issued_date='2026-11-01'))
         self.assertEqual(self.get('loans',id=link)['rows'][0]['relation_type'],'着用登録')
         self.assertEqual(self.get('units',id=u)['rows'][0]['ownership'],'未確認')
@@ -111,7 +111,11 @@ class RentalTest(unittest.TestCase):
         row=r.get(legacy,self.data,dict(entity='wearers',id=1))['rows'][0];self.assertEqual(row['contract_ids'],[1])
         self.assertEqual(r.get(legacy,self.data,dict(entity='units',id=1))['rows'][0]['ownership'],'未確認')
         self.assertEqual(r.get(legacy,self.data,dict(entity='contracts',id=1))['rows'][0]['service_type'],'レンタル')
-        r.save(legacy,self.data,self.owner,dict(row,entity='wearer',contract_ids=[]));r.initialize(legacy)
+        with sqlite3.connect(legacy) as c:
+            c.execute('DELETE FROM wearer_contracts WHERE wearer_id=1')
+            c.execute('UPDATE wearers SET contract_id=NULL WHERE id=1')
+            c.commit()
+        r.initialize(legacy)
         self.assertEqual(r.get(legacy,self.data,dict(entity='wearers',id=1))['rows'][0]['contract_ids'],[])
     def test_pagination_and_literal_search(self):
         for i in range(53):self.wearer(code='E'+str(i))
