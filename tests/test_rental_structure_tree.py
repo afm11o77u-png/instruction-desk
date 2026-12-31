@@ -166,7 +166,7 @@ class RentalStructureTreeTest(unittest.TestCase):
         self.assertIn(code, (404, 400, 405))
 
     def test_page_has_structure_panel_not_image(self):
-        code, body, _ = self.request('/rental', 'owner')
+        code, body, _ = self.request('/rental?embed=1', 'owner')
         self.assertEqual(code, 200)
         html = body.decode()
         self.assertIn('id="structure-panel"', html)

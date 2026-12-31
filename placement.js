@@ -411,7 +411,7 @@ async function showCatalog(which){
     }
     clearKintaiLocation();
   }
-  const titles={desk:'指示書デスク',info:'マーク業務全般',stock:'在庫管理',kintai:'マーク管理'};
+  const titles={desk:'営業デスク',info:'マーク業務全般',stock:'在庫管理',kintai:'マーク管理'};
   document.body.classList.toggle('catalog-info',which==='info');
   document.body.classList.toggle('catalog-stock',which==='stock');
   document.body.classList.toggle('catalog-kintai',which==='kintai');
@@ -478,7 +478,7 @@ document.querySelectorAll('#kintainav [data-kintai-section]').forEach(b=>b.oncli
     await showCatalog('kintai');
   }else await showKintaiSection(b.dataset.kintaiSection);
 });
-window.addEventListener('message',e=>{if(e.origin!==location.origin||!e.data)return;if(e.data.type==='desk-catalog'){if(e.data.mode==='desk'||e.data.mode==='info')showCatalog(e.data.mode);return}if(stockSection!=='ishikari-shelves'&&e.data.type==='stock-section-changed'&&(e.data.section==='list'||e.data.section==='setup'||e.data.section==='move'||e.data.section==='history'||e.data.section==='period'||e.data.section==='orders'||e.data.section==='stocktake'||e.data.section==='close'||e.data.section==='qrread'))syncStockNav(normalizeStockSection(e.data.section))});
+window.addEventListener('message',e=>{if(e.origin!==location.origin||!e.data)return;if(e.data.type==='desk-catalog'){if(e.data.mode==='desk'||e.data.mode==='info')showCatalog(e.data.mode);return}if(e.data.type==='rental-embed-nav'&&typeof followRentalEmbedNav==='function'){followRentalEmbedNav(e.data);return}if(stockSection!=='ishikari-shelves'&&e.data.type==='stock-section-changed'&&(e.data.section==='list'||e.data.section==='setup'||e.data.section==='move'||e.data.section==='history'||e.data.section==='period'||e.data.section==='orders'||e.data.section==='stocktake'||e.data.section==='close'||e.data.section==='qrread'))syncStockNav(normalizeStockSection(e.data.section))});
 
 const placementAllButton=document.createElement('button');
 placementAllButton.type='button';

@@ -104,12 +104,15 @@ class RentalBarcodeIssueHiddenTest(unittest.TestCase):
         self.assertIn('id="uniforms-panel"', html)
         self.assertIn('data-tab="uniforms"', html)
         code, location, body = self.request_raw('/rental/wearers', 'owner')
+        self.assertEqual(code, 302)
+        self.assertEqual(location, '/?module=desk&view=rental-wearers')
+        code, location, _ = self.request_raw('/rental', 'owner')
+        self.assertEqual(code, 302)
+        self.assertEqual(location, '/?module=desk&view=rental-home')
+        code, location, body = self.request_raw('/rental/wearers?embed=1', 'owner')
         self.assertEqual(code, 200)
         self.assertIsNone(location)
         self.assertIn('着用者一覧', body.decode())
-        code, location, _ = self.request_raw('/rental', 'owner')
-        self.assertEqual(code, 200)
-        self.assertIsNone(location)
 
 
 if __name__ == '__main__':

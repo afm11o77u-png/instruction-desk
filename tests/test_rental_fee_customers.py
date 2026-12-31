@@ -256,7 +256,7 @@ class RentalFeeCustomersHttpTest(unittest.TestCase):
 
     def test_page_list_and_write_permission(self):
         self.assertEqual(self.request('/api/rental/rental_fee_customers?month=2026-12', None)[0], 401)
-        code, body = self.request('/rental/rental-fees', 'owner')
+        code, body = self.request('/rental/rental-fees?embed=1', 'owner')
         self.assertEqual(code, 200)
         html = body.decode()
         self.assertIn('id="rental-fees-customers-btn"', html)

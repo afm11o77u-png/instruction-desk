@@ -48,7 +48,7 @@ class RentalHTTPTest(unittest.TestCase):
         for path in ['/customer-contracts','/rental','/rental/app.js','/api/rental/catalog','/api/rental/records?entity=summary']:
             self.assertEqual(self.request(path)[0],401)
             self.assertEqual(self.request(path,'floor')[0],403)
-        self.assertEqual(self.request('/rental','owner')[0],200)
+        self.assertEqual(self.request('/rental?embed=1','owner')[0],200)
         self.assertEqual(self.request('/customer-contracts','owner')[0],200)
         self.assertEqual(self.request('/customer-contracts','warehouse')[0],403)
         code,body=self.request('/api/rental/catalog','warehouse');self.assertEqual(code,200);self.assertFalse(json.loads(body)['canWrite'])
@@ -97,9 +97,12 @@ class RentalHTTPTest(unittest.TestCase):
             self.assertEqual(code, 302, raw)
             self.assertEqual(location, '/rental/uniforms')
         code, location, _ = self.request_raw('/rental?tab=home&customer_id=1', 'owner')
-        self.assertEqual(code, 200)
-        self.assertIsNone(location)
+        self.assertEqual(code, 302)
+        self.assertEqual(location, '/?module=desk&view=rental-home&tab=home&customer_id=1')
         code, location, _ = self.request_raw('/rental?tab=contracts', 'owner')
+        self.assertEqual(code, 302)
+        self.assertEqual(location, '/?module=desk&view=rental-home&tab=contracts')
+        code, location, _ = self.request_raw('/rental?embed=1&tab=home&customer_id=1', 'owner')
         self.assertEqual(code, 200)
         self.assertIsNone(location)
     def test_post_rejects_readonly_and_missing_csrf_header(self):

@@ -79,7 +79,8 @@ class CustomerContractsNavTest(unittest.TestCase):
         self.assertNotIn("data-common-destination=\"rental\"", self.js)
         self.assertNotIn('WEB依頼設定', self.js)
         # ヘッダーから外すが、ワークスペース切替の入口は残す
-        self.assertIn("['rental','ユニフォーム管理'", self.switcher)
+        self.assertIn("['desk','営業デスク'", self.switcher)
+        self.assertNotIn("['rental','ユニフォーム管理'", self.switcher)
         self.assertIn("['web','WEB依頼'", self.switcher)
 
     def test_preview_handoff_and_return(self):

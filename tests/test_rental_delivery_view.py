@@ -300,7 +300,7 @@ class DeliveryViewHttpTest(unittest.TestCase):
 
     def test_page_menu_and_warehouse_can_read(self):
         self.assertEqual(self.request('/rental/data-view', None)[0], 401)
-        code, body = self.request('/rental/data-view', 'owner')
+        code, body = self.request('/rental/data-view?embed=1', 'owner')
         self.assertEqual(code, 200)
         html = body.decode()
         self.assertIn('データ閲覧', html)

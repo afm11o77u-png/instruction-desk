@@ -1,6 +1,7 @@
 """着用者の拠点異動・予定・取消（ダミーデータのみ）。"""
 from __future__ import annotations
 
+import http.client
 import json
 import sqlite3
 import tempfile
@@ -395,8 +396,24 @@ class WearerTransferHttpTest(unittest.TestCase):
         except HTTPError as err:
             return err.code, err.read()
 
+    def request_raw(self, path, role=None):
+        conn = http.client.HTTPConnection(self.host, timeout=5)
+        headers = {'X-Test-Role': role} if role else {}
+        conn.request('GET', path, headers=headers)
+        resp = conn.getresponse()
+        status, location, body = resp.status, resp.getheader('Location'), resp.read()
+        conn.close()
+        return status, location, body
+
     def test_transfer_pages_and_list_api_open_without_customer(self):
-        for path in ('/rental/transfer-schedules', '/rental/transfers'):
+        for path, dest in (
+            ('/rental/transfer-schedules', '/?module=desk&view=rental-transfers'),
+            ('/rental/transfers', '/?module=desk&view=rental-transfers'),
+        ):
+            code, location, _ = self.request_raw(path, 'owner')
+            self.assertEqual(code, 302, path)
+            self.assertEqual(location, dest, path)
+        for path in ('/rental/transfer-schedules?embed=1', '/rental/transfers?embed=1'):
             code, body = self.request(path, 'owner')
             self.assertEqual(code, 200, path)
             html = body.decode()

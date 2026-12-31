@@ -42,7 +42,7 @@ class HideTopMenuSourceTest(unittest.TestCase):
     def test_switcher_hides_top_link_and_keeps_workspaces(self):
         src = (ROOT / 'workspace-switcher.js').read_text(encoding='utf-8')
         self.assertIn("topLink.hidden=data.show_top_menu===false", src)
-        self.assertIn("['desk','指示書デスク'", src)
+        self.assertIn("['desk','営業デスク'", src)
         self.assertIn("['web','WEB依頼'", src)
         self.assertIn('a:not([hidden])', src)
         self.assertIn('TOPに戻る', src)

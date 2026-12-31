@@ -203,8 +203,8 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_hide_rental_barcode'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_hide_rental_barcode'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_sales_desk2'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_sales_desk2'))
   assert.ok(HTML_RAW.includes('id="issue-new-dialog"'))
 
   const ctx = await boot()

@@ -30,7 +30,8 @@ class DeskNavGroupsTest(unittest.TestCase):
     def test_group_order_and_labels(self):
         nav = _desknav()
         expected = [
-            ('指示書の作成・確認', ['指示書一覧', 'WEB依頼受付', '自分の書式']),
+            ('指示書', ['指示書一覧', 'WEB依頼受付', '自分の書式']),
+            ('ユニフォーム管理', ['概要', '着用者一覧', '異動一覧', '料金', 'データ閲覧']),
             ('操作ガイド', ['指南ビデオ']),
         ]
         pos = 0

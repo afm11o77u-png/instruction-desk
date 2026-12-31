@@ -91,13 +91,14 @@ async function boot(user, url) {
 
 async function testDeskMenuIsSalesOnly() {
   const { window } = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=desk')
-  assert.strictEqual(window.document.title, '指示書デスク')
+  assert.strictEqual(window.document.title, '営業デスク')
   assert.strictEqual(window.document.getElementById('brandtitle'), null)
   assert.strictEqual(window.document.getElementById('desknav').hidden, false)
   assert.strictEqual(window.document.getElementById('markopsnav').hidden, true)
   assert.ok(window.document.querySelector('#desknav .nav[data-view="all"]'))
   assert.strictEqual(window.document.querySelector('#desknav .nav[data-view="floor"]'), null)
-  assert.strictEqual(window.document.querySelector('#desknav [data-subgroup]'), null)
+  assert.ok(window.document.querySelector('#desknav [data-subgroup="desk-orders"]'))
+  assert.ok(window.document.querySelector('#desknav [data-subgroup="desk-rental"]'))
   assert.ok(window.document.querySelector('#desknav a[href="/desk-guide"]'))
   assert.strictEqual(window.document.getElementById('title').textContent, '指示書一覧')
 }
@@ -197,11 +198,11 @@ async function testTopCardAndPermissions() {
 }
 
 ;(async () => {
-  assert.ok(INDEX.includes('/desk-nav.js?v=20261231_sidebar_ui'))
-  assert.ok(INDEX.includes('/style.css?v=20261231_sidebar_gap'))
-  assert.ok(INDEX.includes('/app.js?v=20261231_mark_ops_workspace'))
-  assert.ok(INDEX.includes('/account.js?v=20261231_mark_ops_workspace'))
-  assert.ok(INDEX.includes('/placement.js?v=20261231_sidebar_ui'))
+  assert.ok(INDEX.includes('/desk-nav.js?v=20261231_sales_desk'))
+  assert.ok(INDEX.includes('/style.css?v=20261231_sales_desk2'))
+  assert.ok(INDEX.includes('/app.js?v=20261231_sales_desk2'))
+  assert.ok(INDEX.includes('/account.js?v=20261231_sales_desk'))
+  assert.ok(INDEX.includes('/placement.js?v=20261231_sales_desk'))
   assert.ok(INDEX.includes('data-workspace="info"'))
   await testDeskMenuIsSalesOnly()
   await testSubgroupToggleAndActiveOpen()

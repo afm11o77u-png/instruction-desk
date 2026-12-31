@@ -73,7 +73,7 @@ class RentalSideMenuTest(unittest.TestCase):
             return e.code, e.read()
 
     def test_side_menu_without_horizontal_tabs(self):
-        code, body = self.request('/rental')
+        code, body = self.request('/rental?embed=1')
         self.assertEqual(code, 200)
         html = body.decode()
         self.assertNotIn('id="tabs"', html)
@@ -101,7 +101,7 @@ class RentalSideMenuTest(unittest.TestCase):
         self.assertNotIn('.start-cards', css)
         self.assertRegex(css, r'#menu-customer-name\{[^}]*cursor:pointer')
         self.assertIn('#menu-customer-name:hover,#menu-customer-name:focus', css)
-        self.assertIn('/rental/style.css?v=20261231_hide_rental_barcode', html)
+        self.assertIn('/rental/style.css?v=20261231_sales_desk2', html)
         self.assertIn('.rental-side-nav a[hidden]{display:none!important}', css)
         self.assertIn('.rental-layout{display:flex;flex-direction:column', css)
         self.assertIn('.rental-menu{position:sticky;top:0;z-index:40', css)

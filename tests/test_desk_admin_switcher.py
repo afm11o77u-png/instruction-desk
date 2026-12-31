@@ -48,10 +48,10 @@ class DeskAdminSwitcherSourceTest(unittest.TestCase):
         self.assertIn("if(!(currentUser?.manage||currentUser?.role==='owner'))return;", account)
         self.assertIn("ssNav.hidden=!['owner','floor2','floor3'].includes(role)", account)
         self.assertNotIn('syncDeskSettings', account)
-        self.assertIn('/account.js?v=20261231_mark_ops_workspace', index)
+        self.assertIn('/account.js?v=20261231_sales_desk', index)
         self.assertIn('/account.css?v=20261230_ga_subcontractors', index)
         self.assertIn('/users-admin.js?v=20261230_ga_accounts_fit', index)
-        self.assertIn('/workspace-switcher.js?v=20261231_sidebar_ui', index)
+        self.assertIn('/workspace-switcher.js?v=20261231_sales_desk', index)
 
     def test_server_permissions_unchanged(self):
         server = (ROOT / 'server.py').read_text(encoding='utf-8')
