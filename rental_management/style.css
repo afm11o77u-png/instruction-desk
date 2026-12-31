@@ -384,3 +384,5 @@ th.sort-head[aria-sort="descending"]::after{content:" ▼";font-size:10px}
 .rental-fees-unset{color:#943e32;font-weight:bold}
 .rental-fees-save-bar{margin-top:6px}
 #rental-fees[hidden]{display:none!important}
+#exchange-pending-panel tr[data-exchange-id]{cursor:pointer}
+#exchange-pending-panel tr.is-selected{background:#eef6f0}

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>出荷 | クリーニング仕分け</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/cleaning-sort.css?v=20261231_scope_bar_scan_history">
+  <link rel="stylesheet" href="/cleaning-sort.css?v=20261231_exchange">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261228_factory_flags">
   <link rel="stylesheet" href="/view-as.css?v=20261230_nav_cache">
 </head>
@@ -41,6 +41,8 @@
                     <input id="cs-barcode" name="barcode" autocomplete="off" inputmode="text">
                   </label>
                   <button type="submit" class="primary" id="cs-record">記録する</button>
+                  <button type="button" id="cs-exchange">交換</button>
+                  <button type="button" id="cs-exchange-list-open">交換一覧</button>
                 </form>
               </div>
               <div id="cs-customer-bar" class="cs-customer-bar">
@@ -147,6 +149,7 @@
                     <th>顧客</th>
                     <th>入荷点数</th>
                     <th>出荷点数</th>
+                    <th>交換点数</th>
                   </tr>
                 </thead>
                 <tbody id="cs-confirm-rows"></tbody>
@@ -194,8 +197,35 @@
       <p id="cs-outbound-barcode-message" class="cs-popup-message" role="status" hidden></p>
     </div>
   </div>
+  <div id="cs-exchange-list-popup" class="cs-popup" hidden>
+    <div class="cs-popup-card cs-popup-wide" role="dialog" aria-modal="true" aria-labelledby="cs-exchange-list-title">
+      <div class="cs-popup-head">
+        <h2 id="cs-exchange-list-title">交換一覧</h2>
+        <button type="button" id="cs-exchange-list-close">閉じる</button>
+      </div>
+      <div class="cs-table-wrap">
+        <table class="cs-fit-table cs-cols-exchange">
+          <thead>
+            <tr>
+              <th>古い番号</th>
+              <th>顧客</th>
+              <th>着用者</th>
+              <th>商品</th>
+              <th>サイズ</th>
+              <th>受付日時</th>
+              <th>状態</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="cs-exchange-list-rows"></tbody>
+        </table>
+      </div>
+      <p id="cs-exchange-list-empty" class="cs-empty">交換はありません。</p>
+      <p id="cs-exchange-list-message" class="cs-popup-message" role="status" hidden></p>
+    </div>
+  </div>
   <script src="/workspace-switcher.js?v=20261230_ga_subcontractors"></script>
-  <script src="/cleaning-sort.js?v=20261231_scope_bar_pending_date"></script>
+  <script src="/cleaning-sort.js?v=20261231_exchange"></script>
   <script src="/view-as-banner.js?v=20261230_nav_cache"></script>
 </body>
 </html>

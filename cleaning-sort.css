@@ -28,6 +28,7 @@ button:disabled,input:disabled{opacity:.5;cursor:default}
 .cs-card h2{margin:0 0 10px;font-size:15px;font-weight:600}
 .cs-direction-mark{margin:0 0 10px;font-size:16px;font-weight:600;letter-spacing:.04em}
 #cs-scan-form,#ff-scan-form{display:flex;gap:10px;align-items:end;flex-wrap:wrap}
+#cs-exchange.is-armed{background:#2c2a27;color:#f7f5f1;border-color:#2c2a27}
 #cs-scan-form label,#ff-scan-form label{display:flex;flex-direction:column;gap:6px;flex:1;min-width:180px;font-weight:600}
 .cs-barcode-field{display:flex;flex:1;min-width:180px;position:relative}
 .cs-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}

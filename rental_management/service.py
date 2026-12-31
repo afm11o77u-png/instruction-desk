@@ -2333,12 +2333,32 @@ def save(path,data,user,d):
     if entity not in ('contract','wearer','unit','loan'):raise ValueError('操作を確認してください。')
     table={'contract':'contracts','wearer':'wearers','unit':'units','loan':'loans'}[entity]
     with connection(path) as c:
+        exchange_target=None
+        if entity=='loan' and action=='issue_new' and d.get('exchange_id') not in (None,''):
+            import cleaning_sort
+            sort_path=_cleaning_sort_path(path)
+            cleaning_sort.initialize(sort_path)
+            exchange_target=cleaning_sort.exchange_issue_target(sort_path, d.get('exchange_id'))
+            d=dict(
+                d,
+                customer_id=exchange_target.get('customer_id') or d.get('customer_id'),
+                wearer_id=exchange_target.get('wearer_id'),
+                customer_product_id=exchange_target.get('customer_product_id'),
+                size=exchange_target.get('size') or d.get('size'),
+                inseam_cm=exchange_target.get('inseam_cm') if exchange_target.get('inseam_cm') not in (None,'') else d.get('inseam_cm',''),
+                contract_id=exchange_target.get('contract_id'),
+            )
+            c.execute('ATTACH DATABASE ? AS sortdb', (sort_path,))
         c.execute('BEGIN IMMEDIATE')
         try:
             row=existing(c,table,d['id'],data) if d.get('id') else None
             if row:version(row,d)
             if entity=='loan':
-                result=loan_action(c,data,user,d,row,action);c.commit()
+                result=loan_action(c,data,user,d,row,action)
+                if exchange_target:
+                    import cleaning_sort
+                    cleaning_sort.mark_exchange_issued(c, exchange_target['id'], result.get('barcode'), schema='sortdb')
+                c.commit()
                 if action=='issue_new' and result.get('barcode'):
                     _seed_issued_factory_flag(path, result.get('barcode'))
                 return result
@@ -2435,7 +2455,13 @@ def loan_action(c,data,user,d,row,action):
         wearer=existing(c,'wearers',d.get('wearer_id'),data)
         if wearer['customer_id']!=cid:raise ValueError('顧客の異なる制服・着用者・契約を組み合わせることはできません。')
         size=text(d.get('size',''),'サイズ',40,True);h,p=handle(data,cid,d.get('customer_product_id'),size,allow_off_master_size=wants_off_master_size(d))
-        contract=resolve_issue_new_contract(c,data,wearer,h['id'])
+        if d.get('exchange_id') not in (None,'') and d.get('contract_id'):
+            contract=existing(c,'contracts',d.get('contract_id'),data)
+            if contract['customer_id']!=wearer['customer_id']:raise ValueError('顧客の異なる制服・着用者・契約を組み合わせることはできません。')
+            if not c.execute('SELECT 1 FROM contract_lines WHERE contract_id=? AND customer_product_id=?',(contract['id'],h['id'])).fetchone():
+                raise ValueError('この制服は選択した契約の対象商品にありません。')
+        else:
+            contract=resolve_issue_new_contract(c,data,wearer,h['id'])
         if contract['customer_id']!=cid:raise ValueError('顧客の異なる制服・着用者・契約を組み合わせることはできません。')
         ownership=issue_new_ownership(contract)
         notes=text(d.get('notes',''),'備考',2000)

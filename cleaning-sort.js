@@ -26,6 +26,7 @@
   let pendingInbound = [];
   let pickerKind = 'customer';
   let pickerChoices = [];
+  let exchangeArmed = false;
   const pageAbort = new AbortController();
   window.addEventListener('pagehide', () => pageAbort.abort());
 
@@ -273,6 +274,57 @@
   function closeOutboundBarcodesPopup() {
     const popup = $('#cs-outbound-barcodes-popup');
     if (popup) popup.hidden = true;
+  }
+
+  function setExchangeArmed(on) {
+    exchangeArmed = !!on;
+    const button = $('#cs-exchange');
+    if (button) button.classList.toggle('is-armed', exchangeArmed);
+  }
+
+  function closeExchangeListPopup() {
+    const popup = $('#cs-exchange-list-popup');
+    if (popup) popup.hidden = true;
+  }
+
+  function exchangeStatusText(row) {
+    if (row.status === '発行済み' && row.new_barcode) return '発行済み ' + row.new_barcode;
+    return row.status || '交換待ち';
+  }
+
+  function renderExchangeList(rows) {
+    const body = $('#cs-exchange-list-rows');
+    const empty = $('#cs-exchange-list-empty');
+    if (!body || !empty) return;
+    const list = rows || [];
+    body.innerHTML = list.map((row) => (
+      '<tr>'
+      + '<td>' + esc(row.old_barcode) + '</td>'
+      + '<td>' + esc(row.customer_name || '—') + '</td>'
+      + '<td>' + esc(row.wearer_name || '着用者なし') + '</td>'
+      + '<td>' + esc(row.product_name || '—') + '</td>'
+      + '<td>' + esc(row.size || '—') + '</td>'
+      + '<td>' + esc(row.accepted_at || '—') + '</td>'
+      + '<td>' + esc(exchangeStatusText(row)) + '</td>'
+      + '<td class="cs-history-action">'
+      + (row.can_cancel ? '<button type="button" data-exchange-cancel-id="' + esc(row.id) + '">取り消す</button>' : '')
+      + '</td>'
+      + '</tr>'
+    )).join('');
+    fillCellTitles(body);
+    empty.hidden = !!list.length;
+  }
+
+  function showExchangeListMessage(text) {
+    const node = $('#cs-exchange-list-message');
+    if (!node) return;
+    node.textContent = text || '';
+    node.hidden = !text;
+  }
+
+  async function loadExchangeList() {
+    const data = await api('/api/cleaning-sort/exchanges');
+    renderExchangeList(data.rows || []);
   }
 
   function customerQuery() {
@@ -607,6 +659,7 @@
       + '<td>' + esc(row.customer_name || '—') + '</td>'
       + '<td>' + esc(row.inbound_count) + '</td>'
       + '<td>' + esc(row.outbound_count) + '</td>'
+      + '<td>' + esc(row.exchange_count || 0) + '</td>'
       + '</tr>'
     )).join('');
     fillCellTitles(body);
@@ -935,6 +988,54 @@
         if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
       }
     });
+    if ($('#cs-exchange-list-open')) {
+      $('#cs-exchange-list-open').addEventListener('click', async () => {
+        const popup = $('#cs-exchange-list-popup');
+        if (!popup) return;
+        showExchangeListMessage('');
+        try {
+          await loadExchangeList();
+          popup.hidden = false;
+        } catch (error) {
+          showMessage(error.message, 'bad');
+        }
+      });
+    }
+    if ($('#cs-exchange-list-close')) {
+      $('#cs-exchange-list-close').addEventListener('click', () => {
+        closeExchangeListPopup();
+        if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
+      });
+    }
+    if ($('#cs-exchange-list-popup')) {
+      $('#cs-exchange-list-popup').addEventListener('click', async (event) => {
+        if (event.target === $('#cs-exchange-list-popup')) {
+          closeExchangeListPopup();
+          if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
+          return;
+        }
+        const button = event.target.closest('[data-exchange-cancel-id]');
+        if (!button) return;
+        if (!confirm('この交換を取り消しますか？')) return;
+        showExchangeListMessage('');
+        try {
+          await api('/api/cleaning-sort/exchange-cancel', { id: Number(button.dataset.exchangeCancelId) });
+          await loadExchangeList();
+          refreshMatch();
+          refreshPendingInbound();
+          await loadOutboundCompare();
+        } catch (error) {
+          showExchangeListMessage(error.message);
+        }
+      });
+    }
+  }
+
+  if ($('#cs-exchange')) {
+    $('#cs-exchange').addEventListener('click', () => {
+      setExchangeArmed(true);
+      if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
+    });
   }
 
   $('#cs-scan-form').addEventListener('submit', (event) => {
@@ -947,6 +1048,28 @@
     const recordedDate = recordDateValue();
     $('#cs-barcode').value = '';
     $('#cs-barcode').focus();
+    if (exchangeArmed) {
+      setExchangeArmed(false);
+      api('/api/cleaning-sort/exchanges', { barcode, page: PAGE_DIRECTION }).then((row) => {
+        showResult({
+          barcode: row.old_barcode,
+          direction: '交換',
+          customer_name: row.customer_name,
+          wearer_name: row.wearer_name,
+          product_name: row.product_name,
+          size: row.size,
+          site_name: row.site_name,
+        });
+        showMessage('交換待ち', 'ok');
+        refreshMatch();
+        refreshPendingInbound();
+        loadOutboundCompare();
+      }).catch((error) => {
+        showResult(null);
+        showMessage(error.message, 'bad');
+      });
+      return;
+    }
     if (!validRecordDate(recordedDate)) {
       showMessage('日付を確認してください。', 'bad');
       return;

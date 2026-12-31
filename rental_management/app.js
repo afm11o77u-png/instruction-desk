@@ -1956,6 +1956,7 @@
     });
     const showHome = hasCustomer && !wearerWorkspace && !transferPage && !rentalFeesPage && tab === 'home';
     const showLedger = hasCustomer && !transferPage && !rentalFeesPage && (wearerWorkspace || tab !== 'home');
+    syncExchangePendingPanel();
     const rentalFeesBox = $('#rental-fees');
     if (rentalFeesBox) rentalFeesBox.hidden = !hasCustomer || !rentalFeesPage;
     $('#home').hidden = !showHome;
@@ -2008,6 +2009,7 @@
       }
       if (!selectedCustomerId) {
         takeBootHomeSummary(null);
+        await loadExchangePending();
         await structureJob;
         return;
       }
@@ -2080,6 +2082,7 @@
       $('#next').disabled = page * 50 >= total;
       if (tab === 'uniforms') {
         await refreshUniformsExtras(current);
+        await loadExchangePending();
         try {
           await loadIdcodeSkipped('');
         } catch (e) {
@@ -2158,8 +2161,7 @@
     syncUrl(historyMode);
     syncWorkspaceChrome();
     ensureCustomerContractMasters(customer.id);
-    refresh();
-    return true;
+    return refresh().then(() => true);
   }
 
   function changeTab(next, { historyMode = 'push' } = {}) {
@@ -4441,7 +4443,65 @@
     if (box) { box.hidden = true; box.innerHTML = ''; }
   }
 
-  async function showIssueForm(mode) {
+  let exchangeIssueRow = null;
+  let exchangePendingRows = [];
+
+  function syncExchangePendingPanel() {
+    const panel = $('#exchange-pending-panel');
+    if (!panel) return;
+    panel.hidden = pageMode !== 'uniforms';
+  }
+
+  function exchangePlaceText(row) {
+    return [row.site_name, row.department].filter(Boolean).join('・') || '—';
+  }
+
+  function renderExchangePending(rows) {
+    const body = $('#exchange-pending-rows');
+    const empty = $('#exchange-pending-empty');
+    if (!body || !empty) return;
+    exchangePendingRows = rows || [];
+    body.innerHTML = exchangePendingRows.map((row) => (
+      `<tr data-exchange-id="${esc(row.id)}" tabindex="0">`
+      + `<td>${esc(row.old_barcode)}</td>`
+      + `<td>${esc(row.wearer_name || '着用者なし')}</td>`
+      + `<td>${esc(exchangePlaceText(row))}</td>`
+      + `<td>${esc(row.product_name || '—')}</td>`
+      + `<td>${esc(row.size || '—')}</td>`
+      + `<td>${esc(row.inseam_cm || '—')}</td>`
+      + `<td>${esc(row.accepted_at || '—')}</td>`
+      + '</tr>'
+    )).join('');
+    empty.hidden = !!exchangePendingRows.length;
+  }
+
+  async function loadExchangePending() {
+    syncExchangePendingPanel();
+    if (pageMode !== 'uniforms') return;
+    const query = selectedCustomerId ? ('?customer_id=' + encodeURIComponent(selectedCustomerId)) : '';
+    try {
+      const data = await api('/api/rental/exchanges' + query);
+      renderExchangePending(data.rows || []);
+    } catch (_) {
+      renderExchangePending([]);
+    }
+  }
+
+  async function openExchangeIssue(row) {
+    if (!catalog.canWrite || !row) return;
+    if (Number(selectedCustomerId) !== Number(row.customer_id)) {
+      const ok = await selectCustomer(row.customer_id, 'uniforms');
+      if (!ok) return;
+    }
+    const detail = await records('wearers', { id: row.wearer_id });
+    selectedWearerId = Number(row.wearer_id);
+    selectedWearer = (detail.rows || [])[0] || null;
+    if (!selectedWearer) return;
+    await showIssueForm('new', row);
+  }
+
+  async function showIssueForm(mode, exchangeRow) {
+    exchangeIssueRow = exchangeRow || null;
     if (!catalog.canWrite || !selectedWearer) return;
     const box = $('#uniforms-issue');
     if (box) { box.hidden = true; box.innerHTML = ''; }
@@ -4465,6 +4525,7 @@
           <label class="wide">商品・加工<select name="customer_product_id" required>${wearerIssueProductOptions(wearer)}</select></label>
           <p class="wide muted" id="issue-product-service" hidden></p>
           <label>サイズ<select name="size" required></select></label>
+          ${exchangeIssueRow ? `<label>総丈<input name="inseam_cm" value="${esc(exchangeIssueRow.inseam_cm || '')}"></label>` : ''}
           ${offMasterSizeFieldsHtml()}
           <label class="wide">備考<textarea name="notes" rows="2" maxlength="2000"></textarea></label>
           <div class="wide"><button class="primary" type="submit">登録して渡す</button> <button type="button" id="issue-cancel">閉じる</button></div>
@@ -4493,6 +4554,11 @@
       productSelect.onchange = syncProduct;
       sizeSelect.onchange = () => syncOffMasterSizeFields(form);
       syncProduct();
+      if (exchangeIssueRow) {
+        productSelect.value = String(exchangeIssueRow.customer_product_id || '');
+        syncProduct();
+        if (exchangeIssueRow.size) sizeSelect.value = exchangeIssueRow.size;
+      }
       $('#issue-cancel').onclick = () => { closeIssueNewDialog(); };
       form.onsubmit = async (e) => {
         e.preventDefault();
@@ -4502,14 +4568,21 @@
         busy = true;
         $('#issue-form-error').textContent = '';
         try {
-          const result = await api('/api/rental/save', {
+          const payload = {
             entity: 'loan', action: 'issue_new', customer_id: cid(),
             wearer_id: selectedWearerId,
             customer_product_id: Number(values.customer_product_id), size: sizePayload.size,
             allow_off_master_size: sizePayload.allow_off_master_size,
             issued_date: values.issued_date,
             notes: values.notes || ''
-          });
+          };
+          if (exchangeIssueRow) {
+            payload.exchange_id = exchangeIssueRow.id;
+            payload.inseam_cm = values.inseam_cm || exchangeIssueRow.inseam_cm || '';
+            payload.contract_id = exchangeIssueRow.contract_id;
+          }
+          const result = await api('/api/rental/save', payload);
+          exchangeIssueRow = null;
           closeIssueNewDialog();
           notice('制服を登録し、渡しました。バーコード：' + result.barcode);
           await refresh();
@@ -8590,6 +8663,13 @@
     idcodePickCustomerId = null;
     $('#idcode-product-pick')?.close();
     markIdcodePreviewDirty();
+  });
+
+  $('#exchange-pending-rows')?.addEventListener('click', (event) => {
+    const tr = event.target.closest('[data-exchange-id]');
+    if (!tr) return;
+    const row = exchangePendingRows.find((item) => String(item.id) === String(tr.getAttribute('data-exchange-id')));
+    if (row) openExchangeIssue(row).catch(error);
   });
 
   bindStructureHeight();
