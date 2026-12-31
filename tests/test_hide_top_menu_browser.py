@@ -149,7 +149,7 @@ class HideTopMenuBrowserTest(unittest.TestCase):
             panel = page.locator('#workspace-switcher')
             expect(panel).to_be_visible(timeout=5000)
             expect(panel.locator('a', has_text='指示書デスク')).to_be_visible()
-            expect(panel.locator('a', has_text='顧客・商品情報')).to_be_visible()
+            expect(panel.locator('a', has_text='マーク業務全般')).to_be_visible()
             top = panel.locator('.ws-top')
             self.assertTrue(top.count() == 0 or not top.is_visible())
             self.assertFalse(panel.locator('a:visible', has_text='TOPに戻る').count())

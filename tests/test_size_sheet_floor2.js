@@ -86,12 +86,13 @@ async function boot(role) {
 
 async function testFloor2MenuAndDesk() {
   const {window, calls} = await boot('floor2')
-  const nav = window.document.getElementById('desknav')
+  const nav = window.document.getElementById('markopsnav')
   const btn = window.document.getElementById('sizesheet-open')
   assert.strictEqual(window.document.getElementById('desksettings'), null)
-  assert.ok(nav, '指示書デスクのメニュー')
+  assert.ok(nav, 'マーク業務全般のメニュー')
   assert.ok(btn, 'サイズ表作成')
   assert.ok(nav.contains(btn))
+  assert.strictEqual(window.document.getElementById('desknav').contains(btn), false)
   assert.strictEqual(btn.closest('[data-subgroup="customer-info"]').dataset.subgroup, 'customer-info')
   assert.strictEqual(btn.hidden, false)
   assert.strictEqual(btn.textContent, 'サイズ表作成')
@@ -145,10 +146,10 @@ async function testOtherRoles() {
 ;(async () => {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
   assert.ok(html.includes('/size-sheets.js?v=20261225_ss_line'))
-  assert.ok(html.includes('/account.js?v=20261231_mark_ops_menu'))
+  assert.ok(html.includes('/account.js?v=20261231_mark_ops_workspace'))
   assert.ok(!html.includes('desksettings'))
   assert.ok(!html.includes('管理メニュー'))
-  assert.ok(html.includes('/app.js?v=20261231_mark_ops_menu'))
+  assert.ok(html.includes('/app.js?v=20261231_mark_ops_workspace'))
   await testFloor2MenuAndDesk()
   await testOtherRoles()
   console.log('ok')

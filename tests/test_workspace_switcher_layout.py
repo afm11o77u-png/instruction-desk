@@ -31,8 +31,8 @@ class WorkspaceSwitcherLayoutSourceTest(unittest.TestCase):
     def test_numbered_order_and_registry_markup(self):
         src = (ROOT / 'workspace-switcher.js').read_text(encoding='utf-8')
         numbered = src[src.index('const numbered='):src.index('const separated=')]
-        self.assertLess(numbered.index("['desk','指示書デスク'"), numbered.index("['info','顧客・商品情報'"))
-        self.assertLess(numbered.index("['info','顧客・商品情報'"), numbered.index("['stock','在庫管理'"))
+        self.assertLess(numbered.index("['desk','指示書デスク'"), numbered.index("['info','マーク業務全般'"))
+        self.assertLess(numbered.index("['info','マーク業務全般'"), numbered.index("['stock','在庫管理'"))
         self.assertLess(numbered.index("['stock','在庫管理'"), numbered.index("['rental','ユニフォーム管理'"))
         self.assertLess(numbered.index("['rental','ユニフォーム管理'"), numbered.index("['cleaning','クリーニング仕分け'"))
         self.assertNotIn("['factory','工場フラグ'", numbered)
@@ -96,7 +96,7 @@ class WorkspaceSwitcherLayoutSourceTest(unittest.TestCase):
         ):
             html = (ROOT / name).read_text(encoding='utf-8')
             self.assertIn('workspace-switcher.css?v=20261228_factory_flags', html)
-            self.assertIn('workspace-switcher.js?v=20261230_ga_subcontractors', html)
+            self.assertIn('workspace-switcher.js?v=20261231_mark_ops_workspace', html)
 
 
 class WorkspaceSwitcherLayoutDomTest(unittest.TestCase):

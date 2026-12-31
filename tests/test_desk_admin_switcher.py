@@ -35,10 +35,12 @@ class DeskAdminSwitcherSourceTest(unittest.TestCase):
         account = (ROOT / 'account.js').read_text(encoding='utf-8')
         self.assertNotIn('id="desksettings"', index)
         self.assertNotIn('管理メニュー', index)
-        nav = index[index.index('id="desknav"'):index.index('id="infonav"')]
-        self.assertIn('id="sizesheet-open"', nav)
-        self.assertGreater(nav.rindex('指南ビデオ'), nav.rindex('id="sizesheet-open"'))
-        self.assertIn('data-subgroup="customer-info"', nav)
+        nav = index[index.index('id="desknav"'):index.index('id="markopsnav"')]
+        mark = index[index.index('id="markopsnav"'):index.index('id="infonav"')]
+        self.assertNotIn('id="sizesheet-open"', nav)
+        self.assertIn('id="sizesheet-open"', mark)
+        self.assertIn('指南ビデオ', nav)
+        self.assertIn('data-subgroup="customer-info"', mark)
         self.assertIn("'general-admin':owner||manage", switcher)
         self.assertIn("['general-admin','総合管理','/general-admin','']", switcher)
         self.assertNotIn('/?module=desk&open=manageusers', switcher)
@@ -46,10 +48,10 @@ class DeskAdminSwitcherSourceTest(unittest.TestCase):
         self.assertIn("if(!(currentUser?.manage||currentUser?.role==='owner'))return;", account)
         self.assertIn("ssNav.hidden=!['owner','floor2','floor3'].includes(role)", account)
         self.assertNotIn('syncDeskSettings', account)
-        self.assertIn('/account.js?v=20261231_mark_ops_menu', index)
+        self.assertIn('/account.js?v=20261231_mark_ops_workspace', index)
         self.assertIn('/account.css?v=20261230_ga_subcontractors', index)
         self.assertIn('/users-admin.js?v=20261230_ga_accounts_fit', index)
-        self.assertIn('/workspace-switcher.js?v=20261230_ga_subcontractors', index)
+        self.assertIn('/workspace-switcher.js?v=20261231_mark_ops_workspace', index)
 
     def test_server_permissions_unchanged(self):
         server = (ROOT / 'server.py').read_text(encoding='utf-8')

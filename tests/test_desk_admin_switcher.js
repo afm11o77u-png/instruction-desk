@@ -138,11 +138,12 @@ async function testDeskMenu() {
   assert.ok(!INDEX.includes('desksettings'))
   assert.ok(!INDEX.includes('管理メニュー'))
   const { window } = await bootDesk(dummyUser('owner'))
-  const nav = window.document.getElementById('desknav')
+  const nav = window.document.getElementById('markopsnav')
   const btn = window.document.getElementById('sizesheet-open')
   assert.strictEqual(window.document.getElementById('desksettings'), null)
   assert.ok(btn)
   assert.ok(nav.contains(btn))
+  assert.strictEqual(window.document.getElementById('desknav').contains(btn), false)
   assert.strictEqual(btn.closest('[data-subgroup="customer-info"]').dataset.subgroup, 'customer-info')
   assert.strictEqual(btn.hidden, false)
   for (const id of ['manageusers', 'customer-data-open', 'customerids-open', 'repair-open', 'stockmemo-open', 'memo-open', 'procedure-open', 'olddata-open']) {

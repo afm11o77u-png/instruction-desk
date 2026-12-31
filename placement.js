@@ -391,6 +391,11 @@ function stockFrameUrl(){
   if(code)q.set('code',code);
   return '/inventory/?'+q.toString();
 }
+const MARK_OPS_VIEWS=['floor','work-batches','picking','ship','barcode-issue','sizesheet','placement','shiplist','shipinfo','nameinfo','namesource','carry-in','carry-out','labels','barcode-delivery','legacy-picking'];
+function isMarkOpsView(name){return MARK_OPS_VIEWS.includes(name)}
+window.isMarkOpsView=isMarkOpsView;
+window.MARK_OPS_VIEWS=MARK_OPS_VIEWS;
+function markOpsNavBox(){return '#markopsnav'}
 async function showCatalog(which){
   const stockAllowed=currentUser?.role==='owner'||currentUser?.role==='warehouse'||currentUser?.role==='floor3'||!!currentUser?.manage||!!currentUser?.overview;
   const kintaiAllowed=currentUser?.role==='floor3'||currentUser?.role==='owner'||!!currentUser?.manage||!!currentUser?.overview||!!currentUser?.mark_kintai;
@@ -406,10 +411,8 @@ async function showCatalog(which){
     }
     clearKintaiLocation();
   }
-  const openInfo=which==='info';
-  if(which==='info')which='desk';
-  const titles={desk:'指示書デスク',info:'指示書デスク',stock:'在庫管理',kintai:'マーク管理'};
-  document.body.classList.toggle('catalog-info',false);
+  const titles={desk:'指示書デスク',info:'マーク業務全般',stock:'在庫管理',kintai:'マーク管理'};
+  document.body.classList.toggle('catalog-info',which==='info');
   document.body.classList.toggle('catalog-stock',which==='stock');
   document.body.classList.toggle('catalog-kintai',which==='kintai');
   $('#brandtitle').textContent=titles[which]||titles.desk;
@@ -417,6 +420,7 @@ async function showCatalog(which){
   document.querySelectorAll('#modes .mode').forEach(b=>b.classList.toggle('on',b.dataset.catalog===which));
   const markBtn=$('#markmanage');if(markBtn)markBtn.classList.toggle('on',which==='kintai');
   $('#desknav').hidden=which!=='desk';
+  const markOpsNav=$('#markopsnav');if(markOpsNav)markOpsNav.hidden=which!=='info';
   const infoNav=$('#infonav');if(infoNav)infoNav.hidden=true;
   const stockNav=$('#stocknav');if(stockNav)stockNav.hidden=which!=='stock';
   const kintaiNav=$('#kintainav');if(kintaiNav)kintaiNav.hidden=which!=='kintai';
@@ -444,19 +448,20 @@ async function showCatalog(which){
   }
   if(view==='kintai'){
     // マーク管理から他システムへ戻るときは指示書側の既定ナビへ
-    view='all';
+    view=which==='info'?'placement':'all';
   }
-  if(openInfo){
-    const requested=new URLSearchParams(location.search).get('view');
+  const box=which==='info'?markOpsNavBox():'#desknav';
+  const route=new URLSearchParams(location.search);
+  const requested=route.get('view');
+  const requestedKey=requested==='draft'?'all':requested;
+  let current=null;
+  if(requestedKey)current=document.querySelector(`${box} .nav[data-view="${requestedKey}"]:not([hidden])`);
+  if(!current&&which==='info'&&route.get('module')!=='info'&&typeof view!=='undefined'&&isMarkOpsView(view))current=document.querySelector(`${box} .nav[data-view="${view}"]:not([hidden])`);
+  if(!current&&which==='info'){
     const infoViews=['placement','shiplist','nameinfo','namesource','sizesheet'];
-    let current=null;
-    if(requested&&infoViews.includes(requested))current=document.querySelector(`#desknav .nav[data-view="${requested}"]:not([hidden])`);
-    if(!current)current=infoViews.map(v=>document.querySelector(`#desknav .nav[data-view="${v}"]:not([hidden])`)).find(Boolean);
-    if(current)current.click();
-    if(typeof deskNavSync==='function')deskNavSync();
-    return;
+    current=infoViews.map(v=>document.querySelector(`${box} .nav[data-view="${v}"]:not([hidden])`)).find(Boolean);
   }
-  const current=document.querySelector('#desknav .nav.active:not([hidden])')||document.querySelector('#desknav .nav:not([hidden])');
+  if(!current)current=document.querySelector(`${box} .nav.active:not([hidden])`)||document.querySelector(`${box} button.nav:not([hidden])`);
   if(current)current.click();
   if(typeof deskNavSync==='function')deskNavSync();
 }

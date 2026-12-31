@@ -15,6 +15,13 @@ STYLE = (ROOT / 'style.css').read_text(encoding='utf-8')
 def _desknav() -> str:
     aside = INDEX[INDEX.index('<aside>'):INDEX.index('</aside>')]
     start = aside.index('id="desknav"')
+    end = aside.index('id="markopsnav"')
+    return aside[start:end]
+
+
+def _markopsnav() -> str:
+    aside = INDEX[INDEX.index('<aside>'):INDEX.index('</aside>')]
+    start = aside.index('id="markopsnav"')
     end = aside.index('id="infonav"')
     return aside[start:end]
 
@@ -24,7 +31,6 @@ class DeskNavGroupsTest(unittest.TestCase):
         nav = _desknav()
         expected = [
             ('指示書の作成・確認', ['指示書一覧', 'WEB依頼受付', '自分の書式']),
-            ('マーク業務全般', ['現場の作業・出荷', '現場の作業一覧', 'ピッキングリスト', '出荷仕分け', 'バーコード発行', '顧客・商品情報', 'サイズ表作成', '貼付け位置', '出荷情報一覧', 'ネーム情報', '管理担当持込', '入力', '出力', '印刷', '宛名書き・管理票印刷', '旧システム']),
             ('操作ガイド', ['指南ビデオ']),
         ]
         pos = 0
@@ -36,24 +42,36 @@ class DeskNavGroupsTest(unittest.TestCase):
                 j = nav.index(item, pos)
                 self.assertGreater(j, pos)
                 pos = j
-        self.assertIn('data-view="labels"', nav)
-        self.assertIn('>宛名書き・管理票印刷<', nav)
-        self.assertNotIn('>宛名書き<', nav)
+        mark = _markopsnav()
+        mark_expected = ['現場の作業・出荷', '現場の作業一覧', 'ピッキングリスト', '出荷仕分け', 'バーコード発行', '顧客・商品情報', 'サイズ表作成', '貼付け位置', '出荷情報一覧', 'ネーム情報', '管理担当持込', '入力', '出力', '印刷', '宛名書き・管理票印刷', '旧システム']
+        pos = 0
+        for item in mark_expected:
+            j = mark.index(item, pos)
+            self.assertGreaterEqual(j, pos)
+            pos = j
+        self.assertIn('data-view="labels"', mark)
+        self.assertIn('>宛名書き・管理票印刷<', mark)
+        self.assertNotIn('>宛名書き<', mark)
+        self.assertNotIn('マーク業務全般', nav)
+        self.assertNotIn('操作ガイド', mark)
         # 利用者管理・管理・修正は業務切り替えの「管理」へ移した
         self.assertNotIn('id="manageusers"', nav)
         self.assertNotIn('id="repair-open"', nav)
         self.assertNotIn('設定・管理', nav)
         self.assertNotIn('管理担当者の処理', nav)
-        self.assertNotIn('管理担当持込(入力)', nav)
-        self.assertNotIn('管理担当持込(出力)', nav)
+        self.assertNotIn('管理担当持込(入力)', mark)
+        self.assertNotIn('管理担当持込(出力)', mark)
         # 2ボタンは横並び1行
         self.assertIn('class="navrow"', nav)
-        self.assertEqual(nav.count('class="navrow"'), 2)
+        self.assertEqual(nav.count('class="navrow"'), 1)
+        self.assertEqual(mark.count('class="navrow"'), 1)
 
     def test_sizesheet_stays_and_settings_menu_removed(self):
         nav = _desknav()
-        self.assertIn('id="sizesheet-open"', nav)
-        self.assertGreater(nav.rindex('指南ビデオ'), nav.rindex('id="sizesheet-open"'))
+        mark = _markopsnav()
+        self.assertNotIn('id="sizesheet-open"', nav)
+        self.assertIn('id="sizesheet-open"', mark)
+        self.assertIn('指南ビデオ', nav)
         aside = INDEX[INDEX.index('<aside>'):INDEX.index('</aside>')]
         footer = aside[aside.index('id="sidebarfooter"'):]
         self.assertNotIn('id="desksettings"', INDEX)
@@ -64,8 +82,11 @@ class DeskNavGroupsTest(unittest.TestCase):
 
     def test_view_targets_unchanged(self):
         nav = _desknav()
-        for view in ('all', 'web-requests', 'floor', 'picking', 'ship', 'carry-in', 'carry-out', 'labels', 'placement', 'shiplist', 'nameinfo', 'namesource', 'sizesheet', 'barcode-issue'):
+        mark = _markopsnav()
+        for view in ('all', 'web-requests'):
             self.assertIn(f'data-view="{view}"', nav)
+        for view in ('floor', 'picking', 'ship', 'carry-in', 'carry-out', 'labels', 'placement', 'shiplist', 'nameinfo', 'namesource', 'sizesheet', 'barcode-issue'):
+            self.assertIn(f'data-view="{view}"', mark)
 
     def test_info_and_stock_nav_untouched(self):
         aside = INDEX[INDEX.index('<aside>'):INDEX.index('</aside>')]
@@ -76,6 +97,7 @@ class DeskNavGroupsTest(unittest.TestCase):
         self.assertIn('data-view="sizesheet"', info)
         infonav = aside[aside.index('id="infonav"'):aside.index('id="stocknav"')]
         self.assertNotIn('data-view="placement"', infonav)
+        self.assertIn('id="markopsnav"', aside)
         stock = aside[aside.index('id="stocknav"'):aside.index('id="kintainav"')]
         self.assertIn('data-stock-section="list"', stock)
         self.assertNotIn('navgroup', stock)
@@ -119,6 +141,7 @@ class DeskNavGroupsTest(unittest.TestCase):
         )
         # navrow 内のボタンも空グループ判定に含める
         self.assertIn("g.querySelectorAll('.nav')", ACCOUNT)
+        self.assertIn('#markopsnav .navgroup', ACCOUNT)
         self.assertNotIn(":scope > .nav", ACCOUNT)
 
     def test_labels_title_renamed(self):
@@ -126,16 +149,17 @@ class DeskNavGroupsTest(unittest.TestCase):
 
     def test_pair_row_styles(self):
         self.assertIn('#desknav .navrow', STYLE)
+        self.assertIn('#markopsnav .navrow', STYLE)
         self.assertIn('#desknav .navrow .nav', STYLE)
-        self.assertRegex(STYLE, r'#desknav\.navrow|#desknav \.navrow\{[^}]*display:flex')
-        self.assertRegex(STYLE, r'#desknav \.navrow \.nav\{[^}]*flex:1 1 0')
+        self.assertRegex(STYLE, r'#desknav \.navrow,#markopsnav \.navrow\{[^}]*display:flex')
+        self.assertRegex(STYLE, r'#desknav \.navrow \.nav,#markopsnav \.navrow \.nav\{[^}]*flex:1 1 0')
 
     def test_scroll_and_wrap_styles(self):
         self.assertIn('overflow-x:hidden', STYLE)
         self.assertIn('overflow-y:auto', STYLE)
         self.assertIn('overflow-wrap:anywhere', STYLE)
         self.assertIn('#desknav .navgroup', STYLE)
-        self.assertRegex(STYLE, r'#desknav\{[^}]*display:flex')
+        self.assertRegex(STYLE, r'#desknav,#markopsnav\{[^}]*display:flex')
 
 
 if __name__ == '__main__':

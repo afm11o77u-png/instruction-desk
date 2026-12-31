@@ -1,4 +1,4 @@
-/* 指示書デスク左メニュー：小見出しの開閉とメニュー全体の折りたたみ。状態はブラウザに保存する。 */
+/* マーク業務全般の左メニュー：小見出しの開閉とメニュー全体の折りたたみ。状態はブラウザに保存する。 */
 (function () {
   'use strict';
   const SIDEBAR_KEY = 'deskSidebarCollapsed';
@@ -21,7 +21,7 @@
   }
 
   function restoreSubgroups() {
-    document.querySelectorAll('#desknav details[data-subgroup]').forEach((box) => {
+    document.querySelectorAll('#markopsnav details[data-subgroup]').forEach((box) => {
       const saved = storageGet(SUB_KEY + box.dataset.subgroup);
       if (saved === 'open') box.open = true;
       else if (saved === 'closed') box.open = false;
@@ -29,13 +29,13 @@
   }
 
   function openActiveSubgroup() {
-    const active = document.querySelector('#desknav .nav.active:not([hidden])');
+    const active = document.querySelector('#markopsnav .nav.active:not([hidden])');
     const box = active && active.closest('details[data-subgroup]');
     if (box) box.open = true;
   }
 
   function hideEmptySubgroups() {
-    document.querySelectorAll('#desknav .navsubgroup').forEach((box) => {
+    document.querySelectorAll('#markopsnav .navsubgroup').forEach((box) => {
       const items = [...box.querySelectorAll('.nav')];
       box.hidden = items.length > 0 && items.every((n) => n.hidden);
     });
@@ -50,14 +50,14 @@
         applySidebar();
       };
     }
-    document.querySelectorAll('#desknav details[data-subgroup]').forEach((box) => {
+    document.querySelectorAll('#markopsnav details[data-subgroup]').forEach((box) => {
       if (box.dataset.bound) return;
       box.dataset.bound = '1';
       box.addEventListener('toggle', () => {
         storageSet(SUB_KEY + box.dataset.subgroup, box.open ? 'open' : 'closed');
       });
     });
-    document.querySelectorAll('#desknav .nav').forEach((nav) => {
+    document.querySelectorAll('#markopsnav .nav').forEach((nav) => {
       if (nav.dataset.subgroupBound) return;
       nav.dataset.subgroupBound = '1';
       nav.addEventListener('click', () => { setTimeout(openActiveSubgroup, 0); });

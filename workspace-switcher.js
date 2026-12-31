@@ -1,5 +1,5 @@
 (()=>{'use strict';
-const numbered=[['desk','指示書デスク','指示書の作成・現場の作業と出荷','/?module=desk','01'],['info','顧客・商品情報','貼付け位置・出荷情報・ネーム情報','/?module=info','02'],['stock','在庫管理','商品・在庫・入出庫と棚卸','/?module=stock','03'],['rental','ユニフォーム管理','顧客・契約の登録内容を使用','/rental','04'],['cleaning','クリーニング仕分け','バーコードの入荷と出荷を記録し、同じ顧客の未確定分を突き合わせて確定','/cleaning-sort','05']];
+const numbered=[['desk','指示書デスク','指示書の作成・確認','/?module=desk','01'],['info','マーク業務全般','現場の作業・出荷、バーコード発行、顧客・商品情報','/?module=info','02'],['stock','在庫管理','商品・在庫・入出庫と棚卸','/?module=stock','03'],['rental','ユニフォーム管理','顧客・契約の登録内容を使用','/rental','04'],['cleaning','クリーニング仕分け','バーコードの入荷と出荷を記録し、同じ顧客の未確定分を突き合わせて確定','/cleaning-sort','05']];
 const separated=[['estimates','見積管理','見積書の作成・履歴管理・PDF出力','/estimates',''],['mark','マーク管理','作業実績・勤怠・シフトと備品','/?module=mark','']];
 const managed=[['contracts','顧客・契約管理','ユニフォーム管理・WEB依頼で使う共通登録','/customer-contracts',''],['web','WEB依頼','顧客・契約の登録内容を使用','/request-web','']];
 const deskAdmin=[['general-admin','総合管理','/general-admin','']];
