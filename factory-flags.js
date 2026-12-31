@@ -76,32 +76,6 @@
     });
   }
 
-  function renderList(payload) {
-    const rows = ((payload && payload.rows) || []).slice().sort((left, right) => (
-      String(left.barcode || '').localeCompare(String(right.barcode || ''))
-    ));
-    const root = $('#ff-groups');
-    const empty = $('#ff-list-empty');
-    const body = rows.map((row) => (
-      '<tr data-barcode="' + esc(row.barcode) + '">'
-      + '<td>' + esc(dash(row.barcode)) + '</td>'
-      + '<td>' + esc(dash(row.customer_name)) + '</td>'
-      + '<td>' + esc(dash(row.site_name)) + '</td>'
-      + '<td>' + esc(dash(row.department)) + '</td>'
-      + '<td>' + esc(wearerName(row.wearer_name)) + '</td>'
-      + '<td>' + esc(dash(row.product_name)) + '</td>'
-      + '<td>' + esc(dash(row.size)) + '</td>'
-      + '<td>' + esc(row.factory_flag || '履歴無し') + '</td>'
-      + '</tr>'
-    )).join('');
-    root.innerHTML = '<div class="ff-table-wrap"><table id="ff-list-table" class="cs-fit-table cs-cols-flags"><thead><tr>'
-      + '<th>バーコード</th><th>顧客名</th><th>拠点名</th><th>部署名</th>'
-      + '<th>個人名</th><th>商品名</th><th>サイズ</th><th>状態</th>'
-      + '</tr></thead><tbody>' + body + '</tbody></table></div>';
-    fillCellTitles(root);
-    empty.hidden = !!rows.length;
-  }
-
   async function api(url, body) {
     const response = await fetch(url, body
       ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Desk-Request': '1' }, body: JSON.stringify(body), signal: pageAbort.signal }
@@ -145,8 +119,7 @@
     empty.hidden = !!rows.length;
   }
 
-  async function loadList() {
-    renderList(await api('/api/factory-flags'));
+  async function reloadHistory() {
     if (historyApi) await historyApi.reload();
   }
 
@@ -167,7 +140,7 @@
     renderResult(saved);
     renderStates();
     showMessage('工場フラグを設定しました。', 'ok');
-    await loadList();
+    await reloadHistory();
   }
 
   $('#ff-flow').textContent = FLOW;
@@ -215,9 +188,9 @@
         signal: pageAbort.signal,
         showMessage,
         render: renderHistory,
-        afterUndo: loadList,
+        afterUndo: reloadHistory,
       });
-      await loadList();
+      await reloadHistory();
       $('#ff-barcode').focus();
     } catch (error) {
       if (aborted(error)) return;
