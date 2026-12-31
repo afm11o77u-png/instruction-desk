@@ -75,7 +75,7 @@ class DeskSectionNavigationTest(unittest.TestCase):
         self.assertIn("info:'マーク業務全般'", show)
         self.assertIn("$('#markopsnav')", show)
         self.assertNotIn("if(which==='info')which='desk'", show)
-        self.assertIn("syncStockNav('list')", show)
+        self.assertIn('syncStockNav(nextSection)', show)
         self.assertIn("#modes .mode", PLACEMENT)
 
     def test_server_serves_catalog_static_assets(self):

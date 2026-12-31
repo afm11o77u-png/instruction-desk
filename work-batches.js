@@ -171,7 +171,8 @@ function chooseWorkBatchOrders() {
     return;
   }
   view = 'work-batches';
-  history.replaceState(null, '', '/?view=work-batches');
+  if (typeof recordDeskHistory === 'function') recordDeskHistory();
+  else history.replaceState(null, '', '/?view=work-batches');
   document.querySelectorAll('.nav[data-view]').forEach(nav =>
     nav.classList.toggle('active', nav.dataset.view === view)
   );

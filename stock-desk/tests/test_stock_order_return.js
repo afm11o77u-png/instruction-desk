@@ -229,7 +229,7 @@ function testSourceContracts() {
   assert.ok(PO.includes('poAfterCompleted()'))
   assert.ok(PO.includes("PurchaseOrders.openEditor(null)"))
   assert.ok(PO.includes("state.section!=='orders')return"))
-  assert.ok(INDEX.includes('app.js?v=20261231_stock_order_return2'))
+  assert.ok(INDEX.includes('app.js?v=20261231_browser_history'))
   assert.ok(INDEX.includes('purchase_orders.js?v=20261231_stock_order_return2'))
 }
 

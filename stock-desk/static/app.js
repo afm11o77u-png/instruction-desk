@@ -477,7 +477,7 @@ async function returnToStockListIfOrderAbandoned(){
   if(state.section!=='orders')return false
   if(!stockOrderCameFromList())return false
   stockListReturnBusy=true
-  try{return await setStockSection('list')}
+  try{return await setStockSection('list',{replaceHistory:true})}
   finally{stockListReturnBusy=false}
 }
 // stock-list-return:end
@@ -937,11 +937,11 @@ function applySectionState(section,setupTab){
     saveSetupTab(next)
   }
 }
-function notifyParentSection(){
+function notifyParentSection(replace){
   if(!embedded||!window.parent||window.parent===window)return
-  try{window.parent.postMessage({type:'stock-section-changed',section:state.section},location.origin)}catch(_){}
+  try{window.parent.postMessage({type:'stock-section-changed',section:state.section,replace:!!replace},location.origin)}catch(_){}
 }
-async function setStockSection(section,{setupTab,silent}={}){
+async function setStockSection(section,{setupTab,silent,replaceHistory}={}){
   const next=normalizeSection(section)
   if(state.section==='qrread'&&next!=='qrread'&&window.QrRead)QrRead.stop()
   if(next===state.section&&!(setupTab&&SETUP_TAB_IDS.has(setupTab)&&setupTab!==state.tab)){
@@ -969,7 +969,16 @@ async function setStockSection(section,{setupTab,silent}={}){
     if(state.tab==='close'&&typeof StockClose!=='undefined')await StockClose.load()
     paint()
     if(state.tab==='list')finishStockListReturnIfNeeded()
-    if(!silent)notifyParentSection()
+    if(!silent)notifyParentSection(replaceHistory)
+    if(!embedded&&window.DeskHistory&&!silent){
+      try{
+        const url=new URL(location.href)
+        url.searchParams.set('section',state.section)
+        if(window.DeskHistory.isRestoring())window.DeskHistory.replace(url.pathname+url.search+url.hash)
+        else if(replaceHistory)window.DeskHistory.replace(url.pathname+url.search+url.hash)
+        else window.DeskHistory.push(url.pathname+url.search+url.hash)
+      }catch(_){}
+    }
     return true
   }finally{
     stockSectionNavigating=false
@@ -3939,6 +3948,17 @@ $('#desk').onclick=async()=>{
 }
 window.addEventListener('message',async e=>{
   if(e.origin!==location.origin||!e.data||e.data.type!=='stock-section')return
-  await setStockSection(e.data.section,{setupTab:e.data.setupTab})
+  await setStockSection(e.data.section,{setupTab:e.data.setupTab,silent:embedded})
 })
+window.deskEmbedCanLeave=()=>ensureCanNavigate()
+if(window.DeskHistory){
+  window.DeskHistory.install({
+    restore:async()=>{
+      const section=new URLSearchParams(location.search).get('section')
+      if(section)await setStockSection(section,{silent:true})
+    },
+    leaveGuard:()=>ensureCanNavigate(),
+    dialogDirty:()=>!!(state.editDirty||state.openingDirty||state.moveDirty)
+  })
+}
 boot().catch(e=>{console.error(e);state.bootFailed=true;const m=$('#main');if(m)m.textContent=STOCK_LOAD_ERROR+((e&&e.message&&e.message!==STOCK_LOAD_ERROR)?'（'+e.message+'）':'')})

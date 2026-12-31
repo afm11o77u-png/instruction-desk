@@ -10,7 +10,7 @@ DOM_JS = ROOT / 'tests' / 'test_rental_checkbox_drag_select_dom.js'
 HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 CSS = (ROOT / 'rental_management' / 'style.css').read_text(encoding='utf-8')
-APP_VERSION = '20261231_sales_desk2'
+APP_VERSION = '20261231_browser_history'
 STYLE_VERSION = '20261231_sales_desk2'
 
 
