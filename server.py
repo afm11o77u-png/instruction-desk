@@ -1526,7 +1526,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     return self.reply(200, cleaning_sort.pending_exchanges(CLEANING_SORT_DB, customer_id), headers={'Cache-Control':'no-store'})
                 if path=='/api/rental/rental_fees' and not rental_fees:
                     data['canWrite']=bool(rental_management.can_write(user))
-                    return self.reply(200,rental_management.rental_fees_state(RENTAL_DB,data,params),headers={'Cache-Control':'no-store'})
+                    return self.reply(200,rental_management.rental_fees_state(RENTAL_DB,data,params,CLEANING_SORT_DB),headers={'Cache-Control':'no-store'})
                 if path=='/api/rental/delivery_view':
                     return self.reply(200,rental_management.delivery_view_state(CLEANING_SORT_DB,RENTAL_DB,data,params),headers={'Cache-Control':'no-store'})
                 if path=='/api/rental/delivery_view.xlsx':
@@ -1539,7 +1539,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     body=json.loads(self.rfile.read(length))
                     if not isinstance(body,dict):raise ValueError('送信する内容を確認してください。')
                     data['canWrite']=True
-                    return self.reply(200,rental_management.save_rental_fees(RENTAL_DB,data,user,body),headers={'Cache-Control':'no-store'})
+                    return self.reply(200,rental_management.save_rental_fees(RENTAL_DB,data,user,body,CLEANING_SORT_DB),headers={'Cache-Control':'no-store'})
                 if path=='/api/rental/rental_fee_customers' and not rental_fee_customers:
                     import web_request_organizations as rental_orgs
                     allowed={x['id'] for x in data['customers']}

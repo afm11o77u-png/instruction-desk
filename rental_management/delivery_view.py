@@ -160,7 +160,7 @@ def _load_units_by_barcode(rental_conn, barcodes):
         chunk = codes[i:i + 400]
         placeholders = ','.join('?' for _ in chunk)
         rows = rental_conn.execute(
-            f'SELECT id, barcode, customer_id FROM units WHERE barcode IN ({placeholders})',
+            f'SELECT id, barcode, customer_id, customer_product_id FROM units WHERE barcode IN ({placeholders})',
             chunk,
         ).fetchall()
         for row in rows:
@@ -178,7 +178,7 @@ def _load_loans_by_unit(rental_conn, unit_ids):
         placeholders = ','.join('?' for _ in chunk)
         rows = rental_conn.execute(
             'SELECT l.id, l.unit_id, l.wearer_id, l.contract_id, l.issued_date, l.returned_date, '
-            'k.service_type, w.employee_code, w.name AS wearer_name, w.department, w.site_id '
+            'k.service_type, k.source_ref, w.employee_code, w.name AS wearer_name, w.department, w.site_id '
             'FROM loans l '
             'LEFT JOIN contracts k ON k.id=l.contract_id '
             'LEFT JOIN wearers w ON w.id=l.wearer_id '
@@ -279,6 +279,12 @@ def collect_delivery_items(sort_path, rental_path, customer_id, month):
             if not site_id and loan:
                 site_id = _text(loan.get('site_id'))
             product_name = _text(row.get('product_name')) or EMPTY_PRODUCT
+            customer_product_id = None
+            if unit and unit.get('customer_product_id') not in (None, ''):
+                try:
+                    customer_product_id = int(unit['customer_product_id'])
+                except (TypeError, ValueError):
+                    customer_product_id = None
             items.append(dict(
                 record_id=int(row['id']),
                 barcode=barcode,
@@ -292,6 +298,9 @@ def collect_delivery_items(sort_path, rental_path, customer_id, month):
                 site_id=site_id,
                 site_name=_text(row.get('site_name')),
                 service_type=category,
+                customer_product_id=customer_product_id,
+                contract_id=int(loan['contract_id']) if loan and loan.get('contract_id') not in (None, '') else None,
+                source_ref=_text(loan.get('source_ref')) if loan else '',
             ))
         return items, month_days
     finally:

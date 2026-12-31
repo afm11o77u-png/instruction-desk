@@ -306,7 +306,7 @@ class DeliveryViewHttpTest(unittest.TestCase):
         self.assertIn('データ閲覧', html)
         self.assertIn('data-tab="delivery_view"', html)
         menu = html.split('id="customer-nav"', 1)[1].split('</div>', 1)[0]
-        self.assertLess(menu.index('レンタル料金'), menu.index('データ閲覧'))
+        self.assertLess(menu.index('>料金</a>'), menu.index('データ閲覧'))
         code, body = self.request('/api/rental/delivery_view?customer_id=1&month=2026-02', 'warehouse')
         self.assertEqual(code, 200, body)
         payload = json.loads(body)

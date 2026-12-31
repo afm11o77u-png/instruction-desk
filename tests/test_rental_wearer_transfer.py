@@ -407,7 +407,7 @@ class WearerTransferHttpTest(unittest.TestCase):
             self.assertEqual(menu.count('異動一覧'), 1)
             self.assertIn('href="/rental/transfer-schedules">異動一覧</a>', menu)
             self.assertLess(menu.index('バーコード発行'), menu.index('異動一覧'))
-            self.assertLess(menu.index('異動一覧'), menu.index('レンタル料金'))
+            self.assertLess(menu.index('異動一覧'), menu.index('>料金</a>'))
         code, body = self.request('/api/rental/wearer_transfers?kind=scheduled', 'warehouse')
         self.assertEqual(code, 200, body)
         payload = json.loads(body)

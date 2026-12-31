@@ -84,10 +84,9 @@ class RentalFeeCustomersServiceTest(unittest.TestCase):
         self.add_contract(3, 'リース契約', 'リース')
         payload = self.state()
         names = [row['name'] for row in payload['customers']]
-        self.assertEqual(names, ['丙会社', '甲会社'])
+        self.assertEqual(names, ['丙会社', '乙会社', '甲会社'])
         ids = {row['customer_id'] for row in payload['customers']}
-        self.assertEqual(ids, {1, 3})
-        self.assertNotIn(2, ids)
+        self.assertEqual(ids, {1, 2, 3})
 
     def test_site_closing_day_falls_back_to_company(self):
         self.add_contract(1, '夏レンタル', 'レンタル')
@@ -169,10 +168,11 @@ class RentalFeeCustomersServiceTest(unittest.TestCase):
             fees.save_rental_fee_customers(self.path, hidden, self.owner, dict(
                 action='save_billed', customer_id=3, month='2026-12', billed=True,
             ))
-        with self.assertRaises(ValueError):
-            fees.save_rental_fee_customers(self.path, self.data, self.owner, dict(
-                action='save_billed', customer_id=2, month='2026-12', billed=True,
-            ))
+        saved_cl = fees.save_rental_fee_customers(self.path, self.data, self.owner, dict(
+            action='save_billed', customer_id=2, month='2026-12', billed=True,
+        ))
+        cl_company = next(row for row in saved_cl['customers'] if row['customer_id'] == 2)
+        self.assertTrue(cl_company['billed'])
         with self.assertRaises(ValueError):
             fees.save_rental_fee_customers(self.path, self.data, self.owner, dict(
                 action='save_closing_day', customer_id=1, site_id='', closing_day=29, month='2026-12',
@@ -270,7 +270,7 @@ class RentalFeeCustomersHttpTest(unittest.TestCase):
         self.assertFalse(payload['can_write'])
         ids = {row['customer_id'] for row in payload['customers']}
         self.assertIn(1, ids)
-        self.assertNotIn(2, ids)
+        self.assertIn(2, ids)
         code, _ = self.request('/api/rental/rental_fee_customers', 'warehouse', dict(
             action='save_billed', customer_id=1, month='2026-12', billed=True,
         ))
