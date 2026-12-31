@@ -192,7 +192,7 @@ class LegacyImportTest(unittest.TestCase):
 
     def test_can_import_roles(self):
         self.assertTrue(legacy.can_import(self.owner))
-        self.assertTrue(legacy.can_import(self.admin))
+        self.assertFalse(legacy.can_import(self.admin))
         self.assertFalse(legacy.can_import(self.sales))
         self.assertFalse(legacy.can_import(self.warehouse))
         self.assertFalse(legacy.can_import(self.owner, view_as='sales'))
@@ -1716,8 +1716,8 @@ class LegacyImportTest(unittest.TestCase):
         app = (root / 'rental_management' / 'app.js').read_text(encoding='utf-8')
         self.assertNotIn('name="legacy-department-source"', html)
         self.assertNotIn('legacy-dept-source', html)
-        self.assertIn('/rental/app.js?v=20261231_fee_kinds', html)
-        self.assertIn('/rental/style.css?v=20261231_fee_kinds', html)
+        self.assertIn('/rental/app.js?v=20261231_import_owner_cl', html)
+        self.assertIn('/rental/style.css?v=20261231_import_owner_cl', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertNotIn('legacyDepartmentSource', app)
         self.assertNotIn('department_source:', app)
@@ -1837,9 +1837,15 @@ class LegacyImportHTTPTest(unittest.TestCase):
         self.assertTrue(body.get('canImport'))
         code, body = self.request('/api/rental/catalog', 'sales')
         self.assertFalse(body.get('canImport'))
+        code, body = self.request('/api/rental/catalog', 'sales', manage=1)
+        self.assertEqual(code, 200)
+        self.assertFalse(body.get('canImport'))
         blob = _xlsx([dict(KID='K1', 顧客コード='C001', 契約区分='P', 部署名='x', 個人コード='1A', 個人名='A', レンタル開始日='2024-01-01')])
         code, _ = self.request('/api/rental/legacy_import_preview', 'sales', dict(file=_b64(blob), filename='d.xlsx'))
         self.assertEqual(code, 403)
+        code, body = self.request('/api/rental/legacy_import_preview', 'sales', dict(file=_b64(blob), filename='d.xlsx'), manage=1)
+        self.assertEqual(code, 403)
+        self.assertIn('主管理者', body.get('error', ''))
 
     def test_invalid_department_source_is_400(self):
         code, body = self.request('/api/rental/legacy_import_preview', 'owner', dict(department_source='branch'))

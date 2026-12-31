@@ -38,7 +38,7 @@ async function settle() {
 }
 
 function activeMenu(document) {
-  return [...document.querySelectorAll('.rental-side-nav .active')].map((el) => el.id || el.dataset.tab)
+  return [...document.querySelectorAll('.rental-menu .active')].map((el) => el.id || el.dataset.tab)
 }
 
 function makeFetch(state) {
@@ -792,6 +792,8 @@ async function boot(search = '/rental', { canWrite = true, canImport = false, cu
     const menu = ctx.$('#menu-legacy-import')
     assert.strictEqual(menu.hidden, false)
     assert.strictEqual(menu.textContent, 'データ取込')
+    assert.strictEqual(menu.previousElementSibling.getAttribute('data-workspace-switch'), '')
+    assert.ok(!ctx.$('.rental-side-nav #menu-legacy-import'))
     assert.strictEqual(menu.getAttribute('href'), '#legacy-import')
     assert.strictEqual(ctx.$('#legacy-import').hidden, true)
     assert.strictEqual(ctx.$('#customer-nav').hidden, false)
