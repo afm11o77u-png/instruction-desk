@@ -30,6 +30,7 @@ html,body{height:100%}
 .rental-side-nav{order:1;display:flex;flex-flow:row wrap;align-items:center;justify-content:flex-start;gap:2px 4px;border:0;margin:0 auto 0 0;flex:1 1 auto;min-width:0;max-width:100%}
 .rental-side-nav #customer-nav{display:flex;flex-flow:row wrap;align-items:center;gap:2px 4px}
 .rental-side-nav button,.rental-side-nav a{text-align:left;color:inherit;border-radius:6px;padding:6px 10px;width:auto;background:transparent;border:0;text-decoration:none;display:inline-flex;align-items:center;white-space:nowrap;line-height:1.3}
+.rental-side-nav a[hidden]{display:none!important}
 .rental-side-nav button:hover,.rental-side-nav a:hover{background:#315c49}
 .rental-side-nav button.active,.rental-side-nav a.active{background:#dfeee4!important;color:#183c2c;box-shadow:inset 0 -3px #1e4937;font-weight:bold}
 .customer-banner{display:flex;justify-content:space-between;gap:20px;align-items:end;background:#fff;border:1px solid #dce6df;border-radius:12px;padding:22px 24px;margin:8px 0 18px}

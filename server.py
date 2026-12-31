@@ -1367,6 +1367,11 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     _loc='/rental/uniforms'
                     if re.fullmatch(r'\d+', _cid or ''): _loc+='?customer_id='+_cid
                     return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': _loc})
+            if path=='/rental/uniforms' and not save and not legacy and not reset:
+                from urllib.parse import parse_qs as _embed_qs, urlparse as _embed_url
+                _embed=(_embed_qs(_embed_url(self.path).query).get('embed') or [''])[0]
+                if _embed != '1':
+                    return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': '/?module=info&view=barcode-issue'})
             if path in ('/rental','/rental/uniforms','/rental/wearers','/rental/transfers','/rental/transfer-schedules','/rental/rental-fees','/rental/data-view','/rental/app.js','/rental/style.css') and not save and not legacy and not reset:
                 files={'/rental':('index.html','text/html; charset=utf-8'),'/rental/uniforms':('index.html','text/html; charset=utf-8'),'/rental/wearers':('index.html','text/html; charset=utf-8'),'/rental/transfers':('index.html','text/html; charset=utf-8'),'/rental/transfer-schedules':('index.html','text/html; charset=utf-8'),'/rental/rental-fees':('index.html','text/html; charset=utf-8'),'/rental/data-view':('index.html','text/html; charset=utf-8'),'/rental/app.js':('app.js','application/javascript; charset=utf-8'),'/rental/style.css':('style.css','text/css; charset=utf-8')}
                 name,ctype=files[path]

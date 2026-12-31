@@ -192,7 +192,7 @@ function assertApplyIdle($, enabled) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_import_contract_changes'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_hide_rental_barcode'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(APP.includes('プレビュー作成中…'))
   assert.ok(APP.includes('更新中…'))
