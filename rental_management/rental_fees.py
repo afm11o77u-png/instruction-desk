@@ -256,6 +256,50 @@ def resolve_monthly_fee(wearer_fee, contract_fees):
     return unique.pop(), False
 
 
+RENTAL_SERVICE_TYPE = 'レンタル'
+LEASE_SERVICE_TYPE = 'リース'
+_FEE_TABLES = ('rental_contract_fees', 'rental_wearer_fees')
+
+
+def contract_ids_with_service(contracts, service_type):
+    ids = []
+    wanted = str(service_type or '')
+    for contract in contracts or []:
+        if str(contract.get('service_type') or '') != wanted:
+            continue
+        ident = contract.get('id')
+        if isinstance(ident, bool) or ident in (None, ''):
+            continue
+        try:
+            ids.append(int(ident))
+        except (TypeError, ValueError):
+            continue
+    return ids
+
+
+def roster_monthly_fee_cell(contracts, service_type, contract_fee_map, wearer_fee=None, *, use_wearer_fee=False):
+    """着用者一覧Excel用の月額。契約がなければ空欄、決まらなければ料金未設定。"""
+    ids = contract_ids_with_service(contracts, service_type)
+    if not ids:
+        return ''
+    if contract_fee_map is None:
+        return UNSET_LABEL
+    wearer = wearer_fee if use_wearer_fee else None
+    monthly, unset = resolve_monthly_fee(wearer, [contract_fee_map.get(cid) for cid in ids])
+    if unset or monthly is None:
+        return UNSET_LABEL
+    return int(monthly)
+
+
+def load_customer_monthly_fee_maps(path, customer_id):
+    """対象顧客の契約月額・着用者月額をまとめて返す。料金表がなければ (None, None)。表は作らない。"""
+    with connection(path) as c:
+        names = {row[0] for row in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if any(name not in names for name in _FEE_TABLES):
+            return None, None
+        return _contract_fee_map(c, customer_id), _wearer_fee_map(c, customer_id)
+
+
 def parse_optional_fee(value, label):
     if value is None:
         return None

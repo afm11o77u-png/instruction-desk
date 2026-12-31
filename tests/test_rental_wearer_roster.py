@@ -19,6 +19,7 @@ from openpyxl import load_workbook
 import rental_management
 import server
 import test_web_request_settings as fixtures
+from rental_management import rental_fees as fees
 from rental_management import service as r
 
 
@@ -285,6 +286,165 @@ class WearerRosterServiceTest(unittest.TestCase):
             dict(inseam_cm=None, issued_date='2026-12-01', loan_id=3, customer_product_id=10, product_id=1, custom_item_key=''),
         ]), '')
 
+    def test_excel_with_fees_keeps_plain_export_and_uses_monthly_amounts(self):
+        def contract(name, service_type, kind, quantity):
+            payload = dict(
+                entity='contract', customer_id=1, name=name, kind=kind,
+                service_type=service_type, start_date='2026-01-01', end_date='', active=True,
+                lines=[dict(customer_product_id=10, quantity=quantity)],
+            )
+            if service_type == 'CL':
+                payload['default_ownership'] = '顧客所有'
+            return self.save(payload)['id']
+
+        def wearer(name, code, staff, department, contract_ids):
+            return self.save(dict(
+                entity='wearer', customer_id=1, employee_code=code, staff_code=staff,
+                name=name, kana=name, department=department,
+                site_id='site-a', status='在籍', contract_ids=contract_ids,
+            ))['id']
+
+        def save_fee(**body):
+            fees.save_rental_fees(self.path, self.data, self.owner, dict(customer_id=1, month='2026-12', **body))
+
+        rental = contract('夏契約', 'レンタル', '個人レンタル', 5)
+        rental_b = contract('冬契約', 'レンタル', '個人レンタル', 2)
+        lease = contract('リース契約', 'リース', 'リース', 3)
+        lease_same = contract('リース契約乙', 'リース', 'リース', 1)
+        lease_diff = contract('リース契約丙', 'リース', 'リース', 1)
+        cleaning = contract('CL契約', 'CL', 'その他', 1)
+
+        rental_wearer = wearer('営業太郎', 'E1', '00123', '営業部', [rental])
+        wearer('リース花子', 'E2', 'S002', '営業部', [lease])
+        both = wearer('両方次郎', 'E3', 'S003', '総務部', [rental, lease])
+        wearer('未設定三郎', 'E4', 'S004', '営業部', [rental_b])
+        wearer('差額四郎', 'E5', 'S005', '営業部', [rental, rental_b])
+        wearer('同額リース', 'E6', 'S006', '営業部', [lease, lease_same])
+        wearer('差額リース', 'E7', 'S007', '営業部', [lease, lease_diff])
+        zero_wearer = wearer('ゼロ円', 'E8', 'S008', '営業部', [rental])
+        wearer('CLのみ', 'E9', 'S009', '営業部', [cleaning])
+        self.issue(rental_wearer, rental, 'BC-FEE', 'M')
+
+        save_fee(action='save_contract_fee', contract_id=rental, monthly_fee=12000)
+        save_fee(action='save_contract_fee', contract_id=lease, monthly_fee=8000)
+        save_fee(action='save_contract_fee', contract_id=lease_same, monthly_fee=8000)
+        save_fee(action='save_contract_fee', contract_id=lease_diff, monthly_fee=9000)
+        save_fee(action='save_wearer_fee', wearer_id=both, monthly_fee=15000)
+        save_fee(action='save_wearer_fee', wearer_id=zero_wearer, monthly_fee=0)
+
+        plain_code, plain_blob, _, plain_headers = r.wearer_roster_xlsx(
+            self.path, self.data, dict(customer_id=1),
+        )
+        self.assertEqual(plain_code, 200)
+        self.assertIn('着用者一覧.xlsx', unquote(plain_headers['Content-Disposition']))
+        self.assertNotIn('料金付き', unquote(plain_headers['Content-Disposition']))
+        plain = load_workbook(io.BytesIO(plain_blob)).active
+        plain_headers_row = [cell.value for cell in plain[2]]
+        self.assertEqual(plain_headers_row[:6], ['社員番号', '氏名', 'フリガナ', '在籍状態', '利用契約', '未返却件数'])
+        self.assertNotIn('レンタル料金（月額・税抜）', plain_headers_row)
+        self.assertNotIn('リース料金（月額・税抜）', plain_headers_row)
+
+        before = sqlite3.connect(self.path)
+        fee_before = {
+            'contract': [tuple(row) for row in before.execute(
+                'SELECT contract_id, monthly_fee FROM rental_contract_fees ORDER BY contract_id'
+            )],
+            'wearer': [tuple(row) for row in before.execute(
+                'SELECT wearer_id, monthly_fee FROM rental_wearer_fees ORDER BY wearer_id'
+            )],
+        }
+        before.close()
+
+        code, blob, _, headers = r.wearer_roster_xlsx(
+            self.path, self.data, dict(
+                customer_id=1, department='営業部', site_id='site-a', status='在籍', include_fees='1',
+            ),
+        )
+        self.assertEqual(code, 200)
+        self.assertIn('ダミー顧客甲_着用者一覧_料金付き.xlsx', unquote(headers['Content-Disposition']))
+        ws = load_workbook(io.BytesIO(blob)).active
+        headers_row = [cell.value for cell in ws[2]]
+        self.assertEqual(
+            headers_row[:8],
+            ['社員番号', '氏名', 'フリガナ', '在籍状態', '利用契約',
+             'レンタル料金（月額・税抜）', 'リース料金（月額・税抜）', '未返却件数'],
+        )
+        self.assertIn('作業白衣', headers_row)
+        by_name = {ws.cell(row, 2).value: row for row in range(3, ws.max_row + 1)}
+        self.assertNotIn('両方次郎', by_name)
+        sales_row = by_name['営業太郎']
+        self.assertEqual(ws.cell(sales_row, 1).value, '00123')
+        self.assertIsInstance(ws.cell(sales_row, 1).value, str)
+
+        def fee_pair(name, sheet=ws, names=by_name):
+            row = names[name]
+            return sheet.cell(row, 6).value, sheet.cell(row, 7).value, sheet.cell(row, 6), sheet.cell(row, 7)
+
+        rental_fee, lease_fee, rental_cell, _ = fee_pair('営業太郎')
+        self.assertEqual(rental_fee, 12000)
+        self.assertIn(lease_fee, ('', None))
+        self.assertEqual(rental_cell.number_format, '#,##0')
+        self.assertEqual(ws.cell(sales_row, 8).value, 0)
+        coat_idx = headers_row.index('作業白衣')
+        self.assertEqual(ws.cell(sales_row, coat_idx + 1).value, 'M')
+        self.assertEqual(ws.cell(sales_row, coat_idx + 2).value, 1)
+        self.assertEqual(ws.cell(sales_row, coat_idx + 1).border.left.style, 'medium')
+
+        rental_fee, lease_fee, _, lease_cell = fee_pair('リース花子')
+        self.assertIn(rental_fee, ('', None))
+        self.assertEqual(lease_fee, 8000)
+        self.assertEqual(lease_cell.number_format, '#,##0')
+
+        self.assertEqual(fee_pair('未設定三郎')[0], '料金未設定')
+        self.assertIn(fee_pair('未設定三郎')[1], ('', None))
+        self.assertEqual(fee_pair('差額四郎')[0], '料金未設定')
+        self.assertEqual(fee_pair('同額リース')[1], 8000)
+        self.assertEqual(fee_pair('差額リース')[1], '料金未設定')
+        self.assertEqual(fee_pair('ゼロ円')[0], 0)
+        self.assertEqual(fee_pair('ゼロ円')[2].number_format, '#,##0')
+        self.assertIn(fee_pair('CLのみ')[0], ('', None))
+        self.assertIn(fee_pair('CLのみ')[1], ('', None))
+
+        _, blob2, _, _ = r.wearer_roster_xlsx(
+            self.path, self.data, dict(customer_id=1, include_fees='1'),
+        )
+        ws2 = load_workbook(io.BytesIO(blob2)).active
+        by_name2 = {ws2.cell(row, 2).value: row for row in range(3, ws2.max_row + 1)}
+        self.assertEqual(ws2.cell(by_name2['両方次郎'], 6).value, 15000)
+        self.assertEqual(ws2.cell(by_name2['両方次郎'], 7).value, 8000)
+        merged = list(ws2.merged_cells.ranges)
+        self.assertTrue(any(item.min_col == 1 and item.max_col >= 8 for item in merged))
+        self.assertGreaterEqual(ws2.column_dimensions['F'].width, 8)
+        self.assertGreaterEqual(ws2.column_dimensions['G'].width, 8)
+
+        after = sqlite3.connect(self.path)
+        fee_after = {
+            'contract': [tuple(row) for row in after.execute(
+                'SELECT contract_id, monthly_fee FROM rental_contract_fees ORDER BY contract_id'
+            )],
+            'wearer': [tuple(row) for row in after.execute(
+                'SELECT wearer_id, monthly_fee FROM rental_wearer_fees ORDER BY wearer_id'
+            )],
+        }
+        after.close()
+        self.assertEqual(fee_after, fee_before)
+
+        with sqlite3.connect(self.path) as conn:
+            conn.execute('DROP TABLE rental_contract_fees')
+            conn.execute('DROP TABLE rental_wearer_fees')
+        _, missing_blob, _, _ = r.wearer_roster_xlsx(
+            self.path, self.data, dict(customer_id=1, include_fees='1'),
+        )
+        missing = load_workbook(io.BytesIO(missing_blob)).active
+        missing_by_name = {missing.cell(row, 2).value: row for row in range(3, missing.max_row + 1)}
+        self.assertEqual(missing.cell(missing_by_name['営業太郎'], 6).value, '料金未設定')
+        self.assertIn(missing.cell(missing_by_name['営業太郎'], 7).value, ('', None))
+        self.assertEqual(missing.cell(missing_by_name['リース花子'], 7).value, '料金未設定')
+        with sqlite3.connect(self.path) as conn:
+            names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        self.assertNotIn('rental_contract_fees', names)
+        self.assertNotIn('rental_wearer_fees', names)
+
 
 class WearerRosterHttpTest(unittest.TestCase):
     def setUp(self):
@@ -388,6 +548,16 @@ class WearerRosterHttpTest(unittest.TestCase):
             self.assertIn("filename*=UTF-8''", headers.get('Content-Disposition', ''))
             wb = load_workbook(io.BytesIO(blob))
             self.assertEqual(wb.active['B3'].value, 'ダミー太郎')
+            self.assertNotIn('レンタル料金（月額・税抜）', [cell.value for cell in wb.active[2]])
+            code, headers, blob = self.request(
+                '/api/rental/wearer_roster.xlsx?customer_id=1&include_fees=1', role,
+            )
+            self.assertEqual(code, 200, role)
+            self.assertIn('料金付き', unquote(headers.get('Content-Disposition', '')))
+            fee_ws = load_workbook(io.BytesIO(blob)).active
+            self.assertEqual(fee_ws['F2'].value, 'レンタル料金（月額・税抜）')
+            self.assertEqual(fee_ws['G2'].value, 'リース料金（月額・税抜）')
+            self.assertEqual(fee_ws['F3'].value, '料金未設定')
         self.assertEqual(self.request('/api/rental/wearer_roster?customer_id=1', 'floor')[0], 403)
         self.assertEqual(self.request('/rental/wearers', None)[0], 401)
 

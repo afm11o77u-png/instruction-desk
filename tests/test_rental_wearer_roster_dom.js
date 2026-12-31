@@ -283,6 +283,9 @@ async function boot(search, { canWrite = true } = {}) {
   assert.ok(HTML_RAW.includes('>バーコード発行</a>'))
   assert.ok(HTML_RAW.includes('>着用者一覧</a>'))
   assert.ok(HTML_RAW.includes('data-tab="wearers_roster"'))
+  assert.ok(HTML_RAW.includes('id="wearer-roster-fees-excel"'))
+  assert.ok(HTML_RAW.includes('料金付きExcel出力'))
+  assert.ok(/id="wearer-roster-fees-excel"[^>]*hidden/.test(HTML_RAW))
   assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_fee_customers'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_fee_customers'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
@@ -305,6 +308,8 @@ async function boot(search, { canWrite = true } = {}) {
   assert.strictEqual(uniforms.$('.rental-menu [data-tab="uniforms"]').textContent, 'バーコード発行')
   assert.strictEqual(uniforms.$('.rental-menu [data-tab="wearers_roster"]').textContent, '着用者一覧')
   assert.strictEqual(uniforms.$('h1').textContent, 'バーコード発行')
+  assert.strictEqual(uniforms.$('#wearer-roster-excel').hidden, true)
+  assert.strictEqual(uniforms.$('#wearer-roster-fees-excel').hidden, true)
   uniforms.document.querySelector('[data-select-wearer="7"]').click()
   await settle()
   const activeText = uniforms.$('#uniforms-active').textContent
@@ -325,7 +330,35 @@ async function boot(search, { canWrite = true } = {}) {
   assert.ok($('.rental-menu [data-tab="wearers_roster"]').classList.contains('active'))
   assert.strictEqual($('#wearers-roster-panel').hidden, false)
   assert.strictEqual($('#wearer-roster-excel').hidden, false)
+  assert.strictEqual($('#wearer-roster-fees-excel').hidden, false)
+  assert.strictEqual($('#wearer-roster-fees-excel').textContent, '料金付きExcel出力')
+  assert.ok($('#wearer-roster-excel').compareDocumentPosition($('#wearer-roster-fees-excel')) & roster.window.Node.DOCUMENT_POSITION_FOLLOWING)
   assert.strictEqual($('#wearer-contract-sync').hidden, false)
+  const downloads = []
+  const origCreate = document.createElement.bind(document)
+  document.createElement = (tag) => {
+    const el = origCreate(tag)
+    if (String(tag).toLowerCase() === 'a') {
+      el.click = () => { downloads.push(el.download) }
+    }
+    return el
+  }
+  $('#wearer-roster-excel').click()
+  await settle()
+  assert.ok(state.xlsxCalls.length >= 1)
+  const plainXlsx = state.xlsxCalls.at(-1)
+  assert.ok(plainXlsx.includes('customer_id=1'), plainXlsx)
+  assert.ok(!plainXlsx.includes('include_fees'), plainXlsx)
+  assert.strictEqual(downloads.at(-1), 'ダミー顧客甲_着用者一覧.xlsx')
+  $('#wearer-roster-fees-excel').click()
+  await settle()
+  const feesXlsx = state.xlsxCalls.at(-1)
+  assert.ok(feesXlsx.includes('include_fees=1'), feesXlsx)
+  assert.ok(feesXlsx.includes('customer_id=1'), feesXlsx)
+  assert.ok(feesXlsx.includes('site_id='), feesXlsx)
+  assert.ok(feesXlsx.includes('department='), feesXlsx)
+  assert.strictEqual(downloads.at(-1), 'ダミー顧客甲_着用者一覧_料金付き.xlsx')
+  document.createElement = origCreate
   assert.ok(state.rosterCalls.length >= 1)
   const headerRows = [...document.querySelectorAll('#wearers-roster-head tr')]
   assert.strictEqual(headerRows.length, 2)
@@ -480,6 +513,7 @@ async function boot(search, { canWrite = true } = {}) {
   assert.ok(!readonlyRow.querySelector('[data-roster-ops]'))
   assert.ok(!readonlyRow.querySelector('[data-edit-wearer]'))
   assert.strictEqual(readonly.$('#wearer-contract-sync').hidden, true)
+  assert.strictEqual(readonly.$('#wearer-roster-fees-excel').hidden, false)
   readonly.document.querySelector('[data-roster-wearer="7"]').click()
   await settle()
   assert.ok(!readonly.$('#wearer-roster-dialog [data-edit-wearer]'))
