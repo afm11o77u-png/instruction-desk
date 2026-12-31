@@ -1,0 +1,37 @@
+{
+  "at": "20261231-115652",
+  "changed": 0,
+  "removedFormats": 0,
+  "removedSamples": 0,
+  "customer": "フレッシュフーズ",
+  "policy": "retire-legacy-keep-36-v1",
+  "backupDir": "",
+  "catalogChanged": false,
+  "ambiguous": [],
+  "rules": {
+    "onlyCustomer": "フレッシュフーズ",
+    "keepIdentities": [
+      "fresh:small-surname"
+    ],
+    "keepRoleColors": [
+      "緑",
+      "青"
+    ],
+    "retireLegacyMixFullname": true,
+    "noGuessDelete": true
+  },
+  "items": [
+    {
+      "action": "keep",
+      "formatId": 13,
+      "identity": "fresh:small-surname",
+      "formatName": "小ネーム（苗字のみ）",
+      "reading": "苗字のみ",
+      "maximumFont": 36.0,
+      "papers": [
+        "緑",
+        "青"
+      ]
+    }
+  ]
+}

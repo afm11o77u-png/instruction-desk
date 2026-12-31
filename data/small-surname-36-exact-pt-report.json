@@ -1,0 +1,72 @@
+{
+  "at": "20261231-115652",
+  "changed": 1,
+  "policy": "exact-pt-v1",
+  "backupDir": "backups/small-surname-36-20261231-115652",
+  "matchedFormats": 5,
+  "excelScope": {
+    "source": "media/ネーム仕分け_五十音順2.xlsx",
+    "criteria": "小ネーム + 苗字のみ + 36pt + (HG丸ゴシック|MSPゴシック)",
+    "maruGothic36Rows": 15,
+    "pGothic36Rows": 10,
+    "note": "Excel全件。DBに存在する該当形式のみ再描画。"
+  },
+  "rules": {
+    "keepLabelMm": true,
+    "keepRegistered36pt": true,
+    "keepFamilyAndPaper": true,
+    "noTouchGenericLargeSmall": true,
+    "exactPtNoFillUpscale": true
+  },
+  "items": [
+    {
+      "action": "skip",
+      "formatId": 3,
+      "number": "NM-000003",
+      "identity": "airwater-agri:small-hat-surname",
+      "family": "HG丸ゴシック",
+      "reason": "already-exact-pt"
+    },
+    {
+      "action": "skip",
+      "formatId": 5,
+      "number": "NM-000005",
+      "identity": "tokachi-meat:small-surname",
+      "family": "HG丸ゴシック",
+      "reason": "already-exact-pt"
+    },
+    {
+      "action": "skip",
+      "formatId": 7,
+      "number": "NM-000007",
+      "identity": "fk:small-surname",
+      "family": "HG丸ゴシック",
+      "reason": "already-exact-pt"
+    },
+    {
+      "action": "skip",
+      "formatId": 16,
+      "number": "NM-000016",
+      "identity": "asuka-bakery:small-surname",
+      "family": "MSPゴシック",
+      "reason": "already-exact-pt"
+    },
+    {
+      "action": "rewrite-samples",
+      "formatId": 13,
+      "number": "NM-000013",
+      "identity": "fresh:small-surname",
+      "family": "HG丸ゴシック",
+      "maximumFont": 36.0,
+      "widthMm": 50,
+      "heightMm": 24,
+      "samplePaths": [
+        "images/names/fresh-small-surname-緑-000013.png",
+        "images/names/fresh-small-surname-青-000013.png"
+      ],
+      "sampleOk": true,
+      "sampleNote": "14:banded sample 50.0x24.0mm bands=1 fit=exact-pt; 15:banded sample 50.0x24.0mm bands=1 fit=exact-pt",
+      "sampleText": "山田"
+    }
+  ]
+}

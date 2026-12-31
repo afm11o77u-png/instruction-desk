@@ -1,0 +1,89 @@
+{
+  "at": "20261231-115652",
+  "changed": 3,
+  "policy": "reference-upright-number-down5-20261022-v6",
+  "backupDir": "backups/benkama-names-20261231-115652",
+  "catalogChanged": false,
+  "openItems": [
+    "大ネーム実寸は Excel に mm が無いため、既存どおり 80×50 を採用",
+    "番号帯20mm・氏名帯30mm。中揃え・横向き正位置・社員番号を下へ5mmで横80×縦50mm表示",
+    "MSPゴシックは環境フォント次第（msgothic 等へフォールバック）",
+    "期生色の見本はユニーク色（赤・緑・青・白）のみ。無しは見本なし",
+    "顧客名は Excel「〇〇」。既存の〇〇系別名は同一顧客へ寄せる"
+  ],
+  "customers": [
+    "弁釜本社/札幌/八軒/旭川/函館/ローズD/"
+  ],
+  "excel": {
+    "path": "media/ネーム仕分け_五十音順2.xlsx",
+    "rows": {
+      "弁釜本社/札幌/八軒/旭川/函館/ローズD/": [
+        159,
+        160
+      ]
+    },
+    "diff": {
+      "色(行159)": {
+        "old": "白",
+        "new": "社員：青　パート：白"
+      },
+      "色(行160)": {
+        "old": "札幌1–4／旭川1–4のみ",
+        "new": "札幌1–4＋旭川1–10＋函館1–8＋八軒1期"
+      },
+      "備考(行160)": {
+        "old": "ラベル色は５期生以降ループ",
+        "new": "ラベル色は５期生以降ループ（札幌のみ、他は規則性なし？）"
+      }
+    }
+  },
+  "sampleNames": {
+    "full": "山田 太郎",
+    "periodKatakana": "① ﾃｷ ｼﾎｳ",
+    "employeeNumber": "社員番号：1234567"
+  },
+  "rules": {
+    "onlyBenkamaCustomer": true,
+    "createIfMissing": true,
+    "noDuplicateIdentities": true,
+    "noAssigneeChange": true,
+    "noAutoApprove": true,
+    "noTouchOtherCustomers": true
+  },
+  "items": [
+    {
+      "action": "create-customer",
+      "customerId": 5,
+      "customerName": "弁釜本社/札幌/八軒/旭川/函館/ローズD/",
+      "sourceKey": "excel:benkama"
+    },
+    {
+      "action": "create",
+      "kind": "benkama-staff",
+      "formatId": 8,
+      "number": "NM-000008",
+      "identity": "benkama:large-staff",
+      "customerName": "弁釜本社/札幌/八軒/旭川/函館/ローズD/",
+      "sourceRow": 159,
+      "samplePaths": [],
+      "samplePath": "",
+      "sampleOk": false,
+      "sampleNote": "青:MS Pゴシックが見つかりません",
+      "customerCreated": true
+    },
+    {
+      "action": "create",
+      "kind": "benkama-period",
+      "formatId": 9,
+      "number": "NM-000009",
+      "identity": "benkama:large-period",
+      "customerName": "弁釜本社/札幌/八軒/旭川/函館/ローズD/",
+      "sourceRow": 160,
+      "samplePaths": [],
+      "samplePath": "",
+      "sampleOk": false,
+      "sampleNote": "赤:MS Pゴシックが見つかりません",
+      "customerCreated": true
+    }
+  ]
+}
