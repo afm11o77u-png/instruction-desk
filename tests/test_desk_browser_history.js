@@ -135,8 +135,8 @@ async function bootHelper(url) {
 }
 
 ;(async () => {
-  assert.ok(INDEX.includes('/desk-history.js?v=20261231_browser_history'))
-  assert.ok(INDEX.includes('/app.js?v=20261231_browser_history'))
+  assert.ok(INDEX.includes('/desk-history.js?v=20261231_browser_history2'))
+  assert.ok(INDEX.includes('/app.js?v=20261231_browser_history2'))
 
   const desk = await bootDesk(dummyUser('sales'), 'http://127.0.0.1/?module=desk')
   const startHref = desk.window.location.pathname + desk.window.location.search
@@ -157,11 +157,17 @@ async function bootHelper(url) {
   await waitFor(() => desk.window.location.search.includes('view=rental-wearers'), '着用者一覧が親URLに載ること')
 
   const wearersUrl = desk.window.location.pathname + desk.window.location.search
-  desk.window.history.replaceState(desk.window.history.state, '', startHref.includes('view=') ? startHref : '/?module=desk&view=all')
+  const search = desk.window.document.getElementById('search')
+  if (search) search.value = '絞り込み確認'
+  desk.window.recordDeskHistory(true)
+  desk.window.document.querySelector('#desknav .nav[data-view="web-requests"]').click()
+  await waitFor(() => desk.window.location.search.includes('view=web-requests'), '絞り込み後に別画面へ')
+  desk.window.history.replaceState({ deskHistory: { v: 1, filters: { search: '絞り込み確認', status: '', from: '', to: '', author: '', dueneed: false, salesListFilter: null } } }, '', '/?module=desk&view=all')
   desk.window.DeskHistory.setRestoring(true)
   await desk.window.restoreDeskHistoryFromLocation()
   desk.window.DeskHistory.setRestoring(false)
   await waitFor(() => desk.window.document.querySelector('#desknav .nav[data-view="all"]').classList.contains('active') || desk.window.location.search.includes('view=all') || desk.window.document.getElementById('title').textContent === '指示書一覧', '戻る相当で指示書一覧へ戻ること')
+  if (search) assert.strictEqual(desk.window.document.getElementById('search').value, '絞り込み確認', 'popstate 復元で絞り込みを消さないこと')
 
   desk.window.history.replaceState(desk.window.history.state, '', wearersUrl)
   desk.window.DeskHistory.setRestoring(true)
@@ -207,11 +213,34 @@ async function bootHelper(url) {
   await new Promise((resolve) => setTimeout(resolve, 40))
   helper.__leaveOk = true
 
+  helper.DeskHistory.replace('/?module=desk&view=all')
+  helper.DeskHistory.push('/?module=desk&view=web-requests')
+  dlg.dataset.dirty = ''
+  dlg.showModal()
+  assert.ok(helper.DeskHistory.mark() && helper.DeskHistory.mark().dialog)
+  dlg.close()
+  await helper.DeskHistory.waitDialogHistoryIdle()
+  assert.ok(!dlg.open)
+  assert.ok(!(helper.DeskHistory.mark() && helper.DeskHistory.mark().dialog), 'ボタンで閉じたあとダイアログ履歴が残らないこと')
+  helper.history.replaceState({ deskHistory: { v: 1, dialog: 'leftover' } }, '', '/?module=desk&view=web-requests')
+  helper.dispatchEvent(new helper.PopStateEvent('popstate', { state: helper.history.state }))
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  assert.ok(!(helper.DeskHistory.mark() && helper.DeskHistory.mark().dialog), '進むで残ったダイアログ履歴を飛ばすこと')
+  helper.history.replaceState({ deskHistory: { v: 1 } }, '', '/?module=desk&view=all')
+  helper.dispatchEvent(new helper.PopStateEvent('popstate', { state: helper.history.state }))
+  await waitFor(() => helper.__restored >= 2, '空振りのあと戻るで一つ前の画面へ戻ること')
+
   const rental = fs.readFileSync(path.join(ROOT, 'rental_management', 'app.js'), 'utf8')
   assert.ok(rental.includes("if (embedded || restoring || mode !== 'push') history.replaceState"))
   const stock = fs.readFileSync(path.join(ROOT, 'stock-desk', 'static', 'app.js'), 'utf8')
   assert.ok(stock.includes('replace:!!replace'))
   assert.ok(stock.includes("setStockSection('list',{replaceHistory:true})"))
+  assert.ok(stock.includes('waitDialogHistoryIdle'))
+  const po = fs.readFileSync(path.join(ROOT, 'stock-desk', 'static', 'purchase_orders.js'), 'utf8')
+  assert.ok(po.includes("dlg.oncancel=(ev)=>{ev.preventDefault();close()}"))
+  assert.ok(po.includes("dlg.dataset.deskDirty='1'"))
+  const app = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8')
+  assert.ok(app.includes('DeskHistory.isRestoring()))resetListFilters()'))
 
   console.log('ok')
 })().catch((err) => {

@@ -14,6 +14,7 @@
   let dialogSeq = 0;
   const dialogStack = [];
   let iframeDialogToken = '';
+  let dialogHistoryWaiters = [];
 
   function historyObj() {
     return root.history;
@@ -132,6 +133,9 @@
     if (dialogDirtyCheck) {
       try { if (dialogDirtyCheck(dlg)) return true; } catch (e) { /* 判定できなければ閉じる側の確認に任せる */ }
     }
+    try {
+      if (typeof root.deskDialogIsDirty === 'function' && root.deskDialogIsDirty(dlg)) return true;
+    } catch (e) { /* 画面側の判定が無くても閉じる確認は続ける */ }
     return false;
   }
 
@@ -178,12 +182,43 @@
       if (iframeDialogToken === token) iframeDialogToken = '';
       return;
     }
-    if (ignorePop || restoring) return;
+    if (ignorePop || restoring) {
+      notifyDialogHistoryIdle();
+      return;
+    }
     const cur = mark();
     if (cur && cur.dialog && (!token || cur.dialog === token)) {
       ignorePop = true;
-      try { historyObj().back(); } catch (e) { ignorePop = false; }
+      try { historyObj().back(); } catch (e) { ignorePop = false; notifyDialogHistoryIdle(); }
+    } else {
+      notifyDialogHistoryIdle();
     }
+  }
+
+  function notifyDialogHistoryIdle() {
+    const waiters = dialogHistoryWaiters;
+    dialogHistoryWaiters = [];
+    waiters.forEach((fn) => { try { fn(); } catch (e) { /* 待機側の失敗は無視 */ } });
+  }
+
+  function waitDialogHistoryIdle() {
+    if (!(mark() && mark().dialog)) return Promise.resolve();
+    return new Promise((resolve) => {
+      const timer = root.setTimeout(() => {
+        if (mark() && mark().dialog) replace(currentUrl(), {});
+        resolve();
+      }, 250);
+      dialogHistoryWaiters.push(() => {
+        root.clearTimeout(timer);
+        resolve();
+      });
+    });
+  }
+
+  function skipLeftoverDialog() {
+    replace(currentUrl(), {});
+    ignorePop = true;
+    try { historyObj().back(); } catch (e) { ignorePop = false; }
   }
 
   function bindDialog(dlg) {
@@ -261,7 +296,10 @@
       dlg.dispatchEvent(cancel);
       if (!dlg.open) return true;
       if (cancel.defaultPrevented) return !dlg.open;
-      const dirty = dlg.dataset && (dlg.dataset.dirty === '1' || dlg.dataset.deskDirty === '1');
+      let dirty = !!(dlg.dataset && (dlg.dataset.dirty === '1' || dlg.dataset.deskDirty === '1'));
+      try {
+        if (!dirty && typeof frame.contentWindow.deskDialogIsDirty === 'function') dirty = !!frame.contentWindow.deskDialogIsDirty(dlg);
+      } catch (e) { /* iframe 側の判定が無くても閉じる */ }
       if (dirty && !root.confirm('入力中の内容を破棄しますか？')) return false;
       dlg.close();
       return !dlg.open;
@@ -276,11 +314,14 @@
   async function handlePopState() {
     if (ignorePop) {
       ignorePop = false;
+      notifyDialogHistoryIdle();
       return;
     }
     const current = mark();
     if (current && current.dialog) {
-      replace(currentUrl(), {});
+      const localDlg = topDialog();
+      const frame = visibleFrame();
+      if (!localDlg && !(frame && frameDialog(frame))) skipLeftoverDialog();
       return;
     }
     const localDlg = topDialog();
@@ -322,7 +363,10 @@
       if (cur && cur.dialog) {
         ignorePop = true;
         iframeDialogToken = '';
-        try { historyObj().back(); } catch (e) { ignorePop = false; }
+        try { historyObj().back(); } catch (e) { ignorePop = false; notifyDialogHistoryIdle(); }
+      } else {
+        iframeDialogToken = '';
+        notifyDialogHistoryIdle();
       }
     }
   }
@@ -380,6 +424,7 @@
     closeDialogElement,
     topDialog,
     mark,
+    waitDialogHistoryIdle,
   };
 
   root.DeskHistory = api;

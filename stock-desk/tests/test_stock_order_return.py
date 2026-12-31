@@ -44,8 +44,8 @@ class StockOrderReturnTest(unittest.TestCase):
             self.assertEqual(check.returncode, 0, check.stderr)
 
     def test_versions_and_parent_nav_sync(self):
-        self.assertIn('app.js?v=20261231_browser_history', INDEX)
-        self.assertIn('purchase_orders.js?v=20261231_stock_order_return2', INDEX)
+        self.assertIn('app.js?v=20261231_browser_history2', INDEX)
+        self.assertIn('purchase_orders.js?v=20261231_browser_history2', INDEX)
         self.assertIn('finishStockListReturnLeave(leavingReturn)', APP)
         self.assertIn("if(state.section!=='orders')return false", APP)
         self.assertIn("if(typeof state!=='undefined'&&state.section&&state.section!=='orders')return", PO)

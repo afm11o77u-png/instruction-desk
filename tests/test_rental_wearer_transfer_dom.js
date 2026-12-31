@@ -190,7 +190,7 @@ async function boot(search, { canWrite = true, rosterPayload, transferLists } = 
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_browser_history'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_browser_history2'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_sales_desk2'))
   assert.ok(!HTML_RAW.includes('>異動予定</a>'))
   assert.ok(HTML_RAW.includes('>異動一覧</a>'))

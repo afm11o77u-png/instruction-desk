@@ -477,7 +477,11 @@ async function returnToStockListIfOrderAbandoned(){
   if(state.section!=='orders')return false
   if(!stockOrderCameFromList())return false
   stockListReturnBusy=true
-  try{return await setStockSection('list',{replaceHistory:true})}
+  try{
+    if(window.DeskHistory&&typeof DeskHistory.waitDialogHistoryIdle==='function')await DeskHistory.waitDialogHistoryIdle()
+    if(state.section!=='orders'||!stockOrderCameFromList())return false
+    return await setStockSection('list',{replaceHistory:true})
+  }
   finally{stockListReturnBusy=false}
 }
 // stock-list-return:end
@@ -3693,6 +3697,7 @@ function openInboundDialog(target){
     $('#inNote').oninput=()=>{draft.note=$('#inNote').value;state.moveDirty=true}
     const close=()=>{if(state.moveDirty&&!window.confirm('入力中の内容を破棄しますか？'))return;dlg.close();dlg.innerHTML='';state.moveDirty=false}
     $('#closeMove').onclick=close;$('#closeMove2').onclick=close
+    dlg.oncancel=(ev)=>{ev.preventDefault();close()}
     if(!target){
       const sizeEl=$('#moveSize')
       if(sizeEl)sizeEl.onchange=()=>{draft.size=sizeEl.value;state.moveDirty=true}
@@ -3792,6 +3797,7 @@ function openOutboundDialog(target){
       <div class="dialogactions"><button type="button" id="closeMove2">戻る</button><button type="button" class="primary" id="confirmOutbound">出庫する</button></div>`
     const close=()=>{if(state.moveDirty&&!window.confirm('入力中の内容を破棄しますか？'))return;dlg.close();dlg.innerHTML='';state.moveDirty=false}
     $('#closeMove').onclick=close;$('#closeMove2').onclick=close
+    dlg.oncancel=(ev)=>{ev.preventDefault();close()}
     const refresh=async()=>{
       const err=$('#moveError');err.textContent=''
       const q=stepper.read()
@@ -3951,6 +3957,7 @@ window.addEventListener('message',async e=>{
   await setStockSection(e.data.section,{setupTab:e.data.setupTab,silent:embedded})
 })
 window.deskEmbedCanLeave=()=>ensureCanNavigate()
+window.deskDialogIsDirty=(dlg)=>!!(state.editDirty||state.openingDirty||state.moveDirty||(dlg&&dlg.dataset&&dlg.dataset.deskDirty==='1'))
 if(window.DeskHistory){
   window.DeskHistory.install({
     restore:async()=>{
@@ -3958,7 +3965,7 @@ if(window.DeskHistory){
       if(section)await setStockSection(section,{silent:true})
     },
     leaveGuard:()=>ensureCanNavigate(),
-    dialogDirty:()=>!!(state.editDirty||state.openingDirty||state.moveDirty)
+    dialogDirty:(dlg)=>!!(state.editDirty||state.openingDirty||state.moveDirty||(dlg&&dlg.dataset&&dlg.dataset.deskDirty==='1'))
   })
 }
 boot().catch(e=>{console.error(e);state.bootFailed=true;const m=$('#main');if(m)m.textContent=STOCK_LOAD_ERROR+((e&&e.message&&e.message!==STOCK_LOAD_ERROR)?'（'+e.message+'）':'')})

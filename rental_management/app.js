@@ -7850,6 +7850,7 @@
   }
 
   window.deskEmbedCanLeave = () => confirmLeaveDirty();
+  window.deskDialogIsDirty = (dlg) => !!(dirty && dlg && dlg.id === 'editor');
   window.addEventListener('popstate', () => {
     const stayCustomer = selectedCustomerId;
     const stayTab = tab;
