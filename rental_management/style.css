@@ -385,6 +385,30 @@ th.sort-head[aria-sort="descending"]::after{content:" ▼";font-size:10px}
 .rental-fees-unset{color:#943e32;font-weight:bold}
 .rental-fees-save-bar{margin-top:6px}
 #rental-fees[hidden]{display:none!important}
+.rental-fees-data-view{margin:12px 0 0}
+#delivery-view[hidden]{display:none!important}
+.delivery-view-toolbar{display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin:8px 0 18px}
+.delivery-view-toolbar .structure-category-btn{margin-bottom:1px}
+.delivery-view-toolbar label{min-width:160px}
+.delivery-view-toolbar input{width:auto;min-width:160px}
+.delivery-view-toggle{display:flex;gap:4px;flex-wrap:wrap}
+.delivery-view-toggle button{padding:6px 12px;font-size:13px}
+.delivery-view-toggle button[aria-pressed=true]{background:#dfeee4;border-color:#287050;font-weight:bold}
+.delivery-view-wrap{max-height:calc(100dvh - 280px);overflow:auto}
+.delivery-view-table{width:max-content;min-width:100%;font-size:13px}
+.delivery-view-table th,.delivery-view-table td{padding:6px 7px;text-align:center}
+.delivery-view-table .dv-name{position:sticky;left:0;z-index:1;background:#fff;text-align:left;min-width:160px}
+.delivery-view-table thead .dv-name{background:#eef4ef;z-index:3}
+.delivery-view-table .dv-dept{position:sticky;left:0;z-index:1;background:#fff;text-align:left;min-width:110px}
+.delivery-view-table .dv-wearer{position:sticky;left:110px;z-index:1;background:#fff;text-align:left;min-width:140px}
+.delivery-view-table .dv-product{position:sticky;left:250px;z-index:1;background:#fff;text-align:left;min-width:160px}
+.delivery-view-table thead .dv-dept,.delivery-view-table thead .dv-wearer,.delivery-view-table thead .dv-product{background:#eef4ef;z-index:3}
+.delivery-view-table tr.dv-dept-row td,.delivery-view-table tr.dv-wearer-row td{background:#f4f8f5;font-weight:bold}
+.delivery-view-table tr.dv-dept-row .dv-dept,.delivery-view-table tr.dv-dept-row .dv-wearer,.delivery-view-table tr.dv-dept-row .dv-product,
+.delivery-view-table tr.dv-wearer-row .dv-dept,.delivery-view-table tr.dv-wearer-row .dv-wearer,.delivery-view-table tr.dv-wearer-row .dv-product{background:#f4f8f5}
+.delivery-view-table tr.dv-total-row td{background:#eef4ef;font-weight:bold}
+.delivery-view-table tr.dv-total-row .dv-name,.delivery-view-table tr.dv-total-row .dv-dept,.delivery-view-table tr.dv-total-row .dv-wearer,.delivery-view-table tr.dv-total-row .dv-product{background:#eef4ef}
+.delivery-view-table .dv-day{min-width:28px}
 .rental-fees-customers-bar{margin:0 0 16px}
 #rental-fees-customers[hidden],.rental-fees-customers-bar[hidden]{display:none!important}
 #rental-fees-customers{margin-top:24px}

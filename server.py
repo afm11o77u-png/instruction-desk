@@ -1340,8 +1340,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     _loc='/rental/uniforms'
                     if re.fullmatch(r'\d+', _cid or ''): _loc+='?customer_id='+_cid
                     return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': _loc})
-            if path in ('/rental','/rental/uniforms','/rental/wearers','/rental/transfers','/rental/transfer-schedules','/rental/rental-fees','/rental/app.js','/rental/style.css') and not save and not legacy and not reset:
-                files={'/rental':('index.html','text/html; charset=utf-8'),'/rental/uniforms':('index.html','text/html; charset=utf-8'),'/rental/wearers':('index.html','text/html; charset=utf-8'),'/rental/transfers':('index.html','text/html; charset=utf-8'),'/rental/transfer-schedules':('index.html','text/html; charset=utf-8'),'/rental/rental-fees':('index.html','text/html; charset=utf-8'),'/rental/app.js':('app.js','application/javascript; charset=utf-8'),'/rental/style.css':('style.css','text/css; charset=utf-8')}
+            if path in ('/rental','/rental/uniforms','/rental/wearers','/rental/transfers','/rental/transfer-schedules','/rental/rental-fees','/rental/data-view','/rental/app.js','/rental/style.css') and not save and not legacy and not reset:
+                files={'/rental':('index.html','text/html; charset=utf-8'),'/rental/uniforms':('index.html','text/html; charset=utf-8'),'/rental/wearers':('index.html','text/html; charset=utf-8'),'/rental/transfers':('index.html','text/html; charset=utf-8'),'/rental/transfer-schedules':('index.html','text/html; charset=utf-8'),'/rental/rental-fees':('index.html','text/html; charset=utf-8'),'/rental/data-view':('index.html','text/html; charset=utf-8'),'/rental/app.js':('app.js','application/javascript; charset=utf-8'),'/rental/style.css':('style.css','text/css; charset=utf-8')}
                 name,ctype=files[path]
                 return self.reply(200,(ROOT/'rental_management'/name).read_bytes(),ctype)
             if migration.is_busy():return self.reply(503, {'error':'データ移行中です。完了してからレンタル管理を開いてください。'})
@@ -1527,6 +1527,11 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if path=='/api/rental/rental_fees' and not rental_fees:
                     data['canWrite']=bool(rental_management.can_write(user))
                     return self.reply(200,rental_management.rental_fees_state(RENTAL_DB,data,params),headers={'Cache-Control':'no-store'})
+                if path=='/api/rental/delivery_view':
+                    return self.reply(200,rental_management.delivery_view_state(CLEANING_SORT_DB,RENTAL_DB,data,params),headers={'Cache-Control':'no-store'})
+                if path=='/api/rental/delivery_view.xlsx':
+                    code,blob,ctype,headers=rental_management.delivery_view_xlsx(CLEANING_SORT_DB,RENTAL_DB,data,params)
+                    return self.reply(code,blob,ctype,headers)
                 if rental_fees:
                     if not rental_management.can_write(user):return self.reply(403, {'error':'登録・貸与を行う権限がありません。'})
                     length=int(self.headers.get('Content-Length') or 0)
@@ -1911,7 +1916,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             return self.reply(200, certificate.read_bytes(), 'application/x-x509-ca-cert', {
                 'Content-Disposition': 'attachment; filename="instruction-desk-root.cer"',
             })
-        if path in ('/rental','/rental/uniforms','/rental/wearers','/rental/transfers','/rental/transfer-schedules','/rental/rental-fees','/rental/app.js','/rental/style.css','/api/rental/catalog','/api/rental/records','/api/rental/organization','/api/rental/wearer_roster','/api/rental/wearer_roster.xlsx','/api/rental/wearer_transfers','/api/rental/unit_transfer_lookup','/api/rental/rental_fees','/api/rental/rental_fee_customers','/api/rental/exchanges'):return self.serve_rental(path)
+        if path in ('/rental','/rental/uniforms','/rental/wearers','/rental/transfers','/rental/transfer-schedules','/rental/rental-fees','/rental/data-view','/rental/app.js','/rental/style.css','/api/rental/catalog','/api/rental/records','/api/rental/organization','/api/rental/wearer_roster','/api/rental/wearer_roster.xlsx','/api/rental/wearer_transfers','/api/rental/unit_transfer_lookup','/api/rental/rental_fees','/api/rental/rental_fee_customers','/api/rental/delivery_view','/api/rental/delivery_view.xlsx','/api/rental/exchanges'):return self.serve_rental(path)
         if path=='/inbound-outbound':
             return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': '/cleaning-sort'})
         if path in ('/cleaning-sort','/cleaning-sort/outbound','/factory-flags','/cleaning-sort/returns','/cleaning-sort/barcode-delete','/cleaning-sort/deleted-data','/cleaning-sort/delivery-slips','/api/cleaning-sort/history','/api/cleaning-sort/match','/api/cleaning-sort/confirmations','/api/cleaning-sort/group-inbound','/api/cleaning-sort/inbound-customer','/api/cleaning-sort/outbound-customer','/api/cleaning-sort/outbound-compare','/api/cleaning-sort/unconfirmed-inbound','/api/cleaning-sort/customers','/api/cleaning-sort/sites','/api/cleaning-sort/departments','/api/cleaning-sort/returns','/api/cleaning-sort/barcode-delete','/api/cleaning-sort/delivery-slips','/api/cleaning-sort/delivery-slip','/api/cleaning-sort/customer-delivery-flags','/api/cleaning-sort/exchanges','/api/factory-flags','/api/factory-flags/lookup','/api/factory-flags/history'):return self.serve_cleaning_sort(path)
