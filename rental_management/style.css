@@ -409,5 +409,15 @@ th.sort-head[aria-sort="descending"]::after{content:" ▼";font-size:10px}
 .delivery-view-table tr.dv-total-row td{background:#eef4ef;font-weight:bold}
 .delivery-view-table tr.dv-total-row .dv-name,.delivery-view-table tr.dv-total-row .dv-dept,.delivery-view-table tr.dv-total-row .dv-wearer,.delivery-view-table tr.dv-total-row .dv-product{background:#eef4ef}
 .delivery-view-table .dv-day{min-width:28px}
+.rental-fees-customers-bar{margin:0 0 16px}
+#rental-fees-customers[hidden],.rental-fees-customers-bar[hidden]{display:none!important}
+#rental-fees-customers{margin-top:24px}
+#rental-fees-customers select{width:auto;min-width:120px}
+.rental-fees-unbilled td{background:#fff6d8}
+.rental-fees-customer-row{cursor:pointer}
+.rental-fees-customer-sites td{background:#f7faf8;white-space:normal}
+.rental-fees-customer-sites table{width:100%;border-collapse:collapse;margin:0}
+.rental-fees-customer-sites th,.rental-fees-customer-sites td{padding:4px 8px;font-size:13px;border-bottom:1px solid #e3ebe5;background:transparent}
+.rental-fees-customer-sites .rental-fees-unbilled td{background:#fff6d8}
 #exchange-pending-panel tr[data-exchange-id]{cursor:pointer}
 #exchange-pending-panel tr.is-selected{background:#eef6f0}
