@@ -46,6 +46,20 @@ CREATE TABLE IF NOT EXISTS rental_fee_periods(
     PRIMARY KEY(wearer_id, month)
 );
 CREATE INDEX IF NOT EXISTS rental_fee_periods_customer ON rental_fee_periods(customer_id, month, wearer_id);
+CREATE TABLE IF NOT EXISTS rental_fee_closing_days(
+    customer_id INTEGER NOT NULL,
+    site_id TEXT NOT NULL DEFAULT '',
+    closing_day INTEGER NOT NULL,
+    PRIMARY KEY(customer_id, site_id)
+);
+CREATE TABLE IF NOT EXISTS rental_fee_billing_status(
+    customer_id INTEGER NOT NULL,
+    site_id TEXT NOT NULL DEFAULT '',
+    month TEXT NOT NULL,
+    billed INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY(customer_id, site_id, month)
+);
 """
 
 
@@ -83,7 +97,10 @@ def ensure_tables(path):
     c = sqlite3.connect(path, timeout=15)
     try:
         existing = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        needed = {'rental_fee_settings', 'rental_contract_fees', 'rental_wearer_fees', 'rental_fee_periods'}
+        needed = {
+            'rental_fee_settings', 'rental_contract_fees', 'rental_wearer_fees', 'rental_fee_periods',
+            'rental_fee_closing_days', 'rental_fee_billing_status',
+        }
         if needed <= existing:
             return
         c.executescript(FEE_SCHEMA)
@@ -687,5 +704,308 @@ def save_rental_fees(path, data, user, body):
     state = rental_fees_state(path, data, dict(
         customer_id=customer_id, month=month, site_id=body.get('site_id'),
     ))
+    state['saved_at'] = now
+    return state
+
+
+UNASSIGNED_SITE_NAME = '拠点未設定'
+CLOSING_DAYS = frozenset(list(range(1, 29)) + [31])
+
+
+def _org_nodes(data):
+    nodes = data.get('nodes')
+    if isinstance(nodes, list):
+        return [n for n in nodes if isinstance(n, dict)]
+    organization = data.get('organization')
+    if isinstance(organization, dict) and isinstance(organization.get('nodes'), list):
+        return [n for n in organization['nodes'] if isinstance(n, dict)]
+    return []
+
+
+def _visible_customers(data):
+    customers = []
+    for item in data.get('customers') or []:
+        if not isinstance(item, dict):
+            continue
+        cid = item.get('id')
+        if type(cid) is int and cid >= 1:
+            customers.append(item)
+    return customers
+
+
+def _fee_contract_customer_ids(c):
+    return {
+        int(row['customer_id'])
+        for row in c.execute(
+            f'SELECT DISTINCT customer_id FROM contracts WHERE service_type IN ({_FEE_SERVICE_SQL})',
+            FEE_SERVICE_TYPES,
+        )
+    }
+
+
+def _company_node(nodes, customer_id):
+    for node in nodes:
+        if node.get('kind') == 'company' and node.get('customer_id') == customer_id:
+            return node
+    return None
+
+
+def _company_name(customer, nodes):
+    company = _company_node(nodes, int(customer['id']))
+    if company and str(company.get('name') or '').strip():
+        return str(company.get('name')).strip()
+    return str(customer.get('name') or '').strip()
+
+
+def _category_name(nodes, site, company):
+    parent_id = site.get('parent_id')
+    by_id = {str(node.get('id')): node for node in nodes if node.get('id') is not None}
+    seen = set()
+    current = by_id.get(str(parent_id)) if parent_id is not None else None
+    while current and str(current.get('id')) not in seen:
+        seen.add(str(current.get('id')))
+        if current.get('kind') == 'region':
+            return str(current.get('name') or '').strip()
+        if current.get('kind') == 'company':
+            break
+        parent = current.get('parent_id')
+        current = by_id.get(str(parent)) if parent is not None else None
+    if company:
+        return str(company.get('direct_group_name') or '').strip()
+    return ''
+
+
+def _customer_sites(data, customer_id, nodes):
+    sites = []
+    seen = set()
+    source = [n for n in nodes if n.get('kind') == 'site' and n.get('customer_id') == customer_id]
+    if not source:
+        source = [
+            n for n in (data.get('sites') or [])
+            if isinstance(n, dict) and n.get('customer_id') == customer_id
+        ]
+    company = _company_node(nodes, customer_id)
+    for site in source:
+        site_id = str(site.get('id') or '').strip()
+        if not site_id or site_id in seen:
+            continue
+        seen.add(site_id)
+        sites.append(dict(
+            site_id=site_id,
+            name=str(site.get('name') or '').strip(),
+            category_name=_category_name(nodes, site, company),
+        ))
+    return sites
+
+
+def _has_unassigned_wearer(c, customer_id):
+    row = c.execute(
+        "SELECT 1 FROM wearers WHERE customer_id=? AND TRIM(IFNULL(site_id,''))='' LIMIT 1",
+        (customer_id,),
+    ).fetchone()
+    return bool(row)
+
+
+def _closing_day_map(c, customer_ids):
+    if not customer_ids:
+        return {}
+    placeholders = ','.join('?' for _ in customer_ids)
+    result = {}
+    for row in c.execute(
+        f'SELECT customer_id, site_id, closing_day FROM rental_fee_closing_days WHERE customer_id IN ({placeholders})',
+        tuple(customer_ids),
+    ):
+        result[(int(row['customer_id']), str(row['site_id'] or ''))] = int(row['closing_day'])
+    return result
+
+
+def _billed_map(c, customer_ids, month):
+    if not customer_ids:
+        return {}
+    placeholders = ','.join('?' for _ in customer_ids)
+    result = {}
+    for row in c.execute(
+        f'SELECT customer_id, site_id, billed FROM rental_fee_billing_status '
+        f'WHERE month=? AND customer_id IN ({placeholders})',
+        (month, *customer_ids),
+    ):
+        result[(int(row['customer_id']), str(row['site_id'] or ''))] = bool(row['billed'])
+    return result
+
+
+def _site_rows_for_customer(c, data, customer_id, nodes):
+    sites = _customer_sites(data, customer_id, nodes)
+    rows = list(sites)
+    if sites and _has_unassigned_wearer(c, customer_id):
+        rows.append(dict(site_id=SITE_UNASSIGNED, name=UNASSIGNED_SITE_NAME, category_name=''))
+    if not sites:
+        rows.append(dict(site_id='', name='', category_name=''))
+    return rows
+
+
+def _effective_closing_day(closing_map, customer_id, site_id, company_day):
+    if site_id:
+        own = closing_map.get((customer_id, site_id))
+        if own is not None:
+            return own, False
+        return company_day, company_day is not None
+    return company_day, False
+
+
+def rental_fee_customers_state(path, data, params):
+    month = parse_month((params or {}).get('month'))
+    ensure_tables(path)
+    customers = _visible_customers(data)
+    nodes = _org_nodes(data)
+    with connection(path) as c:
+        fee_ids = _fee_contract_customer_ids(c)
+        eligible = [item for item in customers if int(item['id']) in fee_ids]
+        customer_ids = [int(item['id']) for item in eligible]
+        closing_map = _closing_day_map(c, customer_ids)
+        billed_map = _billed_map(c, customer_ids, month)
+        companies = []
+        for customer in eligible:
+            customer_id = int(customer['id'])
+            company_day = closing_map.get((customer_id, ''))
+            site_defs = _site_rows_for_customer(c, data, customer_id, nodes)
+            sites = []
+            for site in site_defs:
+                site_id = site['site_id']
+                closing_day, inherited = _effective_closing_day(closing_map, customer_id, site_id, company_day)
+                billed = bool(billed_map.get((customer_id, site_id)))
+                sites.append(dict(
+                    site_id=site_id,
+                    name=site['name'] if site_id else '',
+                    category_name=site['category_name'],
+                    closing_day=closing_day,
+                    closing_inherited=inherited,
+                    billed=billed,
+                ))
+            billed = bool(sites) and all(item['billed'] for item in sites)
+            companies.append(dict(
+                customer_id=customer_id,
+                name=_company_name(customer, nodes),
+                closing_day=company_day,
+                billed=billed,
+                sites=sites,
+            ))
+    companies.sort(key=lambda row: (row['name'], row['customer_id']))
+    return dict(
+        month=month,
+        customers=companies,
+        can_write=bool(data.get('canWrite')),
+    )
+
+
+def parse_closing_day(value):
+    if value is None or value == '':
+        return None
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return None
+        if not raw.isdigit():
+            raise ValueError('締め日を確認してください。')
+        value = int(raw)
+    if type(value) is not int or value not in CLOSING_DAYS:
+        raise ValueError('締め日を確認してください。')
+    return value
+
+
+def parse_billed_flag(value):
+    if value in (True, 1, '1'):
+        return 1
+    if value in (False, 0, '0'):
+        return 0
+    raise ValueError('請求を確認してください。')
+
+
+def _require_fee_customer(c, data, customer_id):
+    cid = scope(data, customer_id)
+    row = c.execute(
+        f'SELECT 1 FROM contracts WHERE customer_id=? AND service_type IN ({_FEE_SERVICE_SQL}) LIMIT 1',
+        (cid, *FEE_SERVICE_TYPES),
+    ).fetchone()
+    if not row:
+        raise ValueError('レンタル・リース契約のある顧客を選んでください。')
+    return cid
+
+
+def _allowed_site_ids(c, data, customer_id):
+    nodes = _org_nodes(data)
+    return {item['site_id'] for item in _site_rows_for_customer(c, data, customer_id, nodes)}
+
+
+def _parse_customer_site_id(value, *, allow_missing=False):
+    if value is None:
+        if allow_missing:
+            return None
+        return ''
+    raw = str(value).strip()
+    if len(raw) > 200:
+        raise ValueError('拠点を確認してください。')
+    return raw
+
+
+def _save_closing_day(c, customer_id, site_id, closing_day):
+    if closing_day is None:
+        c.execute(
+            'DELETE FROM rental_fee_closing_days WHERE customer_id=? AND site_id=?',
+            (customer_id, site_id),
+        )
+        return
+    c.execute(
+        'INSERT INTO rental_fee_closing_days(customer_id, site_id, closing_day) VALUES(?,?,?) '
+        'ON CONFLICT(customer_id, site_id) DO UPDATE SET closing_day=excluded.closing_day',
+        (customer_id, site_id, closing_day),
+    )
+
+
+def _save_billed_row(c, customer_id, site_id, month, billed, now):
+    c.execute(
+        'INSERT INTO rental_fee_billing_status(customer_id, site_id, month, billed, updated_at) '
+        'VALUES(?,?,?,?,?) ON CONFLICT(customer_id, site_id, month) DO UPDATE SET '
+        'billed=excluded.billed, updated_at=excluded.updated_at',
+        (customer_id, site_id, month, billed, now),
+    )
+
+
+def save_rental_fee_customers(path, data, user, body):
+    _require_write(user)
+    if not isinstance(body, dict):
+        raise ValueError('送信する内容を確認してください。')
+    action = str(body.get('action') or '')
+    month = parse_month(body.get('month'), required=(action == 'save_billed'))
+    now = datetime.now().isoformat(timespec='seconds')
+    ensure_tables(path)
+    with connection(path) as c:
+        c.execute('BEGIN IMMEDIATE')
+        try:
+            customer_id = _require_fee_customer(c, data, body.get('customer_id'))
+            allowed_sites = _allowed_site_ids(c, data, customer_id)
+            if action == 'save_closing_day':
+                site_id = _parse_customer_site_id(body.get('site_id'))
+                if site_id not in allowed_sites and site_id != '':
+                    raise ValueError('拠点を確認してください。')
+                closing_day = parse_closing_day(body.get('closing_day'))
+                _save_closing_day(c, customer_id, site_id, closing_day)
+            elif action == 'save_billed':
+                billed = parse_billed_flag(body.get('billed'))
+                if 'site_id' not in body or body.get('site_id') is None:
+                    targets = sorted(allowed_sites)
+                else:
+                    site_id = _parse_customer_site_id(body.get('site_id'))
+                    if site_id not in allowed_sites:
+                        raise ValueError('拠点を確認してください。')
+                    targets = [site_id]
+                for site_id in targets:
+                    _save_billed_row(c, customer_id, site_id, month, billed, now)
+            else:
+                raise ValueError('操作を確認してください。')
+            c.commit()
+        except Exception:
+            c.rollback()
+            raise
+    state = rental_fee_customers_state(path, data, dict(month=month))
     state['saved_at'] = now
     return state
