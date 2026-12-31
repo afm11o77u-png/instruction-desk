@@ -20,7 +20,7 @@ HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 CSS = (ROOT / 'rental_management' / 'style.css').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_uniform_status_tabs_dom.js'
-APP_VERSION = '20261231_wearer_roster_fees'
+APP_VERSION = '20261231_merge_category_fees'
 STYLE_VERSION = '20261231_rental_lease'
 ID_HEADERS = list(idcode.REQUIRED_HEADERS)
 

@@ -1373,7 +1373,12 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     if catalog_summary:
                         catalog_kwargs['contract_master_customer_ids']=dept_ids
                 if summary_request:
-                    data=rental_management.summary_catalog(c,STOCK_DB,user,**catalog_kwargs)
+                    data=rental_management.summary_catalog(
+                        c,STOCK_DB,user,
+                        customer_id=params.get('customer_id'),
+                        category_id=params.get('category_id'),
+                        **catalog_kwargs,
+                    )
                 else:
                     data=rental_management.catalog(c,STOCK_DB,user,can_import=can_import,**catalog_kwargs)
                 common_contracts.synchronize(RENTAL_DB,data)

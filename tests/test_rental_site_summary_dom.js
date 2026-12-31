@@ -59,6 +59,24 @@ function summaryMap(state) {
       ],
       return_pending: 0, off_master_size: 0, site_id: 's2', site_name: '札幌店',
     },
+    __direct__: {
+      sites: 1, active_wearers: 2, units: 3, loaned: 2, assigned: 1, in_use: 3,
+      in_use_by_service: [
+        { service_type: 'レンタル', count: 1 },
+        { service_type: 'リース', count: 1 },
+        { service_type: 'CL', count: 1 },
+      ],
+      return_pending: 1, off_master_size: 1, category_id: '__direct__',
+    },
+    r1: {
+      sites: 1, active_wearers: 1, units: 1, loaned: 1, assigned: 0, in_use: 1,
+      in_use_by_service: [
+        { service_type: 'レンタル', count: 1 },
+        { service_type: 'リース', count: 0 },
+        { service_type: 'CL', count: 0 },
+      ],
+      return_pending: 0, off_master_size: 0, category_id: 'r1',
+    },
   }[state]
 }
 
@@ -83,6 +101,11 @@ function makeFetch(state) {
             2: { all: ['総務'], sites: { s3: ['総務'] } },
           },
           common_contracts: [
+            {
+              ref: '1:dep-common:k0', customer_id: 1, node_id: '', department_id: 'dep-common',
+              department: '共通', scope_name: '顧客共通',
+              contract: { id: 'k0', name: '共通レンタル', service_type: 'レンタル', active: true, uniforms: [] },
+            },
             {
               ref: '1:dep-site:k1', customer_id: 1, node_id: 's1', department_id: 'dep-site',
               department: '本店営業', scope_name: '本店',
@@ -130,8 +153,10 @@ function makeFetch(state) {
       const entity = q.get('entity')
       if (entity === 'summary') {
         const siteId = q.get('site_id')
-        state.summaryCalls.push({ customerId: q.get('customer_id'), siteId })
-        const payload = siteId ? summaryMap(siteId) : summaryMap('company')
+        const categoryId = q.get('category_id')
+        state.summaryCalls.push({ customerId: q.get('customer_id'), siteId, categoryId })
+        if (state.delayCategory && categoryId) await sleep(state.delayCategory)
+        const payload = siteId ? summaryMap(siteId) : (categoryId ? summaryMap(categoryId) : summaryMap('company'))
         return { ok: true, json: async () => payload }
       }
       if (entity === 'customer_counts') {
@@ -152,7 +177,7 @@ function makeFetch(state) {
 }
 
 async function boot(search = '/rental?customer_id=1&tab=home', extra = {}) {
-  const state = { summaryCalls: [], noSites: !!extra.noSites }
+  const state = { summaryCalls: [], noSites: !!extra.noSites, delayCategory: extra.delayCategory || 0 }
   const dom = new JSDOM(HTML, { url: 'http://local' + search, runScripts: 'outside-only' })
   const { window } = dom
   window.HTMLDialogElement.prototype.showModal = function showModal() { this.open = true }
@@ -275,6 +300,94 @@ function statValue(document, label) {
   empty.$('#structure-diagram-height').value = '600'
   empty.$('#structure-diagram-height').dispatchEvent(new empty.window.Event('input', { bubbles: true }))
   assert.strictEqual(empty.$('#structure-diagram-height-value').textContent, '600px')
+
+  const category = await boot()
+  const commonHead = category.$('.rental-structure-common .rental-structure-group-head')
+  assert.ok(commonHead)
+  assert.strictEqual(commonHead.getAttribute('role'), null)
+  const allHead = category.$('.rental-structure-group:not(.rental-structure-common) .rental-structure-group-head')
+  assert.ok(allHead)
+  assert.strictEqual(allHead.getAttribute('tabindex'), null)
+
+  category.$('[data-structure-view="category"]').click()
+  await settle()
+  assert.ok(category.state.summaryCalls.some((c) => c.categoryId === '__direct__'))
+  assert.ok(category.$('#summary .summary-site-caption').textContent.includes('直轄の内訳'))
+  assert.deepStrictEqual(statLabels(category.document), ['拠点', '在籍の着用者', '制服個体', '使用中', '退職者の返却待ち', '在庫にないサイズ'])
+  assert.ok(statValue(category.document, '拠点').includes('1'))
+  assert.ok(statValue(category.document, '在籍の着用者').includes('2'))
+  const categoryHead = category.$('.rental-structure-group:not(.rental-structure-common) .rental-structure-group-head')
+  assert.strictEqual(categoryHead.getAttribute('role'), 'button')
+  assert.strictEqual(categoryHead.getAttribute('tabindex'), '0')
+  assert.strictEqual(category.$('.rental-structure-common .rental-structure-group-head').getAttribute('role'), null)
+
+  category.$('#structure-category-btn').click()
+  category.$('[data-structure-category="r1"]').click()
+  await settle()
+  assert.ok(category.state.summaryCalls.some((c) => c.categoryId === 'r1'))
+  assert.ok(category.$('#summary .summary-site-caption').textContent.includes('北海道の内訳'))
+  assert.ok(statValue(category.document, '在籍の着用者').includes('1'))
+
+  category.$('#structure-category-btn').click()
+  category.$('[data-structure-category="__direct__"]').click()
+  await settle()
+  assert.ok(category.$('#summary .summary-site-caption').textContent.includes('直轄の内訳'))
+
+  const categoryHome = category.$('[data-structure-site="s1"]')
+  categoryHome.click()
+  await settle()
+  assert.ok(category.$('#summary .summary-site-caption').textContent.includes('本店の内訳'))
+  assert.deepStrictEqual(statLabels(category.document)[0], '部署')
+  categoryHome.click()
+  await settle()
+  assert.ok(category.$('#summary .summary-site-caption').textContent.includes('直轄の内訳'))
+  assert.deepStrictEqual(statLabels(category.document)[0], '拠点')
+
+  categoryHome.click()
+  await settle()
+  category.$('.rental-structure-group:not(.rental-structure-common) .rental-structure-group-head').click()
+  await settle()
+  assert.ok(category.$('#summary .summary-site-caption').textContent.includes('直轄の内訳'))
+
+  categoryHome.click()
+  await settle()
+  category.$('.rental-structure-group:not(.rental-structure-common) .rental-structure-group-head')
+    .dispatchEvent(new category.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  await settle()
+  assert.ok(category.$('#summary .summary-site-caption').textContent.includes('直轄の内訳'))
+
+  category.$('.rental-structure-common .rental-structure-group-head').click()
+  await settle()
+  assert.ok(category.$('#summary .summary-site-caption').textContent.includes('直轄の内訳'))
+
+  category.$('.rental-structure-root').click()
+  await settle()
+  assert.strictEqual(category.$('#summary .summary-site-caption'), null)
+  assert.deepStrictEqual(statLabels(category.document)[0], '拠点')
+  assert.ok(statValue(category.document, '拠点').includes('2'))
+
+  category.$('[data-structure-view="category"]').click()
+  await settle()
+  category.$('[data-structure-view="all"]').click()
+  await settle()
+  assert.strictEqual(category.$('#summary .summary-site-caption'), null)
+  assert.ok(statValue(category.document, '拠点').includes('2'))
+
+  category.$('[data-structure-view="category"]').click()
+  await settle()
+  category.$('.rental-menu [data-tab="home"]').click()
+  await settle()
+  assert.ok(category.$('#summary .summary-site-caption').textContent.includes('直轄の内訳'))
+
+  const delayed = await boot('/rental?customer_id=1&tab=home', { delayCategory: 80 })
+  delayed.$('[data-structure-view="category"]').click()
+  delayed.$('#menu-customer-name').click()
+  delayed.document.querySelector('[data-list-customer="2"]').click()
+  await settle()
+  await sleep(120)
+  await settle()
+  assert.strictEqual(delayed.$('#summary .summary-site-caption'), null)
+  assert.deepStrictEqual(statLabels(delayed.document)[0], '拠点')
 
   console.log('ok')
 })().catch((e) => {
