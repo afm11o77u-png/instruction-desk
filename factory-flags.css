@@ -11,5 +11,3 @@
 .ff-states{display:flex;flex-wrap:wrap;gap:8px}
 .ff-states button.is-current{background:#2c2a27;color:#f7f5f1;border-color:#2c2a27}
 .ff-flow{margin:0;font-weight:600;line-height:1.8}
-.ff-table-wrap{overflow:auto}
-.ff-empty{color:#6b655c}

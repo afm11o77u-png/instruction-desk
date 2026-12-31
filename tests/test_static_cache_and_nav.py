@@ -114,7 +114,7 @@ class StaticCacheAndNavTest(unittest.TestCase):
     def test_versioned_css_js_are_cacheable(self):
         for path in (
             '/cleaning-sort.css?v=20261231_exchange',
-            '/factory-flags.js?v=20261231_scan_history',
+            '/factory-flags.js?v=20261231_history_only',
             '/cleaning-sort-action-history.js?v=20261231_scan_history',
             '/view-as.css?v=20261230_nav_cache',
             '/view-as-banner.js?v=20261230_nav_cache',

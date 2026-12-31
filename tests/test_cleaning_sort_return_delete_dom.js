@@ -203,7 +203,7 @@ function navLabels(html) {
   assert.ok(fillStart >= 0)
   assert.ok(fill.includes('body.cs-fill-page .cs-split{flex:1 1 0;min-height:0;grid-template-rows:minmax(0,1fr)}'))
   assert.ok(fill.includes('body.cs-fill-page .cs-pane-scan{min-height:0;overflow-y:auto}'))
-  assert.ok(fill.includes('body.cs-fill-page .cs-pane-side .ff-table-wrap{flex:0 1 auto;min-height:0;overflow-y:auto}'))
+  assert.ok(fill.includes('body.cs-fill-page .cs-pane-side .cs-table-wrap{flex:0 1 auto;min-height:0;overflow-y:auto}'))
   assert.ok(fill.includes('.cs-fit-table thead th{position:sticky;top:0;'))
   assert.ok(CSS.includes('.cs-heading h1{margin:0 0 10px;font-size:18px;line-height:1.3;font-weight:600;letter-spacing:.02em}'))
   assert.ok(CSS.includes('.cs-main{flex:1;min-width:0;padding:16px 20px 32px}'))
