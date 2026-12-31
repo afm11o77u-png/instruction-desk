@@ -298,6 +298,9 @@ def initialize(path, rental_path=None, inbound_path=None):
         c.execute(
             'CREATE INDEX IF NOT EXISTS records_open ON records(cancelled, confirmed, direction, customer_id, id)'
         )
+        c.execute(
+            'CREATE INDEX IF NOT EXISTS records_barcode_open ON records(barcode, direction, cancelled, confirmed, id)'
+        )
         _ensure_open_unique_index(c)
         c.commit()
     if rental_path:
@@ -306,6 +309,9 @@ def initialize(path, rental_path=None, inbound_path=None):
         backfill_factory_flags_from_legacy(path, rental_path)
     if inbound_path:
         migrate_inbound_outbound(path, inbound_path, rental_path)
+
+
+_READONLY_URI = {}
 
 
 def _connect(path):
@@ -343,9 +349,20 @@ def _readonly(path):
     target = Path(path)
     if not target.exists():
         return None
-    c = sqlite3.connect(target.resolve().as_uri() + '?mode=ro', uri=True, timeout=15)
+    key = str(target)
+    uri = _READONLY_URI.get(key)
+    if uri is None:
+        uri = target.resolve().as_uri() + '?mode=ro'
+        _READONLY_URI[key] = uri
+    c = sqlite3.connect(uri, uri=True, timeout=15)
     c.row_factory = sqlite3.Row
     return c
+
+
+def _chunks(values, size=500):
+    items = list(values or [])
+    for start in range(0, len(items), size):
+        yield items[start:start + size]
 
 
 def _user_field(user, key, default=''):
@@ -904,6 +921,26 @@ def _upgrade_scan_undo(conn):
     )
     conn.execute('CREATE INDEX IF NOT EXISTS scan_undo_kind_acted ON scan_undo(kind, acted_at, id)')
     conn.execute('CREATE INDEX IF NOT EXISTS scan_undo_barcode ON scan_undo(barcode, id)')
+    conn.execute(
+        'CREATE INDEX IF NOT EXISTS scan_undo_kind_customer_acted ON scan_undo(kind, customer_id, acted_at, id)'
+    )
+    conn.execute(
+        'CREATE INDEX IF NOT EXISTS deleted_records_action_customer ON deleted_records(action, customer_id, acted_at, id)'
+    )
+
+
+def _scan_undo_ready(conn):
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if 'scan_undo' not in tables or 'deleted_records' not in tables:
+        return False
+    indexes = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+    needed = {
+        'scan_undo_kind_acted',
+        'scan_undo_barcode',
+        'scan_undo_kind_customer_acted',
+        'deleted_records_action_customer',
+    }
+    return needed <= indexes
 
 
 def _upgrade_delivery_flags(conn, rental_path=None):
@@ -1035,22 +1072,28 @@ def _stock_products(stock_path, product_ids):
 
 def _units_by_barcodes(rental_path, barcodes):
     codes = []
+    seen = set()
     for raw in barcodes or []:
         code = _text(raw)
-        if code and code not in codes:
+        if code and code not in seen:
+            seen.add(code)
             codes.append(code)
     if not codes or not rental_path:
         return {}
     conn = _readonly(rental_path)
     if conn is None:
         return {}
+    found = {}
     try:
-        placeholders = ','.join('?' for _ in codes)
-        rows = conn.execute(
-            f'SELECT * FROM units WHERE barcode IN ({placeholders})',
-            tuple(codes),
-        ).fetchall()
-        return {_text(row['barcode']): dict(row) for row in rows}
+        for chunk in _chunks(codes):
+            placeholders = ','.join('?' for _ in chunk)
+            rows = conn.execute(
+                f'SELECT * FROM units WHERE barcode IN ({placeholders})',
+                tuple(chunk),
+            ).fetchall()
+            for row in rows:
+                found[_text(row['barcode'])] = dict(row)
+        return found
     except sqlite3.Error:
         return {}
     finally:
@@ -1178,16 +1221,16 @@ def _unit_customer_id(rental_path, barcode):
     code = _text(barcode)
     if not code or not rental_path:
         return None
-    conn = _readonly(rental_path)
-    if conn is None:
-        return None
-    try:
-        row = conn.execute('SELECT customer_id FROM units WHERE barcode=?', (code,)).fetchone()
-        return _int_or_none(row['customer_id'] if row else None)
-    except sqlite3.Error:
-        return None
-    finally:
-        conn.close()
+    found = _unit_customer_ids(rental_path, [code])
+    return found.get(code)
+
+
+def _unit_customer_ids(rental_path, barcodes):
+    units = _units_by_barcodes(rental_path, barcodes)
+    return {
+        code: _int_or_none(unit.get('customer_id'))
+        for code, unit in units.items()
+    }
 
 
 def lookup_barcode(rental_path, stock_path, desk, barcode):
@@ -1449,37 +1492,111 @@ def _inbound_date_for_barcode(conn, barcode):
     return _date_only(row['recorded_at'])
 
 
+def _inbound_dates_for_barcodes(conn, barcodes):
+    codes = []
+    seen = set()
+    for raw in barcodes or []:
+        code = _text(raw)
+        if code and code not in seen:
+            seen.add(code)
+            codes.append(code)
+    found = {}
+    if not codes:
+        return found
+    for chunk in _chunks(codes):
+        placeholders = ','.join('?' for _ in chunk)
+        rows = conn.execute(
+            "SELECT barcode, recorded_at FROM records "
+            "WHERE cancelled=0 AND confirmed=0 AND direction='入荷' "
+            f"AND barcode IN ({placeholders})",
+            tuple(chunk),
+        ).fetchall()
+        for row in rows:
+            code = _text(row['barcode'])
+            if code not in found:
+                found[code] = _date_only(row['recorded_at'])
+    return found
+
+
 def _wearer_history_fields(rental_path, barcode):
-    empty = dict(employee_code='', department='')
     code = _text(barcode)
-    if not code or not rental_path:
-        return empty
+    if not code:
+        return dict(employee_code='', department='')
+    return _wearer_history_fields_map(rental_path, [code]).get(
+        code, dict(employee_code='', department='')
+    )
+
+
+def _wearer_history_fields_map(rental_path, barcodes):
+    empty = dict(employee_code='', department='')
+    codes = []
+    seen = set()
+    for raw in barcodes or []:
+        code = _text(raw)
+        if code and code not in seen:
+            seen.add(code)
+            codes.append(code)
+    result = {code: dict(empty) for code in codes}
+    if not codes or not rental_path:
+        return result
     conn = _readonly(rental_path)
     if conn is None:
-        return empty
+        return result
     try:
-        unit_row = conn.execute('SELECT id FROM units WHERE barcode=?', (code,)).fetchone()
-        if not unit_row:
-            return empty
-        active = conn.execute(
-            'SELECT wearer_id FROM loans WHERE unit_id=? AND returned_date IS NULL ORDER BY id DESC LIMIT 1',
-            (unit_row['id'],),
-        ).fetchone()
-        if not active:
-            return empty
-        wearer = conn.execute(
-            'SELECT employee_code, department FROM wearers WHERE id=?',
-            (active['wearer_id'],),
-        ).fetchone()
-        if not wearer:
-            return empty
-        keys = wearer.keys()
-        return dict(
-            employee_code=_text(wearer['employee_code']) if 'employee_code' in keys else '',
-            department=_text(wearer['department']) if 'department' in keys else '',
-        )
+        units = {}
+        for chunk in _chunks(codes):
+            placeholders = ','.join('?' for _ in chunk)
+            for row in conn.execute(
+                f'SELECT id, barcode FROM units WHERE barcode IN ({placeholders})',
+                tuple(chunk),
+            ):
+                units[int(row['id'])] = _text(row['barcode'])
+        if not units:
+            return result
+        loans = {}
+        unit_ids = list(units)
+        for chunk in _chunks(unit_ids):
+            placeholders = ','.join('?' for _ in chunk)
+            for row in conn.execute(
+                f'SELECT unit_id, wearer_id, id FROM loans '
+                f'WHERE unit_id IN ({placeholders}) AND returned_date IS NULL '
+                f'ORDER BY id DESC',
+                tuple(chunk),
+            ):
+                unit_id = int(row['unit_id'])
+                if unit_id not in loans:
+                    loans[unit_id] = row['wearer_id']
+        if not loans:
+            return result
+        wearers = {}
+        wearer_ids = []
+        seen_wearers = set()
+        for wearer_id in loans.values():
+            ident = _int_or_none(wearer_id)
+            if ident is not None and ident not in seen_wearers:
+                seen_wearers.add(ident)
+                wearer_ids.append(ident)
+        for chunk in _chunks(wearer_ids):
+            placeholders = ','.join('?' for _ in chunk)
+            for row in conn.execute(
+                f'SELECT id, employee_code, department FROM wearers WHERE id IN ({placeholders})',
+                tuple(chunk),
+            ):
+                keys = row.keys()
+                wearers[int(row['id'])] = dict(
+                    employee_code=_text(row['employee_code']) if 'employee_code' in keys else '',
+                    department=_text(row['department']) if 'department' in keys else '',
+                )
+        for unit_id, barcode in units.items():
+            wearer_id = _int_or_none(loans.get(unit_id))
+            if wearer_id is None:
+                continue
+            found = wearers.get(wearer_id)
+            if found:
+                result[barcode] = dict(found)
+        return result
     except sqlite3.Error:
-        return empty
+        return result
     finally:
         conn.close()
 
@@ -1521,12 +1638,33 @@ def history_from_conn(conn, rental_path=None, stock_path=None, desk=None):
     rows = conn.execute(
         'SELECT * FROM records WHERE cancelled=0 AND confirmed=0 ORDER BY recorded_at DESC, id DESC'
     ).fetchall()
-    payload = dict(rows=[
-        _with_history_fields(_record_payload(row), rental_path, conn=conn)
+    payloads = [
+        _record_payload(row)
         for row in _rows_with_display_names(rows, rental_path, stock_path, desk)
-    ])
-    payload.update(_counts(conn))
-    return payload
+    ]
+    wearers = _wearer_history_fields_map(rental_path, [item.get('barcode') for item in payloads])
+    inbound_dates = _inbound_dates_for_barcodes(
+        conn,
+        [item.get('barcode') for item in payloads if item.get('direction') == '出荷'],
+    )
+    empty_wearer = dict(employee_code='', department='')
+    items = []
+    for payload in payloads:
+        updated = dict(payload)
+        wearer = wearers.get(_text(updated.get('barcode')), empty_wearer)
+        updated['employee_code'] = wearer.get('employee_code') or _text(updated.get('employee_code'))
+        if wearer.get('department'):
+            updated['department'] = wearer['department']
+        else:
+            updated['department'] = _text(updated.get('department'))
+        if updated.get('direction') == '出荷':
+            updated['inbound_date'] = inbound_dates.get(_text(updated.get('barcode')), '')
+        else:
+            updated['inbound_date'] = ''
+        items.append(updated)
+    result = dict(rows=items)
+    result.update(_counts(conn))
+    return result
 
 
 def history(path, rental_path=None, stock_path=None, desk=None):
@@ -2901,13 +3039,25 @@ def _resolved_customer_id(row, rental_path):
     return _int_or_none(row['customer_id'] if 'customer_id' in row.keys() else None)
 
 
+def _resolved_customer_ids_for_rows(rows, rental_path):
+    units = _unit_customer_ids(rental_path, [row['barcode'] for row in rows]) if rental_path else {}
+    resolved = {}
+    for row in rows:
+        current = units.get(_text(row['barcode'])) if rental_path else None
+        if current is None:
+            current = _int_or_none(row['customer_id'] if 'customer_id' in row.keys() else None)
+        resolved[row['id']] = current
+    return resolved
+
+
 def _open_records(conn, customer_id, rental_path=None):
     rows = conn.execute(
         'SELECT * FROM records WHERE cancelled=0 AND confirmed=0 ORDER BY id'
     ).fetchall()
+    resolved_ids = _resolved_customer_ids_for_rows(rows, rental_path)
     matched = []
     for row in rows:
-        resolved = _resolved_customer_id(row, rental_path)
+        resolved = resolved_ids.get(row['id'])
         if resolved is None:
             continue
         if rental_path and _int_or_none(row['customer_id']) != resolved:
@@ -2928,6 +3078,19 @@ def _exchange_rows_for_match(conn, customer_id):
             (customer_id, EXCHANGE_PENDING, EXCHANGE_ISSUED),
         )
     ]
+
+
+def _exchange_rows_for_match_by_customer(conn):
+    if 'exchanges' not in {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}:
+        return {}
+    grouped = {}
+    for row in conn.execute(
+        "SELECT * FROM exchanges WHERE cancelled=0 AND status IN (?, ?) "
+        "AND IFNULL(replacement_shipped,0)=0 ORDER BY id",
+        (EXCHANGE_PENDING, EXCHANGE_ISSUED),
+    ):
+        grouped.setdefault(_int_or_none(row['customer_id']), []).append(dict(row))
+    return grouped
 
 
 def _adjust_barcodes_for_exchanges(inbound, outbound, exchanges):
@@ -2994,21 +3157,27 @@ def match_customers(path, rental_path=None, stock_path=None, desk=None):
         rows = c.execute(
             'SELECT * FROM records WHERE cancelled=0 AND confirmed=0 ORDER BY id'
         ).fetchall()
+        resolved_ids = _resolved_customer_ids_for_rows(rows, rental_path)
         grouped = {}
         for row in rows:
-            customer_id = _resolved_customer_id(row, rental_path)
+            customer_id = resolved_ids.get(row['id'])
             if customer_id is None:
                 continue
             if rental_path and _int_or_none(row['customer_id']) != customer_id:
                 c.execute('UPDATE records SET customer_id=? WHERE id=?', (customer_id, row['id']))
             grouped.setdefault(customer_id, []).append(row)
         c.commit()
+        named = {
+            item.get('id'): item
+            for item in _rows_with_display_names(rows, rental_path, stock_path, desk)
+        }
+        exchanges_by_customer = _exchange_rows_for_match_by_customer(c)
         customers = []
         for customer_id, items in grouped.items():
-            exchanges = _exchange_rows_for_match(c, customer_id)
+            exchanges = exchanges_by_customer.get(customer_id, [])
             status = _match_from_rows(customer_id, _latest_customer_name(items, customer_id), items, exchanges)
             status['products'] = _count_products_from_rows(
-                _rows_with_display_names(items, rental_path, stock_path, desk),
+                [named.get(item['id'], dict(item)) for item in items],
                 exchanges,
             )
             customers.append(status)
@@ -3331,12 +3500,13 @@ def confirm(path, user, customer_id, rental_path=None, stock_path=None, desk=Non
             status = dict(status, matched=True, customer_name=status['customer_name'] or _text(pending_for_confirm[0].get('customer_name')))
         matched_ids = list(status['record_ids'])
         rechecked_rows = _records_by_ids(conn, matched_ids) if matched_ids else []
+        rechecked_customers = _resolved_customer_ids_for_rows(rechecked_rows, rental_path) if rechecked_rows else {}
         if matched_ids and (
             len(rechecked_rows) != len(matched_ids)
             or any(
                 int(row['cancelled'] or 0)
                 or int(row['confirmed'] or 0)
-                or _resolved_customer_id(row, rental_path) != ident
+                or rechecked_customers.get(row['id']) != ident
                 for row in rechecked_rows
             )
         ):
@@ -3424,6 +3594,9 @@ def confirm(path, user, customer_id, rental_path=None, stock_path=None, desk=Non
 def confirmations(path):
     with closing(_connect(path)) as c:
         rows = c.execute('SELECT * FROM confirmations ORDER BY id DESC').fetchall()
+        has_exchanges = 'confirmation_exchanges' in {
+            name[0] for name in c.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
         result = []
         for row in rows:
             item = dict(row)
@@ -3438,7 +3611,7 @@ def confirmations(path):
                     'SELECT old_barcode, new_barcode, status FROM confirmation_exchanges WHERE confirmation_id=? ORDER BY id',
                     (row['id'],),
                 )
-            ] if 'confirmation_exchanges' in {name[0] for name in c.execute("SELECT name FROM sqlite_master WHERE type='table'")} else []
+            ] if has_exchanges else []
             result.append(item)
         return result
 
@@ -4593,8 +4766,9 @@ def _history_customer_id(stock_path, user, customer_id):
     if ident is None:
         return None
     if stock_path:
-        allowed = {row['id'] for row in list_customers(stock_path, user).get('customers') or []}
-        if ident not in allowed:
+        if not can_open(user):
+            raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+        if _stock_customer(stock_path, ident) is None:
             raise ValueError('顧客を確認してください。')
     return ident
 
@@ -4622,7 +4796,8 @@ def _scan_undo_history(path, user, kind, time_key, date_from=None, date_to=None,
         params.append(ident)
     extra = (' AND ' + ' AND '.join(filters)) if filters else ''
     with closing(_connect(path)) as conn:
-        _upgrade_scan_undo(conn)
+        if not _scan_undo_ready(conn):
+            _upgrade_scan_undo(conn)
         sql = (
             'SELECT id, barcode, customer_id, customer_name, site_name, department, wearer_name, product_name, size, '
             'inseam_cm, discarded_on, factory_flag, acted_at, undone FROM scan_undo WHERE kind=?' + extra

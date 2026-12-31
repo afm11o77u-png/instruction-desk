@@ -778,15 +778,17 @@
         return;
       }
       $('#cs-user-name').textContent = payload.user.name || '';
+      const bootLoads = [loadHistory(), loadConfirmations()];
       if (INBOUND_PAGE) {
-        applyCustomer(await api('/api/cleaning-sort/inbound-customer'));
+        bootLoads.push(api('/api/cleaning-sort/inbound-customer').then(applyCustomer));
       }
       if (OUTBOUND_PAGE) {
-        applyOutboundCustomer(await api('/api/cleaning-sort/outbound-customer'));
-        await loadOutboundCompare();
+        bootLoads.push((async () => {
+          applyOutboundCustomer(await api('/api/cleaning-sort/outbound-customer'));
+          await loadOutboundCompare();
+        })());
       }
-      await loadHistory();
-      await loadConfirmations();
+      await Promise.all(bootLoads);
       refreshMatch();
       refreshPendingInbound();
     } catch (error) {
