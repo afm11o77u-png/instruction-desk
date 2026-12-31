@@ -93,6 +93,7 @@
   let structureCache = null;
   let structureView = 'all';
   let structureCategoryKey = null;
+  let structureAllCategoryKey = null;
   const WEARER_UNASSIGNED_SITE = '__unassigned__';
   const WEARER_DEPARTMENT_ALL = 'all';
   const WEARER_DEPARTMENT_EMPTY = '__empty__';
@@ -1206,12 +1207,19 @@
       ? `<ul class="rental-structure-sites">${items.map(siteItem).join('')}</ul>`
       : '';
     const cats = structureCategories(list);
-    const categoryInteractive = structureView === 'category' && cats.length > 1;
-    const categoryHead = (name) => categoryInteractive
-      ? `<div class="rental-structure-group-head" role="button" tabindex="0" aria-label="${esc(name)}の内訳"><span class="kind">カテゴリ</span><strong>${esc(name)}</strong></div>`
-      : `<div class="rental-structure-group-head"><span class="kind">カテゴリ</span><strong>${esc(name)}</strong></div>`;
-    const categoryBlock = (name, siteItems, scopeEntries) =>
-      `<section class="rental-structure-group">${categoryHead(name)}${siteGrid(siteItems)}${structureDepsHtml(scopeEntries)}</section>`;
+    const categoryInteractive = cats.length > 1 && (structureView === 'category' || structureView === 'all');
+    const categoryHead = (name, key) => {
+      if (!categoryInteractive) {
+        return `<div class="rental-structure-group-head"><span class="kind">カテゴリ</span><strong>${esc(name)}</strong></div>`;
+      }
+      if (structureView === 'all') {
+        const selected = !!structureAllCategoryKey && String(structureAllCategoryKey) === String(key);
+        return `<div class="rental-structure-group-head${selected ? ' is-selected' : ''}" data-structure-category="${esc(key)}" role="button" tabindex="0" aria-pressed="${selected ? 'true' : 'false'}" aria-label="${esc(name)}の内訳"><span class="kind">カテゴリ</span><strong>${esc(name)}</strong></div>`;
+      }
+      return `<div class="rental-structure-group-head" role="button" tabindex="0" aria-label="${esc(name)}の内訳"><span class="kind">カテゴリ</span><strong>${esc(name)}</strong></div>`;
+    };
+    const categoryBlock = (name, key, siteItems, scopeEntries) =>
+      `<section class="rental-structure-group">${categoryHead(name, key)}${siteGrid(siteItems)}${structureDepsHtml(scopeEntries)}</section>`;
     const showAll = structureView === 'all' || cats.length <= 1;
     let selectedKey = structureCategoryKey;
     if (!showAll) {
@@ -1230,11 +1238,11 @@
     const includeDirect = showAll || selectedKey === '__direct__';
     const directSites = root ? childSites(root.id) : [];
     if (includeDirect && root && directSites.length) {
-      groups.push(categoryBlock(structureDirectName(root), directSites, []));
+      groups.push(categoryBlock(structureDirectName(root), '__direct__', directSites, []));
     }
     regions.forEach((region) => {
       if (!showAll && selectedKey !== String(region.id)) return;
-      groups.push(categoryBlock(region.name || '', childSites(region.id), forNode(region.id)));
+      groups.push(categoryBlock(region.name || '', String(region.id), childSites(region.id), forNode(region.id)));
     });
     const rootHtml = root
       ? `<div class="rental-structure-root" role="button" tabindex="0" aria-label="会社全体の内訳に戻す"><span class="kind">顧客・会社</span><strong>${esc(root.name || '')}</strong></div>`
@@ -1258,6 +1266,7 @@
     structureCache = null;
     structureView = 'all';
     structureCategoryKey = null;
+    structureAllCategoryKey = null;
     bumpSummaryViewSeq();
     const pop = $('#structure-category-pop');
     if (pop) pop.hidden = true;
@@ -1322,6 +1331,17 @@
     });
   }
 
+  function syncStructureCategorySelection() {
+    document.querySelectorAll('.rental-structure-group:not(.rental-structure-common) .rental-structure-group-head[data-structure-category]').forEach((el) => {
+      const on = structureView === 'all' && !!structureAllCategoryKey
+        && el.getAttribute('data-structure-category') === String(structureAllCategoryKey);
+      el.classList.toggle('is-selected', on);
+      if (el.hasAttribute('aria-pressed') || structureView === 'all') {
+        el.setAttribute('aria-pressed', on ? 'true' : 'false');
+      }
+    });
+  }
+
   function detachStructureHeightFromFrame() {
     const size = $('#structure-diagram-size');
     const panel = $('#structure-panel');
@@ -1358,6 +1378,7 @@
     body.innerHTML = html;
     placeStructureHeightInFrame();
     syncStructureSiteSelection();
+    syncStructureCategorySelection();
   }
 
   function syncStructureViewBar() {
@@ -1514,6 +1535,9 @@
       if (!structureCategoryKey || !cats.some((c) => c.key === structureCategoryKey)) {
         structureCategoryKey = cats[0]?.key || null;
       }
+      if (structureAllCategoryKey && !cats.some((c) => c.key === structureAllCategoryKey)) {
+        structureAllCategoryKey = null;
+      }
       paintStructure();
     } catch (e) {
       if (!shouldApplyStructure(current, requestCustomer)) {
@@ -1589,7 +1613,9 @@
 
   async function showCompanySummary() {
     structureSiteId = null;
+    if (structureView === 'all') structureAllCategoryKey = null;
     syncStructureSiteSelection();
+    syncStructureCategorySelection();
     const current = ticket;
     const customerId = selectedCustomerId;
     const seq = bumpSummaryViewSeq();
@@ -1603,27 +1629,58 @@
     if (!selectedCustomerId) return;
     structureSiteId = null;
     syncStructureSiteSelection();
-    const category = displayedStructureCategory();
-    const key = categoryKey || category?.key || structureCategoryKey;
-    if (!key) {
-      await showCompanySummary();
-      return;
+    const cats = structureCategories(structureCache?.nodes || []);
+    let key = categoryKey || '';
+    let category = null;
+    if (structureView === 'all') {
+      key = key || structureAllCategoryKey || '';
+      if (!key || !cats.some((c) => c.key === key)) {
+        structureAllCategoryKey = null;
+        syncStructureCategorySelection();
+        await showCompanySummary();
+        return;
+      }
+      structureAllCategoryKey = key;
+      category = cats.find((c) => c.key === key) || null;
+    } else {
+      category = displayedStructureCategory();
+      key = key || category?.key || structureCategoryKey;
+      if (!key) {
+        await showCompanySummary();
+        return;
+      }
+      structureCategoryKey = key;
     }
-    structureCategoryKey = key;
-    const name = (structureCategories(structureCache?.nodes || []).find((c) => c.key === key) || category || {}).name || '';
+    syncStructureCategorySelection();
+    const name = (cats.find((c) => c.key === key) || category || {}).name || '';
     const current = ticket;
     const customerId = selectedCustomerId;
     const seq = bumpSummaryViewSeq();
     const s = await records('summary', { category_id: key });
     if (!summaryViewCurrent(seq, current, customerId)) return;
-    if (String(structureCategoryKey) !== String(key) || structureSiteId) return;
+    if (structureSiteId) return;
+    if (structureView === 'all') {
+      if (String(structureAllCategoryKey) !== String(key)) return;
+    } else if (String(structureCategoryKey) !== String(key)) {
+      return;
+    }
     renderSummary($('#summary'), s, { categoryName: name });
+  }
+
+  async function activateAllViewCategory(categoryKey) {
+    if (!categoryKey || structureView !== 'all' || !selectedCustomerId) return;
+    if (structureAllCategoryKey && String(structureAllCategoryKey) === String(categoryKey) && !structureSiteId) {
+      await showCompanySummary();
+      return;
+    }
+    await showCategorySummary(categoryKey);
   }
 
   async function selectStructureSite(siteId) {
     if (!siteId || !selectedCustomerId) return;
     if (structureSiteId && String(structureSiteId) === String(siteId)) {
       if (structureView === 'category') await showCategorySummary();
+      else if (structureAllCategoryKey) await showCategorySummary(structureAllCategoryKey);
       else await showCompanySummary();
       return;
     }
@@ -2163,7 +2220,8 @@
         return;
       }
       if (tab === 'home') {
-        const keepCategory = structureView === 'category' && !!selectedCustomerId;
+        const keepAllCategoryKey = structureView === 'all' ? structureAllCategoryKey : null;
+        const keepCategory = !!selectedCustomerId && (structureView === 'category' || !!keepAllCategoryKey);
         resetStructureSiteSummary();
         if (!keepCategory) {
           const s = takeBootHomeSummary(selectedCustomerId) || await records('summary');
@@ -2174,7 +2232,17 @@
         }
         await structureJob;
         if (keepCategory && current === ticket && Number(selectedCustomerId)) {
-          await showCategorySummary();
+          if (keepAllCategoryKey) {
+            const cats = structureCategories(structureCache?.nodes || []);
+            if (!cats.some((c) => c.key === keepAllCategoryKey)) {
+              structureAllCategoryKey = null;
+              await showCompanySummary();
+            } else {
+              await showCategorySummary(keepAllCategoryKey);
+            }
+          } else {
+            await showCategorySummary();
+          }
         }
         if (current === ticket) prefetchSiteSummaries(current, selectedCustomerId);
         return;
@@ -7736,9 +7804,18 @@
       return true;
     }
     const headEl = target?.closest?.('.rental-structure-group-head');
-    if (headEl && structureView === 'category' && !headEl.closest?.('.rental-structure-common')) {
-      showCategorySummary().catch(error);
-      return true;
+    if (headEl && !headEl.closest?.('.rental-structure-common')) {
+      if (structureView === 'category') {
+        showCategorySummary().catch(error);
+        return true;
+      }
+      if (structureView === 'all') {
+        const categoryKey = headEl.getAttribute('data-structure-category');
+        if (categoryKey) {
+          activateAllViewCategory(categoryKey).catch(error);
+          return true;
+        }
+      }
     }
     const rootEl = target?.closest?.('.rental-structure-root');
     if (rootEl) {
@@ -7780,6 +7857,7 @@
       if (structureView === next) return;
       structureView = next;
       structureSiteId = null;
+      structureAllCategoryKey = null;
       paintStructure();
       if (next === 'category') showCategorySummary().catch(error);
       else showCompanySummary().catch(error);
