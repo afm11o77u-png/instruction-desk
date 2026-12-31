@@ -1991,7 +1991,7 @@ def catalog(desk,stock,user,*,can_import=False,department_customer_ids=None,cont
     return data
 
 
-def summary_catalog(desk,stock,user,*,department_customer_ids=None):
+def summary_catalog(desk,stock,user,*,department_customer_ids=None,customer_id=None,category_id=None):
     """概要の集計と契約同期に必要な範囲だけを用意する。"""
     import web_requests
     import web_request_organizations as org
@@ -2005,7 +2005,27 @@ def summary_catalog(desk,stock,user,*,department_customer_ids=None):
         handles=[dict(r) for r in s.execute('SELECT id,customer_id,product_id,embroidery FROM customer_products WHERE active=1')]
     data['handles']=[x for x in handles if x['customer_id'] in allowed]
     pids={x['product_id'] for x in data['handles']};data['products']=[x for x in data['products'] if x['id'] in pids]
-    data['sites']=[n for n in org.read(desk)['nodes'] if n['kind']=='site' and n['customer_id'] in allowed]
+    nodes=org.read(desk)['nodes']
+    data['sites']=[n for n in nodes if n['kind']=='site' and n['customer_id'] in allowed]
+    if category_id not in (None, ''):
+        if customer_id in (None, ''):
+            data['org_nodes']=[]
+        else:
+            try:
+                cid=scope(data, int(customer_id))
+            except (TypeError, ValueError) as error:
+                raise ValueError('顧客を確認してください。') from error
+            data['org_nodes']=[
+                dict(
+                    id=n['id'],
+                    parent_id=n.get('parent_id'),
+                    kind=n['kind'],
+                    name=n.get('name') or '',
+                    customer_id=n.get('customer_id'),
+                    direct_group_name=n.get('direct_group_name') or '',
+                )
+                for n in nodes if n.get('customer_id')==cid
+            ]
     from common_contracts import records
     data['common_contracts']=records(desk,allowed)
     data['department_orders']=_department_orders_for(desk, data['customers'], department_customer_ids)
@@ -2855,6 +2875,16 @@ def _summary_site_id(params):
     return site_id
 
 
+def _summary_category_id(params):
+    category_id=(params or {}).get('category_id')
+    if category_id in (None, ''):return ''
+    if not isinstance(category_id, str):category_id=str(category_id)
+    category_id=category_id.strip()
+    if not category_id:return ''
+    if len(category_id)>200:raise ValueError('カテゴリを確認してください。')
+    return category_id
+
+
 def _include_sites(params):
     return str((params or {}).get('include_sites') or '').strip() in ('1', 'true', 'yes')
 
@@ -2888,38 +2918,64 @@ def _summary_service_breakdown(by_service):
     return breakdown
 
 
-def _site_summary(c, data, cid, allowed, where, args, site_id):
-    """拠点の概要。会社全体と同じ貸与条件で、その拠点の着用者だけを数える。"""
-    site_args=list(args)+[site_id]
-    wearer_where=where+" AND t.site_id=?"
-    counts={t:c.execute('SELECT count(*) FROM '+t+' t WHERE '+where,args).fetchone()[0] for t in ['contracts','wearers']}
-    counts['wearers']=c.execute('SELECT count(*) FROM wearers t WHERE '+wearer_where,site_args).fetchone()[0]
-    counts['active_wearers']=c.execute("SELECT count(*) FROM wearers t WHERE "+wearer_where+" AND t.status='在籍'",site_args).fetchone()[0]
-    counts['departments']=len(overview_department_names(data, cid, site_id))
-    counts['sites']=counts['departments']
+def _site_id_filter(column, site_ids):
+    ids=[str(site_id) for site_id in site_ids]
+    if len(ids)==1:
+        return ' AND '+column+'=?', ids
+    return ' AND '+column+' IN ('+','.join('?' for _ in ids)+')', ids
+
+
+def _empty_sites_summary():
+    return dict(
+        wearers=0,
+        active_wearers=0,
+        loaned=0,
+        assigned=0,
+        in_use=0,
+        in_use_by_service=_summary_service_breakdown({}),
+        return_pending=0,
+        units=0,
+        off_master_size=0,
+        sites=0,
+    )
+
+
+def _sites_summary(c, data, where, args, site_ids):
+    """指定拠点の着用者だけを、会社全体と同じ貸与条件で数える。"""
+    ids=[str(site_id) for site_id in (site_ids or []) if str(site_id or '').strip()]
+    if not ids:
+        return _empty_sites_summary()
+    wearer_clause, wearer_ids=_site_id_filter('t.site_id', ids)
+    loan_clause, loan_ids=_site_id_filter('w.site_id', ids)
+    wearer_where=where+wearer_clause
+    wearer_args=list(args)+wearer_ids
+    loan_args=list(args)+loan_ids
+    counts={}
+    counts['wearers']=c.execute('SELECT count(*) FROM wearers t WHERE '+wearer_where,wearer_args).fetchone()[0]
+    counts['active_wearers']=c.execute("SELECT count(*) FROM wearers t WHERE "+wearer_where+" AND t.status='在籍'",wearer_args).fetchone()[0]
     counts['loaned']=c.execute(
         "SELECT count(*) FROM loans t JOIN wearers w ON w.id=t.wearer_id "
-        "WHERE "+where+" AND t.returned_date IS NULL AND t.relation_type='貸与' AND w.site_id=?",
-        site_args,
+        "WHERE "+where+" AND t.returned_date IS NULL AND t.relation_type='貸与'"+loan_clause,
+        loan_args,
     ).fetchone()[0]
     counts['assigned']=c.execute(
         "SELECT count(*) FROM loans t JOIN wearers w ON w.id=t.wearer_id "
-        "WHERE "+where+" AND t.returned_date IS NULL AND t.relation_type='着用登録' AND w.site_id=?",
-        site_args,
+        "WHERE "+where+" AND t.returned_date IS NULL AND t.relation_type='着用登録'"+loan_clause,
+        loan_args,
     ).fetchone()[0]
     counts['return_pending']=c.execute(
         "SELECT count(*) FROM loans t JOIN wearers w ON w.id=t.wearer_id "
-        "WHERE "+where+" AND t.returned_date IS NULL AND t.relation_type='貸与' AND w.status='退職' AND w.site_id=?",
-        site_args,
+        "WHERE "+where+" AND t.returned_date IS NULL AND t.relation_type='貸与' AND w.status='退職'"+loan_clause,
+        loan_args,
     ).fetchone()[0]
     by_service={}
     for row in c.execute(
         "SELECT COALESCE(ct.service_type,'') AS service_type,count(*) AS n "
         "FROM loans t JOIN wearers w ON w.id=t.wearer_id "
         "LEFT JOIN contracts ct ON ct.id=t.contract_id "
-        "WHERE "+where+" AND t.returned_date IS NULL AND w.site_id=? "
+        "WHERE "+where+" AND t.returned_date IS NULL"+loan_clause+" "
         "GROUP BY COALESCE(ct.service_type,'')",
-        site_args,
+        loan_args,
     ):
         by_service[row['service_type'] or '']=int(row['n'])
     counts['in_use']=counts['loaned']+counts['assigned']
@@ -2927,14 +2983,66 @@ def _site_summary(c, data, cid, allowed, where, args, site_id):
     unit_rows=c.execute(
         "SELECT DISTINCT u.id,u.customer_product_id,u.size,u.custom_item_key "
         "FROM loans t JOIN wearers w ON w.id=t.wearer_id JOIN units u ON u.id=t.unit_id "
-        "WHERE "+where+" AND t.returned_date IS NULL AND w.site_id=?",
-        site_args,
+        "WHERE "+where+" AND t.returned_date IS NULL"+loan_clause,
+        loan_args,
     ).fetchall()
     counts['units']=len(unit_rows)
     counts['off_master_size']=sum(1 for u in unit_rows if counts_as_off_master_size(data,u))
+    counts['sites']=len(ids)
+    return counts
+
+
+def _site_summary(c, data, cid, allowed, where, args, site_id):
+    """拠点の概要。会社全体と同じ貸与条件で、その拠点の着用者だけを数える。"""
+    counts={t:c.execute('SELECT count(*) FROM '+t+' t WHERE '+where,args).fetchone()[0] for t in ['contracts','wearers']}
+    counts.update(_sites_summary(c, data, where, args, [site_id]))
+    counts['departments']=len(overview_department_names(data, cid, site_id))
+    counts['sites']=counts['departments']
     site=next((s for s in (data.get('sites') or []) if str(s.get('id'))==site_id and (not allowed or s.get('customer_id') in set(allowed))), None)
     counts['site_id']=site_id
     counts['site_name']=(site or {}).get('name') or ''
+    return counts
+
+
+def _summary_org_nodes(data, cid):
+    nodes=list((data or {}).get('org_nodes') or [])
+    if not nodes:
+        nodes=list((data or {}).get('sites') or [])
+    if cid in (None, ''):
+        return nodes
+    try:
+        cid_int=int(cid)
+    except (TypeError, ValueError):
+        return nodes
+    return [n for n in nodes if n.get('customer_id') in (None, cid_int) or str(n.get('customer_id'))==str(cid_int)]
+
+
+def _category_site_ids(data, cid, category_id):
+    nodes=_summary_org_nodes(data, cid)
+    sites=[n for n in nodes if n.get('kind')=='site' or (not n.get('kind') and n.get('id'))]
+    if category_id=='__direct__':
+        company=next((n for n in nodes if n.get('kind')=='company'), None)
+        if not company:
+            raise ValueError('カテゴリを確認してください。')
+        return [str(n.get('id')) for n in sites if str(n.get('parent_id') or '')==str(company.get('id') or '') and n.get('id')]
+    region=next((n for n in nodes if str(n.get('id'))==str(category_id)), None)
+    if not region or region.get('kind')!='region':
+        raise ValueError('カテゴリを確認してください。')
+    return [str(n.get('id')) for n in sites if str(n.get('parent_id') or '')==str(region.get('id')) and n.get('id')]
+
+
+def _category_summary(c, data, cid, allowed, where, args, category_id):
+    """カテゴリの概要。対象拠点の着用者だけを、拠点別と同じ条件で合計する。"""
+    if cid in (None, ''):
+        raise ValueError('顧客を確認してください。')
+    try:
+        cid_int=scope(data, int(cid))
+    except (TypeError, ValueError) as error:
+        raise ValueError('顧客を確認してください。') from error
+    site_ids=_category_site_ids(data, cid_int, category_id)
+    counts=_sites_summary(c, data, where, args, site_ids)
+    counts['sites']=len(site_ids)
+    counts['category_id']=category_id
     return counts
 
 
@@ -2952,6 +3060,11 @@ def get(path,data,params):
     with connection(path) as c:
         if entity=='summary':
             site_id=_summary_site_id(params)
+            category_id=_summary_category_id(params)
+            if site_id and category_id:
+                raise ValueError('拠点とカテゴリは同時に指定できません。')
+            if category_id:
+                return _category_summary(c, data, cid, allowed, where, args, category_id)
             if site_id:
                 return _site_summary(c, data, cid, allowed, where, args, site_id)
             counts={t:c.execute('SELECT count(*) FROM '+t+' t WHERE '+where,args).fetchone()[0] for t in ['contracts','wearers','units']}
