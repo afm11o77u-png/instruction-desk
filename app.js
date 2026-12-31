@@ -179,47 +179,13 @@ function orderActionsHtml(o){
  return `<button class="quiet open" data-id="${o.id}">開く</button>${posting}${(view==='all'||view==='draft'||view==='done'||view==='shipped'||floorDue)?` <button type="button" class="quiet rowprint" data-id="${o.id}" aria-label="${esc(o.number)}を${o.status==='下書き'?'プレビュー':'印刷'}">${o.status==='下書き'?'プレビュー':'印刷'}</button>`:''}${floorDue?` <button type="button" class="quiet delayopen" data-id="${o.id}" aria-label="遅延を登録">遅延</button>`:''}${(view==='all'&&o.status!=='下書き')?` <button type="button" class="quiet dueopen" data-id="${o.id}" data-mode="confirm" aria-label="納期を確認">納期</button>`:''}${dup}`;
 }
 function ownerStatusSelect(o){return `<select class="flagstatus" data-flag="status" data-id="${o.id}" aria-label="作業状況　クリックで変更できます。印刷とピッキングとメールの記録は変わりません。">`+states.filter(s=>s!=='下書き').map(s=>`<option${s===o.status?' selected':''}>${esc(s)}</option>`).join('')+'</select>'}
-const deskCalMonth={};
 function deskLayoutScreen(){return view==='all'&&!shipReview?'orders':view==='floor'?'floor':''}
 function deskLayoutStorage(){try{return window.localStorage}catch(e){return null}}
 function paintDeskLayout(list){
- const stage=$('#orderliststage');if(!stage||typeof DeskViews==='undefined')return;
+ const stage=$('#orderliststage');if(!stage)return;
  const screen=deskLayoutScreen(),store=deskLayoutStorage();
- const layout=screen?DeskViews.loadLayout(store,screen):'list';
- const count=$('#count');
- let sw=document.getElementById('desklayoutswitch');
- if(!sw&&count){sw=document.createElement('div');sw.id='desklayoutswitch';sw.className='dv-switch';sw.setAttribute('role','group');sw.setAttribute('aria-label','見せ方');count.insertAdjacentElement('afterend',sw)}
- if(sw){const html=screen?DeskViews.switchHtml(layout,screen):'';sw.hidden=!html;sw.innerHTML=html;sw.querySelectorAll('[data-desk-layout]').forEach(b=>b.onclick=()=>{DeskViews.saveLayout(store,screen,b.dataset.deskLayout);render()})}
- let board=document.getElementById('orderlistboard');
- if(!board){board=document.createElement('div');board.id='orderlistboard';board.className='dv-board';stage.appendChild(board)}
- stage.classList.toggle('dv-board-on',layout!=='list');
- board.hidden=layout==='list';
- if(layout==='list'){board.innerHTML='';return}
- const sortSel=$('#sort'),dateKey=sortSel?.value||'markShipDate',dateLabel=sortSel?.selectedOptions?.[0]?.textContent||'マーク出荷日';
- const owner=hasOwnerPower();
- if(layout==='kanban'){
-  board.innerHTML=DeskViews.kanbanHtml(list,{screen,statusFilter:$('#status')?.value||'',dateKey,dateLabel,today:today(),canDrag:owner,statusHtml:o=>owner&&o.status!=='下書き'?ownerStatusSelect(o):`<span class="dv-status-label" title="作業状況（主管理者・管理者だけが変更できます）">${esc(o.status)}</span>`});
-  bindKanbanDrag(board);
- }else{
-  const month=deskCalMonth[screen]||today().slice(0,7);
-  board.innerHTML=DeskViews.calendarHtml(list,{month,dateKey,dateLabel,today:today()});
-  board.querySelectorAll('[data-cal-move]').forEach(b=>b.onclick=()=>{const d=Number(b.dataset.calMove);deskCalMonth[screen]=d?DeskViews.shiftMonth(month,d):today().slice(0,7);render()});
-  board.querySelectorAll('.dv-cal-more').forEach(b=>b.onclick=()=>{const day=b.closest('.dv-cal-day');if(!day)return;day.classList.toggle('expanded');b.textContent=day.classList.contains('expanded')?'閉じる':b.dataset.label});
- }
+ if(screen&&typeof DeskViews!=='undefined')DeskViews.loadLayout(store,screen);
 }
-function bindKanbanDrag(board){
- let dragId=null;
- board.querySelectorAll('.dv-card[draggable="true"]').forEach(card=>{
-  card.ondragstart=e=>{dragId=Number(card.dataset.id);if(e.dataTransfer){e.dataTransfer.effectAllowed='move';try{e.dataTransfer.setData('text/plain',String(dragId))}catch(_){}}card.classList.add('dragging')};
-  card.ondragend=()=>{card.classList.remove('dragging');board.querySelectorAll('.dv-col.over').forEach(c=>c.classList.remove('over'))};
- });
- board.querySelectorAll('.dv-col').forEach(col=>{
-  col.ondragover=e=>{if(dragId==null)return;e.preventDefault();if(e.dataTransfer)e.dataTransfer.dropEffect='move';col.classList.add('over')};
-  col.ondragleave=e=>{if(!col.contains(e.relatedTarget))col.classList.remove('over')};
-  col.ondrop=e=>{e.preventDefault();col.classList.remove('over');const id=dragId;dragId=null;const order=orders.find(o=>o.id===id);const target=col.dataset.status;if(!order||!target||order.status===target)return;const card=board.querySelector(`.dv-card[data-id="${id}"]`);const body=col.querySelector('.dv-col-body');if(card&&body){body.querySelector('.dv-empty')?.remove();body.prepend(card);card.classList.add('pending')}moveOrderStatusByDrag(order,target)};
- });
-}
-async function moveOrderStatusByDrag(order,target){try{const r=await DeskViews.moveStatus(api,order,target,currentUser,states);if(!r.changed){render();return}await refresh();toast('作業状況を変更しました。')}catch(e){render();toast(e.message)}}
 function orderStatusBand(o,flagChecks){
  const ownerFlags=hasOwnerPower();
  const badge=o.status==='下書き'?'<span class="badge s'+states.indexOf(o.status)+'">下書き</span>':ownerFlags?ownerStatusSelect(o):'<span class="badge s'+states.indexOf(o.status)+'">'+esc(o.status)+'</span>';
@@ -253,7 +219,7 @@ function orderDetailHtml(o){const status=o.status==='下書き'?'下書き':deta
 function detailListIds(){return [...document.querySelectorAll('#rows tr.order-row[data-id]')].map(tr=>Number(tr.dataset.id)).filter(Boolean)}
 function syncOrderDetailSelection(){document.querySelectorAll('#rows tr.order-row').forEach(tr=>tr.classList.toggle('is-selected',detailOrderId!=null&&Number(tr.dataset.id)===detailOrderId))}
 function closeOrderDetail(){detailOrderId=null;const panel=$('#orderdetail');const stage=$('#orderliststage');if(panel)panel.hidden=true;if(stage)stage.classList.remove('detail-open');syncOrderDetailSelection()}
-function paintOrderDetail(){const panel=$('#orderdetail');const body=$('#orderdetailbody');const stage=$('#orderliststage');if(!panel||!body||!stage)return;const mode=(typeof DisplayMode!=='undefined'?DisplayMode.get(orderListScreenId()):'standard');const boardOn=stage.classList.contains('dv-board-on');if(mode==='grid'||boardOn||!detailOrderId){if(detailOrderId&&(mode==='grid'||boardOn))detailOrderId=null;panel.hidden=true;stage.classList.remove('detail-open');syncOrderDetailSelection();return}const order=orders.find(o=>o.id===detailOrderId);if(!order){closeOrderDetail();return}body.innerHTML=orderDetailHtml(order);panel.hidden=false;stage.classList.add('detail-open');syncOrderDetailSelection()}
+function paintOrderDetail(){const panel=$('#orderdetail');const body=$('#orderdetailbody');const stage=$('#orderliststage');if(!panel||!body||!stage)return;const mode=(typeof DisplayMode!=='undefined'?DisplayMode.get(orderListScreenId()):'standard');if(mode==='grid'||!detailOrderId){if(detailOrderId&&mode==='grid')detailOrderId=null;panel.hidden=true;stage.classList.remove('detail-open');syncOrderDetailSelection();return}const order=orders.find(o=>o.id===detailOrderId);if(!order){closeOrderDetail();return}body.innerHTML=orderDetailHtml(order);panel.hidden=false;stage.classList.add('detail-open');syncOrderDetailSelection()}
 function openOrderDetail(id){const n=Number(id);if(!n)return;detailOrderId=n;paintOrderDetail()}
 function moveOrderDetail(delta){const ids=detailListIds();if(!ids.length||detailOrderId==null)return;const i=ids.indexOf(detailOrderId);const next=i<0?ids[0]:ids[Math.max(0,Math.min(ids.length-1,i+delta))];if(next!==detailOrderId)openOrderDetail(next)}
 function ensureOrderDetailControls(){const close=$('#orderdetailclose');if(close&&!close.dataset.bound){close.dataset.bound='1';close.onclick=()=>closeOrderDetail()}if(!document.documentElement.dataset.orderDetailKeys){document.documentElement.dataset.orderDetailKeys='1';document.addEventListener('keydown',e=>{const panel=$('#orderdetail');if(!panel||panel.hidden)return;const tag=(e.target&&e.target.tagName||'').toLowerCase();if(tag==='input'||tag==='textarea'||tag==='select'||e.target?.isContentEditable)return;if(e.key==='Escape'){e.preventDefault();closeOrderDetail();return}if(e.key==='ArrowDown'){e.preventDefault();moveOrderDetail(1);return}if(e.key==='ArrowUp'){e.preventDefault();moveOrderDetail(-1)}})}
