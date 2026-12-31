@@ -710,6 +710,10 @@
     return String(s).normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim();
   }
 
+  function uniformsEmbed() {
+    return new URLSearchParams(location.search).get('embed') === '1';
+  }
+
   function syncUrl(mode = 'replace') {
     const url = new URL(
       pageMode === 'uniforms' ? '/rental/uniforms'

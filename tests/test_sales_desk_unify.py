@@ -124,9 +124,8 @@ class SalesDeskUnifyHttpTest(unittest.TestCase):
             self.assertEqual(code, 302, path)
             self.assertEqual(got, location, path)
         code, location, body = self.request_raw('/rental/uniforms?customer_id=1', 'owner')
-        self.assertEqual(code, 200)
-        self.assertIsNone(location)
-        self.assertIn(b'data-tab="uniforms"', body)
+        self.assertEqual(code, 302)
+        self.assertEqual(location, '/?module=info&view=barcode-issue')
 
     def test_embed_keeps_rental_pages_and_barcode_issue(self):
         for path in (

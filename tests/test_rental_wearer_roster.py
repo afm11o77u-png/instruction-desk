@@ -445,6 +445,91 @@ class WearerRosterServiceTest(unittest.TestCase):
         self.assertNotIn('rental_contract_fees', names)
         self.assertNotIn('rental_wearer_fees', names)
 
+    def test_excel_autofit_column_width_and_row_height(self):
+        from openpyxl import Workbook
+
+        fee_book = Workbook()
+        fee_cell = fee_book.active['A1']
+        fee_cell.value = 12000
+        fee_cell.number_format = '#,##0'
+        self.assertEqual(r._xlsx_cell_text(fee_cell), '12,000')
+        self.assertEqual(r._xlsx_display_width('料金'), 4)
+        self.assertEqual(r._xlsx_display_width('AB'), 2)
+        self.assertEqual(r._xlsx_line_display_width('短い\nもっと長い行'), r._xlsx_display_width('もっと長い行'))
+
+        rental = self.save(dict(
+            entity='contract', customer_id=1, name='夏契約', kind='個人レンタル',
+            service_type='レンタル', start_date='2026-01-01', end_date='', active=True,
+            lines=[dict(customer_product_id=10, quantity=5)],
+        ))['id']
+        rental_b = self.save(dict(
+            entity='contract', customer_id=1, name='冬契約', kind='個人レンタル',
+            service_type='レンタル', start_date='2026-01-01', end_date='', active=True,
+            lines=[dict(customer_product_id=10, quantity=2)],
+        ))['id']
+        long_name = 'あ' * 50
+        self.save(dict(
+            entity='wearer', customer_id=1, employee_code='E1', staff_code='00123',
+            name='営業太郎', kana='エイギョウタロウ', department='営業部',
+            site_id='site-a', status='在籍', contract_ids=[rental],
+        ))
+        self.save(dict(
+            entity='wearer', customer_id=1, employee_code='E2', staff_code='S002',
+            name='両方次郎', kana='リョウホウジロウ', department='営業部',
+            site_id='site-a', status='在籍', contract_ids=[rental, rental_b],
+        ))
+        self.save(dict(
+            entity='wearer', customer_id=1, employee_code='E3', staff_code='S003',
+            name=long_name, kana='チョウメイ', department='営業部',
+            site_id='site-a', status='在籍', contract_ids=[rental],
+        ))
+
+        def assert_fitted(ws, fee_headers=False):
+            title = str(ws['A1'].value or '')
+            self.assertGreater(r._xlsx_display_width(title), 20)
+            self.assertLess(ws.column_dimensions['A'].width, r._xlsx_display_width(title))
+            self.assertGreaterEqual(ws.column_dimensions['A'].width, r._xlsx_display_width('社員番号'))
+            self.assertGreaterEqual(
+                ws.column_dimensions['C'].width,
+                r._xlsx_display_width('エイギョウタロウ') + 2,
+            )
+            self.assertLessEqual(ws.column_dimensions['B'].width, 80)
+            self.assertEqual(ws.column_dimensions['B'].width, 80)
+            by_name = {ws.cell(row, 2).value: row for row in range(3, ws.max_row + 1)}
+            single = by_name['営業太郎']
+            multi = by_name['両方次郎']
+            long_row = by_name[long_name]
+            self.assertIn('\n', str(ws.cell(multi, 5).value))
+            self.assertGreater(ws.row_dimensions[multi].height, ws.row_dimensions[single].height)
+            self.assertGreaterEqual(ws.row_dimensions[multi].height, ws.row_dimensions[single].height * 2 - 0.2)
+            self.assertTrue(ws.cell(long_row, 2).alignment.wrap_text)
+            self.assertGreater(ws.row_dimensions[long_row].height, ws.row_dimensions[single].height)
+            self.assertGreaterEqual(ws.row_dimensions[1].height, 13)
+            self.assertGreaterEqual(ws.row_dimensions[2].height, 10)
+            self.assertGreaterEqual(ws.row_dimensions[single].height, 10)
+            self.assertEqual(ws.cell(single, 1).value, '00123')
+            self.assertIsInstance(ws.cell(single, 1).value, str)
+            if fee_headers:
+                header = 'レンタル料金（月額・税抜）'
+                self.assertGreaterEqual(
+                    ws.column_dimensions['F'].width,
+                    r._xlsx_display_width(header),
+                )
+                self.assertGreaterEqual(
+                    ws.column_dimensions['G'].width,
+                    r._xlsx_display_width('リース料金（月額・税抜）'),
+                )
+
+        _, plain_blob, _, _ = r.wearer_roster_xlsx(self.path, self.data, dict(customer_id=1))
+        assert_fitted(load_workbook(io.BytesIO(plain_blob)).active)
+
+        _, fee_blob, _, _ = r.wearer_roster_xlsx(
+            self.path, self.data, dict(customer_id=1, include_fees='1'),
+        )
+        fee_ws = load_workbook(io.BytesIO(fee_blob)).active
+        self.assertEqual(fee_ws['F2'].value, 'レンタル料金（月額・税抜）')
+        assert_fitted(fee_ws, fee_headers=True)
+
 
 class WearerRosterHttpTest(unittest.TestCase):
     def setUp(self):

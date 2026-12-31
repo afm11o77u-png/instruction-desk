@@ -6,6 +6,7 @@ import json
 import math
 import sqlite3
 import threading
+import unicodedata
 import uuid
 
 from .name_reading import effective_reading, estimate_reading, normalize_reading, sort_wearers
@@ -3791,13 +3792,154 @@ def _roster_fee_cells_by_wearer(path, customer_id, rows):
     return result
 
 
+_XLSX_COL_WIDTH_MAX=80
+_XLSX_COL_WIDTH_PAD=2
+_XLSX_COL_WIDTH_MIN=4
+
+
+def _xlsx_display_width(text):
+    """Excel列幅向け。全角(F/W/A)は2、半角は1。"""
+    return sum(2 if unicodedata.east_asian_width(ch) in 'FWA' else 1 for ch in str(text or ''))
+
+
+def _xlsx_cell_text(cell):
+    """セルの表示文字列。数値は表示形式（#,##0 など）を反映する。"""
+    val=cell.value
+    if val is None:
+        return ''
+    if type(val) is bool:
+        return str(val)
+    if type(val) in (int, float):
+        fmt=str(getattr(cell, 'number_format', None) or 'General')
+        if '#,##0' in fmt:
+            if type(val) is float and not float(val).is_integer():
+                return format(val, ',.2f')
+            return format(int(val), ',')
+        if type(val) is float and float(val).is_integer():
+            return str(int(val))
+        return str(val)
+    return str(val)
+
+
+def _xlsx_text_lines(text):
+    raw=str(text or '').replace('\r\n', '\n').replace('\r', '\n')
+    return raw.split('\n') if raw else ['']
+
+
+def _xlsx_line_display_width(text):
+    lines=_xlsx_text_lines(text)
+    return max((_xlsx_display_width(line) for line in lines), default=0)
+
+
+def _xlsx_merged_coords(ws):
+    coords=set()
+    ranges=[]
+    for rng in ws.merged_cells.ranges:
+        ranges.append(rng)
+        for row in range(rng.min_row, rng.max_row+1):
+            for col in range(rng.min_col, rng.max_col+1):
+                coords.add((row, col))
+    return coords, ranges
+
+
+def _xlsx_merge_for_cell(ranges, row, col):
+    for rng in ranges:
+        if rng.min_row<=row<=rng.max_row and rng.min_col<=col<=rng.max_col:
+            return rng
+    return None
+
+
+def _xlsx_font_size(cell, default=10):
+    size=getattr(getattr(cell, 'font', None), 'size', None)
+    try:
+        size=float(size)
+    except (TypeError, ValueError):
+        size=0
+    return size if size>0 else float(default)
+
+
+def _xlsx_line_height(font_size):
+    """フォントサイズに合わせた1行分の高さ（ポイント）。"""
+    return round(float(font_size)*1.5+3, 1)
+
+
+def _xlsx_wrap_line_count(text, usable_width):
+    usable=max(1.0, float(usable_width or 1))
+    total=0
+    for line in _xlsx_text_lines(text):
+        width=_xlsx_display_width(line)
+        total+=max(1, math.ceil(width/usable) if width else 1)
+    return max(1, total)
+
+
+def _xlsx_enable_wrap(cell):
+    from openpyxl.styles import Alignment
+    align=cell.alignment
+    cell.alignment=Alignment(
+        horizontal=align.horizontal,
+        vertical=align.vertical or 'center',
+        wrap_text=True,
+        shrink_to_fit=align.shrink_to_fit,
+        indent=align.indent,
+        textRotation=align.textRotation,
+    )
+
+
+def fit_wearer_roster_xlsx(ws, ncols):
+    """書き込んだ値から列幅と行の高さを合わせる。結合セルは列幅計算から除外する。"""
+    from openpyxl.utils import get_column_letter
+
+    merged, ranges=_xlsx_merged_coords(ws)
+    widths={}
+    max_row=max(1, ws.max_row or 1)
+    ncols=max(1, int(ncols or 1))
+    for ci in range(1, ncols+1):
+        max_w=0
+        letter=get_column_letter(ci)
+        for ri in range(1, max_row+1):
+            if (ri, ci) in merged:
+                continue
+            text=_xlsx_cell_text(ws.cell(ri, ci))
+            if not text:
+                continue
+            max_w=max(max_w, _xlsx_line_display_width(text))
+        width=min(_XLSX_COL_WIDTH_MAX, max(_XLSX_COL_WIDTH_MIN, max_w+_XLSX_COL_WIDTH_PAD))
+        ws.column_dimensions[letter].width=width
+        widths[ci]=width
+
+    for ri in range(1, max_row+1):
+        max_lines=1
+        font_size=10
+        for ci in range(1, ncols+1):
+            cell=ws.cell(ri, ci)
+            text=_xlsx_cell_text(cell)
+            font_size=max(font_size, _xlsx_font_size(cell, font_size))
+            if not text:
+                continue
+            rng=_xlsx_merge_for_cell(ranges, ri, ci)
+            if rng and (ri, ci)!=(rng.min_row, rng.min_col):
+                continue
+            if rng:
+                usable=sum(widths.get(c, _XLSX_COL_WIDTH_MIN) for c in range(rng.min_col, rng.max_col+1))
+            else:
+                usable=widths.get(ci, _XLSX_COL_WIDTH_MIN)
+            line_width=_xlsx_line_display_width(text)
+            has_break=('\n' in text) or ('\r' in text)
+            needs_wrap=line_width>usable
+            if needs_wrap:
+                _xlsx_enable_wrap(cell)
+            wrap_on=bool(getattr(cell.alignment, 'wrap_text', False))
+            if has_break or needs_wrap or wrap_on:
+                max_lines=max(max_lines, _xlsx_wrap_line_count(text, usable if (needs_wrap or wrap_on) else max(usable, line_width)))
+        ws.row_dimensions[ri].height=_xlsx_line_height(font_size)*max_lines
+
+
 def wearer_roster_xlsx(path, data, params):
     """着用者一覧をサイズ表形式の xlsx にする。"""
     import io
     from urllib.parse import quote
     import openpyxl
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-    from openpyxl.utils import get_column_letter
 
     roster=wearer_roster(path, data, params)
     customer_name=roster.get('customer_name') or '顧客'
@@ -3834,7 +3976,6 @@ def wearer_roster_xlsx(path, data, params):
     tcell=ws.cell(1, 1, title)
     tcell.font=Font(name='Yu Gothic', size=13, bold=True, color='184E2C')
     tcell.alignment=Alignment(vertical='center', horizontal='left')
-    ws.row_dimensions[1].height=24
 
     thin=Side(style='thin', color='888888')
     thick=Side(style='medium', color='1F4F37')
@@ -3862,7 +4003,6 @@ def wearer_roster_xlsx(path, data, params):
     body_font=Font(name='Yu Gothic', size=10)
     bold_font=Font(name='Yu Gothic', size=10, bold=True)
 
-    ws.row_dimensions[2].height=22
     for ci, header in enumerate(headers, start=1):
         cell=ws.cell(2, ci, header)
         cell.font=head_font
@@ -3872,7 +4012,6 @@ def wearer_roster_xlsx(path, data, params):
 
     for ri, row in enumerate(rows, start=1):
         rnum=ri+2
-        ws.row_dimensions[rnum].height=20
         contracts='\n'.join(
             ((k.get('name') or '')+(' / '+k['service_type'] if k.get('service_type') else '')).strip(' /')
             for k in (row.get('contracts') or [])
@@ -3907,14 +4046,7 @@ def wearer_roster_xlsx(path, data, params):
             if is_zebra:
                 cell.fill=zebra_fill
 
-    for ci in range(1, ncols+1):
-        letter=get_column_letter(ci)
-        width=8
-        for cell in ws[letter]:
-            if cell.value in (None, ''):
-                continue
-            width=max(width, min(42, len(str(cell.value))+2))
-        ws.column_dimensions[letter].width=width
+    fit_wearer_roster_xlsx(ws, ncols)
 
     ws.page_setup.orientation=ws.ORIENTATION_LANDSCAPE
     ws.page_setup.paperSize=ws.PAPERSIZE_A4

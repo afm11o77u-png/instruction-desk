@@ -1367,6 +1367,11 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     _loc='/rental/uniforms'
                     if re.fullmatch(r'\d+', _cid or ''): _loc+='?customer_id='+_cid
                     return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': _loc})
+            if path=='/rental/uniforms' and not save and not legacy and not reset:
+                from urllib.parse import parse_qs as _embed_qs, urlparse as _embed_url
+                _embed=(_embed_qs(_embed_url(self.path).query).get('embed') or [''])[0]
+                if _embed != '1':
+                    return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': '/?module=info&view=barcode-issue'})
             _desk_views={'/rental':'rental-home','/rental/wearers':'rental-wearers','/rental/transfers':'rental-transfers','/rental/transfer-schedules':'rental-transfers','/rental/rental-fees':'rental-fees','/rental/data-view':'rental-data'}
             if path in _desk_views and not save and not legacy and not reset:
                 from urllib.parse import parse_qs as _desk_qs, urlparse as _desk_url, urlencode as _desk_enc

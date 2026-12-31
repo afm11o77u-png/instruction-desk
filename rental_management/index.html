@@ -9,6 +9,14 @@
   <link rel="stylesheet" href="/rental/style.css?v=20261231_sales_desk">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261228_factory_flags">
   <link rel="stylesheet" href="/view-as.css">
+  <script>
+    (function () {
+      var q = new URLSearchParams(location.search);
+      if (/^\/rental\/uniforms\/?$/.test(location.pathname) && q.get('embed') !== '1') {
+        location.replace('/?module=info&view=barcode-issue');
+      }
+    })();
+  </script>
 </head>
 <body>
   <div class="rental-layout">
@@ -30,7 +38,8 @@
         <div id="customer-nav">
           <a data-tab="home" href="/rental">概要</a>
           <a data-tab="wearers_roster" href="/rental/wearers">着用者一覧</a>
-          <a data-tab="uniforms" href="/rental/uniforms">バーコード発行</a>
+          <!-- 未完成のため非表示。再表示するときは hidden を外す -->
+          <a data-tab="uniforms" href="/rental/uniforms" hidden>バーコード発行</a>
           <a data-tab="transfers" href="/rental/transfer-schedules">異動一覧</a>
           <a data-tab="rental_fees" href="/rental/rental-fees">料金</a>
           <a data-tab="delivery_view" href="/rental/data-view">データ閲覧</a>
@@ -43,7 +52,7 @@
         <div>
           <p class="eyebrow">UNIFORM MANAGEMENT</p>
           <h1>ユニフォーム管理</h1>
-          <p>顧客を選んでから、契約とバーコード発行・着用者一覧を確認します。</p>
+          <p>顧客を選んでから、契約と着用者一覧を確認します。</p>
         </div>
       </div>
       <div class="foundation-note">顧客・商品は現在の在庫管理から参照します。ここでの個体登録・貸与・返却だけでは、在庫数量は変わりません。</div>

@@ -61,13 +61,20 @@ class RentalHTTPTest(unittest.TestCase):
         conn.close()
         return status, location, body
     def test_uniforms_page_auth_and_legacy_tab_redirect(self):
-        for role, status in ((None, 401), ('floor', 403), ('owner', 200), ('warehouse', 200)):
+        for role, status in ((None, 401), ('floor', 403), ('owner', 302), ('warehouse', 302)):
             code, location, body = self.request_raw('/rental/uniforms', role)
             self.assertEqual(code, status, role)
+            if status == 302:
+                self.assertEqual(location, '/?module=info&view=barcode-issue')
+            else:
+                self.assertIsNone(location)
+        for role in ('owner', 'warehouse'):
+            code, location, body = self.request_raw('/rental/uniforms?embed=1', role)
+            self.assertEqual(code, 200, role)
             self.assertIsNone(location)
-            if status == 200:
-                self.assertIn(b'id="customer-nav"', body)
-                self.assertIn(b'data-tab="uniforms"', body)
+            self.assertIn(b'id="customer-nav"', body)
+            self.assertIn(b'data-tab="uniforms"', body)
+            self.assertIn('hidden>バーコード発行</a>'.encode(), body)
         for tab in ('uniforms', 'wearers', 'units', 'loans'):
             code, location, _ = self.request_raw('/rental?tab=%s&customer_id=1' % tab, None)
             self.assertEqual(code, 401, tab)
