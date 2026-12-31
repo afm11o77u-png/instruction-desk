@@ -23,8 +23,8 @@ from rental_management import service as r
 ROOT = Path(__file__).resolve().parents[1]
 HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
-APP_VERSION = '20261231_transfer_process'
-STYLE_VERSION = '20261231_transfer_process'
+APP_VERSION = '20261231_transfer_import'
+STYLE_VERSION = '20261231_transfer_import'
 
 
 class WearerCheckBatchServiceTest(unittest.TestCase):

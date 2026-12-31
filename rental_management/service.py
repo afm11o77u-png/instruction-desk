@@ -3894,7 +3894,7 @@ def reset_wearers_units(path,body,*,backup_dir,user,view_as=None):
     """着用者・個体・貸与と、それらだけの操作履歴を消す。契約と対応付け記憶は残す。"""
     from rental_management.legacy_import import backup_rental, can_import
     if not can_import(user, view_as):
-        raise PermissionError('着用者・個体・貸与の全消去は主管理者・管理者が行えます。')
+        raise PermissionError('着用者・個体・貸与の全消去は主管理者だけが行えます。')
     if not isinstance(body,dict) or body.get('confirm')!=RESET_CONFIRM:
         raise ValueError('確認のため「全消去」と入力してください。')
     backup_path=backup_rental(path, backup_dir, prefix='rental-before-reset-wearers-units')

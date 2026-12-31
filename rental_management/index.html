@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261231_transfer_process">
+  <link rel="stylesheet" href="/rental/style.css?v=20261231_transfer_import">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261228_factory_flags">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -17,6 +17,7 @@
           <img class="brandlogo" src="/logo.jpg" alt="エンパイアー">
         </div>
         <a class="workspace-back" href="/" data-workspace-switch>業務を切り替える</a>
+        <a id="menu-legacy-import" href="#legacy-import" hidden>データ取込</a>
         <span class="menu-title">ユニフォーム管理</span>
         <span id="user-name" class="menu-user"></span>
       </div>
@@ -33,7 +34,6 @@
           <a data-tab="rental_fees" href="/rental/rental-fees">料金</a>
           <a data-tab="delivery_view" href="/rental/data-view">データ閲覧</a>
         </div>
-        <a id="menu-legacy-import" href="#legacy-import" hidden>データ取込</a>
       </nav>
     </aside>
 
@@ -877,7 +877,7 @@
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261222_sync_wearer_contracts"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
-  <script src="/rental/app.js?v=20261231_transfer_process"></script>
+  <script src="/rental/app.js?v=20261231_transfer_import"></script>
   <script src="/workspace-switcher.js?v=20261230_ga_subcontractors"></script>
   <script src="/view-as-banner.js"></script>
 </body>
