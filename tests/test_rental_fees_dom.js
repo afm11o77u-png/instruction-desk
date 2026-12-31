@@ -236,8 +236,11 @@ function makeFetch(state) {
       }
     }
     if (u.startsWith('/api/rental/rental_fees')) {
+      const parsed = new URL(u, 'http://local')
+      let kind = parsed.searchParams.get('kind') || 'レンタル'
       if (options && options.method === 'POST') {
         const body = options.body ? JSON.parse(options.body) : {}
+        kind = body.kind || kind
         state.posts.push(body)
         if (body.action === 'save_divisor') state.payload.divisor = body.divisor
         if (body.action === 'save_contract_fee') {
@@ -257,9 +260,21 @@ function makeFetch(state) {
             return Object.assign({}, row, { members })
           })
         }
-        return { ok: true, json: async () => state.payload }
       }
-      return { ok: true, json: async () => state.payload }
+      const rows = (state.payload.rows || []).filter((row) => {
+        if (kind === 'CL') return false
+        if (kind === 'リース') return row.service_type === 'リース'
+        return row.service_type !== 'リース'
+      })
+      return {
+        ok: true,
+        json: async () => Object.assign({}, state.payload, {
+          kind,
+          rows,
+          monthly_subtotal: state.payload.subtotal,
+          cleaning_rows: kind === 'レンタル' ? [] : (state.payload.cleaning_rows || []),
+        }),
+      }
     }
     if (u.startsWith('/api/rental/records?')) {
       return { ok: true, json: async () => ({ rows: [], total: 0, page: 1, pageSize: 50 }) }
@@ -291,20 +306,22 @@ async function boot(search, { canWrite = true, payload } = {}) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_data_view_fee_customers'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_data_view_fee_customers'))
-  assert.ok(HTML_RAW.includes('>レンタル料金</a>'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_fee_kinds'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_fee_kinds'))
+  assert.ok(HTML_RAW.includes('>料金</a>'))
   const menu = HTML_RAW.split('id="customer-nav"')[1].split('</div>')[0]
-  assert.ok(menu.indexOf('異動一覧') < menu.indexOf('レンタル料金'))
+  assert.ok(menu.indexOf('異動一覧') < menu.indexOf('>料金</a>'))
   assert.ok(CSS.includes('.rental-fees-toolbar'))
   assert.ok(!HTML_RAW.includes('id="rental-fees-wearer-pick"'))
   assert.ok(!HTML_RAW.includes('data-rental-fee-pick'))
   assert.ok(!HTML_RAW.includes('日割りの調整額'))
   assert.ok(HTML_RAW.includes('<th>取引区分</th>'))
-  assert.ok(HTML_RAW.includes('部署とレンタル・リース契約ごとの月額、対象月の日割り、合計と消費税を確認します。'))
+  assert.ok(HTML_RAW.includes('data-rental-fee-kind="レンタル"'))
+  assert.ok(HTML_RAW.includes('data-rental-fee-kind="リース"'))
+  assert.ok(HTML_RAW.includes('data-rental-fee-kind="CL"'))
 
   const empty = await boot('/rental/rental-fees')
-  assert.strictEqual(empty.document.title, 'レンタル料金 | 指示書デスク')
+  assert.strictEqual(empty.document.title, '料金 | 指示書デスク')
   assert.strictEqual(empty.$('#customer-empty').hidden, false)
   assert.strictEqual(empty.$('#rental-fees').hidden, true)
   assert.ok(!empty.state.calls.some((c) => String(c.url).startsWith('/api/rental/wearer_roster')))
@@ -317,14 +334,13 @@ async function boot(search, { canWrite = true, payload } = {}) {
   assert.strictEqual(page.$('#rental-fees-month').value, currentMonth())
   assert.strictEqual(page.$('#rental-fees-divisor').value, 'month_days')
   const tableText = page.$('#rental-fees-rows').textContent
-  const feeHeaders = Array.from(page.document.querySelectorAll('#rental-fees thead th')).map((th) => th.textContent.trim())
+  const feeHeaders = Array.from(page.document.querySelectorAll('#rental-fees-monthly thead th')).map((th) => th.textContent.trim())
   assert.deepStrictEqual(feeHeaders, ['', '部署', '取引区分', '契約', '月額', '対象人数', '小計'])
   assert.ok(!feeHeaders.includes('日割りの調整額'))
   assert.ok(tableText.includes('営業部'))
   assert.ok(tableText.includes('夏レンタル'))
   assert.ok(tableText.includes('レンタル'))
-  assert.ok(tableText.includes('春リース'))
-  assert.ok(tableText.includes('リース'))
+  assert.ok(!tableText.includes('春リース'))
   assert.ok(!tableText.includes('在籍太郎'))
   assert.ok(!tableText.includes('途中入社'))
   assert.ok(!tableText.includes('リース花子'))
@@ -342,7 +358,7 @@ async function boot(search, { canWrite = true, payload } = {}) {
   })
   const emptyCell = emptyRows.$('#rental-fees-rows td.empty')
   assert.strictEqual(emptyCell.getAttribute('colspan'), '7')
-  assert.ok(emptyCell.textContent.includes('表示できるレンタル・リース契約がありません。'))
+  assert.ok(emptyCell.textContent.includes('表示できるレンタル契約がありません。'))
 
   page.document.querySelector('.rental-fees-department').click()
   await settle()
@@ -425,6 +441,11 @@ async function boot(search, { canWrite = true, payload } = {}) {
   await settle()
   assert.ok(page.state.posts.some((body) => body.action === 'save_divisor' && body.divisor === 'thirty'))
 
+  page.document.querySelector('[data-rental-fee-kind="リース"]').click()
+  await settle()
+  assert.strictEqual(page.document.querySelector('[data-rental-fee-kind="リース"]').getAttribute('aria-pressed'), 'true')
+  assert.ok(page.$('#rental-fees-rows').textContent.includes('春リース'))
+  assert.strictEqual(page.$('#rental-fees-cleaning').hidden, false)
   const leaseFee = page.document.querySelector('[data-rental-contract-fee="12"]')
   leaseFee.value = '7500'
   leaseFee.dispatchEvent(new page.window.Event('change', { bubbles: true }))

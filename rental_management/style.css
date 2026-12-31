@@ -386,6 +386,9 @@ th.sort-head[aria-sort="descending"]::after{content:" ▼";font-size:10px}
 .rental-fees-save-bar{margin-top:6px}
 #rental-fees[hidden]{display:none!important}
 .rental-fees-data-view{margin:12px 0 0}
+#rental-fees-cleaning{margin-top:18px}
+#rental-fees-cleaning-unset{margin:8px 0 0}
+.rental-fees-cleaning-qty a{font-weight:bold}
 #delivery-view[hidden]{display:none!important}
 .delivery-view-toolbar{display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin:8px 0 18px}
 .delivery-view-toolbar .structure-category-btn{margin-bottom:1px}

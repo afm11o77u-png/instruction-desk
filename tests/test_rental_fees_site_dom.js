@@ -120,7 +120,7 @@ async function boot(search) {
   const page = await boot('/rental/rental-fees?customer_id=1')
   assert.strictEqual(page.$('#error').textContent, '', page.$('#error').textContent)
   assert.strictEqual(page.$('#rental-fees-site-btn').textContent, '拠点：すべて ▾')
-  const feeHeaders = Array.from(page.document.querySelectorAll('#rental-fees thead th')).map((th) => th.textContent.trim())
+  const feeHeaders = Array.from(page.document.querySelectorAll('#rental-fees-monthly thead th')).map((th) => th.textContent.trim())
   assert.deepStrictEqual(feeHeaders, ['', '部署', '取引区分', '契約', '月額', '対象人数', '小計'])
   assert.ok(page.$('#rental-fees-rows').textContent.includes('レンタル'))
   assert.ok(page.$('#rental-fees-subtotal').textContent.includes('30,000'))

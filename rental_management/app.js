@@ -130,6 +130,7 @@
   let rentalFeesState = null;
   let rentalFeesMonth = '';
   let rentalFeesSiteId = 'all';
+  let rentalFeesKind = 'レンタル';
   let rentalFeesOpenRows = new Set();
   let deliveryViewState = null;
   let deliveryViewMonth = '';
@@ -152,7 +153,7 @@
     wearers_roster: '着用者一覧',
     transfer_schedules: '異動予定',
     transfers: '異動一覧',
-    rental_fees: 'レンタル料金',
+    rental_fees: '料金',
     delivery_view: 'データ閲覧',
     wearers: '着用者台帳',
     units: '制服個体台帳',
@@ -165,7 +166,7 @@
     wearers_roster: '着用者ごとの使用中制服をサイズ表形式で確認し、Excel出力できます。',
     transfer_schedules: 'まだ反映していない異動予定を、閲覧できる顧客分表示します。',
     transfers: '反映済みで取り消していない異動を、閲覧できる顧客分表示します。',
-    rental_fees: '部署とレンタル・リース契約ごとの月額、対象月の日割り、合計と消費税を確認します。',
+    rental_fees: '',
     delivery_view: ''
   };
   function isWearerWorkspace() {
@@ -189,6 +190,17 @@
   function monthFromLocation() {
     const raw = new URLSearchParams(location.search).get('month');
     return raw && /^\d{4}-\d{2}$/.test(raw) ? raw : '';
+  }
+  function feeKindFromLocation() {
+    const raw = new URLSearchParams(location.search).get('kind') || new URLSearchParams(location.search).get('service_type');
+    if (raw === 'リース' || raw === 'CL' || raw === 'レンタル') return raw;
+    if (raw === 'クリーニングのみ') return 'CL';
+    return '';
+  }
+  function deliveryServiceFromLocation() {
+    const raw = new URLSearchParams(location.search).get('service_type');
+    if (raw === 'レンタル' || raw === 'リース' || raw === 'CL' || raw === 'all') return raw;
+    return '';
   }
   function defaultTab() {
     if (pageMode === 'uniforms') return 'uniforms';
@@ -679,6 +691,8 @@
       url.searchParams.set('customer_id', String(selectedCustomerId));
       if (!isWearerWorkspace() && !isCustomerSidePage()) url.searchParams.set('tab', tab);
       if (isDeliveryViewPage() && deliveryViewMonth) url.searchParams.set('month', deliveryViewMonth);
+      if (isDeliveryViewPage() && deliveryViewService && deliveryViewService !== 'all') url.searchParams.set('service_type', deliveryViewService);
+      if (isRentalFeesPage() && rentalFeesKind && rentalFeesKind !== 'レンタル') url.searchParams.set('kind', rentalFeesKind);
     }
     const next = url.pathname + url.search + (showImport() ? '#legacy-import' : '');
     const current = location.pathname + location.search + location.hash;
@@ -1728,9 +1742,12 @@
       return;
     }
     if (pageMode === 'rental_fees') {
-      document.title = 'レンタル料金 | 指示書デスク';
-      if (h1) h1.textContent = 'レンタル料金';
-      if (lead) lead.textContent = descriptions.rental_fees;
+      document.title = '料金 | 指示書デスク';
+      if (h1) h1.textContent = '料金';
+      if (lead) {
+        lead.textContent = '';
+        lead.hidden = true;
+      }
       return;
     }
     if (pageMode === 'delivery_view') {
@@ -2244,6 +2261,7 @@
     rosterSort = { key: '', dir: '' };
     rosterDialogSort = { key: '', dir: '' };
     rentalFeesSiteId = 'all';
+    rentalFeesKind = 'レンタル';
     const feesPop = $('#rental-fees-site-pop');
     if (feesPop) feesPop.hidden = true;
     deliveryViewSiteId = 'all';
@@ -2312,6 +2330,7 @@
     const modeChanged = pageMode !== next;
     if (next === 'delivery_view') {
       deliveryViewMonth = rentalFeesMonth || deliveryViewMonth || monthFromLocation() || currentMonthValue();
+      if (pageMode === 'rental_fees' && rentalFeesKind) deliveryViewService = rentalFeesKind;
     }
     pageMode = next;
     tab = defaultTab();
@@ -3484,12 +3503,66 @@
       month: rentalFeesMonth
     });
     if (rentalFeesSiteId && rentalFeesSiteId !== 'all') query.set('site_id', rentalFeesSiteId);
+    query.set('kind', rentalFeesKind || 'レンタル');
     const result = await api('/api/rental/rental_fees?' + query);
     if (current !== ticket) return;
     rentalFeesState = result;
     rentalFeesMonth = result.month || rentalFeesMonth;
     if (result.site_id) rentalFeesSiteId = result.site_id;
+    if (result.kind) rentalFeesKind = result.kind;
     renderRentalFees();
+  }
+
+  function rentalFeesDataViewHref(kind) {
+    const id = selectedCustomerId;
+    const month = rentalFeesMonth || $('#rental-fees-month')?.value || currentMonthValue();
+    if (!id) return '/rental/data-view';
+    const service = kind || rentalFeesKind || 'レンタル';
+    return `/rental/data-view?customer_id=${id}&month=${month}&service_type=${encodeURIComponent(service)}`;
+  }
+
+  function syncRentalFeesKindButtons() {
+    document.querySelectorAll('[data-rental-fee-kind]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', btn.getAttribute('data-rental-fee-kind') === rentalFeesKind ? 'true' : 'false');
+    });
+    const monthly = $('#rental-fees-monthly');
+    const cleaning = $('#rental-fees-cleaning');
+    const divisorWrap = $('#rental-fees-divisor-wrap');
+    const showMonthly = rentalFeesKind !== 'CL';
+    const showCleaning = rentalFeesKind === 'リース' || rentalFeesKind === 'CL';
+    if (monthly) monthly.hidden = !showMonthly;
+    if (cleaning) cleaning.hidden = !showCleaning;
+    if (divisorWrap) divisorWrap.hidden = !showMonthly;
+  }
+
+  function renderRentalFeesCleaning() {
+    const body = $('#rental-fees-cleaning-rows');
+    const unset = $('#rental-fees-cleaning-unset');
+    if (!body) return;
+    const rows = rentalFeesState?.cleaning_rows || [];
+    if (!rows.length) {
+      body.innerHTML = '<tr><td colspan="4" class="empty">この月の確定済み出荷はありません。</td></tr>';
+    } else {
+      const href = rentalFeesDataViewHref(rentalFeesKind);
+      body.innerHTML = rows.map((row) => {
+        const qty = Number(row.quantity || 0);
+        const price = row.fee_unset
+          ? '<span class="rental-fees-unset">単価未設定</span>'
+          : esc(yen(row.unit_price));
+        const amount = row.fee_unset ? '—' : esc(yen(row.amount || 0));
+        return '<tr>'
+          + '<td>' + esc(row.product_name || '') + '</td>'
+          + '<td class="rental-fees-cleaning-qty"><a href="' + esc(href) + '">' + esc(String(qty)) + '</a></td>'
+          + '<td>' + price + '</td>'
+          + '<td>' + amount + '</td>'
+          + '</tr>';
+      }).join('');
+    }
+    if (unset) {
+      const count = Number(rentalFeesState?.cleaning_unset_count || 0);
+      unset.hidden = count < 1;
+      unset.textContent = count ? ('単価未設定 ' + count + '点') : '';
+    }
   }
 
   function renderRentalFees() {
@@ -3503,10 +3576,14 @@
       divisorSelect.value = rentalFeesState?.divisor || 'month_days';
       divisorSelect.disabled = !catalog.canWrite;
     }
+    syncRentalFeesKindButtons();
     syncRentalFeesSitePicker();
     const rows = rentalFeesState?.rows || [];
     if (!rows.length) {
-      body.innerHTML = '<tr><td colspan="7" class="empty">表示できるレンタル・リース契約がありません。</td></tr>';
+      const emptyLabel = rentalFeesKind === 'リース'
+        ? '表示できるリース契約がありません。'
+        : '表示できるレンタル契約がありません。';
+      body.innerHTML = '<tr><td colspan="7" class="empty">' + emptyLabel + '</td></tr>';
     } else {
       body.innerHTML = rows.map((row) => {
         const key = rentalFeesRowKey(row);
@@ -3527,18 +3604,23 @@
           + detail;
       }).join('');
     }
-    totals.innerHTML = '<div><dt>税抜合計</dt><dd id="rental-fees-subtotal">' + esc(yen(rentalFeesState?.subtotal || 0)) + '</dd></div>'
+    renderRentalFeesCleaning();
+    let totalsHtml = '';
+    if (rentalFeesKind === 'リース') {
+      totalsHtml += '<div><dt>月額</dt><dd id="rental-fees-monthly-subtotal">' + esc(yen(rentalFeesState?.monthly_subtotal || 0)) + '</dd></div>'
+        + '<div><dt>クリーニング</dt><dd id="rental-fees-cleaning-subtotal">' + esc(yen(rentalFeesState?.cleaning_subtotal || 0)) + '</dd></div>';
+    }
+    totalsHtml += '<div><dt>税抜合計</dt><dd id="rental-fees-subtotal">' + esc(yen(rentalFeesState?.subtotal || 0)) + '</dd></div>'
       + '<div><dt>消費税</dt><dd id="rental-fees-tax">' + esc(yen(rentalFeesState?.tax || 0)) + '</dd></div>'
       + '<div><dt>税込合計</dt><dd id="rental-fees-total">' + esc(yen(rentalFeesState?.total || 0)) + '</dd></div>';
+    totals.innerHTML = totalsHtml;
     syncRentalFeesDataViewLink();
   }
 
   function syncRentalFeesDataViewLink() {
     const link = $('#rental-fees-data-view');
     if (!link) return;
-    const id = selectedCustomerId;
-    const month = rentalFeesMonth || $('#rental-fees-month')?.value || currentMonthValue();
-    link.setAttribute('href', id ? `/rental/data-view?customer_id=${id}&month=${month}` : '/rental/data-view');
+    link.setAttribute('href', rentalFeesDataViewHref(rentalFeesKind));
   }
 
   function deliveryViewCountCell(value) {
@@ -3632,6 +3714,8 @@
 
   async function refreshDeliveryView(current) {
     if (!deliveryViewMonth) deliveryViewMonth = monthFromLocation() || currentMonthValue();
+    const serviceFromUrl = deliveryServiceFromLocation();
+    if (serviceFromUrl) deliveryViewService = serviceFromUrl;
     const monthInput = $('#delivery-view-month');
     if (monthInput && !monthInput.value) monthInput.value = deliveryViewMonth;
     if (monthInput && monthInput.value) deliveryViewMonth = monthInput.value;
@@ -3831,7 +3915,8 @@
     const result = await api('/api/rental/rental_fees', Object.assign({
       customer_id: cid(),
       month: rentalFeesMonth || currentMonthValue(),
-      site_id: rentalFeesSiteId || 'all'
+      site_id: rentalFeesSiteId || 'all',
+      kind: rentalFeesKind || 'レンタル'
     }, body));
     rentalFeesState = result;
     rentalFeesMonth = result.month || rentalFeesMonth;
@@ -6057,6 +6142,16 @@
     syncRentalFeesDataViewLink();
     refresh().catch(error);
   });
+  document.querySelectorAll('[data-rental-fee-kind]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.getAttribute('data-rental-fee-kind') || 'レンタル';
+      if (next === rentalFeesKind) return;
+      rentalFeesKind = next;
+      rentalFeesOpenRows = new Set();
+      syncRentalFeesKindButtons();
+      refresh().catch(error);
+    });
+  });
   $('#delivery-view-month')?.addEventListener('change', () => {
     deliveryViewMonth = $('#delivery-view-month').value || currentMonthValue();
     refresh().catch(error);
@@ -7130,6 +7225,12 @@
     if (isDeliveryViewPage()) {
       const fromUrl = monthFromLocation();
       if (fromUrl) deliveryViewMonth = fromUrl;
+      const serviceFromUrl = deliveryServiceFromLocation();
+      if (serviceFromUrl) deliveryViewService = serviceFromUrl;
+    }
+    if (isRentalFeesPage()) {
+      const kindFromUrl = feeKindFromLocation();
+      if (kindFromUrl) rentalFeesKind = kindFromUrl;
     }
     const bootCustomerId = intent.customerId || readLastCustomerId();
     const catalogUrl = bootCustomerId

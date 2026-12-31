@@ -1,4 +1,4 @@
-"""レンタル料金: 契約月額・着用者月額・日割り・消費税。既存の着用者・契約・貸与は変更しない。"""
+"""料金: レンタル／リースの月額と、リース／CLのクリーニング料金。既存の着用者・契約・貸与は変更しない。"""
 from calendar import monthrange
 from contextlib import contextmanager
 from datetime import date, datetime
@@ -9,15 +9,41 @@ DIVISOR_THIRTY = 'thirty'
 DIVISORS = (DIVISOR_MONTH_DAYS, DIVISOR_THIRTY)
 FEE_MAX = 99_999_999
 UNSET_LABEL = '料金未設定'
+CLEANING_UNSET_LABEL = '単価未設定'
 EMPTY_DEPARTMENT = '部署未設定'
 SITE_ALL = 'all'
 SITE_UNASSIGNED = '__unassigned__'
 FEE_SERVICE_TYPES = ('レンタル', 'リース')
+KIND_RENTAL = 'レンタル'
+KIND_LEASE = 'リース'
+KIND_CL = 'CL'
+KINDS = (KIND_RENTAL, KIND_LEASE, KIND_CL)
+CONFIRM_SERVICE_TYPES = ('レンタル', 'リース', 'CL', 'クリーニングのみ')
 _FEE_SERVICE_SQL = ','.join('?' for _ in FEE_SERVICE_TYPES)
+_CONFIRM_SERVICE_SQL = ','.join('?' for _ in CONFIRM_SERVICE_TYPES)
 
 
 def is_fee_service_type(value):
     return str(value or '') in FEE_SERVICE_TYPES
+
+
+def parse_kind(value):
+    raw = '' if value is None else str(value).strip()
+    if not raw:
+        return KIND_RENTAL
+    if raw in ('CL', 'クリーニングのみ'):
+        return KIND_CL
+    if raw in KINDS:
+        return raw
+    raise ValueError('区分を確認してください。')
+
+
+def monthly_service_types(kind):
+    if kind == KIND_LEASE:
+        return ('リース',)
+    if kind == KIND_RENTAL:
+        return ('レンタル',)
+    return ()
 
 
 FEE_SCHEMA = """
@@ -213,10 +239,11 @@ def is_full_month(period_start, period_end, month_start, month_end):
     return period_start == month_start and period_end == month_end
 
 
-def rental_contract_ids(contracts):
+def rental_contract_ids(contracts, kind=None):
     ids = []
+    wanted = monthly_service_types(kind) if kind else FEE_SERVICE_TYPES
     for contract in contracts or []:
-        if not is_fee_service_type(contract.get('service_type')):
+        if str(contract.get('service_type') or '') not in wanted:
             continue
         ident = contract.get('id')
         if isinstance(ident, int):
@@ -224,8 +251,8 @@ def rental_contract_ids(contracts):
     return ids
 
 
-def is_eligible_wearer(wearer, month_start, month_end):
-    if not rental_contract_ids(wearer.get('contracts')):
+def is_eligible_wearer(wearer, month_start, month_end, kind=None):
+    if not rental_contract_ids(wearer.get('contracts'), kind):
         return False
     status = str(wearer.get('status') or '')
     if status == '休止':
@@ -389,11 +416,13 @@ def _load_wearers(c, customer_id):
     return wearers
 
 
-def _load_rental_contracts(c, customer_id):
+def _load_rental_contracts(c, customer_id, service_types=None):
+    types = tuple(service_types or FEE_SERVICE_TYPES)
+    placeholders = ','.join('?' for _ in types)
     return [dict(row) for row in c.execute(
         "SELECT id, name, service_type, source_ref FROM contracts "
-        f"WHERE customer_id=? AND service_type IN ({_FEE_SERVICE_SQL}) ORDER BY id",
-        (customer_id, *FEE_SERVICE_TYPES),
+        f"WHERE customer_id=? AND service_type IN ({placeholders}) ORDER BY id",
+        (customer_id, *types),
     )]
 
 
@@ -436,8 +465,8 @@ def _period_map(c, customer_id, month):
     }
 
 
-def _person_payload(wearer, *, month_start, month_end, divisor, contract_fee_map, wearer_fee_map, period_map):
-    rental_ids = rental_contract_ids(wearer.get('contracts'))
+def _person_payload(wearer, *, month_start, month_end, divisor, contract_fee_map, wearer_fee_map, period_map, kind=None):
+    rental_ids = rental_contract_ids(wearer.get('contracts'), kind)
     wearer_fee = wearer_fee_map.get(int(wearer['id']))
     contract_fees = [contract_fee_map.get(cid) for cid in rental_ids]
     monthly, unset = resolve_monthly_fee(wearer_fee, contract_fees)
@@ -454,10 +483,11 @@ def _person_payload(wearer, *, month_start, month_end, divisor, contract_fee_map
     amount = None if unset else prorate_amount(monthly, days, divisor, full_month=full_month)
     adjustment = 0 if unset or amount is None or monthly is None else amount - monthly
     show_detail = (not full_month) or wearer_fee is not None or unset
+    wanted = monthly_service_types(kind) if kind else FEE_SERVICE_TYPES
     rental_contracts = [
         dict(id=item['id'], name=item.get('name') or '')
         for item in wearer.get('contracts') or []
-        if is_fee_service_type(item.get('service_type'))
+        if str(item.get('service_type') or '') in wanted
     ]
     return dict(
         id=int(wearer['id']),
@@ -483,26 +513,151 @@ def _person_payload(wearer, *, month_start, month_end, divisor, contract_fee_map
     )
 
 
-def rental_fees_state(path, data, params):
-    customer_id = scope(data, int(params.get('customer_id')))
-    month = parse_month(params.get('month'))
-    site_id = parse_site_id(params.get('site_id'))
+def _sort_db_path(rental_path, sort_path=None):
+    if sort_path:
+        return sort_path
+    try:
+        import cleaning_sort
+        return cleaning_sort.sort_db_beside_rental(rental_path)
+    except Exception:
+        return None
+
+
+def _cleaning_price_maps(data):
+    from rental_management.idcode_import import _common_contract_prices
+    return _common_contract_prices(data)
+
+
+def _fallback_cleaning_prices(data, customer_id, kind):
+    from rental_management.service import custom_item_key
+    wanted = ('リース',) if kind == KIND_LEASE else ('CL', 'クリーニングのみ')
+    found = {}
+    conflicts = set()
+    for entry in data.get('common_contracts') or []:
+        if not isinstance(entry, dict):
+            continue
+        entry_cid = entry.get('customer_id')
+        if entry_cid not in (None, customer_id):
+            continue
+        contract = entry.get('contract') if isinstance(entry.get('contract'), dict) else {}
+        service = str(contract.get('service_type') or entry.get('service_type') or '')
+        if service not in wanted:
+            continue
+        for uniform in contract.get('uniforms') or []:
+            if not isinstance(uniform, dict) or 'cleaning_fee' not in uniform:
+                continue
+            fee = uniform.get('cleaning_fee')
+            if isinstance(fee, bool) or not isinstance(fee, int):
+                continue
+            keys = []
+            hid = uniform.get('customer_product_id')
+            if hid not in (None, ''):
+                try:
+                    keys.append(int(hid))
+                except (TypeError, ValueError):
+                    pass
+            name = str(uniform.get('display_name') or '').strip()
+            custom = custom_item_key(name) if name else ''
+            if custom:
+                keys.append(custom)
+            for key in keys:
+                if key in conflicts:
+                    continue
+                if key in found and found[key] != fee:
+                    conflicts.add(key)
+                    found.pop(key, None)
+                    continue
+                found[key] = fee
+    return found
+
+
+def _item_cleaning_fee(item, prices_by_ref, fallback):
+    from rental_management.service import custom_item_key
+    ref = str(item.get('source_ref') or '').strip()
+    bucket = prices_by_ref.get(ref) if ref else None
+    hid = item.get('customer_product_id')
+    product_key = None
+    if hid not in (None, ''):
+        try:
+            product_key = int(hid)
+        except (TypeError, ValueError):
+            product_key = None
+    name_key = custom_item_key(item.get('product_name') or '')
+    if isinstance(bucket, dict):
+        if product_key is not None and product_key in bucket:
+            return bucket[product_key]
+        if name_key and name_key in bucket:
+            return bucket[name_key]
+        return None
+    if product_key is not None and product_key in fallback:
+        return fallback[product_key]
+    if name_key and name_key in fallback:
+        return fallback[name_key]
+    return None
+
+
+def _matches_cleaning_site(item_site, wanted):
+    if not wanted:
+        return True
+    current = str(item_site or '').strip()
+    if wanted == SITE_UNASSIGNED:
+        return not current
+    return current == wanted
+
+
+def cleaning_fee_rows(sort_path, rental_path, data, customer_id, month, kind, site_id):
+    from rental_management.delivery_view import collect_delivery_items
+    items, _month_days = collect_delivery_items(sort_path, rental_path, customer_id, month)
+    wanted = KIND_LEASE if kind == KIND_LEASE else KIND_CL
+    matched = [item for item in items if item.get('service_type') == wanted]
+    site_unassigned = sum(1 for item in matched if not str(item.get('site_id') or '').strip())
+    filtered = [item for item in matched if _matches_cleaning_site(item.get('site_id'), site_id)]
+    prices_by_ref = _cleaning_price_maps(data)
+    fallback = _fallback_cleaning_prices(data, customer_id, kind)
+    groups = {}
+    for item in filtered:
+        fee = _item_cleaning_fee(item, prices_by_ref, fallback)
+        key = (item.get('product_name') or '', fee)
+        row = groups.setdefault(key, dict(
+            product_name=item.get('product_name') or '',
+            quantity=0,
+            unit_price=fee,
+            fee_unset=fee is None,
+            amount=0,
+        ))
+        row['quantity'] += 1
+        if fee is not None:
+            row['amount'] = int(fee) * int(row['quantity'])
+    rows = list(groups.values())
+    rows.sort(key=lambda row: (row['product_name'], 1 if row['fee_unset'] else 0, row['unit_price'] or 0))
+    unset_count = sum(int(row['quantity']) for row in rows if row['fee_unset'])
+    subtotal = sum(int(row['amount'] or 0) for row in rows if not row['fee_unset'])
+    return dict(
+        rows=rows,
+        quantity=sum(int(row['quantity']) for row in rows),
+        unset_count=unset_count,
+        subtotal=subtotal,
+        site_unassigned=site_unassigned,
+    )
+
+
+def _monthly_fees_payload(path, data, customer_id, month, site_id, kind):
     month_start, month_end, month_day_count = month_bounds(month)
-    ensure_tables(path)
+    service_types = monthly_service_types(kind)
     with connection(path) as c:
         divisor_key = _settings_divisor(c, customer_id)
         divisor = divisor_days(divisor_key, month_day_count)
         contract_fee_map = _contract_fee_map(c, customer_id)
         wearer_fee_map = _wearer_fee_map(c, customer_id)
         period_map = _period_map(c, customer_id, month)
-        contracts = _load_rental_contracts(c, customer_id)
+        contracts = _load_rental_contracts(c, customer_id, service_types)
         contract_by_id = {int(row['id']): row for row in contracts}
         contract_departments = _contract_departments(c, data, customer_id)
         wearers = _load_wearers(c, customer_id)
         site_unassigned = _site_unassigned_count(wearers)
         people = []
         for wearer in wearers:
-            if not is_eligible_wearer(wearer, month_start, month_end):
+            if not is_eligible_wearer(wearer, month_start, month_end, kind):
                 continue
             if not wearer_matches_site(wearer, site_id):
                 continue
@@ -514,6 +669,7 @@ def rental_fees_state(path, data, params):
                 contract_fee_map=contract_fee_map,
                 wearer_fee_map=wearer_fee_map,
                 period_map=period_map,
+                kind=kind,
             ))
 
     groups = {}
@@ -566,17 +722,64 @@ def rental_fees_state(path, data, params):
         return (empty, department, row['contract_name'], row['contract_id'])
 
     rows.sort(key=sort_key)
-    tax = tax_amount(tax_base)
     return dict(
-        customer_id=customer_id,
-        month=month,
         month_days=month_day_count,
         divisor=divisor_key,
         divisor_days=divisor,
-        site_id=site_id or SITE_ALL,
         site_unassigned=site_unassigned,
         rows=rows,
         people=people,
+        subtotal=tax_base,
+    )
+
+
+def rental_fees_state(path, data, params, sort_path=None):
+    customer_id = scope(data, int(params.get('customer_id')))
+    month = parse_month(params.get('month'))
+    site_id = parse_site_id(params.get('site_id'))
+    kind = parse_kind(params.get('kind') or params.get('service_type'))
+    ensure_tables(path)
+    monthly = dict(
+        month_days=month_bounds(month)[2],
+        divisor=DIVISOR_MONTH_DAYS,
+        divisor_days=month_bounds(month)[2],
+        site_unassigned=0,
+        rows=[],
+        people=[],
+        subtotal=0,
+    )
+    if kind in (KIND_RENTAL, KIND_LEASE):
+        monthly = _monthly_fees_payload(path, data, customer_id, month, site_id, kind)
+    cleaning = dict(rows=[], quantity=0, unset_count=0, subtotal=0, site_unassigned=0)
+    if kind in (KIND_LEASE, KIND_CL):
+        cleaning = cleaning_fee_rows(
+            _sort_db_path(path, sort_path), path, data, customer_id, month, kind, site_id,
+        )
+    monthly_subtotal = int(monthly['subtotal'] or 0)
+    cleaning_subtotal = int(cleaning['subtotal'] or 0)
+    tax_base = monthly_subtotal + cleaning_subtotal
+    tax = tax_amount(tax_base)
+    site_unassigned = int(monthly['site_unassigned'] or 0)
+    if kind in (KIND_LEASE, KIND_CL):
+        site_unassigned = max(site_unassigned, int(cleaning['site_unassigned'] or 0))
+        if kind == KIND_CL:
+            site_unassigned = int(cleaning['site_unassigned'] or 0)
+    return dict(
+        customer_id=customer_id,
+        month=month,
+        kind=kind,
+        month_days=monthly['month_days'],
+        divisor=monthly['divisor'],
+        divisor_days=monthly['divisor_days'],
+        site_id=site_id or SITE_ALL,
+        site_unassigned=site_unassigned,
+        rows=monthly['rows'],
+        people=monthly['people'],
+        monthly_subtotal=monthly_subtotal,
+        cleaning_rows=cleaning['rows'],
+        cleaning_quantity=cleaning['quantity'],
+        cleaning_unset_count=cleaning['unset_count'],
+        cleaning_subtotal=cleaning_subtotal,
         subtotal=tax_base,
         tax=tax,
         total=tax_base + tax,
@@ -668,7 +871,7 @@ def _apply_period(c, customer_id, wearer_id, month, start_raw, end_raw):
     )
 
 
-def save_rental_fees(path, data, user, body):
+def save_rental_fees(path, data, user, body, sort_path=None):
     _require_write(user)
     if not isinstance(body, dict):
         raise ValueError('送信する内容を確認してください。')
@@ -747,7 +950,8 @@ def save_rental_fees(path, data, user, body):
     month = parse_month(body.get('month'))
     state = rental_fees_state(path, data, dict(
         customer_id=customer_id, month=month, site_id=body.get('site_id'),
-    ))
+        kind=body.get('kind') or body.get('service_type'),
+    ), sort_path=sort_path)
     state['saved_at'] = now
     return state
 
@@ -781,8 +985,8 @@ def _fee_contract_customer_ids(c):
     return {
         int(row['customer_id'])
         for row in c.execute(
-            f'SELECT DISTINCT customer_id FROM contracts WHERE service_type IN ({_FEE_SERVICE_SQL})',
-            FEE_SERVICE_TYPES,
+            f'SELECT DISTINCT customer_id FROM contracts WHERE service_type IN ({_CONFIRM_SERVICE_SQL})',
+            CONFIRM_SERVICE_TYPES,
         )
     }
 
@@ -967,11 +1171,11 @@ def parse_billed_flag(value):
 def _require_fee_customer(c, data, customer_id):
     cid = scope(data, customer_id)
     row = c.execute(
-        f'SELECT 1 FROM contracts WHERE customer_id=? AND service_type IN ({_FEE_SERVICE_SQL}) LIMIT 1',
-        (cid, *FEE_SERVICE_TYPES),
+        f'SELECT 1 FROM contracts WHERE customer_id=? AND service_type IN ({_CONFIRM_SERVICE_SQL}) LIMIT 1',
+        (cid, *CONFIRM_SERVICE_TYPES),
     ).fetchone()
     if not row:
-        raise ValueError('レンタル・リース契約のある顧客を選んでください。')
+        raise ValueError('レンタル・リース・CL契約のある顧客を選んでください。')
     return cid
 
 

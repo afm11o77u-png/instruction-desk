@@ -153,10 +153,10 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_data_view_fee_customers'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_data_view_fee_customers'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_fee_kinds'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_fee_kinds'))
   const menu = HTML_RAW.split('id="customer-nav"')[1].split('</div>')[0]
-  assert.ok(menu.indexOf('レンタル料金') < menu.indexOf('データ閲覧'))
+  assert.ok(menu.indexOf('>料金</a>') < menu.indexOf('データ閲覧'))
   assert.ok(HTML_RAW.includes('data-delivery-view="person"'))
   assert.ok(HTML_RAW.includes('id="rental-fees-data-view"'))
   assert.ok(CSS.includes('.delivery-view-table .dv-name'))
