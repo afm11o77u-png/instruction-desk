@@ -286,8 +286,8 @@ async function boot(search, { canWrite = true } = {}) {
   assert.ok(HTML_RAW.includes('id="wearer-roster-fees-excel"'))
   assert.ok(HTML_RAW.includes('料金付きExcel出力'))
   assert.ok(/id="wearer-roster-fees-excel"[^>]*hidden/.test(HTML_RAW))
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_all_category_summary'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_all_category_summary'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_wearer_contract_lock'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_wearer_contract_lock'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(CSS.includes('position:sticky'))
   assert.ok(CSS.includes('right:0'))
@@ -333,7 +333,7 @@ async function boot(search, { canWrite = true } = {}) {
   assert.strictEqual($('#wearer-roster-fees-excel').hidden, false)
   assert.strictEqual($('#wearer-roster-fees-excel').textContent, '料金付きExcel出力')
   assert.ok($('#wearer-roster-excel').compareDocumentPosition($('#wearer-roster-fees-excel')) & roster.window.Node.DOCUMENT_POSITION_FOLLOWING)
-  assert.strictEqual($('#wearer-contract-sync').hidden, false)
+  assert.strictEqual($('#wearer-contract-sync'), null)
   const downloads = []
   const origCreate = document.createElement.bind(document)
   document.createElement = (tag) => {
@@ -512,7 +512,7 @@ async function boot(search, { canWrite = true } = {}) {
   assert.ok(readonlyRow.querySelector('[data-roster-detail="7"]'))
   assert.ok(!readonlyRow.querySelector('[data-roster-ops]'))
   assert.ok(!readonlyRow.querySelector('[data-edit-wearer]'))
-  assert.strictEqual(readonly.$('#wearer-contract-sync').hidden, true)
+  assert.strictEqual(readonly.$('#wearer-contract-sync'), null)
   assert.strictEqual(readonly.$('#wearer-roster-fees-excel').hidden, false)
   readonly.document.querySelector('[data-roster-wearer="7"]').click()
   await settle()

@@ -2416,19 +2416,25 @@ def save(path,data,user,d):
                 c.execute('DELETE FROM contract_lines WHERE contract_id=?',(ident,));c.executemany('INSERT INTO contract_lines(contract_id,customer_product_id,product_id,quantity) VALUES(?,?,?,?)',[(ident,*x) for x in checked])
                 snapshot=dict(d,lines=[dict(customer_product_id=x[0],product_id=x[1],quantity=x[2]) for x in checked])
             elif entity=='wearer':
-                name=text(d.get('name',''),'着用者名',100,True);code=text(d.get('employee_code',''),'管理番号',80);kana=text(d.get('kana',''),'フリガナ',100);department=text(d.get('department',''),'部署',100);site=d.get('site_id') or None
+                name=text(d.get('name',''),'着用者名',100,True);code=text(d.get('employee_code',''),'管理番号',80);kana=text(d.get('kana',''),'フリガナ',100)
                 staff_code=text(d.get('staff_code',''),'社員番号',80);barcode_color=text(d.get('barcode_color',''),'バーコードの色',40);name_color=text(d.get('name_color',''),'ネームの色',40);name_label=text(d.get('name_label',''),'ネームラベル出力名',100)
-                if site and not any(n['id']==site and n['customer_id']==cid for n in data['sites']):raise ValueError('この顧客の拠点を選択してください。')
                 status=d.get('status');service_start=day(d.get('service_start_date',''),'開始日');left=day(d.get('left_date',''),'退職日')
                 joined=row['joined_date'] if row else ''
                 if status not in ('在籍','休止','退職') or (service_start and left and left<service_start):raise ValueError('在籍状態と日付を確認してください。')
-                contract_ids=d.get('contract_ids',([d['contract_id']] if d.get('contract_id') else []))
-                if not isinstance(contract_ids,list) or len(contract_ids)>200:raise ValueError('利用する契約を確認してください。')
-                contract_ids=list(dict.fromkeys(integer(k,'契約') for k in contract_ids))
-                for contract_id in contract_ids:
-                    contract=existing(c,'contracts',contract_id,data)
-                    if contract['customer_id']!=cid:raise ValueError('同じ顧客の契約を選択してください。')
-                contract_id=contract_ids[0] if contract_ids else None
+                if row:
+                    department=row['department'];site=row['site_id']
+                    contract_ids=wearer_contract_ids(c,row['id'])
+                    contract_id=contract_ids[0] if contract_ids else None
+                else:
+                    department=text(d.get('department',''),'部署',100);site=d.get('site_id') or None
+                    if site and not any(n['id']==site and n['customer_id']==cid for n in data['sites']):raise ValueError('この顧客の拠点を選択してください。')
+                    contract_ids=d.get('contract_ids',([d['contract_id']] if d.get('contract_id') else []))
+                    if not isinstance(contract_ids,list) or len(contract_ids)>200:raise ValueError('利用する契約を確認してください。')
+                    contract_ids=list(dict.fromkeys(integer(k,'契約') for k in contract_ids))
+                    for contract_id in contract_ids:
+                        contract=existing(c,'contracts',contract_id,data)
+                        if contract['customer_id']!=cid:raise ValueError('同じ顧客の契約を選択してください。')
+                    contract_id=contract_ids[0] if contract_ids else None
                 ident=insert_or_update(c,table,dict(customer_id=cid,name=name,employee_code=code,kana=kana,site_id=site,department=department,contract_id=contract_id,status=status,joined_date=joined,left_date=left,size_notes=text(d.get('size_notes',''),'サイズ情報',500),notes=notes,staff_code=staff_code,barcode_color=barcode_color,name_color=name_color,name_label=name_label,service_start_date=service_start,kana_reading=_estimated_kana_reading(name)),row)
                 c.execute('DELETE FROM wearer_contracts WHERE wearer_id=?',(ident,))
                 c.executemany('INSERT INTO wearer_contracts VALUES(?,?)',[(ident,k) for k in contract_ids]);snapshot=dict(d,contract_ids=contract_ids,joined_date=joined)
@@ -2572,13 +2578,52 @@ def _import_stamp(value,label,fallback):
     return value
 
 
-def import_wearer_on_connection(c,data,user,d,*,created_at=None,updated_at=None,legacy=None):
+def wearer_unmatched_contract_names(c,data,wearer,*,org=None):
+    """着用者の利用契約のうち、拠点・部署の目標集合に無い契約名。"""
+    from rental_management.legacy_import import target_wearer_contract_ids
+    current=wearer_contract_ids(c,wearer['id'])
+    target=set(target_wearer_contract_ids(
+        c,data,wearer['customer_id'],wearer.get('department') or '',
+        site_id=wearer.get('site_id'),org=org,wearer_id=wearer['id'],
+    ))
+    unmatched=[contract_id for contract_id in current if contract_id not in target]
+    return _contract_names_for_ids(c,unmatched)
+
+
+def wearer_import_contract_mismatch(c,data,wearer_id,before_site,before_department,*,org=None):
+    """既存着用者の拠点または部署が取込で変わったあと、残っているずれ。"""
+    wearer=dict(c.execute('SELECT id,customer_id,name,site_id,department FROM wearers WHERE id=?',(wearer_id,)).fetchone())
+    if (wearer.get('site_id') or None)==(before_site or None) and (wearer.get('department') or '')==(before_department or ''):
+        return None
+    names=wearer_unmatched_contract_names(c,data,wearer,org=org)
+    if not names:return None
+    return dict(wearer_id=wearer['id'],name=wearer.get('name') or '',contracts=names)
+
+
+def wearers_outside_contract_targets(path,data,customer_id,*,org=None):
+    """利用契約が本人の拠点・部署の目標集合から外れている着用者。"""
+    cid=scope(data,customer_id)
+    names=[]
+    with connection(path) as c:
+        wearers=[dict(row) for row in c.execute(
+            'SELECT id,customer_id,name,site_id,department FROM wearers WHERE customer_id=? ORDER BY id',
+            (cid,),
+        )]
+        for wearer in wearers:
+            if wearer_unmatched_contract_names(c,data,wearer,org=org):
+                names.append(wearer.get('name') or '')
+    return dict(count=len(names),names=names)
+
+
+def import_wearer_on_connection(c,data,user,d,*,created_at=None,updated_at=None,legacy=None,org=None):
     """取り込み専用（接続共有）。呼び出し側が BEGIN/COMMIT/ROLLBACK する。"""
     if not can_write(user):raise PermissionError('登録・貸与を行う権限がありません。')
     if not isinstance(d,dict):raise ValueError('入力を確認してください。')
     body=dict(d);body.pop('created_at',None);body.pop('updated_at',None)
     row=existing(c,'wearers',body['id'],data) if body.get('id') else None
     if row:version(row,body)
+    before_site=row['site_id'] if row else None
+    before_department=row['department'] if row else ''
     cid=scope(data,body.get('customer_id'))
     if row and row['customer_id']!=cid:raise ValueError('登録後の顧客は変更できません。')
     notes=text(body.get('notes',''),'備考',2000)
@@ -2608,15 +2653,19 @@ def import_wearer_on_connection(c,data,user,d,*,created_at=None,updated_at=None,
     if body.get('external_key') not in (None,''):
         c.execute('UPDATE wearers SET external_key=? WHERE id=?',(text(str(body.get('external_key')),'external_key',200,True),ident))
     emit(c,cid,'wearer',ident,'取込' if not row else '取込更新',user,dict(body,contract_ids=contract_ids))
-    return dict(ok=True,id=ident)
+    result=dict(ok=True,id=ident)
+    if row:
+        mismatch=wearer_import_contract_mismatch(c,data,ident,before_site,before_department,org=org)
+        if mismatch:result['contract_mismatch']=mismatch
+    return result
 
 
-def import_wearer(path,data,user,d,*,created_at=None,updated_at=None,legacy=None):
+def import_wearer(path,data,user,d,*,created_at=None,updated_at=None,legacy=None,org=None):
     """取り込み専用。画面の /api/rental/save からは呼ばない。作成日・更新日を指定できる。"""
     with connection(path) as c:
         c.execute('BEGIN IMMEDIATE')
         try:
-            result=import_wearer_on_connection(c,data,user,d,created_at=created_at,updated_at=updated_at,legacy=legacy)
+            result=import_wearer_on_connection(c,data,user,d,created_at=created_at,updated_at=updated_at,legacy=legacy,org=org)
             c.commit();return result
         except sqlite3.IntegrityError as e:
             c.rollback();raise ValueError('管理番号・KID・外部キーが重複していないか確認してください。') from e
@@ -3920,21 +3969,11 @@ def reset_wearers_units(path,body,*,backup_dir,user,view_as=None):
     return dict(ok=True,deleted=deleted,backup=backup_file.name)
 
 
-SYNC_WEARER_CONTRACT_CHANGE_LIMIT=500
-
-
 def _contract_names_for_ids(c,contract_ids):
     if not contract_ids:return []
     placeholders=','.join('?' for _ in contract_ids)
     names={int(row['id']):row['name'] for row in c.execute('SELECT id,name FROM contracts WHERE id IN ('+placeholders+')',tuple(contract_ids))}
     return [names.get(int(contract_id),str(contract_id)) for contract_id in contract_ids]
-
-
-def _current_wearer_contract_ids(c,wearer_id):
-    return [int(row[0]) for row in c.execute(
-        'SELECT contract_id FROM wearer_contracts WHERE wearer_id=? ORDER BY contract_id',
-        (wearer_id,),
-    )]
 
 
 def replace_wearer_contracts(c,wearer_id,contract_ids,now):
@@ -3944,68 +3983,3 @@ def replace_wearer_contracts(c,wearer_id,contract_ids,now):
         c.executemany('INSERT INTO wearer_contracts VALUES(?,?)',[(wearer_id,k) for k in contract_ids])
     primary=contract_ids[0] if contract_ids else None
     c.execute('UPDATE wearers SET contract_id=?,version=version+1,updated_at=? WHERE id=?',(primary,now,wearer_id))
-
-
-def sync_wearer_contracts(path,data,user,customer_id,body,*,org=None):
-    """選択中顧客の着用者全員の利用契約を、部署一致＋使用中CLへ再同期する。"""
-    from rental_management.legacy_import import target_wearer_contract_ids
-    if not can_write(user):raise PermissionError('登録・貸与を行う権限がありません。')
-    if not isinstance(body,dict):raise ValueError('入力を確認してください。')
-    dry_run=body.get('dry_run')
-    if type(dry_run) is not bool:raise ValueError('プレビューか実行かを確認してください。')
-    cid=scope(data,customer_id)
-    changes=[]
-    changed_count=0;unchanged_count=0;added_links=0;removed_links=0
-    with connection(path) as c:
-        if not dry_run:c.execute('BEGIN IMMEDIATE')
-        try:
-            wearers=[dict(row) for row in c.execute(
-                'SELECT id,name,department,site_id,contract_id FROM wearers WHERE customer_id=? ORDER BY id',
-                (cid,),
-            )]
-            pending=[]
-            for wearer in wearers:
-                current=_current_wearer_contract_ids(c,wearer['id'])
-                target=target_wearer_contract_ids(
-                    c,data,cid,wearer.get('department') or '',
-                    site_id=wearer.get('site_id'),org=org,wearer_id=wearer['id'],
-                )
-                current_set=set(current);target_set=set(target)
-                primary=target[0] if target else None
-                if current_set==target_set and wearer.get('contract_id')==primary:
-                    unchanged_count+=1
-                    continue
-                added=len(target_set-current_set);removed=len(current_set-target_set)
-                added_links+=added;removed_links+=removed;changed_count+=1
-                change=dict(
-                    wearer_id=wearer['id'],
-                    name=wearer.get('name') or '',
-                    department=wearer.get('department') or '',
-                    before_contracts=_contract_names_for_ids(c,current),
-                    after_contracts=_contract_names_for_ids(c,target),
-                )
-                if len(changes)<SYNC_WEARER_CONTRACT_CHANGE_LIMIT:changes.append(change)
-                pending.append((wearer['id'],target,current,change))
-            if not dry_run:
-                now=datetime.now().isoformat(timespec='seconds')
-                for wearer_id,target,current,change in pending:
-                    replace_wearer_contracts(c,wearer_id,target,now)
-                    emit(c,cid,'wearer',wearer_id,'利用契約再同期',user,dict(
-                        before_contract_ids=current,after_contract_ids=target,
-                        before_contracts=change['before_contracts'],after_contracts=change['after_contracts'],
-                    ))
-                if pending:
-                    emit(c,cid,'customer',cid,'利用契約再同期',user,dict(
-                        changed_count=changed_count,unchanged_count=unchanged_count,
-                        added_links=added_links,removed_links=removed_links,total_wearers=len(wearers),
-                    ))
-                c.commit()
-        except Exception:
-            if not dry_run:c.rollback()
-            raise
-    return dict(
-        ok=True,dry_run=dry_run,total_wearers=changed_count+unchanged_count,
-        changed_count=changed_count,unchanged_count=unchanged_count,
-        added_links=added_links,removed_links=removed_links,
-        changes=changes,changes_truncated=changed_count>len(changes),
-    )

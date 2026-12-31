@@ -128,11 +128,12 @@ function optionNames(document) {
 
 ;(async () => {
   const ctx = await boot()
-  const { $, document } = ctx
+  const { $, document, window } = ctx
 
-  document.querySelector('[data-select-wearer="7"]').click()
+  $('#create').click()
   await settle()
-  document.querySelector('#uniforms-wearer-actions [data-edit-wearer="7"]').click()
+  $('[name=department]').value = '営業部'
+  $('[name=department]').dispatchEvent(new window.Event('input', { bubbles: true }))
   await settle()
   assert.ok($('#wearer-contract-btn'), '契約選択ボタンがある')
   assert.strictEqual($('#wearer-contract-pop').hidden, true)
@@ -146,9 +147,7 @@ function optionNames(document) {
   $('#editor-close').click()
   await settle()
 
-  document.querySelector('[data-select-wearer="8"]').click()
-  await settle()
-  document.querySelector('#uniforms-wearer-actions [data-edit-wearer="8"]').click()
+  $('#create').click()
   await settle()
   $('#wearer-contract-btn').click()
   await settle()
@@ -156,8 +155,6 @@ function optionNames(document) {
   assert.ok(unsetNames.some((name) => name.includes('営業レンタル')), unsetNames.join(','))
   assert.ok(unsetNames.some((name) => name.includes('総務レンタル')), unsetNames.join(','))
   assert.ok(!unsetNames.some((name) => name.includes('拠点コピー')), unsetNames.join(','))
-  const selected = [...document.querySelectorAll('#wearer-contracts input[name=contract_ids]:checked')].map((el) => el.value)
-  assert.ok(selected.includes('12'), selected.join(','))
 
   console.log('ok')
 })().catch((err) => {

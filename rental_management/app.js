@@ -3158,13 +3158,11 @@
     const panel = $('#wearers-roster-panel');
     const excel = $('#wearer-roster-excel');
     const feesExcel = $('#wearer-roster-fees-excel');
-    const syncBtn = $('#wearer-contract-sync');
     const pagination = document.querySelector('.wearers-list .pagination');
     if (split) split.hidden = rosterPage;
     if (panel) panel.hidden = !rosterPage;
     if (excel) excel.hidden = !rosterPage;
     if (feesExcel) feesExcel.hidden = !rosterPage;
-    if (syncBtn) syncBtn.hidden = !rosterPage || !catalog.canWrite;
     if (pagination) pagination.hidden = rosterPage;
     syncWearerRosterBatchBar();
   }
@@ -5749,13 +5747,16 @@
       });
     }
     if (editor.entity === 'wearer') {
-      $('[name=site_id]').innerHTML = '<option value="">拠点未指定</option>' + options(catalog.sites.filter((s) => s.customer_id === customer));
+      const siteField = $('[name=site_id]');
       editor.selectedContracts = editor.row?.customer_id === customer ? (editor.row.contract_ids || []) : [];
-      await loadWearerContracts();
-      const keptSite = editor.row
-        ? (editor.row.site_id || '')
-        : (wearerSiteId && wearerSiteId !== WEARER_UNASSIGNED_SITE ? wearerSiteId : '');
-      $('[name=site_id]').value = keptSite;
+      if (siteField && siteField.tagName === 'SELECT') {
+        siteField.innerHTML = '<option value="">拠点未指定</option>' + options(catalog.sites.filter((s) => s.customer_id === customer));
+        await loadWearerContracts();
+        const keptSite = editor.row
+          ? (editor.row.site_id || '')
+          : (wearerSiteId && wearerSiteId !== WEARER_UNASSIGNED_SITE ? wearerSiteId : '');
+        siteField.value = keptSite;
+      }
     }
     if (editor.entity === 'unit') {
       const productSelect = $('[name=customer_product_id]');
@@ -5824,14 +5825,21 @@
       const nameLabelPlaceholder = nameLabelEmpty ? '未確認' : '';
       const nameLabelButton = nameLabelEmpty ? '氏名と同じにする' : '氏名をコピー';
       const nameLabelHint = nameLabelEmpty ? '<small class="muted">未確認（空欄のまま保存できます）</small>' : '';
+      const lockAffiliation = !!(row && row.id);
+      const siteLabel = (catalog.sites.find((s) => s.id === r.site_id) || {}).name || (r.site_id ? String(r.site_id) : '拠点未指定');
+      const contractLabel = (r.contracts || []).map((k) => k.name).filter(Boolean).join('、') || '未選択';
       html = '<div class="fields">' + customerField(customer)
         + field('管理番号（任意）', 'employee_code', r.employee_code, 'text', 'maxlength="80"')
         + field('社員番号', 'staff_code', r.staff_code || '', 'text', 'maxlength="80"')
         + field('着用者名', 'name', r.name, 'text', 'required maxlength="100"')
         + field('フリガナ', 'kana', r.kana, 'text', 'maxlength="100"')
-        + '<label>拠点<select name="site_id"></select></label>'
-        + field('部署', 'department', r.department, 'text', 'maxlength="100"')
-        + '<div class="wide"><p>利用する契約（複数選択可）</p><div id="wearer-contracts"></div></div>'
+        + (lockAffiliation
+          ? '<p>拠点</p><p>' + esc(siteLabel) + '</p><input type="hidden" name="site_id" value="' + esc(r.site_id || '') + '">'
+            + '<p>部署</p><p>' + esc(r.department || '未設定') + '</p><input type="hidden" name="department" value="' + esc(r.department || '') + '">'
+            + '<div class="wide"><p>利用する契約</p><p>' + esc(contractLabel) + '</p></div>'
+          : '<label>拠点<select name="site_id"></select></label>'
+            + field('部署', 'department', r.department, 'text', 'maxlength="100"')
+            + '<div class="wide"><p>利用する契約（複数選択可）</p><div id="wearer-contracts"></div></div>')
         + '<label>在籍状態<select name="status">' + ['在籍', '休止', '退職'].map((x) => '<option>' + x + '</option>').join('') + '</select></label>'
         + field('開始日', 'service_start_date', wearerStartDateInputValue(r), 'date')
         + field('退職日', 'left_date', dateInputValue(r.left_date), 'date')
@@ -5839,6 +5847,7 @@
         + field('バーコードの色', 'barcode_color', r.barcode_color || '', 'text', 'maxlength="40" placeholder="空欄なら契約の初期値"')
         + field('ネームの色', 'name_color', r.name_color || '', 'text', 'maxlength="40" placeholder="空欄なら契約の初期値"')
         + '<label class="wide">ネームラベル出力名<div class="name-label-row"><input name="name_label" type="text" maxlength="100" value="' + nameLabelValue + '" placeholder="' + nameLabelPlaceholder + '"><button type="button" id="copy-name-label">' + nameLabelButton + '</button></div>' + nameLabelHint + '</label></div>'
+        + (lockAffiliation ? '<p class="muted">変更は異動から</p>' : '')
         + '<p class="muted">退職・休止に変更しても、貸与中の制服と履歴は残ります。返却待ちは概要で確認できます。</p>' + notes;
     }
     if (entity === 'unit') {
@@ -6030,7 +6039,13 @@
       }));
     }
     if (editor.entity === 'wearer') {
-      payload.contract_ids = editor.selectedContracts || editor.row?.contract_ids || [];
+      payload.contract_ids = editor.row?.id
+        ? (editor.row.contract_ids || [])
+        : (editor.selectedContracts || editor.row?.contract_ids || []);
+      if (editor.row?.id) {
+        payload.site_id = editor.row.site_id || '';
+        payload.department = editor.row.department || '';
+      }
     }
     if (editor.entity === 'unit') {
       const customKey = String(editor.row?.custom_item_key || '').trim();
@@ -6642,15 +6657,6 @@
   });
   $('#wearer-roster-fees-excel')?.addEventListener('click', () => {
     exportWearerRosterExcel({ includeFees: true }).catch(error);
-  });
-  $('#wearer-contract-sync')?.addEventListener('click', () => {
-    previewWearerContractSync().catch(error);
-  });
-  $('#wearer-contract-sync-close')?.addEventListener('click', () => {
-    $('#wearer-contract-sync-dialog')?.close();
-  });
-  $('#wearer-contract-sync-run')?.addEventListener('click', () => {
-    runWearerContractSync().catch(error);
   });
   $('#wearer-roster-dialog-close')?.addEventListener('click', () => {
     $('#wearer-roster-dialog')?.close();
@@ -7700,7 +7706,13 @@
       clearLegacyFiles();
       renderLegacyPreview();
       await refresh();
-      notice('着用者を' + (result.saved || 0) + '件取り込みました。');
+      const mismatches = Array.isArray(result.contract_mismatches) ? result.contract_mismatches : [];
+      let importNotice = '着用者を' + (result.saved || 0) + '件取り込みました。';
+      if (mismatches.length) {
+        importNotice += ' 拠点・部署に合わない契約：'
+          + mismatches.map((row) => (row.name || '') + '（' + ((row.contracts || []).join('、') || '契約') + '）').join('、');
+      }
+      notice(importNotice);
     } catch (e) {
       notice(e.message);
     } finally {
@@ -9617,90 +9629,6 @@
       idcodeBusy = false;
       renderIdcodePreview();
       restoreIdcodeBusyButtons();
-    }
-  }
-
-  let wearerContractSyncBusy = false;
-  let wearerContractSyncPreview = null;
-
-  function wearerContractSyncUrl() {
-    return '/api/rental/customers/' + encodeURIComponent(String(cid() || '')) + '/sync-wearer-contracts';
-  }
-
-  function contractSyncLines(names) {
-    const list = Array.isArray(names) ? names : [];
-    if (!list.length) return '<span class="roster-contract-line">未設定</span>';
-    return list.map((name) => `<span class="roster-contract-line">${esc(name)}</span>`).join('');
-  }
-
-  function renderWearerContractSyncPreview(result) {
-    wearerContractSyncPreview = result || null;
-    const summary = $('#wearer-contract-sync-summary');
-    const box = $('#wearer-contract-sync-changes');
-    const run = $('#wearer-contract-sync-run');
-    const total = Number(result?.total_wearers || 0);
-    const changed = Number(result?.changed_count || 0);
-    const added = Number(result?.added_links || 0);
-    const removed = Number(result?.removed_links || 0);
-    if (summary) {
-      summary.textContent = changed
-        ? ('対象' + total + '名中、' + changed + '名の利用契約を更新します（追加' + added + '件／削除' + removed + '件）')
-        : '変更が必要な着用者はいません。';
-    }
-    const rows = Array.isArray(result?.changes) ? result.changes : [];
-    if (box) {
-      box.innerHTML = rows.length
-        ? rows.map((row) => (
-          '<article class="wearer-contract-sync-change">'
-          + '<h3>' + esc(row.name || '') + '</h3>'
-          + '<p class="muted">' + esc(row.department || '部署未設定') + '</p>'
-          + '<div class="wearer-contract-sync-cols">'
-          + '<div><strong>変更前</strong>' + contractSyncLines(row.before_contracts) + '</div>'
-          + '<div class="wearer-contract-sync-arrow" aria-hidden="true">→</div>'
-          + '<div><strong>変更後</strong>' + contractSyncLines(row.after_contracts) + '</div>'
-          + '</div></article>'
-        )).join('')
-        : '';
-      if (result?.changes_truncated) {
-        box.innerHTML += '<p class="muted">変更がある着用者のうち、先頭' + rows.length + '名だけ表示しています。</p>';
-      }
-    }
-    if (run) {
-      run.hidden = !changed;
-      run.disabled = !changed || wearerContractSyncBusy;
-    }
-  }
-
-  async function previewWearerContractSync() {
-    if (!catalog.canWrite || !cid() || wearerContractSyncBusy) return;
-    wearerContractSyncBusy = true;
-    try {
-      const result = await api(wearerContractSyncUrl(), { dry_run: true });
-      renderWearerContractSyncPreview(result);
-      $('#wearer-contract-sync-dialog')?.showModal();
-    } finally {
-      wearerContractSyncBusy = false;
-      const run = $('#wearer-contract-sync-run');
-      if (run && wearerContractSyncPreview) {
-        run.disabled = !Number(wearerContractSyncPreview.changed_count || 0);
-      }
-    }
-  }
-
-  async function runWearerContractSync() {
-    if (!catalog.canWrite || !cid() || wearerContractSyncBusy) return;
-    if (!Number(wearerContractSyncPreview?.changed_count || 0)) return;
-    wearerContractSyncBusy = true;
-    const run = $('#wearer-contract-sync-run');
-    if (run) run.disabled = true;
-    try {
-      const result = await api(wearerContractSyncUrl(), { dry_run: false });
-      $('#wearer-contract-sync-dialog')?.close();
-      wearerContractSyncPreview = null;
-      await refresh();
-      notice('利用契約を再同期しました（更新' + (result.changed_count || 0) + '名／追加' + (result.added_links || 0) + '件／削除' + (result.removed_links || 0) + '件）。');
-    } finally {
-      wearerContractSyncBusy = false;
     }
   }
 

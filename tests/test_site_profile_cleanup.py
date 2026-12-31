@@ -216,7 +216,7 @@ class SourceHooksTest(unittest.TestCase):
         self.assertNotIn('tradeTypes', js)
         self.assertNotIn('org-delivery-bulk', orgjs)
         self.assertIn('bulk_site_profile', js)
-        self.assertIn('20261231_sidebar_ui', server)
+        self.assertIn('20261231_wearer_contract_lock', server)
         self.assertIn('customer-directory.js', server)
         self.assertIn('customer-directory.js?v=20261231_sidebar_ui', html)
         self.assertIn('wearer_site_id', (ROOT / 'rental_management/service.py').read_text(encoding='utf-8'))

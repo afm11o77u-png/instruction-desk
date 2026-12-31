@@ -158,7 +158,7 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_all_category_summary'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_wearer_contract_lock'))
   assert.ok(CSS.includes('.qty-mark-over'))
   assert.ok(CSS.includes('.qty-mark-under'))
   assert.ok(!APP.includes('qty_flag'))

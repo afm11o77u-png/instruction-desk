@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261231_all_category_summary">
+  <link rel="stylesheet" href="/rental/style.css?v=20261231_wearer_contract_lock">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261228_factory_flags">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -350,7 +350,6 @@
             <label>状態<select id="status"></select></label>
             <button id="wearer-roster-excel" type="button" hidden>Excel出力</button>
             <button id="wearer-roster-fees-excel" type="button" hidden>料金付きExcel出力</button>
-            <button id="wearer-contract-sync" type="button" hidden>利用契約を再同期</button>
             <span id="result-count" role="status"></span>
           </div>
           <section id="barcode-transfer-panel" class="barcode-transfer-panel" hidden>
@@ -800,20 +799,6 @@
     </div>
   </dialog>
 
-  <dialog id="wearer-contract-sync-dialog" aria-labelledby="wearer-contract-sync-title">
-    <div class="dialog-header">
-      <h2 id="wearer-contract-sync-title">利用契約を再同期</h2>
-      <button id="wearer-contract-sync-close" type="button">閉じる</button>
-    </div>
-    <div id="wearer-contract-sync-body">
-      <p id="wearer-contract-sync-summary"></p>
-      <div id="wearer-contract-sync-changes"></div>
-    </div>
-    <div class="dialog-footer">
-      <button id="wearer-contract-sync-run" class="primary" type="button">再同期を実行</button>
-    </div>
-  </dialog>
-
   <dialog id="wearer-reset-dialog" aria-labelledby="wearer-reset-title">
     <div class="dialog-header">
       <h2 id="wearer-reset-title">着用者・バーコード・貸与を全消去</h2>
@@ -877,7 +862,7 @@
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261222_sync_wearer_contracts"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
-  <script src="/rental/app.js?v=20261231_all_category_summary"></script>
+  <script src="/rental/app.js?v=20261231_wearer_contract_lock"></script>
   <script src="/workspace-switcher.js?v=20261231_sidebar_ui"></script>
   <script src="/view-as-banner.js"></script>
 </body>
