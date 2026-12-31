@@ -1543,7 +1543,7 @@ def _open_duplicate(conn, barcode, direction):
 
 def _insert_record(conn, user, found, kind, now, scope_level='', category=''):
     level = scope_level if scope_level in SCOPE_LEVELS else ''
-    saved_category = _text(category) if kind == '入荷' and _text(category) in GROUP_CATEGORIES else ''
+    saved_category = _text(category) if kind in DIRECTIONS and _text(category) in GROUP_CATEGORIES else ''
     cur = conn.execute(
         'INSERT INTO records(barcode,direction,recorded_at,user_id,user_name,customer_id,customer_name,wearer_name,product_name,size,site_name,site_id,department,scope_level,category,cancelled,confirmed) '
         'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,0)',
@@ -2032,7 +2032,7 @@ def _record_outbound(path, user, found, now=None):
             conn.execute('COMMIT')
             return payload
         try:
-            row = _insert_record(conn, user, found, '出荷', now)
+            row = _insert_record(conn, user, found, '出荷', now, category=found.get('category') or '')
         except sqlite3.IntegrityError:
             existing = _open_duplicate(conn, found['barcode'], '出荷')
             if not existing:

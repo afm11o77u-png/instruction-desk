@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261231_rental_lease">
+  <link rel="stylesheet" href="/rental/style.css?v=20261231_data_view">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261228_factory_flags">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -31,6 +31,7 @@
           <a data-tab="uniforms" href="/rental/uniforms">バーコード発行</a>
           <a data-tab="transfers" href="/rental/transfer-schedules">異動一覧</a>
           <a data-tab="rental_fees" href="/rental/rental-fees">レンタル料金</a>
+          <a data-tab="delivery_view" href="/rental/data-view">データ閲覧</a>
         </div>
         <a id="menu-legacy-import" href="#legacy-import" hidden>データ取込</a>
       </nav>
@@ -208,6 +209,44 @@
             </table>
           </div>
           <div id="rental-fees-totals" class="rental-fees-totals"></div>
+          <p class="rental-fees-data-view"><a id="rental-fees-data-view" href="/rental/data-view">同じ顧客・同じ月のデータ閲覧</a></p>
+        </section>
+
+        <section id="delivery-view" hidden>
+          <div class="section-title">
+            <div>
+              <h2>データ閲覧</h2>
+            </div>
+          </div>
+          <div class="delivery-view-toolbar">
+            <div class="delivery-view-toggle" role="group" aria-label="区分">
+              <button type="button" data-delivery-service="all" aria-pressed="true">すべて</button>
+              <button type="button" data-delivery-service="レンタル" aria-pressed="false">レンタル</button>
+              <button type="button" data-delivery-service="リース" aria-pressed="false">リース</button>
+              <button type="button" data-delivery-service="CL" aria-pressed="false">CL</button>
+            </div>
+            <div id="delivery-view-site-wrap" class="structure-category-wrap">
+              <button type="button" id="delivery-view-site-btn" class="structure-category-btn" aria-haspopup="listbox" aria-expanded="false">拠点：すべて ▾</button>
+              <div id="delivery-view-site-pop" class="structure-category-pop" hidden>
+                <input id="delivery-view-site-search" type="search" placeholder="拠点を検索" autocomplete="off">
+                <div id="delivery-view-site-options" role="listbox" aria-label="拠点一覧"></div>
+              </div>
+            </div>
+            <label>対象月
+              <input id="delivery-view-month" type="month">
+            </label>
+            <div class="delivery-view-toggle" role="group" aria-label="表示">
+              <button type="button" data-delivery-view="product" aria-pressed="true">商品別</button>
+              <button type="button" data-delivery-view="person" aria-pressed="false">個人別</button>
+            </div>
+            <button type="button" id="delivery-view-excel">Excel出力</button>
+          </div>
+          <div class="table-wrap delivery-view-wrap">
+            <table class="delivery-view-table" id="delivery-view-table">
+              <thead id="delivery-view-head"></thead>
+              <tbody id="delivery-view-rows"></tbody>
+            </table>
+          </div>
         </section>
 
         <section id="home">
@@ -728,7 +767,7 @@
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261222_sync_wearer_contracts"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
-  <script src="/rental/app.js?v=20261231_merge_category_fees"></script>
+  <script src="/rental/app.js?v=20261231_data_view"></script>
   <script src="/workspace-switcher.js?v=20261230_ga_subcontractors"></script>
   <script src="/view-as-banner.js"></script>
 </body>

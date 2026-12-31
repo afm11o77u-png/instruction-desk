@@ -11,6 +11,7 @@
     if (/^\/rental\/transfer-schedules\/?$/.test(location.pathname)) return 'transfer_schedules';
     if (/^\/rental\/transfers\/?$/.test(location.pathname)) return 'transfers';
     if (/^\/rental\/rental-fees\/?$/.test(location.pathname)) return 'rental_fees';
+    if (/^\/rental\/data-view\/?$/.test(location.pathname)) return 'delivery_view';
     return 'overview';
   }
   let pageMode = pageModeFromLocation();
@@ -130,6 +131,11 @@
   let rentalFeesMonth = '';
   let rentalFeesSiteId = 'all';
   let rentalFeesOpenRows = new Set();
+  let deliveryViewState = null;
+  let deliveryViewMonth = '';
+  let deliveryViewSiteId = 'all';
+  let deliveryViewService = 'all';
+  let deliveryViewMode = 'product';
   let uniformsWearerSort = { key: '', dir: '' };
   let uniformsLoanSort = { key: '', dir: '' };
   let rosterSort = { key: '', dir: '' };
@@ -143,6 +149,7 @@
     transfer_schedules: '異動予定',
     transfers: '異動一覧',
     rental_fees: 'レンタル料金',
+    delivery_view: 'データ閲覧',
     wearers: '着用者台帳',
     units: '制服個体台帳',
     loans: '貸与・着用登録'
@@ -154,7 +161,8 @@
     wearers_roster: '着用者ごとの使用中制服をサイズ表形式で確認し、Excel出力できます。',
     transfer_schedules: 'まだ反映していない異動予定を、閲覧できる顧客分表示します。',
     transfers: '反映済みで取り消していない異動を、閲覧できる顧客分表示します。',
-    rental_fees: '部署とレンタル・リース契約ごとの月額、対象月の日割り、合計と消費税を確認します。'
+    rental_fees: '部署とレンタル・リース契約ごとの月額、対象月の日割り、合計と消費税を確認します。',
+    delivery_view: ''
   };
   function isWearerWorkspace() {
     return pageMode === 'uniforms' || pageMode === 'wearers';
@@ -168,11 +176,22 @@
   function isRentalFeesPage() {
     return pageMode === 'rental_fees';
   }
+  function isDeliveryViewPage() {
+    return pageMode === 'delivery_view';
+  }
+  function isCustomerSidePage() {
+    return isRentalFeesPage() || isDeliveryViewPage();
+  }
+  function monthFromLocation() {
+    const raw = new URLSearchParams(location.search).get('month');
+    return raw && /^\d{4}-\d{2}$/.test(raw) ? raw : '';
+  }
   function defaultTab() {
     if (pageMode === 'uniforms') return 'uniforms';
     if (pageMode === 'wearers') return 'wearers_roster';
     if (pageMode === 'transfer_schedules' || pageMode === 'transfers') return 'transfers';
     if (pageMode === 'rental_fees') return 'rental_fees';
+    if (pageMode === 'delivery_view') return 'delivery_view';
     return 'home';
   }
   function normalizeTab(next) {
@@ -180,6 +199,7 @@
     if (pageMode === 'wearers') return 'wearers_roster';
     if (pageMode === 'transfer_schedules' || pageMode === 'transfers') return 'transfers';
     if (pageMode === 'rental_fees') return 'rental_fees';
+    if (pageMode === 'delivery_view') return 'delivery_view';
     return next === 'home' ? next : defaultTab();
   }
   function ledgerEntity() {
@@ -647,12 +667,14 @@
         : pageMode === 'transfer_schedules' ? '/rental/transfer-schedules'
         : pageMode === 'transfers' ? '/rental/transfers'
         : pageMode === 'rental_fees' ? '/rental/rental-fees'
+        : pageMode === 'delivery_view' ? '/rental/data-view'
         : '/rental',
       location.origin
     );
     if (selectedCustomerId && !isTransferPage()) {
       url.searchParams.set('customer_id', String(selectedCustomerId));
-      if (!isWearerWorkspace() && !isRentalFeesPage()) url.searchParams.set('tab', tab);
+      if (!isWearerWorkspace() && !isCustomerSidePage()) url.searchParams.set('tab', tab);
+      if (isDeliveryViewPage() && deliveryViewMonth) url.searchParams.set('month', deliveryViewMonth);
     }
     const next = url.pathname + url.search + (showImport() ? '#legacy-import' : '');
     const current = location.pathname + location.search + location.hash;
@@ -670,6 +692,7 @@
     if (pageMode === 'wearers') return { customerId, tab: 'wearers_roster', importing };
     if (pageMode === 'transfer_schedules' || pageMode === 'transfers') return { customerId: null, tab: 'transfers', importing: false };
     if (pageMode === 'rental_fees') return { customerId, tab: 'rental_fees', importing };
+    if (pageMode === 'delivery_view') return { customerId, tab: 'delivery_view', importing };
     return { customerId, tab: normalizeTab(q.get('tab') || defaultTab()), importing };
   }
 
@@ -1474,7 +1497,7 @@
   function syncSharedContractLink() {
     const link = $('#shared-contracts-open');
     if (!link) return;
-    link.hidden = pageMode === 'uniforms' || isRentalFeesPage() || !catalog.canWrite || !selectedCustomerId;
+    link.hidden = pageMode === 'uniforms' || isCustomerSidePage() || !catalog.canWrite || !selectedCustomerId;
     link.href = sharedContractUrl();
   }
 
@@ -1607,11 +1630,16 @@
     const roster = document.querySelector('.rental-menu [data-tab="wearers_roster"]');
     const transfers = document.querySelector('.rental-menu [data-tab="transfers"]');
     const rentalFees = document.querySelector('.rental-menu [data-tab="rental_fees"]');
+    const deliveryView = document.querySelector('.rental-menu [data-tab="delivery_view"]');
     if (home) home.setAttribute('href', id ? `/rental?customer_id=${id}&tab=home` : '/rental');
     if (uniforms) uniforms.setAttribute('href', id ? `/rental/uniforms?customer_id=${id}` : '/rental/uniforms');
     if (roster) roster.setAttribute('href', id ? `/rental/wearers?customer_id=${id}` : '/rental/wearers');
     if (transfers) transfers.setAttribute('href', '/rental/transfer-schedules');
     if (rentalFees) rentalFees.setAttribute('href', id ? `/rental/rental-fees?customer_id=${id}` : '/rental/rental-fees');
+    if (deliveryView) {
+      const month = deliveryViewMonth || rentalFeesMonth || monthFromLocation() || currentMonthValue();
+      deliveryView.setAttribute('href', id ? `/rental/data-view?customer_id=${id}&month=${month}` : '/rental/data-view');
+    }
     const legacy = $('#menu-legacy-import');
     if (legacy) legacy.setAttribute('href', legacyImportHref());
   }
@@ -1670,6 +1698,7 @@
   function syncPageIdentity() {
     const h1 = document.querySelector('.page-title h1');
     const lead = document.querySelector('.page-title > div > p:not(.eyebrow)');
+    if (lead) lead.hidden = false;
     if (pageMode === 'overview') {
       document.title = overviewIdentity.title;
       if (h1) h1.textContent = overviewIdentity.heading;
@@ -1698,6 +1727,15 @@
       document.title = 'レンタル料金 | 指示書デスク';
       if (h1) h1.textContent = 'レンタル料金';
       if (lead) lead.textContent = descriptions.rental_fees;
+      return;
+    }
+    if (pageMode === 'delivery_view') {
+      document.title = 'データ閲覧 | 指示書デスク';
+      if (h1) h1.textContent = 'データ閲覧';
+      if (lead) {
+        lead.textContent = '';
+        lead.hidden = true;
+      }
       return;
     }
     document.title = 'バーコード発行 | 指示書デスク';
@@ -1965,6 +2003,7 @@
     const rosterPage = pageMode === 'wearers';
     const transferPage = isTransferPage();
     const rentalFeesPage = isRentalFeesPage();
+    const deliveryViewPage = isDeliveryViewPage();
     const wearerWorkspace = uniformsPage || rosterPage;
     const transferBox = $('#transfer-workspace');
     if (transferBox) transferBox.hidden = !transferPage || importing;
@@ -2010,11 +2049,14 @@
       if (active) b.setAttribute('aria-current', 'page');
       else b.removeAttribute('aria-current');
     });
-    const showHome = hasCustomer && !wearerWorkspace && !transferPage && !rentalFeesPage && tab === 'home';
-    const showLedger = hasCustomer && !transferPage && !rentalFeesPage && (wearerWorkspace || tab !== 'home');
+    const showHome = hasCustomer && !wearerWorkspace && !transferPage && !rentalFeesPage && !deliveryViewPage && tab === 'home';
+    const showLedger = hasCustomer && !transferPage && !rentalFeesPage && !deliveryViewPage && (wearerWorkspace || tab !== 'home');
     syncExchangePendingPanel();
     const rentalFeesBox = $('#rental-fees');
     if (rentalFeesBox) rentalFeesBox.hidden = !hasCustomer || !rentalFeesPage;
+    const deliveryViewBox = $('#delivery-view');
+    if (deliveryViewBox) deliveryViewBox.hidden = !hasCustomer || !deliveryViewPage;
+    syncRentalFeesDataViewLink();
     $('#home').hidden = !showHome;
     $('#ledger').hidden = !showLedger;
     if (showLedger) {
@@ -2041,6 +2083,7 @@
     syncWearerSitePicker();
     syncWearerDepartmentPicker();
     syncRentalFeesSitePicker();
+    syncDeliveryViewSitePicker();
   }
 
   async function refresh() {
@@ -2060,6 +2103,12 @@
       if (isRentalFeesPage()) {
         takeBootHomeSummary(null);
         if (selectedCustomerId) await refreshRentalFees(current);
+        await structureJob;
+        return;
+      }
+      if (isDeliveryViewPage()) {
+        takeBootHomeSummary(null);
+        if (selectedCustomerId) await refreshDeliveryView(current);
         await structureJob;
         return;
       }
@@ -2191,6 +2240,10 @@
     rentalFeesSiteId = 'all';
     const feesPop = $('#rental-fees-site-pop');
     if (feesPop) feesPop.hidden = true;
+    deliveryViewSiteId = 'all';
+    deliveryViewService = 'all';
+    const deliveryPop = $('#delivery-view-site-pop');
+    if (deliveryPop) deliveryPop.hidden = true;
     if (tab === 'uniforms' || tab === 'wearers_roster') {
       assignDefaultWearerSite();
       wearerListDefaultsPending = true;
@@ -2247,10 +2300,13 @@
   }
 
   function switchPageMode(nextMode) {
-    const next = nextMode === 'uniforms' || nextMode === 'wearers' || nextMode === 'transfer_schedules' || nextMode === 'transfers' || nextMode === 'rental_fees'
+    const next = nextMode === 'uniforms' || nextMode === 'wearers' || nextMode === 'transfer_schedules' || nextMode === 'transfers' || nextMode === 'rental_fees' || nextMode === 'delivery_view'
       ? nextMode
       : 'overview';
     const modeChanged = pageMode !== next;
+    if (next === 'delivery_view') {
+      deliveryViewMonth = rentalFeesMonth || deliveryViewMonth || monthFromLocation() || currentMonthValue();
+    }
     pageMode = next;
     tab = defaultTab();
     importOpen = false;
@@ -3468,6 +3524,212 @@
     totals.innerHTML = '<div><dt>税抜合計</dt><dd id="rental-fees-subtotal">' + esc(yen(rentalFeesState?.subtotal || 0)) + '</dd></div>'
       + '<div><dt>消費税</dt><dd id="rental-fees-tax">' + esc(yen(rentalFeesState?.tax || 0)) + '</dd></div>'
       + '<div><dt>税込合計</dt><dd id="rental-fees-total">' + esc(yen(rentalFeesState?.total || 0)) + '</dd></div>';
+    syncRentalFeesDataViewLink();
+  }
+
+  function syncRentalFeesDataViewLink() {
+    const link = $('#rental-fees-data-view');
+    if (!link) return;
+    const id = selectedCustomerId;
+    const month = rentalFeesMonth || $('#rental-fees-month')?.value || currentMonthValue();
+    link.setAttribute('href', id ? `/rental/data-view?customer_id=${id}&month=${month}` : '/rental/data-view');
+  }
+
+  function deliveryViewCountCell(value) {
+    const n = Number(value || 0);
+    return n ? String(n) : '';
+  }
+
+  function deliveryViewDayCells(counts) {
+    return (counts || []).map((n) => '<td class="dv-day">' + esc(deliveryViewCountCell(n)) + '</td>').join('');
+  }
+
+  function deliveryViewSiteChoices() {
+    const choices = [{ id: 'all', name: 'すべて' }];
+    customerSites().forEach((s) => choices.push({ id: String(s.id), name: s.name || '' }));
+    if (Number(deliveryViewState?.site_unassigned || 0) >= 1) {
+      choices.push({ id: WEARER_UNASSIGNED_SITE, name: '拠点未設定' });
+    }
+    return choices;
+  }
+
+  function deliveryViewSiteButtonName() {
+    const choice = deliveryViewSiteChoices().find((c) => c.id === deliveryViewSiteId);
+    if (choice) return choice.name || 'すべて';
+    if (deliveryViewSiteId === WEARER_UNASSIGNED_SITE) return '拠点未設定';
+    const site = customerSites().find((s) => String(s.id) === deliveryViewSiteId);
+    if (site) return site.name || '拠点';
+    return 'すべて';
+  }
+
+  function syncDeliveryViewSitePicker() {
+    const wrap = $('#delivery-view-site-wrap');
+    const btn = $('#delivery-view-site-btn');
+    const pop = $('#delivery-view-site-pop');
+    if (!wrap) return;
+    const show = isDeliveryViewPage() && !!selectedCustomerId && !$('#delivery-view').hidden;
+    wrap.hidden = !show;
+    if (!show) {
+      if (pop) pop.hidden = true;
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    if (btn) {
+      btn.textContent = '拠点：' + deliveryViewSiteButtonName() + ' ▾';
+      btn.setAttribute('aria-expanded', pop && !pop.hidden ? 'true' : 'false');
+    }
+  }
+
+  function renderDeliveryViewSiteOptions() {
+    const box = $('#delivery-view-site-options');
+    const input = $('#delivery-view-site-search');
+    if (!box) return;
+    const term = normalize(input?.value || '');
+    const choices = deliveryViewSiteChoices().filter((c) => !term || normalize(c.name).includes(term));
+    box.innerHTML = choices.length
+      ? choices.map((c) =>
+        `<div role="option" data-delivery-view-site="${esc(c.id)}" aria-selected="${c.id === deliveryViewSiteId}">${esc(c.name)}</div>`
+      ).join('')
+      : '<div class="customer-no-match" role="status">一致する拠点がありません</div>';
+  }
+
+  function setDeliveryViewSitePop(open) {
+    const pop = $('#delivery-view-site-pop');
+    const btn = $('#delivery-view-site-btn');
+    if (!pop) return;
+    pop.hidden = !open;
+    if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+      const search = $('#delivery-view-site-search');
+      if (search) search.value = '';
+      renderDeliveryViewSiteOptions();
+      search?.focus();
+    }
+  }
+
+  function selectDeliveryViewSite(nextId) {
+    const next = nextId || 'all';
+    if (next === deliveryViewSiteId) return;
+    deliveryViewSiteId = next;
+    syncDeliveryViewSitePicker();
+    refresh().catch(error);
+  }
+
+  function syncDeliveryViewToggles() {
+    document.querySelectorAll('[data-delivery-service]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', btn.getAttribute('data-delivery-service') === deliveryViewService ? 'true' : 'false');
+    });
+    document.querySelectorAll('[data-delivery-view]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', btn.getAttribute('data-delivery-view') === deliveryViewMode ? 'true' : 'false');
+    });
+  }
+
+  async function refreshDeliveryView(current) {
+    if (!deliveryViewMonth) deliveryViewMonth = monthFromLocation() || currentMonthValue();
+    const monthInput = $('#delivery-view-month');
+    if (monthInput && !monthInput.value) monthInput.value = deliveryViewMonth;
+    if (monthInput && monthInput.value) deliveryViewMonth = monthInput.value;
+    const query = new URLSearchParams({
+      customer_id: String(cid()),
+      month: deliveryViewMonth,
+      service_type: deliveryViewService
+    });
+    if (deliveryViewSiteId && deliveryViewSiteId !== 'all') query.set('site_id', deliveryViewSiteId);
+    const result = await api('/api/rental/delivery_view?' + query);
+    if (current !== ticket) return;
+    deliveryViewState = result;
+    deliveryViewMonth = result.month || deliveryViewMonth;
+    if (result.site_id) deliveryViewSiteId = result.site_id;
+    if (result.service_type) deliveryViewService = result.service_type;
+    renderDeliveryView();
+    syncUrl('replace');
+  }
+
+  function renderDeliveryView() {
+    const monthInput = $('#delivery-view-month');
+    const head = $('#delivery-view-head');
+    const body = $('#delivery-view-rows');
+    const table = $('#delivery-view-table');
+    if (!head || !body || !table) return;
+    if (monthInput) monthInput.value = deliveryViewMonth || currentMonthValue();
+    syncDeliveryViewSitePicker();
+    syncDeliveryViewToggles();
+    const days = deliveryViewState?.days || [];
+    const person = deliveryViewMode === 'person';
+    table.classList.toggle('is-person', person);
+    if (person) {
+      head.innerHTML = '<tr><th class="dv-dept">部署</th><th class="dv-wearer">着用者</th><th class="dv-product">商品</th>'
+        + days.map((d) => '<th class="dv-day">' + esc(String(d)) + '</th>').join('')
+        + '<th>合計</th></tr>';
+    } else {
+      head.innerHTML = '<tr><th class="dv-name">商品</th>'
+        + days.map((d) => '<th class="dv-day">' + esc(String(d)) + '</th>').join('')
+        + '<th>合計</th></tr>';
+    }
+    const rows = [];
+    if (person) {
+      (deliveryViewState?.person_groups || []).forEach((group) => {
+        rows.push('<tr class="dv-dept-row"><td class="dv-dept">' + esc(group.department || '') + '</td><td class="dv-wearer"></td><td class="dv-product"></td>'
+          + days.map(() => '<td class="dv-day"></td>').join('') + '<td></td></tr>');
+        (group.wearers || []).forEach((wearer) => {
+          rows.push('<tr class="dv-wearer-row"><td class="dv-dept"></td><td class="dv-wearer">' + esc(wearer.wearer_label || '') + '</td><td class="dv-product"></td>'
+            + days.map(() => '<td class="dv-day"></td>').join('') + '<td></td></tr>');
+          (wearer.products || []).forEach((product) => {
+            rows.push('<tr><td class="dv-dept"></td><td class="dv-wearer"></td><td class="dv-product">' + esc(product.product_name || '') + '</td>'
+              + deliveryViewDayCells(product.counts) + '<td>' + esc(String(product.total || 0)) + '</td></tr>');
+          });
+          rows.push('<tr class="dv-total-row"><td class="dv-dept"></td><td class="dv-wearer"></td><td class="dv-product">個人合計</td>'
+            + deliveryViewDayCells(wearer.counts) + '<td>' + esc(String(wearer.total || 0)) + '</td></tr>');
+        });
+        rows.push('<tr class="dv-total-row"><td class="dv-dept"></td><td class="dv-wearer"></td><td class="dv-product">部署合計</td>'
+          + deliveryViewDayCells(group.counts) + '<td>' + esc(String(group.total || 0)) + '</td></tr>');
+      });
+      rows.push('<tr class="dv-total-row"><td class="dv-dept"></td><td class="dv-wearer"></td><td class="dv-product">日別合計</td>'
+        + deliveryViewDayCells(deliveryViewState?.daily_totals) + '<td>' + esc(String(deliveryViewState?.grand_total || 0)) + '</td></tr>');
+    } else {
+      (deliveryViewState?.product_rows || []).forEach((product) => {
+        rows.push('<tr><td class="dv-name">' + esc(product.product_name || '') + '</td>'
+          + deliveryViewDayCells(product.counts) + '<td>' + esc(String(product.total || 0)) + '</td></tr>');
+      });
+      rows.push('<tr class="dv-total-row"><td class="dv-name">日別合計</td>'
+        + deliveryViewDayCells(deliveryViewState?.daily_totals) + '<td>' + esc(String(deliveryViewState?.grand_total || 0)) + '</td></tr>');
+    }
+    if (!(person ? (deliveryViewState?.person_groups || []).length : (deliveryViewState?.product_rows || []).length)) {
+      const span = (person ? 3 : 1) + days.length + 1;
+      body.innerHTML = '<tr><td class="empty" colspan="' + span + '">この月の確定済み出荷はありません。</td></tr>';
+      return;
+    }
+    body.innerHTML = rows.join('');
+  }
+
+  async function downloadDeliveryViewExcel() {
+    if (!selectedCustomerId) return;
+    const query = new URLSearchParams({
+      customer_id: String(cid()),
+      month: deliveryViewMonth || currentMonthValue(),
+      service_type: deliveryViewService,
+      view: deliveryViewMode
+    });
+    if (deliveryViewSiteId && deliveryViewSiteId !== 'all') query.set('site_id', deliveryViewSiteId);
+    const response = await fetch('/api/rental/delivery_view.xlsx?' + query, { cache: 'no-store' });
+    if (!response.ok) {
+      let message = 'Excelを出力できませんでした。';
+      try {
+        const result = await response.json();
+        if (result && result.error) message = result.error;
+      } catch (e) {}
+      throw Error(message);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const customer = selectedCustomer();
+    a.href = url;
+    a.download = ((customer && customer.name) || '顧客') + '_' + (deliveryViewMonth || '') + '_納品実績.xlsx';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   }
 
   function rentalFeesRowMembers(row) {
@@ -5637,7 +5899,7 @@
     e.preventDefault();
     openLegacyImport();
   });
-  document.querySelectorAll('.rental-menu a[data-tab="home"], .rental-menu a[data-tab="uniforms"], .rental-menu a[data-tab="wearers_roster"], .rental-menu a[data-tab="transfers"], .rental-menu a[data-tab="rental_fees"]').forEach((link) => {
+  document.querySelectorAll('.rental-menu a[data-tab="home"], .rental-menu a[data-tab="uniforms"], .rental-menu a[data-tab="wearers_roster"], .rental-menu a[data-tab="transfers"], .rental-menu a[data-tab="rental_fees"], .rental-menu a[data-tab="delivery_view"]').forEach((link) => {
     link.addEventListener('click', (e) => {
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       e.preventDefault();
@@ -5647,13 +5909,38 @@
           : tabName === 'wearers_roster' ? 'wearers'
           : tabName === 'transfers' ? 'transfer_schedules'
           : tabName === 'rental_fees' ? 'rental_fees'
+          : tabName === 'delivery_view' ? 'delivery_view'
           : 'overview'
       );
     });
   });
   $('#rental-fees-month')?.addEventListener('change', () => {
     rentalFeesMonth = $('#rental-fees-month').value || currentMonthValue();
+    syncRentalFeesDataViewLink();
     refresh().catch(error);
+  });
+  $('#delivery-view-month')?.addEventListener('change', () => {
+    deliveryViewMonth = $('#delivery-view-month').value || currentMonthValue();
+    refresh().catch(error);
+  });
+  $('#delivery-view-excel')?.addEventListener('click', () => {
+    downloadDeliveryViewExcel().catch(error);
+  });
+  document.querySelectorAll('[data-delivery-service]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.getAttribute('data-delivery-service') || 'all';
+      if (next === deliveryViewService) return;
+      deliveryViewService = next;
+      refresh().catch(error);
+    });
+  });
+  document.querySelectorAll('[data-delivery-view]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.getAttribute('data-delivery-view') || 'product';
+      if (next === deliveryViewMode) return;
+      deliveryViewMode = next;
+      renderDeliveryView();
+    });
   });
   $('#rental-fees-divisor')?.addEventListener('change', () => {
     if (!catalog.canWrite) return;
@@ -6661,6 +6948,10 @@
 
   async function loadCatalog() {
     const intent = locationIntent();
+    if (isDeliveryViewPage()) {
+      const fromUrl = monthFromLocation();
+      if (fromUrl) deliveryViewMonth = fromUrl;
+    }
     const bootCustomerId = intent.customerId || readLastCustomerId();
     const catalogUrl = bootCustomerId
       ? '/api/rental/catalog?customer_id=' + encodeURIComponent(bootCustomerId) + '&include_summary=1'
@@ -6839,6 +7130,20 @@
     setRentalFeesSitePop(false);
     selectRentalFeesSite(next);
   });
+  $('#delivery-view-site-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const pop = $('#delivery-view-site-pop');
+    if (!pop) return;
+    setDeliveryViewSitePop(pop.hidden);
+  });
+  $('#delivery-view-site-search')?.addEventListener('input', () => renderDeliveryViewSiteOptions());
+  $('#delivery-view-site-options')?.addEventListener('click', (e) => {
+    const opt = e.target?.closest?.('[data-delivery-view-site]');
+    if (!opt) return;
+    const next = opt.getAttribute('data-delivery-view-site') || 'all';
+    setDeliveryViewSitePop(false);
+    selectDeliveryViewSite(next);
+  });
   $('#wearer-site-btn')?.addEventListener('click', (e) => {
     e.stopPropagation();
     const pop = $('#wearer-site-pop');
@@ -6876,6 +7181,9 @@
     const feesWrap = $('#rental-fees-site-wrap');
     const feesPop = $('#rental-fees-site-pop');
     if (feesWrap && feesPop && !feesPop.hidden && !feesWrap.contains(e.target)) setRentalFeesSitePop(false);
+    const deliveryWrap = $('#delivery-view-site-wrap');
+    const deliveryPop = $('#delivery-view-site-pop');
+    if (deliveryWrap && deliveryPop && !deliveryPop.hidden && !deliveryWrap.contains(e.target)) setDeliveryViewSitePop(false);
     const deptWrap = $('#wearer-department-wrap');
     const deptPop = $('#wearer-department-pop');
     if (deptWrap && deptPop && !deptPop.hidden && !deptWrap.contains(e.target)) setWearerDepartmentPop(false);
@@ -6886,6 +7194,8 @@
     if (pop && !pop.hidden) setWearerSitePop(false);
     const feesPop = $('#rental-fees-site-pop');
     if (feesPop && !feesPop.hidden) setRentalFeesSitePop(false);
+    const deliveryPop = $('#delivery-view-site-pop');
+    if (deliveryPop && !deliveryPop.hidden) setDeliveryViewSitePop(false);
     const deptPop = $('#wearer-department-pop');
     if (deptPop && !deptPop.hidden) setWearerDepartmentPop(false);
   });
