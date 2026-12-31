@@ -190,7 +190,7 @@ async function boot(search, { canWrite = true, rosterPayload, loans } = {}) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_rental_lease'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_wearer_roster_fees'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_rental_lease'))
   assert.ok(HTML_RAW.includes('id="wearer-leave-dialog"'))
   assert.ok(CSS.includes('.roster-status-note'))

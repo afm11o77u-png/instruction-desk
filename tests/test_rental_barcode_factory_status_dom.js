@@ -201,7 +201,7 @@ function statusOf(table, barcode) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_rental_lease'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_wearer_roster_fees'))
   assert.ok(APP.includes('function loanFactoryFlagLabel'))
 
   const uniforms = await boot('/rental/uniforms?customer_id=1')
