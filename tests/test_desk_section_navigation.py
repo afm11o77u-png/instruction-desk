@@ -72,7 +72,9 @@ class DeskSectionNavigationTest(unittest.TestCase):
         self.assertIn("parent.get('code')", PLACEMENT)
         self.assertIn("$('#infonav')", show)
         self.assertIn("which==='info'", show)
-        self.assertIn("which='desk'", show)
+        self.assertIn("info:'マーク業務全般'", show)
+        self.assertIn("$('#markopsnav')", show)
+        self.assertNotIn("if(which==='info')which='desk'", show)
         self.assertIn("syncStockNav('list')", show)
         self.assertIn("#modes .mode", PLACEMENT)
 

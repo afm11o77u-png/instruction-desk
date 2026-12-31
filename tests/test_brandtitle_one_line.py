@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TITLES = [
     '指示書デスク',
-    '顧客・商品情報',
+    'マーク業務全般',
     '在庫管理',
     'ユニフォーム管理',
     'WEB依頼',

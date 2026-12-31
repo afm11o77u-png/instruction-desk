@@ -1,4 +1,4 @@
-"""マーク業務全般メニューの項目保持・小見出し開閉・module=info。"""
+"""マーク業務全般メニューの項目保持・小見出し開閉・古いURLの行き先。"""
 from __future__ import annotations
 
 import subprocess
@@ -29,22 +29,26 @@ def _ensure_jsdom() -> None:
 
 
 class DeskMarkOpsNavSourceTest(unittest.TestCase):
-    def test_info_route_opens_desk_customer_screens(self):
+    def test_info_route_opens_mark_ops_workspace(self):
         placement = (ROOT / 'placement.js').read_text(encoding='utf-8')
         account = (ROOT / 'account.js').read_text(encoding='utf-8')
+        index = (ROOT / 'index.html').read_text(encoding='utf-8')
         self.assertIn("requested==='info'", account)
         self.assertIn("showCatalog('info')", account)
-        self.assertIn("const openInfo=which==='info'", placement)
-        self.assertIn("if(which==='info')which='desk'", placement)
-        self.assertIn("data-view=\"placement\"", (ROOT / 'index.html').read_text(encoding='utf-8'))
-        self.assertNotIn('data-workspace="info"', (ROOT / 'index.html').read_text(encoding='utf-8'))
+        self.assertIn("which==='info'", placement)
+        self.assertNotIn("if(which==='info')which='desk'", placement)
+        self.assertIn("info:'マーク業務全般'", placement)
+        self.assertIn('data-view="placement"', index)
+        self.assertIn('data-workspace="info"', index)
+        self.assertIn('id="markopsnav"', index)
+        self.assertIn('function markOpsRequested', account)
 
     def test_server_serves_desk_nav(self):
         server = (ROOT / 'server.py').read_text(encoding='utf-8')
         self.assertIn("'/desk-nav.js'", server)
 
     def test_javascript_syntax(self):
-        for name in ('desk-nav.js', 'app.js', 'account.js', 'placement.js'):
+        for name in ('desk-nav.js', 'app.js', 'account.js', 'placement.js', 'workspace-switcher.js'):
             js = subprocess.run(
                 ['node', '--check', str(ROOT / name)],
                 cwd=ROOT,
@@ -55,7 +59,7 @@ class DeskMarkOpsNavSourceTest(unittest.TestCase):
 
 
 class DeskMarkOpsNavDomTest(unittest.TestCase):
-    def test_subgroup_collapse_and_info_route(self):
+    def test_subgroup_collapse_and_legacy_urls(self):
         _ensure_jsdom()
         result = subprocess.run(
             ['node', str(JS)],

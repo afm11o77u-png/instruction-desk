@@ -52,7 +52,7 @@ class HideTopMenuSourceTest(unittest.TestCase):
         self.assertIn('showTopMenu=m.show_top_menu!==false', src)
         self.assertIn('if(home&&showTopMenu)', src)
         self.assertIn('if(home&&!showTopMenu)', src)
-        self.assertIn("await showCatalog('desk')", src)
+        self.assertIn("await showCatalog(markOpsRequested()&&allowed.info?'info':'desk')", src)
         self.assertIn('function firstWorkspacePath', src)
         self.assertNotIn("location.replace('/?module=desk')", src)
 

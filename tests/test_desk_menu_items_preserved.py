@@ -1,4 +1,4 @@
-"""変更前のメニュー項目・data-view・画面リンクが、変更後も残っていること。"""
+"""変更前のメニュー項目・data-view・画面リンクが、変更後もどれかの業務から開けること。"""
 from __future__ import annotations
 
 import unittest
@@ -16,28 +16,42 @@ def _aside() -> str:
     return INDEX[INDEX.index('<aside>'):INDEX.index('</aside>')]
 
 
+def _desknav() -> str:
+    aside = _aside()
+    return aside[aside.index('id="desknav"'):aside.index('id="markopsnav"')]
+
+
+def _markopsnav() -> str:
+    aside = _aside()
+    return aside[aside.index('id="markopsnav"'):aside.index('id="infonav"')]
+
+
 # 変更前 main の指示書デスク左メニュー（表示名・識別子）
-DESK_ITEMS = [
+DESK_SALES_ITEMS = [
     ('業務を切り替える', 'data-workspace-switch'),
     ('指示書一覧', 'data-view="all"'),
     ('WEB依頼受付', 'id="nav-web-requests"'),
     ('自分の書式', 'id="personalformatsopen"'),
+    ('指南ビデオ', 'href="/desk-guide"'),
+]
+
+MARK_OPS_ITEMS = [
     ('現場の作業一覧', 'data-view="floor"'),
     ('作業のまとめ', 'data-view="work-batches"'),
     ('ピッキングリスト', 'data-view="picking"'),
     ('出荷仕分け', 'data-view="ship"'),
-    ('バーコード集配確認', 'data-view="barcode-delivery"'),
-    ('バーコードでピッキングリスト作成', 'data-view="legacy-picking"'),
-    ('指示書仕分け取込', 'id="nav-picking-sort"'),
-    ('入力', 'data-view="carry-in"'),
-    ('出力', 'data-view="carry-out"'),
-    ('宛名書き・管理票印刷', 'data-view="labels"'),
-    ('指南ビデオ', 'href="/desk-guide"'),
+    ('バーコード発行', 'data-view="barcode-issue"'),
     ('サイズ表作成', 'data-view="sizesheet"'),
     ('貼付け位置', 'data-view="placement"'),
     ('出荷情報一覧', 'data-view="shiplist"'),
     ('ネーム情報', 'data-view="nameinfo"'),
     ('ネーム情報（ソース）', 'data-view="namesource"'),
+    ('入力', 'data-view="carry-in"'),
+    ('出力', 'data-view="carry-out"'),
+    ('宛名書き・管理票印刷', 'data-view="labels"'),
+    ('バーコード集配確認', 'data-view="barcode-delivery"'),
+    ('バーコードでピッキングリスト作成', 'data-view="legacy-picking"'),
+    ('指示書仕分け取込', 'id="nav-picking-sort"'),
 ]
 
 STOCK_ITEMS = [
@@ -70,6 +84,7 @@ KINTAI_ITEMS = [
 
 TOP_CARDS = [
     ('指示書デスク', 'data-workspace="desk"', '/?module=desk'),
+    ('マーク業務全般', 'data-workspace="info"', '/?module=info'),
     ('在庫管理', 'data-workspace="stock"', '/?module=stock'),
     ('顧客・契約管理', 'data-workspace="contracts"', '/customer-contracts'),
     ('ユニフォーム管理', 'data-workspace="rental"', '/rental'),
@@ -97,11 +112,28 @@ PREVIOUS_DATA_VIEWS = [
 
 
 class DeskMenuItemsPreservedTest(unittest.TestCase):
-    def test_previous_desk_items_remain_in_sidebar(self):
+    def test_previous_items_remain_in_some_workspace(self):
         aside = _aside()
-        for label, marker in DESK_ITEMS:
+        desk = _desknav()
+        mark = _markopsnav()
+        for label, marker in DESK_SALES_ITEMS:
             self.assertIn(marker, aside, marker)
             self.assertIn(label, aside, label)
+        for label, marker in MARK_OPS_ITEMS:
+            self.assertIn(marker, aside, marker)
+            self.assertIn(label, aside, label)
+            self.assertIn(marker, mark, marker)
+            self.assertNotIn(marker, desk, marker)
+
+    def test_desk_menu_is_sales_only(self):
+        desk = _desknav()
+        self.assertIn('指示書の作成・確認', desk)
+        self.assertIn('操作ガイド', desk)
+        self.assertNotIn('マーク業務全般', desk)
+        self.assertNotIn('現場の作業・出荷', desk)
+        self.assertNotIn('data-view="floor"', desk)
+        self.assertNotIn('data-view="placement"', desk)
+        self.assertNotIn('id="sizesheet-open"', desk)
 
     def test_previous_data_views_remain(self):
         aside = _aside()
@@ -123,15 +155,15 @@ class DeskMenuItemsPreservedTest(unittest.TestCase):
         self.assertNotIn('マーク業務全般', stock)
         self.assertNotIn('マーク業務全般', kintai)
 
-    def test_top_cards_except_removed_info_card(self):
+    def test_top_cards_include_mark_ops(self):
         home = INDEX[INDEX.index('workspace-home-grid'):INDEX.index('workspace-home-note')]
-        self.assertNotIn('data-workspace="info"', home)
-        self.assertNotIn('>?module=info<', home)
         for label, marker, href in TOP_CARDS:
             self.assertIn(marker, home, marker)
             self.assertIn(f'href="{href}"', home, href)
             self.assertIn(label, home, label)
-        # 古いブックマーク用に module=info 自体は残す
+        self.assertLess(home.index('data-workspace="desk"'), home.index('data-workspace="info"'))
+        self.assertLess(home.index('data-workspace="info"'), home.index('data-workspace="stock"'))
+        self.assertIn('href="/?module=info"', home)
         self.assertIn("requested==='info'", ACCOUNT)
 
     def test_rental_menu_keeps_barcode_issue(self):
@@ -155,15 +187,11 @@ class DeskMenuItemsPreservedTest(unittest.TestCase):
         self.assertIn("$('#workbatches-open').hidden = !allowed", WORK)
         self.assertIn("formats.hidden=!canManagePosting()", APP)
         self.assertIn("barcodeIssueNav.hidden=!(role==='owner'||role==='sales'||role==='warehouse'||!!currentUser.manage)", ACCOUNT)
+        self.assertIn('info:true', ACCOUNT.replace(' ', ''))
 
     def test_mark_ops_group_order(self):
-        nav = _aside()
+        mark = _markopsnav()
         expected = [
-            '指示書の作成・確認',
-            '指示書一覧',
-            'WEB依頼受付',
-            '自分の書式',
-            'マーク業務全般',
             '現場の作業・出荷',
             '現場の作業一覧',
             '作業のまとめ',
@@ -185,17 +213,19 @@ class DeskMenuItemsPreservedTest(unittest.TestCase):
             'バーコード集配確認',
             'バーコードでピッキングリスト作成',
             '指示書仕分け取込',
-            '操作ガイド',
-            '指南ビデオ',
         ]
         pos = 0
         for label in expected:
-            i = nav.index(label, pos)
+            i = mark.index(label, pos)
             self.assertGreaterEqual(i, pos, label)
             pos = i
-        self.assertIn('id="sidebar-collapse"', nav)
-        self.assertIn('data-subgroup="floor-work"', nav)
-        self.assertIn('data-subgroup="legacy"', nav)
+        self.assertNotIn('操作ガイド', mark)
+        self.assertNotIn('指南ビデオ', mark)
+        self.assertIn('data-subgroup="floor-work"', mark)
+        self.assertIn('data-subgroup="legacy"', mark)
+        aside = _aside()
+        self.assertIn('id="sidebar-collapse"', aside)
+        self.assertIn('業務を切り替える', aside)
 
 
 if __name__ == '__main__':
