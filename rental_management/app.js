@@ -694,6 +694,10 @@
     return String(s).normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim();
   }
 
+  function uniformsEmbed() {
+    return new URLSearchParams(location.search).get('embed') === '1';
+  }
+
   function syncUrl(mode = 'replace') {
     const url = new URL(
       pageMode === 'uniforms' ? '/rental/uniforms'
@@ -705,6 +709,9 @@
         : '/rental',
       location.origin
     );
+    if (pageMode === 'uniforms' && uniformsEmbed()) {
+      url.searchParams.set('embed', '1');
+    }
     if (selectedCustomerId) {
       url.searchParams.set('customer_id', String(selectedCustomerId));
     }
@@ -1726,7 +1733,12 @@
     const rentalFees = document.querySelector('.rental-menu [data-tab="rental_fees"]');
     const deliveryView = document.querySelector('.rental-menu [data-tab="delivery_view"]');
     if (home) home.setAttribute('href', id ? `/rental?customer_id=${id}&tab=home` : '/rental');
-    if (uniforms) uniforms.setAttribute('href', id ? `/rental/uniforms?customer_id=${id}` : '/rental/uniforms');
+    if (uniforms) {
+      const params = [];
+      if (id) params.push('customer_id=' + id);
+      if (uniformsEmbed()) params.push('embed=1');
+      uniforms.setAttribute('href', '/rental/uniforms' + (params.length ? '?' + params.join('&') : ''));
+    }
     if (roster) roster.setAttribute('href', id ? `/rental/wearers?customer_id=${id}` : '/rental/wearers');
     if (transfers) transfers.setAttribute('href', '/rental/transfer-schedules');
     if (rentalFees) rentalFees.setAttribute('href', id ? `/rental/rental-fees?customer_id=${id}` : '/rental/rental-fees');

@@ -280,14 +280,14 @@ async function boot(search, { canWrite = true } = {}) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('>バーコード発行</a>'))
+  assert.ok(HTML_RAW.includes('hidden>バーコード発行</a>'))
   assert.ok(HTML_RAW.includes('>着用者一覧</a>'))
   assert.ok(HTML_RAW.includes('data-tab="wearers_roster"'))
   assert.ok(HTML_RAW.includes('id="wearer-roster-fees-excel"'))
   assert.ok(HTML_RAW.includes('料金付きExcel出力'))
   assert.ok(/id="wearer-roster-fees-excel"[^>]*hidden/.test(HTML_RAW))
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_import_contract_changes'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_import_contract_changes'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_hide_rental_barcode'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_hide_rental_barcode'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(CSS.includes('position:sticky'))
   assert.ok(CSS.includes('right:0'))
@@ -304,7 +304,8 @@ async function boot(search, { canWrite = true } = {}) {
   assert.ok(CSS.includes('td.roster-actions{position:sticky;right:0;z-index:2;border-left:2px solid #c9d8cf;box-shadow:-4px 0 8px -4px rgba(0,0,0,.12)}'))
   assert.ok(CSS.includes('#rows tr[data-select-wearer]:focus{outline:2px solid #287050;outline-offset:-2px}'))
 
-  const uniforms = await boot('/rental/uniforms?customer_id=1')
+  const uniforms = await boot('/rental/uniforms?embed=1&customer_id=1')
+  assert.strictEqual(uniforms.$('.rental-menu [data-tab="uniforms"]').hidden, true)
   assert.strictEqual(uniforms.$('.rental-menu [data-tab="uniforms"]').textContent, 'バーコード発行')
   assert.strictEqual(uniforms.$('.rental-menu [data-tab="wearers_roster"]').textContent, '着用者一覧')
   assert.strictEqual(uniforms.$('h1').textContent, 'バーコード発行')

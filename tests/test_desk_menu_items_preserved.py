@@ -171,6 +171,8 @@ class DeskMenuItemsPreservedTest(unittest.TestCase):
             self.assertIn(marker, RENTAL, marker)
             self.assertIn(label, RENTAL, label)
         self.assertIn('href="/rental/uniforms"', RENTAL)
+        self.assertIn('<a data-tab="uniforms" href="/rental/uniforms" hidden>バーコード発行</a>', RENTAL)
+        self.assertIn('data-view="barcode-issue"', INDEX)
 
     def test_permission_conditions_unchanged(self):
         self.assertIn('webReqNav.hidden=!(role===\'owner\'||role===\'sales\'||!!currentUser.manage)', ACCOUNT)
