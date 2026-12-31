@@ -198,7 +198,7 @@ async function testTopCardAndPermissions() {
 
 ;(async () => {
   assert.ok(INDEX.includes('/desk-nav.js?v=20261231_sidebar_ui'))
-  assert.ok(INDEX.includes('/style.css?v=20261231_sidebar_ui'))
+  assert.ok(INDEX.includes('/style.css?v=20261231_sidebar_gap'))
   assert.ok(INDEX.includes('/app.js?v=20261231_mark_ops_workspace'))
   assert.ok(INDEX.includes('/account.js?v=20261231_mark_ops_workspace'))
   assert.ok(INDEX.includes('/placement.js?v=20261231_sidebar_ui'))

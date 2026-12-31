@@ -43,6 +43,16 @@ class SidebarUiTweaksTest(unittest.TestCase):
         self.assertNotIn('<summary>管理担当持込</summary>', mark)
         self.assertNotIn('<summary>印刷</summary>', mark)
 
+    def test_first_heading_sits_under_workspace_switch(self):
+        aside = INDEX[INDEX.index('<aside>'):INDEX.index('</aside>')]
+        self.assertNotIn('id="brandtitle"', aside)
+        self.assertLess(aside.index('業務を切り替える'), aside.index('指示書の作成・確認'))
+        self.assertIn('現場の作業・出荷', aside)
+        self.assertIn('日常業務', aside)
+        self.assertIn('シフト準備', aside)
+        self.assertIn('body>aside .workspace-back{margin-bottom:0}', STYLE)
+        self.assertIn('style.css?v=20261231_sidebar_gap', INDEX)
+
     def test_customer_data_uses_page_scroll(self):
         self.assertIn('.data-admin-scroll{max-height:none;overflow:visible;', WEB_CSS)
         self.assertNotIn('.data-admin-scroll{max-height:65vh;overflow:auto;', WEB_CSS)
