@@ -1326,7 +1326,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             except (ValueError, json.JSONDecodeError, TypeError) as e:
                 return self.reply(400, {'error':str(e)})
 
-    def serve_rental(self, path, save=False, legacy=False, reset=False, sync_wearer_contracts=None, leave=False, transfer=False, unit_transfer=False, unit_transfer_batch=False, rental_fees=False, rental_fee_customers=False, unit_return_batch=False, leave_batch=False, transfer_batch=False):
+    def serve_rental(self, path, save=False, legacy=False, reset=False, sync_wearer_contracts=None, leave=False, transfer=False, unit_transfer=False, unit_transfer_batch=False, rental_fees=False, rental_fee_customers=False, unit_return_batch=False, leave_batch=False, transfer_batch=False, transfer_process=False, transfer_plan=False):
         with closing(connect()) as c:
             user=self.session_user(c)
             if not user:return self.reply(401, {'error':'ログインしてからレンタル管理を開いてください。'})
@@ -1480,6 +1480,20 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     body=json.loads(self.rfile.read(length))
                     if not isinstance(body,dict):raise ValueError('送信する内容を確認してください。')
                     return self.reply(200,rental_management.wearer_transfer_batch(RENTAL_DB,data,user,body))
+                if transfer_process:
+                    if not rental_management.can_write(user):return self.reply(403, {'error':'登録・貸与を行う権限がありません。'})
+                    length=int(self.headers.get('Content-Length') or 0)
+                    if not 0<length<=50000:raise ValueError('送信する内容を確認してください。')
+                    body=json.loads(self.rfile.read(length))
+                    if not isinstance(body,dict):raise ValueError('送信する内容を確認してください。')
+                    return self.reply(200,rental_management.wearer_transfer_process(RENTAL_DB,data,user,body,desk=c))
+                if transfer_plan:
+                    if not rental_management.can_write(user):return self.reply(403, {'error':'登録・貸与を行う権限がありません。'})
+                    length=int(self.headers.get('Content-Length') or 0)
+                    if not 0<length<=50000:raise ValueError('送信する内容を確認してください。')
+                    body=json.loads(self.rfile.read(length))
+                    if not isinstance(body,dict):raise ValueError('送信する内容を確認してください。')
+                    return self.reply(200,rental_management.wearer_transfer_plan_save(RENTAL_DB,data,user,body))
                 if unit_transfer:
                     if not rental_management.can_write(user):return self.reply(403, {'error':'登録・貸与を行う権限がありません。'})
                     length=int(self.headers.get('Content-Length') or 0)
@@ -1518,6 +1532,10 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     return self.reply(code,blob,ctype,headers)
                 if path=='/api/rental/wearer_transfers':
                     return self.reply(200,rental_management.wearer_transfer_list(RENTAL_DB,data,params),headers={'Cache-Control':'no-store'})
+                if path=='/api/rental/wearer_transfer_process':
+                    return self.reply(200,rental_management.wearer_transfer_process_state(RENTAL_DB,data,user,params,desk=c),headers={'Cache-Control':'no-store'})
+                if path=='/api/rental/wearer_transfer_plan':
+                    return self.reply(200,rental_management.wearer_transfer_plan_get(RENTAL_DB,data,user),headers={'Cache-Control':'no-store'})
                 if path=='/api/rental/unit_transfer_lookup':
                     return self.reply(200,rental_management.unit_transfer_lookup(RENTAL_DB,data,params),headers={'Cache-Control':'no-store'})
                 if path=='/api/rental/exchanges':
@@ -1916,7 +1934,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             return self.reply(200, certificate.read_bytes(), 'application/x-x509-ca-cert', {
                 'Content-Disposition': 'attachment; filename="instruction-desk-root.cer"',
             })
-        if path in ('/rental','/rental/uniforms','/rental/wearers','/rental/transfers','/rental/transfer-schedules','/rental/rental-fees','/rental/data-view','/rental/app.js','/rental/style.css','/api/rental/catalog','/api/rental/records','/api/rental/organization','/api/rental/wearer_roster','/api/rental/wearer_roster.xlsx','/api/rental/wearer_transfers','/api/rental/unit_transfer_lookup','/api/rental/rental_fees','/api/rental/rental_fee_customers','/api/rental/delivery_view','/api/rental/delivery_view.xlsx','/api/rental/exchanges'):return self.serve_rental(path)
+        if path in ('/rental','/rental/uniforms','/rental/wearers','/rental/transfers','/rental/transfer-schedules','/rental/rental-fees','/rental/data-view','/rental/app.js','/rental/style.css','/api/rental/catalog','/api/rental/records','/api/rental/organization','/api/rental/wearer_roster','/api/rental/wearer_roster.xlsx','/api/rental/wearer_transfers','/api/rental/wearer_transfer_process','/api/rental/wearer_transfer_plan','/api/rental/unit_transfer_lookup','/api/rental/rental_fees','/api/rental/rental_fee_customers','/api/rental/delivery_view','/api/rental/delivery_view.xlsx','/api/rental/exchanges'):return self.serve_rental(path)
         if path=='/inbound-outbound':
             return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': '/cleaning-sort'})
         if path in ('/cleaning-sort','/cleaning-sort/outbound','/factory-flags','/cleaning-sort/returns','/cleaning-sort/barcode-delete','/cleaning-sort/deleted-data','/cleaning-sort/delivery-slips','/api/cleaning-sort/history','/api/cleaning-sort/match','/api/cleaning-sort/confirmations','/api/cleaning-sort/group-inbound','/api/cleaning-sort/inbound-customer','/api/cleaning-sort/outbound-customer','/api/cleaning-sort/outbound-compare','/api/cleaning-sort/unconfirmed-inbound','/api/cleaning-sort/customers','/api/cleaning-sort/sites','/api/cleaning-sort/departments','/api/cleaning-sort/returns','/api/cleaning-sort/barcode-delete','/api/cleaning-sort/delivery-slips','/api/cleaning-sort/delivery-slip','/api/cleaning-sort/customer-delivery-flags','/api/cleaning-sort/exchanges','/api/factory-flags','/api/factory-flags/lookup','/api/factory-flags/history'):return self.serve_cleaning_sort(path)
@@ -2381,6 +2399,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if route == '/api/rental/wearer_leave_batch':return self.serve_rental(route,leave_batch=True)
         if route == '/api/rental/wearer_transfer':return self.serve_rental(route,transfer=True)
         if route == '/api/rental/wearer_transfer_batch':return self.serve_rental(route,transfer_batch=True)
+        if route == '/api/rental/wearer_transfer_process':return self.serve_rental(route,transfer_process=True)
+        if route == '/api/rental/wearer_transfer_plan':return self.serve_rental(route,transfer_plan=True)
         if route == '/api/rental/unit_transfer':return self.serve_rental(route,unit_transfer=True)
         if route == '/api/rental/unit_transfer_batch':return self.serve_rental(route,unit_transfer_batch=True)
         if route == '/api/rental/unit_return_batch':return self.serve_rental(route,unit_return_batch=True)

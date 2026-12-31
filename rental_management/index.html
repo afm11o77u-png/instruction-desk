@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ユニフォーム管理 | 指示書デスク</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20261231_import_owner_cl">
+  <link rel="stylesheet" href="/rental/style.css?v=20261231_transfer_import">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261228_factory_flags">
   <link rel="stylesheet" href="/view-as.css">
 </head>
@@ -147,6 +147,24 @@
             <tbody id="transfer-list-rows"></tbody>
           </table>
         </div>
+        <section id="transfer-process" class="transfer-process" hidden>
+          <div class="section-title">
+            <div>
+              <h2>異動処理</h2>
+            </div>
+            <button type="button" id="transfer-process-add" hidden>＋</button>
+          </div>
+          <p id="transfer-process-need-customer" class="muted">顧客を選ぶと異動できます。</p>
+          <div id="transfer-process-plan" class="transfer-process-plan" hidden>
+            <span>異動予定</span>
+            <button type="button" id="transfer-process-plan-cancel">取消</button>
+          </div>
+          <div id="transfer-process-rows"></div>
+          <div class="transfer-process-actions">
+            <button type="button" id="transfer-process-decide" class="primary" hidden>決定</button>
+          </div>
+          <p id="transfer-process-error" class="form-error" role="alert"></p>
+        </section>
       </section>
 
       <section id="customer-workspace" hidden>
@@ -812,10 +830,54 @@
     </div>
   </dialog>
 
+  <dialog id="transfer-process-contract-dialog">
+    <div class="dialog-header">
+      <h2 id="transfer-process-contract-title">契約</h2>
+      <button type="button" id="transfer-process-contract-close">閉じる</button>
+    </div>
+    <div class="transfer-process-dialog-body">
+      <p id="transfer-process-contract-lead"></p>
+      <div id="transfer-process-contract-carry" class="transfer-process-dialog-actions">
+        <button type="button" id="transfer-process-contract-yes" class="primary">引き継ぐ</button>
+        <button type="button" id="transfer-process-contract-no">引き継がない</button>
+      </div>
+      <div id="transfer-process-contract-pick" hidden>
+        <div id="transfer-process-contract-options" class="transfer-process-contract-options"></div>
+        <button type="button" id="transfer-process-contract-use" class="primary">この契約で進む</button>
+        <button type="button" id="transfer-process-contract-new">新しい契約を作る</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="transfer-process-confirm-dialog">
+    <div class="dialog-header">
+      <h2>異動の確認</h2>
+      <button type="button" id="transfer-process-confirm-close">閉じる</button>
+    </div>
+    <div class="transfer-process-dialog-body">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>着用者</th>
+              <th>異動先</th>
+              <th>契約</th>
+            </tr>
+          </thead>
+          <tbody id="transfer-process-confirm-rows"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="dialog-footer">
+      <button type="button" id="transfer-process-confirm-back">戻る</button>
+      <button type="button" id="transfer-process-confirm-run" class="primary">実行</button>
+    </div>
+  </dialog>
+
   <div id="notice" role="status" hidden></div>
   <script src="/barcode-label.js?v=20261222_sync_wearer_contracts"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
-  <script src="/rental/app.js?v=20261231_import_owner_cl"></script>
+  <script src="/rental/app.js?v=20261231_transfer_import"></script>
   <script src="/workspace-switcher.js?v=20261230_ga_subcontractors"></script>
   <script src="/view-as-banner.js"></script>
 </body>

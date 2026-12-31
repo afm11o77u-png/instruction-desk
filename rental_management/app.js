@@ -120,6 +120,11 @@
   let transferDialogBatch = false;
   let transferDialogWearers = [];
   let transferListRows = [];
+  let transferProcessState = null;
+  let transferProcessRows = [];
+  let transferProcessPick = null;
+  let transferProcessPending = [];
+  let transferProcessContractIndex = 0;
   let unitTransferTarget = null;
   let unitTransferWearers = [];
   let unitTransferBatchMode = false;
@@ -699,8 +704,10 @@
         : '/rental',
       location.origin
     );
-    if (selectedCustomerId && !isTransferPage()) {
+    if (selectedCustomerId) {
       url.searchParams.set('customer_id', String(selectedCustomerId));
+    }
+    if (selectedCustomerId && !isTransferPage()) {
       if (!isWearerWorkspace() && !isCustomerSidePage()) url.searchParams.set('tab', tab);
       if (isDeliveryViewPage() && deliveryViewMonth) url.searchParams.set('month', deliveryViewMonth);
       if (isDeliveryViewPage() && deliveryViewService && deliveryViewService !== 'all') url.searchParams.set('service_type', deliveryViewService);
@@ -720,7 +727,7 @@
     const importing = location.hash === '#legacy-import';
     if (pageMode === 'uniforms') return { customerId, tab: 'uniforms', importing };
     if (pageMode === 'wearers') return { customerId, tab: 'wearers_roster', importing };
-    if (pageMode === 'transfer_schedules' || pageMode === 'transfers') return { customerId: null, tab: 'transfers', importing: false };
+    if (pageMode === 'transfer_schedules' || pageMode === 'transfers') return { customerId, tab: 'transfers', importing: false };
     if (pageMode === 'rental_fees') return { customerId, tab: 'rental_fees', importing };
     if (pageMode === 'delivery_view') return { customerId, tab: 'delivery_view', importing };
     return { customerId, tab: normalizeTab(q.get('tab') || defaultTab()), importing };
@@ -2076,6 +2083,7 @@
     syncNavLinks();
     syncPageIdentity();
     if (transferPage) syncTransferKindTabs();
+    syncTransferProcessChrome();
     document.querySelectorAll('.rental-menu [data-tab]').forEach((b) => {
       const active = !importing && (wearerWorkspace ? b.dataset.tab === tab : b.dataset.tab === tab);
       b.classList.toggle('active', active);
@@ -2131,6 +2139,7 @@
       if (isTransferPage()) {
         takeBootHomeSummary(null);
         await refreshTransferList(current);
+        await refreshTransferProcess(current);
         await structureJob;
         return;
       }
@@ -4096,6 +4105,296 @@
     const nextMode = kind === 'applied' ? 'transfers' : 'transfer_schedules';
     if (pageMode === nextMode) return;
     switchPageMode(nextMode);
+  }
+
+  function emptyTransferProcessRow() {
+    return {
+      wearer_id: '',
+      wearer_name: '',
+      version: 0,
+      to_site_id: '',
+      to_site_name: '',
+      site_provisional: false,
+      to_department: '',
+      to_department_id: '',
+      department_provisional: false,
+      contract_mode: '',
+      contract_ids: [],
+      contract_names: '',
+    };
+  }
+
+  function syncTransferProcessChrome() {
+    const box = $('#transfer-process');
+    if (!box) return;
+    const show = isTransferPage();
+    box.hidden = !show;
+    const need = $('#transfer-process-need-customer');
+    const add = $('#transfer-process-add');
+    const decide = $('#transfer-process-decide');
+    const canEdit = show && !!selectedCustomerId && !!catalog.canWrite;
+    if (need) need.hidden = !show || !!selectedCustomerId;
+    if (add) add.hidden = !canEdit;
+    if (decide) decide.hidden = !canEdit;
+    if (!canEdit) {
+      const rows = $('#transfer-process-rows');
+      if (rows && !selectedCustomerId) rows.innerHTML = '';
+    }
+  }
+
+  async function refreshTransferProcess(current) {
+    syncTransferProcessChrome();
+    if (!isTransferPage() || !selectedCustomerId) {
+      transferProcessState = null;
+      return;
+    }
+    const result = await api('/api/rental/wearer_transfer_process?customer_id=' + encodeURIComponent(String(selectedCustomerId)));
+    if (current !== ticket) return;
+    transferProcessState = result;
+    if (result.plan && Array.isArray(result.plan.rows) && result.plan.rows.length) {
+      transferProcessRows = result.plan.rows.map((row) => Object.assign(emptyTransferProcessRow(), row));
+    } else if (!transferProcessRows.length) {
+      transferProcessRows = [emptyTransferProcessRow()];
+    }
+    renderTransferProcess();
+  }
+
+  function transferProcessWearer(id) {
+    return (transferProcessState?.wearers || []).find((row) => Number(row.id) === Number(id)) || null;
+  }
+
+  function renderTransferProcess() {
+    const box = $('#transfer-process-rows');
+    const planBox = $('#transfer-process-plan');
+    if (!box) return;
+    syncTransferProcessChrome();
+    if (planBox) planBox.hidden = !(transferProcessState && transferProcessState.plan);
+    if (!selectedCustomerId || !catalog.canWrite) {
+      box.innerHTML = '';
+      return;
+    }
+    if (!transferProcessRows.length) transferProcessRows = [emptyTransferProcessRow()];
+    box.innerHTML = transferProcessRows.map((row, index) => {
+      const wearerLabel = row.wearer_name || '着用者';
+      const siteLabel = row.to_site_name || '異動先拠点';
+      const depLabel = row.to_department || '部署';
+      const contractLabel = row.contract_names || '契約';
+      return '<div class="transfer-process-row" data-transfer-process-row="' + index + '">'
+        + '<div class="structure-category-wrap"><button type="button" class="structure-category-btn" data-transfer-process-pick="wearer" data-index="' + index + '">' + esc(wearerLabel) + ' ▾</button>'
+        + '<div class="structure-category-pop" data-transfer-process-pop="wearer" data-index="' + index + '" hidden><input type="search" data-transfer-process-search="wearer" placeholder="着用者を検索" autocomplete="off"><div role="listbox" data-transfer-process-options="wearer"></div></div></div>'
+        + '<div class="structure-category-wrap"><button type="button" class="structure-category-btn" data-transfer-process-pick="site" data-index="' + index + '">' + esc(siteLabel) + ' ▾</button>'
+        + '<div class="structure-category-pop" data-transfer-process-pop="site" data-index="' + index + '" hidden><input type="search" data-transfer-process-search="site" placeholder="拠点を検索" autocomplete="off"><div role="listbox" data-transfer-process-options="site"></div></div></div>'
+        + '<div class="structure-category-wrap"><button type="button" class="structure-category-btn" data-transfer-process-pick="department" data-index="' + index + '">' + esc(depLabel) + ' ▾</button>'
+        + '<div class="structure-category-pop" data-transfer-process-pop="department" data-index="' + index + '" hidden><input type="search" data-transfer-process-search="department" placeholder="部署を検索" autocomplete="off"><div role="listbox" data-transfer-process-options="department"></div></div></div>'
+        + '<div>' + esc(contractLabel) + '</div>'
+        + '<button type="button" data-transfer-process-remove="' + index + '">削除</button>'
+        + '</div>';
+    }).join('');
+  }
+
+  function transferProcessChoices(kind, term) {
+    const q = normalize(term || '');
+    if (kind === 'wearer') {
+      return (transferProcessState?.wearers || [])
+        .filter((row) => !q || normalize((row.name || '') + ' ' + (row.employee_code || '')).includes(q))
+        .map((row) => ({ id: String(row.id), name: row.name || '' }));
+    }
+    if (kind === 'site') {
+      const sites = (transferProcessState?.sites || [])
+        .filter((row) => !q || normalize(row.name || '').includes(q))
+        .map((row) => ({ id: String(row.id), name: row.name || '' }));
+      if (term && !sites.some((row) => normalize(row.name) === normalize(term))) {
+        sites.push({ id: '__new__', name: '「' + term + '」を仮登録' });
+      }
+      return sites;
+    }
+    const deps = (transferProcessState?.departments || [])
+      .filter((row) => !q || normalize(row.name || '').includes(q))
+      .map((row) => ({ id: String(row.id || row.name), name: row.name || '' }));
+    if (term && !deps.some((row) => normalize(String(row.name).replace('（仮）', '')) === normalize(term))) {
+      deps.push({ id: '__new__', name: '「' + term + '」を仮登録' });
+    }
+    return deps;
+  }
+
+  function fillTransferProcessOptions(kind, index, term) {
+    const pop = document.querySelector('[data-transfer-process-pop="' + kind + '"][data-index="' + index + '"]');
+    const box = pop?.querySelector('[data-transfer-process-options="' + kind + '"]');
+    if (!box) return;
+    const choices = transferProcessChoices(kind, term);
+    box.innerHTML = choices.length
+      ? choices.map((choice) => '<div role="option" data-transfer-process-option="' + esc(choice.id) + '" data-name="' + esc(choice.name) + '">' + esc(choice.name) + '</div>').join('')
+      : '<div class="customer-no-match" role="status">一致する候補がありません</div>';
+  }
+
+  function closeTransferProcessPops() {
+    document.querySelectorAll('[data-transfer-process-pop]').forEach((pop) => { pop.hidden = true; });
+  }
+
+  function applyTransferProcessChoice(kind, index, id, name) {
+    const row = transferProcessRows[index];
+    if (!row) return;
+    if (kind === 'wearer') {
+      const wearer = transferProcessWearer(id);
+      row.wearer_id = wearer ? wearer.id : '';
+      row.wearer_name = wearer ? (wearer.name || '') : '';
+      row.version = wearer ? wearer.version : 0;
+      row.contract_mode = '';
+      row.contract_ids = wearer ? (wearer.contract_ids || []).slice() : [];
+      row.contract_names = wearer ? (wearer.contracts || []).map((item) => item.name).join('、') : '';
+    } else if (kind === 'site') {
+      if (id === '__new__') {
+        const typed = String(name || '').replace(/^「/, '').replace(/」を仮登録$/, '');
+        row.to_site_id = '';
+        row.to_site_name = typed;
+        row.site_provisional = true;
+      } else {
+        const site = (transferProcessState?.sites || []).find((item) => String(item.id) === String(id));
+        row.to_site_id = site ? String(site.id) : '';
+        row.to_site_name = site ? String(site.name || '').replace('（仮）', '') : '';
+        row.site_provisional = !!(site && site.provisional);
+      }
+    } else if (id === '__new__') {
+      const typed = String(name || '').replace(/^「/, '').replace(/」を仮登録$/, '');
+      row.to_department_id = '';
+      row.to_department = typed;
+      row.department_provisional = true;
+    } else {
+      const dep = (transferProcessState?.departments || []).find((item) => String(item.id || item.name) === String(id) || item.name === name);
+      row.to_department_id = dep ? String(dep.id || '') : '';
+      row.to_department = dep ? String(dep.name || '').replace('（仮）', '') : String(name || '').replace('（仮）', '');
+      row.department_provisional = !!(dep && dep.provisional);
+    }
+    closeTransferProcessPops();
+    renderTransferProcess();
+  }
+
+  function transferProcessReadyRows() {
+    return transferProcessRows.filter((row) => row.wearer_id && (row.to_site_id || row.to_site_name) && row.to_department);
+  }
+
+  function transferProcessPlanPayload() {
+    return {
+      customer_id: selectedCustomerId,
+      rows: transferProcessRows.filter((row) => row.wearer_id || row.to_site_name || row.to_department),
+    };
+  }
+
+  async function saveTransferProcessPlan() {
+    if (!selectedCustomerId || !catalog.canWrite) return;
+    const payload = transferProcessPlanPayload();
+    if (!payload.rows.length) return;
+    await api('/api/rental/wearer_transfer_plan', payload);
+  }
+
+  function transferProcessContractUrl() {
+    const u = new URL('/customer-contracts', location.origin);
+    u.searchParams.set('page', 'organization');
+    if (selectedCustomerId) u.searchParams.set('customer_id', String(selectedCustomerId));
+    const back = new URL('/rental/transfers', location.origin);
+    if (selectedCustomerId) back.searchParams.set('customer_id', String(selectedCustomerId));
+    u.searchParams.set('return_to', back.pathname + back.search);
+    return u.pathname + u.search;
+  }
+
+  function openTransferProcessContractStep() {
+    const dlg = $('#transfer-process-contract-dialog');
+    const row = transferProcessPending[transferProcessContractIndex];
+    if (!dlg || !row) return;
+    const wearer = transferProcessWearer(row.wearer_id);
+    const current = (wearer && wearer.contracts) || [];
+    $('#transfer-process-contract-title').textContent = (row.wearer_name || '着用者') + 'の契約';
+    $('#transfer-process-contract-lead').textContent = current.length
+      ? ('今の契約（' + current.map((item) => item.name).join('、') + '）を異動先でも使いますか？')
+      : '使う契約を選んでください。';
+    const carry = $('#transfer-process-contract-carry');
+    const pick = $('#transfer-process-contract-pick');
+    if (carry) carry.hidden = !current.length;
+    if (pick) pick.hidden = !!current.length;
+    if (!current.length) renderTransferProcessContractOptions();
+    if (!dlg.open) dlg.showModal();
+  }
+
+  function renderTransferProcessContractOptions() {
+    const box = $('#transfer-process-contract-options');
+    if (!box) return;
+    const contracts = transferProcessState?.contracts || [];
+    box.innerHTML = contracts.length
+      ? contracts.map((item) => '<label><input type="checkbox" data-transfer-process-contract="' + esc(String(item.id)) + '"> ' + esc(item.name || '') + '</label>').join('')
+      : '<p class="muted">登録済みの契約がありません。</p>';
+  }
+
+  function finishTransferProcessContract(mode, ids, names) {
+    const row = transferProcessPending[transferProcessContractIndex];
+    if (!row) return;
+    row.contract_mode = mode;
+    row.contract_ids = ids || [];
+    row.contract_names = names || '';
+    transferProcessContractIndex += 1;
+    if (transferProcessContractIndex < transferProcessPending.length) {
+      openTransferProcessContractStep();
+      return;
+    }
+    const dlg = $('#transfer-process-contract-dialog');
+    if (dlg?.open) dlg.close();
+    openTransferProcessConfirm();
+  }
+
+  function openTransferProcessConfirm() {
+    const dlg = $('#transfer-process-confirm-dialog');
+    const body = $('#transfer-process-confirm-rows');
+    if (!dlg || !body) return;
+    body.innerHTML = transferProcessPending.map((row) => (
+      '<tr><td>' + esc(row.wearer_name || '') + '</td><td>'
+      + esc((row.to_site_name || '') + ' ／ ' + (row.to_department || ''))
+      + (row.site_provisional || row.department_provisional ? '（仮）' : '')
+      + '</td><td>' + esc(row.contract_names || (row.contract_mode === 'carry' ? '引き継ぐ' : '')) + '</td></tr>'
+    )).join('');
+    if (!dlg.open) dlg.showModal();
+  }
+
+  async function startTransferProcessDecide() {
+    const errorBox = $('#transfer-process-error');
+    if (errorBox) errorBox.textContent = '';
+    const rows = transferProcessReadyRows();
+    if (!rows.length) {
+      if (errorBox) errorBox.textContent = '着用者と異動先を選んでください。';
+      return;
+    }
+    transferProcessPending = rows.map((row) => {
+      const wearer = transferProcessWearer(row.wearer_id);
+      return Object.assign({}, row, { version: wearer ? wearer.version : row.version });
+    });
+    transferProcessContractIndex = 0;
+    openTransferProcessContractStep();
+  }
+
+  async function runTransferProcess() {
+    const errorBox = $('#transfer-process-error');
+    try {
+      await api('/api/rental/wearer_transfer_process', {
+        customer_id: selectedCustomerId,
+        items: transferProcessPending.map((row) => ({
+          wearer_id: Number(row.wearer_id),
+          version: Number(row.version),
+          to_site_id: row.to_site_id || '',
+          to_site_name: row.to_site_name || '',
+          to_department: row.to_department || '',
+          contract_mode: row.contract_mode || 'carry',
+          contract_ids: row.contract_ids || [],
+        })),
+      });
+      const dlg = $('#transfer-process-confirm-dialog');
+      if (dlg?.open) dlg.close();
+      transferProcessRows = [emptyTransferProcessRow()];
+      transferProcessPending = [];
+      notice('異動しました。');
+      catalog = await api('/api/rental/catalog');
+      await refresh();
+    } catch (e) {
+      if (errorBox) errorBox.textContent = e.message || '異動できませんでした。';
+      error(e);
+    }
   }
 
   function renderTransferList() {
@@ -6338,6 +6637,111 @@
     e.preventDefault();
     submitWearerTransfer().catch(error);
   });
+  $('#transfer-process-add')?.addEventListener('click', () => {
+    transferProcessRows.push(emptyTransferProcessRow());
+    renderTransferProcess();
+  });
+  $('#transfer-process-decide')?.addEventListener('click', () => {
+    startTransferProcessDecide().catch(error);
+  });
+  $('#transfer-process-plan-cancel')?.addEventListener('click', () => {
+    api('/api/rental/wearer_transfer_plan', { action: 'cancel' }).then(() => {
+      transferProcessRows = [emptyTransferProcessRow()];
+      if (transferProcessState) transferProcessState.plan = null;
+      renderTransferProcess();
+    }).catch(error);
+  });
+  $('#transfer-process')?.addEventListener('click', (e) => {
+    const remove = e.target.closest('[data-transfer-process-remove]');
+    if (remove) {
+      const index = Number(remove.getAttribute('data-transfer-process-remove'));
+      transferProcessRows.splice(index, 1);
+      if (!transferProcessRows.length) transferProcessRows = [emptyTransferProcessRow()];
+      renderTransferProcess();
+      return;
+    }
+    const pick = e.target.closest('[data-transfer-process-pick]');
+    if (pick) {
+      const kind = pick.getAttribute('data-transfer-process-pick');
+      const index = pick.getAttribute('data-index');
+      closeTransferProcessPops();
+      const pop = document.querySelector('[data-transfer-process-pop="' + kind + '"][data-index="' + index + '"]');
+      if (pop) {
+        pop.hidden = false;
+        const search = pop.querySelector('[data-transfer-process-search]');
+        if (search) search.value = '';
+        fillTransferProcessOptions(kind, index, '');
+        search?.focus();
+      }
+      return;
+    }
+    const option = e.target.closest('[data-transfer-process-option]');
+    if (option) {
+      const pop = option.closest('[data-transfer-process-pop]');
+      applyTransferProcessChoice(
+        pop.getAttribute('data-transfer-process-pop'),
+        Number(pop.getAttribute('data-index')),
+        option.getAttribute('data-transfer-process-option'),
+        option.getAttribute('data-name') || option.textContent,
+      );
+    }
+  });
+  $('#transfer-process')?.addEventListener('input', (e) => {
+    const search = e.target.closest('[data-transfer-process-search]');
+    if (!search) return;
+    const pop = search.closest('[data-transfer-process-pop]');
+    fillTransferProcessOptions(
+      pop.getAttribute('data-transfer-process-pop'),
+      pop.getAttribute('data-index'),
+      search.value,
+    );
+  });
+  $('#transfer-process-contract-close')?.addEventListener('click', () => {
+    $('#transfer-process-contract-dialog')?.close();
+  });
+  $('#transfer-process-contract-yes')?.addEventListener('click', () => {
+    const row = transferProcessPending[transferProcessContractIndex];
+    const wearer = row ? transferProcessWearer(row.wearer_id) : null;
+    finishTransferProcessContract(
+      'carry',
+      wearer ? (wearer.contract_ids || []) : [],
+      wearer ? (wearer.contracts || []).map((item) => item.name).join('、') : '引き継ぐ',
+    );
+  });
+  $('#transfer-process-contract-no')?.addEventListener('click', () => {
+    const carry = $('#transfer-process-contract-carry');
+    const pick = $('#transfer-process-contract-pick');
+    if (carry) carry.hidden = true;
+    if (pick) pick.hidden = false;
+    renderTransferProcessContractOptions();
+  });
+  $('#transfer-process-contract-new')?.addEventListener('click', () => {
+    saveTransferProcessPlan().then(() => {
+      location.href = transferProcessContractUrl();
+    }).catch(error);
+  });
+  $('#transfer-process-contract-pick')?.addEventListener('click', (e) => {
+    if (e.target.id !== 'transfer-process-contract-pick' && !e.target.closest('#transfer-process-contract-options')) return;
+  });
+  $('#transfer-process-contract-use')?.addEventListener('click', () => {
+    const ids = [...document.querySelectorAll('[data-transfer-process-contract]:checked')].map((el) => Number(el.getAttribute('data-transfer-process-contract')));
+    if (!ids.length) {
+      const lead = $('#transfer-process-contract-lead');
+      if (lead) lead.textContent = '契約を選んでください。';
+      return;
+    }
+    const names = (transferProcessState?.contracts || []).filter((item) => ids.includes(Number(item.id))).map((item) => item.name).join('、');
+    finishTransferProcessContract('select', ids, names);
+  });
+  $('#transfer-process-confirm-close')?.addEventListener('click', () => {
+    $('#transfer-process-confirm-dialog')?.close();
+  });
+  $('#transfer-process-confirm-back')?.addEventListener('click', () => {
+    $('#transfer-process-confirm-dialog')?.close();
+  });
+  $('#transfer-process-confirm-run')?.addEventListener('click', () => {
+    runTransferProcess().catch(error);
+  });
   $('#barcode-transfer-lookup-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     lookupBarcodeTransfer().catch(error);
@@ -7271,14 +7675,19 @@
         promptCustomer = true;
       }
     } else if (isTransferPage()) {
-      selectedCustomerId = null;
-      clearBarcodeTransferQueue();
-      importOpen = false;
-      tab = defaultTab();
-      showBootError('');
-      syncUrl('replace');
-      syncWorkspaceChrome();
-      await refresh();
+      const saved = readLastCustomerId();
+      if (saved && catalog.customers.some((x) => x.id === saved)) {
+        selectCustomer(saved, defaultTab(), { historyMode: 'replace' });
+      } else {
+        selectedCustomerId = null;
+        clearBarcodeTransferQueue();
+        importOpen = false;
+        tab = defaultTab();
+        showBootError('');
+        syncUrl('replace');
+        syncWorkspaceChrome();
+        await refresh();
+      }
     } else {
       const saved = readLastCustomerId();
       if (saved && catalog.customers.some((x) => x.id === saved)) {
