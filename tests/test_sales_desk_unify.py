@@ -54,6 +54,13 @@ class SalesDeskUnifySourceTest(unittest.TestCase):
         self.assertIn('function followRentalEmbedNav', APP)
         self.assertIn("searchParams.set('embed', '1')", RENTAL_APP)
         self.assertIn("dataset.rentalEmbed='1'", RENTAL_HTML)
+        self.assertIn('function rentalDeskReturnUrl', RENTAL_APP)
+        self.assertIn("back.searchParams.set('module', 'desk')", RENTAL_APP)
+        self.assertNotIn("back.searchParams.set('embed', '1')", RENTAL_APP)
+        css = (ROOT / 'rental_management' / 'style.css').read_text(encoding='utf-8')
+        self.assertIn('html[data-rental-embed="1"] .rental-brand .brandrow', css)
+        self.assertNotIn('html[data-rental-embed="1"] .rental-brand,', css)
+        self.assertIn('id="menu-legacy-import"', RENTAL_HTML)
 
 
 class SalesDeskUnifyHttpTest(unittest.TestCase):

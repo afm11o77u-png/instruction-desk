@@ -10,8 +10,8 @@ DOM_JS = ROOT / 'tests' / 'test_rental_checkbox_drag_select_dom.js'
 HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 CSS = (ROOT / 'rental_management' / 'style.css').read_text(encoding='utf-8')
-APP_VERSION = '20261231_sales_desk'
-STYLE_VERSION = '20261231_sales_desk'
+APP_VERSION = '20261231_sales_desk2'
+STYLE_VERSION = '20261231_sales_desk2'
 
 
 def _ensure_jsdom() -> None:
@@ -38,7 +38,7 @@ class CheckboxDragSelectDomTest(unittest.TestCase):
         self.assertIn(f'/rental/app.js?v={APP_VERSION}', HTML)
         self.assertIn(f'/rental/style.css?v={STYLE_VERSION}', HTML)
         self.assertIn('/workspace-switcher.css?v=20261228_factory_flags', HTML)
-        self.assertIn('/workspace-switcher.js?v=20261231_sidebar_ui', HTML)
+        self.assertIn('/workspace-switcher.js?v=20261231_sales_desk', HTML)
         self.assertIn('check-drag-selecting', APP)
         self.assertIn('data-roster-wearer-check', APP)
         self.assertIn('data-roster-loan-check', APP)

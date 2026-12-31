@@ -31,6 +31,34 @@
       parent.postMessage({ type: 'rental-embed-nav', path: location.pathname, search: location.search }, location.origin);
     } catch (e) { /* 親へ届かなくても画面はそのまま */ }
   }
+  function rentalDeskReturnUrl() {
+    if (pageMode === 'uniforms') {
+      const issue = new URL('/?module=info&view=barcode-issue', location.origin);
+      if (cid()) issue.searchParams.set('customer_id', String(cid()));
+      return issue.pathname + issue.search;
+    }
+    const view = pageMode === 'wearers' ? 'rental-wearers'
+      : (pageMode === 'transfer_schedules' || pageMode === 'transfers') ? 'rental-transfers'
+      : pageMode === 'rental_fees' ? 'rental-fees'
+      : pageMode === 'delivery_view' ? 'rental-data'
+      : 'rental-home';
+    const back = new URL('/', location.origin);
+    back.searchParams.set('module', 'desk');
+    back.searchParams.set('view', view);
+    if (cid()) back.searchParams.set('customer_id', String(cid()));
+    if (pageMode === 'overview' && tab) back.searchParams.set('tab', tab);
+    return back.pathname + back.search;
+  }
+  function goCustomerContracts(url) {
+    if (rentalEmbedded() && window.top && window.top !== window) {
+      window.top.location.href = url;
+      return;
+    }
+    location.href = url;
+  }
+  function contractLinkTarget() {
+    return rentalEmbedded() ? ' target="_top"' : '';
+  }
 
   let catalog = { customers: [], products: [], handles: [], sites: [], presets: [], canWrite: false, canImport: false };
   let legacyPreview = null;
@@ -777,11 +805,7 @@
     } else if (cid()) {
       u.searchParams.set('customer_id', cid());
     }
-    const back = new URL('/rental', location.origin);
-    if (cid()) back.searchParams.set('customer_id', cid());
-    back.searchParams.set('tab', tab);
-    if (rentalEmbedded()) back.searchParams.set('embed', '1');
-    u.searchParams.set('return_to', back.pathname + back.search);
+    u.searchParams.set('return_to', rentalDeskReturnUrl());
     return u.pathname + u.search;
   }
 
@@ -789,10 +813,7 @@
     const u = new URL('/customer-contracts', location.origin);
     u.searchParams.set('page', 'organization');
     if (cid()) u.searchParams.set('customer_id', cid());
-    const back = new URL('/rental', location.origin);
-    if (cid()) back.searchParams.set('customer_id', cid());
-    back.searchParams.set('tab', 'home');
-    u.searchParams.set('return_to', back.pathname + back.search);
+    u.searchParams.set('return_to', rentalDeskReturnUrl());
     return u.pathname + u.search;
   }
 
@@ -1053,7 +1074,7 @@
       if (active === false) flags += '<span class="badge alert-badge">停止中</span>';
     }
     const edit = catalog.canWrite
-      ? `<p class="structure-contract-actions"><a href="${esc(sharedContractUrl(entry.ref))}">顧客・契約管理で変更</a></p>`
+      ? `<p class="structure-contract-actions"><a href="${esc(sharedContractUrl(entry.ref))}"${contractLinkTarget()}>顧客・契約管理で変更</a></p>`
       : '';
     box.hidden = false;
     box.innerHTML = `<article class="structure-contract-card">`
@@ -1467,7 +1488,11 @@
     if (!panel) return;
     const show = structureVisible();
     panel.hidden = !show;
-    if (show && link) link.href = organizationUrl();
+    if (show && link) {
+      link.href = organizationUrl();
+      if (rentalEmbedded()) link.setAttribute('target', '_top');
+      else link.removeAttribute('target');
+    }
     if (!show) {
       const bar = $('#structure-view-bar');
       if (bar) bar.hidden = true;
@@ -1583,6 +1608,8 @@
     if (!link) return;
     link.hidden = pageMode === 'uniforms' || isCustomerSidePage() || !catalog.canWrite || !selectedCustomerId;
     link.href = sharedContractUrl();
+    if (rentalEmbedded()) link.setAttribute('target', '_top');
+    else link.removeAttribute('target');
   }
 
   function confirmLeaveDirty() {
@@ -4380,9 +4407,7 @@
     const u = new URL('/customer-contracts', location.origin);
     u.searchParams.set('page', 'organization');
     if (selectedCustomerId) u.searchParams.set('customer_id', String(selectedCustomerId));
-    const back = new URL('/rental/transfers', location.origin);
-    if (selectedCustomerId) back.searchParams.set('customer_id', String(selectedCustomerId));
-    u.searchParams.set('return_to', back.pathname + back.search);
+    u.searchParams.set('return_to', rentalDeskReturnUrl());
     return u.pathname + u.search;
   }
 
@@ -5811,7 +5836,7 @@
   async function openEditor(entity, row = null, action = 'save', unit = null) {
     if (!catalog.canWrite) return;
     if (entity === 'contract' && catalog.sharedContracts) {
-      location.href = sharedContractUrl(row?.source_ref);
+      goCustomerContracts(sharedContractUrl(row?.source_ref));
       return;
     }
     if (entity === 'wearer' && row && row.id) {
@@ -6814,7 +6839,7 @@
   });
   $('#transfer-process-contract-new')?.addEventListener('click', () => {
     saveTransferProcessPlan().then(() => {
-      location.href = transferProcessContractUrl();
+      goCustomerContracts(transferProcessContractUrl());
     }).catch(error);
   });
   $('#transfer-process-contract-pick')?.addEventListener('click', (e) => {
