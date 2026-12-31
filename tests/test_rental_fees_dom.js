@@ -48,12 +48,14 @@ function feePayload(overrides) {
       { id: 3, name: '未設定花子', show_detail: true, department: '営業部', rental_contract_ids: [10] },
       { id: 4, name: '満額次郎', show_detail: false, department: '営業部', rental_contract_ids: [10] },
       { id: 5, name: '別契約三郎', show_detail: false, department: '総務部', rental_contract_ids: [11] },
+      { id: 6, name: 'リース花子', show_detail: false, department: '営業部', rental_contract_ids: [12] },
     ],
     rows: [
       {
         department: '営業部',
         contract_id: 10,
         contract_name: '夏レンタル',
+        service_type: 'レンタル',
         monthly_fee: 10001,
         headcount: 4,
         adjustment: -1000,
@@ -139,6 +141,7 @@ function feePayload(overrides) {
         department: '総務部',
         contract_id: 11,
         contract_name: '冬レンタル',
+        service_type: 'レンタル',
         monthly_fee: 8000,
         headcount: 1,
         adjustment: 0,
@@ -155,6 +158,31 @@ function feePayload(overrides) {
             monthly_fee: 8000,
             fee_unset: false,
             amount: 8000,
+            prorated: false,
+          },
+        ],
+      },
+      {
+        department: '営業部',
+        contract_id: 12,
+        contract_name: '春リース',
+        service_type: 'リース',
+        monthly_fee: 7000,
+        headcount: 1,
+        adjustment: 0,
+        subtotal: 7000,
+        people: [],
+        members: [
+          {
+            id: 6,
+            name: 'リース花子',
+            employee_code: 'F6',
+            period_start: '2026-12-01',
+            period_end: '2026-12-31',
+            wearer_monthly_fee: null,
+            monthly_fee: 7000,
+            fee_unset: false,
+            amount: 7000,
             prorated: false,
           },
         ],
@@ -212,6 +240,13 @@ function makeFetch(state) {
         const body = options.body ? JSON.parse(options.body) : {}
         state.posts.push(body)
         if (body.action === 'save_divisor') state.payload.divisor = body.divisor
+        if (body.action === 'save_contract_fee') {
+          state.payload.rows = (state.payload.rows || []).map((row) => (
+            Number(row.contract_id) === Number(body.contract_id)
+              ? Object.assign({}, row, { monthly_fee: body.monthly_fee })
+              : row
+          ))
+        }
         if (body.action === 'save_people') {
           const items = body.people || []
           state.payload.rows = (state.payload.rows || []).map((row) => {
@@ -256,14 +291,17 @@ async function boot(search, { canWrite = true, payload } = {}) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_exchange'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_exchange'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_rental_lease'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_rental_lease'))
   assert.ok(HTML_RAW.includes('>レンタル料金</a>'))
   const menu = HTML_RAW.split('id="customer-nav"')[1].split('</div>')[0]
   assert.ok(menu.indexOf('異動一覧') < menu.indexOf('レンタル料金'))
   assert.ok(CSS.includes('.rental-fees-toolbar'))
   assert.ok(!HTML_RAW.includes('id="rental-fees-wearer-pick"'))
   assert.ok(!HTML_RAW.includes('data-rental-fee-pick'))
+  assert.ok(!HTML_RAW.includes('日割りの調整額'))
+  assert.ok(HTML_RAW.includes('<th>取引区分</th>'))
+  assert.ok(HTML_RAW.includes('部署とレンタル・リース契約ごとの月額、対象月の日割り、合計と消費税を確認します。'))
 
   const empty = await boot('/rental/rental-fees')
   assert.strictEqual(empty.document.title, 'レンタル料金 | 指示書デスク')
@@ -279,14 +317,32 @@ async function boot(search, { canWrite = true, payload } = {}) {
   assert.strictEqual(page.$('#rental-fees-month').value, currentMonth())
   assert.strictEqual(page.$('#rental-fees-divisor').value, 'month_days')
   const tableText = page.$('#rental-fees-rows').textContent
+  const feeHeaders = Array.from(page.document.querySelectorAll('#rental-fees thead th')).map((th) => th.textContent.trim())
+  assert.deepStrictEqual(feeHeaders, ['', '部署', '取引区分', '契約', '月額', '対象人数', '小計'])
+  assert.ok(!feeHeaders.includes('日割りの調整額'))
   assert.ok(tableText.includes('営業部'))
   assert.ok(tableText.includes('夏レンタル'))
+  assert.ok(tableText.includes('レンタル'))
+  assert.ok(tableText.includes('春リース'))
+  assert.ok(tableText.includes('リース'))
   assert.ok(!tableText.includes('在籍太郎'))
   assert.ok(!tableText.includes('途中入社'))
+  assert.ok(!tableText.includes('リース花子'))
+  const rentalRow = page.document.querySelector('[data-rental-fee-row]')
+  assert.strictEqual(rentalRow.querySelectorAll('td').length, 7)
+  assert.ok(rentalRow.textContent.includes('10,001'))
+  assert.ok(!rentalRow.textContent.includes('-1,000'))
   assert.ok(page.$('#rental-fees-subtotal').textContent.includes('10,001'))
   assert.ok(page.$('#rental-fees-tax').textContent.includes('1,000'))
   assert.ok(page.$('#rental-fees-total').textContent.includes('11,001'))
   assert.ok(!page.state.calls.some((c) => String(c.url).startsWith('/api/rental/wearer_roster')))
+
+  const emptyRows = await boot('/rental/rental-fees?customer_id=1', {
+    payload: feePayload({ rows: [], people: [], subtotal: 0, tax: 0, total: 0 }),
+  })
+  const emptyCell = emptyRows.$('#rental-fees-rows td.empty')
+  assert.strictEqual(emptyCell.getAttribute('colspan'), '7')
+  assert.ok(emptyCell.textContent.includes('表示できるレンタル・リース契約がありません。'))
 
   page.document.querySelector('.rental-fees-department').click()
   await settle()
@@ -303,6 +359,7 @@ async function boot(search, { canWrite = true, payload } = {}) {
   assert.ok(!opened.includes('着用者を選ぶ'))
   const headers = Array.from(page.document.querySelectorAll('.rental-fees-people th')).map((th) => th.textContent)
   assert.deepStrictEqual(headers, ['名前', '管理番号', '開始日', '終了日', '着用者の月額', '金額'])
+  assert.strictEqual(page.document.querySelector('.rental-fees-detail td').getAttribute('colspan'), '7')
   assert.strictEqual(page.document.querySelectorAll('[data-rental-fee-person]').length, 4)
   assert.strictEqual(page.document.querySelector('[data-rental-wearer-fee="1"]').value, '10001')
   assert.strictEqual(page.document.querySelector('[data-rental-wearer-fee="2"]').value, '10001')
@@ -367,6 +424,15 @@ async function boot(search, { canWrite = true, payload } = {}) {
   page.$('#rental-fees-divisor').dispatchEvent(new page.window.Event('change'))
   await settle()
   assert.ok(page.state.posts.some((body) => body.action === 'save_divisor' && body.divisor === 'thirty'))
+
+  const leaseFee = page.document.querySelector('[data-rental-contract-fee="12"]')
+  leaseFee.value = '7500'
+  leaseFee.dispatchEvent(new page.window.Event('change', { bubbles: true }))
+  await settle()
+  assert.ok(page.state.posts.some((body) => (
+    body.action === 'save_contract_fee' && Number(body.contract_id) === 12 && Number(body.monthly_fee) === 7500
+  )))
+  assert.strictEqual(page.document.querySelector('[data-rental-contract-fee="12"]').value, '7500')
 
   const readonly = await boot('/rental/rental-fees?customer_id=1', { canWrite: false })
   assert.strictEqual(readonly.$('#rental-fees-divisor').disabled, true)

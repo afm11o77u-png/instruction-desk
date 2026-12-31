@@ -23,8 +23,8 @@ from rental_management import service as r
 ROOT = Path(__file__).resolve().parents[1]
 HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
-APP_VERSION = '20261231_exchange'
-STYLE_VERSION = '20261231_exchange'
+APP_VERSION = '20261231_rental_lease'
+STYLE_VERSION = '20261231_rental_lease'
 
 
 class UnitReturnBatchServiceTest(unittest.TestCase):
