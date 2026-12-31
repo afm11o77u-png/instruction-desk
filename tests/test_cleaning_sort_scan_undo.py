@@ -196,6 +196,9 @@ class CleaningSortScanUndoTest(unittest.TestCase):
         self.assertEqual([row['barcode'] for row in to_only], ['UNITNOV'])
         customer_b = cleaning_sort.returned_history(self.sort, self.floor, customer_id=2, stock_path=self.stock)['rows']
         self.assertEqual([row['barcode'] for row in customer_b], ['UNITB01'])
+        with self.assertRaises(ValueError) as missing:
+            cleaning_sort.returned_history(self.sort, self.floor, customer_id=99, stock_path=self.stock)
+        self.assertEqual(str(missing.exception), '顧客を確認してください。')
 
         self.insert_history('delete', 'DEL001', '2026-12-12 09:00:00')
         deleted = cleaning_sort.deleted_history(self.sort, self.floor, date_from='2026-12-01', customer_id=1, stock_path=self.stock)['rows']
