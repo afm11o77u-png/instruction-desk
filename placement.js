@@ -415,8 +415,7 @@ async function showCatalog(which){
   document.body.classList.toggle('catalog-info',which==='info');
   document.body.classList.toggle('catalog-stock',which==='stock');
   document.body.classList.toggle('catalog-kintai',which==='kintai');
-  $('#brandtitle').textContent=titles[which]||titles.desk;
-  document.title=$('#brandtitle').textContent;
+  document.title=titles[which]||titles.desk;
   document.querySelectorAll('#modes .mode').forEach(b=>b.classList.toggle('on',b.dataset.catalog===which));
   const markBtn=$('#markmanage');if(markBtn)markBtn.classList.toggle('on',which==='kintai');
   $('#desknav').hidden=which!=='desk';

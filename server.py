@@ -51,7 +51,7 @@ RENTAL_DB = DATA / 'rental.sqlite3'
 CLEANING_SORT_DB = DATA / 'cleaning_sort.sqlite3'
 INBOUND_OUTBOUND_DB = DATA / 'inbound_outbound.sqlite3'
 VIEW_AS_HTML_INJECT = '<link rel="stylesheet" href="/view-as.css"><script src="/view-as-banner.js"></script>'
-REQUEST_WEB_ASSET_VERSION = '20261230_site_delivery_flags'
+REQUEST_WEB_ASSET_VERSION = '20261231_sidebar_ui'
 REQUEST_WEB_VERSIONED_ASSETS = (
     'request-web.css',
     'request-web.js',

@@ -83,7 +83,7 @@ class DraftDialogWiringTest(unittest.TestCase):
         self.assertNotIn('#d9480f', STYLE[STYLE.find('#editor .dialogactions #largepreview') : STYLE.find('#editor .dialogactions #largepreview') + 200])
 
     def test_asset_versions_bumped(self):
-        self.assertIn('style.css?v=20261231_mark_ops_workspace', INDEX)
+        self.assertIn('style.css?v=20261231_sidebar_ui', INDEX)
         self.assertIn('sheet.css?v=20261205_draftui', INDEX)
         self.assertIn('app.js?v=20261231_mark_ops_workspace', INDEX)
         self.assertIn('personal-formats.js?v=20261205_draftui', INDEX)

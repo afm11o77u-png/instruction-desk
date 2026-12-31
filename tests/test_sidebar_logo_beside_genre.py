@@ -23,11 +23,12 @@ class SidebarLogoBesideGenreTest(unittest.TestCase):
     def test_brand_title_then_images_in_top(self):
         aside = _aside()
         top = aside.split('id="sidebarfooter"', 1)[0]
-        brand = top[top.index('class="brand"'):top.index('id="modes"')]
-        self.assertIn('id="brandtitle"', brand)
+        brand = top[top.index('class="brand"'):top.index('業務を切り替える')]
+        self.assertNotIn('id="brandtitle"', brand)
+        self.assertIn('id="sidebar-collapse"', brand)
         self.assertIn('id="brandimages"', brand)
-        self.assertLess(brand.index('id="brandimages"'), brand.index('id="brandtitle"'))
-        self.assertLess(brand.index('src="/logo.jpg"'), brand.index('id="brandtitle"'))
+        self.assertLess(brand.index('id="sidebar-collapse"'), brand.index('id="brandimages"'))
+        self.assertLess(brand.index('id="sidebar-collapse"'), brand.index('src="/logo.jpg"'))
         self.assertIn('src="/logo.jpg"', brand)
         self.assertIn('src="/mascots.png"', brand)
         self.assertEqual(aside.count('src="/logo.jpg"'), 1)

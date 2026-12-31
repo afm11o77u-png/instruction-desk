@@ -242,7 +242,7 @@ class SourceHooksTest(unittest.TestCase):
         self.assertIn('data-view="web-requests"', html)
         self.assertIn('id="webrequestsdesk"', html)
         self.assertIn('cleaning_fees_desk', (ROOT / 'web_request_cleaning_fees.py').read_text(encoding='utf-8'))
-        self.assertIn('20261230_site_delivery_flags', server)
+        self.assertIn('20261231_sidebar_ui', server)
         self.assertNotIn('cleaning_fee', (ROOT / 'request-web.html').read_text(encoding='utf-8'))
         self.assertIn('data-tab="fees"', js)
         self.assertIn('contracts-nav-fees', js)

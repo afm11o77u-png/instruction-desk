@@ -43,7 +43,7 @@ class DeskNavGroupsTest(unittest.TestCase):
                 self.assertGreater(j, pos)
                 pos = j
         mark = _markopsnav()
-        mark_expected = ['現場の作業・出荷', '現場の作業一覧', 'ピッキングリスト', '出荷仕分け', 'バーコード発行', '顧客・商品情報', 'サイズ表作成', '貼付け位置', '出荷情報一覧', 'ネーム情報', '管理担当持込', '入力', '出力', '印刷', '宛名書き・管理票印刷', '旧システム']
+        mark_expected = ['現場の作業・出荷', '現場の作業一覧', 'ピッキングリスト', '出荷仕分け', '入力', '出力', '宛名書き・管理票印刷', 'バーコード発行', '顧客・商品情報', 'サイズ表作成', '貼付け位置', '出荷情報一覧', 'ネーム情報', '旧システム']
         pos = 0
         for item in mark_expected:
             j = mark.index(item, pos)
@@ -61,6 +61,10 @@ class DeskNavGroupsTest(unittest.TestCase):
         self.assertNotIn('管理担当者の処理', nav)
         self.assertNotIn('管理担当持込(入力)', mark)
         self.assertNotIn('管理担当持込(出力)', mark)
+        self.assertNotIn('data-subgroup="carry"', mark)
+        self.assertNotIn('data-subgroup="print"', mark)
+        self.assertNotIn('>管理担当持込<', mark)
+        self.assertNotIn('>印刷<', mark)
         # 2ボタンは横並び1行
         self.assertIn('class="navrow"', nav)
         self.assertEqual(nav.count('class="navrow"'), 1)
@@ -90,7 +94,7 @@ class DeskNavGroupsTest(unittest.TestCase):
 
     def test_info_and_stock_nav_untouched(self):
         aside = INDEX[INDEX.index('<aside>'):INDEX.index('</aside>')]
-        info = aside[aside.index('data-subgroup="customer-info"'):aside.index('data-subgroup="carry"')]
+        info = aside[aside.index('data-subgroup="customer-info"'):aside.index('data-subgroup="legacy"')]
         self.assertIn('data-view="placement"', info)
         self.assertIn('data-view="shiplist"', info)
         self.assertIn('data-view="nameinfo"', info)
