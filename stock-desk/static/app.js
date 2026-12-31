@@ -478,7 +478,8 @@ async function returnToStockListIfOrderAbandoned(){
   if(!stockOrderCameFromList())return false
   stockListReturnBusy=true
   try{
-    if(window.DeskHistory&&typeof DeskHistory.waitDialogHistoryIdle==='function')await DeskHistory.waitDialogHistoryIdle()
+    const historyHost=(()=>{try{if(window.parent&&window.parent!==window&&window.parent.DeskHistory)return window.parent.DeskHistory}catch(_){}return window.DeskHistory})()
+    if(historyHost&&typeof historyHost.waitDialogHistoryIdle==='function')await historyHost.waitDialogHistoryIdle()
     if(state.section!=='orders'||!stockOrderCameFromList())return false
     return await setStockSection('list',{replaceHistory:true})
   }

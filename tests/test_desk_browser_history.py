@@ -17,7 +17,7 @@ STOCK = (ROOT / 'stock-desk' / 'static' / 'app.js').read_text(encoding='utf-8')
 class DeskBrowserHistorySourceTest(unittest.TestCase):
     def test_helper_is_served_and_loaded(self):
         self.assertIn("'/desk-history.js'", SERVER)
-        self.assertIn('/desk-history.js?v=20261231_browser_history2', INDEX)
+        self.assertIn('/desk-history.js?v=20261231_browser_history3', INDEX)
         self.assertIn('pushState', HELPER)
         self.assertIn('popstate', HELPER)
         self.assertIn('function recordDeskHistory', APP)
@@ -37,6 +37,7 @@ class DeskBrowserHistorySourceTest(unittest.TestCase):
         self.assertIn("'/?module=info&view=barcode-issue'", server)
         self.assertIn("setStockSection('list',{replaceHistory:true})", STOCK)
         self.assertIn('waitDialogHistoryIdle', STOCK)
+        self.assertIn('window.parent.DeskHistory', STOCK)
         po = (ROOT / 'stock-desk' / 'static' / 'purchase_orders.js').read_text(encoding='utf-8')
         self.assertIn("dlg.oncancel=(ev)=>{ev.preventDefault();close()}", po)
         self.assertIn("dlg.dataset.deskDirty='1'", po)
@@ -45,7 +46,7 @@ class DeskBrowserHistorySourceTest(unittest.TestCase):
     def test_out_of_scope_notes_sources_exist(self):
         # クリーニング仕分けは実URL遷移のため、ヘルパーはダイアログ用に載せる。
         cleaning = (ROOT / 'cleaning-sort.html').read_text(encoding='utf-8')
-        self.assertIn('/desk-history.js?v=20261231_browser_history2', cleaning)
+        self.assertIn('/desk-history.js?v=20261231_browser_history3', cleaning)
         self.assertIn('href="/cleaning-sort/outbound"', cleaning)
 
 

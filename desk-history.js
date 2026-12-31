@@ -15,6 +15,12 @@
   const dialogStack = [];
   let iframeDialogToken = '';
   let dialogHistoryWaiters = [];
+  let histSeq = 0;
+  let lastSeq = 0;
+  let lastDir = 1;
+  let skipDepth = 0;
+  let closingFromPop = false;
+  let skipTimer = 0;
 
   function historyObj() {
     return root.history;
@@ -49,9 +55,13 @@
     } catch (e) { return false; }
   }
 
-  function stateOf(extra) {
+  function stateOf(extra, keepSeq) {
     const base = root.history.state && typeof root.history.state === 'object' ? Object.assign({}, root.history.state) : {};
-    base[STATE_KEY] = Object.assign({ v: 1 }, extra || {});
+    const prev = base[STATE_KEY] && typeof base[STATE_KEY] === 'object' ? base[STATE_KEY] : null;
+    const next = Object.assign({ v: 1 }, extra || {});
+    if (keepSeq && prev && prev.seq) next.seq = prev.seq;
+    else next.seq = ++histSeq;
+    base[STATE_KEY] = next;
     return base;
   }
 
@@ -74,16 +84,36 @@
 
   function restoreHistoryPosition(extra) {
     const href = lastHref || currentUrl();
-    try { historyObj().pushState(stateOf(extra), '', href); } catch (e) { /* 位置を戻せなくても画面は残す */ }
+    try {
+      const state = stateOf(extra, false);
+      historyObj().pushState(state, '', href);
+      if (state[STATE_KEY] && state[STATE_KEY].seq) lastSeq = state[STATE_KEY].seq;
+    } catch (e) { /* 位置を戻せなくても画面は残す */ }
+  }
+
+  function parentHistory() {
+    const parent = parentWindow();
+    if (!parent) return null;
+    try {
+      if (parent.DeskHistory && parent.DeskHistory !== api) return parent.DeskHistory;
+    } catch (e) { /* 親の履歴ヘルパーが無ければ自分で待つ */ }
+    return null;
+  }
+
+  function dialogIsOpen() {
+    if (topDialog()) return true;
+    const frame = visibleFrame();
+    return !!(frame && frameDialog(frame));
   }
 
   function write(mode, url, extra) {
     const href = url || currentUrl();
-    const state = stateOf(extra);
+    const state = stateOf(extra, mode !== 'push');
     try {
       if (mode === 'push') historyObj().pushState(state, '', href);
       else historyObj().replaceState(state, '', href);
       lastHref = href;
+      if (state[STATE_KEY] && state[STATE_KEY].seq) lastSeq = state[STATE_KEY].seq;
     } catch (e) { /* 履歴が使えなくても画面はそのまま */ }
   }
 
@@ -182,7 +212,7 @@
       if (iframeDialogToken === token) iframeDialogToken = '';
       return;
     }
-    if (ignorePop || restoring) {
+    if (closingFromPop || ignorePop || restoring) {
       notifyDialogHistoryIdle();
       return;
     }
@@ -202,12 +232,11 @@
   }
 
   function waitDialogHistoryIdle() {
+    const owner = parentHistory();
+    if (owner && typeof owner.waitDialogHistoryIdle === 'function') return owner.waitDialogHistoryIdle();
     if (!(mark() && mark().dialog)) return Promise.resolve();
     return new Promise((resolve) => {
-      const timer = root.setTimeout(() => {
-        if (mark() && mark().dialog) replace(currentUrl(), {});
-        resolve();
-      }, 250);
+      const timer = root.setTimeout(() => { resolve(); }, 250);
       dialogHistoryWaiters.push(() => {
         root.clearTimeout(timer);
         resolve();
@@ -215,10 +244,23 @@
     });
   }
 
-  function skipLeftoverDialog() {
-    replace(currentUrl(), {});
-    ignorePop = true;
-    try { historyObj().back(); } catch (e) { ignorePop = false; }
+  function passClosedDialog(dir) {
+    if (skipDepth > 24) return;
+    skipDepth += 1;
+    const started = mark() && mark().seq;
+    const goForward = dir >= 0;
+    try {
+      if (goForward) historyObj().forward();
+      else historyObj().back();
+    } catch (e) { /* 端では動けない */ }
+    root.clearTimeout(skipTimer);
+    skipTimer = root.setTimeout(() => {
+      const stillHere = mark() && mark().dialog && mark().seq === started && !dialogIsOpen();
+      if (stillHere && goForward) {
+        try { historyObj().back(); } catch (e) { /* 進めないときは元の画面へ戻す */ }
+      }
+      skipDepth = Math.max(0, skipDepth - 1);
+    }, 160);
   }
 
   function bindDialog(dlg) {
@@ -312,30 +354,37 @@
   }
 
   async function handlePopState() {
+    const seq = mark() && mark().seq ? mark().seq : 0;
+    const dir = seq && lastSeq ? (seq < lastSeq ? -1 : seq > lastSeq ? 1 : lastDir) : lastDir;
+    if (seq) lastSeq = seq;
+    if (dir) lastDir = dir;
     if (ignorePop) {
       ignorePop = false;
       notifyDialogHistoryIdle();
-      return;
-    }
-    const current = mark();
-    if (current && current.dialog) {
-      const localDlg = topDialog();
-      const frame = visibleFrame();
-      if (!localDlg && !(frame && frameDialog(frame))) skipLeftoverDialog();
-      return;
+      if (!(mark() && mark().dialog && !dialogIsOpen())) return;
     }
     const localDlg = topDialog();
     if (localDlg) {
+      closingFromPop = true;
       const closed = await closeDialogElement(localDlg);
+      closingFromPop = false;
       if (!closed) restoreHistoryPosition({ dialog: localDlg.dataset.deskHistoryToken || 'dialog' });
       return;
     }
     const frame = visibleFrame();
     if (frame && frameDialog(frame)) {
+      closingFromPop = true;
       const closed = await closeFrameDialog(frame);
+      closingFromPop = false;
       if (!closed) restoreHistoryPosition({ dialog: iframeDialogToken || 'iframe', iframe: 1 });
       return;
     }
+    const current = mark();
+    if (current && current.dialog) {
+      passClosedDialog(dir);
+      return;
+    }
+    skipDepth = 0;
     if (!(await runLeaveGuard())) {
       restoreHistoryPosition({});
       return;
@@ -384,6 +433,7 @@
     if (!embedded()) root.addEventListener('message', onParentMessage);
     lastHref = currentUrl();
     if (!mark()) replace(currentUrl(), {});
+    if (mark() && mark().seq) lastSeq = mark().seq;
     return api;
   }
 
