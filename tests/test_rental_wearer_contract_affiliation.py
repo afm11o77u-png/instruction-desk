@@ -76,50 +76,25 @@ class WearerContractAffiliationTest(unittest.TestCase):
         self.assertEqual(after['department'], '営業部')
         self.assertEqual(after['contract_ids'], [self.sales])
 
-    def test_import_warns_when_moved_wearer_keeps_unmatched_contract(self):
-        wearer_id = r.save(self.path, self.data, self.owner, dict(
-            entity='wearer', customer_id=1, name='取込太郎', status='在籍',
-            site_id='site-a', department='営業部', contract_ids=[self.sales],
-        ))['id']
-        row = self.wearer_row(wearer_id)
-        result = r.import_wearer(self.path, self.data, self.owner, dict(
-            row, entity='wearer', department='総務部', contract_ids=[self.sales],
-        ))
-        mismatch = result.get('contract_mismatch') or {}
-        self.assertEqual(mismatch.get('name'), '取込太郎')
-        self.assertEqual(mismatch.get('contracts'), ['営業レンタル'])
-        after = self.wearer_row(wearer_id)
-        self.assertEqual(after['department'], '総務部')
-        self.assertEqual(after['contract_ids'], [self.sales])
-
-    def test_import_rewrite_leaves_no_mismatch_warning(self):
-        wearer_id = r.save(self.path, self.data, self.owner, dict(
-            entity='wearer', customer_id=1, name='付替太郎', status='在籍',
-            site_id='site-a', department='営業部', contract_ids=[self.sales],
-        ))['id']
-        row = self.wearer_row(wearer_id)
-        result = r.import_wearer(self.path, self.data, self.owner, dict(
-            row, entity='wearer', department='総務部', contract_ids=[self.office],
-        ))
-        self.assertNotIn('contract_mismatch', result)
-        after = self.wearer_row(wearer_id)
-        self.assertEqual(after['department'], '総務部')
-        self.assertEqual(after['contract_ids'], [self.office])
-
-    def test_contract_target_change_lists_wearers_who_fall_out(self):
+    def test_contract_target_change_lists_only_newly_outside_wearers(self):
         r.save(self.path, self.data, self.owner, dict(
             entity='wearer', customer_id=1, name='対象太郎', status='在籍',
             site_id='site-a', department='営業部', contract_ids=[self.sales],
         ))
+        r.save(self.path, self.data, self.owner, dict(
+            entity='wearer', customer_id=1, name='既存外れ', status='在籍',
+            site_id='site-a', department='営業部', contract_ids=[self.office],
+        ))
         before = r.wearers_outside_contract_targets(self.path, self.data, 1)
-        self.assertEqual(before['count'], 0)
+        self.assertEqual(before['names'], ['既存外れ'])
         self.data['common_contracts'][0]['department'] = '総務部'
         after = r.wearers_outside_contract_targets(self.path, self.data, 1)
-        self.assertEqual(after['count'], 1)
-        self.assertEqual(after['names'], ['対象太郎'])
-        row = r.get(self.path, self.data, dict(entity='wearers', customer_id=1))['rows'][0]
-        self.assertEqual(row['contract_ids'], [self.sales])
-        self.assertEqual(row['department'], '営業部')
+        newly = r.wearers_newly_outside_contract_targets(before, after)
+        self.assertEqual(newly['count'], 1)
+        self.assertEqual(newly['names'], ['対象太郎'])
+        rows = {row['name']: row for row in r.get(self.path, self.data, dict(entity='wearers', customer_id=1))['rows']}
+        self.assertEqual(rows['対象太郎']['contract_ids'], [self.sales])
+        self.assertEqual(rows['既存外れ']['contract_ids'], [self.office])
 
 
 if __name__ == '__main__':

@@ -51,7 +51,7 @@ RENTAL_DB = DATA / 'rental.sqlite3'
 CLEANING_SORT_DB = DATA / 'cleaning_sort.sqlite3'
 INBOUND_OUTBOUND_DB = DATA / 'inbound_outbound.sqlite3'
 VIEW_AS_HTML_INJECT = '<link rel="stylesheet" href="/view-as.css"><script src="/view-as-banner.js"></script>'
-REQUEST_WEB_ASSET_VERSION = '20261231_wearer_contract_lock'
+REQUEST_WEB_ASSET_VERSION = '20261231_import_contract_changes'
 REQUEST_WEB_VERSIONED_ASSETS = (
     'request-web.css',
     'request-web.js',
@@ -1326,28 +1326,31 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             except (ValueError, json.JSONDecodeError, TypeError) as e:
                 return self.reply(400, {'error':str(e)})
 
-    def _attach_wearer_target_mismatch(self, desk, user, result, customer_id):
-        """契約対象が変わった保存のあと、対象から外れた着用者を結果へ付ける。保存自体は止めない。"""
-        if not isinstance(result, dict):
-            return result
-        try:
-            cid = int(customer_id)
-        except (TypeError, ValueError):
-            return result
+    def _wearer_outside_snapshot(self, desk, user, customer_id=None):
+        """契約対象の判定用に、今の対象外着用者を控える。失敗時は None。"""
         try:
             if not rental_management.can_open(user):
-                return result
+                return None
             data = rental_management.catalog(desk, STOCK_DB, user)
             common_contracts.synchronize(RENTAL_DB, data)
             import web_request_organizations as rental_orgs
-            mismatch = rental_management.wearers_outside_contract_targets(
-                RENTAL_DB, data, cid, org=rental_orgs.read(desk),
+            return rental_management.wearers_outside_contract_targets(
+                RENTAL_DB, data, customer_id, org=rental_orgs.read(desk),
             )
         except Exception:
+            return None
+
+    def _attach_wearer_target_mismatch(self, desk, user, result, customer_id, before=None):
+        """保存によって新しく対象から外れた着用者だけを結果へ付ける。保存自体は止めない。"""
+        if not isinstance(result, dict):
             return result
+        after = self._wearer_outside_snapshot(desk, user, customer_id)
+        if before is None or after is None:
+            return result
+        mismatch = rental_management.wearers_newly_outside_contract_targets(before, after)
         if mismatch.get('count'):
             result = dict(result)
-            result['wearer_target_mismatch'] = mismatch
+            result['wearer_target_mismatch'] = dict(count=mismatch['count'], names=mismatch['names'])
         return result
 
     def serve_rental(self, path, save=False, legacy=False, reset=False, leave=False, transfer=False, unit_transfer=False, unit_transfer_batch=False, rental_fees=False, rental_fee_customers=False, unit_return_batch=False, leave_batch=False, transfer_batch=False, transfer_process=False, transfer_plan=False):
@@ -1457,7 +1460,9 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                         return self.reply(200,rental_dept.preview(c,RENTAL_DB,data,body,org=org))
                     if path=='/api/rental/legacy_department_import':
                         rental_legacy.attach_department_libraries(data, c)
-                        return self.reply(200,rental_dept.apply(c,RENTAL_DB,data,real,body,org=org))
+                        before=self._wearer_outside_snapshot(c,user)
+                        result=rental_dept.apply(c,RENTAL_DB,data,real,body,org=org)
+                        return self.reply(200,self._attach_wearer_target_mismatch(c,user,result,None,before))
                     if path=='/api/rental/idcode_import_preview':
                         return self.reply(200,rental_idcode.preview(RENTAL_DB,data,body,org=org,desk=c))
                     return self.reply(200,rental_idcode.apply(RENTAL_DB,data,real,body,backup_dir=ROOT/'data'/'backups',org=org,desk=c))
@@ -1466,9 +1471,12 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     length=int(self.headers.get('Content-Length') or 0)
                     if not 0<length<=200000:raise ValueError('送信する内容を確認してください。')
                     payload=json.loads(self.rfile.read(length))
-                    result=rental_management.save(RENTAL_DB,data,user,payload)
+                    before=None
                     if isinstance(payload,dict) and payload.get('entity')=='contract' and payload.get('customer_id'):
-                        result=self._attach_wearer_target_mismatch(c,user,result,payload.get('customer_id'))
+                        before=self._wearer_outside_snapshot(c,user,payload.get('customer_id'))
+                    result=rental_management.save(RENTAL_DB,data,user,payload)
+                    if before is not None:
+                        result=self._attach_wearer_target_mismatch(c,user,result,payload.get('customer_id'),before)
                     return self.reply(200,result)
                 if leave:
                     if not rental_management.can_write(user):return self.reply(403, {'error':'登録・貸与を行う権限がありません。'})
@@ -2543,9 +2551,12 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     if not isinstance(d, dict): raise ValueError('送信内容を確認してください。')
                     if d.get('action')=='save_site_details' and 'deliveryFlag' in d:
                         return self.reply(200, web_request_delivery_flags.save(c, STOCK_DB, CLEANING_SORT_DB, d, u))
+                    before=None
+                    if d.get('action') in ('department_library','assign_department','save','publish','save_many','department_assignment_import','department_import') and d.get('customer_id'):
+                        before=self._wearer_outside_snapshot(c,u,d.get('customer_id'))
                     result=web_requests.save(c, STOCK_DB, d, u)
-                    if d.get('action') in ('department_library','assign_department','save','publish','save_many','department_assignment_import') and d.get('customer_id'):
-                        result=self._attach_wearer_target_mismatch(c,u,result,d.get('customer_id'))
+                    if before is not None:
+                        result=self._attach_wearer_target_mismatch(c,u,result,d.get('customer_id'),before)
                     return self.reply(200, result)
                 except PermissionError as e:
                     return self.reply(403, {'error':str(e)})

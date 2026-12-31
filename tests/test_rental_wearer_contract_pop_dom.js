@@ -127,8 +127,8 @@ function click(el) {
   const ctx = await boot()
   const { $, document, window } = ctx
 
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_wearer_contract_lock'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_wearer_contract_lock'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_import_contract_changes'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_import_contract_changes'))
 
   $('#create').click()
   await settle()

@@ -7706,11 +7706,17 @@
       clearLegacyFiles();
       renderLegacyPreview();
       await refresh();
-      const mismatches = Array.isArray(result.contract_mismatches) ? result.contract_mismatches : [];
+      const changes = Array.isArray(result.contract_changes) ? result.contract_changes : [];
       let importNotice = '着用者を' + (result.saved || 0) + '件取り込みました。';
-      if (mismatches.length) {
-        importNotice += ' 拠点・部署に合わない契約：'
-          + mismatches.map((row) => (row.name || '') + '（' + ((row.contracts || []).join('、') || '契約') + '）').join('、');
+      if (changes.length) {
+        importNotice += ' 契約を付け替えた着用者：'
+          + changes.map((row) => (
+            (row.name || '') + '（'
+            + ((row.before_contracts || []).join('、') || '未設定')
+            + '→'
+            + ((row.after_contracts || []).join('、') || '未設定')
+            + '）'
+          )).join('、');
       }
       notice(importNotice);
     } catch (e) {
@@ -8270,7 +8276,13 @@
       catalog = await api('/api/rental/catalog');
       rememberCatalogContractMasters('/api/rental/catalog');
       await refresh();
-      notice('部署を' + (result.added || 0) + '件追加し、拠点へ' + (result.assigned || 0) + '件割り当てました。');
+      const mismatch = result.wearer_target_mismatch;
+      let deptNotice = '部署を' + (result.added || 0) + '件追加し、拠点へ' + (result.assigned || 0) + '件割り当てました。';
+      if (mismatch && mismatch.count) {
+        const names = (mismatch.names || []).filter(Boolean);
+        deptNotice += ' 対象から外れる着用者が' + mismatch.count + '人います' + (names.length ? '：' + names.join('、') : '');
+      }
+      notice(deptNotice);
     } catch (e) {
       notice(e.message);
     } finally {

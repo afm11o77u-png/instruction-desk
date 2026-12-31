@@ -2593,15 +2593,15 @@ def _refresh_department_contracts(path, data, plan, org):
             )
 
 
-def _collect_import_contract_mismatches(mismatches, result):
-    mismatch = (result or {}).get('contract_mismatch')
-    if mismatch:
-        mismatches.append(mismatch)
+def _collect_import_contract_changes(changes, result):
+    change = (result or {}).get('contract_change')
+    if change:
+        changes.append(change)
 
 
 def _import_planned_wearers(path, data, user, plan, *, org=None):
     actions = plan.get('actions') or []
-    mismatches = []
+    changes = []
     with rental.connection(path) as connection:
         connection.execute('BEGIN IMMEDIATE')
         try:
@@ -2611,7 +2611,7 @@ def _import_planned_wearers(path, data, user, plan, *, org=None):
                     created_at=item['created_at'], updated_at=item['updated_at'], legacy=item['legacy'],
                     org=org,
                 )
-                _collect_import_contract_mismatches(mismatches, result)
+                _collect_import_contract_changes(changes, result)
             mapped = {
                 code: entry for code, entry in (plan.get('site_map') or {}).items()
                 if entry and entry.get('customer_id') is not None and entry.get('site_id')
@@ -2624,7 +2624,7 @@ def _import_planned_wearers(path, data, user, plan, *, org=None):
         except Exception:
             connection.rollback()
             raise
-    return len(actions), mismatches
+    return len(actions), changes
 
 
 def _apply_with_creates(path, data, user, body, plan, *, backup_dir, org, desk, digest, customer_digest, stock_path):
@@ -2673,9 +2673,9 @@ def _apply_with_creates(path, data, user, body, plan, *, backup_dir, org, desk, 
             prepared = _department_tools().prepare_department_registration(
                 desk, data, fresh, versions, rows,
             )
-        mismatches = []
+        changes = []
         if actions:
-            _saved, mismatches = _import_planned_wearers(path, data, user, plan, org=fresh)
+            _saved, changes = _import_planned_wearers(path, data, user, plan, org=fresh)
         elif plan.get('site_map'):
             with rental.connection(path) as connection:
                 connection.execute('BEGIN IMMEDIATE')
@@ -2703,7 +2703,7 @@ def _apply_with_creates(path, data, user, body, plan, *, backup_dir, org, desk, 
     return dict(
         ok=True, saved=len(actions), counts=plan['counts'], file_hash=digest,
         customer_file_hash=customer_digest, backup=backup_path, versions=plan.get('versions') or {},
-        contract_mismatches=mismatches,
+        contract_changes=changes,
     )
 
 
@@ -2752,11 +2752,11 @@ def apply(path, data, user, body, *, backup_dir, org, desk=None, stock_path=None
         return dict(
             ok=True, saved=0, counts=plan['counts'], file_hash=digest,
             customer_file_hash=customer_digest, backup='', versions=plan.get('versions') or {},
-            contract_mismatches=[],
+            contract_changes=[],
         )
 
     backup_path = backup_rental(path, backup_dir)
-    mismatches = []
+    changes = []
     with rental.connection(path) as c:
         c.execute('BEGIN IMMEDIATE')
         try:
@@ -2766,7 +2766,7 @@ def apply(path, data, user, body, *, backup_dir, org, desk=None, stock_path=None
                     created_at=item['created_at'], updated_at=item['updated_at'], legacy=item['legacy'],
                     org=org,
                 )
-                _collect_import_contract_mismatches(mismatches, result)
+                _collect_import_contract_changes(changes, result)
             mapped = {
                 code: entry for code, entry in (plan.get('site_map') or {}).items()
                 if entry and entry.get('customer_id') is not None and entry.get('site_id')
@@ -2785,5 +2785,5 @@ def apply(path, data, user, body, *, backup_dir, org, desk=None, stock_path=None
     return dict(
         ok=True, saved=len(actions), counts=plan['counts'], file_hash=digest,
         customer_file_hash=customer_digest, backup=backup_path, versions=plan.get('versions') or {},
-        contract_mismatches=mismatches,
+        contract_changes=changes,
     )

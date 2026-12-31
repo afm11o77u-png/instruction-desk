@@ -2590,29 +2590,33 @@ def wearer_unmatched_contract_names(c,data,wearer,*,org=None):
     return _contract_names_for_ids(c,unmatched)
 
 
-def wearer_import_contract_mismatch(c,data,wearer_id,before_site,before_department,*,org=None):
-    """既存着用者の拠点または部署が取込で変わったあと、残っているずれ。"""
-    wearer=dict(c.execute('SELECT id,customer_id,name,site_id,department FROM wearers WHERE id=?',(wearer_id,)).fetchone())
-    if (wearer.get('site_id') or None)==(before_site or None) and (wearer.get('department') or '')==(before_department or ''):
-        return None
-    names=wearer_unmatched_contract_names(c,data,wearer,org=org)
-    if not names:return None
-    return dict(wearer_id=wearer['id'],name=wearer.get('name') or '',contracts=names)
-
-
-def wearers_outside_contract_targets(path,data,customer_id,*,org=None):
+def wearers_outside_contract_targets(path,data,customer_id=None,*,org=None):
     """利用契約が本人の拠点・部署の目標集合から外れている着用者。"""
-    cid=scope(data,customer_id)
-    names=[]
+    wearers_out=[]
     with connection(path) as c:
-        wearers=[dict(row) for row in c.execute(
-            'SELECT id,customer_id,name,site_id,department FROM wearers WHERE customer_id=? ORDER BY id',
-            (cid,),
-        )]
-        for wearer in wearers:
+        if customer_id in (None,''):
+            rows=[dict(row) for row in c.execute(
+                'SELECT id,customer_id,name,site_id,department FROM wearers ORDER BY id',
+            )]
+        else:
+            cid=scope(data,customer_id)
+            rows=[dict(row) for row in c.execute(
+                'SELECT id,customer_id,name,site_id,department FROM wearers WHERE customer_id=? ORDER BY id',
+                (cid,),
+            )]
+        for wearer in rows:
             if wearer_unmatched_contract_names(c,data,wearer,org=org):
-                names.append(wearer.get('name') or '')
-    return dict(count=len(names),names=names)
+                wearers_out.append(dict(id=wearer['id'],name=wearer.get('name') or ''))
+    names=[row['name'] for row in wearers_out]
+    return dict(count=len(names),names=names,wearers=wearers_out)
+
+
+def wearers_newly_outside_contract_targets(before,after):
+    """保存前は対象内で、保存後に対象から外れた着用者。"""
+    before_ids={int(row['id']) for row in (before or {}).get('wearers') or [] if row.get('id') is not None}
+    wearers=[row for row in (after or {}).get('wearers') or [] if int(row['id']) not in before_ids]
+    names=[row.get('name') or '' for row in wearers]
+    return dict(count=len(names),names=names,wearers=wearers)
 
 
 def import_wearer_on_connection(c,data,user,d,*,created_at=None,updated_at=None,legacy=None,org=None):
@@ -2622,8 +2626,7 @@ def import_wearer_on_connection(c,data,user,d,*,created_at=None,updated_at=None,
     body=dict(d);body.pop('created_at',None);body.pop('updated_at',None)
     row=existing(c,'wearers',body['id'],data) if body.get('id') else None
     if row:version(row,body)
-    before_site=row['site_id'] if row else None
-    before_department=row['department'] if row else ''
+    before_contract_ids=wearer_contract_ids(c,row['id']) if row else []
     cid=scope(data,body.get('customer_id'))
     if row and row['customer_id']!=cid:raise ValueError('登録後の顧客は変更できません。')
     notes=text(body.get('notes',''),'備考',2000)
@@ -2654,9 +2657,12 @@ def import_wearer_on_connection(c,data,user,d,*,created_at=None,updated_at=None,
         c.execute('UPDATE wearers SET external_key=? WHERE id=?',(text(str(body.get('external_key')),'external_key',200,True),ident))
     emit(c,cid,'wearer',ident,'取込' if not row else '取込更新',user,dict(body,contract_ids=contract_ids))
     result=dict(ok=True,id=ident)
-    if row:
-        mismatch=wearer_import_contract_mismatch(c,data,ident,before_site,before_department,org=org)
-        if mismatch:result['contract_mismatch']=mismatch
+    if row and set(before_contract_ids)!=set(contract_ids):
+        result['contract_change']=dict(
+            wearer_id=ident,name=name,
+            before_contracts=_contract_names_for_ids(c,before_contract_ids),
+            after_contracts=_contract_names_for_ids(c,contract_ids),
+        )
     return result
 
 
