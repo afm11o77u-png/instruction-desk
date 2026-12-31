@@ -16,10 +16,44 @@ function newToken(){return 'po-'+Date.now().toString(36)+'-'+Math.random().toStr
 /** 設定→商品を開き、検索欄に品番を入れる（在庫アプリ内で移動）。 */
 async function openProductRegistry(q){
   const dlg=document.getElementById('dialog')
-  if(dlg&&dlg.open){dlg.close();dlg.classList.remove('opening-dialog','po-dialog');dlg.innerHTML=''}
+  if(dlg&&dlg.open){
+    dlg.dataset.poSkipAbandon='1'
+    dlg.close();dlg.classList.remove('opening-dialog','po-dialog');dlg.innerHTML=''
+  }
   if(typeof state!=='undefined')state.q=String(q||'').trim()
   if(typeof setStockSection==='function')await setStockSection('setup',{setupTab:'products'})
   if(typeof paint==='function')paint()
+}
+function poCameFromStockList(){
+  return typeof stockOrderCameFromList==='function'&&stockOrderCameFromList()
+}
+function poAfterAbandoned(){
+  if(typeof state!=='undefined'&&state.section&&state.section!=='orders')return
+  if(typeof returnToStockListIfOrderAbandoned==='function')returnToStockListIfOrderAbandoned()
+}
+function bindPoAbandonOnClose(dlg){
+  if(!dlg||dlg.dataset.poAbandonBound==='1')return
+  dlg.dataset.poAbandonBound='1'
+  dlg.addEventListener('close',()=>{
+    dlg.dataset.poAbandonBound=''
+    if(dlg.dataset.poSkipAbandon==='1'){
+      delete dlg.dataset.poSkipAbandon
+      return
+    }
+    poAfterAbandoned()
+  })
+}
+async function poAfterCompleted(){
+  if(!poCameFromStockList())return false
+  if(typeof markStockOrderCompleted==='function')markStockOrderCompleted()
+  const dlg=document.getElementById('dialog')
+  if(dlg&&dlg.open){
+    dlg.dataset.poSkipAbandon='1'
+    dlg.close();dlg.classList.remove('opening-dialog','po-dialog');dlg.innerHTML=''
+  }
+  try{await PurchaseOrders.loadList()}catch(_){}
+  if(typeof paint==='function')paint()
+  return true
 }
 
 const PurchaseOrders={
@@ -133,16 +167,17 @@ const PurchaseOrders={
         ${canReceive?`<button type="button" class="primary" id="poReceive">納品確認</button>`:''}
         ${canCancel?`<button type="button" id="poCancel">取消</button>`:''}
       </div>`
-    const close=()=>{dlg.close();dlg.classList.remove('opening-dialog','po-dialog');dlg.innerHTML='';PurchaseOrders.loadList().then(()=>paint()).catch(()=>paint())}
+    const close=()=>{dlg.close();dlg.classList.remove('opening-dialog','po-dialog');dlg.innerHTML='';if(poCameFromStockList())return;PurchaseOrders.loadList().then(()=>paint()).catch(()=>paint())}
     $('#poClose').onclick=close;$('#poClose2').onclick=close
     $('#poPreviewSaved').onclick=()=>PurchaseOrders.showHtmlPreview(null,po.id,next=>PurchaseOrders.renderDetail(next))
-    const edit=$('#poEdit');if(edit)edit.onclick=()=>{dlg.close();PurchaseOrders.openEditor(po)}
+    const edit=$('#poEdit');if(edit)edit.onclick=()=>{dlg.dataset.poSkipAbandon='1';dlg.close();PurchaseOrders.openEditor(po)}
     const mark=$('#poMark')
     if(mark)mark.onclick=async()=>{
       if(!window.confirm('FAX/メールで発注したあと、発注済みにしますか？（保存や印刷だけでは発注済みになりません）'))return
       try{
         const next=await api('/api/purchase-orders/mark-ordered',{id:po.id,token:newToken()})
         toast(next.already?'すでに発注済みです。':'発注済みにしました。')
+        if(await poAfterCompleted())return
         PurchaseOrders.renderDetail(next)
       }catch(e){$('#poDetailErr').textContent=e.message}
     }
@@ -157,6 +192,7 @@ const PurchaseOrders={
       }catch(e){$('#poDetailErr').textContent=e.message}
     }
     if(!dlg.open)dlg.showModal()
+    bindPoAbandonOnClose(dlg)
   },
   openCompanySettings(){
     if(!stockCanWrite()){toast('閲覧専用のため、変更できません。');return}
@@ -390,6 +426,7 @@ const PurchaseOrders={
           const saved=await api('/api/purchase-orders',collectBody())
           toast(saved.already?'同じ内容は保存済みです。':'発注書を保存しました（まだ未発注です）。')
           draft.dirty=false
+          dlg.dataset.poSkipAbandon='1'
           dlg.close();dlg.classList.remove('opening-dialog','po-dialog');dlg.innerHTML=''
           await PurchaseOrders.loadList()
           paint()
@@ -399,6 +436,7 @@ const PurchaseOrders={
     }
     render()
     if(!dlg.open)dlg.showModal()
+    bindPoAbandonOnClose(dlg)
   },
   async showHtmlPreview(draftBody,poId,onPrinted){
     let html
