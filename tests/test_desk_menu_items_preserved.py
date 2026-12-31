@@ -83,11 +83,10 @@ KINTAI_ITEMS = [
 ]
 
 TOP_CARDS = [
-    ('指示書デスク', 'data-workspace="desk"', '/?module=desk'),
+    ('営業デスク', 'data-workspace="desk"', '/?module=desk'),
     ('マーク業務全般', 'data-workspace="info"', '/?module=info'),
     ('在庫管理', 'data-workspace="stock"', '/?module=stock'),
     ('顧客・契約管理', 'data-workspace="contracts"', '/customer-contracts'),
-    ('ユニフォーム管理', 'data-workspace="rental"', '/rental'),
     ('WEB依頼', 'data-workspace="web"', '/request-web'),
     ('見積管理', 'data-workspace="estimates"', '/estimates'),
     ('マーク管理', 'data-workspace="mark"', '/?module=mark'),
@@ -127,8 +126,11 @@ class DeskMenuItemsPreservedTest(unittest.TestCase):
 
     def test_desk_menu_is_sales_only(self):
         desk = _desknav()
-        self.assertIn('指示書の作成・確認', desk)
+        self.assertIn('指示書', desk)
+        self.assertIn('ユニフォーム管理', desk)
         self.assertIn('操作ガイド', desk)
+        self.assertIn('data-view="rental-home"', desk)
+        self.assertNotIn('バーコード発行', desk)
         self.assertNotIn('マーク業務全般', desk)
         self.assertNotIn('現場の作業・出荷', desk)
         self.assertNotIn('data-view="floor"', desk)
@@ -165,6 +167,8 @@ class DeskMenuItemsPreservedTest(unittest.TestCase):
         self.assertLess(home.index('data-workspace="info"'), home.index('data-workspace="stock"'))
         self.assertIn('href="/?module=info"', home)
         self.assertIn("requested==='info'", ACCOUNT)
+        self.assertNotIn('data-workspace="rental"', home)
+        self.assertNotIn('href="/rental"', home)
 
     def test_rental_menu_keeps_barcode_issue(self):
         for label, marker in RENTAL_ITEMS:

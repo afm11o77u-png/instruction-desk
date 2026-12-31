@@ -578,7 +578,7 @@ class RentalFeesHttpTest(unittest.TestCase):
 
     def test_page_and_write_permission(self):
         self.assertEqual(self.request('/rental/rental-fees', None)[0], 401)
-        code, body = self.request('/rental/rental-fees', 'owner')
+        code, body = self.request('/rental/rental-fees?embed=1', 'owner')
         self.assertEqual(code, 200)
         html = body.decode()
         self.assertIn('>料金</a>', html)

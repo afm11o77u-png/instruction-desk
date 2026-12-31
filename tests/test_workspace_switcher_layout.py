@@ -31,12 +31,12 @@ class WorkspaceSwitcherLayoutSourceTest(unittest.TestCase):
     def test_numbered_order_and_registry_markup(self):
         src = (ROOT / 'workspace-switcher.js').read_text(encoding='utf-8')
         numbered = src[src.index('const numbered='):src.index('const separated=')]
-        self.assertLess(numbered.index("['desk','指示書デスク'"), numbered.index("['info','マーク業務全般'"))
+        self.assertLess(numbered.index("['desk','営業デスク'"), numbered.index("['info','マーク業務全般'"))
         self.assertLess(numbered.index("['info','マーク業務全般'"), numbered.index("['stock','在庫管理'"))
-        self.assertLess(numbered.index("['stock','在庫管理'"), numbered.index("['rental','ユニフォーム管理'"))
-        self.assertLess(numbered.index("['rental','ユニフォーム管理'"), numbered.index("['cleaning','クリーニング仕分け'"))
+        self.assertLess(numbered.index("['stock','在庫管理'"), numbered.index("['cleaning','クリーニング仕分け'"))
         self.assertNotIn("['factory','工場フラグ'", numbered)
-        self.assertIn("['rental','ユニフォーム管理','顧客・契約の登録内容を使用','/rental','04']", src)
+        self.assertNotIn("['rental','ユニフォーム管理'", numbered)
+        self.assertIn("['desk','営業デスク','指示書とユニフォーム管理','/?module=desk','01']", src)
         self.assertIn("['cleaning','クリーニング仕分け','バーコードの入荷と出荷を記録し、同じ顧客の未確定分を突き合わせて確定','/cleaning-sort','05']", src)
         self.assertNotIn("['factory','工場フラグ','バーコードごとの工場の作業状態を確認し、止まっている場所を見る','/factory-flags','06']", src)
         self.assertIn("location.pathname==='/cleaning-sort'||location.pathname.startsWith('/cleaning-sort/')||location.pathname==='/factory-flags'", src)
@@ -96,7 +96,7 @@ class WorkspaceSwitcherLayoutSourceTest(unittest.TestCase):
         ):
             html = (ROOT / name).read_text(encoding='utf-8')
             self.assertIn('workspace-switcher.css?v=20261228_factory_flags', html)
-            self.assertIn('workspace-switcher.js?v=20261231_sidebar_ui', html)
+            self.assertIn('workspace-switcher.js?v=20261231_sales_desk', html)
 
 
 class WorkspaceSwitcherLayoutDomTest(unittest.TestCase):

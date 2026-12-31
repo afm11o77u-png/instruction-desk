@@ -533,7 +533,7 @@ class WearerRosterHttpTest(unittest.TestCase):
 
     def test_roster_page_and_api_open_for_sales_and_warehouse(self):
         for role in ('sales', 'warehouse', 'owner'):
-            code, _, body = self.request('/rental/wearers?customer_id=1', role)
+            code, _, body = self.request('/rental/wearers?embed=1&customer_id=1', role)
             self.assertEqual(code, 200, role)
             self.assertIn('着用者一覧'.encode(), body)
             code, _, body = self.request('/api/rental/wearer_roster?customer_id=1&department=' + quote('営業部'), role)

@@ -1367,6 +1367,18 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     _loc='/rental/uniforms'
                     if re.fullmatch(r'\d+', _cid or ''): _loc+='?customer_id='+_cid
                     return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': _loc})
+            _desk_views={'/rental':'rental-home','/rental/wearers':'rental-wearers','/rental/transfers':'rental-transfers','/rental/transfer-schedules':'rental-transfers','/rental/rental-fees':'rental-fees','/rental/data-view':'rental-data'}
+            if path in _desk_views and not save and not legacy and not reset:
+                from urllib.parse import parse_qs as _desk_qs, urlparse as _desk_url, urlencode as _desk_enc
+                _dq=_desk_qs(_desk_url(self.path).query, keep_blank_values=True)
+                if (_dq.get('embed') or [''])[0] != '1':
+                    _pairs=[('module','desk'),('view', _desk_views[path])]
+                    for _k,_vals in _dq.items():
+                        if _k=='embed':
+                            continue
+                        for _v in _vals:
+                            _pairs.append((_k,_v))
+                    return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': '/?'+_desk_enc(_pairs)})
             if path in ('/rental','/rental/uniforms','/rental/wearers','/rental/transfers','/rental/transfer-schedules','/rental/rental-fees','/rental/data-view','/rental/app.js','/rental/style.css') and not save and not legacy and not reset:
                 files={'/rental':('index.html','text/html; charset=utf-8'),'/rental/uniforms':('index.html','text/html; charset=utf-8'),'/rental/wearers':('index.html','text/html; charset=utf-8'),'/rental/transfers':('index.html','text/html; charset=utf-8'),'/rental/transfer-schedules':('index.html','text/html; charset=utf-8'),'/rental/rental-fees':('index.html','text/html; charset=utf-8'),'/rental/data-view':('index.html','text/html; charset=utf-8'),'/rental/app.js':('app.js','application/javascript; charset=utf-8'),'/rental/style.css':('style.css','text/css; charset=utf-8')}
                 name,ctype=files[path]
