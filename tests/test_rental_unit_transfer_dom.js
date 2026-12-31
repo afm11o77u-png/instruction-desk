@@ -317,8 +317,8 @@ async function boot(search, { canWrite = true, rosterPayload, transferLists, loo
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_merge_category_fees'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_rental_lease'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_fee_customers'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_fee_customers'))
   assert.ok(HTML_RAW.includes('id="barcode-transfer-panel"'))
   assert.ok(HTML_RAW.includes('id="barcode-transfer-code"'))
   assert.ok(HTML_RAW.includes('id="unit-transfer-dialog"'))

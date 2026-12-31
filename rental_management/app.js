@@ -130,6 +130,10 @@
   let rentalFeesMonth = '';
   let rentalFeesSiteId = 'all';
   let rentalFeesOpenRows = new Set();
+  let rentalFeeCustomersOpen = false;
+  let rentalFeeCustomersState = null;
+  let rentalFeeCustomersMonth = '';
+  let rentalFeeCustomersOpenIds = new Set();
   let uniformsWearerSort = { key: '', dir: '' };
   let uniformsLoanSort = { key: '', dir: '' };
   let rosterSort = { key: '', dir: '' };
@@ -2015,6 +2019,7 @@
     syncExchangePendingPanel();
     const rentalFeesBox = $('#rental-fees');
     if (rentalFeesBox) rentalFeesBox.hidden = !hasCustomer || !rentalFeesPage;
+    syncRentalFeeCustomersChrome();
     $('#home').hidden = !showHome;
     $('#ledger').hidden = !showLedger;
     if (showLedger) {
@@ -2060,6 +2065,7 @@
       if (isRentalFeesPage()) {
         takeBootHomeSummary(null);
         if (selectedCustomerId) await refreshRentalFees(current);
+        if (rentalFeeCustomersOpen) await refreshRentalFeeCustomers(current);
         await structureJob;
         return;
       }
@@ -3568,6 +3574,138 @@
     rentalFeesState = result;
     rentalFeesMonth = result.month || rentalFeesMonth;
     renderRentalFees();
+  }
+
+  function rentalFeeCustomersMonthValue() {
+    return rentalFeeCustomersMonth || rentalFeesMonth || currentMonthValue();
+  }
+
+  function closingDaySelectHtml(attrs, value, { site = false } = {}) {
+    const current = value == null || value === '' ? '' : String(value);
+    const emptyLabel = site ? '会社と同じ' : '未設定';
+    let html = '<select ' + attrs + (catalog.canWrite ? '' : ' disabled') + '>';
+    html += '<option value="">' + emptyLabel + '</option>';
+    for (let day = 1; day <= 28; day++) {
+      html += '<option value="' + day + '"' + (current === String(day) ? ' selected' : '') + '>' + day + '日</option>';
+    }
+    html += '<option value="31"' + (current === '31' ? ' selected' : '') + '>末日</option>';
+    html += '</select>';
+    return html;
+  }
+
+  function billedLabel(billed) {
+    return billed ? '請求済' : '未請求';
+  }
+
+  function billedToggleButton(customerId, siteId, billed) {
+    if (!catalog.canWrite) return '';
+    const next = billed ? '0' : '1';
+    const label = billed ? '未請求に戻す' : '請求済にする';
+    const siteAttr = siteId == null ? '' : ' data-rental-fee-billed-site="' + esc(String(siteId)) + '"';
+    return '<button type="button" data-rental-fee-billed="' + esc(String(customerId)) + '"' + siteAttr
+      + ' data-rental-fee-billed-next="' + next + '">' + label + '</button>';
+  }
+
+  function syncRentalFeeCustomersChrome() {
+    const bar = $('#rental-fees-customers-bar');
+    const box = $('#rental-fees-customers');
+    const showPage = isRentalFeesPage();
+    if (bar) bar.hidden = !showPage;
+    if (!showPage) {
+      rentalFeeCustomersOpen = false;
+      if (box) box.hidden = true;
+      return;
+    }
+    if (box) box.hidden = !rentalFeeCustomersOpen;
+  }
+
+  async function refreshRentalFeeCustomers(current) {
+    const monthInput = $('#rental-fees-customers-month');
+    if (!rentalFeeCustomersMonth) rentalFeeCustomersMonth = rentalFeesMonth || currentMonthValue();
+    if (monthInput && !monthInput.value) monthInput.value = rentalFeeCustomersMonth;
+    if (monthInput && monthInput.value) rentalFeeCustomersMonth = monthInput.value;
+    const query = new URLSearchParams({ month: rentalFeeCustomersMonthValue() });
+    const result = await api('/api/rental/rental_fee_customers?' + query);
+    if (current != null && current !== ticket) return;
+    rentalFeeCustomersState = result;
+    rentalFeeCustomersMonth = result.month || rentalFeeCustomersMonth;
+    renderRentalFeeCustomers();
+  }
+
+  function rentalFeeCustomerSitesHtml(company) {
+    const sites = company.sites || [];
+    const rows = sites.map((site) => {
+      const stored = site.closing_inherited ? '' : (site.closing_day == null ? '' : String(site.closing_day));
+      const billedClass = site.billed ? '' : ' rental-fees-unbilled';
+      return '<tr class="' + billedClass.trim() + '" data-rental-fee-site-row="' + esc(String(site.site_id)) + '">'
+        + '<td>' + esc(site.name || (site.site_id ? site.site_id : '—')) + '</td>'
+        + '<td>' + esc(site.category_name || '') + '</td>'
+        + '<td>' + closingDaySelectHtml(
+          'data-rental-fee-closing="' + esc(String(company.customer_id)) + '" data-rental-fee-closing-site="' + esc(String(site.site_id)) + '"',
+          stored,
+          { site: true }
+        ) + '</td>'
+        + '<td>' + billedLabel(site.billed) + '</td>'
+        + '<td>' + billedToggleButton(company.customer_id, site.site_id, site.billed) + '</td>'
+        + '</tr>';
+    }).join('');
+    return '<tr class="rental-fees-customer-sites" data-rental-fee-customer-sites="' + esc(String(company.customer_id)) + '"><td colspan="4">'
+      + '<table><thead><tr><th>拠点</th><th>カテゴリ</th><th>締め日</th><th>請求</th><th></th></tr></thead><tbody>'
+      + (rows || '<tr><td colspan="5" class="empty">拠点がありません。</td></tr>')
+      + '</tbody></table></td></tr>';
+  }
+
+  function renderRentalFeeCustomers() {
+    const box = $('#rental-fees-customers');
+    const body = $('#rental-fees-customers-rows');
+    const monthInput = $('#rental-fees-customers-month');
+    if (!box || !body) return;
+    box.hidden = !rentalFeeCustomersOpen || !isRentalFeesPage();
+    if (monthInput) monthInput.value = rentalFeeCustomersMonthValue();
+    if (!rentalFeeCustomersOpen) return;
+    const companies = rentalFeeCustomersState?.customers || [];
+    if (!companies.length) {
+      body.innerHTML = '<tr><td colspan="4" class="empty">表示できる顧客がありません。</td></tr>';
+      return;
+    }
+    body.innerHTML = companies.map((company) => {
+      const open = rentalFeeCustomersOpenIds.has(Number(company.customer_id));
+      const billedClass = company.billed ? '' : ' rental-fees-unbilled';
+      const stored = company.closing_day == null ? '' : String(company.closing_day);
+      return '<tr class="rental-fees-customer-row' + billedClass + '" data-rental-fee-customer="' + esc(String(company.customer_id)) + '">'
+        + '<td>' + esc(company.name || '') + '</td>'
+        + '<td>' + closingDaySelectHtml(
+          'data-rental-fee-closing="' + esc(String(company.customer_id)) + '" data-rental-fee-closing-site=""',
+          stored
+        ) + '</td>'
+        + '<td>' + billedLabel(company.billed) + '</td>'
+        + '<td>' + billedToggleButton(company.customer_id, null, company.billed) + '</td>'
+        + '</tr>'
+        + (open ? rentalFeeCustomerSitesHtml(company) : '');
+    }).join('');
+  }
+
+  async function toggleRentalFeeCustomers() {
+    if (!isRentalFeesPage()) return;
+    if (rentalFeeCustomersOpen) {
+      rentalFeeCustomersOpen = false;
+      renderRentalFeeCustomers();
+      syncRentalFeeCustomersChrome();
+      return;
+    }
+    rentalFeeCustomersOpen = true;
+    if (!rentalFeeCustomersMonth) rentalFeeCustomersMonth = rentalFeesMonth || currentMonthValue();
+    syncRentalFeeCustomersChrome();
+    await refreshRentalFeeCustomers();
+  }
+
+  async function saveRentalFeeCustomers(body) {
+    const result = await api('/api/rental/rental_fee_customers', Object.assign({
+      month: rentalFeeCustomersMonthValue()
+    }, body));
+    rentalFeeCustomersState = result;
+    rentalFeeCustomersMonth = result.month || rentalFeeCustomersMonth;
+    renderRentalFeeCustomers();
   }
 
   async function refreshTransferList(current) {
@@ -5655,11 +5793,39 @@
     rentalFeesMonth = $('#rental-fees-month').value || currentMonthValue();
     refresh().catch(error);
   });
+  $('#rental-fees-customers-btn')?.addEventListener('click', () => {
+    toggleRentalFeeCustomers().catch(error);
+  });
+  $('#rental-fees-customers-month')?.addEventListener('change', () => {
+    rentalFeeCustomersMonth = $('#rental-fees-customers-month').value || currentMonthValue();
+    refreshRentalFeeCustomers().catch(error);
+  });
   $('#rental-fees-divisor')?.addEventListener('change', () => {
     if (!catalog.canWrite) return;
     saveRentalFees({ action: 'save_divisor', divisor: $('#rental-fees-divisor').value }).catch(error);
   });
   document.addEventListener('click', (e) => {
+    const billedBtn = e.target?.closest?.('[data-rental-fee-billed]');
+    if (billedBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!catalog.canWrite) return;
+      const customerId = Number(billedBtn.getAttribute('data-rental-fee-billed'));
+      const siteAttr = billedBtn.getAttribute('data-rental-fee-billed-site');
+      const billed = billedBtn.getAttribute('data-rental-fee-billed-next') === '1';
+      const payload = { action: 'save_billed', customer_id: customerId, billed };
+      if (siteAttr != null) payload.site_id = siteAttr;
+      saveRentalFeeCustomers(payload).catch(error);
+      return;
+    }
+    const customerRow = e.target?.closest?.('[data-rental-fee-customer]');
+    if (customerRow && !e.target?.closest?.('select,button,input,label')) {
+      const customerId = Number(customerRow.getAttribute('data-rental-fee-customer'));
+      if (rentalFeeCustomersOpenIds.has(customerId)) rentalFeeCustomersOpenIds.delete(customerId);
+      else rentalFeeCustomersOpenIds.add(customerId);
+      renderRentalFeeCustomers();
+      return;
+    }
     const toggle = e.target?.closest?.('[data-rental-fee-toggle]');
     if (toggle) {
       const key = toggle.getAttribute('data-rental-fee-toggle');
@@ -5691,6 +5857,19 @@
         monthly_fee: target.value === '' ? null : Number(target.value)
       }).catch(error);
     }
+  });
+  document.addEventListener('change', (e) => {
+    const target = e.target;
+    if (!target || !isRentalFeesPage() || !catalog.canWrite) return;
+    if (!target.matches('[data-rental-fee-closing]')) return;
+    const customerId = Number(target.getAttribute('data-rental-fee-closing'));
+    const siteId = target.getAttribute('data-rental-fee-closing-site');
+    saveRentalFeeCustomers({
+      action: 'save_closing_day',
+      customer_id: customerId,
+      site_id: siteId == null ? '' : siteId,
+      closing_day: target.value === '' ? null : Number(target.value)
+    }).catch(error);
   });
   $('#wearer-roster-excel')?.addEventListener('click', () => {
     exportWearerRosterExcel().catch(error);
