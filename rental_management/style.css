@@ -424,3 +424,16 @@ th.sort-head[aria-sort="descending"]::after{content:" ▼";font-size:10px}
 .rental-fees-customer-sites .rental-fees-unbilled td{background:#fff6d8}
 #exchange-pending-panel tr[data-exchange-id]{cursor:pointer}
 #exchange-pending-panel tr.is-selected{background:#eef6f0}
+.transfer-process{margin-top:28px}
+.transfer-process .section-title{margin:0 0 12px}
+.transfer-process-plan{display:flex;gap:10px;align-items:center;margin:0 0 12px}
+.transfer-process-row{display:grid;grid-template-columns:minmax(140px,1.2fr) minmax(140px,1fr) minmax(140px,1fr) minmax(120px,.9fr) auto;gap:8px;align-items:end;margin:0 0 10px}
+.transfer-process-row .structure-category-wrap{position:relative}
+.transfer-process-row .structure-category-btn{width:100%;text-align:left}
+.transfer-process-actions{display:flex;justify-content:flex-end;margin-top:8px}
+.transfer-process-dialog-body{padding:18px 26px}
+.transfer-process-dialog-actions{display:flex;gap:10px;flex-wrap:wrap}
+.transfer-process-contract-options{display:flex;flex-direction:column;gap:6px;margin:0 0 12px;max-height:240px;overflow:auto}
+.transfer-process-contract-options label{flex-direction:row;align-items:center;gap:8px}
+#transfer-process-error:empty{display:none}
+@media(max-width:760px){.transfer-process-row{grid-template-columns:1fr}}

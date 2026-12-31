@@ -38,6 +38,9 @@ CREATE TABLE IF NOT EXISTS wearer_transfers(id INTEGER PRIMARY KEY,wearer_id INT
 CREATE UNIQUE INDEX IF NOT EXISTS wearer_transfers_one_scheduled ON wearer_transfers(wearer_id) WHERE status='scheduled';
 CREATE INDEX IF NOT EXISTS wearer_transfers_status ON wearer_transfers(status,transfer_date,id);
 CREATE INDEX IF NOT EXISTS wearer_transfers_wearer ON wearer_transfers(wearer_id,status,id);
+CREATE TABLE IF NOT EXISTS wearer_transfer_plans(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL,customer_id INTEGER NOT NULL,payload TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS wearer_transfer_plans_user ON wearer_transfer_plans(user_id);
+CREATE TABLE IF NOT EXISTS rental_provisional_places(customer_id INTEGER NOT NULL,kind TEXT NOT NULL,ref_id TEXT NOT NULL,name TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(customer_id,kind,ref_id));
 CREATE TABLE IF NOT EXISTS unit_transfers(id INTEGER PRIMARY KEY,unit_id INTEGER NOT NULL,loan_id INTEGER NOT NULL,barcode TEXT NOT NULL,customer_id INTEGER NOT NULL,transfer_date TEXT NOT NULL,from_wearer_id INTEGER NOT NULL,to_wearer_id INTEGER NOT NULL,from_site_id TEXT,to_site_id TEXT NOT NULL,from_contract_id INTEGER,to_contract_id INTEGER,status TEXT NOT NULL,relabel_set INTEGER NOT NULL DEFAULT 0,version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,applied_at TEXT NOT NULL DEFAULT '');
 CREATE UNIQUE INDEX IF NOT EXISTS unit_transfers_one_scheduled ON unit_transfers(unit_id) WHERE status='scheduled';
 CREATE INDEX IF NOT EXISTS unit_transfers_status ON unit_transfers(status,transfer_date,id);
@@ -831,6 +834,8 @@ def _cancel_wearer_transfer(path,data,user,body):
                 'UPDATE wearers SET site_id=?,version=version+1,updated_at=? WHERE id=?',
                 (from_site,now,wearer['id']),
             )
+            from rental_management.wearer_move import restore_transfer_details
+            restore_transfer_details(c,wearer,transfer,now)
             cleared=[]
             for unit_id in _parse_relabel_unit_ids(transfer.get('relabel_unit_ids')):
                 unit=c.execute('SELECT id,IFNULL(relabel_needed,0) AS relabel_needed FROM units WHERE id=?',(unit_id,)).fetchone()
@@ -1861,6 +1866,8 @@ def initialize(path):
     _fix_idcode_loan_issued_dates(path)
     _ensure_leave_scheduled_date(path)
     _ensure_wearer_transfers(path)
+    from rental_management.wearer_move import ensure_tables as ensure_wearer_move_tables
+    ensure_wearer_move_tables(path)
     _ensure_unit_transfers(path)
     from rental_management.rental_fees import ensure_tables as ensure_rental_fee_tables
     ensure_rental_fee_tables(path)
