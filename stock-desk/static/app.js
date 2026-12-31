@@ -302,11 +302,177 @@ async function pickConditionIfNeeded(target,actionLabel){
     })
   })
 }
+// stock-list-return:start
+const STOCK_LIST_RETURN_KEY='stock-desk:stock-list-return'
+let stockListReturnBusy=false
+let stockListReturnView=null
+let stockSectionNavigating=false
+function stockListCssEscape(value){
+  const s=String(value||'')
+  if(typeof CSS!=='undefined'&&CSS.escape)return CSS.escape(s)
+  return s.replace(/["\\]/g,'\\$&')
+}
+function stockListScrollWraps(){
+  return [...document.querySelectorAll('#main .tablewrap, #main .list-stage, #stockbody')]
+}
+function stockListWrapKey(el,i){
+  if(el.id)return '#'+el.id
+  if(el.classList.contains('tablewrap'))return '.tablewrap:'+i
+  if(el.classList.contains('list-stage'))return '.list-stage:'+i
+  return 'wrap:'+i
+}
+function stockListScrollSnapshot(){
+  const wraps=stockListScrollWraps()
+  return {
+    x:window.scrollX||0,
+    y:window.scrollY||document.documentElement.scrollTop||document.body.scrollTop||0,
+    main:($('#main')&&$('#main').scrollTop)||0,
+    wraps:wraps.map((el,i)=>({key:stockListWrapKey(el,i),top:el.scrollTop||0,left:el.scrollLeft||0}))
+  }
+}
+function captureStockListOpenDetails(){
+  return [...document.querySelectorAll('#main details')].map((el,i)=>{
+    const row=el.closest('tr, article.dm-card, article.product-stock-group, .dm-group')
+    const btn=row&&row.querySelector('[data-row-key]')
+    const summary=el.querySelector('summary')
+    return {i,open:!!el.open,cls:el.className||'',key:btn?btn.dataset.rowKey:'',summary:summary?summary.textContent:''}
+  }).filter(item=>item.open)
+}
+function captureStockListReturnState(){
+  const f=state.filters||{}
+  const openBtn=document.querySelector('[data-stock-op][aria-expanded="true"]')
+  const openRow=document.querySelector('.is-op-target [data-row-key]')
+  return {
+    fromList:true,
+    completed:false,
+    filters:{
+      group:f.group||'lot',
+      customerId:f.customerId||'',
+      productId:f.productId||'',
+      size:f.size||'',
+      spec:f.spec||'',
+      locationId:f.locationId||'',
+      condition:f.condition||'',
+      stockFilter:f.stockFilter||''
+    },
+    stockLotLimit:state.stockLotLimit,
+    stockGroupLimit:state.stockGroupLimit,
+    stockGroupKey:state.stockGroupKey||'',
+    stockPinCode:state.stockPinCode||'',
+    customerQuery:($('#fCustomer')||{}).value||'',
+    productQuery:($('#fProduct')||{}).value||'',
+    openRowKey:(openBtn&&openBtn.dataset.rowKey)||(openRow&&openRow.dataset.rowKey)||'',
+    details:captureStockListOpenDetails(),
+    scroll:stockListScrollSnapshot()
+  }
+}
+function readStockListReturnState(){
+  try{
+    const raw=sessionStorage.getItem(STOCK_LIST_RETURN_KEY)
+    if(!raw)return null
+    const snap=JSON.parse(raw)
+    return snap&&snap.fromList?snap:null
+  }catch(_){return null}
+}
+function writeStockListReturnState(snap){
+  try{
+    if(!snap)sessionStorage.removeItem(STOCK_LIST_RETURN_KEY)
+    else sessionStorage.setItem(STOCK_LIST_RETURN_KEY,JSON.stringify(snap))
+  }catch(_){}
+}
+function saveStockListReturnState(){
+  const snap=captureStockListReturnState()
+  writeStockListReturnState(snap)
+  return snap
+}
+function clearStockListReturnState(){
+  writeStockListReturnState(null)
+  stockListReturnView=null
+}
+function stockOrderCameFromList(){
+  const snap=readStockListReturnState()
+  return !!(snap&&snap.fromList&&!snap.completed)
+}
+function markStockOrderCompleted(){
+  clearStockListReturnState()
+}
+function applyStockListReturnState(snap){
+  if(!snap||!snap.filters)return
+  state.filters=Object.assign({},state.filters,snap.filters)
+  if(snap.stockLotLimit!=null)state.stockLotLimit=snap.stockLotLimit
+  if(snap.stockGroupLimit!=null)state.stockGroupLimit=snap.stockGroupLimit
+  if(snap.stockGroupKey!=null)state.stockGroupKey=snap.stockGroupKey
+  if(snap.stockPinCode!=null)state.stockPinCode=snap.stockPinCode
+  stockListReturnView=snap
+}
+function maybeApplyStockListReturnOnList(){
+  if(state.section!=='list'&&state.tab!=='list')return
+  const snap=readStockListReturnState()
+  if(snap&&snap.fromList&&!snap.completed)applyStockListReturnState(snap)
+}
+function restoreStockListReturnView(){
+  const snap=stockListReturnView
+  if(!snap)return
+  const apply=()=>{
+    if($('#fCustomer')&&snap.customerQuery)$('#fCustomer').value=snap.customerQuery
+    if($('#fProduct')&&snap.productQuery)$('#fProduct').value=snap.productQuery
+    const details=[...document.querySelectorAll('#main details')]
+    ;(snap.details||[]).forEach(item=>{
+      let el=null
+      if(item.key){
+        const btn=document.querySelector('[data-row-key="'+stockListCssEscape(item.key)+'"]')
+        const row=btn&&btn.closest('tr, article')
+        if(row)el=[...row.querySelectorAll('details')].find(d=>(d.className||'')===item.cls)||row.querySelector('details')
+      }
+      if(!el&&item.summary)el=details.find(d=>{
+        const summary=d.querySelector('summary')
+        return summary&&summary.textContent===item.summary&&(d.className||'')===item.cls
+      })
+      if(!el)el=details[item.i]
+      if(el)el.open=true
+    })
+    if(snap.openRowKey){
+      const btn=document.querySelector('[data-row-key="'+stockListCssEscape(snap.openRowKey)+'"]')
+      const row=btn&&btn.closest('tr, article.dm-card')
+      if(row)row.classList.add('is-op-target')
+    }
+    const sc=snap.scroll||{}
+    window.scrollTo(sc.x||0,sc.y||0)
+    if($('#main'))$('#main').scrollTop=sc.main||0
+    const wraps=stockListScrollWraps()
+    ;(sc.wraps||[]).forEach((pos,i)=>{
+      if(!pos)return
+      const el=wraps.find((node,idx)=>stockListWrapKey(node,idx)===pos.key)||wraps[i]
+      if(!el)return
+      el.scrollTop=pos.top||0
+      el.scrollLeft=pos.left||0
+    })
+  }
+  apply()
+  if(typeof requestAnimationFrame==='function')requestAnimationFrame(apply)
+}
+function finishStockListReturnIfNeeded(){
+  if(!stockListReturnView)return
+  restoreStockListReturnView()
+  clearStockListReturnState()
+}
+async function returnToStockListIfOrderAbandoned(){
+  if(stockListReturnBusy||stockSectionNavigating)return false
+  if(!stockOrderCameFromList())return false
+  stockListReturnBusy=true
+  try{return await setStockSection('list')}
+  finally{stockListReturnBusy=false}
+}
+// stock-list-return:end
 // 在庫一覧の行「発注」: 発注へ移動し、顧客・通常仕入先・商品（行のサイズ）を入れた新規発注書を開く
 async function openOrderFromStockRow(row){
   if(!stockCanWrite()||typeof PurchaseOrders==='undefined')return
   const product=((state.data&&state.data.products)||[]).find(p=>String(p.id)===String(row.productId))
-  if(!(await setStockSection('orders')))return
+  saveStockListReturnState()
+  if(!(await setStockSection('orders'))){
+    clearStockListReturnState()
+    return
+  }
   PurchaseOrders.openEditor(null,{customerId:row.customerId,supplierId:product&&product.supplierId||null,customerProductId:row.customerProductId,size:row.size||''})
   if(product&&!product.supplierId)toast('通常仕入先が未設定です')
 }
@@ -765,18 +931,27 @@ async function setStockSection(section,{setupTab,silent}={}){
     if(!silent)notifyParentSection()
     return true
   }
-  if(!(await ensureCanNavigate()))return false
-  applySectionState(next,setupTab)
-  if(state.tab==='list')await loadStock()
-  if(state.tab==='opening')await loadOpeningEntries()
-  if(state.tab==='history'){ensureHistoryDefaults();await loadStockHistory()}
-  if(state.tab==='period')ensurePeriodDefaults()
-  if(state.tab==='orders'&&typeof PurchaseOrders!=='undefined')await PurchaseOrders.loadList()
-  if(state.tab==='stocktake'&&typeof Stocktake!=='undefined')await Stocktake.loadList()
-  if(state.tab==='close'&&typeof StockClose!=='undefined')await StockClose.load()
-  paint()
-  if(!silent)notifyParentSection()
-  return true
+  stockSectionNavigating=true
+  try{
+    if(!(await ensureCanNavigate()))return false
+    applySectionState(next,setupTab)
+    if(state.tab==='list'){
+      maybeApplyStockListReturnOnList()
+      await loadStock()
+    }
+    if(state.tab==='opening')await loadOpeningEntries()
+    if(state.tab==='history'){ensureHistoryDefaults();await loadStockHistory()}
+    if(state.tab==='period')ensurePeriodDefaults()
+    if(state.tab==='orders'&&typeof PurchaseOrders!=='undefined')await PurchaseOrders.loadList()
+    if(state.tab==='stocktake'&&typeof Stocktake!=='undefined')await Stocktake.loadList()
+    if(state.tab==='close'&&typeof StockClose!=='undefined')await StockClose.load()
+    paint()
+    if(state.tab==='list')finishStockListReturnIfNeeded()
+    if(!silent)notifyParentSection()
+    return true
+  }finally{
+    stockSectionNavigating=false
+  }
 }
 async function setSetupTab(tab){
   if(!SETUP_TAB_IDS.has(tab))return false
@@ -802,6 +977,7 @@ async function boot(){
     }
     applySectionState(normalizeSection(params.get('section')),loadSetupTab())
     applyStockListUrlParams()
+    maybeApplyStockListReturnOnList()
   }
   const bootP=api('/api/bootstrap')
   if(!state.ready)api('/api/version').then(v=>{const el=$('#ver');if(el&&v&&v.commit)el.textContent=`版 ${v.commit}（起動 ${v.startedAt}）`}).catch(()=>{})
@@ -833,6 +1009,7 @@ async function boot(){
   if(state.tab==='close'&&typeof StockClose!=='undefined')await StockClose.load()
   await modesP
   paint()
+  if(state.tab==='list')finishStockListReturnIfNeeded()
   notifyParentSection()
 }
 function paint(){

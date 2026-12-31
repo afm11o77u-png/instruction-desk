@@ -12,6 +12,7 @@ class RowOrderButtonTest(unittest.TestCase):
     def test_order_click_opens_prefilled_new_po(self):
         f=re.search(r'async function openOrderFromStockRow\(row\)\{.*?\n}\n',APP,re.S).group(0)
         self.assertIn("setStockSection('orders')",f)
+        self.assertIn('saveStockListReturnState()',f)
         self.assertIn('PurchaseOrders.openEditor(null,{customerId:row.customerId,supplierId:product&&product.supplierId||null,customerProductId:row.customerProductId,size:row.size',f)
     def test_stocktake_code_kept(self):
         self.assertIn('function openStocktakeDialog',APP)
