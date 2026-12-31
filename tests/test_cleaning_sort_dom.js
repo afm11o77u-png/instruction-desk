@@ -487,12 +487,12 @@ async function openPage(options = {}) {
         if (inboundDate && day !== inboundDate) return
         const customer = customerDirectory.find((item) => item.id === row.customer_id)
         if (!customer) return
-        const bySite = row.scope_level === 'site' || row.scope_level === 'department'
-        const siteId = bySite ? (row.site_id || '') : ''
-        const siteName = bySite ? (row.site_name || '') : ''
+        const siteId = row.site_id || ''
+        const savedSiteName = row.site_name || ''
+        const siteName = savedSiteName || (siteId ? '' : '拠点未設定')
         const department = row.department || ''
         const category = row.category || ''
-        const key = [row.customer_id, day, siteId, department, category].join('|')
+        const key = [row.customer_id, day, siteId || siteName, department, category].join('|')
         groups[key] = groups[key] || {
           customer_id: row.customer_id,
           customer_name: customer.name,
@@ -920,8 +920,8 @@ function mixedHistory() {
   assert.ok(!HTML.includes('cs-scope-clears'))
   assert.ok(HTML.includes('/cleaning-sort.css?v=20261231_exchange'))
   assert.ok(OUTBOUND_HTML.includes('/cleaning-sort.css?v=20261231_exchange'))
-  assert.ok(HTML.includes('/cleaning-sort.js?v=20261231_list_speed'))
-  assert.ok(OUTBOUND_HTML.includes('/cleaning-sort.js?v=20261231_list_speed'))
+  assert.ok(HTML.includes('/cleaning-sort.js?v=20261231_pending_site'))
+  assert.ok(OUTBOUND_HTML.includes('/cleaning-sort.js?v=20261231_pending_site'))
   assert.ok(HTML.includes('class="cs-topbar"'))
   assert.ok(OUTBOUND_HTML.includes('class="cs-topbar"'))
   assert.ok(!HTML.includes('class="cs-sidebar"'))
@@ -1241,7 +1241,7 @@ function mixedHistory() {
       confirmed: true,
     }],
   })
-  assert.deepStrictEqual(historyCellTexts(historyItems(inboundNoWearer.document)[0]).slice(0, 9), ['WAIT001', '顧客A', '—', '—', '—', '着用者なし', '白衣', '—', '工場入荷'])
+  assert.deepStrictEqual(historyCellTexts(historyItems(inboundNoWearer.document)[0]).slice(0, 9), ['WAIT001', '顧客A', '拠点未設定', '—', '—', '着用者なし', '白衣', '—', '工場入荷'])
   assert.strictEqual(historyItems(inboundNoWearer.document)[0].querySelector('.cs-history-action').textContent, '確定済')
 
   const missing = await openPage({ recordError: 'このバーコードは見つかりません。' })
@@ -2433,7 +2433,7 @@ function mixedHistory() {
     page: 'outbound',
     history: [
       { ...third, recorded_at: '2026-12-03 10:00:00' },
-      { ...fourth, customer_id: 2, customer_name: '顧客B', site_id: 'site2' },
+      { ...fourth, customer_id: 2, customer_name: '顧客B', site_id: 'site2', site_name: '函館店' },
       first,
       second,
     ],
@@ -2446,12 +2446,12 @@ function mixedHistory() {
   const pending = () => [...linkedDoc.querySelectorAll('#cs-pending-inbound-rows tr')]
   const matchIds = () => [...linkedDoc.querySelectorAll('#cs-match-rows .cs-match-customer')].map((node) => node.dataset.customerId)
   assert.deepStrictEqual(pending().map((row) => [...row.children].map((cell) => cell.textContent)), [
-    ['顧客A', '', '営業', '', '2', '2026-12-01'],
-    ['顧客B', '', '営業', '', '1', '2026-12-01'],
-    ['顧客A', '', '営業', '', '1', '2026-12-03'],
+    ['顧客A', '札幌店', '営業', '', '2', '2026-12-01'],
+    ['顧客B', '函館店', '営業', '', '1', '2026-12-01'],
+    ['顧客A', '札幌店', '営業', '', '1', '2026-12-03'],
   ])
   assert.strictEqual(pending()[0].children[0].title, '顧客A')
-  assert.strictEqual(pending()[0].children[1].textContent, '')
+  assert.strictEqual(pending()[0].children[1].textContent, '札幌店')
   assert.strictEqual(pending()[0].children[3].textContent, '')
   assert.strictEqual(pending()[0].children[2].title, '営業')
   assert.deepStrictEqual(matchIds(), [])
@@ -2510,8 +2510,8 @@ function mixedHistory() {
   assert.deepStrictEqual(
     [...scopedPending.document.querySelectorAll('#cs-pending-inbound-rows tr')].map((row) => [...row.children].map((cell) => cell.textContent)),
     [
-      ['顧客A', '', '', '', '1', '2026-12-01'],
       ['顧客A', '旭川店', '営業', '', '1', '2026-12-01'],
+      ['顧客A', '札幌店', '', '', '1', '2026-12-01'],
       ['顧客A', '札幌店', '営業', 'レンタル', '1', '2026-12-01'],
       ['顧客A', '札幌店', '製造', 'レンタル', '1', '2026-12-01'],
     ],
@@ -2522,6 +2522,29 @@ function mixedHistory() {
   scopedRows[1].children[0].click()
   await settle()
   assert.strictEqual(scopedPending.outboundCustomer.outbound_customer_id, 1)
+
+  const unsetPending = await openPage({
+    page: 'outbound',
+    history: [
+      { ...inboundHistory(['UNIT001'])[0], site_id: '', site_name: '', department: '総務', scope_level: 'customer' },
+      { ...inboundHistory(['UNIT002'])[0], id: 401, site_id: 'site1', site_name: '札幌店', department: '営業', scope_level: 'customer' },
+    ],
+  })
+  await settle()
+  unsetPending.document.getElementById('cs-pending-inbound-date').value = ''
+  unsetPending.document.getElementById('cs-pending-inbound-date').dispatchEvent(new unsetPending.window.Event('change', { bubbles: true }))
+  await settle()
+  assert.deepStrictEqual(
+    [...unsetPending.document.querySelectorAll('#cs-pending-inbound-rows tr')].map((row) => [...row.children].map((cell) => cell.textContent)),
+    [
+      ['顧客A', '拠点未設定', '総務', '', '1', '2026-12-01'],
+      ['顧客A', '札幌店', '営業', '', '1', '2026-12-01'],
+    ],
+  )
+  unsetPending.document.querySelector('#cs-pending-inbound-rows tr').children[0].click()
+  await settle()
+  assert.strictEqual(unsetPending.outboundCustomer.outbound_customer_id, 1)
+  assert.deepStrictEqual(unsetPending.outboundCustomerCalls.at(-1), { action: 'select', customer_id: 1 })
 
   const today = todayValue()
   const dateFilter = await openPage({
@@ -2537,20 +2560,20 @@ function mixedHistory() {
   const pendingDates = () => [...dateDoc.querySelectorAll('#cs-pending-inbound-rows tr')].map((row) => [...row.children].map((cell) => cell.textContent))
   const pendingUrl = () => dateFilter.outboundApiCalls.filter((url) => String(url).startsWith('/api/cleaning-sort/unconfirmed-inbound')).at(-1)
   assert.strictEqual(dateDoc.getElementById('cs-pending-inbound-date').value, today)
-  assert.deepStrictEqual(pendingDates(), [['顧客A', '', '営業', '', '1', today]])
+  assert.deepStrictEqual(pendingDates(), [['顧客A', '札幌店', '営業', '', '1', today]])
   assert.strictEqual(pendingUrl(), '/api/cleaning-sort/unconfirmed-inbound?inbound_date=' + today)
   dateDoc.getElementById('cs-pending-inbound-date').value = '2020-01-02'
   dateDoc.getElementById('cs-pending-inbound-date').dispatchEvent(new dateFilter.window.Event('change', { bubbles: true }))
   await settle()
-  assert.deepStrictEqual(pendingDates(), [['顧客A', '', '営業', '', '1', '2020-01-02']])
+  assert.deepStrictEqual(pendingDates(), [['顧客A', '札幌店', '営業', '', '1', '2020-01-02']])
   assert.strictEqual(pendingUrl(), '/api/cleaning-sort/unconfirmed-inbound?inbound_date=2020-01-02')
   dateDoc.getElementById('cs-pending-inbound-date').value = ''
   dateDoc.getElementById('cs-pending-inbound-date').dispatchEvent(new dateFilter.window.Event('change', { bubbles: true }))
   await settle()
   assert.deepStrictEqual(pendingDates(), [
-    ['顧客A', '', '営業', '', '1', '2020-01-02'],
-    ['顧客A', '', '営業', '', '1', '2020-01-03'],
-    ['顧客A', '', '営業', '', '1', today],
+    ['顧客A', '札幌店', '営業', '', '1', '2020-01-02'],
+    ['顧客A', '札幌店', '営業', '', '1', '2020-01-03'],
+    ['顧客A', '札幌店', '営業', '', '1', today],
   ])
   assert.strictEqual(pendingUrl(), '/api/cleaning-sort/unconfirmed-inbound')
   dateDoc.getElementById('cs-pending-inbound-date').value = '2020-01-04'

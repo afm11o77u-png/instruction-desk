@@ -175,8 +175,8 @@ function navLabels(html) {
   assert.ok(!DELETE_HTML.includes('削除したデータ'))
   assert.ok(!fs.existsSync(path.join(ROOT, 'cleaning-sort-deleted-data.html')))
   assert.ok(!fs.existsSync(path.join(ROOT, 'cleaning-sort-deleted-data.js')))
-  assert.ok(RETURNS_HTML.includes('/cleaning-sort-returns.js?v=20261231_scan_history'))
-  assert.ok(DELETE_HTML.includes('/cleaning-sort-barcode-delete.js?v=20261231_scan_history'))
+  assert.ok(RETURNS_HTML.includes('/cleaning-sort-returns.js?v=20261231_pending_site'))
+  assert.ok(DELETE_HTML.includes('/cleaning-sort-barcode-delete.js?v=20261231_pending_site'))
   assert.ok(RETURNS_HTML.includes('/cleaning-sort-action-history.js?v=20261231_scan_history'))
   assert.ok(DELETE_HTML.includes('/cleaning-sort-action-history.js?v=20261231_scan_history'))
 

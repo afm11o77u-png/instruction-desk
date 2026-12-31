@@ -912,8 +912,8 @@ class CleaningSortTest(unittest.TestCase):
         self.assertNotIn('出荷処理', html)
         self.assertIn('/cleaning-sort.css?v=20261231_exchange', html)
         self.assertIn('/cleaning-sort.css?v=20261231_exchange', outbound)
-        self.assertIn('/cleaning-sort.js?v=20261231_list_speed', html)
-        self.assertIn('/cleaning-sort.js?v=20261231_list_speed', outbound)
+        self.assertIn('/cleaning-sort.js?v=20261231_pending_site', html)
+        self.assertIn('/cleaning-sort.js?v=20261231_pending_site', outbound)
         self.assertIn('id="cs-barcode"', html)
         self.assertIn('id="cs-barcode"', outbound)
         self.assertIn('<span class="cs-sr-only">バーコード</span>', html)
@@ -1587,16 +1587,24 @@ class CleaningSortTest(unittest.TestCase):
             for row in self.pending_inbound_rows()
         ]
         self.assertEqual(listed, [
-            ('顧客A', '', '', '', 2, '2026-12-01'),
-            ('顧客A', '', '営業', '', 1, '2026-12-01'),
-            ('顧客A', '', '製造', '', 1, '2026-12-01'),
+            ('顧客A', '旭川店', '', '', 1, '2026-12-01'),
             ('顧客A', '旭川店', '営業', '', 1, '2026-12-01'),
-            ('顧客A', '札幌店', '営業', '', 1, '2026-12-01'),
+            ('顧客A', '旭川店', '製造', '', 1, '2026-12-01'),
+            ('顧客A', '札幌店', '', '', 1, '2026-12-01'),
+            ('顧客A', '札幌店', '営業', '', 2, '2026-12-01'),
             ('顧客A', '札幌店', '製造', '', 1, '2026-12-01'),
         ])
-        company_rows = [row for row in self.pending_inbound_rows() if not row['site_id']]
-        self.assertEqual(sorted((row['department'], row['count']) for row in company_rows), [('', 2), ('営業', 1), ('製造', 1)])
-        self.assertTrue(all(row['site_name'] == '' for row in company_rows))
+        self.assertEqual(
+            sorted((row['site_id'], row['site_name'], row['department'], row['count']) for row in self.pending_inbound_rows()),
+            [
+                ('site1', '札幌店', '', 1),
+                ('site1', '札幌店', '営業', 2),
+                ('site1', '札幌店', '製造', 1),
+                ('site1b', '旭川店', '', 1),
+                ('site1b', '旭川店', '営業', 1),
+                ('site1b', '旭川店', '製造', 1),
+            ],
+        )
 
     def test_inbound_saves_selected_category_and_groups_legacy_blank(self):
         rental_item = self.setup_in_use(barcode='UNIT001', service_type='レンタル')
@@ -1660,7 +1668,60 @@ class CleaningSortTest(unittest.TestCase):
         self.assertIn('category', columns)
         self.assertEqual(saved, '')
         legacy_rows = cleaning_sort.unconfirmed_inbound(old, self.floor, self.rental, self.stock)['rows']
-        self.assertEqual([(row['category'], row['count'], row['site_name'], row['department']) for row in legacy_rows], [('', 1, '', '営業')])
+        self.assertEqual([(row['category'], row['count'], row['site_name'], row['department']) for row in legacy_rows], [('', 1, '札幌店', '営業')])
+
+    def test_unconfirmed_inbound_keeps_customer_level_site_and_confirm_scope(self):
+        self.add_second_site()
+        sapporo = self.setup_in_use(barcode='UNIT001', site_id='site1', department='営業')
+        asahikawa = self.setup_in_use(barcode='UNIT002', wearer_name='着用者B', employee_code='EMP02', site_id='site1b', department='製造')
+        no_site = self.setup_in_use(barcode='UNIT003', wearer_name='着用者C', employee_code='EMP03', site_id='', department='総務')
+        self.select_customer(1)
+        inbound_sapporo = self.record('入荷', sapporo['barcode'], recorded_date='2026-12-01')
+        inbound_asahikawa = self.record('入荷', asahikawa['barcode'], recorded_date='2026-12-01')
+        inbound_none = self.record('入荷', no_site['barcode'], recorded_date='2026-12-01')
+        self.assertEqual(inbound_sapporo['scope_level'], 'customer')
+        self.assertEqual(inbound_asahikawa['scope_level'], 'customer')
+        self.assertEqual(inbound_none['scope_level'], 'customer')
+
+        listed = [
+            (row['site_id'], row['site_name'], row['department'], row['count'])
+            for row in self.pending_inbound_rows()
+        ]
+        self.assertEqual(listed, [
+            ('', '拠点未設定', '総務', 1),
+            ('site1b', '旭川店', '製造', 1),
+            ('site1', '札幌店', '営業', 1),
+        ])
+        self.assertEqual([row['site_name'] for row in self.pending_inbound_rows()], ['拠点未設定', '旭川店', '札幌店'])
+
+        with sqlite3.connect(self.sort) as conn:
+            saved = conn.execute(
+                "SELECT barcode, site_id, site_name, department, scope_level FROM records "
+                "WHERE direction='入荷' AND cancelled=0 ORDER BY barcode"
+            ).fetchall()
+        self.assertEqual(saved, [
+            ('UNIT001', 'site1', '札幌店', '営業', 'customer'),
+            ('UNIT002', 'site1b', '旭川店', '製造', 'customer'),
+            ('UNIT003', '', '', '総務', 'customer'),
+        ])
+
+        matched = next(row for row in self.match()['customers'] if row['customer_id'] == 1)
+        self.assertEqual(sorted(matched['inbound_barcodes']), ['UNIT001', 'UNIT002', 'UNIT003'])
+        self.assertEqual(matched['inbound_count'], 3)
+        self.record('出荷', sapporo['barcode'])
+        self.record('出荷', asahikawa['barcode'])
+        self.record('出荷', no_site['barcode'])
+        confirmed = self.confirm(1, '2026-12-05')
+        self.assertEqual(confirmed['confirmation']['inbound_count'], 3)
+        self.assertEqual(confirmed['confirmation']['outbound_count'], 3)
+        self.assertEqual(self.pending_inbound_rows(), [])
+        with sqlite3.connect(self.sort) as conn:
+            confirmed_barcodes = [
+                row[0] for row in conn.execute(
+                    "SELECT barcode FROM records WHERE confirmed=1 AND cancelled=0 ORDER BY barcode"
+                )
+            ]
+        self.assertEqual(confirmed_barcodes, ['UNIT001', 'UNIT001', 'UNIT002', 'UNIT002', 'UNIT003', 'UNIT003'])
 
     def test_outbound_compare_without_inbound_is_not_matched(self):
         first = self.setup_in_use(barcode='UNIT001')

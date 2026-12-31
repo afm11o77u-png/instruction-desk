@@ -463,7 +463,7 @@
       return '<tr class="cs-pending-row' + (current ? ' is-current' : '') + '" data-pending-customer-id="' + esc(row.customer_id) + '"'
         + ' tabindex="0"' + (current ? ' aria-current="true"' : '') + '>'
         + '<td>' + esc(row.customer_name || '—') + '</td>'
-        + '<td>' + esc(row.site_name || '') + '</td>'
+        + '<td>' + esc(siteLabel(row.site_name)) + '</td>'
         + '<td>' + esc(row.department || '') + '</td>'
         + '<td>' + esc(row.category || '') + '</td>'
         + '<td>' + esc(row.count) + '</td>'
@@ -539,13 +539,18 @@
       + '<div><dt>着用者</dt><dd>' + esc(row.wearer_name || '着用者なし') + '</dd></div>'
       + '<div><dt>商品</dt><dd>' + esc(row.product_name || '—') + '</dd></div>'
       + '<div><dt>サイズ</dt><dd>' + esc(row.size || '—') + '</dd></div>'
-      + '<div><dt>拠点</dt><dd>' + esc(row.site_name || '—') + '</dd></div>'
+      + '<div><dt>拠点</dt><dd>' + esc(siteLabel(row.site_name)) + '</dd></div>'
       + '</dl>';
   }
 
   function dash(value) {
     const text = String(value ?? '').trim();
     return text || '—';
+  }
+
+  function siteLabel(value) {
+    const text = String(value ?? '').trim();
+    return text || '拠点未設定';
   }
 
   function historyHeadHtml() {
@@ -568,7 +573,7 @@
     return '<tr class="cs-history-item" data-record-id="' + esc(row.id) + '">'
       + '<td>' + esc(dash(row.barcode)) + '</td>'
       + (INBOUND_PAGE
-        ? '<td>' + esc(dash(row.customer_name)) + '</td><td>' + esc(dash(row.site_name)) + '</td>'
+        ? '<td>' + esc(dash(row.customer_name)) + '</td><td>' + esc(siteLabel(row.site_name)) + '</td>'
         : '')
       + '<td>' + esc(dash(row.department)) + '</td>'
       + '<td>' + esc(dash(row.employee_code)) + '</td>'
