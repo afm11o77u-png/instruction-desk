@@ -296,7 +296,6 @@ function historyDialogMark(window) {
 
   const pipDesk = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=desk&view=all', { pip: true })
   pipDesk.window.document.getElementById('sidebar-detach').click()
-  pipDesk.window.document.getElementById('sidebar-float-pip').click()
   await waitFor(() => pipDesk.window.__pipWindow && pipDesk.window.__pipWindow.document.querySelector('body > aside'), 'メニューが小窓へ移ること')
   const pip = pipDesk.window.__pipWindow
   pip.document.getElementById('personalformatsopen').click()

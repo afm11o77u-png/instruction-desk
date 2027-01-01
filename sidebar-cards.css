@@ -1,0 +1,510 @@
+/* メイン画面（index.html）の左メニューだけをカード型にする。見積・総合管理・他画面には読み込まない。 */
+body > aside {
+  background: #eeefeb;
+  color: #2d3330;
+  border-right: 1px solid #dce1db;
+  font-family: "Yu Gothic UI", "Yu Gothic", Meiryo, sans-serif;
+}
+
+body > aside .brand {
+  color: #2d3330;
+}
+
+body > aside #sidebar-collapse,
+body > aside #sidebar-detach {
+  color: #2d3330;
+  background: #fff;
+  border: 1px solid #dce1db;
+}
+
+body > aside #sidebar-collapse:hover,
+body > aside #sidebar-detach:hover {
+  background: #f0f3ee;
+  color: #2d3330;
+}
+
+body > aside .sidebar-collapse-icon,
+body > aside .sidebar-collapse-icon:before,
+body > aside .sidebar-collapse-icon:after {
+  background: #2d3330;
+}
+
+body > aside .sidebar-detach-icon {
+  border-color: #2d3330;
+  box-shadow: 3px -3px 0 -1px #eeefeb, 3px -3px 0 1px #2d3330;
+}
+
+body > aside .workspace-back {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 10px 0 12px;
+  padding: 9px 12px;
+  color: #2d3330;
+  background: #fff;
+  border: 1px solid #dde2db;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+body > aside .brand .workspace-back {
+  margin-left: 0;
+  margin-right: 0;
+}
+
+body > aside .workspace-back::after {
+  content: '↕';
+  flex: 0 0 auto;
+  color: #5d6b63;
+  font-weight: 700;
+  line-height: 1;
+}
+
+body > aside .workspace-back:hover {
+  background: #f7f8f5;
+  color: #2d3330;
+}
+
+body > aside #desknav,
+body > aside #markopsnav,
+body > aside #stocknav,
+body > aside #kintainav {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  min-width: 0;
+}
+
+body > aside #desknav .navsubgroup,
+body > aside #desknav .navgroup,
+body > aside #markopsnav .navsubgroup,
+body > aside #markopsnav .navgroup,
+body > aside #stocknav .navgroup,
+body > aside #kintainav .kintai-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0 0 6px;
+  background: #fff;
+  border: 1px solid #dde2db;
+  border-radius: 11px;
+  box-shadow: 0 1px 2px #2d333014, 0 4px 10px #2d33300d;
+  overflow: hidden;
+}
+
+body > aside #desknav .navsubgroup[hidden],
+body > aside #desknav .navgroup[hidden],
+body > aside #markopsnav .navsubgroup[hidden],
+body > aside #markopsnav .navgroup[hidden] {
+  display: none !important;
+}
+
+body > aside #desknav .navsubgroup-heading,
+body > aside #desknav .navcaption,
+body > aside #markopsnav .navsubgroup-heading,
+body > aside #markopsnav .navcaption,
+body > aside #stocknav .navcaption,
+body > aside #kintainav .navcaption {
+  margin: 0 0 5px;
+  padding: 7px 13px;
+  color: #304b3c;
+  background: #e1e8df;
+  border-bottom: 1px solid #d8e1d6;
+  border-radius: 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  line-height: 1.45;
+  cursor: default;
+}
+
+body > aside #desknav .nav,
+body > aside #markopsnav .nav,
+body > aside #stocknav .nav,
+body > aside #kintainav .nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: auto;
+  max-width: none;
+  min-height: 35px;
+  height: auto;
+  margin: 0 5px 2px;
+  padding: 6px 10px;
+  box-sizing: border-box;
+  color: #344039;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 450;
+  letter-spacing: .01em;
+  line-height: 1.55;
+  text-align: left;
+  white-space: normal;
+}
+
+body > aside #desknav a.nav,
+body > aside #markopsnav a.nav,
+body > aside #stocknav a.nav,
+body > aside #kintainav a.nav {
+  display: flex;
+}
+
+body > aside #desknav .nav::after,
+body > aside #markopsnav .nav::after,
+body > aside #stocknav .nav::after,
+body > aside #kintainav .nav::after {
+  content: '›';
+  flex: 0 0 auto;
+  color: #9aa59d;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1;
+}
+
+body > aside #desknav .nav:hover,
+body > aside #markopsnav .nav:hover,
+body > aside #stocknav .nav:hover,
+body > aside #kintainav .nav:hover {
+  background: #f0f3ee;
+  color: #344039;
+}
+
+body > aside #desknav .nav.active,
+body > aside #markopsnav .nav.active,
+body > aside #stocknav .nav.active,
+body > aside #kintainav .nav.active {
+  background: #315f4a;
+  color: #fff;
+  font-weight: 700;
+  box-shadow: none;
+}
+
+body > aside #desknav .nav.active::after,
+body > aside #markopsnav .nav.active::after,
+body > aside #stocknav .nav.active::after,
+body > aside #kintainav .nav.active::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fff;
+}
+
+body > aside #desknav .navrow,
+body > aside #markopsnav .navrow,
+body > aside #stocknav .navrow {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  width: auto;
+  margin: 0 5px 4px;
+  min-width: 0;
+}
+
+body > aside #desknav .navrow .nav,
+body > aside #markopsnav .navrow .nav,
+body > aside #stocknav .navrow .nav {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  min-height: 32px;
+  margin: 0;
+  padding: 5px 8px;
+  justify-content: center;
+  text-align: center;
+  color: #344039;
+  background: #f6f7f4;
+  border: 1px solid #e3e7e0;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+body > aside #desknav .navrow .nav::after,
+body > aside #markopsnav .navrow .nav::after,
+body > aside #stocknav .navrow .nav::after {
+  content: none;
+}
+
+body > aside #desknav .navrow .nav:hover,
+body > aside #markopsnav .navrow .nav:hover,
+body > aside #stocknav .navrow .nav:hover {
+  background: #eef1eb;
+  color: #344039;
+}
+
+body > aside #desknav .navrow .nav.active,
+body > aside #markopsnav .navrow .nav.active,
+body > aside #stocknav .navrow .nav.active {
+  background: #315f4a;
+  border-color: #315f4a;
+  color: #fff;
+  font-weight: 700;
+}
+
+body > aside #markopsnav > #nav-barcode-issue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: auto;
+  min-height: 42px;
+  height: 42px;
+  margin: 0;
+  padding: 0 12px;
+  color: #344039;
+  background: #fff;
+  border: 1px solid #dde2db;
+  border-radius: 10px;
+  box-shadow: 0 1px 2px #2d333014, 0 4px 10px #2d33300d;
+  font-size: 14px;
+  font-weight: 450;
+}
+
+body > aside #markopsnav > #nav-barcode-issue:hover {
+  background: #f0f3ee;
+  color: #344039;
+}
+
+body > aside #markopsnav > #nav-barcode-issue.active {
+  background: #315f4a;
+  border-color: #315f4a;
+  color: #fff;
+  font-weight: 700;
+}
+
+body > aside #markopsnav details.legacy-nav {
+  margin: 0;
+  padding: 0 0 6px;
+  border-left: 0;
+  color: #2d3330;
+  font-size: inherit;
+}
+
+body > aside #markopsnav details.legacy-nav:not(:has(> .nav:not([hidden]))) {
+  display: none;
+}
+
+body > aside #markopsnav details.legacy-nav > summary {
+  margin: 0 0 5px;
+  padding: 7px 13px;
+  color: #3d433f;
+  background: #e5e6e1;
+  border-bottom: 1px solid #d8e1d6;
+  border-radius: 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  line-height: 1.45;
+  cursor: pointer;
+  list-style: none;
+}
+
+body > aside #markopsnav details.legacy-nav > summary::-webkit-details-marker {
+  display: none;
+}
+
+body > aside #markopsnav details.legacy-nav > summary::before {
+  content: '▸';
+  display: inline-block;
+  width: 1em;
+  color: #5d6b63;
+}
+
+body > aside #markopsnav details.legacy-nav[open] > summary::before {
+  content: '▾';
+}
+
+body > aside #markopsnav details.legacy-nav > summary:hover,
+body > aside #markopsnav details.legacy-nav > summary:focus-visible {
+  background: #dcded8;
+}
+
+body > aside #kintainav #markguide-open {
+  margin: 0 0 2px;
+}
+
+body > aside #kintainav .kintai-nav-group + .kintai-nav-group {
+  margin-top: 0;
+}
+
+body > aside #sidebarfooter {
+  border-top: 1px solid #dce1db;
+  color: #6b746e;
+}
+
+body > aside #accountbar {
+  color: #6b746e;
+  font-size: 12px;
+}
+
+body > aside #accountbar b {
+  color: #4d5751;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+body > aside #accountbar small {
+  color: #7a847e;
+  font-size: 12px;
+}
+
+body > aside #accountbar button,
+body > aside #accountbar .quiet {
+  color: #6b746e;
+  font-size: 12px;
+  font-weight: 400;
+  background: transparent;
+  border-color: transparent;
+}
+
+body > aside #accountbar button:hover,
+body > aside #accountbar .quiet:hover {
+  background: #e4e8e2;
+  color: #2d3330;
+}
+
+body > aside #accountbar .account-catalog-actions > button,
+body > aside #accountbar .account-catalog-actions > a {
+  color: #5d675f;
+  background: #fff;
+  border: 1px solid #dce1db;
+}
+
+body > aside #accountbar .account-catalog-actions > :hover,
+body > aside #accountbar .account-catalog-actions > :focus-visible,
+body > aside #accountbar #markmanage.on {
+  background: #315f4a;
+  color: #fff;
+}
+
+body > aside #viewas-controls .viewas-label {
+  color: #6b746e;
+  font-size: 12px;
+}
+
+body > aside #viewas-controls select {
+  border: 1px solid #dce1db;
+  background: #fff;
+  color: #2d3330;
+}
+
+body.sidebar-floating > aside.sidebar-float-window {
+  background: #eeefeb;
+  color: #2d3330;
+  border-color: #dce1db;
+  box-shadow: 0 12px 32px #2d333033;
+}
+
+body.sidebar-floating > aside .sidebar-float-bar {
+  background: #e5e6e1;
+  border-bottom-color: #dce1db;
+}
+
+body.sidebar-floating > aside .sidebar-float-dock,
+body.sidebar-floating > aside .sidebar-float-pip {
+  color: #2d3330;
+  border-color: #c5cdc4;
+}
+
+body.sidebar-floating > aside .sidebar-float-dock:hover,
+body.sidebar-floating > aside .sidebar-float-pip:hover {
+  background: #fff;
+  color: #2d3330;
+}
+
+body.sidebar-floating > aside .sidebar-float-pip-icon::after {
+  background: #e5e6e1;
+}
+
+body.sidebar-pip-host {
+  background: #eeefeb;
+  color: #2d3330;
+}
+
+body.sidebar-pip-host > aside {
+  background: #eeefeb;
+  color: #2d3330;
+  border-right: 0;
+}
+
+@media (max-width: 1100px) {
+  body > aside #desknav .nav,
+  body > aside #markopsnav .nav,
+  body > aside #stocknav .nav,
+  body > aside #kintainav .nav {
+    font-size: 13.5px;
+  }
+}
+
+@media (max-width: 720px) {
+  body > aside {
+    background: #eeefeb;
+    color: #2d3330;
+    border-right: 0;
+    border-bottom: 1px solid #dce1db;
+  }
+
+  body > aside #desknav .navcaption,
+  body > aside #markopsnav .navcaption,
+  body > aside #stocknav .navcaption,
+  body > aside #kintainav .navcaption {
+    display: block;
+    width: auto;
+    padding: 7px 13px;
+  }
+
+  body > aside #desknav .navgroup,
+  body > aside #markopsnav .navgroup,
+  body > aside #stocknav .navgroup {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    margin: 0;
+  }
+
+  body > aside #desknav .nav,
+  body > aside #markopsnav .nav,
+  body > aside #stocknav .nav,
+  body > aside #kintainav .nav,
+  body > aside .nav {
+    display: flex;
+    width: auto;
+    margin: 0 5px 2px;
+    padding: 6px 10px;
+    font-size: 14px;
+  }
+
+  body > aside #desknav .navrow,
+  body > aside #markopsnav .navrow,
+  body > aside #stocknav .navrow {
+    display: flex;
+    width: auto;
+    margin: 0 5px 4px;
+  }
+
+  body > aside #desknav .navrow .nav,
+  body > aside #markopsnav .navrow .nav,
+  body > aside #stocknav .navrow .nav {
+    display: flex;
+    width: auto;
+    margin: 0;
+    padding: 5px 8px;
+    font-size: 13px;
+  }
+
+  body > aside #sidebarfooter,
+  body > aside #accountbar {
+    display: flex;
+  }
+}

@@ -5,7 +5,7 @@
   const KEY = 'deskSidebarFloat';
   const PIP_KEY = 'deskSidebarPip';
   const DEFAULT_H = 520;
-  const VERSION = '20270101_sidebar_pip1';
+  const VERSION = '20270101_sidebar_pip2';
 
   let aside = null;
   let detachBtn = null;
@@ -160,6 +160,17 @@
 
   function pipSupported() {
     return !!(window.documentPictureInPicture && typeof window.documentPictureInPicture.requestWindow === 'function');
+  }
+
+  function detachLabel() {
+    return pipSupported() ? '小窓で開く' : '切り離す';
+  }
+
+  function applyDetachLabel() {
+    if (!detachBtn) return;
+    const label = detachLabel();
+    detachBtn.title = label;
+    detachBtn.setAttribute('aria-label', label);
   }
 
   function pipDocument() {
@@ -335,16 +346,26 @@
     node.focus();
   }
 
-  function detach() {
+  function detachToFloat() {
     const raw = readRaw();
     applyDetached(raw);
     writeState(Object.assign({}, raw, { detached: true }));
     focusSoon(document.getElementById('sidebar-float-dock'));
   }
 
+  function detach() {
+    if (pipSupported()) {
+      openPip({ fromDocked: true }).then((opened) => {
+        if (!opened) detachToFloat();
+      });
+      return;
+    }
+    detachToFloat();
+  }
+
   function dock() {
     if (pipOpen() || pipWin) {
-      closePipToFloat();
+      closePipToDock();
       return;
     }
     const raw = readRaw();
@@ -463,8 +484,8 @@
     btn.type = 'button';
     btn.className = 'sidebar-detach';
     btn.id = 'sidebar-detach';
-    btn.title = '切り離す';
-    btn.setAttribute('aria-label', '切り離す');
+    btn.title = detachLabel();
+    btn.setAttribute('aria-label', detachLabel());
     const icon = document.createElement('span');
     icon.className = 'sidebar-detach-icon';
     icon.setAttribute('aria-hidden', 'true');
@@ -483,6 +504,7 @@
       else if (head) head.insertBefore(detachBtn, head.firstChild);
       else aside.insertBefore(detachBtn, aside.firstChild);
     }
+    applyDetachLabel();
     if (!detachBtn.dataset.bound) {
       detachBtn.dataset.bound = '1';
       detachBtn.addEventListener('click', (event) => {
@@ -760,18 +782,23 @@
     uninstallLookupBridge();
     notifyPip();
     aside = node || findMenu();
+    const raw = readRaw();
+    writeState(Object.assign({}, raw, { detached: false }));
     if (aside) {
-      aside.classList.add('sidebar-float-window');
-      applyDetached(readRaw());
+      applyDocked();
       bindChromeEvents();
-      ensurePipButton();
+      ensureDetachButton();
     }
-    document.body.classList.add('sidebar-floating');
+    document.body.classList.remove('sidebar-floating');
     pipRestoring = false;
-    focusSoon(document.getElementById('sidebar-float-dock'));
+    if (document.body.classList.contains('sidebar-collapsed')) {
+      focusSoon(document.getElementById('sidebar-collapse'));
+    } else {
+      focusSoon(detachBtn);
+    }
   }
 
-  function closePipToFloat() {
+  function closePipToDock() {
     const win = pipWin;
     restoreFromPip();
     if (win && win.closed !== true) {
@@ -803,17 +830,24 @@
     try { win.focus(); } catch (e) { /* フォーカスできなくても表示する */ }
   }
 
-  async function openPip() {
-    if (!pipSupported() || pipOpening || pipOpen()) return;
-    if (!document.body.classList.contains('sidebar-floating')) return;
+  async function openPip(options) {
+    const fromDocked = !!(options && options.fromDocked);
+    if (!pipSupported() || pipOpening || pipOpen()) return false;
+    if (!fromDocked && !document.body.classList.contains('sidebar-floating')) return false;
     pipOpening = true;
     try {
       const size = readPipSize();
       const win = await window.documentPictureInPicture.requestWindow({ width: size.width, height: size.height });
-      if (!win || win.closed === true) return;
+      if (!win || win.closed === true) return false;
+      if (fromDocked) {
+        const raw = readRaw();
+        writeState(Object.assign({}, raw, { detached: true }));
+      }
       mountPip(win);
+      return pipOpen();
     } catch (e) {
-      /* 小窓を開けなくても浮いた窓はそのまま使える */
+      /* 小窓を開けなければ、呼び出し側がブラウザ内の切り離しへ切り替える */
+      return false;
     } finally {
       pipOpening = false;
     }
