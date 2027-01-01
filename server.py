@@ -2631,7 +2631,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             return self.reply(200, {'ok': True, 'notes': notes, 'history': target.history(DATA)})
         try:
             n=int(self.headers.get('Content-Length','0'))
-            limit=400000000 if route in ('/api/migration/split-restore','/api/migration/split-inspect') else 80000000 if route in ('/api/migration/inspect','/api/migration/restore') else 14000000 if route in ('/api/placements','/api/placements/save','/api/name-labels','/api/name-labels/save','/api/name-source/import','/api/name-source/import-json','/api/size-sheets/save','/api/size-sheets/xlsx') else 12000000 if route in ('/api/shipments/import','/api/shipment-list/import','/api/shipment-contract/import') else 9000000 if route in ('/api/templates/import',) else 1000000
+            limit=400000000 if route in ('/api/migration/split-restore','/api/migration/split-inspect') else 80000000 if route in ('/api/migration/inspect','/api/migration/restore') else 14000000 if route in ('/api/placements','/api/placements/save','/api/name-labels','/api/name-labels/save','/api/name-source/import','/api/name-source/import-json','/api/size-sheets/save','/api/size-sheets/xlsx','/api/size-sheets/import-preview','/api/size-sheets/import-save') else 12000000 if route in ('/api/shipments/import','/api/shipment-list/import','/api/shipment-contract/import') else 9000000 if route in ('/api/templates/import',) else 1000000
             if route == '/api/kintai/leave-balance': limit=15000000
             if n>limit: raise ValueError('データが大きすぎます。')
             d=json.loads(self.rfile.read(n))
@@ -2863,14 +2863,22 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                         raise
                     if result[0]!=200: c.rollback()
                 return self.reply(*result)
-            if self.path in ('/api/size-sheets/save', '/api/size-sheets/delete', '/api/size-sheets/xlsx'):
+            if self.path in ('/api/size-sheets/save', '/api/size-sheets/delete', '/api/size-sheets/xlsx', '/api/size-sheets/import-preview', '/api/size-sheets/import-save'):
                 if self.path == '/api/size-sheets/xlsx':
                     result = size_sheets.export_xlsx(self, None, d)
+                    return self.reply(*result)
+                if self.path == '/api/size-sheets/import-preview':
+                    result = size_sheets.import_preview(self, None, d)
                     return self.reply(*result)
                 with connect() as c:
                     c.execute('BEGIN IMMEDIATE')
                     try:
-                        result = size_sheets.save_sheet(self, c, d) if self.path == '/api/size-sheets/save' else size_sheets.delete_sheet(self, c, d)
+                        if self.path == '/api/size-sheets/save':
+                            result = size_sheets.save_sheet(self, c, d)
+                        elif self.path == '/api/size-sheets/import-save':
+                            result = size_sheets.import_save(self, c, d)
+                        else:
+                            result = size_sheets.delete_sheet(self, c, d)
                     except Exception:
                         c.rollback()
                         raise
