@@ -5981,6 +5981,103 @@ def mark_exchange_issued(conn, exchange_id, new_barcode, issued_at=None, schema=
     return True
 
 
+def _day_text(value):
+    text = _text(value)
+    if not text:
+        return ''
+    if len(text) >= 10 and text[4] == '-' and text[7] == '-':
+        return text[:10]
+    digits = ''.join(ch for ch in text if ch.isdigit())
+    if len(digits) >= 8:
+        return digits[:4] + '-' + digits[4:6] + '-' + digits[6:8]
+    return ''
+
+
+def _later_day(current, candidate):
+    day = _day_text(candidate)
+    if not day:
+        return current
+    if not current or day > current:
+        return day
+    return current
+
+
+def last_move_dates_for_barcode(sort_path, rental_path, barcode):
+    """最終入荷日・最終出荷日。工場の入出荷記録、貸与の開始・返却日、取込控えを使う。"""
+    code = _text(barcode)
+    last_in = ''
+    last_out = ''
+    if not code:
+        return dict(last_inbound_date='', last_outbound_date='')
+    sort_file = Path(sort_path) if sort_path not in (None, '') else None
+    if sort_file and sort_file.exists():
+        try:
+            with closing(_connect(sort_path)) as conn:
+                tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if 'records' in tables:
+                    for row in conn.execute(
+                        'SELECT direction, recorded_at FROM records WHERE barcode=? AND cancelled=0',
+                        (code,),
+                    ):
+                        if row['direction'] == '入荷':
+                            last_in = _later_day(last_in, row['recorded_at'])
+                        elif row['direction'] == '出荷':
+                            last_out = _later_day(last_out, row['recorded_at'])
+        except sqlite3.Error:
+            pass
+    rental_file = Path(rental_path) if rental_path not in (None, '') else None
+    if rental_file and rental_file.exists():
+        conn = _readonly(rental_path)
+        if conn is not None:
+            try:
+                unit = conn.execute('SELECT id FROM units WHERE barcode=?', (code,)).fetchone()
+                if unit:
+                    for row in conn.execute(
+                        'SELECT issued_date, returned_date FROM loans WHERE unit_id=?',
+                        (unit['id'],),
+                    ):
+                        last_out = _later_day(last_out, row['issued_date'])
+                        last_in = _later_day(last_in, row['returned_date'])
+                    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                    if 'unit_legacy' in tables:
+                        legacy = conn.execute(
+                            'SELECT payload FROM unit_legacy WHERE unit_id=?',
+                            (unit['id'],),
+                        ).fetchone()
+                        if legacy:
+                            try:
+                                payload = json.loads(legacy['payload'] or '{}')
+                            except (TypeError, ValueError, json.JSONDecodeError):
+                                payload = {}
+                            if isinstance(payload, dict):
+                                last_in = _later_day(last_in, payload.get('最終入荷日'))
+                                last_out = _later_day(last_out, payload.get('最終出荷日'))
+            except sqlite3.Error:
+                pass
+            finally:
+                conn.close()
+    return dict(last_inbound_date=last_in, last_outbound_date=last_out)
+
+
+def latest_scan_undo_id(path, barcode, kind):
+    code = _text(barcode)
+    if not code or kind not in SCAN_UNDO_KINDS:
+        return None
+    target = Path(path) if path not in (None, '') else None
+    if not target or not target.exists():
+        return None
+    try:
+        with closing(_connect(path)) as conn:
+            _upgrade_scan_undo(conn)
+            row = conn.execute(
+                'SELECT id FROM scan_undo WHERE barcode=? AND kind=? AND undone=0 ORDER BY id DESC LIMIT 1',
+                (code, kind),
+            ).fetchone()
+            return int(row['id']) if row else None
+    except sqlite3.Error:
+        return None
+
+
 def rental_snapshot(rental_path):
     """テスト用。ユニフォーム管理の着用者・貸与・バーコード状態を読む。"""
     conn = _readonly(rental_path)
