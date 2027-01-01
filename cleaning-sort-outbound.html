@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>出荷 | クリーニング仕分け</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/fonts.css?v=20270101_ui_fonts"><link rel="stylesheet" href="/cleaning-sort.css?v=20270101_outbound_products">
+  <link rel="stylesheet" href="/fonts.css?v=20270101_ui_fonts"><link rel="stylesheet" href="/cleaning-sort.css?v=20270102_unconfirmed_outbound">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20270101_ui_fonts">
   <link rel="stylesheet" href="/view-as.css?v=20261230_nav_cache">
 </head>
@@ -51,18 +51,20 @@
               </div>
               <p id="cs-inbound-scope" class="cs-inbound-scope" hidden></p>
               <div id="cs-result" class="cs-result" hidden></div>
-              <p id="cs-count" class="cs-count">未確定の出荷: —</p>
+              <button type="button" id="cs-count" class="cs-count">未確定の出荷: —</button>
               <p id="cs-message" role="status"></p>
             </section>
             <section class="cs-card cs-pending-inbound" id="cs-pending-inbound" aria-labelledby="cs-pending-inbound-title">
               <div class="cs-pending-inbound-head">
                 <h2 id="cs-pending-inbound-title">未確定の入荷</h2>
-                <label class="cs-pending-inbound-date" for="cs-pending-inbound-date">入荷日
-                  <input id="cs-pending-inbound-date" name="pending_inbound_date" type="date">
-                </label>
-                <label class="cs-pending-inbound-search" for="cs-pending-inbound-search">検索
-                  <input id="cs-pending-inbound-search" name="pending_inbound_search" type="search" autocomplete="off">
-                </label>
+                <div class="cs-pending-inbound-filters">
+                  <label class="cs-pending-inbound-date" for="cs-pending-inbound-date">入荷日
+                    <input id="cs-pending-inbound-date" name="pending_inbound_date" type="date">
+                  </label>
+                  <label class="cs-pending-inbound-search" for="cs-pending-inbound-search">検索
+                    <input id="cs-pending-inbound-search" name="pending_inbound_search" type="search" autocomplete="off">
+                  </label>
+                </div>
               </div>
               <div class="cs-table-wrap">
                 <table class="cs-fit-table cs-cols-pending">
@@ -162,6 +164,33 @@
       <div id="cs-customer-list" class="cs-popup-list"></div>
     </div>
   </div>
+  <div id="cs-unconfirmed-outbound-popup" class="cs-popup" hidden>
+    <div class="cs-popup-card cs-popup-wide cs-popup-unconfirmed-outbound" role="dialog" aria-modal="true" aria-labelledby="cs-unconfirmed-outbound-title">
+      <div class="cs-popup-head">
+        <h2 id="cs-unconfirmed-outbound-title">未確定の出荷</h2>
+        <button type="button" id="cs-unconfirmed-outbound-close">閉じる</button>
+      </div>
+      <div class="cs-table-wrap">
+        <table class="cs-fit-table cs-cols-unconfirmed-outbound">
+          <thead>
+            <tr>
+              <th>バーコード</th>
+              <th>顧客</th>
+              <th>拠点</th>
+              <th>部署</th>
+              <th>商品</th>
+              <th>サイズ</th>
+              <th>出荷日</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="cs-unconfirmed-outbound-rows"></tbody>
+        </table>
+      </div>
+      <p id="cs-unconfirmed-outbound-empty" class="cs-empty">未確定の出荷はありません。</p>
+      <p id="cs-unconfirmed-outbound-message" class="cs-popup-message" role="status" hidden></p>
+    </div>
+  </div>
   <div id="cs-outbound-barcodes-popup" class="cs-popup" hidden>
     <div class="cs-popup-card cs-popup-wide" role="dialog" aria-modal="true" aria-labelledby="cs-outbound-barcodes-title">
       <div class="cs-popup-head">
@@ -215,7 +244,7 @@
   </div>
   <script src="/desk-history.js?v=20261231_browser_history3"></script>
   <script src="/workspace-switcher.js?v=20270101_sidebar_pip2"></script>
-  <script src="/cleaning-sort.js?v=20270102_outbound_cancel_label"></script>
+  <script src="/cleaning-sort.js?v=20270102_unconfirmed_outbound"></script>
   <script src="/view-as-banner.js?v=20261230_nav_cache"></script>
 </body>
 </html>
