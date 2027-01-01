@@ -1335,3 +1335,30 @@ body.sidebar-collapsed>main{margin-left:52px}
   body.sidebar-collapsed .brandrow,body.sidebar-collapsed .brand>.workspace-back,body.sidebar-collapsed .brandhead>.workspace-back{display:none!important}
   body.sidebar-collapsed>main{margin-left:0}
 }
+
+#placementsampleopen{margin:0 0 10px}
+.placementcardedit{padding:4px 10px}
+.placement-sample-dialog{width:min(520px,94vw);max-height:90vh}
+.placement-sample-list{display:flex;flex-wrap:wrap;gap:6px;max-height:160px;overflow:auto;margin:8px 0}
+.placement-sample-item{padding:6px 10px;font-size:13px}
+.placement-sample-item.is-on{background:#e7f4ea;border-color:#186438}
+.placement-sample-sides{display:flex;gap:6px;margin:8px 0}
+.placement-sample-colors{display:flex;gap:8px;margin:8px 0}
+.placement-sample-color{width:28px;height:28px;padding:0;border-radius:50%;border:2px solid #c5dcc4}
+.placement-sample-color.is-on{outline:3px solid #186438;outline-offset:1px}
+.placement-sample-preview{display:flex;gap:8px;justify-content:center;align-items:center;min-height:180px;background:#f7faf7;border:1px solid #d5ead4;border-radius:8px;padding:8px}
+.placement-sample-preview img{max-width:46%;max-height:220px;object-fit:contain;background:#fff}
+#placementeditor{width:min(1100px,96vw);max-height:94vh}
+#placementtextedit{width:min(420px,94vw)}
+#placementtextedit label{display:grid;gap:4px;margin:0 0 10px}
+.placementeditortools{display:flex;flex-wrap:wrap;gap:6px;padding:10px 16px;border-bottom:1px solid #d5ead4}
+.placementeditortools button{padding:6px 10px;font-size:13px}
+.placementeditorcolor{width:28px;height:28px;padding:0;border-radius:50%}
+.placementeditorcolor.is-on{outline:3px solid #186438;outline-offset:1px}
+.placementeditortext{display:flex;gap:12px;padding:8px 16px;flex-wrap:wrap}
+.placementeditortext label{flex-direction:row;align-items:center;gap:8px}
+.placementeditortext input,.placementeditortext select{width:auto;min-height:36px}
+.placementeditorstage{overflow:auto;max-height:min(68vh,720px);padding:12px 16px;background:#eef3ef}
+#placementeditorcanvas{display:block;max-width:100%;height:auto;background:#fff;cursor:crosshair;touch-action:none}
+#placementeditorerror{color:#a23928;padding:0 16px}
+#placementeditorerror:empty{display:none}

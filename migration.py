@@ -812,8 +812,15 @@ def _assert_relative_image_paths(instr_db):
         c.row_factory = sqlite3.Row
         tables = {r['name'] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if 'placements' in tables:
-            for row in c.execute('SELECT id, relative_path, thumb_path FROM placements'):
-                for col in ('relative_path', 'thumb_path'):
+            cols = {r[1] for r in c.execute('PRAGMA table_info(placements)')}
+            path_cols = ['relative_path', 'thumb_path']
+            if 'original_relative_path' in cols:
+                path_cols.append('original_relative_path')
+            if 'original_thumb_path' in cols:
+                path_cols.append('original_thumb_path')
+            select_cols = ', '.join(['id'] + path_cols)
+            for row in c.execute(f'SELECT {select_cols} FROM placements'):
+                for col in path_cols:
                     rel = row[col] or ''
                     if not rel:
                         continue
