@@ -24,7 +24,10 @@ import web_request_organizations as orgs  # noqa: E402
 import web_requests  # noqa: E402
 from rental_management import service as rental  # noqa: E402
 
-HIDDEN = ('秘匿顧客', '秘匿拠点', '秘匿部署', '秘匿着用者', '秘匿商品', 'REAL0001')
+HIDDEN = (
+    '秘匿顧客', '秘匿拠点', '秘匿部署', '秘匿着用者', '秘匿商品', 'REAL0001',
+    '秘匿顧客乙', '秘匿拠点乙', '秘匿部署乙', '秘匿着用者乙', '秘匿商品乙',
+)
 
 
 def dump(path):
@@ -204,46 +207,188 @@ class SeedCleaningSortDemoTest(unittest.TestCase):
         with closing(sqlite3.connect(self.sort)) as conn:
             conn.row_factory = sqlite3.Row
             return [dict(row) for row in conn.execute(
-                "SELECT * FROM records WHERE barcode LIKE 'DEMOIN%' AND cancelled=0 ORDER BY id")]
+                "SELECT * FROM records WHERE direction='入荷' AND cancelled=0 AND confirmed=0 "
+                "AND barcode NOT LIKE 'DEMO%' ORDER BY id")]
 
-    def test_demo_inbound_defaults(self):
-        code, out = self.seed(0, 0, demo_inbound_customers=demo.INBOUND_CUSTOMERS, demo_delivery=0)
-        self.assertEqual(code, 0, out)
-        for value in HIDDEN:
+    def add_org_sites(self, customer_id, company_id, company_name, sites):
+        with closing(sqlite3.connect(self.desk)) as conn:
+            conn.row_factory = sqlite3.Row
+            org = orgs.read(conn)
+            version = org.pop('version')
+            nodes = org['nodes']
+            if not any(n.get('kind') == 'company' and n.get('customer_id') == customer_id for n in nodes):
+                nodes.append(dict(id=company_id, parent_id=None, kind='company', name=company_name, customer_id=customer_id))
+            company = next(n for n in nodes if n.get('kind') == 'company' and n.get('customer_id') == customer_id)
+            for site_id, name in sites:
+                if not any(n.get('id') == site_id for n in nodes):
+                    nodes.append(dict(
+                        id=site_id, parent_id=company['id'], kind='site', name=name,
+                        customer_id=customer_id, site_type='事業所',
+                    ))
+            customers = {c['id'] for c in web_requests.catalog(self.stock)['customers']}
+            customers |= {n.get('customer_id') for n in nodes if n.get('kind') == 'company'}
+            orgs.save(conn, org, version, customers, set(), demo.USER)
+
+    def add_loaned_customer(self, name, product_code, product_name, sites, barcodes, department):
+        with closing(stock.connect(self.stock)) as conn, conn:
+            cid = stock.save_customer(conn, dict(name=name))['id']
+            pid = stock.save_product(conn, dict(
+                code=product_code, name=product_name, category='制服', sizes=['M'],
+                links=[dict(customerId=cid)],
+            ))['id']
+            hid = stock.ensure_customer_product(conn, dict(customerId=cid, productId=pid))['id']
+        self.add_org_sites(cid, f'co-{cid}', name, sites)
+        data = dict(
+            customers=[dict(id=cid, name=name)],
+            products=[dict(id=pid, code=product_code, name=product_name, sizes=['M'])],
+            handles=[dict(id=hid, customer_id=cid, product_id=pid, embroidery='')],
+            sites=[dict(id=site_id, customer_id=cid, name=site_name) for site_id, site_name in sites],
+            presets=[],
+        )
+
+        def save(body):
+            return rental.save(self.rental, data, demo.USER, body)['id']
+
+        contract = save(dict(entity='contract', customer_id=cid, name='契約', kind='個人レンタル',
+                             start_date='2026-01-01', active=True, lines=[dict(customer_product_id=hid, quantity=20)]))
+        wearers = []
+        for index, (site_id, _site_name) in enumerate(sites):
+            wearers.append(save(dict(
+                entity='wearer', customer_id=cid, name=f'{name}着用{index + 1}', status='在籍',
+                contract_id=contract, site_id=site_id, department=department,
+            )))
+        for index, barcode in enumerate(barcodes):
+            unit = save(dict(entity='unit', customer_id=cid, barcode=barcode,
+                             customer_product_id=hid, size='M', status='待機'))
+            save(dict(entity='loan', action='issue', unit_id=unit, wearer_id=wearers[index % len(wearers)],
+                      contract_id=contract, issued_date='2026-01-02'))
+        return cid
+
+    def prepare_inbound_pool(self):
+        self.add_org_sites(self.cid, 'co', '秘匿顧客', (('site', '秘匿拠点'), ('site-b', '秘匿拠点B')))
+        with closing(stock.connect(self.stock)) as conn, conn:
+            hid = conn.execute(
+                'SELECT id FROM customer_products WHERE customer_id=?', (self.cid,)
+            ).fetchone()[0]
+            pid = conn.execute('SELECT product_id FROM customer_products WHERE id=?', (hid,)).fetchone()[0]
+        data = dict(
+            customers=[dict(id=self.cid, name='秘匿顧客')],
+            products=[dict(id=pid, code='R01', name='秘匿商品', sizes=['M'])],
+            handles=[dict(id=hid, customer_id=self.cid, product_id=pid, embroidery='')],
+            sites=[
+                dict(id='site', customer_id=self.cid, name='秘匿拠点'),
+                dict(id='site-b', customer_id=self.cid, name='秘匿拠点B'),
+            ],
+            presets=[],
+        )
+
+        def save(body):
+            return rental.save(self.rental, data, demo.USER, body)['id']
+
+        contract = rental.get(self.rental, data, dict(entity='contracts', customer_id=self.cid))['rows'][0]['id']
+        wearer_b = save(dict(
+            entity='wearer', customer_id=self.cid, name='秘匿着用者B', status='在籍',
+            contract_id=contract, site_id='site-b', department='秘匿部署',
+        ))
+        wearer_none = save(dict(
+            entity='wearer', customer_id=self.cid, name='秘匿着用者C', status='在籍',
+            contract_id=contract, department='秘匿部署',
+        ))
+        for n, wearer in ((5, wearer_b), (6, wearer_b), (7, wearer_b), (8, wearer_none)):
+            unit = save(dict(entity='unit', customer_id=self.cid, barcode='REAL%04d' % n,
+                             customer_product_id=hid, size='M', status='待機'))
+            save(dict(entity='loan', action='issue', unit_id=unit, wearer_id=wearer,
+                      contract_id=contract, issued_date='2026-01-02'))
+        self.add_loaned_customer(
+            '秘匿顧客乙', 'R02', '秘匿商品乙',
+            (('site-c', '秘匿拠点乙'), ('site-d', '秘匿拠点乙B')),
+            ['POOL%04d' % n for n in range(1, 9)],
+            '秘匿部署乙',
+        )
+
+    def assert_hidden(self, out):
+        for value in HIDDEN + ('REAL', 'POOL', 'DEMOIN', 'デモ商事'):
             self.assertNotIn(value, out)
-        today = date.today()
-        days = {(today - timedelta(days=n)).isoformat() for n in range(3)}
-        rows = self.inbound_rows()
-        by_name = {}
-        for row in rows:
-            by_name.setdefault(row['customer_name'], []).append(row)
-        names = ['デモ商事' + letter for letter in 'ABCDE']
-        self.assertEqual(sorted(by_name), names)
-        for name in names:
-            inbound = [r for r in by_name[name] if r['direction'] == '入荷']
-            self.assertEqual(Counter(r['recorded_at'][:10] for r in inbound), {d: 30 for d in days})
-            self.assertEqual(len({r['site_id'] for r in inbound}), 2)
-            self.assertEqual(len({r['department'] for r in inbound}), 2)
-            self.assertEqual(len({r['wearer_name'] for r in inbound}), 10)
-            self.assertGreater(len({r['product_name'] for r in inbound}), 1)
-            self.assertGreater(len({r['size'] for r in inbound}), 1)
-        self.assertIn('DEMOIN00001', {r['barcode'] for r in rows})
 
-        matches = {m['customer_name']: m for m in cleaning_sort.match_customers(self.sort, self.rental)['customers']}
-        self.assertEqual((matches[names[0]]['outbound_count'], matches[names[0]]['matched']), (90, True))
-        self.assertEqual((matches[names[1]]['outbound_count'], matches[names[1]]['matched']), (45, False))
-        self.assertNotIn(names[2], matches)
-        confirmed = [c for c in cleaning_sort.confirmations(self.sort) if c['customer_name'] == names[2]]
-        self.assertTrue(confirmed)
-        self.assertEqual({c['customer_code'] for c in confirmed}, {'DEMO-C03'})
-        self.assertEqual({c['delivery_date'] for c in confirmed}, {today.isoformat()})
-        self.assertEqual(sum(c['outbound_count'] for c in confirmed), 90)
-        slips = cleaning_sort.delivery_slips(self.sort, demo.USER, today.isoformat(), self.rental)['rows']
-        self.assertEqual(sum(r['outbound_count'] for r in slips if r['customer_name'] == names[2]), 90)
+    def test_demo_inbound_site_scope(self):
+        self.prepare_inbound_pool()
+        code, out = self.seed(0, 0, demo_inbound_customers=2, demo_inbound_points=2, demo_inbound_days=2, demo_delivery=0)
+        self.assertEqual(code, 0, out)
+        self.assert_hidden(out)
+        self.assertRegex(out, r'未確定の入荷: 作成 \d+件')
+        today = date.today()
+        days = {(today - timedelta(days=n)).isoformat() for n in range(2)}
+        rows = self.inbound_rows()
+        self.assertEqual(len(rows), 8)
+        self.assertTrue(all(row['scope_level'] == 'site' for row in rows))
+        self.assertTrue(all(not row['department'] for row in rows))
+        self.assertTrue(all(row['site_id'] for row in rows))
+        self.assertEqual({row['recorded_at'][:10] for row in rows}, days)
+        by_customer = {}
+        for row in rows:
+            by_customer.setdefault(row['customer_id'], []).append(row)
+        self.assertEqual(len(by_customer), 2)
+        self.assertTrue(any(len({row['site_id'] for row in items}) >= 2 for items in by_customer.values()))
+        names = [c['name'] for c in web_requests.catalog(self.stock)['customers']]
+        self.assertFalse(any(name.startswith('デモ商事') for name in names))
+        with closing(sqlite3.connect(self.rental)) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM units WHERE barcode LIKE 'DEMOIN%'").fetchone()[0], 0)
         pending = cleaning_sort.unconfirmed_inbound(self.sort, demo.USER, self.rental, self.stock)['rows']
-        for name in names[3:]:
-            self.assertEqual(matches[name]['outbound_count'], 0)
-            self.assertEqual({r['inbound_date'] for r in pending if r['customer_name'] == name}, days)
+        seeded = [row for row in pending if row['customer_id'] in by_customer]
+        self.assertTrue(seeded)
+        self.assertTrue(all(not row['department'] for row in seeded))
+        self.assertGreaterEqual(len({(row['customer_id'], row['site_id'], row['inbound_date']) for row in seeded}), 4)
+
+        first = len(rows)
+        code, out = self.seed(0, 0, demo_inbound_customers=2, demo_inbound_points=2, demo_inbound_days=2, demo_delivery=0)
+        self.assertEqual(code, 0, out)
+        self.assert_hidden(out)
+        self.assertEqual(len(self.inbound_rows()), first)
+
+    def test_demo_inbound_shortage_and_no_fake_customers(self):
+        floor = dict(id=1, name='現場担当', role='owner', manage=1, must_change=0)
+        with closing(sqlite3.connect(self.desk)) as desk:
+            desk.row_factory = sqlite3.Row
+            cleaning_sort.select_inbound_customer(self.sort, floor, self.cid, self.stock)
+            cleaning_sort.select_inbound_site(self.sort, floor, 'site', self.stock, desk)
+            recorded = cleaning_sort.record(self.sort, self.rental, self.stock, desk, floor, '入荷', 'REAL0001')
+        self.assertTrue(recorded['stored'])
+        cleaning_sort.clear_inbound_customer(self.sort, floor)
+        code, out = self.seed(0, 0, demo_inbound_customers=5, demo_inbound_points=30, demo_inbound_days=3, demo_delivery=0)
+        self.assertEqual(code, 0, out)
+        self.assert_hidden(out)
+        self.assertRegex(out, r'未確定の入荷: 作成 \d+件')
+        self.assertRegex(out, r'未確定の入荷: 不足 \d+件')
+        self.assertNotIn('NOT_ENOUGH_BARCODES', out)
+        created = int(out.split('未確定の入荷: 作成 ')[1].split('件')[0])
+        rows = self.inbound_rows()
+        seeded = [row for row in rows if row['barcode'] != 'REAL0001']
+        self.assertEqual(created, len(seeded))
+        self.assertNotEqual(created, len(rows))
+        names = [c['name'] for c in web_requests.catalog(self.stock)['customers']]
+        self.assertFalse(any(name.startswith('デモ商事') for name in names))
+        with closing(sqlite3.connect(self.sort)) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM records WHERE barcode LIKE 'DEMOIN%'").fetchone()[0], 0)
+        self.assertTrue(seeded)
+        self.assertTrue(all(row['scope_level'] == 'site' for row in seeded))
+        self.assertTrue(all(not row['department'] for row in seeded))
+        self.assertTrue(all(row['barcode'].startswith('REAL') for row in seeded))
+
+    def test_seed_existing_hold_has_no_department(self):
+        code, out = self.seed(3, 2, demo_inbound_customers=0, demo_delivery=0)
+        self.assertEqual(code, 0, out)
+        self.assert_hidden(out)
+        holds = [row for row in self.inbound_rows() if row['customer_id'] == self.cid]
+        self.assertEqual(len(holds), 1)
+        self.assertEqual(holds[0]['scope_level'], 'site')
+        self.assertFalse(holds[0]['department'])
+        self.assertTrue(holds[0]['site_id'])
+
+    def presentation_rows(self):
+        with closing(sqlite3.connect(self.sort)) as conn:
+            conn.row_factory = sqlite3.Row
+            return [dict(row) for row in conn.execute(
+                "SELECT * FROM records WHERE barcode LIKE 'DEMOIN%' AND cancelled=0 ORDER BY id")]
 
     def test_no_existing_and_rerun(self):
         before = self.snapshot()
@@ -254,13 +399,12 @@ class SeedCleaningSortDemoTest(unittest.TestCase):
         def totals():
             snap = cleaning_sort.rental_snapshot(self.rental)
             return (len(web_requests.catalog(self.stock)['customers']), len(snap['wearers']),
-                    len(snap['units']), len(snap['loans']), len(self.inbound_rows()))
+                    len(snap['units']), len(snap['loans']), len(self.presentation_rows()))
 
         with patch.object(demo, 'data_dir', return_value=self.folder):
             code, out = capture(demo.main, args)
             self.assertEqual(code, 0, out)
-            for value in HIDDEN:
-                self.assertNotIn(value, out)
+            self.assert_hidden(out)
             first = totals()
             self.assertEqual(first[-1], 24 + 6 + 3 + 6)
             code, out = capture(demo.main, args)
@@ -268,6 +412,19 @@ class SeedCleaningSortDemoTest(unittest.TestCase):
         self.assertEqual(totals(), first)
         with closing(sqlite3.connect(self.sort)) as conn:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM records WHERE barcode LIKE 'REAL%'").fetchone()[0], 0)
+        rows = self.presentation_rows()
+        inbound = [row for row in rows if row['direction'] == '入荷']
+        self.assertTrue(inbound)
+        self.assertTrue(all(row['scope_level'] == 'site' for row in inbound))
+        self.assertTrue(all(not row['department'] for row in inbound))
+        self.assertTrue(all(row['site_id'] for row in inbound))
+        names = [c['name'] for c in web_requests.catalog(self.stock)['customers']]
+        self.assertEqual(sum(name.startswith('デモ商事') for name in names), 4)
+        matches = {m['customer_name']: m for m in cleaning_sort.match_customers(self.sort, self.rental)['customers']}
+        self.assertEqual((matches['デモ商事A']['outbound_count'], matches['デモ商事A']['matched']), (6, True))
+        self.assertEqual((matches['デモ商事B']['outbound_count'], matches['デモ商事B']['matched']), (3, False))
+        self.assertNotIn('デモ商事C', matches)
+        self.assertEqual(matches['デモ商事D']['outbound_count'], 0)
         self.assertIn('--no-existing', (ROOT / 'プレゼン用データ作成.cmd').read_text(encoding='utf-8'))
         demo.restore_files(self.folder, demo.backups(self.folder)[0])
         self.assertEqual(self.snapshot(), before)
