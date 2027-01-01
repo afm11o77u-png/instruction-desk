@@ -1,0 +1,15 @@
+#barcode-product-open{display:block;width:100%;margin:8px 0 0}
+#barcode-product-dialog{width:min(420px,94vw);padding:0;border:1px solid #c9dcc9;border-radius:10px}
+#barcode-product-dialog .dialog-header{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid #dce6dc}
+#barcode-product-dialog .dialog-header h2{margin:0;font-size:1rem}
+#barcode-product-body{padding:10px 12px 12px}
+#barcode-product-form{display:flex;gap:6px;align-items:center;margin:0 0 8px}
+#barcode-product-form input{flex:1;min-width:0}
+#barcode-product-error{margin:0 0 6px;color:#9a3412;font-size:.82rem}
+#barcode-product-grid{display:grid;grid-template-columns:7.2em 1fr;gap:3px 8px;margin:0 0 8px;font-size:.84rem}
+#barcode-product-grid dt{margin:0;color:#3d5344}
+#barcode-product-grid dd{margin:0}
+#barcode-product-flags{display:grid;grid-template-columns:7.2em 1fr;gap:6px 8px;align-items:center;margin:0 0 8px;font-size:.84rem}
+#barcode-product-flags label{display:contents}
+#barcode-product-actions{display:flex;flex-wrap:wrap;gap:6px}
+#wearers-roster-rows tr.barcode-product-focus td{background:#e7f3ea}
