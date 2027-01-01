@@ -263,6 +263,9 @@ def wearer_transfer_process_state(path, data, user, params, desk=None):
             (cid, '退職'),
         ):
             wearer = dict(row)
+            wearer['site_id'] = str(wearer.get('site_id') or '')
+            wearer['site_name'] = r._site_display_name(data, wearer.get('site_id'))
+            wearer['department'] = str(wearer.get('department') or '')
             wearer['contracts'] = r.wearer_contracts_payload(c, wearer['id'])
             wearer['contract_ids'] = [item['id'] for item in wearer['contracts']]
             wearers.append(wearer)

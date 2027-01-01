@@ -157,8 +157,8 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_browser_history3'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_rental_embed_bar'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_transfer_process'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_transfer_process'))
   const menu = HTML_RAW.split('id="customer-nav"')[1].split('</div>')[0]
   assert.ok(menu.indexOf('>料金</a>') < menu.indexOf('データ閲覧'))
   assert.ok(HTML_RAW.includes('data-delivery-view="person"'))

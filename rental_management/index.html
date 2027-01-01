@@ -6,7 +6,7 @@
   <title>ユニフォーム管理 | 指示書デスク</title>
   <script>if(new URLSearchParams(location.search).get('embed')==='1')document.documentElement.dataset.rentalEmbed='1'</script>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/rental/style.css?v=20270101_rental_embed_bar">
+  <link rel="stylesheet" href="/rental/style.css?v=20270101_transfer_process">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20261228_factory_flags">
   <link rel="stylesheet" href="/view-as.css">
   <script>
@@ -129,6 +129,24 @@
         </section>
 
       <section id="transfer-workspace" hidden>
+        <section id="transfer-process" class="transfer-process" hidden>
+          <div class="section-title">
+            <div>
+              <h2>異動処理</h2>
+            </div>
+            <button type="button" id="transfer-process-add" hidden>＋</button>
+          </div>
+          <p id="transfer-process-need-customer" class="muted">顧客を選ぶと異動できます。</p>
+          <div id="transfer-process-plan" class="transfer-process-plan" hidden>
+            <span>異動予定</span>
+            <button type="button" id="transfer-process-plan-cancel">取消</button>
+          </div>
+          <div id="transfer-process-rows"></div>
+          <div class="transfer-process-actions">
+            <button type="button" id="transfer-process-decide" class="primary" hidden>決定</button>
+          </div>
+          <p id="transfer-process-error" class="form-error" role="alert"></p>
+        </section>
         <div class="section-title">
           <div>
             <h2 id="transfer-list-title">異動予定</h2>
@@ -157,24 +175,6 @@
             <tbody id="transfer-list-rows"></tbody>
           </table>
         </div>
-        <section id="transfer-process" class="transfer-process" hidden>
-          <div class="section-title">
-            <div>
-              <h2>異動処理</h2>
-            </div>
-            <button type="button" id="transfer-process-add" hidden>＋</button>
-          </div>
-          <p id="transfer-process-need-customer" class="muted">顧客を選ぶと異動できます。</p>
-          <div id="transfer-process-plan" class="transfer-process-plan" hidden>
-            <span>異動予定</span>
-            <button type="button" id="transfer-process-plan-cancel">取消</button>
-          </div>
-          <div id="transfer-process-rows"></div>
-          <div class="transfer-process-actions">
-            <button type="button" id="transfer-process-decide" class="primary" hidden>決定</button>
-          </div>
-          <p id="transfer-process-error" class="form-error" role="alert"></p>
-        </section>
       </section>
 
       <section id="customer-workspace" hidden>
@@ -873,7 +873,7 @@
   <script src="/barcode-label.js?v=20261222_sync_wearer_contracts"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
   <script src="/desk-history.js?v=20261231_browser_history3"></script>
-  <script src="/rental/app.js?v=20261231_browser_history3"></script>
+  <script src="/rental/app.js?v=20270101_transfer_process"></script>
   <script src="/workspace-switcher.js?v=20270101_sidebar_pip2"></script>
   <script src="/view-as-banner.js"></script>
 </body>

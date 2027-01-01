@@ -20,8 +20,8 @@ HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 CSS = (ROOT / 'rental_management' / 'style.css').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_uniform_status_tabs_dom.js'
-APP_VERSION = '20261231_browser_history3'
-STYLE_VERSION = '20270101_rental_embed_bar'
+APP_VERSION = '20270101_transfer_process'
+STYLE_VERSION = '20270101_transfer_process'
 ID_HEADERS = list(idcode.REQUIRED_HEADERS)
 
 
