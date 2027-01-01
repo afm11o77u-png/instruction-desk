@@ -2263,8 +2263,18 @@ def scope(data,cid):
     return cid
 
 
+def _rental_rel(c, table):
+    prefix=getattr(c, '_rental_prefix', None)
+    if prefix is None:
+        attached={row[1] for row in c.execute('PRAGMA database_list')}
+        prefix='rentaldb.' if 'rentaldb' in attached else ''
+        try:c._rental_prefix=prefix
+        except Exception:pass
+    return prefix+table
+
+
 def existing(c,table,ident,data):
-    row=c.execute('SELECT * FROM '+table+' WHERE id=?',(integer(ident,'対象'),)).fetchone()
+    row=c.execute('SELECT * FROM '+_rental_rel(c, table)+' WHERE id=?',(integer(ident,'対象'),)).fetchone()
     if not row:raise ValueError('対象が見つかりません。再読込してください。')
     scope(data,row['customer_id']);return dict(row)
 
@@ -2330,7 +2340,7 @@ def handle(data,cid,hid,size=None,allow_off_master_size=False):
 
 
 def emit(c,cid,entity,ident,action,user,payload):
-    c.execute('INSERT INTO events(customer_id,entity,entity_id,action,actor,at,payload) VALUES(?,?,?,?,?,?,?)',(cid,entity,ident,action,user['name'],datetime.now().isoformat(timespec='seconds'),json.dumps(payload,ensure_ascii=False)))
+    c.execute('INSERT INTO '+_rental_rel(c, 'events')+'(customer_id,entity,entity_id,action,actor,at,payload) VALUES(?,?,?,?,?,?,?)',(cid,entity,ident,action,user['name'],datetime.now().isoformat(timespec='seconds'),json.dumps(payload,ensure_ascii=False)))
 
 
 def _estimated_kana_reading(name):
@@ -2350,6 +2360,7 @@ def _fill_missing_kana_readings(c,rows):
 
 def insert_or_update(c,table,values,row):
     now=datetime.now().isoformat(timespec='seconds');values=dict(values,updated_at=now)
+    table=_rental_rel(c, table)
     if row:
         c.execute('UPDATE '+table+' SET '+','.join(k+'=?' for k in values)+',version=version+1 WHERE id=?',(*values.values(),row['id']));return row['id']
     values.update(created_at=now)
@@ -2390,13 +2401,14 @@ def next_auto_barcode(c):
 
 def next_issue_auto_barcode(c):
     """新規発行の個体バーコード。全顧客通しで80000001から1ずつ採番する。"""
+    units=_rental_rel(c, 'units')
     mx=80000000
-    for (barcode,) in c.execute('SELECT barcode FROM units'):
+    for (barcode,) in c.execute('SELECT barcode FROM '+units):
         if is_issue_sequence_barcode(barcode):mx=max(mx,int(barcode))
     nxt=mx+1
     while nxt<=99999999:
         code=str(nxt)
-        if not c.execute('SELECT 1 FROM units WHERE barcode=?',(code,)).fetchone():return code
+        if not c.execute('SELECT 1 FROM '+units+' WHERE barcode=?',(code,)).fetchone():return code
         nxt+=1
     raise ValueError('自動バーコードの番号枠（80000001〜99999999）がいっぱいです。')
 
@@ -2407,7 +2419,7 @@ def barcode_for_new_unit(c,value):
 
 
 def wearer_contract_ids(c,wearer_id):
-    return [r[0] for r in c.execute('SELECT contract_id FROM wearer_contracts WHERE wearer_id=? ORDER BY contract_id',(wearer_id,))]
+    return [r[0] for r in c.execute('SELECT contract_id FROM '+_rental_rel(c, 'wearer_contracts')+' WHERE wearer_id=? ORDER BY contract_id',(wearer_id,))]
 
 
 def wearer_contracts_payload(c,wearer_id):
@@ -2422,7 +2434,7 @@ def resolve_issue_new_contract(c,data,wearer,customer_product_id):
     if not ids:raise ValueError('先に着用者へ利用契約を付けてください。')
     hid=integer(customer_product_id,'商品')
     for contract_id in ids:
-        if c.execute('SELECT 1 FROM contract_lines WHERE contract_id=? AND customer_product_id=?',(contract_id,hid)).fetchone():
+        if c.execute('SELECT 1 FROM '+_rental_rel(c, 'contract_lines')+' WHERE contract_id=? AND customer_product_id=?',(contract_id,hid)).fetchone():
             return existing(c,'contracts',contract_id,data)
     raise ValueError('この商品は着用者の利用契約の対象にありません。')
 
@@ -2467,8 +2479,19 @@ def save(path,data,user,d,*,conn=None,own_tx=True):
         if entity=='loan' and action=='issue_new' and d.get('exchange_id') not in (None,''):
             import cleaning_sort
             sort_path=_cleaning_sort_path(path)
-            cleaning_sort.initialize(sort_path)
-            exchange_target=cleaning_sort.exchange_issue_target(sort_path, d.get('exchange_id'))
+            attached={row[1] for row in c.execute('PRAGMA database_list')}
+            sort_schema='sortdb'
+            if 'rentaldb' in attached:
+                sort_schema=''
+                exchange_target=cleaning_sort.exchange_issue_target(sort_path, d.get('exchange_id'), conn=c, schema='')
+            else:
+                if 'sortdb' not in attached:
+                    cleaning_sort.initialize(sort_path)
+                    c.execute('ATTACH DATABASE ? AS sortdb', (sort_path,))
+                if owned:
+                    exchange_target=cleaning_sort.exchange_issue_target(sort_path, d.get('exchange_id'))
+                else:
+                    exchange_target=cleaning_sort.exchange_issue_target(sort_path, d.get('exchange_id'), conn=c, schema='sortdb')
             d=dict(
                 d,
                 customer_id=exchange_target.get('customer_id') or d.get('customer_id'),
@@ -2478,7 +2501,6 @@ def save(path,data,user,d,*,conn=None,own_tx=True):
                 inseam_cm=exchange_target.get('inseam_cm') if exchange_target.get('inseam_cm') not in (None,'') else d.get('inseam_cm',''),
                 contract_id=exchange_target.get('contract_id'),
             )
-            c.execute('ATTACH DATABASE ? AS sortdb', (sort_path,))
         if own_tx:
             c.execute('BEGIN IMMEDIATE')
         try:
@@ -2488,7 +2510,7 @@ def save(path,data,user,d,*,conn=None,own_tx=True):
                 result=loan_action(c,data,user,d,row,action)
                 if exchange_target:
                     import cleaning_sort
-                    cleaning_sort.mark_exchange_issued(c, exchange_target['id'], result.get('barcode'), schema='sortdb')
+                    cleaning_sort.mark_exchange_issued(c, exchange_target['id'], result.get('barcode'), schema=sort_schema)
                 if own_tx:
                     c.commit()
                     if action=='issue_new' and result.get('barcode'):
@@ -2603,7 +2625,7 @@ def loan_action(c,data,user,d,row,action):
         if d.get('exchange_id') not in (None,'') and d.get('contract_id'):
             contract=existing(c,'contracts',d.get('contract_id'),data)
             if contract['customer_id']!=wearer['customer_id']:raise ValueError('顧客の異なる制服・着用者・契約を組み合わせることはできません。')
-            if not c.execute('SELECT 1 FROM contract_lines WHERE contract_id=? AND customer_product_id=?',(contract['id'],h['id'])).fetchone():
+            if not c.execute('SELECT 1 FROM '+_rental_rel(c, 'contract_lines')+' WHERE contract_id=? AND customer_product_id=?',(contract['id'],h['id'])).fetchone():
                 raise ValueError('この制服は選択した契約の対象商品にありません。')
         else:
             contract=resolve_issue_new_contract(c,data,wearer,h['id'])
@@ -2613,8 +2635,8 @@ def loan_action(c,data,user,d,row,action):
         barcode=next_issue_auto_barcode(c)
         extras=unit_extra_fields(d)
         unit_id=insert_or_update(c,'units',dict(customer_id=cid,asset_code='PENDING-'+uuid.uuid4().hex,barcode=barcode,customer_product_id=h['id'],product_id=p['id'],size=size,status='待機',acquired_date=day(d.get('acquired_date',''),'登録・取得日'),notes=notes,ownership=ownership,**extras),None)
-        c.execute('UPDATE units SET asset_code=? WHERE id=?',('RU-'+str(unit_id).zfill(8),unit_id))
-        unit=dict(c.execute('SELECT * FROM units WHERE id=?',(unit_id,)).fetchone())
+        c.execute('UPDATE '+_rental_rel(c, 'units')+' SET asset_code=? WHERE id=?',('RU-'+str(unit_id).zfill(8),unit_id))
+        unit=dict(c.execute('SELECT * FROM '+_rental_rel(c, 'units')+' WHERE id=?',(unit_id,)).fetchone())
         emit(c,cid,'unit',unit_id,'登録',user,dict(d,asset_code=unit['asset_code'],barcode=unit['barcode'],contract_id=contract['id'],ownership=ownership))
         loan_kind='assign' if contract['service_type'] in ('CL','クリーニングのみ') else 'issue'
         result=loan_action(c,data,user,dict(d,unit_id=unit_id,wearer_id=wearer['id'],contract_id=contract['id']),None,loan_kind)
@@ -2624,19 +2646,19 @@ def loan_action(c,data,user,d,row,action):
         if len({unit['customer_id'],wearer['customer_id'],contract['customer_id']})!=1:raise ValueError('顧客の異なる制服・着用者・契約を組み合わせることはできません。')
         relation_type='着用登録' if action=='assign' else '貸与'
         if (contract['service_type'] in ('CL','クリーニングのみ'))!=(action=='assign'):raise ValueError('クリーニングのみの契約は着用登録、レンタル契約は貸与を選択してください。')
-        links=[r[0] for r in c.execute('SELECT contract_id FROM wearer_contracts WHERE wearer_id=?',(wearer['id'],))]
+        links=[r[0] for r in c.execute('SELECT contract_id FROM '+_rental_rel(c, 'wearer_contracts')+' WHERE wearer_id=?',(wearer['id'],))]
         if contract['id'] not in links:raise ValueError('着用者の利用契約に、この契約を登録してください。')
         issued=day(d.get('issued_date',today),'開始日',True)
         if wearer['status']!='在籍' or unit['status']!='待機' or not contract['active'] or issued<contract['start_date'] or (contract['end_date'] and issued>contract['end_date']):raise ValueError('着用者・個体の状態と、契約の有効期間を確認してください。')
-        if c.execute('SELECT 1 FROM loans WHERE unit_id=? AND returned_date IS NULL',(unit['id'],)).fetchone():raise ValueError('この個体はすでに貸与・着用登録中です。')
+        if c.execute('SELECT 1 FROM '+_rental_rel(c, 'loans')+' WHERE unit_id=? AND returned_date IS NULL',(unit['id'],)).fetchone():raise ValueError('この個体はすでに貸与・着用登録中です。')
         custom_key=(unit.get('custom_item_key') or '').strip()
         if is_custom_item_key(custom_key):
-            if not c.execute('SELECT 1 FROM contract_custom_lines WHERE contract_id=? AND item_key=?',(contract['id'],custom_key)).fetchone():raise ValueError('この制服は選択した契約の対象商品にありません。')
-        elif not c.execute('SELECT 1 FROM contract_lines WHERE contract_id=? AND customer_product_id=?',(contract['id'],unit['customer_product_id'])).fetchone():raise ValueError('この制服は選択した契約の対象商品にありません。')
-        snapshot=dict(unit=unit,wearer=wearer,contract=contract,lines=[dict(r) for r in c.execute('SELECT * FROM contract_lines WHERE contract_id=?',(contract['id'],))])
+            if not c.execute('SELECT 1 FROM '+_rental_rel(c, 'contract_custom_lines')+' WHERE contract_id=? AND item_key=?',(contract['id'],custom_key)).fetchone():raise ValueError('この制服は選択した契約の対象商品にありません。')
+        elif not c.execute('SELECT 1 FROM '+_rental_rel(c, 'contract_lines')+' WHERE contract_id=? AND customer_product_id=?',(contract['id'],unit['customer_product_id'])).fetchone():raise ValueError('この制服は選択した契約の対象商品にありません。')
+        snapshot=dict(unit=unit,wearer=wearer,contract=contract,lines=[dict(r) for r in c.execute('SELECT * FROM '+_rental_rel(c, 'contract_lines')+' WHERE contract_id=?',(contract['id'],))])
         now=datetime.now().isoformat(timespec='seconds')
-        ident=c.execute('INSERT INTO loans(customer_id,unit_id,wearer_id,contract_id,issued_date,issued_snapshot,created_at,updated_at,relation_type) VALUES(?,?,?,?,?,?,?,?,?)',(unit['customer_id'],unit['id'],wearer['id'],contract['id'],issued,json.dumps(snapshot,ensure_ascii=False),now,now,relation_type)).lastrowid
-        c.execute('UPDATE units SET version=version+1,updated_at=? WHERE id=?',(now,unit['id']))
+        ident=c.execute('INSERT INTO '+_rental_rel(c, 'loans')+'(customer_id,unit_id,wearer_id,contract_id,issued_date,issued_snapshot,created_at,updated_at,relation_type) VALUES(?,?,?,?,?,?,?,?,?)',(unit['customer_id'],unit['id'],wearer['id'],contract['id'],issued,json.dumps(snapshot,ensure_ascii=False),now,now,relation_type)).lastrowid
+        c.execute('UPDATE '+_rental_rel(c, 'units')+' SET version=version+1,updated_at=? WHERE id=?',(now,unit['id']))
         emit(c,unit['customer_id'],'unit',unit['id'],relation_type,user,dict(loan_id=ident,wearer_id=wearer['id'],contract_id=contract['id'],date=issued));return dict(ok=True,id=ident)
     if action=='mark_unreturned' and row:
         if row['returned_date']:raise ValueError('この貸与は返却済みです。')
