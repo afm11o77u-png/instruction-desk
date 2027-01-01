@@ -30,12 +30,16 @@ class DeskNavGroupsTest(unittest.TestCase):
     def test_group_order_and_labels(self):
         nav = _desknav()
         expected = [
-            ('指示書', ['指示書一覧', 'WEB依頼受付', '自分の書式']),
+            ('指示書', ['指示書一覧', 'WEB依頼受付', '自分の書式', '管理担当持込（一覧・出庫）']),
             ('ユニフォーム管理', ['概要', '着用者一覧', '異動処理', '料金・請求']),
             ('操作ガイド', ['指南ビデオ']),
         ]
-        self.assertIn('管理担当持込（一覧・出庫）', nav)
-        self.assertGreater(nav.index('管理担当持込（一覧・出庫）'), nav.index('指南ビデオ'))
+        orders = nav[nav.index('data-subgroup="desk-orders"'):nav.index('data-subgroup="desk-rental"')]
+        self.assertIn('管理担当持込（一覧・出庫）', orders)
+        self.assertIn('data-view="carry-out"', orders)
+        self.assertGreater(orders.index('管理担当持込（一覧・出庫）'), orders.index('自分の書式'))
+        self.assertLess(nav.index('管理担当持込（一覧・出庫）'), nav.index('ユニフォーム管理'))
+        self.assertLess(nav.index('管理担当持込（一覧・出庫）'), nav.index('指南ビデオ'))
         pos = 0
         for caption, items in expected:
             i = nav.index(caption, pos)
