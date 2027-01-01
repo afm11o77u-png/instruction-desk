@@ -46,6 +46,9 @@ class SalesDeskUnifySourceTest(unittest.TestCase):
         self.assertIn('data-view="all"', desk)
         self.assertIn('data-view="web-requests"', desk)
         self.assertIn('id="personalformatsopen"', desk)
+        orders = desk[desk.index('data-subgroup="desk-orders"'):desk.index('data-subgroup="desk-rental"')]
+        self.assertIn('data-view="carry-out"', orders)
+        self.assertGreater(orders.index('管理担当持込（一覧・出庫）'), orders.index('自分の書式'))
         for view in ('rental-home', 'rental-wearers', 'rental-transfers', 'rental-fees'):
             self.assertIn(f'data-view="{view}"', desk)
         self.assertNotIn('バーコード発行', desk)

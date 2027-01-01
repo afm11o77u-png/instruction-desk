@@ -103,6 +103,8 @@ function visibleNav(window, view) {
   assert.strictEqual(sales.window.document.getElementById('desknav').hidden, false)
   assert.ok(visibleNav(sales.window, 'all'))
   assert.ok(visibleNav(sales.window, 'web-requests'))
+  assert.ok(visibleNav(sales.window, 'carry-out'))
+  assert.ok(sales.window.document.querySelector('#desknav [data-subgroup="desk-orders"] [data-view="carry-out"]'))
   assert.ok(visibleNav(sales.window, 'rental-home'))
   assert.ok(visibleNav(sales.window, 'rental-wearers'))
   assert.ok(sales.window.document.querySelector('#desknav a[href="/desk-guide"]'))

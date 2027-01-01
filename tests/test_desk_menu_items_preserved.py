@@ -32,8 +32,8 @@ DESK_SALES_ITEMS = [
     ('指示書一覧', 'data-view="all"'),
     ('WEB依頼受付', 'id="nav-web-requests"'),
     ('自分の書式', 'id="personalformatsopen"'),
-    ('指南ビデオ', 'href="/desk-guide"'),
     ('管理担当持込（一覧・出庫）', 'data-view="carry-out"'),
+    ('指南ビデオ', 'href="/desk-guide"'),
 ]
 
 MARK_OPS_ITEMS = [
@@ -128,6 +128,12 @@ class DeskMenuItemsPreservedTest(unittest.TestCase):
         self.assertIn('指示書', desk)
         self.assertIn('ユニフォーム管理', desk)
         self.assertIn('操作ガイド', desk)
+        orders = desk[desk.index('data-subgroup="desk-orders"'):desk.index('data-subgroup="desk-rental"')]
+        self.assertIn('data-view="carry-out"', orders)
+        self.assertIn('管理担当持込（一覧・出庫）', orders)
+        self.assertGreater(orders.index('管理担当持込（一覧・出庫）'), orders.index('自分の書式'))
+        self.assertLess(desk.index('管理担当持込（一覧・出庫）'), desk.index('ユニフォーム管理'))
+        self.assertNotIn('data-view="carry-out"', desk[desk.index('操作ガイド'):])
         self.assertIn('data-view="rental-home"', desk)
         self.assertNotIn('バーコード発行', desk)
         self.assertNotIn('マーク業務全般', desk)
@@ -228,7 +234,10 @@ class DeskMenuItemsPreservedTest(unittest.TestCase):
         floor = mark[mark.index('data-subgroup="floor-work"'):mark.index('id="nav-barcode-issue"')]
         self.assertIn('data-view="carry-in"', floor)
         self.assertNotIn('data-view="carry-out"', floor)
-        self.assertIn('data-view="carry-out"', _desknav())
+        desk = _desknav()
+        self.assertIn('data-view="carry-out"', desk)
+        orders = desk[desk.index('data-subgroup="desk-orders"'):desk.index('data-subgroup="desk-rental"')]
+        self.assertIn('data-view="carry-out"', orders)
         self.assertIn('data-view="labels"', floor)
         self.assertNotIn('data-subgroup="carry"', mark)
         self.assertNotIn('data-subgroup="print"', mark)
