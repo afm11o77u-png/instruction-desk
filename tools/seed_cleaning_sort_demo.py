@@ -82,33 +82,11 @@ def is_demo_code(code):
     return bool(DEMO_CODE_RE.match(code or ''))
 
 
-# 出荷ページ説明用の架空顧客。
+# 未確定の入荷の確認用。既存の貸与バーコードを拠点指定で記録する。
 INBOUND_CUSTOMERS = 5
 INBOUND_POINTS = 30
 INBOUND_DAYS = 3
-INBOUND_STATES = ('full', 'half', 'confirmed')
-INBOUND_STATE_LABELS = dict(
-    full='すべて出荷済み・未確定',
-    half='半分ほど出荷済み',
-    confirmed='出荷・確定済み',
-    none='入荷のみ',
-)
-INBOUND_SITES = ('本社', '支店')
-INBOUND_DEPARTMENTS = ('営業部', '総務部')
-INBOUND_WEARERS = ('一郎', '二郎', '三郎', '四郎', '五郎', '花子', '春子', '夏子', '秋子', '冬子')
-INBOUND_PRODUCTS = (
-    ('DEMO-IN01', 'デモ作業着上衣', ('S', 'M', 'L', 'LL', '3L')),
-    ('DEMO-IN02', 'デモ作業着ズボン', ('S', 'M', 'L', 'LL', '3L')),
-    ('DEMO-IN03', 'デモポロシャツ', ('S', 'M', 'L', 'LL')),
-    ('DEMO-IN04', 'デモ白衣', ('M', 'L', 'LL', '3L')),
-    ('DEMO-IN05', 'デモエプロン', ('F',)),
-)
-INBOUND_CONTRACT_QTY = 3
 INBOUND_CODE_RE = re.compile(r'^DEMOIN\d{5,}$')
-
-
-def inbound_code(number):
-    return 'DEMOIN%05d' % number
 
 
 def is_inbound_code(code):
@@ -175,24 +153,6 @@ def delivery_code(number):
 
 def is_delivery_code(code):
     return bool(DELIVERY_CODE_RE.match(code or ''))
-
-
-def inbound_letter(index):
-    letters = ''
-    index += 1
-    while index:
-        index, rest = divmod(index - 1, 26)
-        letters = chr(ord('A') + rest) + letters
-    return letters
-
-
-def inbound_customer(index):
-    number = index + 1
-    return 'DEMO-C%02d' % number, 'デモ商事' + inbound_letter(index)
-
-
-def inbound_state(index):
-    return INBOUND_STATES[index] if index < len(INBOUND_STATES) else 'none'
 
 
 class DemoError(Exception):
@@ -807,7 +767,142 @@ class Seeder:
                     self.release()
             self.report.demo_lines.append(f'{step}: {start + added}件（今回追加 {added}件）')
 
-    # 出荷ページ説明用の架空顧客の入荷・出荷
+    def demo_customer_ids(self, demo_cid):
+        return {demo_cid} | {
+            entry['customer_id'] for code, entry in self.legacy.remembered_map(self.rental).items()
+            if code.startswith('DEMO-C') or code.startswith('DEMO-DL')
+        }
+
+    def inbound_site_candidates(self, demo_cids):
+        """貸与中で拠点が分かる既存バーコード。件数以外の中身は呼び出し側でも出さない。"""
+        open_codes, _busy = self.open_state()
+        found_rows = []
+        for code in self.existing_candidates():
+            if code in open_codes:
+                continue
+            found = self.lookup(code)
+            if not found or found['reasons'] or not found['active_loan']:
+                continue
+            cid = found['customer_id']
+            site_id = found.get('site_id') or ''
+            if cid is None or cid in demo_cids or not site_id:
+                continue
+            if not self.cs._stock_customer(self.stock, cid):
+                continue
+            if not self.cs._customer_site(self.desk, cid, site_id):
+                continue
+            found_rows.append((code, cid, site_id))
+        return found_rows
+
+    def existing_site_inbound(self, demo_cids):
+        counted = []
+        with closing(self.cs._readonly(self.sort)) as conn:
+            for row in conn.execute(
+                "SELECT barcode, customer_id, recorded_at, scope_level, department FROM records "
+                "WHERE cancelled=0 AND confirmed=0 AND direction='入荷'"
+            ):
+                code = row['barcode']
+                if is_demo_code(code) or is_inbound_code(code) or is_delivery_code(code):
+                    continue
+                if row['customer_id'] in demo_cids:
+                    continue
+                if (row['scope_level'] or '') != 'site' or (row['department'] or ''):
+                    continue
+                counted.append(row)
+        return counted
+
+    def record_site_inbound(self, code, cid, site_id, day):
+        step = f'{self.group}の入荷'
+        try:
+            self.cs.clear_inbound_customer(self.sort, USER)
+            self.cs.select_inbound_customer(self.sort, USER, cid, self.stock)
+            self.cs.select_inbound_site(self.sort, USER, site_id, self.stock, self.desk)
+            result = self.cs.record(self.sort, self.rental, self.stock, self.desk, USER, '入荷', code, day)
+            if result.get('stored'):
+                with closing(sqlite3.connect(self.sort, timeout=15)) as conn:
+                    conn.execute(
+                        "UPDATE records SET department='' WHERE id=? AND direction='入荷' AND cancelled=0 AND confirmed=0",
+                        (result['id'],),
+                    )
+                    conn.commit()
+                self.report.ok(step)
+                return True
+            self.report.skip(step)
+            return False
+        except Exception as error:
+            self.report.fail(step, error)
+            return False
+        finally:
+            self.release()
+            self.clear_scopes()
+
+    def seed_inbound_customers(self, customers, points, day_count, demo_cid):
+        if not (customers and points and day_count):
+            return
+        self.group = '未確定入荷'
+        today = date.fromisoformat(self.today)
+        days = [(today - timedelta(days=n)).isoformat() for n in reversed(range(day_count))]
+        target = customers * points * day_count
+        demo_cids = self.demo_customer_ids(demo_cid)
+        already_rows = self.existing_site_inbound(demo_cids)
+        already = len(already_rows)
+        remaining = max(0, target - already)
+        created = already
+        if remaining:
+            grouped = defaultdict(lambda: defaultdict(list))
+            for code, cid, site_id in self.inbound_site_candidates(demo_cids):
+                grouped[cid][site_id].append(code)
+            ranked = sorted(
+                grouped,
+                key=lambda cid: (-len(grouped[cid]), -sum(len(codes) for codes in grouped[cid].values()), cid),
+            )
+            chosen = ranked[:customers]
+            already_slot = Counter(
+                (row['customer_id'], (row['recorded_at'] or '')[:10]) for row in already_rows
+            )
+            cycles = {}
+            for cid in chosen:
+                sites = list(grouped[cid])
+                self.rng.shuffle(sites)
+                queues = {site: list(grouped[cid][site]) for site in sites}
+                cycles[cid] = (sites, queues, [0])
+
+            def next_item(cid):
+                sites, queues, index = cycles[cid]
+                if not sites:
+                    return None
+                for _ in range(len(sites)):
+                    site = sites[index[0] % len(sites)]
+                    index[0] += 1
+                    if queues[site]:
+                        return queues[site].pop(0), site
+                return None
+
+            progressed = True
+            while remaining and progressed:
+                progressed = False
+                for cid in chosen:
+                    for day in days:
+                        if remaining <= 0:
+                            break
+                        if already_slot[(cid, day)] >= points:
+                            continue
+                        item = next_item(cid)
+                        if item is None:
+                            continue
+                        code, site_id = item
+                        if self.record_site_inbound(code, cid, site_id, day):
+                            remaining -= 1
+                            created += 1
+                            already_slot[(cid, day)] += 1
+                            progressed = True
+                    if remaining <= 0:
+                        break
+        missing = max(0, target - created)
+        self.report.demo_lines.append(f'未確定の入荷: 作成 {created}件')
+        if missing:
+            self.report.demo_lines.append(f'未確定の入荷: 不足 {missing}件')
+            self.report.errors['NOT_ENOUGH_BARCODES'] += 1
 
     def ensure_inbound_customer(self, code, name):
         mapped = self.legacy.remembered_map(self.rental).get(code)
@@ -822,219 +917,11 @@ class Seeder:
             return found['id']
         return self.customers.save(self.stock, USER, dict(name=name, kana='デモショウジ', active=True))['id']
 
-    def ensure_inbound_products(self, cid):
-        known = {p['code']: p['id'] for p in self.web.catalog(self.stock)['products']}
-        products = []
-        for code, name, sizes in INBOUND_PRODUCTS:
-            product_id = known.get(code)
-            if product_id is None:
-                product_id = self.stock_write(self.stock_mod.save_product, dict(
-                    code=code, name=name, category='制服', sizes=list(sizes),
-                    links=[dict(customerId=cid, isStandard=True)],
-                ))['id']
-            handle = self.stock_write(self.stock_mod.ensure_customer_product, dict(customerId=cid, productId=product_id))
-            products.append(dict(id=product_id, code=code, name=name, sizes=list(sizes), handle_id=handle['id']))
-        return products
-
-    def ensure_inbound_contract(self, cid, key, data, products, departments, start):
-        contract_key = f'{key}-contract'
-        registry = self.web.department_registry
-        profile = registry.library(self.desk, self.web.read_config(self.desk, cid))
-        cfg = profile['draft']
-        rows = cfg.get('company_contracts')
-        if not isinstance(rows, list):
-            if cfg.get('departments'):
-                raise DemoError('DEMO_CONFIG_CONFLICT')
-            rows = cfg['company_contracts'] = []
-        changed = not profile['version']
-        if not any(k.get('id') == contract_key for k in rows):
-            rows.append(dict(
-                id=contract_key, name='デモ契約', kind='個人レンタル', default_qty=INBOUND_CONTRACT_QTY,
-                active=True, service_type='レンタル', start_date=start,
-                uniforms=[dict(id=f'{key}-uniform-{i}', customer_product_id=p['handle_id'], product_id=p['id'],
-                               default_qty=INBOUND_CONTRACT_QTY, active=True) for i, p in enumerate(products)],
-            ))
-            changed = True
-        stored = cfg.setdefault('departments', [])
-        for dep_id, name in departments:
-            if not any(d.get('id') == dep_id or d.get('name') == name for d in stored):
-                stored.append(dict(id=dep_id, name=name, contract_ids=[contract_key]))
-                changed = True
-        if changed:
-            self.release()
-            self.web.save(self.desk, self.stock, dict(customer_id=cid, version=profile['version'], action='department_library', config=cfg), USER)
-        library = registry.library(self.desk, self.web.read_config(self.desk, cid))
-        org = self.orgs.read(self.desk)
-        dep_ids = [next(d['id'] for d in library['draft']['departments'] if d['id'] == dep_id or d['name'] == name)
-                   for dep_id, name in departments]
-        for site in data['sites']:
-            node = next(n for n in org['nodes'] if n['id'] == site['id'])
-            chosen = registry.selection(self.desk, library, org, node)
-            missing = [dep_id for dep_id in dep_ids if dep_id not in chosen['department_ids']]
-            if missing:
-                self.release()
-                self.web.save(self.desk, self.stock, dict(
-                    action='assign_department', customer_id=cid, operation='add', department_ids=missing,
-                    library_version=library['version'], targets=[dict(node_id=node['id'], version=chosen['version'])],
-                ), USER)
-        data['common_contracts'] = self.contracts.records(self.desk, {cid})
-        self.release()
-        self.contracts.synchronize(self.rental, data)
-        ref = f'{cid}:company:{contract_key}'
-        found = self.rental_mod.get(self.rental, data, dict(entity='contracts', customer_id=cid))['rows']
-        contract = next((k for k in found if k.get('source_ref') == ref), None)
-        if contract is None:
-            raise DemoError('DEMO_CONTRACT_MISSING')
-        return contract
-
     def inbound_records(self, cid):
         with closing(self.cs._readonly(self.sort)) as conn:
             return [dict(row) for row in conn.execute(
                 'SELECT barcode, direction, recorded_at, confirmed FROM records '
                 'WHERE customer_id=? AND cancelled=0 ORDER BY id', (cid,))]
-
-    def seed_inbound_customer(self, index, points, days):
-        code, name = inbound_customer(index)
-        state = inbound_state(index)
-        key = f'demo-inbound-{index + 1:02d}'
-        letter = inbound_letter(index)
-        cid = self.ensure_inbound_customer(code, name)
-        sites = self.ensure_sites(cid, f'{key}-company', name, [
-            (f'{key}-site-{i}', f'{letter}{site}') for i, site in enumerate(INBOUND_SITES)])
-        with self.rental_mod.connection(self.rental) as conn:
-            conn.execute('BEGIN IMMEDIATE')
-            self.legacy.save_site_map(conn, {code: dict(customer_id=cid, site_id=sites[0]['id'])})
-            conn.commit()
-        products = self.ensure_inbound_products(cid)
-        data = dict(
-            customers=[dict(id=cid, name=name)],
-            products=[dict(id=p['id'], code=p['code'], name=p['name'], sizes=p['sizes']) for p in products],
-            handles=[dict(id=p['handle_id'], customer_id=cid, product_id=p['id'], embroidery='') for p in products],
-            sites=sites,
-            presets=[],
-        )
-        departments = [(f'{key}-dep-{i}', dep) for i, dep in enumerate(INBOUND_DEPARTMENTS)]
-        contract = self.ensure_inbound_contract(cid, key, data, products, departments, days[0])
-        contract_id = contract['id']
-        issued = max(days[0], contract.get('start_date') or days[0])
-
-        def save(body):
-            return self.rental_mod.save(self.rental, data, USER, body)['id']
-
-        existing = {w['employee_code']: w['id'] for w in self.rental_mod.get(
-            self.rental, data, dict(entity='wearers', customer_id=cid, all='1'))['rows']}
-        wearers = []
-        for i, given in enumerate(INBOUND_WEARERS):
-            employee = f'{code}-E{i + 1:02d}'
-            wearers.append(existing.get(employee) or save(dict(
-                entity='wearer', customer_id=cid, employee_code=employee, name=f'デモ{letter} {given}', status='在籍',
-                contract_ids=[contract_id], site_id=sites[i % len(sites)]['id'],
-                department=INBOUND_DEPARTMENTS[(i // len(sites)) % len(INBOUND_DEPARTMENTS)],
-            )))
-        for site in sites:
-            self.cs.save_site_delivery_setting(self.sort, USER, cid, site['id'], '', 1)
-
-        def issue(unit, number):
-            save(dict(entity='loan', action='issue', unit_id=unit, wearer_id=wearers[number % len(wearers)],
-                      contract_id=contract_id, issued_date=issued))
-
-        with closing(self.cs._readonly(self.rental)) as conn:
-            units = [dict(row) for row in conn.execute(
-                "SELECT id, barcode, customer_id, status, deleted, unreturned, relabel_needed FROM units "
-                "WHERE barcode LIKE 'DEMOIN%' ORDER BY id") if is_inbound_code(row['barcode'])]
-            loans = {row[0]: row[1] for row in conn.execute(
-                'SELECT unit_id, MAX(returned_date IS NULL) FROM loans WHERE customer_id=? GROUP BY unit_id', (cid,))}
-        taken = {row['barcode'] for row in units}
-        free = (c for c in map(inbound_code, itertools.count(1)) if c not in taken)
-        owned = []
-        for number, row in enumerate(r for r in units if r['customer_id'] == cid):
-            if row['deleted'] or row['unreturned'] or row['relabel_needed'] or row['status'] != '待機':
-                continue
-            active = loans.get(row['id'])
-            if active is None:
-                issue(row['id'], number)
-            elif not active:
-                continue
-            owned.append(row['barcode'])
-
-        records = self.inbound_records(cid)
-        open_rows = [r for r in records if not r['confirmed']]
-        if any(not is_inbound_code(r['barcode']) for r in open_rows):
-            raise DemoError('DEMO_CUSTOMER_BUSY')
-        counted = [r for r in records if r['direction'] == '入荷' and is_inbound_code(r['barcode'])
-                   and (state == 'confirmed' or not r['confirmed'])]
-        used = {r['barcode'] for r in counted} | {r['barcode'] for r in open_rows}
-        target = points * len(days)
-        per_day = Counter(r['recorded_at'][:10] for r in counted)
-        spare = iter([c for c in owned if c not in used])
-        number = sum(r['customer_id'] == cid for r in units)
-
-        self.cs.clear_inbound_customer(self.sort, USER)
-        self.cs.select_inbound_customer(self.sort, USER, cid, self.stock)
-        for _ in range(max(0, target - len(counted))):
-            day = min(days, key=lambda d: (per_day[d], d))
-            barcode = next(spare, None)
-            if barcode is None:
-                barcode = next(free)
-                product = products[(number // len(wearers) + number + index) % len(products)]
-                size = product['sizes'][(number + index) % len(product['sizes'])]
-                unit = save(dict(entity='unit', customer_id=cid, barcode=barcode,
-                                 customer_product_id=product['handle_id'], size=size, status='待機'))
-                issue(unit, number)
-                owned.append(barcode)
-                number += 1
-            self.record('入荷', barcode, cid, day, keep_scope=True)
-            per_day[day] += 1
-        self.cs.clear_inbound_customer(self.sort, USER)
-
-        open_rows = [r for r in self.inbound_records(cid) if not r['confirmed']]
-        inbound = sorted((r for r in open_rows if r['direction'] == '入荷'), key=lambda r: (r['recorded_at'], r['barcode']))
-        shipped = {r['barcode'] for r in open_rows if r['direction'] == '出荷'}
-        goal = dict(full=len(inbound), confirmed=len(inbound), half=len(inbound) // 2, none=0)[state]
-        pending = [r['barcode'] for r in inbound if r['barcode'] not in shipped]
-        self.cs.clear_outbound_customer(self.sort, USER)
-        self.cs.select_outbound_customer(self.sort, USER, cid, self.stock)
-        self.cs.set_outbound_level(self.sort, USER, 'customer', self.stock)
-        for barcode in pending[:max(0, goal - len(shipped))]:
-            self.record('出荷', barcode, cid, keep_scope=True)
-        self.cs.clear_outbound_customer(self.sort, USER)
-        if state == 'confirmed' and open_rows:
-            try:
-                self.cs.confirm(self.sort, USER, cid, self.rental, self.stock, self.desk, self.today)
-                self.report.ok(f'{self.group}の確定')
-            except Exception as error:
-                self.report.fail(f'{self.group}の確定', error)
-            finally:
-                self.release()
-
-        records = self.inbound_records(cid)
-        shown = [r for r in records if is_inbound_code(r['barcode']) and (state == 'confirmed' or not r['confirmed'])]
-        counts = Counter(r['direction'] for r in shown)
-        self.report.demo_lines.append(
-            f"{name}（{code}）: 入荷 {counts['入荷']}件 / 出荷 {counts['出荷']}件（{INBOUND_STATE_LABELS[state]}）")
-        return owned
-
-    def seed_inbound_customers(self, customers, points, day_count):
-        if not (customers and points and day_count):
-            return
-        self.group = 'プレゼン用'
-        today = date.fromisoformat(self.today)
-        days = [(today - timedelta(days=n)).isoformat() for n in reversed(range(day_count))]
-        self.report.demo_lines.append(
-            f'プレゼン用の架空顧客: {customers}社（1社あたり拠点{len(INBOUND_SITES)}・部署{len(INBOUND_DEPARTMENTS)}・'
-            f'着用者{len(INBOUND_WEARERS)}名、入荷日 {days[0]}〜{days[-1]}）')
-        codes = []
-        for index in range(customers):
-            try:
-                codes.extend(self.seed_inbound_customer(index, points, days))
-            except Exception as error:
-                self.report.fail('プレゼン用の顧客', error)
-            finally:
-                self.release()
-                self.clear_scopes()
-        if codes:
-            codes.sort(key=lambda c: int(c[6:]))
-            self.report.demo_lines.append(f'プレゼン用バーコード: {codes[0]}〜{codes[-1]}（{len(codes)}件）')
 
     def clear_scopes(self):
         self.cs.clear_inbound_customer(self.sort, USER)
@@ -1409,7 +1296,9 @@ def seed(folder, inbound=30, outbound=20, rng=None,
                 if not no_existing:
                     seeder.seed_existing(cid, inbound, outbound)
                 seeder.seed_demo_states(cid, sites)
-                seeder.seed_inbound_customers(demo_inbound_customers, demo_inbound_points, demo_inbound_days)
+                if not no_existing:
+                    seeder.seed_inbound_customers(
+                        demo_inbound_customers, demo_inbound_points, demo_inbound_days, cid)
                 seeder.seed_delivery(demo_delivery)
             finally:
                 seeder.release()
@@ -1431,9 +1320,9 @@ def main(argv=None):
     parser.add_argument('--demo-flags', type=int, default=DEMO_COUNT, help=f'工場フラグを設定する架空バーコードの件数（既定 {DEMO_COUNT}）')
     parser.add_argument('--demo-returns', type=int, default=DEMO_COUNT, help=f'返却済にする架空バーコードの件数（既定 {DEMO_COUNT}）')
     parser.add_argument('--demo-deletes', type=int, default=DEMO_COUNT, help=f'削除の印を付ける架空バーコードの件数（既定 {DEMO_COUNT}）')
-    parser.add_argument('--demo-inbound-customers', type=int, default=INBOUND_CUSTOMERS, help=f'入荷データを作る架空顧客の数（既定 {INBOUND_CUSTOMERS}）')
-    parser.add_argument('--demo-inbound-points', type=int, default=INBOUND_POINTS, help=f'架空顧客1社・1入荷日あたりの点数（既定 {INBOUND_POINTS}）')
-    parser.add_argument('--demo-inbound-days', type=int, default=INBOUND_DAYS, help=f'架空顧客の入荷日の日数。今日から過去にさかのぼる（既定 {INBOUND_DAYS}）')
+    parser.add_argument('--demo-inbound-customers', type=int, default=INBOUND_CUSTOMERS, help=f'未確定の入荷を作る顧客の数（既定 {INBOUND_CUSTOMERS}）')
+    parser.add_argument('--demo-inbound-points', type=int, default=INBOUND_POINTS, help=f'顧客1社・1入荷日あたりの点数（既定 {INBOUND_POINTS}）')
+    parser.add_argument('--demo-inbound-days', type=int, default=INBOUND_DAYS, help=f'入荷日の日数。今日から過去にさかのぼる（既定 {INBOUND_DAYS}）')
     parser.add_argument('--demo-delivery', type=int, default=1, help='納品書発行用の架空データを作る（既定 1。0 で作らない）')
     parser.add_argument('--no-existing', action='store_true', help='既存バーコードでの入荷・出荷を記録しない')
     args = parser.parse_args(argv)
