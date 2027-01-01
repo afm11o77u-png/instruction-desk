@@ -208,7 +208,7 @@
     uniforms: 'バーコード発行',
     wearers_roster: '着用者一覧',
     transfer_schedules: '異動予定',
-    transfers: '異動一覧',
+    transfers: '異動処理',
     rental_fees: '料金・請求',
     delivery_view: '料金・請求',
     wearers: '着用者台帳',
@@ -1966,14 +1966,14 @@
       return;
     }
     if (pageMode === 'transfer_schedules') {
-      document.title = '異動予定 | 指示書デスク';
-      if (h1) h1.textContent = '異動予定';
+      document.title = '異動処理 | 指示書デスク';
+      if (h1) h1.textContent = '異動処理';
       if (lead) lead.textContent = descriptions.transfer_schedules;
       return;
     }
     if (pageMode === 'transfers') {
-      document.title = '異動一覧 | 指示書デスク';
-      if (h1) h1.textContent = '異動一覧';
+      document.title = '異動処理 | 指示書デスク';
+      if (h1) h1.textContent = '異動処理';
       if (lead) lead.textContent = descriptions.transfers;
       return;
     }
@@ -2275,6 +2275,8 @@
     const customerNav = $('#customer-nav');
     if (customerNav) customerNav.hidden = false;
     syncMenuCustomerButton();
+    const customerBanner = document.querySelector('.customer-banner');
+    if (customerBanner) customerBanner.hidden = uniformsPage;
     if (hasCustomer) {
       const customer = selectedCustomer();
       if (customer) {
@@ -2292,6 +2294,7 @@
     syncPageIdentity();
     if (transferPage) syncTransferKindTabs();
     syncTransferProcessChrome();
+    syncBarcodeTransferPanel();
     document.querySelectorAll('.rental-menu [data-tab]').forEach((b) => {
       const active = !importing && (wearerWorkspace ? b.dataset.tab === tab : b.dataset.tab === tab);
       b.classList.toggle('active', active);
@@ -5137,7 +5140,7 @@
   function syncBarcodeTransferPanel() {
     const panel = $('#barcode-transfer-panel');
     if (!panel) return;
-    const show = tab === 'uniforms' && !!selectedCustomerId && !!catalog.canWrite;
+    const show = isTransferPage() && !!selectedCustomerId && !!catalog.canWrite;
     panel.hidden = !show;
   }
 

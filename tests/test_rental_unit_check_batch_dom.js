@@ -138,6 +138,17 @@ function makeFetch(state) {
         }),
       }
     }
+    if (u.startsWith('/api/rental/wearer_transfers')) {
+      return { ok: true, json: async () => ({ rows: [], total: 0, kind: 'scheduled' }) }
+    }
+    if (u.startsWith('/api/rental/wearer_transfer_process')) {
+      return {
+        ok: true,
+        json: async () => ({
+          customer_id: 1, wearers: [], sites: [], departments: [], contracts: [], plan: null, can_write: true,
+        }),
+      }
+    }
     if (u.startsWith('/api/rental/unit_transfer_lookup')) {
       const q = new URL(u, 'http://local').searchParams
       const barcode = q.get('barcode')
@@ -264,7 +275,7 @@ function makeFetch(state) {
   }
 }
 
-async function boot({ canWrite = true } = {}) {
+async function boot({ canWrite = true, search = '/rental/uniforms?customer_id=1' } = {}) {
   const state = {
     calls: [],
     saveCalls: [],
@@ -278,7 +289,7 @@ async function boot({ canWrite = true } = {}) {
   }
   const alerts = []
   const confirmations = []
-  const dom = new JSDOM(HTML, { url: 'http://local/rental/uniforms?customer_id=1', runScripts: 'outside-only' })
+  const dom = new JSDOM(HTML, { url: 'http://local' + search, runScripts: 'outside-only' })
   const { window } = dom
   window.HTMLDialogElement.prototype.showModal = function showModal() { this.open = true }
   window.HTMLDialogElement.prototype.close = function close() {
@@ -319,7 +330,7 @@ async function fillTransferDialog(ctx) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_invoice_confirm'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_barcode_transfer_move'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_invoice_page'))
   assert.ok(HTML_RAW.includes('id="units-batch-transfer"'))
   assert.ok(HTML_RAW.includes('id="units-batch-return"'))
@@ -507,7 +518,7 @@ async function fillTransferDialog(ctx) {
   assert.strictEqual(singleReturn.state.saveCalls[0].action, 'mark_unreturned')
   assert.strictEqual(singleReturn.state.unitReturnBatchCalls.length, 0)
 
-  const numbered = await boot()
+  const numbered = await boot({ search: '/rental/transfer-schedules?customer_id=1' })
   numbered.$('#barcode-transfer-code').value = 'BC-IN'
   numbered.$('#barcode-transfer-lookup-form').dispatchEvent(new numbered.window.Event('submit', { bubbles: true, cancelable: true }))
   await settle()

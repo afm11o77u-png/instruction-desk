@@ -143,6 +143,20 @@ function makeFetch(state) {
       const kind = q.get('kind')
       return { ok: true, json: async () => state.transferLists[kind] || { rows: [], total: 0, kind } }
     }
+    if (u.startsWith('/api/rental/wearer_transfer_process')) {
+      return {
+        ok: true,
+        json: async () => ({
+          customer_id: 1,
+          wearers: [],
+          sites: [],
+          departments: [],
+          contracts: [],
+          plan: null,
+          can_write: state.canWrite !== false,
+        }),
+      }
+    }
     if (u.startsWith('/api/rental/unit_transfer_lookup')) {
       const q = new URL(u, 'http://local').searchParams
       const barcode = q.get('barcode')
@@ -317,76 +331,82 @@ async function boot(search, { canWrite = true, rosterPayload, transferLists, loo
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_invoice_confirm'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_barcode_transfer_move'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_invoice_page'))
   assert.ok(HTML_RAW.includes('id="barcode-transfer-panel"'))
   assert.ok(HTML_RAW.includes('id="barcode-transfer-code"'))
   assert.ok(HTML_RAW.includes('id="unit-transfer-dialog"'))
-  const toolbar = HTML_RAW.split('class="list-toolbar"')[1].split('id="barcode-transfer-panel"')[0]
-  assert.ok(toolbar.includes('id="search"'))
+  const processAt = HTML_RAW.indexOf('id="transfer-process"')
+  const barcodeAt = HTML_RAW.indexOf('id="barcode-transfer-panel"')
+  const listTitleAt = HTML_RAW.indexOf('id="transfer-list-title"')
+  assert.ok(processAt >= 0 && barcodeAt > processAt && listTitleAt > barcodeAt)
+  assert.ok(!HTML_RAW.split('id="ledger"')[1].split('id="unassigned-panel"')[0].includes('id="barcode-transfer-panel"'))
   assert.ok(CSS.includes('#barcode-transfer-panel') || CSS.includes('.barcode-transfer-panel'))
 
   const uniforms = await boot('/rental/uniforms?customer_id=1')
-  assert.strictEqual(uniforms.$('#barcode-transfer-panel').hidden, false)
+  assert.strictEqual(uniforms.$('#barcode-transfer-panel').hidden, true)
   uniforms.document.querySelector('[data-select-wearer="7"]').click()
   await settle()
   const transferBtn = uniforms.document.querySelector('#uniforms-active [data-transfer-unit="700"]')
   assert.ok(transferBtn)
   assert.strictEqual(transferBtn.textContent, '異動')
 
-  uniforms.$('#barcode-transfer-code').value = 'BC-IN'
-  uniforms.$('#barcode-transfer-lookup-form').dispatchEvent(new uniforms.window.Event('submit', { bubbles: true, cancelable: true }))
+  const transfers = await boot('/rental/transfer-schedules?customer_id=1')
+  assert.strictEqual(transfers.$('#barcode-transfer-panel').hidden, false)
+  transfers.$('#barcode-transfer-code').value = 'BC-IN'
+  transfers.$('#barcode-transfer-lookup-form').dispatchEvent(new transfers.window.Event('submit', { bubbles: true, cancelable: true }))
   await settle()
-  const foundText = uniforms.$('#barcode-transfer-rows').textContent
+  const foundText = transfers.$('#barcode-transfer-rows').textContent
   assert.ok(foundText.includes('BC-IN'), foundText)
   assert.ok(foundText.includes('ダミー太郎'), foundText)
   assert.ok(foundText.includes('本店'), foundText)
   assert.ok(foundText.includes('作業ズボン'), foundText)
-  assert.strictEqual(uniforms.$('#barcode-transfer-code').value, '')
-  uniforms.$('#barcode-transfer-code').value = 'BC-IN2'
-  uniforms.$('#barcode-transfer-lookup-form').dispatchEvent(new uniforms.window.Event('submit', { bubbles: true, cancelable: true }))
+  assert.strictEqual(transfers.$('#barcode-transfer-code').value, '')
+  transfers.$('#barcode-transfer-code').value = 'BC-IN2'
+  transfers.$('#barcode-transfer-lookup-form').dispatchEvent(new transfers.window.Event('submit', { bubbles: true, cancelable: true }))
   await settle()
-  const queued = uniforms.$('#barcode-transfer-rows').textContent
+  const queued = transfers.$('#barcode-transfer-rows').textContent
   assert.ok(queued.includes('BC-IN'), queued)
   assert.ok(queued.includes('BC-IN2'), queued)
-  assert.ok(uniforms.$('#barcode-transfer-found-count').textContent.includes('2'))
-  uniforms.$('#barcode-transfer-code').value = 'BC-IN'
-  uniforms.$('#barcode-transfer-lookup-form').dispatchEvent(new uniforms.window.Event('submit', { bubbles: true, cancelable: true }))
+  assert.ok(transfers.$('#barcode-transfer-found-count').textContent.includes('2'))
+  transfers.$('#barcode-transfer-code').value = 'BC-IN'
+  transfers.$('#barcode-transfer-lookup-form').dispatchEvent(new transfers.window.Event('submit', { bubbles: true, cancelable: true }))
   await settle()
-  assert.ok(uniforms.$('#barcode-transfer-lookup-status').textContent.includes('すでに一覧にあります'))
-  assert.strictEqual(uniforms.document.querySelectorAll('#barcode-transfer-rows tr').length, 2)
-  uniforms.document.querySelector('[data-barcode-transfer-remove="BC-IN2"]').click()
+  assert.ok(transfers.$('#barcode-transfer-lookup-status').textContent.includes('すでに一覧にあります'))
+  assert.strictEqual(transfers.document.querySelectorAll('#barcode-transfer-rows tr').length, 2)
+  transfers.document.querySelector('[data-barcode-transfer-remove="BC-IN2"]').click()
   await settle()
-  assert.strictEqual(uniforms.document.querySelectorAll('#barcode-transfer-rows tr').length, 1)
-  assert.ok(!uniforms.$('#barcode-transfer-rows').textContent.includes('BC-IN2'))
-  uniforms.$('#barcode-transfer-code').value = 'BC-IN2'
-  uniforms.$('#barcode-transfer-lookup-form').dispatchEvent(new uniforms.window.Event('submit', { bubbles: true, cancelable: true }))
+  assert.strictEqual(transfers.document.querySelectorAll('#barcode-transfer-rows tr').length, 1)
+  assert.ok(!transfers.$('#barcode-transfer-rows').textContent.includes('BC-IN2'))
+  transfers.$('#barcode-transfer-code').value = 'BC-IN2'
+  transfers.$('#barcode-transfer-lookup-form').dispatchEvent(new transfers.window.Event('submit', { bubbles: true, cancelable: true }))
   await settle()
-  uniforms.$('#barcode-transfer-open').click()
+  transfers.$('#barcode-transfer-open').click()
   await settle()
-  assert.strictEqual(uniforms.$('#unit-transfer-dialog').open, true)
-  assert.ok(uniforms.$('#unit-transfer-summary').textContent.includes('2'))
-  assert.ok(uniforms.$('#unit-transfer-batch-list').textContent.includes('BC-IN'))
-  assert.ok(uniforms.$('#unit-transfer-batch-list').textContent.includes('BC-IN2'))
-  uniforms.$('#unit-transfer-date').value = '2026-12-20'
-  uniforms.$('#unit-transfer-site').value = 'site-b'
-  uniforms.$('#unit-transfer-site').dispatchEvent(new uniforms.window.Event('change', { bubbles: true }))
+  assert.strictEqual(transfers.$('#unit-transfer-dialog').open, true)
+  assert.ok(transfers.$('#unit-transfer-summary').textContent.includes('2'))
+  assert.ok(transfers.$('#unit-transfer-batch-list').textContent.includes('BC-IN'))
+  assert.ok(transfers.$('#unit-transfer-batch-list').textContent.includes('BC-IN2'))
+  transfers.$('#unit-transfer-date').value = '2026-12-20'
+  transfers.$('#unit-transfer-site').value = 'site-b'
+  transfers.$('#unit-transfer-site').dispatchEvent(new transfers.window.Event('change', { bubbles: true }))
   await settle()
-  const wearerOptions = [...uniforms.$('#unit-transfer-wearer').options].map((opt) => opt.value).filter(Boolean)
+  const wearerOptions = [...transfers.$('#unit-transfer-wearer').options].map((opt) => opt.value).filter(Boolean)
   assert.deepStrictEqual(wearerOptions, ['9'])
-  uniforms.$('#unit-transfer-wearer').value = '9'
-  uniforms.$('#unit-transfer-form').dispatchEvent(new uniforms.window.Event('submit', { bubbles: true, cancelable: true }))
+  transfers.$('#unit-transfer-wearer').value = '9'
+  transfers.$('#unit-transfer-form').dispatchEvent(new transfers.window.Event('submit', { bubbles: true, cancelable: true }))
   await settle()
-  assert.ok(uniforms.confirmations.length >= 1)
-  assert.ok(uniforms.confirmations.some((text) => text.includes('2件')))
-  assert.strictEqual(uniforms.state.unitTransferBatchCalls.length, 1)
-  assert.deepStrictEqual(uniforms.state.unitTransferBatchCalls[0].barcodes, ['BC-IN', 'BC-IN2'])
-  assert.strictEqual(uniforms.state.unitTransferBatchCalls[0].to_wearer_id, 9)
-  assert.strictEqual(uniforms.state.unitTransferBatchCalls[0].to_site_id, 'site-b')
-  assert.strictEqual(uniforms.state.unitTransferCalls.length, 0)
-  assert.strictEqual(uniforms.$('#barcode-transfer-found').hidden, true)
+  assert.ok(transfers.confirmations.length >= 1)
+  assert.ok(transfers.confirmations.some((text) => text.includes('2件')))
+  assert.strictEqual(transfers.state.unitTransferBatchCalls.length, 1)
+  assert.deepStrictEqual(transfers.state.unitTransferBatchCalls[0].barcodes, ['BC-IN', 'BC-IN2'])
+  assert.strictEqual(transfers.state.unitTransferBatchCalls[0].to_wearer_id, 9)
+  assert.strictEqual(transfers.state.unitTransferBatchCalls[0].to_site_id, 'site-b')
+  assert.strictEqual(transfers.state.unitTransferBatchCalls[0].customer_id, 1)
+  assert.strictEqual(transfers.state.unitTransferCalls.length, 0)
+  assert.strictEqual(transfers.$('#barcode-transfer-found').hidden, true)
 
-  const failedBatch = await boot('/rental/uniforms?customer_id=1')
+  const failedBatch = await boot('/rental/transfer-schedules?customer_id=1')
   failedBatch.state.unitTransferBatchError = '次のバーコードは異動できないため、1枚も保存していません。\nBC-IN2: すでに異動予定があります。先に取り消してください。'
   failedBatch.$('#barcode-transfer-code').value = 'BC-IN'
   failedBatch.$('#barcode-transfer-lookup-form').dispatchEvent(new failedBatch.window.Event('submit', { bubbles: true, cancelable: true }))
@@ -408,7 +428,7 @@ async function boot(search, { canWrite = true, rosterPayload, transferLists, loo
   assert.strictEqual(failedBatch.document.querySelectorAll('#barcode-transfer-rows tr').length, 2)
   assert.strictEqual(failedBatch.$('#barcode-transfer-found').hidden, false)
 
-  const lookupFail = await boot('/rental/uniforms?customer_id=1')
+  const lookupFail = await boot('/rental/transfer-schedules?customer_id=1')
   lookupFail.$('#barcode-transfer-code').value = 'BC-IN'
   lookupFail.$('#barcode-transfer-lookup-form').dispatchEvent(new lookupFail.window.Event('submit', { bubbles: true, cancelable: true }))
   await settle()
@@ -422,7 +442,7 @@ async function boot(search, { canWrite = true, rosterPayload, transferLists, loo
   assert.ok(lookupFail.$('#barcode-transfer-lookup-error').textContent.includes('この顧客のバーコードではありません'))
   assert.strictEqual(lookupFail.document.querySelectorAll('#barcode-transfer-rows tr').length, 1)
 
-  const switched = await boot('/rental/uniforms?customer_id=1')
+  const switched = await boot('/rental/transfer-schedules?customer_id=1')
   switched.$('#barcode-transfer-code').value = 'BC-IN'
   switched.$('#barcode-transfer-lookup-form').dispatchEvent(new switched.window.Event('submit', { bubbles: true, cancelable: true }))
   await settle()
@@ -452,7 +472,7 @@ async function boot(search, { canWrite = true, rosterPayload, transferLists, loo
   assert.strictEqual(fromList.state.unitTransferBatchCalls.length, 0)
   assert.ok(!fromList.confirmations[0].includes('件のバーコード'))
 
-  const missing = await boot('/rental/uniforms?customer_id=1')
+  const missing = await boot('/rental/transfer-schedules?customer_id=1')
   missing.$('#barcode-transfer-code').value = 'BC-NONE'
   missing.$('#barcode-transfer-lookup-form').dispatchEvent(new missing.window.Event('submit', { bubbles: true, cancelable: true }))
   await settle()
@@ -461,6 +481,8 @@ async function boot(search, { canWrite = true, rosterPayload, transferLists, loo
 
   const readonly = await boot('/rental/uniforms?customer_id=1', { canWrite: false })
   assert.strictEqual(readonly.$('#barcode-transfer-panel').hidden, true)
+  const readonlyTransfers = await boot('/rental/transfer-schedules?customer_id=1', { canWrite: false })
+  assert.strictEqual(readonlyTransfers.$('#barcode-transfer-panel').hidden, true)
   readonly.document.querySelector('[data-select-wearer="7"]').click()
   await settle()
   assert.ok(!readonly.document.querySelector('#uniforms-active [data-transfer-unit]'))
