@@ -19,6 +19,7 @@ import shipping
 import names
 import name_source
 import size_sheets
+import size_sheet_barcode_issue
 import estimates
 import display_modes
 import user_list_seen
@@ -158,6 +159,7 @@ def initialize():
         name_source.bind(DATA)
         name_source.schema(c)
         size_sheets.schema(c)
+        size_sheets.migrate_row_ids(c)
         estimates.schema(c)
         label_sets.initialize(c)
         fixed_label_formats.initialize(c)
@@ -1355,6 +1357,40 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             result['wearer_target_mismatch'] = dict(count=mismatch['count'], names=mismatch['names'])
         return result
 
+    def serve_size_sheet_barcode(self, path):
+        with closing(connect()) as c:
+            user = self.session_user(c)
+            if not user:
+                return self.reply(401, {'error': 'ログインしてから操作してください。'})
+            if user['must_change']:
+                return self.reply(403, {'error': '最初に仮パスワードを変更してください。'})
+            self.user = user
+            try:
+                length = int(self.headers.get('Content-Length') or 0)
+                if not 0 < length <= 1000000:
+                    raise ValueError('送信する内容を確認してください。')
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict):
+                    raise ValueError('送信する内容を確認してください。')
+                catalog_kwargs = {}
+                raw_cid = body.get('customer_id') or body.get('customerId')
+                if raw_cid not in (None, ''):
+                    try:
+                        catalog_kwargs['department_customer_ids'] = [int(raw_cid)]
+                    except (TypeError, ValueError):
+                        catalog_kwargs = {}
+                data = rental_management.catalog(c, STOCK_DB, user, **catalog_kwargs)
+                common_contracts.synchronize(RENTAL_DB, data)
+                if path == '/api/size-sheet-barcode/preview':
+                    result = size_sheet_barcode_issue.preview(self, c, RENTAL_DB, data, body)
+                else:
+                    result = size_sheet_barcode_issue.issue_next(self, c, RENTAL_DB, data, body)
+                return self.reply(*result)
+            except PermissionError as e:
+                return self.reply(403, {'error': str(e)})
+            except ValueError as e:
+                return self.reply(400, {'error': str(e)})
+
     def serve_rental(self, path, save=False, legacy=False, reset=False, leave=False, transfer=False, unit_transfer=False, unit_transfer_batch=False, rental_fees=False, rental_fee_customers=False, unit_return_batch=False, leave_batch=False, transfer_batch=False, transfer_process=False, transfer_plan=False):
         with closing(connect()) as c:
             user=self.session_user(c)
@@ -2302,6 +2338,18 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             with connect() as c:
                 result = size_sheets.list_logs(self, c, raw_id)
             return self.reply(*result)
+        if path == '/api/size-sheet-barcode/sheets':
+            with connect() as c:
+                user = self.session_user(c)
+                if not user:
+                    return self.reply(401, {'error': 'ログインしてから操作してください。'})
+                self.user = user
+                try:
+                    catalog = rental_management.catalog(c, STOCK_DB, user)
+                    result = size_sheet_barcode_issue.list_sheets(self, c, catalog)
+                except PermissionError as e:
+                    return self.reply(403, {'error': str(e)})
+            return self.reply(*result)
         if path == '/api/size-sheets' or re.fullmatch(r'/api/size-sheets/\d+', path):
             with connect() as c:
                 if path == '/api/size-sheets':
@@ -2343,7 +2391,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             return self.reply(200,rows)
         if path in ('/kintai', '/kintai/attendance', '/kintai/register', '/kintai/summary', '/kintai/daily'):
             path = '/'
-        files={'/contract-products.js':'contract-products.js','/customer-data.js':'customer-data.js','/workspace-switcher.js':'workspace-switcher.js','/workspace-switcher.css':'workspace-switcher.css','/customer-directory.js':'customer-directory.js','/customer-contracts':'request-web.html','/request-organizations.js':'request-organizations.js','/request-web':'request-web.html','/request-web.css':'request-web.css','/request-web.js':'request-web.js','/web-request-extras.js':'web-request-extras.js','/web-request-desk.js':'web-request-desk.js','/collection-days-import.js':'collection-days-import.js','/request-building.png':'request-building.png','/memos.js':'memos.js','/repair.js':'repair.js','/repair.css':'repair.css','/shipping.js':'shipping.js','/placement.js':'placement.js','/names.js':'names.js','/name-source.js':'name-source.js','/name-source.css':'name-source.css','/size-sheets.js':'size-sheets.js','/size-sheets.css':'size-sheets.css','/kintai.js':'kintai.js','/kintai-tot-attendance.js':'kintai-tot-attendance.js','/kintai-shift.js':'kintai-shift.js','/kintai-bihin.js':'kintai-bihin.js','/kintai-crimp.js':'kintai-crimp.js','/picking':'picking.html','/picking-history':'picking-history.html','/users':'users.html','/users.js':'users.js','/users.css':'users.css','/picking-history.js':'picking-history.js','/picking-board':'picking-board.html','/picking-board.js':'picking-board.js','/picking.js':'picking.js','/picking-route.js':'picking-route.js','/picking.css':'picking.css','/':'index.html','/personal-formats.js':'personal-formats.js','/app.js':'app.js','/work-batches.js':'work-batches.js','/picking-sort.js':'picking-sort.js','/processed-stats.js':'processed-stats.js','/barcode-delivery.js':'barcode-delivery.js','/barcode-label.js':'barcode-label.js','/style.css':'style.css','/account.js':'account.js','/account.css':'account.css','/users-admin.js':'users-admin.js','/view-as-banner.js':'view-as-banner.js','/view-as.css':'view-as.css','/box_ticket.js':'box_ticket.js','/fixed_label.js':'fixed_label.js','/handwrite_label.js':'handwrite_label.js','/label_paste.js':'label_paste.js','/sheet.js':'sheet.js','/sheet.css':'sheet.css','/display-mode.js':'display-mode.js','/display-mode.css':'display-mode.css','/desk-views.js':'desk-views.js','/desk-nav.js':'desk-nav.js','/desk-history.js':'desk-history.js','/desk-sidebar-float.js':'desk-sidebar-float.js','/desk-sidebar-float.css':'desk-sidebar-float.css','/sidebar-cards.css':'sidebar-cards.css','/org-diagram-height.js':'org-diagram-height.js','/logo.jpg':'logo.jpg','/favicon.png':'favicon.png','/mascots.png':'mascots.png','/general-admin.js':'general-admin.js','/general-admin.css':'general-admin.css'}
+        files={'/contract-products.js':'contract-products.js','/customer-data.js':'customer-data.js','/workspace-switcher.js':'workspace-switcher.js','/workspace-switcher.css':'workspace-switcher.css','/customer-directory.js':'customer-directory.js','/customer-contracts':'request-web.html','/request-organizations.js':'request-organizations.js','/request-web':'request-web.html','/request-web.css':'request-web.css','/request-web.js':'request-web.js','/web-request-extras.js':'web-request-extras.js','/web-request-desk.js':'web-request-desk.js','/collection-days-import.js':'collection-days-import.js','/request-building.png':'request-building.png','/memos.js':'memos.js','/repair.js':'repair.js','/repair.css':'repair.css','/shipping.js':'shipping.js','/placement.js':'placement.js','/names.js':'names.js','/name-source.js':'name-source.js','/name-source.css':'name-source.css','/size-sheets.js':'size-sheets.js','/size-sheets.css':'size-sheets.css','/size-sheet-barcode-issue.js':'size-sheet-barcode-issue.js','/size-sheet-barcode-issue.css':'size-sheet-barcode-issue.css','/kintai.js':'kintai.js','/kintai-tot-attendance.js':'kintai-tot-attendance.js','/kintai-shift.js':'kintai-shift.js','/kintai-bihin.js':'kintai-bihin.js','/kintai-crimp.js':'kintai-crimp.js','/picking':'picking.html','/picking-history':'picking-history.html','/users':'users.html','/users.js':'users.js','/users.css':'users.css','/picking-history.js':'picking-history.js','/picking-board':'picking-board.html','/picking-board.js':'picking-board.js','/picking.js':'picking.js','/picking-route.js':'picking-route.js','/picking.css':'picking.css','/':'index.html','/personal-formats.js':'personal-formats.js','/app.js':'app.js','/work-batches.js':'work-batches.js','/picking-sort.js':'picking-sort.js','/processed-stats.js':'processed-stats.js','/barcode-delivery.js':'barcode-delivery.js','/barcode-label.js':'barcode-label.js','/style.css':'style.css','/account.js':'account.js','/account.css':'account.css','/users-admin.js':'users-admin.js','/view-as-banner.js':'view-as-banner.js','/view-as.css':'view-as.css','/box_ticket.js':'box_ticket.js','/fixed_label.js':'fixed_label.js','/handwrite_label.js':'handwrite_label.js','/label_paste.js':'label_paste.js','/sheet.js':'sheet.js','/sheet.css':'sheet.css','/display-mode.js':'display-mode.js','/display-mode.css':'display-mode.css','/desk-views.js':'desk-views.js','/desk-nav.js':'desk-nav.js','/desk-history.js':'desk-history.js','/desk-sidebar-float.js':'desk-sidebar-float.js','/desk-sidebar-float.css':'desk-sidebar-float.css','/sidebar-cards.css':'sidebar-cards.css','/org-diagram-height.js':'org-diagram-height.js','/logo.jpg':'logo.jpg','/favicon.png':'favicon.png','/mascots.png':'mascots.png','/general-admin.js':'general-admin.js','/general-admin.css':'general-admin.css'}
         if path=='/general-admin':
             with closing(connect()) as c:
                 ga_user=self.session_user(c)
@@ -2440,6 +2488,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if route == '/api/cleaning-sort/exchange-cancel':return self.serve_cleaning_sort(route, exchange_cancel=True)
         if route == '/api/cleaning-sort/customer-delivery-flags':return self.serve_cleaning_sort(route)
         if route == '/api/rental/save':return self.serve_rental(route,save=True)
+        if route in ('/api/size-sheet-barcode/preview', '/api/size-sheet-barcode/issue'):
+            return self.serve_size_sheet_barcode(route)
         if route == '/api/rental/wearer_leave':return self.serve_rental(route,leave=True)
         if route == '/api/rental/wearer_leave_batch':return self.serve_rental(route,leave_batch=True)
         if route == '/api/rental/wearer_transfer':return self.serve_rental(route,transfer=True)

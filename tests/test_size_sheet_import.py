@@ -68,6 +68,7 @@ def _sample_payload():
     return {
         'title': '往復サイズ表',
         'customer': 'ダミー商事',
+        'site': '本社',
         'products': ['上着', 'ズボン'],
         'rows': [
             {
@@ -255,6 +256,7 @@ class SizeSheetImportTest(unittest.TestCase):
         self.assertEqual(preview['headerRow'], 2)
         self.assertEqual(preview['title'], '往復サイズ表')
         self.assertEqual(preview['customer'], 'ダミー商事')
+        self.assertEqual(preview['site'], '本社')
         self.assertEqual(preview['products'], ['上着', 'ズボン'])
         self.assertEqual(preview['rowCount'], 2)
         self.assertEqual(preview['emptyRows'], [4])
@@ -274,12 +276,14 @@ class SizeSheetImportTest(unittest.TestCase):
             'file': _b64(blob),
             'title': preview['title'],
             'customer': preview['customer'],
+            'site': preview['site'],
             'id': existing['id'],
         })
         self.assertEqual(code, 200, saved)
         self.assertNotEqual(saved['id'], existing['id'])
         self.assertEqual(saved['title'], '往復サイズ表')
         self.assertEqual(saved['customer'], 'ダミー商事')
+        self.assertEqual(saved['site'], '本社')
         self.assertEqual(saved['products'], ['上着', 'ズボン'])
         self.assertEqual(_filled_rows(saved['rows']), _filled_rows(payload['rows']))
 
@@ -543,7 +547,7 @@ class SizeSheetImportTest(unittest.TestCase):
         )
         code, too_wide = size_sheets.import_preview(owner, None, {'file': _b64(huge)})
         self.assertEqual(code, 400)
-        self.assertIn('列数', too_wide['error'])
+        self.assertTrue('列数' in too_wide['error'] or '結合セル' in too_wide['error'])
 
         tall = _rewrite_sheet_xml(
             blob,

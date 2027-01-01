@@ -7,6 +7,7 @@ body:has(#sizesheetdesk:not([hidden])) footer{display:none}
 #ssbar .ssfield{display:inline-flex;align-items:center;gap:4px;font-size:.85rem;color:#23402e;font-weight:600}
 #sslist{max-width:420px}
 #sstitle{width:220px}
+#sscustomer,#sssite{width:140px}
 #ssbar .sssep{width:1px;height:22px;background:#c9dcc9;margin:0 2px}
 #ssimport.ss-quiet{font-size:.8rem;padding:3px 8px;background:#f4f8f4;color:#2b4a36;border:1px solid #c5d6c8}
 #ssimportdialog{width:min(920px,96vw);max-height:88vh;padding:0;border:1px solid #c9dcc9;border-radius:10px}

@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS unit_transfers(id INTEGER PRIMARY KEY,unit_id INTEGER
 CREATE UNIQUE INDEX IF NOT EXISTS unit_transfers_one_scheduled ON unit_transfers(unit_id) WHERE status='scheduled';
 CREATE INDEX IF NOT EXISTS unit_transfers_status ON unit_transfers(status,transfer_date,id);
 CREATE INDEX IF NOT EXISTS unit_transfers_unit ON unit_transfers(unit_id,status,id);
+CREATE TABLE IF NOT EXISTS size_sheet_barcode_issues(sheet_id INTEGER NOT NULL,row_id TEXT NOT NULL,wearer_id INTEGER,barcodes_json TEXT NOT NULL DEFAULT '[]',issued_at TEXT NOT NULL DEFAULT '',issued_by TEXT NOT NULL DEFAULT '',PRIMARY KEY(sheet_id,row_id));
 """
 
 
@@ -2353,14 +2354,17 @@ def enrich_wearer_colors(row):
     return row
 
 
-def save(path,data,user,d):
+def save(path,data,user,d,*,conn=None,own_tx=True):
     if not can_write(user):raise PermissionError('登録・貸与を行う権限がありません。')
     if not isinstance(d,dict):raise ValueError('入力を確認してください。')
     entity=d.get('entity');action=d.get('action','save')
     if entity=='contract' and data.get('sharedContracts'):raise ValueError('契約・対象制服・枚数は、指示書デスクの「顧客・契約管理」で登録・変更してください。')
     if entity not in ('contract','wearer','unit','loan'):raise ValueError('操作を確認してください。')
     table={'contract':'contracts','wearer':'wearers','unit':'units','loan':'loans'}[entity]
-    with connection(path) as c:
+    owned=conn is None
+    ctx=connection(path) if owned else None
+    c=ctx.__enter__() if owned else conn
+    try:
         exchange_target=None
         if entity=='loan' and action=='issue_new' and d.get('exchange_id') not in (None,''):
             import cleaning_sort
@@ -2377,7 +2381,8 @@ def save(path,data,user,d):
                 contract_id=exchange_target.get('contract_id'),
             )
             c.execute('ATTACH DATABASE ? AS sortdb', (sort_path,))
-        c.execute('BEGIN IMMEDIATE')
+        if own_tx:
+            c.execute('BEGIN IMMEDIATE')
         try:
             row=existing(c,table,d['id'],data) if d.get('id') else None
             if row:version(row,d)
@@ -2386,9 +2391,10 @@ def save(path,data,user,d):
                 if exchange_target:
                     import cleaning_sort
                     cleaning_sort.mark_exchange_issued(c, exchange_target['id'], result.get('barcode'), schema='sortdb')
-                c.commit()
-                if action=='issue_new' and result.get('barcode'):
-                    _seed_issued_factory_flag(path, result.get('barcode'))
+                if own_tx:
+                    c.commit()
+                    if action=='issue_new' and result.get('barcode'):
+                        _seed_issued_factory_flag(path, result.get('barcode'))
                 return result
             if action!='save':raise ValueError('操作を確認してください。')
             cid=scope(data,d.get('customer_id'))
@@ -2476,10 +2482,17 @@ def save(path,data,user,d):
             if entity=='unit' and not row:
                 unit=c.execute('SELECT asset_code,barcode FROM units WHERE id=?',(ident,)).fetchone()
                 result.update(asset_code=unit['asset_code'],barcode=unit['barcode'])
-            c.commit();return result
+            if own_tx:c.commit()
+            return result
         except sqlite3.IntegrityError as e:
-            c.rollback();raise ValueError('管理番号・個体バーコード・WEB契約の参照先が重複していないか確認してください。') from e
-        except Exception:c.rollback();raise
+            if own_tx:c.rollback()
+            raise ValueError('管理番号・個体バーコード・WEB契約の参照先が重複していないか確認してください。') from e
+        except Exception:
+            if own_tx:c.rollback()
+            raise
+    finally:
+        if owned:
+            ctx.__exit__(None,None,None)
 
 
 def loan_action(c,data,user,d,row,action):
@@ -4068,8 +4081,8 @@ def wearer_roster_xlsx(path, data, params):
 
 
 RESET_CONFIRM='全消去'
-_RESET_DELETE_ORDER=('unit_transfers','loans','unit_legacy','units','wearer_contracts','wearer_legacy','wearers','legacy_idcode_skipped_records')
-_RESET_OPTIONAL_TABLES=frozenset({'unit_transfers','unit_legacy','wearer_legacy','legacy_idcode_skipped_records'})
+_RESET_DELETE_ORDER=('unit_transfers','loans','unit_legacy','units','wearer_contracts','wearer_legacy','wearers','legacy_idcode_skipped_records','size_sheet_barcode_issue_events','size_sheet_barcode_issues')
+_RESET_OPTIONAL_TABLES=frozenset({'unit_transfers','unit_legacy','wearer_legacy','legacy_idcode_skipped_records','size_sheet_barcode_issue_events','size_sheet_barcode_issues'})
 _RESET_COUNT_TABLES=('wearers','units','loans')
 
 

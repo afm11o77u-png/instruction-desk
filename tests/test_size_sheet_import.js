@@ -18,6 +18,7 @@ function nativePreview() {
     maxRow: 4,
     title: '往復サイズ表',
     customer: 'ダミー商事',
+    site: '本社',
     products: ['上着'],
     rowCount: 1,
     productCount: 1,
@@ -151,11 +152,14 @@ async function testImportButtonAndNativePreview() {
   const previewCall = calls.find((c) => c.url === '/api/size-sheets/import-preview')
   assert.ok(previewCall, 'プレビューAPI')
   assert.ok(previewCall.data.file)
+  assert.strictEqual(previewCall.data.sheet, undefined)
+  assert.strictEqual(previewCall.data.site, undefined)
   const dlg = doc.getElementById('ssimportdialog')
   assert.ok(dlg)
   assert.ok(dlg.open || dlg.hasAttribute('open'))
   assert.strictEqual(doc.getElementById('ssimporttitle').value, '往復サイズ表')
   assert.strictEqual(doc.getElementById('ssimportcustomer').value, 'ダミー商事')
+  assert.strictEqual(doc.getElementById('ssimportsite').value, '本社')
   const sheetSel = doc.getElementById('ssimportsheet')
   assert.ok(sheetSel)
   assert.strictEqual(sheetSel.parentElement.hidden, false)
@@ -222,6 +226,21 @@ async function testLimitErrorDisablesSave() {
   assert.strictEqual(doc.getElementById('ssimportsave').disabled, true)
 }
 
+async function testNewFileReplacesSiteAndOmitsSheet() {
+  const {window, calls, hooks} = await mount()
+  hooks.preview = nativePreview()
+  await chooseFile(window, 'first.xlsx')
+  const doc = window.document
+  assert.strictEqual(doc.getElementById('ssimportsite').value, '本社')
+  hooks.preview = Object.assign(nativePreview(), {site: '工場', title: '二枚目'})
+  await chooseFile(window, 'second.xlsx')
+  const previewCalls = calls.filter((c) => c.url === '/api/size-sheets/import-preview')
+  const second = previewCalls[previewCalls.length - 1]
+  assert.strictEqual(second.data.sheet, undefined)
+  assert.strictEqual(second.data.site, undefined)
+  assert.strictEqual(doc.getElementById('ssimportsite').value, '工場')
+}
+
 async function testSheetChangeAndStalePreviewAndDoubleSave() {
   const {window, calls, hooks} = await mount()
   let previewCount = 0
@@ -263,8 +282,8 @@ async function testSheetChangeAndStalePreviewAndDoubleSave() {
 
 function testVersion() {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
-  assert.ok(html.includes('/size-sheets.js?v=20270101_ss_import2'))
-  assert.ok(html.includes('/size-sheets.css?v=20270101_ss_import2'))
+  assert.ok(html.includes('/size-sheets.js?v=20270101_ss_batch3'))
+  assert.ok(html.includes('/size-sheets.css?v=20270101_ss_batch2'))
 }
 
 ;(async () => {
@@ -272,6 +291,7 @@ function testVersion() {
   await testImportButtonAndNativePreview()
   await testCustomMappingAndSave()
   await testLimitErrorDisablesSave()
+  await testNewFileReplacesSiteAndOmitsSheet()
   await testSheetChangeAndStalePreviewAndDoubleSave()
   console.log('ok')
 })().catch((err) => {
