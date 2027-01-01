@@ -86,7 +86,7 @@ class DraftDialogWiringTest(unittest.TestCase):
         self.assertIn('style.css?v=20270101_formats_sidebar', INDEX)
         self.assertIn('sheet.css?v=20261205_draftui', INDEX)
         self.assertIn('app.js?v=20261231_browser_history3', INDEX)
-        self.assertIn('personal-formats.js?v=20270101_formats_sidebar', INDEX)
+        self.assertIn('personal-formats.js?v=20270101_formats_dialog', INDEX)
 
     def test_server_preserves_ready_and_posts_any_draft(self):
         self.assertIn('elif previous.get(\'postingReady\') is True:', SERVER)

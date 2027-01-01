@@ -109,8 +109,14 @@
 
 
  function formatHistoryState(depth) {
-  const prev = history.state && typeof history.state === 'object' ? history.state : {};
-  return Object.assign({}, prev, {personalFormats:{token:historyToken,depth,folder,previewId,rightFolder,selectedSide,split}});
+  const prev = history.state && typeof history.state === 'object' ? Object.assign({}, history.state) : {};
+  if(prev.deskHistory && typeof prev.deskHistory === 'object'){
+   const desk = Object.assign({}, prev.deskHistory);
+   delete desk.dialog;
+   delete desk.iframe;
+   prev.deskHistory = desk;
+  }
+  return Object.assign(prev, {personalFormats:{token:historyToken,depth,folder,previewId,rightFolder,selectedSide,split}});
  }
 
  function pushFormatLocation(depth) {

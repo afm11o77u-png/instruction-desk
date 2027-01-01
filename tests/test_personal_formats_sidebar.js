@@ -115,7 +115,13 @@ async function boot(user, url, extras = {}) {
       }
       if (window.HTMLDialogElement) {
         window.HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); this.open = true }
-        window.HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); this.open = false }
+        window.HTMLDialogElement.prototype.close = function () {
+          if (!this.open && !this.hasAttribute('open')) return
+          this.removeAttribute('open')
+          this.open = false
+          const dlg = this
+          setTimeout(() => dlg.dispatchEvent(new window.Event('close')), 0)
+        }
       }
       window.fetch = async (req) => {
         const pathName = String(req)
@@ -156,9 +162,19 @@ function formatsOpen(window) {
     && !window.document.getElementById('personalformats').hidden
 }
 
+async function flushDialogClose() {
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  await new Promise((resolve) => setTimeout(resolve, 20))
+}
+
+function historyDialogMark(window) {
+  const mark = window.DeskHistory && window.DeskHistory.mark && window.DeskHistory.mark()
+  return mark && mark.dialog
+}
+
 ;(async () => {
   assert.ok(INDEX.includes('/style.css?v=20270101_formats_sidebar'))
-  assert.ok(INDEX.includes('/personal-formats.js?v=20270101_formats_sidebar'))
+  assert.ok(INDEX.includes('/personal-formats.js?v=20270101_formats_dialog'))
   assert.ok(!STYLE.includes('body.personal-formats-page > aside'))
   assert.ok(STYLE.includes('body.personal-formats-page > main > :not(#personalformats)'))
   assert.ok(!/body\.personal-formats-page > main \{[^}]*margin:\s*0/.test(STYLE))
@@ -205,7 +221,10 @@ function formatsOpen(window) {
   editorDesk.window.document.getElementById('form').dispatchEvent(new editorDesk.window.Event('input', { bubbles: true }))
   editorDesk.window.document.getElementById('personalformatspick').click()
   await waitFor(() => formatsOpen(editorDesk.window), '作成画面から自分の書式')
+  await flushDialogClose()
+  assert.ok(formatsOpen(editorDesk.window), '作成画面の close 発火後も書式画面が開いたままであること')
   assert.ok(!editorDesk.window.document.getElementById('editor').open)
+  assert.ok(!historyDialogMark(editorDesk.window), '書式画面の履歴に閉じた作成画面の dialog を残さないこと')
   editorDesk.window.document.querySelector('#desknav .nav[data-view="web-requests"]').click()
   await waitFor(() => editorDesk.confirms.length >= 1, 'dirty なら破棄確認が出ること')
   assert.ok(formatsOpen(editorDesk.window), 'キャンセルなら移動しないこと')
@@ -217,9 +236,46 @@ function formatsOpen(window) {
   editorLeave.window.document.getElementById('form').dispatchEvent(new editorLeave.window.Event('input', { bubbles: true }))
   editorLeave.window.document.getElementById('personalformatspick').click()
   await waitFor(() => formatsOpen(editorLeave.window), '作成画面から自分の書式を開く')
+  await flushDialogClose()
+  assert.ok(formatsOpen(editorLeave.window), 'close 発火後も書式画面が開いたままであること')
   editorLeave.window.document.querySelector('#desknav .nav[data-view="rental-home"]').click()
   await waitFor(() => !formatsOpen(editorLeave.window) && editorLeave.window.location.search.includes('view=rental-home'), '破棄してユニフォーム管理へ')
   assert.ok(!editorLeave.window.document.getElementById('editor').open, '作成画面には戻らないこと')
+
+  const editorReturn = await boot(dummyUser('sales'), 'http://127.0.0.1/?module=desk&view=all')
+  editorReturn.window.document.getElementById('new').click()
+  await waitFor(() => editorReturn.window.document.getElementById('editor').open, '戻る確認用の作成画面')
+  editorReturn.window.document.getElementById('personalformatspick').click()
+  await waitFor(() => formatsOpen(editorReturn.window), '作成画面から書式を開く')
+  await flushDialogClose()
+  assert.ok(formatsOpen(editorReturn.window), '非同期 close のあと書式画面が残ること')
+  assert.ok(!historyDialogMark(editorReturn.window))
+  editorReturn.window.history.back()
+  await waitFor(() => !formatsOpen(editorReturn.window), '戻るボタンで自分の書式を閉じること')
+  await flushDialogClose()
+  assert.ok(!editorReturn.window.location.search.includes('view=web-requests'), '戻るで別メニューへ飛ばないこと')
+
+  const editorClose = await boot(dummyUser('sales'), 'http://127.0.0.1/?module=desk&view=all')
+  editorClose.window.document.getElementById('new').click()
+  await waitFor(() => editorClose.window.document.getElementById('editor').open, '閉じる確認用の作成画面')
+  editorClose.window.document.getElementById('personalformatspick').click()
+  await waitFor(() => formatsOpen(editorClose.window), '作成画面から書式を開く')
+  await flushDialogClose()
+  editorClose.window.document.getElementById('personalformatsclose').click()
+  await waitFor(() => !formatsOpen(editorClose.window) && editorClose.window.document.getElementById('editor').open, '書式画面を閉じると作成画面に戻ること')
+
+  const editorPick = await boot(dummyUser('sales'), 'http://127.0.0.1/?module=desk&view=all')
+  editorPick.window.document.getElementById('new').click()
+  await waitFor(() => editorPick.window.document.getElementById('editor').open, '書式選択用の作成画面')
+  editorPick.window.document.getElementById('personalformatspick').click()
+  await waitFor(() => formatsOpen(editorPick.window), '作成画面から書式を開く')
+  await flushDialogClose()
+  await waitFor(() => editorPick.window.document.querySelector('#formatgrid .formaticon[data-id="fmt-a"]'), '見本書式が出ること')
+  editorPick.window.document.querySelector('#formatgrid .formaticon[data-id="fmt-a"]').click()
+  editorPick.window.document.getElementById('formatopen').click()
+  await waitFor(() => editorPick.window.document.getElementById('formatcreate'), '書式プレビューが出ること')
+  editorPick.window.document.getElementById('formatcreate').click()
+  await waitFor(() => !formatsOpen(editorPick.window) && editorPick.window.document.getElementById('editor').open, '書式を選ぶと作成画面に戻ること')
 
   const switchDesk = await boot(dummyUser('sales'), 'http://127.0.0.1/?module=desk&view=all')
   switchDesk.window.document.getElementById('personalformatsopen').click()
