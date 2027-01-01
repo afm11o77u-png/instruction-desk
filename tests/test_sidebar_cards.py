@@ -33,7 +33,7 @@ class SidebarCardsSourceTest(unittest.TestCase):
         cleaning = (ROOT / 'cleaning-sort.html').read_text(encoding='utf-8')
         rental = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 
-        self.assertIn('/sidebar-cards.css?v=20270101_sidebar_dark', index)
+        self.assertIn('/sidebar-cards.css?v=20270101_sidebar_badge', index)
         self.assertIn("'/sidebar-cards.css'", server)
         self.assertNotIn('sidebar-cards.css', estimates)
         self.assertNotIn('sidebar-cards.css', admin)
@@ -48,6 +48,10 @@ class SidebarCardsSourceTest(unittest.TestCase):
         self.assertIn('#f4faf6', css)
         self.assertIn('#e5f2ea', css)
         self.assertIn('#2f6a50', css)
+        self.assertIn('body > aside .exebadge', css)
+        self.assertIn('#c62828', css)
+        self.assertIn('body > aside .nav-badge', css)
+        self.assertIn('#c2410c', css)
         self.assertNotIn('#eeefeb', css)
         self.assertNotIn('#315f4a', css)
         self.assertIn('#nav-barcode-issue', css)
@@ -68,6 +72,8 @@ class SidebarCardsSourceTest(unittest.TestCase):
             ('#f4faf6', '#2f6a50'),
             ('#163828', '#e5f2ea'),
             ('#f4faf6', '#123525'),
+            ('#ffffff', '#c62828'),
+            ('#ffffff', '#c2410c'),
         )
         for foreground, background in pairs:
             self.assertGreaterEqual(

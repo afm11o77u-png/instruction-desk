@@ -209,6 +209,29 @@ body > aside #kintainav .nav.active::after {
   background: #1e4a36;
 }
 
+body > aside .exebadge,
+body > aside .nav:hover .exebadge,
+body > aside .nav.active .exebadge,
+body > aside .nav.active:hover .exebadge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  color: #ffffff;
+  background: #c62828;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+body > aside .nav-badge,
+body > aside .nav:hover .nav-badge,
+body > aside .nav.active .nav-badge,
+body > aside .nav.active:hover .nav-badge {
+  background: #c2410c;
+  color: #ffffff;
+}
+
 body > aside #desknav .navrow,
 body > aside #markopsnav .navrow,
 body > aside #stocknav .navrow {
