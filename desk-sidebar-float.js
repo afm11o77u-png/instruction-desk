@@ -4,8 +4,9 @@
 
   const KEY = 'deskSidebarFloat';
   const PIP_KEY = 'deskSidebarPip';
+  const PIP_OPENED_KEY = 'deskSidebarPipOpened';
   const DEFAULT_H = 520;
-  const VERSION = '20270101_sidebar_pip2';
+  const VERSION = '20270101_sidebar_pip3';
 
   let aside = null;
   let detachBtn = null;
@@ -584,6 +585,22 @@
     storageSet(JSON.stringify({ width: width, height: height }), PIP_KEY);
   }
 
+  function pipHasOpened() {
+    return storageGet(PIP_OPENED_KEY) === '1';
+  }
+
+  function markPipOpened() {
+    storageSet('1', PIP_OPENED_KEY);
+  }
+
+  function restoreTinyPipSize(win, size) {
+    const width = Math.round(finiteOr(win && win.innerWidth, 0));
+    const height = Math.round(finiteOr(win && win.innerHeight, 0));
+    if (width >= 200 && height >= 200) return;
+    if (!win || typeof win.resizeTo !== 'function') return;
+    try { win.resizeTo(size.width, size.height); } catch (e) { /* 大きさだけ合わせられなくても小窓は使う */ }
+  }
+
   function pipHostCss() {
     return 'html,body{margin:0;height:100%;}'
       + 'body.sidebar-pip-host{overflow:hidden;}'
@@ -837,8 +854,15 @@
     pipOpening = true;
     try {
       const size = readPipSize();
-      const win = await window.documentPictureInPicture.requestWindow({ width: size.width, height: size.height });
+      const firstOpen = !pipHasOpened();
+      const win = await window.documentPictureInPicture.requestWindow(
+        firstOpen
+          ? { width: size.width, height: size.height }
+          : { preferInitialWindowPlacement: false }
+      );
       if (!win || win.closed === true) return false;
+      markPipOpened();
+      restoreTinyPipSize(win, size);
       if (fromDocked) {
         const raw = readRaw();
         writeState(Object.assign({}, raw, { detached: true }));
