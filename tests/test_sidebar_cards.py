@@ -33,7 +33,7 @@ class SidebarCardsSourceTest(unittest.TestCase):
         cleaning = (ROOT / 'cleaning-sort.html').read_text(encoding='utf-8')
         rental = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 
-        self.assertIn('/sidebar-cards.css?v=20270101_sidebar_mint', index)
+        self.assertIn('/sidebar-cards.css?v=20270102_sidebar_e_mint', index)
         self.assertIn("'/sidebar-cards.css'", server)
         self.assertNotIn('sidebar-cards.css', estimates)
         self.assertNotIn('sidebar-cards.css', admin)
