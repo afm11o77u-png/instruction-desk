@@ -38,6 +38,13 @@ async function openPanel(person, options = {}) {
   }
   window.eval(SRC)
   const trigger = window.document.querySelector('[data-workspace-switch]')
+  if (pathname === '/' && !options.bodyClass) {
+    assert.strictEqual(trigger.textContent, '営業デスク')
+  } else if (pathname.indexOf('/cleaning-sort') === 0 || pathname === '/factory-flags') {
+    assert.strictEqual(trigger.textContent, 'クリーニング仕分け')
+  }
+  assert.strictEqual(trigger.getAttribute('title'), '業務を切り替える')
+  assert.strictEqual(trigger.getAttribute('aria-label'), '業務を切り替える')
   trigger.click()
   await new Promise((resolve) => setImmediate(resolve))
   await new Promise((resolve) => setImmediate(resolve))

@@ -40,6 +40,9 @@ class SalesDeskUnifySourceTest(unittest.TestCase):
         desk = INDEX[INDEX.index('id="desknav"'):INDEX.index('id="markopsnav"')]
         self.assertIn('data-subgroup="desk-orders"', desk)
         self.assertIn('data-subgroup="desk-rental"', desk)
+        self.assertNotIn('<details class="navsubgroup" data-subgroup="desk-orders"', desk)
+        self.assertNotIn('<summary>指示書</summary>', desk)
+        self.assertIn('navsubgroup-heading', desk)
         self.assertIn('data-view="all"', desk)
         self.assertIn('data-view="web-requests"', desk)
         self.assertIn('id="personalformatsopen"', desk)

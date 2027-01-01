@@ -22,7 +22,7 @@
   }
 
   function restoreSubgroups() {
-    document.querySelectorAll('#markopsnav details[data-subgroup],#desknav details[data-subgroup]').forEach((box) => {
+    document.querySelectorAll('#markopsnav details[data-subgroup]').forEach((box) => {
       const saved = storageGet(SUB_KEY + box.dataset.subgroup);
       if (saved === 'open') box.open = true;
       else if (saved === 'closed') box.open = false;
@@ -51,7 +51,7 @@
         applySidebar();
       };
     }
-    document.querySelectorAll('#markopsnav details[data-subgroup],#desknav details[data-subgroup]').forEach((box) => {
+    document.querySelectorAll('#markopsnav details[data-subgroup]').forEach((box) => {
       if (box.dataset.bound) return;
       box.dataset.bound = '1';
       box.addEventListener('toggle', () => {

@@ -99,29 +99,72 @@ async function testDeskMenuIsSalesOnly() {
   assert.strictEqual(window.document.querySelector('#desknav .nav[data-view="floor"]'), null)
   assert.ok(window.document.querySelector('#desknav [data-subgroup="desk-orders"]'))
   assert.ok(window.document.querySelector('#desknav [data-subgroup="desk-rental"]'))
+  assert.strictEqual(window.document.querySelector('#desknav details[data-subgroup]'), null)
+  assert.strictEqual(window.document.querySelector('#desknav summary'), null)
+  assert.ok(window.document.querySelector('#desknav .navsubgroup-heading'))
   assert.ok(window.document.querySelector('#desknav a[href="/desk-guide"]'))
   assert.strictEqual(window.document.getElementById('title').textContent, '指示書一覧')
 }
 
+async function testDeskGroupsStayOpen() {
+  const { window, store } = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=desk')
+  store.set('deskNavSubgroup:desk-orders', 'closed')
+  store.set('deskNavSubgroup:desk-rental', 'closed')
+  window.deskNavSync()
+  const orders = window.document.querySelector('#desknav [data-subgroup="desk-orders"]')
+  const rental = window.document.querySelector('#desknav [data-subgroup="desk-rental"]')
+  assert.strictEqual(orders.tagName, 'DIV')
+  assert.strictEqual(rental.tagName, 'DIV')
+  assert.strictEqual(orders.hidden, false)
+  assert.strictEqual(rental.hidden, false)
+  assert.ok(orders.querySelector('.nav[data-view="all"]'))
+  assert.strictEqual(orders.querySelector('.nav[data-view="all"]').hidden, false)
+  const heading = orders.querySelector('.navsubgroup-heading')
+  heading.click()
+  assert.ok(orders.querySelector('.nav[data-view="all"]'))
+  assert.strictEqual(window.document.querySelector('#markopsnav [data-subgroup="floor-work"]').tagName, 'DIV')
+}
+
+async function testMarkOpsGroupsStayOpen() {
+  const { window, store } = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=info')
+  store.set('deskNavSubgroup:floor-work', 'closed')
+  store.set('deskNavSubgroup:customer-info', 'closed')
+  window.deskNavSync()
+  const floor = window.document.querySelector('#markopsnav [data-subgroup="floor-work"]')
+  const info = window.document.querySelector('#markopsnav [data-subgroup="customer-info"]')
+  assert.strictEqual(floor.tagName, 'DIV')
+  assert.strictEqual(info.tagName, 'DIV')
+  assert.strictEqual(floor.querySelector('summary'), null)
+  assert.strictEqual(info.querySelector('summary'), null)
+  assert.ok(floor.querySelector('.nav[data-view="floor"]'))
+  assert.ok(info.querySelector('.nav[data-view="placement"]'))
+  assert.strictEqual(window.document.querySelector('#markopsnav [data-subgroup="barcode-issue"]'), null)
+  const barcode = window.document.getElementById('nav-barcode-issue')
+  assert.ok(barcode)
+  assert.strictEqual(barcode.parentElement.id, 'markopsnav')
+  const legacy = window.document.querySelector('#markopsnav details[data-subgroup="legacy"]')
+  assert.ok(legacy)
+  legacy.open = false
+  legacy.dispatchEvent(new window.Event('toggle'))
+  assert.strictEqual(store.get('deskNavSubgroup:legacy'), 'closed')
+}
+
 async function testSubgroupToggleAndActiveOpen() {
   const { window, store } = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=info')
-  const floor = window.document.querySelector('#markopsnav details[data-subgroup="floor-work"]')
-  const info = window.document.querySelector('#markopsnav details[data-subgroup="customer-info"]')
-  assert.ok(floor)
-  assert.ok(info)
-  floor.open = false
-  floor.dispatchEvent(new window.Event('toggle'))
-  assert.strictEqual(store.get('deskNavSubgroup:floor-work'), 'closed')
-  floor.open = true
-  floor.dispatchEvent(new window.Event('toggle'))
-  assert.strictEqual(store.get('deskNavSubgroup:floor-work'), 'open')
+  const legacy = window.document.querySelector('#markopsnav details[data-subgroup="legacy"]')
+  assert.ok(legacy)
+  legacy.open = false
+  legacy.dispatchEvent(new window.Event('toggle'))
+  assert.strictEqual(store.get('deskNavSubgroup:legacy'), 'closed')
+  legacy.open = true
+  legacy.dispatchEvent(new window.Event('toggle'))
+  assert.strictEqual(store.get('deskNavSubgroup:legacy'), 'open')
 
-  const placement = window.document.querySelector('#markopsnav .nav[data-view="placement"]')
-  info.open = false
-  placement.click()
+  const delivery = window.document.querySelector('#markopsnav .nav[data-view="barcode-delivery"]')
+  legacy.open = false
+  delivery.click()
   await new Promise((resolve) => setTimeout(resolve, 40))
-  assert.strictEqual(info.open, true, '今開いている画面の小見出しは開く')
-  assert.strictEqual(window.document.getElementById('title').textContent, '貼付け位置')
+  assert.strictEqual(legacy.open, true, '今開いている画面の旧システムは開く')
 }
 
 async function testSidebarCollapsePersists() {
@@ -148,9 +191,10 @@ async function testModuleInfoOpensMarkOps() {
   assert.strictEqual(window.document.getElementById('markopsnav').hidden, false)
   assert.strictEqual(window.document.title, 'マーク業務全般')
   assert.ok(window.document.body.classList.contains('catalog-info'))
-  const info = window.document.querySelector('#markopsnav details[data-subgroup="customer-info"]')
+  const info = window.document.querySelector('#markopsnav [data-subgroup="customer-info"]')
   assert.ok(info)
-  assert.strictEqual(info.open, true)
+  assert.strictEqual(info.tagName, 'DIV')
+  assert.ok(info.querySelector('.nav[data-view="placement"]'))
   assert.strictEqual(window.document.getElementById('title').textContent, '貼付け位置')
   assert.ok(window.document.querySelector('#markopsnav .nav[data-view="placement"]').classList.contains('active'))
   assert.strictEqual(window.document.querySelector('#markopsnav a[href="/desk-guide"]'), null)
@@ -168,6 +212,28 @@ async function testDirectViewUrlOpensMarkOps() {
   const { window } = await boot(dummyUser('owner'), 'http://127.0.0.1/?view=placement')
   assert.strictEqual(window.document.title, 'マーク業務全般')
   assert.strictEqual(window.document.getElementById('title').textContent, '貼付け位置')
+}
+
+async function testWorkspaceSwitchLabelFollowsCatalog() {
+  const desk = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=desk')
+  const deskScript = desk.window.document.createElement('script')
+  deskScript.textContent = fs.readFileSync(path.join(ROOT, 'workspace-switcher.js'), 'utf8')
+  desk.window.document.body.appendChild(deskScript)
+  const deskBtn = desk.window.document.querySelector('.workspace-back')
+  assert.strictEqual(deskBtn.textContent, '営業デスク')
+  assert.strictEqual(deskBtn.getAttribute('title'), '業務を切り替える')
+  assert.strictEqual(deskBtn.getAttribute('aria-label'), '業務を切り替える')
+
+  const info = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=info')
+  const infoScript = info.window.document.createElement('script')
+  infoScript.textContent = fs.readFileSync(path.join(ROOT, 'workspace-switcher.js'), 'utf8')
+  info.window.document.body.appendChild(infoScript)
+  assert.strictEqual(info.window.document.querySelector('.workspace-back').textContent, 'マーク業務全般')
+
+  info.window.document.body.classList.remove('catalog-info')
+  info.window.document.body.classList.add('catalog-stock')
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.strictEqual(info.window.document.querySelector('.workspace-back').textContent, '在庫管理')
 }
 
 async function testTopCardAndPermissions() {
@@ -198,18 +264,26 @@ async function testTopCardAndPermissions() {
 }
 
 ;(async () => {
-  assert.ok(INDEX.includes('/desk-nav.js?v=20261231_sales_desk'))
-  assert.ok(INDEX.includes('/style.css?v=20261231_sales_desk2'))
+  assert.ok(INDEX.includes('/desk-nav.js?v=20270101_desk_groups'))
+  assert.ok(INDEX.includes('/style.css?v=20270101_desk_groups'))
+  assert.ok(!INDEX.includes('<details class="navsubgroup" data-subgroup="desk-orders"'))
+  assert.ok(INDEX.includes('<div class="navsubgroup navsubgroup-static" data-subgroup="desk-orders"'))
+  assert.ok(INDEX.includes('<div class="navsubgroup navsubgroup-static" data-subgroup="floor-work"'))
+  assert.ok(!INDEX.includes('data-subgroup="barcode-issue"'))
+  assert.ok(INDEX.includes('details class="navsubgroup legacy-nav" data-subgroup="legacy"'))
   assert.ok(INDEX.includes('/app.js?v=20261231_browser_history3'))
   assert.ok(INDEX.includes('/account.js?v=20261231_browser_history'))
   assert.ok(INDEX.includes('/placement.js?v=20261231_browser_history'))
   assert.ok(INDEX.includes('data-workspace="info"'))
   await testDeskMenuIsSalesOnly()
+  await testDeskGroupsStayOpen()
+  await testMarkOpsGroupsStayOpen()
   await testSubgroupToggleAndActiveOpen()
   await testSidebarCollapsePersists()
   await testModuleInfoOpensMarkOps()
   await testLegacyDeskFloorUrlOpensMarkOps()
   await testDirectViewUrlOpensMarkOps()
+  await testWorkspaceSwitchLabelFollowsCatalog()
   await testTopCardAndPermissions()
   console.log('ok')
 })().catch((err) => {

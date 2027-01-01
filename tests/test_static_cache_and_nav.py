@@ -118,7 +118,7 @@ class StaticCacheAndNavTest(unittest.TestCase):
             '/cleaning-sort-action-history.js?v=20261231_scan_history',
             '/view-as.css?v=20261230_nav_cache',
             '/view-as-banner.js?v=20261230_nav_cache',
-            '/workspace-switcher.js?v=20261231_sales_desk',
+            '/workspace-switcher.js?v=20270101_sidebar_pip',
         ):
             status, headers, body = self.request(path, cookie=False)
             self.assertEqual(status, 200, path)

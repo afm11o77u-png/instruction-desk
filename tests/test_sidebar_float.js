@@ -53,11 +53,40 @@ function memoryStorage(store) {
   }
 }
 
-async function boot(user, url, store = new Map()) {
+function makePipWindow(parentWindow, options) {
+  const pipDoc = parentWindow.document.implementation.createHTMLDocument('pip')
+  const listeners = {}
+  const pip = {
+    document: pipDoc,
+    closed: false,
+    innerWidth: (options && options.width) || 260,
+    innerHeight: (options && options.height) || 520,
+    addEventListener(type, fn) {
+      (listeners[type] || (listeners[type] = [])).push(fn)
+    },
+    removeEventListener(type, fn) {
+      listeners[type] = (listeners[type] || []).filter((item) => item !== fn)
+    },
+    dispatchEvent(event) {
+      ;(listeners[event.type] || []).forEach((fn) => fn(event))
+      return true
+    },
+    close() {
+      if (this.closed) return
+      this.closed = true
+      this.dispatchEvent(new parentWindow.Event('pagehide'))
+    },
+    focus() {},
+  }
+  return pip
+}
+
+async function boot(user, url, store = new Map(), extras = {}) {
   const html = INDEX.replace(/<script[\s\S]*?<\/script>/g, '')
   const errors = []
   const virtualConsole = new VirtualConsole()
   virtualConsole.on('jsdomError', (err) => errors.push(String(err && err.message ? err.message : err)))
+  const pipCalls = []
   const dom = new JSDOM(html, {
     url,
     runScripts: 'dangerously',
@@ -69,6 +98,16 @@ async function boot(user, url, store = new Map()) {
       Object.defineProperty(window, 'localStorage', { value: memoryStorage(store) })
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 })
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 })
+      if (extras.pip) {
+        window.documentPictureInPicture = {
+          requestWindow(options) {
+            pipCalls.push(options)
+            const pip = makePipWindow(window, options)
+            window.__pipWindow = pip
+            return Promise.resolve(pip)
+          },
+        }
+      }
       if (window.HTMLDialogElement) {
         window.HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); this.open = true }
         window.HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); this.open = false }
@@ -91,8 +130,13 @@ async function boot(user, url, store = new Map()) {
     script.textContent = fs.readFileSync(path.join(ROOT, file), 'utf8')
     window.document.body.appendChild(script)
   }
+  if (extras.switcher) {
+    const script = window.document.createElement('script')
+    script.textContent = fs.readFileSync(path.join(ROOT, 'workspace-switcher.js'), 'utf8')
+    window.document.body.appendChild(script)
+  }
   await waitFor(() => window.document.body.classList.contains('authenticated'), `${user.role} でログインできること: ${errors.join(' / ')}`)
-  return { window, store, errors }
+  return { window, store, errors, pipCalls }
 }
 
 function pointer(window, target, type, x, y) {
@@ -377,10 +421,11 @@ async function testCollapsedDockFocusesToggle() {
   assert.strictEqual(window.document.activeElement, window.document.getElementById('sidebar-collapse'))
 }
 
-async function bootStatic(html, store = new Map()) {
+async function bootStatic(html, store = new Map(), extras = {}) {
   const stripped = html.replace(/<script[\s\S]*?<\/script>/g, '')
   const virtualConsole = new VirtualConsole()
   virtualConsole.on('jsdomError', () => {})
+  const pipCalls = []
   const dom = new JSDOM(stripped, {
     url: 'http://127.0.0.1/',
     runScripts: 'dangerously',
@@ -390,19 +435,29 @@ async function bootStatic(html, store = new Map()) {
       Object.defineProperty(window, 'localStorage', { value: memoryStorage(store) })
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 })
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 })
+      if (extras.pip) {
+        window.documentPictureInPicture = {
+          requestWindow(options) {
+            pipCalls.push(options)
+            const pip = makePipWindow(window, options)
+            window.__pipWindow = pip
+            return Promise.resolve(pip)
+          },
+        }
+      }
     },
   })
   const script = dom.window.document.createElement('script')
   script.textContent = FLOAT_JS
   dom.window.document.body.appendChild(script)
-  return { window: dom.window, store }
+  return { window: dom.window, store, pipCalls }
 }
 
 async function testEstimatesAndGeneralAdmin() {
   const estimates = fs.readFileSync(path.join(ROOT, 'estimates.html'), 'utf8')
   const admin = fs.readFileSync(path.join(ROOT, 'general-admin.html'), 'utf8')
-  assert.ok(estimates.includes('/desk-sidebar-float.js?v=20270101_sidebar_float3'))
-  assert.ok(admin.includes('/desk-sidebar-float.js?v=20270101_sidebar_float3'))
+  assert.ok(estimates.includes('/desk-sidebar-float.js?v=20270101_sidebar_pip1'))
+  assert.ok(admin.includes('/desk-sidebar-float.js?v=20270101_sidebar_pip1'))
 
   const est = await bootStatic(estimates)
   const estMenu = est.window.document.querySelector('aside.est-sidebar')
@@ -435,6 +490,90 @@ async function testEstimatesAndGeneralAdmin() {
   assert.ok(menu.querySelector('[data-page="memo"]'))
 }
 
+async function testPipHiddenWithoutApi() {
+  const { window } = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=desk')
+  window.document.getElementById('sidebar-detach').click()
+  assert.strictEqual(window.document.getElementById('sidebar-float-pip'), null)
+  assert.ok(window.document.getElementById('sidebar-float-dock'))
+}
+
+async function testPipMoveClickCloseAndSize() {
+  const store = new Map()
+  const first = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=info', store, { pip: true, switcher: true })
+  assert.strictEqual(first.window.document.getElementById('sidebar-float-pip'), null)
+  first.window.document.getElementById('sidebar-detach').click()
+  const pipBtn = first.window.document.getElementById('sidebar-float-pip')
+  assert.ok(pipBtn)
+  assert.strictEqual(pipBtn.title, '小窓で開く')
+  pipBtn.click()
+  await waitFor(() => first.window.__pipWindow && first.window.__pipWindow.document.querySelector('body > aside'), 'メニューが小窓へ移ること')
+  const pip = first.window.__pipWindow
+  const moved = pip.document.querySelector('body > aside')
+  assert.ok(moved)
+  assert.strictEqual(moved.ownerDocument, pip.document)
+  assert.strictEqual(first.window.document.body.classList.contains('sidebar-floating'), true)
+  assert.ok(pip.document.querySelector('link[rel="stylesheet"]') || pip.document.querySelector('style[data-sidebar-pip-styles]'))
+  const floor = pip.document.querySelector('#markopsnav .nav[data-view="floor"]')
+  assert.ok(floor)
+  floor.click()
+  await waitFor(() => first.window.document.getElementById('title').textContent === '現場の作業一覧', '小窓内の項目で元画面が切り替わること')
+  assert.ok(floor.classList.contains('active'))
+  const subgroup = pip.document.querySelector('#markopsnav [data-subgroup="floor-work"]')
+  assert.ok(subgroup)
+  assert.strictEqual(subgroup.tagName, 'DIV')
+  pip.document.querySelector('.workspace-back').click()
+  await waitFor(() => first.window.document.getElementById('workspace-switcher') && !first.window.document.getElementById('workspace-switcher').hidden, '小窓から業務切り替えが開くこと')
+
+  pip.innerWidth = 312
+  pip.innerHeight = 444
+  pip.dispatchEvent(new first.window.Event('resize'))
+  const saved = JSON.parse(store.get('deskSidebarPip'))
+  assert.strictEqual(saved.width, 312)
+  assert.strictEqual(saved.height, 444)
+
+  pip.document.getElementById('sidebar-float-dock').click()
+  await waitFor(() => {
+    const node = first.window.document.querySelector('body > aside')
+    return node && node.ownerDocument === first.window.document
+  }, '戻すとメニューが元の浮いた窓へ戻ること')
+  const restored = first.window.document.querySelector('body > aside')
+  assert.strictEqual(restored.ownerDocument, first.window.document)
+  assert.strictEqual(first.window.document.body.classList.contains('sidebar-floating'), true)
+  assert.ok(first.window.document.getElementById('sidebar-float-pip'))
+  assert.ok(first.window.document.getElementById('desknav'))
+
+  first.window.document.getElementById('sidebar-float-pip').click()
+  await waitFor(() => first.pipCalls.length === 2, '保存した大きさで再度開くこと')
+  assert.strictEqual(first.pipCalls[1].width, 312)
+  assert.strictEqual(first.pipCalls[1].height, 444)
+  first.window.__pipWindow.close()
+  await waitFor(() => {
+    const node = first.window.document.querySelector('body > aside')
+    return node && node.ownerDocument === first.window.document
+  }, '小窓を閉じるとメニューが戻ること')
+  assert.strictEqual(first.window.document.body.classList.contains('sidebar-floating'), true)
+}
+
+async function testPipEstimatesAndReloadStaysFloating() {
+  const store = new Map()
+  store.set('deskSidebarFloat', JSON.stringify({ detached: true, left: 16, top: 16, width: 270, height: 520 }))
+  store.set('deskSidebarPip', JSON.stringify({ width: 300, height: 480 }))
+  const estimates = fs.readFileSync(path.join(ROOT, 'estimates.html'), 'utf8')
+  const est = await bootStatic(estimates, store, { pip: true })
+  assert.strictEqual(est.window.document.body.classList.contains('sidebar-floating'), true)
+  assert.ok(est.window.document.getElementById('sidebar-float-pip'))
+  est.window.document.getElementById('sidebar-float-pip').click()
+  await waitFor(() => est.window.__pipWindow && est.window.__pipWindow.document.querySelector('aside.est-sidebar'), '見積メニューが小窓へ移ること')
+  assert.ok(est.window.__pipWindow.document.querySelector('#est-list'))
+  assert.strictEqual(est.pipCalls[0].width, 300)
+  assert.strictEqual(est.pipCalls[0].height, 480)
+  est.window.__pipWindow.close()
+  await waitFor(() => {
+    const node = est.window.document.querySelector('aside.est-sidebar')
+    return node && node.ownerDocument === est.window.document
+  }, '見積メニューが戻ること')
+}
+
 async function testCollapsedDoesNotHideFloatingMenu() {
   const store = new Map()
   store.set('deskSidebarCollapsed', '1')
@@ -449,13 +588,14 @@ async function testCollapsedDoesNotHideFloatingMenu() {
 }
 
 ;(async () => {
-  assert.ok(INDEX.includes('/desk-sidebar-float.js?v=20270101_sidebar_float3'))
-  assert.ok(INDEX.includes('/desk-sidebar-float.css?v=20270101_sidebar_float3'))
+  assert.ok(INDEX.includes('/desk-sidebar-float.js?v=20270101_sidebar_pip1'))
+  assert.ok(INDEX.includes('/desk-sidebar-float.css?v=20270101_sidebar_pip1'))
   assert.ok(fs.readFileSync(path.join(ROOT, 'desk-sidebar-float.css'), 'utf8').includes('@media print'))
   assert.ok(INDEX.includes('id="sidebar-detach"'))
   assert.ok(SERVER.includes("'/desk-sidebar-float.js'"))
   assert.ok(SERVER.includes("'/desk-sidebar-float.css'"))
   assert.ok(FLOAT_JS.includes("KEY = 'deskSidebarFloat'"))
+  assert.ok(FLOAT_JS.includes('documentPictureInPicture'))
   assert.ok(FLOAT_JS.includes('pointerdown'))
   assert.ok(!fs.readFileSync(path.join(ROOT, 'cleaning-sort.html'), 'utf8').includes('sidebar-detach'))
   await testDockedDomUnchanged()
@@ -471,6 +611,9 @@ async function testCollapsedDoesNotHideFloatingMenu() {
   await testDockDoesNotSaveClampedSize()
   await testCollapsedDockFocusesToggle()
   await testEstimatesAndGeneralAdmin()
+  await testPipHiddenWithoutApi()
+  await testPipMoveClickCloseAndSize()
+  await testPipEstimatesAndReloadStaysFloating()
   console.log('ok')
 })().catch((err) => {
   console.error(err)

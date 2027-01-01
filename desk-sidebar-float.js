@@ -3,8 +3,9 @@
   'use strict';
 
   const KEY = 'deskSidebarFloat';
+  const PIP_KEY = 'deskSidebarPip';
   const DEFAULT_H = 520;
-  const VERSION = '20270101_sidebar_float3';
+  const VERSION = '20270101_sidebar_pip1';
 
   let aside = null;
   let detachBtn = null;
@@ -12,12 +13,18 @@
   let body = null;
   let drag = null;
   let previewObs = null;
+  let pipWin = null;
+  let pipPlaceholder = null;
+  let pipBodyObs = null;
+  let pipRestoring = false;
+  let lookupBridge = null;
+  let pipOpening = false;
 
-  function storageGet() {
-    try { return localStorage.getItem(KEY); } catch (e) { return null; }
+  function storageGet(key) {
+    try { return localStorage.getItem(key || KEY); } catch (e) { return null; }
   }
-  function storageSet(value) {
-    try { localStorage.setItem(KEY, value); } catch (e) { /* 保存できなくても表示は切り替える */ }
+  function storageSet(value, key) {
+    try { localStorage.setItem(key || KEY, value); } catch (e) { /* 保存できなくても表示は切り替える */ }
   }
 
   function viewport() {
@@ -133,7 +140,7 @@
       });
       return;
     }
-    body = document.createElement('div');
+    body = aside.ownerDocument.createElement('div');
     body.className = 'sidebar-float-body';
     [...aside.childNodes].forEach((node) => {
       if (isChrome(node)) return;
@@ -151,14 +158,61 @@
     body = null;
   }
 
+  function pipSupported() {
+    return !!(window.documentPictureInPicture && typeof window.documentPictureInPicture.requestWindow === 'function');
+  }
+
+  function pipDocument() {
+    try {
+      return pipWin && pipWin.closed !== true && pipWin.document ? pipWin.document : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function pipOpen() {
+    return !!(aside && pipDocument() && aside.ownerDocument === pipDocument());
+  }
+
+  function ensurePipButton() {
+    if (!bar) return;
+    let btn = bar.querySelector('#sidebar-float-pip');
+    if (!pipSupported()) {
+      if (btn) btn.remove();
+      return;
+    }
+    if (!btn) {
+      btn = bar.ownerDocument.createElement('button');
+      btn.type = 'button';
+      btn.className = 'sidebar-float-pip';
+      btn.id = 'sidebar-float-pip';
+      btn.title = '小窓で開く';
+      btn.setAttribute('aria-label', '小窓で開く');
+      const icon = bar.ownerDocument.createElement('span');
+      icon.className = 'sidebar-float-pip-icon';
+      icon.setAttribute('aria-hidden', 'true');
+      btn.appendChild(icon);
+      btn.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openPip();
+      });
+      const dock = bar.querySelector('#sidebar-float-dock');
+      if (dock) bar.insertBefore(btn, dock);
+      else bar.appendChild(btn);
+    }
+    btn.hidden = pipOpen();
+  }
+
   function ensureChrome() {
     if (!aside) return;
+    const doc = aside.ownerDocument;
     bar = aside.querySelector(':scope > .sidebar-float-bar');
     if (!bar) {
-      bar = document.createElement('div');
+      bar = doc.createElement('div');
       bar.className = 'sidebar-float-bar';
       bar.setAttribute('data-sidebar-float-drag', '1');
-      const back = document.createElement('button');
+      const back = doc.createElement('button');
       back.type = 'button';
       back.className = 'sidebar-float-dock';
       back.id = 'sidebar-float-dock';
@@ -173,10 +227,11 @@
       bar.appendChild(back);
       aside.insertBefore(bar, aside.firstChild);
     }
+    ensurePipButton();
     wrapBody();
     ['nw', 'ne', 'sw', 'se'].forEach((corner) => {
       if (aside.querySelector(':scope > .sidebar-float-resize-' + corner)) return;
-      const handle = document.createElement('div');
+      const handle = doc.createElement('div');
       handle.className = 'sidebar-float-resize sidebar-float-resize-' + corner;
       handle.dataset.sidebarFloatResize = corner;
       aside.appendChild(handle);
@@ -211,7 +266,7 @@
 
   function syncPreviewClass() {
     const floating = document.body.classList.contains('sidebar-floating');
-    document.body.classList.toggle('sidebar-float-preview', floating && previewOpen());
+    document.body.classList.toggle('sidebar-float-preview', floating && previewOpen() && !pipOpen());
   }
 
   function startPreviewWatch() {
@@ -243,7 +298,16 @@
     document.body.classList.add('sidebar-floating');
     document.body.classList.remove('sidebar-collapsed');
     aside.classList.add('sidebar-float-window');
-    if (!drag) applyBox(state || readRaw());
+    if (pipOpen()) {
+      aside.style.left = '';
+      aside.style.top = '';
+      aside.style.right = '';
+      aside.style.bottom = '';
+      aside.style.width = '100%';
+      aside.style.height = '100%';
+    } else if (!drag) {
+      applyBox(state || readRaw());
+    }
     if (detachBtn) detachBtn.hidden = true;
     startPreviewWatch();
   }
@@ -261,7 +325,7 @@
   }
 
   function persistUserBox(detached) {
-    const box = document.body.classList.contains('sidebar-floating') ? currentBox() : readRaw();
+    const box = document.body.classList.contains('sidebar-floating') && !pipOpen() ? currentBox() : readRaw();
     writeState(Object.assign({}, box, { detached: !!detached }));
     return box;
   }
@@ -279,6 +343,10 @@
   }
 
   function dock() {
+    if (pipOpen() || pipWin) {
+      closePipToFloat();
+      return;
+    }
     const raw = readRaw();
     writeState(Object.assign({}, raw, { detached: false }));
     applyDocked();
@@ -338,7 +406,7 @@
     if (target && target.releasePointerCapture && pointerId != null) {
       try { target.releasePointerCapture(pointerId); } catch (e) { /* capture が無くても終了する */ }
     }
-    if (save !== false && document.body.classList.contains('sidebar-floating')) persistUserBox(true);
+    if (save !== false && document.body.classList.contains('sidebar-floating') && !pipOpen()) persistUserBox(true);
   }
 
   function onPointerUp() {
@@ -346,6 +414,7 @@
   }
 
   function startDrag(event, mode) {
+    if (pipOpen()) return;
     if (!document.body.classList.contains('sidebar-floating')) return;
     if (event.button != null && event.button !== 0) return;
     event.preventDefault();
@@ -384,6 +453,7 @@
 
   function onResize() {
     if (drag) return;
+    if (pipOpen()) return;
     if (!document.body.classList.contains('sidebar-floating') || !aside) return;
     applyBox(readRaw());
   }
@@ -404,11 +474,11 @@
 
   function ensureDetachButton() {
     if (!aside) return;
-    detachBtn = document.getElementById('sidebar-detach');
+    detachBtn = aside.querySelector('#sidebar-detach') || document.getElementById('sidebar-detach');
     if (!detachBtn) {
       detachBtn = makeDetachButton();
       const head = aside.querySelector('.brandhead');
-      const collapse = document.getElementById('sidebar-collapse');
+      const collapse = aside.querySelector('#sidebar-collapse') || document.getElementById('sidebar-collapse');
       if (head && collapse && collapse.parentNode === head) collapse.after(detachBtn);
       else if (head) head.insertBefore(detachBtn, head.firstChild);
       else aside.insertBefore(detachBtn, aside.firstChild);
@@ -438,17 +508,24 @@
   }
 
   function findMenu() {
+    if (aside && aside.isConnected) return aside;
+    const pipDoc = pipDocument();
     return document.querySelector('body > aside')
       || document.querySelector('aside.est-sidebar')
-      || document.querySelector('nav.ga-menu');
+      || document.querySelector('nav.ga-menu')
+      || (pipDoc && (pipDoc.querySelector('body > aside')
+        || pipDoc.querySelector('aside.est-sidebar')
+        || pipDoc.querySelector('nav.ga-menu')));
   }
 
   function watchMenu() {
-    const menu = document.querySelector('nav.ga-menu');
+    const menu = (aside && aside.classList.contains('ga-menu') ? aside : null)
+      || document.querySelector('nav.ga-menu')
+      || (pipDocument() && pipDocument().querySelector('nav.ga-menu'));
     if (!menu || menu.dataset.sidebarFloatWatch) return;
     menu.dataset.sidebarFloatWatch = '1';
     const obs = new MutationObserver(() => {
-      const btn = document.getElementById('sidebar-detach');
+      const btn = menu.querySelector('#sidebar-detach');
       if (!btn || !menu.contains(btn)) {
         detachBtn = null;
         aside = menu;
@@ -459,7 +536,298 @@
     obs.observe(menu, { childList: true });
   }
 
+  function readPipSize() {
+    const limits = menuLimits();
+    const fallback = {
+      width: Math.max(limits.minW, finiteOr(readRaw().width, limits.defaultW)),
+      height: Math.max(240, finiteOr(readRaw().height, DEFAULT_H)),
+    };
+    const raw = storageGet(PIP_KEY);
+    let parsed = null;
+    if (raw) {
+      try { parsed = JSON.parse(raw); } catch (e) { parsed = null; }
+    }
+    const src = parsed && typeof parsed === 'object' ? parsed : {};
+    return {
+      width: Math.max(limits.minW, Math.round(finiteOr(src.width, fallback.width))),
+      height: Math.max(240, Math.round(finiteOr(src.height, fallback.height))),
+    };
+  }
+
+  function savePipSize() {
+    if (!pipWin) return;
+    const width = Math.round(finiteOr(pipWin.innerWidth, 0));
+    const height = Math.round(finiteOr(pipWin.innerHeight, 0));
+    if (width < 1 || height < 1) return;
+    storageSet(JSON.stringify({ width: width, height: height }), PIP_KEY);
+  }
+
+  function pipHostCss() {
+    return 'html,body{margin:0;height:100%;}'
+      + 'body.sidebar-pip-host{overflow:hidden;}'
+      + 'body.sidebar-pip-host .sidebar-float-window,body.sidebar-pip-host aside,body.sidebar-pip-host .est-sidebar,body.sidebar-pip-host .ga-menu{'
+      + 'position:static!important;inset:auto!important;left:auto!important;top:auto!important;right:auto!important;bottom:auto!important;'
+      + 'width:100%!important;min-width:0!important;max-width:none!important;height:100%!important;max-height:none!important;'
+      + 'border:0;border-radius:0;box-shadow:none;}'
+      + 'body.sidebar-pip-host .sidebar-float-resize,#sidebar-float-pip{display:none!important;}'
+      + 'body.sidebar-pip-host .sidebar-float-bar{cursor:default;}';
+  }
+
+  function copyCssVars(pipDoc) {
+    const names = [];
+    try {
+      for (const sheet of document.styleSheets) {
+        let rules = null;
+        try { rules = sheet.cssRules; } catch (e) { rules = null; }
+        if (!rules) continue;
+        for (const rule of rules) {
+          if (!rule.style) continue;
+          for (let i = 0; i < rule.style.length; i++) {
+            const name = rule.style[i];
+            if (name && name.indexOf('--') === 0 && names.indexOf(name) === -1) names.push(name);
+          }
+        }
+      }
+    } catch (e) { /* stylesheet を読めなくてもコピーは続ける */ }
+    const computed = window.getComputedStyle(document.documentElement);
+    const parts = [];
+    names.forEach((name) => {
+      const value = computed.getPropertyValue(name);
+      if (value) parts.push(name + ':' + value.trim());
+    });
+    const htmlStyle = document.documentElement.getAttribute('style');
+    if (htmlStyle) pipDoc.documentElement.setAttribute('style', htmlStyle);
+    return parts.join(';');
+  }
+
+  function preparePipDocument(win) {
+    const pipDoc = win.document;
+    if (!pipDoc.body) {
+      pipDoc.open();
+      pipDoc.write('<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>メニュー</title></head><body></body></html>');
+      pipDoc.close();
+    }
+    try { pipDoc.title = document.title || 'メニュー'; } catch (e) { /* タイトルは任意 */ }
+    pipDoc.documentElement.lang = document.documentElement.lang || 'ja';
+    if (pipDoc.documentElement.dataset.sidebarPipStyled === '1') {
+      syncPipBodyClass();
+      return pipDoc;
+    }
+    document.querySelectorAll('link[rel="stylesheet"]').forEach((node) => {
+      const link = pipDoc.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = node.href || node.getAttribute('href') || '';
+      if (link.href) pipDoc.head.appendChild(link);
+    });
+    document.querySelectorAll('style').forEach((node) => {
+      if (!node.textContent) return;
+      const style = pipDoc.createElement('style');
+      style.textContent = node.textContent;
+      pipDoc.head.appendChild(style);
+    });
+    const vars = copyCssVars(pipDoc);
+    const style = pipDoc.createElement('style');
+    style.setAttribute('data-sidebar-pip-styles', '1');
+    style.textContent = (vars ? ':root{' + vars + '}' : '') + pipHostCss();
+    pipDoc.head.appendChild(style);
+    pipDoc.documentElement.dataset.sidebarPipStyled = '1';
+    syncPipBodyClass();
+    return pipDoc;
+  }
+
+  function syncPipBodyClass() {
+    const pipDoc = pipDocument();
+    if (!pipDoc || !pipDoc.body) return;
+    pipDoc.body.className = document.body.className;
+    pipDoc.body.classList.add('sidebar-pip-host', 'sidebar-floating');
+    pipDoc.body.classList.remove('sidebar-collapsed', 'sidebar-float-preview');
+  }
+
+  function startPipBodyWatch() {
+    if (pipBodyObs) {
+      syncPipBodyClass();
+      return;
+    }
+    pipBodyObs = new MutationObserver(() => syncPipBodyClass());
+    pipBodyObs.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    syncPipBodyClass();
+  }
+
+  function stopPipBodyWatch() {
+    if (pipBodyObs) {
+      pipBodyObs.disconnect();
+      pipBodyObs = null;
+    }
+  }
+
+  function installLookupBridge() {
+    if (lookupBridge) return;
+    const origGet = document.getElementById.bind(document);
+    const origQs = document.querySelector.bind(document);
+    const origQsa = document.querySelectorAll.bind(document);
+    lookupBridge = { getElementById: origGet, querySelector: origQs, querySelectorAll: origQsa };
+    document.getElementById = function (id) {
+      const found = origGet(id);
+      if (found) return found;
+      const pipDoc = pipDocument();
+      return pipDoc ? pipDoc.getElementById(id) : null;
+    };
+    document.querySelector = function (sel) {
+      const found = origQs(sel);
+      if (found) return found;
+      const pipDoc = pipDocument();
+      try { return pipDoc ? pipDoc.querySelector(sel) : null; } catch (e) { return null; }
+    };
+    document.querySelectorAll = function (sel) {
+      const local = origQsa(sel);
+      const pipDoc = pipDocument();
+      if (!pipDoc) return local;
+      let extra;
+      try { extra = pipDoc.querySelectorAll(sel); } catch (e) { return local; }
+      if (!extra.length) return local;
+      if (!local.length) return extra;
+      const merged = [];
+      local.forEach((node) => merged.push(node));
+      extra.forEach((node) => merged.push(node));
+      merged.item = function (index) { return merged[index] || null; };
+      return merged;
+    };
+  }
+
+  function uninstallLookupBridge() {
+    if (!lookupBridge) return;
+    document.getElementById = lookupBridge.getElementById;
+    document.querySelector = lookupBridge.querySelector;
+    document.querySelectorAll = lookupBridge.querySelectorAll;
+    lookupBridge = null;
+  }
+
+  function onPipClick(event) {
+    const target = event.target;
+    if (!target || !target.closest) return;
+    if (target.closest('[data-workspace-switch]')) return;
+    if (event.defaultPrevented) return;
+    const link = target.closest('a[href]');
+    if (!link) return;
+    const href = link.getAttribute('href');
+    if (!href || href.charAt(0) === '#') return;
+    event.preventDefault();
+    let url = href;
+    try { url = new URL(href, window.location.href).href; } catch (e) { url = href; }
+    if (link.target === '_blank') window.open(url, '_blank');
+    else window.location.href = url;
+  }
+
+  function bindPipDocument(win) {
+    const pipDoc = win.document;
+    if (!pipDoc || pipDoc.documentElement.dataset.sidebarPipBound === '1') return;
+    pipDoc.documentElement.dataset.sidebarPipBound = '1';
+    pipDoc.addEventListener('click', onPipClick);
+  }
+
+  function notifyPip() {
+    window.deskSidebarPipWindow = pipWin;
+    try { window.dispatchEvent(new window.Event('desk-sidebar-pip')); } catch (e) { /* 通知できなくても小窓は開く */ }
+  }
+
+  function restoreFromPip() {
+    if (pipRestoring) return;
+    pipRestoring = true;
+    savePipSize();
+    stopPipBodyWatch();
+    const node = aside;
+    if (node && pipPlaceholder && pipPlaceholder.parentNode) {
+      pipPlaceholder.parentNode.insertBefore(node, pipPlaceholder);
+      pipPlaceholder.remove();
+    } else if (node && node.ownerDocument !== document) {
+      const host = document.body;
+      if (node.classList.contains('ga-menu')) {
+        const layout = document.getElementById('ga-layout');
+        if (layout) layout.insertBefore(node, layout.firstChild);
+        else host.appendChild(node);
+      } else if (node.classList.contains('est-sidebar')) {
+        const shell = document.querySelector('.est-shell');
+        if (shell) shell.insertBefore(node, shell.firstChild);
+        else host.appendChild(node);
+      } else {
+        const main = document.querySelector('body > main');
+        if (main) host.insertBefore(node, main);
+        else host.appendChild(node);
+      }
+    }
+    pipPlaceholder = null;
+    pipWin = null;
+    uninstallLookupBridge();
+    notifyPip();
+    aside = node || findMenu();
+    if (aside) {
+      aside.classList.add('sidebar-float-window');
+      applyDetached(readRaw());
+      bindChromeEvents();
+      ensurePipButton();
+    }
+    document.body.classList.add('sidebar-floating');
+    pipRestoring = false;
+    focusSoon(document.getElementById('sidebar-float-dock'));
+  }
+
+  function closePipToFloat() {
+    const win = pipWin;
+    restoreFromPip();
+    if (win && win.closed !== true) {
+      try { win.close(); } catch (e) { /* 閉じられなくてもメニューは戻す */ }
+    }
+  }
+
+  function mountPip(win) {
+    if (!aside || !win) return;
+    pipWin = win;
+    installLookupBridge();
+    preparePipDocument(win);
+    bindPipDocument(win);
+    pipPlaceholder = document.createComment('sidebar-pip');
+    aside.parentNode.insertBefore(pipPlaceholder, aside);
+    win.document.body.appendChild(aside);
+    startPipBodyWatch();
+    applyDetached(readRaw());
+    const onGone = () => {
+      if (pipRestoring) return;
+      if (pipWin !== win) return;
+      restoreFromPip();
+    };
+    win.addEventListener('pagehide', onGone);
+    win.addEventListener('resize', savePipSize);
+    notifyPip();
+    if (typeof window.deskNavSync === 'function') window.deskNavSync();
+    focusSoon(aside.querySelector('#sidebar-float-dock'));
+    try { win.focus(); } catch (e) { /* フォーカスできなくても表示する */ }
+  }
+
+  async function openPip() {
+    if (!pipSupported() || pipOpening || pipOpen()) return;
+    if (!document.body.classList.contains('sidebar-floating')) return;
+    pipOpening = true;
+    try {
+      const size = readPipSize();
+      const win = await window.documentPictureInPicture.requestWindow({ width: size.width, height: size.height });
+      if (!win || win.closed === true) return;
+      mountPip(win);
+    } catch (e) {
+      /* 小窓を開けなくても浮いた窓はそのまま使える */
+    } finally {
+      pipOpening = false;
+    }
+  }
+
   function sync() {
+    if (pipOpen()) {
+      wrapNavSync();
+      ensureChrome();
+      bindChromeEvents();
+      watchMenu();
+      syncPipBodyClass();
+      return;
+    }
     aside = findMenu();
     if (!aside) return;
     wrapNavSync();
@@ -478,6 +846,7 @@
   window.deskSidebarFloatSync = sync;
   window.deskSidebarFloatState = readRaw;
   window.deskSidebarFloatVersion = VERSION;
+  window.deskSidebarPipWindow = null;
   window.addEventListener('resize', onResize);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', sync);
   else sync();
