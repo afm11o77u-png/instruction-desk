@@ -247,7 +247,7 @@ function checkedValues(boxes) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_invoice_confirm'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_barcode_transfer_move'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_invoice_page'))
   assert.ok(HTML_RAW.includes('/workspace-switcher.css?v=20270101_ui_fonts'))
   assert.ok(HTML_RAW.includes('/workspace-switcher.js?v=20270101_sidebar_pip2'))

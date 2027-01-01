@@ -149,7 +149,7 @@ async function testOtherRoles() {
   assert.ok(html.includes('/account.js?v=20270101_labeldesk_perm'))
   assert.ok(!html.includes('desksettings'))
   assert.ok(!html.includes('管理メニュー'))
-  assert.ok(html.includes('/app.js?v=20270101_floor_delay'))
+  assert.ok(html.includes('/app.js?v=20270101_barcode_issue_bar'))
   await testFloor2MenuAndDesk()
   await testOtherRoles()
   console.log('ok')

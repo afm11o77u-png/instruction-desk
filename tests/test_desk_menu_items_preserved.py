@@ -98,7 +98,7 @@ RENTAL_ITEMS = [
     ('概要', 'data-tab="home"'),
     ('着用者一覧', 'data-tab="wearers_roster"'),
     ('バーコード発行', 'data-tab="uniforms"'),
-    ('異動一覧', 'data-tab="transfers"'),
+    ('異動処理', 'data-tab="transfers"'),
     ('料金・請求', 'data-tab="rental_fees"'),
 ]
 
