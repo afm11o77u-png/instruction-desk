@@ -42,15 +42,89 @@ def _customer_row(path, cid):
         return profile
 
 
+def covering_staff_ids(org, node):
+    ancestors = {node['id']}
+    parent = node.get('parent_id')
+    byid = {n['id']: n for n in org['nodes']}
+    while parent:
+        ancestors.add(parent)
+        parent = (byid.get(parent) or {}).get('parent_id')
+    return sorted({s['user_id'] for s in org.get('staff_scopes') or [] if s.get('node_id') in ancestors})
+
+
+def _company_sites(org, company):
+    return [n for n in org['nodes'] if n['kind'] == 'site' and n.get('customer_id') == company.get('customer_id')]
+
+
+def set_node_staff(org, node, wanted, allowed_staff):
+    """①と同じ staff_scopes に、この会社／拠点の管理担当を書く。"""
+    if not isinstance(wanted, list) or any(type(x) is not int for x in wanted) or len(set(wanted)) != len(wanted):
+        raise ValueError('担当者を確認してください。')
+    if any(uid not in allowed_staff for uid in wanted):
+        raise ValueError('担当者を確認してください。')
+    wanted_ids = set(wanted)
+    current = set(covering_staff_ids(org, node))
+    byid = {n['id']: n for n in org['nodes']}
+    company = node if node['kind'] == 'company' else None
+    parent = node
+    while parent and parent.get('kind') != 'company':
+        parent = byid.get(parent.get('parent_id'))
+    company = parent
+    scopes = list(org.get('staff_scopes') or [])
+
+    for uid in sorted(current - wanted_ids):
+        next_scopes = []
+        for scope in scopes:
+            if scope['user_id'] != uid:
+                next_scopes.append(scope)
+                continue
+            covered = organizations.descendant_ids(org, [scope['node_id']])
+            if node['id'] not in covered:
+                next_scopes.append(scope)
+                continue
+            if scope['node_id'] == node['id']:
+                continue
+            # 上位の担当範囲からこの拠点だけ外す
+            remain = []
+            if company:
+                for site in _company_sites(org, company):
+                    if site['id'] != node['id'] and site['id'] in covered:
+                        remain.append(site['id'])
+                if node['kind'] != 'company' and organizations.personnel_enabled(org, company) and company['id'] in covered and company['id'] != node['id']:
+                    remain.append(company['id'])
+            for nid in remain:
+                next_scopes.append(dict(user_id=uid, node_id=nid))
+        scopes = next_scopes
+    for uid in sorted(wanted_ids - current):
+        scopes.append(dict(user_id=uid, node_id=node['id']))
+    # 重複を除く
+    seen = set()
+    cleaned = []
+    for scope in scopes:
+        key = (scope['user_id'], scope['node_id'])
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(dict(user_id=scope['user_id'], node_id=scope['node_id']))
+    org['staff_scopes'] = cleaned
+    settings = [s for s in (org.get('staff_scope_settings') or []) if not (s.get('customer_id') == node.get('customer_id') and s.get('user_id') in (current | wanted_ids))]
+    for uid in sorted(wanted_ids | current):
+        settings.append(dict(user_id=uid, customer_id=node['customer_id']))
+    org['staff_scope_settings'] = settings
+    return covering_staff_ids(org, node)
+
+
 def load(c, path, cid, data=None):
     org = organizations.read(c)
     customer = _customer_row(path, cid)
     nodes = [n for n in org['nodes'] if n.get('customer_id') == cid and n['kind'] in ('company', 'site')]
+    staff = {n['id']: covering_staff_ids(org, n) for n in nodes}
     return dict(
         customer=customer,
         nodes=nodes,
         orgVersion=org['version'],
         customerUpdatedAt=customer['updatedAt'],
+        staffByNode=staff,
     )
 
 
@@ -189,6 +263,8 @@ def save(c, path, d, user, cid, data):
         node['memo'] = memo
         if company_is_destination(org['nodes'], cid):
             _apply_delivery_fields(node, d)
+        if 'staffUserIds' in d:
+            set_node_staff(org, node, d.get('staffUserIds') or [], {x['id'] for x in data.get('organizationStaff', data['staff'])})
         organizations.save(c, org, d['orgVersion'], {x['id'] for x in data['customers']}, {x['id'] for x in data.get('organizationStaff', data['staff'])}, user)
     else:
         node['name'] = official
@@ -203,8 +279,11 @@ def save(c, path, d, user, cid, data):
         node['memo'] = memo
         _apply_site_slip_and_barcode(node, d)
         _apply_delivery_fields(node, d)
+        if 'staffUserIds' in d:
+            set_node_staff(org, node, d.get('staffUserIds') or [], {x['id'] for x in data.get('organizationStaff', data['staff'])})
         organizations.save(c, org, d['orgVersion'], {x['id'] for x in data['customers']}, {x['id'] for x in data.get('organizationStaff', data['staff'])}, user)
-    return load(c, path, cid)
+    result = load(c, path, cid)
+    return result
 
 
 def _delivery_label(node):

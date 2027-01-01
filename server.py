@@ -16,6 +16,7 @@ import picking_merge_queue
 import placement
 import split_backup
 import shipping
+import shipment_org
 import names
 import name_source
 import size_sheets
@@ -52,7 +53,7 @@ RENTAL_DB = DATA / 'rental.sqlite3'
 CLEANING_SORT_DB = DATA / 'cleaning_sort.sqlite3'
 INBOUND_OUTBOUND_DB = DATA / 'inbound_outbound.sqlite3'
 VIEW_AS_HTML_INJECT = '<link rel="stylesheet" href="/view-as.css"><script src="/view-as-banner.js"></script>'
-REQUEST_WEB_ASSET_VERSION = '20261231_import_contract_changes'
+REQUEST_WEB_ASSET_VERSION = '20270101_site_staff'
 REQUEST_WEB_VERSIONED_ASSETS = (
     'request-web.css',
     'request-web.js',
@@ -87,7 +88,7 @@ def inject_request_web_asset_versions(html_bytes):
         return html_bytes
     import re
     for name in REQUEST_WEB_VERSIONED_ASSETS:
-        version = '20270101_ui_fonts' if name == 'request-web.css' else REQUEST_WEB_ASSET_VERSION
+        version = '20270101_site_staff' if name in ('request-web.css', 'request-web.js') else REQUEST_WEB_ASSET_VERSION
         text = re.sub(
             rf'(/{re.escape(name)})(?:\?v=[^"\']*)?',
             rf'\1?v={version}',
@@ -2351,6 +2352,18 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             return self.reply(200,rows)
         if path in ('/api/shipments/xlsx','/api/shipment-list/xlsx','/api/shipment-contract/xlsx'):
             with connect() as c: result=shipping.export_book(self, c)
+            return self.reply(*result)
+        if path=='/api/shipment-org/xlsx':
+            with connect() as c: result=shipment_org.export_book(self, c, STOCK_DB)
+            return self.reply(*result)
+        if path in ('/api/shipment-org','/api/shipment-org/options'):
+            with connect() as c:
+                result=shipment_org.search(self, c, STOCK_DB) if path=='/api/shipment-org' else shipment_org.options(self, c, STOCK_DB)
+            return self.reply(*result)
+        if path=='/api/shipment-org/barcode':
+            from urllib.parse import parse_qs, urlparse
+            code=(parse_qs(urlparse(self.path).query).get('code') or [''])[0]
+            with connect() as c: result=shipment_org.lookup_barcode(self, c, RENTAL_DB, STOCK_DB, code)
             return self.reply(*result)
         if path in ('/api/shipments','/api/shipments/options','/api/shipment-list','/api/shipment-list/options','/api/shipment-contract','/api/shipment-contract/options'):
             with connect() as c:
