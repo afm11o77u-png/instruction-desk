@@ -241,14 +241,15 @@ class CarryStockTest(unittest.TestCase):
         self._save_linked(day, key, 1)
         code, denied_floor = self.handle(FLOOR, '/api/picking/carry-outbound/preview', {'date': day, 'keys': [key]})
         self.assertEqual(code, 403)
-        code, denied_sales = self.handle(SALES, '/api/picking/carry-outbound/preview', {'date': day, 'keys': [key]})
-        self.assertEqual(code, 403)
+        code, sales_preview = self.handle(SALES, '/api/picking/carry-outbound/preview', {'date': day, 'keys': [key]})
+        self.assertEqual(code, 200)
+        self.assertTrue(sales_preview['lines'])
         code, ok_owner = self.handle(OWNER, '/api/picking/carry-day', {'date': day})
         self.assertEqual(code, 200)
         self.assertTrue(ok_owner['canOutbound'])
         code, sales_list = self.handle(SALES, '/api/picking/carry-day', {'date': day})
         self.assertEqual(code, 200)
-        self.assertFalse(sales_list['canOutbound'])
+        self.assertTrue(sales_list['canOutbound'])
         code, admin_ok = self.handle(ADMIN, '/api/picking/carry-outbound/preview', {'date': day, 'keys': [key]})
         self.assertEqual(code, 200)
 
@@ -388,7 +389,7 @@ class CarryStockTest(unittest.TestCase):
             'lines': [{'key': key, 'locationId': line['locationId'], 'fingerprint': line['fingerprint']}],
         })
         self.desk.commit()
-        code, denied = self.handle(SALES, '/api/picking/carry-outbound/undo', {'date': day, 'key': key})
+        code, denied = self.handle(FLOOR, '/api/picking/carry-outbound/undo', {'date': day, 'key': key})
         self.assertEqual(code, 403)
         code, undone = self.handle(OWNER, '/api/picking/carry-outbound/undo', {'date': day, 'key': key})
         self.assertEqual(code, 200)
@@ -412,6 +413,72 @@ class CarryStockTest(unittest.TestCase):
         self.assertEqual(code, 200)
         self.desk.commit()
         self.assertEqual(stock.current_qty_for_target(self.stock, self.cp_id, 'M', self.loc_a, '新品'), before - 1)
+
+    def test_sales_outbound_records_login_on_carry_and_stock(self):
+        day = '2026-12-21'
+        key = 'carry:2026-12-21:ffffffffffff'
+        self._save_linked(day, key, 1)
+        code, preview = self.handle(SALES, '/api/picking/carry-outbound/preview', {'date': day, 'keys': [key]})
+        self.assertEqual(code, 200)
+        line = preview['lines'][0]
+        code, result = self.handle(SALES, '/api/picking/carry-outbound', {
+            'date': day,
+            'lines': [{'key': key, 'locationId': line['locationId'], 'fingerprint': line['fingerprint']}],
+        })
+        self.assertEqual(code, 200)
+        self.desk.commit()
+        rec = self.desk.execute(
+            'SELECT by_name, at, undone FROM carry_outbounds WHERE day=? AND row_key=?',
+            (day, key),
+        ).fetchone()
+        self.assertEqual(rec['by_name'], 'sales')
+        self.assertTrue(rec['at'])
+        self.assertEqual(rec['undone'], 0)
+        batch = self.stock.execute(
+            'SELECT actor_name FROM move_batches WHERE id=?',
+            (result['rows'][0]['batchId'],),
+        ).fetchone()
+        self.assertEqual(batch['actor_name'], 'sales')
+        actors = {
+            r['actor_name']
+            for r in self.stock.execute(
+                'SELECT actor_name FROM moves WHERE move_batch_id=?',
+                (result['rows'][0]['batchId'],),
+            )
+        }
+        self.assertEqual(actors, {'sales'})
+        code, listed = self.handle(SALES, '/api/picking/carry-day', {'date': day})
+        row = next(r for r in listed['manual'] if r['key'] == key)
+        self.assertTrue(row['outbound'])
+        self.assertEqual(row['outboundBy'], 'sales')
+        self.assertEqual(row['outboundAt'], rec['at'])
+        code, undone = self.handle(SALES, '/api/picking/carry-outbound/undo', {'date': day, 'key': key})
+        self.assertEqual(code, 200)
+        self.desk.commit()
+        after = self.desk.execute(
+            'SELECT by_name, at, undone, undo_by, undo_at FROM carry_outbounds WHERE day=? AND row_key=?',
+            (day, key),
+        ).fetchone()
+        self.assertEqual(after['by_name'], 'sales')
+        self.assertEqual(after['at'], rec['at'])
+        self.assertEqual(after['undone'], 1)
+        self.assertEqual(after['undo_by'], 'sales')
+        self.assertTrue(after['undo_at'])
+        void_actors = {
+            r['actor_name']
+            for r in self.stock.execute("SELECT actor_name FROM moves WHERE kind='move_void'")
+        }
+        self.assertEqual(void_actors, {'sales'})
+        code, listed = self.handle(SALES, '/api/picking/carry-day', {'date': day})
+        row = next(r for r in listed['manual'] if r['key'] == key)
+        self.assertFalse(row['outbound'])
+        self.assertEqual(row['undoBy'], 'sales')
+        self.assertEqual(row['undoAt'], after['undo_at'])
+        code, denied = self.handle(FLOOR, '/api/picking/carry-outbound', {
+            'date': day,
+            'lines': [{'key': key, 'locationId': line['locationId'], 'fingerprint': line['fingerprint']}],
+        })
+        self.assertEqual(code, 403)
 
 
 if __name__ == '__main__':

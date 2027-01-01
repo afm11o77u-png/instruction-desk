@@ -58,13 +58,26 @@ def _user_dict(user):
     return {k: user[k] for k in user.keys()}
 
 
-def can_outbound(user):
-    from auth import has_owner_power, stock_can_write
+def can_view_carry_out(user):
+    """一覧・出庫画面を見られる人。営業・主管理者・管理者。"""
+    from auth import has_owner_power
     user = _user_dict(user)
     if not user:
         return False
-    listed = user['role'] in ('owner', 'sales') or has_owner_power(user)
-    return listed and stock_can_write(user)
+    return user['role'] in ('owner', 'sales') or has_owner_power(user)
+
+
+def can_outbound(user):
+    """出庫と出庫取り消し。一覧・出庫を見られる人と同じ。在庫の編集権限は不要。"""
+    return can_view_carry_out(user)
+
+
+def _login_name(user):
+    user = _user_dict(user) or {}
+    name = str(user.get('login') or user.get('name') or '').strip()
+    if not name:
+        raise ValueError('操作したユーザーを記録できません。')
+    return name
 
 
 def _int_id(value):
@@ -232,13 +245,25 @@ def outbound_records(c, day):
     }
 
 
+def outbound_history(c, day):
+    return {
+        r['row_key']: dict(r)
+        for r in c.execute('SELECT * FROM carry_outbounds WHERE day=?', (day,))
+    }
+
+
 def annotate_row(row, records):
     rec = records.get(row.get('key') or '')
+    active = bool(rec) and not rec.get('undone')
     linked = bool(_int_id(row.get('customerProductId')))
     row['stockLinked'] = linked
-    row['outbound'] = bool(rec)
-    row['outboundBatchId'] = rec['batch_id'] if rec else None
-    row['canSelectOutbound'] = linked and not rec
+    row['outbound'] = active
+    row['outboundBatchId'] = rec['batch_id'] if active else None
+    row['outboundBy'] = (rec.get('by_name') or '') if active else ''
+    row['outboundAt'] = (rec.get('at') or '') if active else ''
+    row['undoBy'] = (rec.get('undo_by') or '') if rec and rec.get('undone') else ''
+    row['undoAt'] = (rec.get('undo_at') or '') if rec and rec.get('undone') else ''
+    row['canSelectOutbound'] = linked and not active
     return row
 
 
@@ -382,7 +407,7 @@ def _plan_line(stock_c, row, location_id=None):
 
 def preview_outbound(c, user, body):
     if not can_outbound(user):
-        return 403, {'error': '在庫から減らす操作は、出力を使える人で、かつ在庫を更新できる人だけです。'}
+        return 403, {'error': '在庫から減らす操作は、一覧・出庫を見られる人だけです。'}
     day = str((body or {}).get('date') or '').strip()
     try:
         date.fromisoformat(day)
@@ -466,7 +491,7 @@ def _nonce_for(c, day, keys):
 
 def register_outbound_rows(c, user, body):
     if not can_outbound(user):
-        return 403, {'error': '在庫から減らす操作は、出力を使える人で、かつ在庫を更新できる人だけです。'}
+        return 403, {'error': '在庫から減らす操作は、一覧・出庫を見られる人だけです。'}
     day = str((body or {}).get('date') or '').strip()
     try:
         date.fromisoformat(day)
@@ -516,7 +541,7 @@ def register_outbound_rows(c, user, body):
                 line = members[0][1]
                 payload = {
                     '_canWrite': True,
-                    '_actor': {'id': _user_dict(user).get('id'), 'name': _user_dict(user).get('name')},
+                    '_actor': {'id': _user_dict(user).get('id'), 'name': _login_name(user)},
                     'token': _token_for(day, keys, _nonce_for(c, day, keys)),
                     'customerProductId': line['customerProductId'],
                     'size': line['size'],
@@ -540,15 +565,17 @@ def register_outbound_rows(c, user, body):
                 batch_id = result.get('batchId')
                 for key, line, _raw in members:
                     c.execute(
-                        '''INSERT INTO carry_outbounds(day,row_key,batch_id,location_id,at,by_name,undone)
-                           VALUES(?,?,?,?,?,?,0)
+                        '''INSERT INTO carry_outbounds(day,row_key,batch_id,location_id,at,by_name,undone,undo_by,undo_at)
+                           VALUES(?,?,?,?,?,?,0,'','')
                            ON CONFLICT(day,row_key) DO UPDATE SET
                              batch_id=excluded.batch_id,
                              location_id=excluded.location_id,
                              at=excluded.at,
                              by_name=excluded.by_name,
-                             undone=0''',
-                        (day, key, batch_id, line['locationId'], now, _user_dict(user).get('name') or ''),
+                             undone=0,
+                             undo_by='',
+                             undo_at='' ''',
+                        (day, key, batch_id, line['locationId'], now, _login_name(user)),
                     )
                     results.append({
                         'key': key,
@@ -602,7 +629,7 @@ def undo_outbound(c, user, body):
                     continue
                 stock.correct_history_move(stock_c, {
                     '_canWrite': True,
-                    '_actor': {'id': _user_dict(user).get('id'), 'name': _user_dict(user).get('name')},
+                    '_actor': {'id': _user_dict(user).get('id'), 'name': _login_name(user)},
                     'moveId': move['id'],
                     'reason': f'管理担当持込の出庫取り消し {day}',
                     'businessOn': day,
@@ -614,8 +641,8 @@ def undo_outbound(c, user, body):
     now = datetime.now().isoformat(timespec='seconds')
     for row_key in keys:
         c.execute(
-            'UPDATE carry_outbounds SET undone=1, at=?, by_name=? WHERE day=? AND row_key=?',
-            (now, _user_dict(user).get('name') or '', day, row_key),
+            'UPDATE carry_outbounds SET undone=1, undo_at=?, undo_by=? WHERE day=? AND row_key=?',
+            (now, _login_name(user), day, row_key),
         )
     from auth import log
     log(c, user, '管理担当持込：出庫取り消し', day)

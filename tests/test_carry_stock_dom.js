@@ -130,7 +130,11 @@ async function bootPicking(user, carry = 'in') {
             canOutbound: true,
             printedAt: '',
             sources: [],
-            manual: [{ key: 'carry:2026-12-20:aaaaaaaaaaaa', customer: 'ダミー商事', name: 'ダミー上着', maker: '仕入先', sku: 'MK-01', size: 'M', condition: '新品', quantity: 1, note: '', stockLinked: true, canSelectOutbound: true, outbound: false }],
+            manual: [
+              { key: 'carry:2026-12-20:aaaaaaaaaaaa', customer: 'ダミー商事', name: 'ダミー上着', maker: '仕入先', sku: 'MK-01', size: 'M', condition: '新品', quantity: 1, note: '', stockLinked: true, canSelectOutbound: true, outbound: false },
+              { key: 'carry:2026-12-20:bbbbbbbbbbbb', customer: 'ダミー商事', name: 'ダミー上着', maker: '仕入先', sku: 'MK-01', size: 'M', condition: '新品', quantity: 1, note: '', stockLinked: true, canSelectOutbound: false, outbound: true, outboundBy: 'sales', outboundAt: '2026-12-20T10:00:00' },
+              { key: 'carry:2026-12-20:cccccccccccc', customer: 'ダミー商事', name: 'ダミー上着', maker: '仕入先', sku: 'MK-01', size: 'L', condition: '新品', quantity: 1, note: '', stockLinked: true, canSelectOutbound: true, outbound: false, undoBy: 'sales', undoAt: '2026-12-20T11:00:00' },
+            ],
           })
         }
         if (pathName === '/api/picking/carry-outbound/preview') {
@@ -214,6 +218,17 @@ async function testPickerCascade() {
   assert.strictEqual(window.document.querySelector('#carryinrows').textContent.includes('ダミー仕入先'), true)
 }
 
+async function testSalesSeesOutboundAndActor() {
+  const { window } = await bootPicking(dummyUser('sales'), 'out')
+  const button = window.document.getElementById('carryoutbound')
+  assert.ok(button)
+  assert.strictEqual(button.hidden, false)
+  const text = window.document.getElementById('carryoutlist').textContent
+  assert.ok(text.includes('出庫済　sales　2026-12-20T10:00:00'))
+  assert.ok(text.includes('未出庫　取消　sales　2026-12-20T11:00:00'))
+  assert.ok(window.document.querySelector('[data-carry-undo]'))
+}
+
 async function testLocationChangeDoesNotReopenDialog() {
   const { window, errors } = await bootPicking(dummyUser('owner', { manage: 1 }), 'out')
   window.document.querySelector('#carryoutlist [data-carry-out]').checked = true
@@ -239,13 +254,14 @@ async function testUnknownBarcodeDoesNotAddRow() {
 }
 
 ;(async () => {
-  assert.ok(PICKING.includes('/picking.js?v=20270101_carry_undo'))
-  assert.ok(!PICKING.includes('/picking.js?v=20270101_carry_stock'))
+  assert.ok(PICKING.includes('/picking.js?v=20270101_carry_actor'))
+  assert.ok(!PICKING.includes('/picking.js?v=20270101_carry_undo'))
   assert.ok(PICKING.includes('/picking.css?v=20270101_carry_stock'))
   assert.ok(!PICKING.includes('/picking.js?v=20261126_route'))
   await testMenuSplit()
   await testPickerCascade()
   await testUnknownBarcodeDoesNotAddRow()
+  await testSalesSeesOutboundAndActor()
   await testLocationChangeDoesNotReopenDialog()
   console.log('ok')
 })().catch((err) => {

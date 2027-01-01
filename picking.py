@@ -26,10 +26,14 @@ def initialize(c):
     c.execute('CREATE TABLE IF NOT EXISTS carry_inputs (day TEXT PRIMARY KEY, version INTEGER NOT NULL, payload TEXT NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS carry_checks (day TEXT NOT NULL, row_key TEXT NOT NULL, checked INTEGER NOT NULL, PRIMARY KEY(day, row_key))')
     c.execute('CREATE TABLE IF NOT EXISTS carry_prints (day TEXT PRIMARY KEY, at TEXT NOT NULL, by_name TEXT NOT NULL)')
-    c.execute('CREATE TABLE IF NOT EXISTS carry_outbounds (day TEXT NOT NULL, row_key TEXT NOT NULL, batch_id INTEGER NOT NULL, location_id INTEGER, at TEXT NOT NULL, by_name TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(day, row_key))')
+    c.execute('CREATE TABLE IF NOT EXISTS carry_outbounds (day TEXT NOT NULL, row_key TEXT NOT NULL, batch_id INTEGER NOT NULL, location_id INTEGER, at TEXT NOT NULL, by_name TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0, undo_by TEXT NOT NULL DEFAULT \'\', undo_at TEXT NOT NULL DEFAULT \'\', PRIMARY KEY(day, row_key))')
     cols={r[1] for r in c.execute('PRAGMA table_info(carry_outbounds)')}
     if 'undone' not in cols:
         c.execute('ALTER TABLE carry_outbounds ADD COLUMN undone INTEGER NOT NULL DEFAULT 0')
+    if 'undo_by' not in cols:
+        c.execute("ALTER TABLE carry_outbounds ADD COLUMN undo_by TEXT NOT NULL DEFAULT ''")
+    if 'undo_at' not in cols:
+        c.execute("ALTER TABLE carry_outbounds ADD COLUMN undo_at TEXT NOT NULL DEFAULT ''")
 
 def _owner_like(u):
     from auth import has_owner_power
@@ -198,7 +202,7 @@ def _carry_outbound_keys(c, day):
 
 def _annotate_carry_rows(c, day, rows):
     import carry_stock
-    records=carry_stock.outbound_records(c, day)
+    records=carry_stock.outbound_history(c, day)
     return [carry_stock.annotate_row(dict(r), records) for r in rows or []]
 
 def carry_input(c,u,path,d):
@@ -1150,7 +1154,7 @@ def handle(h,c,path,d,can_access):
         manual=carry_manual(c,day,True)
         for item in manual: item['checked']=item.get('key') in marks
         import carry_stock
-        records=carry_stock.outbound_records(c, day)
+        records=carry_stock.outbound_history(c, day)
         for source in sources:
             source['rows']=[carry_stock.annotate_row(row, records) for row in source.get('rows') or []]
         manual=[carry_stock.annotate_row(item, records) for item in manual]
