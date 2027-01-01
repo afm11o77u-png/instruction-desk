@@ -16,6 +16,7 @@
   let compareSeq = 0;
   let counts = { unconfirmed_inbound: 0, unconfirmed_outbound: 0 };
   let historyRows = [];
+  let unconfirmedOutboundRows = [];
   let inboundCategory = '';
   let inboundScope = emptyScope();
   let outboundScope = emptyScope();
@@ -309,6 +310,11 @@
     if (popup) popup.hidden = true;
   }
 
+  function closeUnconfirmedOutboundPopup() {
+    const popup = $('#cs-unconfirmed-outbound-popup');
+    if (popup) popup.hidden = true;
+  }
+
   function batchFromPendingRow(row) {
     return {
       customer_id: Number(row.dataset.pendingCustomerId),
@@ -530,6 +536,69 @@
     if (!node) return;
     node.textContent = text || '';
     node.hidden = !text;
+  }
+
+  function showUnconfirmedOutboundMessage(text) {
+    const node = $('#cs-unconfirmed-outbound-message');
+    if (!node) return;
+    node.textContent = text || '';
+    node.hidden = !text;
+  }
+
+  function outboundDateOf(row) {
+    return String((row && row.recorded_at) || '').slice(0, 10);
+  }
+
+  function unconfirmedOutboundList(rows) {
+    return (rows || []).filter((row) => (
+      row
+      && row.direction === '出荷'
+      && !row.confirmed
+      && row.confirmation_id == null
+      && !row.cancelled
+    )).slice().sort((a, b) => {
+      const customer = String(a.customer_name || '').localeCompare(String(b.customer_name || ''), 'ja');
+      if (customer) return customer;
+      const date = outboundDateOf(b).localeCompare(outboundDateOf(a));
+      if (date) return date;
+      return Number(b.id || 0) - Number(a.id || 0);
+    });
+  }
+
+  function renderUnconfirmedOutboundPopup() {
+    const body = $('#cs-unconfirmed-outbound-rows');
+    const empty = $('#cs-unconfirmed-outbound-empty');
+    if (!body || !empty) return;
+    body.innerHTML = unconfirmedOutboundRows.map((row) => (
+      '<tr>'
+      + '<td>' + esc(row.barcode) + '</td>'
+      + '<td>' + esc(row.customer_name || '—') + '</td>'
+      + '<td>' + esc(siteLabel(row.site_name)) + '</td>'
+      + '<td>' + esc(row.department || '') + '</td>'
+      + '<td>' + esc(row.product_name || '—') + '</td>'
+      + '<td>' + esc(row.size || '—') + '</td>'
+      + '<td>' + esc(outboundDateOf(row) || '—') + '</td>'
+      + '<td class="cs-history-action">'
+      + (outboundDeletable(row) ? '<button type="button" data-cancel-id="' + esc(row.id) + '">出荷取消</button>' : '')
+      + '</td>'
+      + '</tr>'
+    )).join('');
+    fillCellTitles(body);
+    empty.hidden = !!unconfirmedOutboundRows.length;
+  }
+
+  function applyUnconfirmedOutboundRows(rows) {
+    unconfirmedOutboundRows = unconfirmedOutboundList(rows);
+    const popup = $('#cs-unconfirmed-outbound-popup');
+    if (popup && !popup.hidden) renderUnconfirmedOutboundPopup();
+  }
+
+  async function loadUnconfirmedOutboundPopup() {
+    const data = await api('/api/cleaning-sort/history');
+    applyCounts(data);
+    applyUnconfirmedOutboundRows(data.rows || []);
+    renderUnconfirmedOutboundPopup();
+    return data;
   }
 
   function renderPendingInbound() {
@@ -776,6 +845,7 @@
     const data = await api('/api/cleaning-sort/history');
     applyCounts(data);
     renderHistory(data.rows || []);
+    applyUnconfirmedOutboundRows(data.rows || []);
   }
 
   async function loadConfirmations() {
@@ -832,6 +902,9 @@
         applySession(row);
         showResult(row);
         prependHistory(row);
+        if (OUTBOUND_PAGE && $('#cs-unconfirmed-outbound-popup') && !$('#cs-unconfirmed-outbound-popup').hidden) {
+          await loadUnconfirmedOutboundPopup();
+        }
         if (row.duplicate) {
           showMessage(PAGE_DIRECTION + 'はすでに未確定で格納されています。', 'ok');
         } else {
@@ -1049,6 +1122,37 @@
       pendingSearch.addEventListener('input', () => renderPendingInbound());
     }
 
+    if ($('#cs-count') && OUTBOUND_PAGE) {
+      $('#cs-count').addEventListener('click', async () => {
+        const popup = $('#cs-unconfirmed-outbound-popup');
+        if (!popup) return;
+        showUnconfirmedOutboundMessage('');
+        try {
+          await loadUnconfirmedOutboundPopup();
+          popup.hidden = false;
+        } catch (error) {
+          showMessage(error.message, 'bad');
+        }
+      });
+    }
+    if ($('#cs-unconfirmed-outbound-close')) {
+      $('#cs-unconfirmed-outbound-close').addEventListener('click', () => {
+        closeUnconfirmedOutboundPopup();
+        if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
+      });
+    }
+    if ($('#cs-unconfirmed-outbound-popup')) {
+      $('#cs-unconfirmed-outbound-popup').addEventListener('click', (event) => {
+        if (event.target === $('#cs-unconfirmed-outbound-popup')) {
+          closeUnconfirmedOutboundPopup();
+          if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
+          return;
+        }
+        const button = event.target.closest('[data-cancel-id]');
+        if (button) cancelRecord(button, 'この出荷を取り消しますか？');
+      });
+    }
+
     if ($('#cs-outbound-barcodes-open')) {
       $('#cs-outbound-barcodes-open').addEventListener('click', () => {
         const popup = $('#cs-outbound-barcodes-popup');
@@ -1099,6 +1203,7 @@
           });
           applyCounts(result);
           renderHistory(result.rows || []);
+          applyUnconfirmedOutboundRows(result.rows || []);
           showMatchMessage('確定しました。納品日 ' + (result.confirmation && result.confirmation.delivery_date || ''), 'ok');
           pendingCustomerFilter = null;
           await loadConfirmations();
@@ -1207,9 +1312,13 @@
       await loadHistory();
       refreshPendingInbound();
       await loadOutboundCompare();
+      if ($('#cs-unconfirmed-outbound-popup') && !$('#cs-unconfirmed-outbound-popup').hidden) {
+        renderUnconfirmedOutboundPopup();
+      }
     } catch (error) {
       showMessage(error.message, 'bad');
       showOutboundBarcodeMessage(error.message);
+      showUnconfirmedOutboundMessage(error.message);
     }
   }
 
@@ -1219,6 +1328,14 @@
       if (button) cancelRecord(button, 'この記録を取り消しますか？');
     });
   }
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    const popup = $('#cs-unconfirmed-outbound-popup');
+    if (!popup || popup.hidden) return;
+    closeUnconfirmedOutboundPopup();
+    if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
+  });
 
   initRecordDate();
   initDeliveryDate();

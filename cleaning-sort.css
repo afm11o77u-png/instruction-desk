@@ -54,6 +54,7 @@ button:disabled,input:disabled{opacity:.5;cursor:default}
 .cs-category-card .cs-popup-list{min-height:0}
 .cs-category-card .cs-popup-list button.is-current{background:#2c2a27;color:#f7f5f1}
 .cs-popup-wide{width:min(560px,100%);max-height:min(520px,90vh)}
+.cs-popup-unconfirmed-outbound{width:min(760px,100%)}
 .cs-outbound-totals{margin:12px 0;font-weight:600}
 #cs-outbound-compare h3{margin:16px 0 10px;font-size:14px;font-weight:600}
 .cs-popup-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
@@ -65,6 +66,8 @@ button:disabled,input:disabled{opacity:.5;cursor:default}
 .cs-popup-list button:hover{background:#f3f0ea}
 .cs-popup-empty{margin:0;padding:12px;color:#6b655c}
 .cs-count{margin:12px 0 0;font-weight:600}
+button.cs-count{display:inline;padding:0;border:0;background:transparent;color:inherit;font:inherit;font-weight:600;text-align:left;text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+button.cs-count:hover{background:transparent}
 #cs-message,#cs-match-message,#ff-message{min-height:1.5em;white-space:pre-wrap}
 body.cs-inbound .cs-scan-card #cs-message,
 body.cs-outbound .cs-scan-card #cs-message,
@@ -174,6 +177,10 @@ body.cs-outbound .cs-history-table th:nth-child(5),
 }
 button.cs-confirm:disabled,#cs-confirm:disabled{background:#ddd8d0;border-color:#ddd8d0;color:#6b655c;opacity:1}
 .cs-cols-barcode th:nth-child(5){width:4.5em}
+.cs-cols-unconfirmed-outbound th:nth-child(1){width:6.5em}
+.cs-cols-unconfirmed-outbound th:nth-child(6){width:4.5em}
+.cs-cols-unconfirmed-outbound th:nth-child(7){width:7em}
+.cs-cols-unconfirmed-outbound th:nth-child(8){width:6.5em}
 .cs-cols-product th:nth-child(1){width:auto}
 .cs-cols-product th:nth-child(2),
 .cs-cols-product th:nth-child(3),
@@ -188,6 +195,14 @@ button.cs-confirm:disabled,#cs-confirm:disabled{background:#ddd8d0;border-color:
 .cs-pending-inbound-head h2{margin:0}
 .cs-pending-inbound-date,.cs-pending-inbound-search{display:flex;flex-direction:column;gap:6px;margin:0;max-width:220px;font-weight:600}
 .cs-pending-inbound-search input{padding:8px 10px;border:1px solid #cfc8bc;border-radius:3px}
+body.cs-outbound #cs-pending-inbound .cs-pending-inbound-head{display:flex;flex-direction:column;align-items:stretch;gap:6px;margin:0 0 10px}
+body.cs-outbound #cs-pending-inbound .cs-pending-inbound-filters{display:flex;flex-wrap:nowrap;align-items:center;gap:8px 10px;width:100%}
+body.cs-outbound #cs-pending-inbound .cs-pending-inbound-date,
+body.cs-outbound #cs-pending-inbound .cs-pending-inbound-search{display:flex;flex-direction:row;align-items:center;gap:4px;margin:0;max-width:none;font-size:12px;font-weight:600;line-height:1.2}
+body.cs-outbound #cs-pending-inbound .cs-pending-inbound-date{flex:0 0 auto}
+body.cs-outbound #cs-pending-inbound .cs-pending-inbound-search{flex:1 1 auto;min-width:0}
+body.cs-outbound #cs-pending-inbound .cs-pending-inbound-date input{width:11em;padding:2px 6px;font-size:12px;line-height:1.2}
+body.cs-outbound #cs-pending-inbound .cs-pending-inbound-search input{flex:1 1 auto;width:100%;min-width:0;padding:2px 6px;font-size:12px;line-height:1.2}
 .cs-confirm-bar{display:flex;flex-wrap:wrap;align-items:end;gap:8px 12px;margin:16px 0 0}
 .cs-confirm-bar .cs-delivery-date{margin:0}
 .cs-cols-pending th:nth-child(1),

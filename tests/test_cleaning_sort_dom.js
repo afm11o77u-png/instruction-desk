@@ -204,8 +204,8 @@ async function openPage(options = {}) {
   let matchHold = options.holdMatch
   const customers = options.customers || []
   const counts = {
-    unconfirmed_inbound: history.filter((row) => row.direction === '入荷').length,
-    unconfirmed_outbound: history.filter((row) => row.direction === '出荷').length,
+    unconfirmed_inbound: history.filter((row) => row.direction === '入荷' && !row.confirmed).length,
+    unconfirmed_outbound: history.filter((row) => row.direction === '出荷' && !row.confirmed).length,
   }
   const catalog = options.catalog || {
     UNIT001: { customer_id: 1, customer_name: '顧客A', wearer_name: '着用者A', employee_code: 'EMP01', product_name: '白衣', size: 'M', site_id: 'site1', site_name: '札幌店', department: '営業', category: 'レンタル' },
@@ -984,14 +984,14 @@ function mixedHistory() {
   assert.ok(HTML.indexOf('id="cs-department-clear"') < HTML.indexOf('id="cs-category-pick"'))
   assert.ok(HTML.includes('class="cs-category cs-category-end"'))
   assert.ok(!HTML.includes('cs-scope-clears'))
-  assert.ok(HTML.includes('/cleaning-sort.css?v=20270101_ui_fonts'))
-  assert.ok(OUTBOUND_HTML.includes('/cleaning-sort.css?v=20270101_outbound_products'))
+  assert.ok(HTML.includes('/cleaning-sort.css?v=20270102_unconfirmed_outbound'))
+  assert.ok(OUTBOUND_HTML.includes('/cleaning-sort.css?v=20270102_unconfirmed_outbound'))
   assert.ok(!HTML.includes('id="brandtitle"'))
   assert.ok(!OUTBOUND_HTML.includes('id="brandtitle"'))
   assert.ok(HTML.indexOf('data-workspace-switch') < HTML.indexOf('<nav class="cs-nav"'))
   assert.ok(OUTBOUND_HTML.indexOf('data-workspace-switch') < OUTBOUND_HTML.indexOf('<nav class="cs-nav"'))
-  assert.ok(HTML.includes('/cleaning-sort.js?v=20270102_outbound_cancel_label'))
-  assert.ok(OUTBOUND_HTML.includes('/cleaning-sort.js?v=20270102_outbound_cancel_label'))
+  assert.ok(HTML.includes('/cleaning-sort.js?v=20270102_unconfirmed_outbound'))
+  assert.ok(OUTBOUND_HTML.includes('/cleaning-sort.js?v=20270102_unconfirmed_outbound'))
   assert.ok(HTML.includes('class="cs-topbar"'))
   assert.ok(OUTBOUND_HTML.includes('class="cs-topbar"'))
   assert.ok(!HTML.includes('class="cs-sidebar"'))
@@ -1009,8 +1009,15 @@ function mixedHistory() {
   assert.ok(HTML.includes('入荷日'))
   assert.ok(OUTBOUND_HTML.includes('出荷日'))
   assert.ok(OUTBOUND_HTML.includes('id="cs-pending-inbound-date"'))
-  assert.ok(OUTBOUND_HTML.indexOf('id="cs-pending-inbound-title"') < OUTBOUND_HTML.indexOf('id="cs-pending-inbound-date"'))
+  assert.ok(OUTBOUND_HTML.includes('class="cs-pending-inbound-filters"'))
+  assert.ok(OUTBOUND_HTML.indexOf('id="cs-pending-inbound-title"') < OUTBOUND_HTML.indexOf('class="cs-pending-inbound-filters"'))
+  assert.ok(OUTBOUND_HTML.indexOf('class="cs-pending-inbound-filters"') < OUTBOUND_HTML.indexOf('id="cs-pending-inbound-date"'))
+  assert.ok(OUTBOUND_HTML.indexOf('id="cs-pending-inbound-date"') < OUTBOUND_HTML.indexOf('id="cs-pending-inbound-search"'))
   assert.ok(!HTML.includes('id="cs-pending-inbound-date"'))
+  assert.ok(HTML.includes('<p id="cs-count" class="cs-count">入荷: —</p>'))
+  assert.ok(OUTBOUND_HTML.includes('<button type="button" id="cs-count" class="cs-count">未確定の出荷: —</button>'))
+  assert.ok(OUTBOUND_HTML.includes('id="cs-unconfirmed-outbound-popup"'))
+  assert.ok(!HTML.includes('id="cs-unconfirmed-outbound-popup"'))
   assert.ok(HTML.includes('id="cs-record-date"'))
   assert.ok(OUTBOUND_HTML.includes('id="cs-record-date"'))
   assert.ok(HTML.indexOf('id="cs-record-date"') < HTML.indexOf('id="cs-record"'))
@@ -1035,6 +1042,10 @@ function mixedHistory() {
   assert.ok(CSS.includes('.cs-topbar:has(.cs-nav) .workspace-back{flex:0 0 auto}'))
   assert.ok(CSS.includes('.cs-nav{flex:1 1 100%;order:3}'))
   assert.ok(CSS.includes('.cs-count{margin:12px 0 0;font-weight:600}'))
+  assert.ok(CSS.includes('button.cs-count{display:inline;padding:0;border:0;background:transparent;'))
+  assert.ok(CSS.includes('body.cs-outbound #cs-pending-inbound .cs-pending-inbound-filters{display:flex;flex-wrap:nowrap;align-items:center;'))
+  assert.ok(CSS.includes('body.cs-outbound #cs-pending-inbound .cs-pending-inbound-search{flex:1 1 auto;min-width:0}'))
+  assert.ok(CSS.includes('body.cs-outbound #cs-pending-inbound .cs-pending-inbound-date input{width:11em;padding:2px 6px;font-size:12px;line-height:1.2}'))
   assert.ok(CSS.includes('#cs-message,#cs-match-message,#ff-message{min-height:1.5em;white-space:pre-wrap}'))
   assert.ok(CSS.includes('body.cs-inbound .cs-scan-card #cs-message,\nbody.cs-outbound .cs-scan-card #cs-message,\nbody.cs-returns .cs-scan-card #cs-message,\nbody.cs-barcode-delete .cs-scan-card #cs-message{margin:8px 0 0;min-height:0}'))
   assert.ok(CSS.includes('.cs-heading h1{margin:0 0 10px;font-size:18px;line-height:1.3;font-weight:600;letter-spacing:.02em}'))
@@ -2653,6 +2664,166 @@ function mixedHistory() {
   assert.strictEqual(dateDoc.getElementById('cs-pending-inbound-date').value, keptDate)
   assert.strictEqual(pendingUrl(), '/api/cleaning-sort/unconfirmed-inbound?inbound_date=2020-01-04')
   assert.strictEqual(dateDoc.getElementById('cs-pending-inbound-empty').textContent, 'この日の未確定の入荷はありません。')
+
+  const inboundCountPage = await openPage()
+  inboundCountPage.document.getElementById('cs-count').click()
+  assert.strictEqual(inboundCountPage.document.getElementById('cs-unconfirmed-outbound-popup'), null)
+  assert.ok(inboundCountPage.document.getElementById('cs-count').textContent.includes('入荷: 0点'))
+
+  const unconfirmedPopup = await openPage({
+    page: 'outbound',
+    outboundCustomerId: 1,
+    outboundCustomerName: '顧客A',
+    outboundInboundDate: '2026-12-01',
+    outboundSiteId: 'site1',
+    outboundSiteName: '札幌店',
+    outboundDepartment: '営業',
+    history: [
+      {
+        id: 21,
+        barcode: 'UNIT001',
+        direction: '入荷',
+        recorded_at: '2026-12-01 10:00:00',
+        customer_id: 1,
+        customer_name: '顧客A',
+        wearer_name: '着用者A',
+        employee_code: 'EMP01',
+        product_name: '白衣',
+        size: 'M',
+        site_id: 'site1',
+        site_name: '札幌店',
+        department: '営業',
+        confirmed: false,
+      },
+      {
+        id: 22,
+        barcode: 'UNIT001',
+        direction: '出荷',
+        recorded_at: '2026-12-02 11:00:00',
+        customer_id: 1,
+        customer_name: '顧客A',
+        wearer_name: '着用者A',
+        employee_code: 'EMP01',
+        product_name: '白衣',
+        size: 'M',
+        site_id: 'site1',
+        site_name: '札幌店',
+        department: '営業',
+        inbound_date: '2026-12-01',
+        confirmed: false,
+      },
+      {
+        id: 31,
+        barcode: 'UNITB01',
+        direction: '入荷',
+        recorded_at: '2026-12-03 10:00:00',
+        customer_id: 2,
+        customer_name: '顧客B',
+        wearer_name: '着用者D',
+        employee_code: 'EMP04',
+        product_name: '白衣',
+        size: 'M',
+        site_id: 'site2',
+        site_name: '函館店',
+        department: '営業',
+        confirmed: false,
+      },
+      {
+        id: 32,
+        barcode: 'UNITB01',
+        direction: '出荷',
+        recorded_at: '2026-12-04 11:00:00',
+        customer_id: 2,
+        customer_name: '顧客B',
+        wearer_name: '着用者D',
+        employee_code: 'EMP04',
+        product_name: '白衣',
+        size: 'M',
+        site_id: 'site2',
+        site_name: '函館店',
+        department: '営業',
+        inbound_date: '2026-12-03',
+        confirmed: false,
+      },
+      {
+        id: 41,
+        barcode: 'UNIT002',
+        direction: '入荷',
+        recorded_at: '2026-12-01 10:00:00',
+        customer_id: 1,
+        customer_name: '顧客A',
+        wearer_name: '着用者B',
+        employee_code: 'EMP02',
+        product_name: '白衣',
+        size: 'M',
+        site_id: 'site1',
+        site_name: '札幌店',
+        department: '製造',
+        confirmed: false,
+      },
+      {
+        id: 51,
+        barcode: 'UNIT004',
+        direction: '出荷',
+        recorded_at: '2026-12-01 12:00:00',
+        customer_id: 1,
+        customer_name: '顧客A',
+        wearer_name: '着用者E',
+        employee_code: 'EMP05',
+        product_name: '白衣',
+        size: 'M',
+        site_id: 'site1',
+        site_name: '札幌店',
+        department: '営業',
+        confirmed: true,
+        confirmation_id: 9,
+      },
+    ],
+  })
+  const pendingInboundHead = unconfirmedPopup.document.querySelector('#cs-pending-inbound .cs-pending-inbound-head')
+  const pendingInboundFilters = unconfirmedPopup.document.querySelector('#cs-pending-inbound .cs-pending-inbound-filters')
+  assert.ok(pendingInboundHead)
+  assert.ok(pendingInboundFilters)
+  assert.strictEqual(pendingInboundHead.firstElementChild.id, 'cs-pending-inbound-title')
+  assert.strictEqual(pendingInboundHead.lastElementChild, pendingInboundFilters)
+  assert.ok(pendingInboundFilters.contains(unconfirmedPopup.document.getElementById('cs-pending-inbound-date')))
+  assert.ok(pendingInboundFilters.contains(unconfirmedPopup.document.getElementById('cs-pending-inbound-search')))
+  assert.ok(unconfirmedPopup.document.getElementById('cs-count').textContent.includes('未確定の出荷: 2点'))
+  unconfirmedPopup.document.getElementById('cs-count').click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  const unconfirmedRows = [...unconfirmedPopup.document.querySelectorAll('#cs-unconfirmed-outbound-rows tr')]
+  assert.strictEqual(unconfirmedPopup.document.getElementById('cs-unconfirmed-outbound-popup').hidden, false)
+  assert.strictEqual(unconfirmedRows.length, 2)
+  assert.deepStrictEqual(unconfirmedRows.map((row) => row.children[0].textContent), ['UNIT001', 'UNITB01'])
+  assert.deepStrictEqual(unconfirmedRows.map((row) => row.children[1].textContent), ['顧客A', '顧客B'])
+  assert.ok(!unconfirmedPopup.document.getElementById('cs-unconfirmed-outbound-rows').textContent.includes('UNIT002'))
+  assert.ok(!unconfirmedPopup.document.getElementById('cs-unconfirmed-outbound-rows').textContent.includes('UNIT004'))
+  assert.strictEqual(unconfirmedRows[0].querySelector('[data-cancel-id]').textContent, '出荷取消')
+  unconfirmedPopup.document.getElementById('cs-unconfirmed-outbound-close').click()
+  assert.strictEqual(unconfirmedPopup.document.getElementById('cs-unconfirmed-outbound-popup').hidden, true)
+  unconfirmedPopup.document.getElementById('cs-count').click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  unconfirmedPopup.document.dispatchEvent(new unconfirmedPopup.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  assert.strictEqual(unconfirmedPopup.document.getElementById('cs-unconfirmed-outbound-popup').hidden, true)
+  unconfirmedPopup.document.getElementById('cs-count').click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  const cancelFromCount = unconfirmedPopup.document.querySelector('#cs-unconfirmed-outbound-rows [data-cancel-id="22"]')
+  cancelFromCount.click()
+  await delay(0)
+  await delay(0)
+  await delay(20)
+  assert.deepStrictEqual(unconfirmedPopup.confirms, ['この出荷を取り消しますか？'])
+  assert.strictEqual(unconfirmedPopup.document.querySelectorAll('#cs-unconfirmed-outbound-rows tr').length, 1)
+  assert.ok(unconfirmedPopup.document.getElementById('cs-count').textContent.includes('未確定の出荷: 1点'))
+  assert.ok(unconfirmedPopup.document.getElementById('cs-outbound-inbound-rows').textContent.includes('UNIT001'))
+  assert.strictEqual(unconfirmedPopup.document.getElementById('cs-outbound-remaining-count').textContent, '未出荷: 1点')
+  assert.deepStrictEqual([...unconfirmedPopup.document.querySelector('#cs-outbound-product-rows tr').children].map((cell) => cell.textContent), ['白衣', '1', '0', '×'])
 
   console.log('ok')
 })().catch((error) => {
