@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import uuid
 import zipfile
 from datetime import datetime
 from urllib.parse import quote
@@ -40,6 +41,7 @@ def schema(c):
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             title TEXT NOT NULL,
             customer TEXT NOT NULL DEFAULT '',
+            site TEXT NOT NULL DEFAULT '',
             products_json TEXT NOT NULL DEFAULT '[]',
             rows_json TEXT NOT NULL DEFAULT '[]',
             created_at TEXT NOT NULL DEFAULT '',
@@ -63,6 +65,48 @@ def schema(c):
     c.execute(
         'CREATE INDEX IF NOT EXISTS size_sheet_logs_sheet_id ON size_sheet_logs(sheet_id, id DESC)'
     )
+    _ensure_site_column(c)
+    _ensure_row_ids(c)
+
+
+def _table_columns(c, table):
+    return {row[1] for row in c.execute(f'PRAGMA table_info({table})')}
+
+
+def _ensure_site_column(c):
+    cols = _table_columns(c, 'size_sheets')
+    if 'site' not in cols:
+        c.execute("ALTER TABLE size_sheets ADD COLUMN site TEXT NOT NULL DEFAULT ''")
+
+
+def _new_row_id():
+    return uuid.uuid4().hex
+
+
+def _ensure_row_ids(c):
+    rows = c.execute('SELECT id, products_json, rows_json FROM size_sheets').fetchall()
+    for row in rows:
+        raw_rows = _parse_json(row['rows_json'], [])
+        if not isinstance(raw_rows, list):
+            continue
+        seen = set()
+        needs = False
+        for item in raw_rows:
+            if not isinstance(item, dict):
+                continue
+            rid = _clean(item.get('rowId') or item.get('row_id'), 40)
+            if not rid or rid in seen:
+                needs = True
+                break
+            seen.add(rid)
+        if not needs:
+            continue
+        products = _normalize_products(_parse_json(row['products_json'], []))
+        normalized = _normalize_rows(raw_rows, len(products), assign_ids=True)
+        c.execute(
+            'UPDATE size_sheets SET rows_json=? WHERE id=?',
+            (json.dumps(normalized, ensure_ascii=False), row['id']),
+        )
 
 
 def _clean(val, limit=MAX_TEXT) -> str:
@@ -90,10 +134,11 @@ def _normalize_products(raw) -> list[str]:
     return out
 
 
-def _normalize_rows(raw, product_count: int) -> list[dict]:
+def _normalize_rows(raw, product_count: int, assign_ids=True) -> list[dict]:
     out = []
     if not isinstance(raw, list):
         return out
+    seen = set()
     for entry in raw[:MAX_ROWS]:
         if not isinstance(entry, dict):
             continue
@@ -111,6 +156,11 @@ def _normalize_rows(raw, product_count: int) -> list[dict]:
                 qtys.append(_clean(qtys_raw[i] if i < len(qtys_raw) else '', 20))
         else:
             qtys = [''] * product_count
+        row_id = _clean(entry.get('rowId') or entry.get('row_id'), 40)
+        if assign_ids:
+            if not row_id or row_id in seen:
+                row_id = _new_row_id()
+            seen.add(row_id)
         row = {
             'customer': _clean(entry.get('customer'), 100),
             'department': _clean(entry.get('department'), 100),
@@ -122,6 +172,8 @@ def _normalize_rows(raw, product_count: int) -> list[dict]:
             'note': _clean(entry.get('note'), 200),
             'strike': _row_has_strike(entry),
         }
+        if row_id:
+            row['rowId'] = row_id
         out.append(row)
     return out
 
@@ -414,6 +466,8 @@ def diff_sheet_snapshots(before, after):
         changes.append(_change('シート名', before.get('title') or '', after.get('title') or ''))
     if (before.get('customer') or '') != (after.get('customer') or ''):
         changes.append(_change('顧客名', before.get('customer') or '', after.get('customer') or ''))
+    if (before.get('site') or '') != (after.get('site') or ''):
+        changes.append(_change('拠点', before.get('site') or '', after.get('site') or ''))
     bp = list(before.get('products') or [])
     ap = list(after.get('products') or [])
     for i in range(max(len(bp), len(ap))):
@@ -443,16 +497,22 @@ def diff_sheet_snapshots(before, after):
 def _snapshot_from_row(row):
     products = _normalize_products(_parse_json(row['products_json'], []))
     rows = _trim_trailing_empty(_normalize_rows(_parse_json(row['rows_json'], []), len(products)))
+    site = ''
+    try:
+        site = row['site'] or ''
+    except (KeyError, IndexError):
+        site = ''
     return {
         'title': row['title'] or '',
         'customer': row['customer'] or '',
+        'site': site,
         'products': products,
         'rows': rows,
     }
 
 
 def _empty_snapshot():
-    return {'title': '', 'customer': '', 'products': [], 'rows': []}
+    return {'title': '', 'customer': '', 'site': '', 'products': [], 'rows': []}
 
 
 def _trim_logs(c):
@@ -518,7 +578,7 @@ def list_sheets(handler, c):
         return blocked
     schema(c)
     rows = c.execute(
-        'SELECT id, title, customer, products_json, rows_json, updated_at, updated_by '
+        'SELECT id, title, customer, site, products_json, rows_json, updated_at, updated_by '
         'FROM size_sheets ORDER BY updated_at DESC, id DESC'
     ).fetchall()
     result = []
@@ -530,6 +590,7 @@ def list_sheets(handler, c):
             'id': r['id'],
             'title': r['title'],
             'customer': r['customer'],
+            'site': r['site'] if 'site' in r.keys() else '',
             'productCount': len(prods) if isinstance(prods, list) else 0,
             'rowCount': filled,
             'updatedAt': r['updated_at'],
@@ -552,6 +613,7 @@ def get_sheet(handler, c, sheet_id: int):
         'id': r['id'],
         'title': r['title'],
         'customer': r['customer'],
+        'site': (r['site'] if 'site' in r.keys() else '') or '',
         'products': products,
         'rows': rows,
         'createdAt': r['created_at'],
@@ -578,11 +640,12 @@ def save_sheet(handler, c, d):
             if row['customer']:
                 customer = row['customer']
                 break
+    site = _clean(d.get('site'), 100)
     now = datetime.now().isoformat(timespec='seconds')
     actor = _clean(handler.user['name'] or handler.user['login'], 80)
     pj = json.dumps(products, ensure_ascii=False)
     rj = json.dumps(rows, ensure_ascii=False)
-    after = {'title': title, 'customer': customer, 'products': products, 'rows': rows}
+    after = {'title': title, 'customer': customer, 'site': site, 'products': products, 'rows': rows}
     sid = d.get('id')
     if sid:
         try:
@@ -595,8 +658,8 @@ def save_sheet(handler, c, d):
         before = _snapshot_from_row(exists)
         changes = diff_sheet_snapshots(before, after)
         c.execute(
-            'UPDATE size_sheets SET title=?, customer=?, products_json=?, rows_json=?, updated_at=?, updated_by=? WHERE id=?',
-            (title, customer, pj, rj, now, actor, sid),
+            'UPDATE size_sheets SET title=?, customer=?, site=?, products_json=?, rows_json=?, updated_at=?, updated_by=? WHERE id=?',
+            (title, customer, site, pj, rj, now, actor, sid),
         )
         if changes:
             _append_log(
@@ -610,9 +673,9 @@ def save_sheet(handler, c, d):
             )
     else:
         cur = c.execute(
-            'INSERT INTO size_sheets(title, customer, products_json, rows_json, created_at, updated_at, updated_by) '
-            'VALUES(?,?,?,?,?,?,?)',
-            (title, customer, pj, rj, now, now, actor),
+            'INSERT INTO size_sheets(title, customer, site, products_json, rows_json, created_at, updated_at, updated_by) '
+            'VALUES(?,?,?,?,?,?,?,?)',
+            (title, customer, site, pj, rj, now, now, actor),
         )
         sid = cur.lastrowid
         _append_log(
@@ -649,6 +712,8 @@ def delete_sheet(handler, c, d):
     ]
     if snap['customer']:
         changes.insert(1, _change('顧客名', snap['customer'], ''))
+    if snap.get('site'):
+        changes.insert(2 if snap['customer'] else 1, _change('拠点', snap['site'], ''))
     c.execute('DELETE FROM size_sheets WHERE id=?', (sid,))
     _append_log(
         c,
@@ -695,6 +760,8 @@ def export_xlsx(handler, c, d):
     from openpyxl.utils import get_column_letter
 
     title = _clean(d.get('title'), 120) or 'サイズ表'
+    customer = _clean(d.get('customer'), 100)
+    site = _clean(d.get('site'), 100)
     products = _normalize_products(d.get('products'))
     rows = _trim_trailing_empty(_normalize_rows(d.get('rows'), len(products)))
 
@@ -711,7 +778,12 @@ def export_xlsx(handler, c, d):
     # タイトル行
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=ncols)
     filled_count = sum(1 for r in rows if _is_filled_row(r))
-    tcell = ws.cell(1, 1, f'{title}（{filled_count}名）')
+    head_bits = [f'{title}（{filled_count}名）']
+    if customer:
+        head_bits.append(f'顧客：{customer}')
+    if site:
+        head_bits.append(f'拠点：{site}')
+    tcell = ws.cell(1, 1, '　'.join(head_bits))
     tcell.font = Font(name='Yu Gothic', size=13, bold=True, color='184E2C')
     tcell.alignment = Alignment(vertical='center', horizontal='left')
     ws.row_dimensions[1].height = 24

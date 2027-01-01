@@ -1,0 +1,207 @@
+'use strict'
+/**
+ * サイズ表の拠点欄と、バーコード発行の一括発行ブロック（jsdom・ダミーデータのみ）。
+ */
+const assert = require('assert')
+const fs = require('fs')
+const path = require('path')
+const {JSDOM, VirtualConsole} = require('jsdom')
+
+const ROOT = path.join(__dirname, '..')
+
+function dummyUser(role) {
+  return {
+    id: role === 'owner' ? 1 : role === 'sales' ? 11 : role === 'floor2' ? 22 : 33,
+    login: `${role}@example.test`,
+    name: `${role}ダミー`,
+    role,
+    manage: 0,
+    overview: 0,
+    sales_manager: 0,
+    mark_kintai: 0,
+    must_change: 0,
+    active: 1,
+  }
+}
+
+function jsonResponse(window, body, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+    blob: async () => new window.Blob(['xlsx']),
+  }
+}
+
+async function bootSizeSheet(role) {
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').replace(/<script[\s\S]*?<\/script>/g, '')
+  const user = dummyUser(role)
+  const virtualConsole = new VirtualConsole()
+  const errors = []
+  virtualConsole.on('jsdomError', (err) => errors.push(String(err && err.message ? err.message : err)))
+  const calls = []
+  const dom = new JSDOM(html, {
+    url: 'http://127.0.0.1/?module=info&view=sizesheet',
+    runScripts: 'dangerously',
+    pretendToBeVisual: true,
+    virtualConsole,
+    beforeParse(window) {
+      window.SHOW_TOP_MENU = false
+      window.confirm = () => true
+      window.fetch = async (url, opts) => {
+        const pathName = String(url)
+        calls.push({path: pathName, method: (opts && opts.method) || 'GET', body: opts && opts.body})
+        if (pathName === '/api/me') return jsonResponse(window, {user, show_top_menu: false})
+        if (pathName === '/api/orders') return jsonResponse(window, [])
+        if (pathName === '/api/assignees') return jsonResponse(window, [])
+        if (pathName === '/api/size-sheets') {
+          return jsonResponse(window, {sheets: [{id: 7, title: '本社サイズ表', customer: 'ダミー商事', site: '本社', rowCount: 1, updatedAt: '2027-01-01T00:00:00', updatedBy: 'owner'}]})
+        }
+        if (pathName === '/api/size-sheets/7') {
+          return jsonResponse(window, {
+            id: 7, title: '本社サイズ表', customer: 'ダミー商事', site: '本社',
+            products: ['胸当て'], rows: [{rowId: 'r1', name: '山田', items: ['M'], qtys: ['1']}],
+          })
+        }
+        if (pathName === '/api/size-sheets/save') {
+          const body = JSON.parse(opts.body)
+          return jsonResponse(window, Object.assign({id: 7, rows: body.rows || []}, body))
+        }
+        return jsonResponse(window, {error: 'unmocked ' + pathName}, 404)
+      }
+    },
+  })
+  const {window} = dom
+  window.showCatalog = async () => {}
+  for (const file of ['app.js', 'size-sheets.js', 'account.js']) {
+    const script = window.document.createElement('script')
+    script.textContent = fs.readFileSync(path.join(ROOT, file), 'utf8')
+    window.document.body.appendChild(script)
+  }
+  for (let i = 0; i < 50; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    if (window.document.body.classList.contains('authenticated')) break
+  }
+  assert.ok(window.document.body.classList.contains('authenticated'), `${role} でログインできること: ${errors.join(' / ')}`)
+  return {window, calls}
+}
+
+async function bootBatch(role) {
+  const html = fs.readFileSync(path.join(ROOT, 'rental_management', 'index.html'), 'utf8').replace(/<script[\s\S]*?<\/script>/g, '')
+  const user = dummyUser(role)
+  const preview = {
+    sheet: {id: 7, title: '本社サイズ表', customer: 'ダミー商事', site: '本社', products: ['胸当て', '白衣', '帽子']},
+    customerId: 1,
+    siteId: 'site-a',
+    customers: [{id: 1, name: 'ダミー商事'}],
+    sites: [{id: 'site-a', name: '本社', customerId: 1}],
+    products: [
+      {product: '胸当て', resolved: true},
+      {product: '白衣', resolved: true},
+      {product: '帽子', resolved: true},
+    ],
+    productChoices: [{id: 10, name: '胸当て', code: 'A01', sizes: ['M']}],
+    rows: [{
+      rowId: 'r1', department: '営業', managementNo: '001', name: '山田太郎', employeeCode: 'E01',
+      wearerKind: 'new', uniforms: [
+        {product: '胸当て', size: 'M', qty: 3, resolved: true},
+        {product: '白衣', size: 'S', qty: 3, resolved: true},
+        {product: '帽子', size: 'F', qty: 3, resolved: true},
+      ],
+      barcodeCount: 9, issued: false, status: '未発行', canIssue: true, needsPersonChoice: false, candidates: [],
+    }],
+    ready: true,
+    canWrite: true,
+  }
+  const calls = []
+  const virtualConsole = new VirtualConsole()
+  const errors = []
+  virtualConsole.on('jsdomError', (err) => errors.push(String(err && err.message ? err.message : err)))
+  const dom = new JSDOM(html, {
+    url: 'http://127.0.0.1/rental/uniforms?embed=1&size_sheet_id=7',
+    runScripts: 'dangerously',
+    pretendToBeVisual: true,
+    virtualConsole,
+    beforeParse(window) {
+      window.confirm = () => true
+      window.fetch = async (url, opts) => {
+        const pathName = String(url)
+        calls.push({path: pathName, method: (opts && opts.method) || 'GET', body: opts && opts.body})
+        if (pathName === '/api/size-sheet-barcode/sheets') {
+          return jsonResponse(window, {sheets: [{id: 7, title: '本社サイズ表', customer: 'ダミー商事', site: '本社', rowCount: 1}]})
+        }
+        if (pathName === '/api/size-sheet-barcode/preview') return jsonResponse(window, preview)
+        if (pathName === '/api/size-sheet-barcode/issue') {
+          return jsonResponse(window, {ok: true, issuedPeople: 1, issuedBarcodes: 9, units: [], succeeded: [], failed: null})
+        }
+        return jsonResponse(window, {error: 'unmocked ' + pathName, user}, pathName.startsWith('/api/rental') ? 200 : 404)
+      }
+    },
+  })
+  const {window} = dom
+  const script = window.document.createElement('script')
+  script.textContent = fs.readFileSync(path.join(ROOT, 'size-sheet-barcode-issue.js'), 'utf8')
+  window.document.body.appendChild(script)
+  for (let i = 0; i < 40; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    if (window.document.getElementById('ssb-rows') && window.document.getElementById('ssb-rows').textContent.includes('山田太郎')) break
+  }
+  return {window, calls, errors}
+}
+
+async function testSizeSheetSiteAndButton() {
+  const owner = await bootSizeSheet('owner')
+  const nav = owner.window.document.getElementById('sizesheet-open')
+  if (nav) nav.click()
+  await new Promise((resolve) => setTimeout(resolve, 80))
+  if (typeof owner.window.loadSizeSheets === 'function') await owner.window.loadSizeSheets()
+  assert.ok(owner.window.document.getElementById('sssite'), '拠点欄')
+  assert.ok(owner.window.document.getElementById('sscustomer'), '顧客欄')
+  const list = owner.window.document.getElementById('sslist')
+  list.value = '7'
+  await owner.window.document.getElementById('sslist').onchange()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.strictEqual(owner.window.document.getElementById('sssite').value, '本社')
+  const btn = owner.window.document.getElementById('ssbarcode')
+  assert.ok(btn)
+  assert.strictEqual(btn.hidden, false)
+  assert.strictEqual(btn.textContent, 'このサイズ表でバーコード発行')
+
+  const floor2 = await bootSizeSheet('floor2')
+  if (typeof floor2.window.loadSizeSheets === 'function') await floor2.window.loadSizeSheets()
+  const floorBtn = floor2.window.document.getElementById('ssbarcode')
+  assert.ok(floorBtn)
+  floor2.window.document.getElementById('sslist').value = '7'
+  await floor2.window.document.getElementById('sslist').onchange()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.strictEqual(floorBtn.hidden, true)
+}
+
+async function testBatchUi() {
+  const html = fs.readFileSync(path.join(ROOT, 'rental_management', 'index.html'), 'utf8')
+  assert.ok(html.includes('/size-sheet-barcode-issue.js?v=20270101_ss_barcode'))
+  assert.ok(html.includes('id="exchange-pending-panel"'))
+  const {window, calls} = await bootBatch('owner')
+  assert.ok(window.document.getElementById('size-sheet-batch'), '一括発行ブロック')
+  const text = window.document.getElementById('ssb-rows').textContent
+  assert.ok(text.includes('山田太郎'))
+  assert.ok(text.includes('胸当て'))
+  assert.ok(text.includes('未発行'))
+  assert.ok(calls.some((c) => c.path === '/api/size-sheet-barcode/preview'))
+  window.document.getElementById('ssb-issue').click()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.ok(calls.some((c) => c.path === '/api/size-sheet-barcode/issue'))
+}
+
+;(async () => {
+  const index = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
+  assert.ok(index.includes('/size-sheets.js?v=20270101_ss_barcode'))
+  const app = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8')
+  assert.ok(app.includes('size_sheet_id'))
+  await testSizeSheetSiteAndButton()
+  await testBatchUi()
+  console.log('ok')
+})().catch((err) => {
+  console.error(err)
+  process.exit(1)
+})

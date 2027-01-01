@@ -269,7 +269,7 @@ async function bootHelper(url) {
 
 ;(async () => {
   assert.ok(INDEX.includes('/desk-history.js?v=20261231_browser_history3'))
-  assert.ok(INDEX.includes('/app.js?v=20261231_browser_history3'))
+  assert.ok(INDEX.includes('/app.js?v=20270101_ss_barcode'))
 
   const desk = await bootDesk(dummyUser('sales'), 'http://127.0.0.1/?module=desk')
   const startHref = desk.window.location.pathname + desk.window.location.search
