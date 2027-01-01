@@ -1,5 +1,5 @@
 *{box-sizing:border-box}
-body{margin:0;background:#eceae6;color:#2c2a27;font:15px/1.65 "Yu Gothic UI",Meiryo,sans-serif}
+body{margin:0;background:#eceae6;color:#2c2a27;font:15px/1.65 var(--font-ui)}
 button,input,select{font:inherit;color:inherit}
 button{border:1px solid #cfc8bc;border-radius:3px;padding:8px 14px;background:#fff;cursor:pointer}
 button:hover{background:#f3f0ea}
@@ -220,3 +220,5 @@ button.cs-confirm:disabled,#cs-confirm:disabled{background:#ddd8d0;border-color:
   body.cs-outbound .cs-split{grid-template-columns:1fr}
   .cs-pane-scan{border-right:0;border-bottom:1px solid #cfc8bc}
 }
+
+@media print{:root,html,body{font-family:"Yu Gothic UI",Meiryo,sans-serif!important}}

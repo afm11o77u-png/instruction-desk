@@ -87,9 +87,10 @@ def inject_request_web_asset_versions(html_bytes):
         return html_bytes
     import re
     for name in REQUEST_WEB_VERSIONED_ASSETS:
+        version = '20270101_ui_fonts' if name == 'request-web.css' else REQUEST_WEB_ASSET_VERSION
         text = re.sub(
             rf'(/{re.escape(name)})(?:\?v=[^"\']*)?',
-            rf'\1?v={REQUEST_WEB_ASSET_VERSION}',
+            rf'\1?v={version}',
             text,
         )
     return text.encode('utf-8')
@@ -1090,6 +1091,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             return 'no-store'
         raw = self.path or ''
         path = raw.split('?', 1)[0]
+        if path.endswith('.woff2'):
+            return 'public, max-age=31536000, immutable'
         if path.startswith('/api/') or not (path.endswith('.css') or path.endswith('.js')):
             return 'no-store'
         query = raw.split('?', 1)[1] if '?' in raw else ''
@@ -2436,6 +2439,25 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if not u or u['must_change'] or not (u['role']=='owner' or u['manage']):
                     return self.reply(403, '主管理者・管理者だけが利用できます。', 'text/plain; charset=utf-8')
             files[path]=path[1:]
+        if path == '/fonts.css':
+            f = ROOT / 'fonts.css'
+            if not f.is_file(): return self.reply(404, {'error': 'not found'})
+            return self.reply(200, f.read_bytes(), 'text/css; charset=utf-8')
+        if path.startswith('/fonts/'):
+            rel = path[len('/fonts/'):]
+            if not rel or '/' in rel or rel in ('.', '..') or '..' in rel:
+                return self.reply(404, {'error': '見つかりません。'})
+            f = (ROOT / 'fonts' / rel).resolve()
+            root = (ROOT / 'fonts').resolve()
+            if root not in f.parents and f != root:
+                return self.reply(404, {'error': '見つかりません。'})
+            if not f.is_file():
+                return self.reply(404, {'error': '見つかりません。'})
+            kinds = {'.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8'}
+            kind = kinds.get(f.suffix.lower())
+            if not kind:
+                return self.reply(404, {'error': '見つかりません。'})
+            return self.reply(200, f.read_bytes(), kind)
         if path in files:
             f=local_assets.path(files[path]) if files[path] in local_assets.MOVED else ROOT/files[path]
             if not f.is_file(): return self.reply(404,{'error':'not found'})

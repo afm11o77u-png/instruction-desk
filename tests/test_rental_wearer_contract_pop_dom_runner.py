@@ -10,7 +10,7 @@ DOM_JS = ROOT / 'tests' / 'test_rental_wearer_contract_pop_dom.js'
 HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 APP_VERSION = '20270101_transfer_process'
-STYLE_VERSION = '20270101_transfer_process'
+STYLE_VERSION = '20270101_ui_fonts'
 
 
 def _ensure_jsdom() -> None:

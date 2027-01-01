@@ -3,7 +3,7 @@ body > aside {
   background: #1e4a36;
   color: #f4faf6;
   border-right: 1px solid #163828;
-  font-family: "Yu Gothic UI", "Yu Gothic", Meiryo, sans-serif;
+  font-family: var(--font-ui);
 }
 
 body > aside .brand {

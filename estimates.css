@@ -1,5 +1,5 @@
 *{box-sizing:border-box}
-html,body{margin:0;padding:0;height:100%;font-family:"BIZ UDPGothic","Yu Gothic UI","Meiryo",sans-serif;color:#1b2a20;background:#f3f6f4}
+html,body{margin:0;padding:0;height:100%;font-family:var(--font-ui);color:#1b2a20;background:#f3f6f4}
 .est-shell{display:flex;height:100vh;overflow:hidden}
 
 /* Sidebar */
@@ -158,3 +158,5 @@ body.hide-cost .cost-col{display:none!important}
   .ep-note-box{border:1px solid #666;padding:7px 10px;min-height:46px;font-size:8.5pt;white-space:pre-wrap;line-height:1.45}
   .ep-note-title{font-weight:700;margin-bottom:3px;font-size:8.5pt}
 }
+
+@media print{html,body{font-family:"BIZ UDPGothic","Yu Gothic UI","Meiryo",sans-serif!important}}

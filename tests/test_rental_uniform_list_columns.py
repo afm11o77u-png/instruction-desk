@@ -14,7 +14,7 @@ HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_uniform_list_columns_dom.js'
 APP_VERSION = '20270101_transfer_process'
-STYLE_VERSION = '20270101_transfer_process'
+STYLE_VERSION = '20270101_ui_fonts'
 
 
 def _ensure_jsdom() -> None:

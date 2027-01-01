@@ -15,7 +15,7 @@ class LabelBillingWebTotalsTest(unittest.TestCase):
         panel = html[start:end]
         self.assertIn('id="kintailabelbillingtotal"', panel)
         self.assertIn('<tfoot></tfoot>', panel)
-        self.assertIn('kintai.js?v=20261128_label_billing_total', html)
+        self.assertIn('kintai.js?v=20270101_ui_fonts', html)
 
         js = (ROOT / 'kintai.js').read_text(encoding='utf-8')
         start = js.index('function bindLabelBilling()')

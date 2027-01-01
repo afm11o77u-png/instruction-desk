@@ -307,7 +307,7 @@ async function boot(search, { canWrite = true, payload } = {}) {
 
 ;(async () => {
   assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_transfer_process'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_transfer_process'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_ui_fonts'))
   assert.ok(HTML_RAW.includes('>料金</a>'))
   const menu = HTML_RAW.split('id="customer-nav"')[1].split('</div>')[0]
   assert.ok(menu.indexOf('異動一覧') < menu.indexOf('>料金</a>'))
