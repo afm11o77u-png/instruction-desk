@@ -62,6 +62,37 @@ function printNos(doc) {
   return [...doc.querySelectorAll('#ssprintarea tbody tr td.ssp-no')].map((td) => td.textContent)
 }
 
+function openRowMenu(win, row) {
+  const td = win.document.querySelector(`#sstable tbody tr[data-r="${row}"] td.ss-no`)
+    || win.document.querySelector(`#sstable tbody tr[data-r="${row}"] td`)
+  assert.ok(td, `row ${row}`)
+  td.dispatchEvent(new win.MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 24, clientY: 24}))
+}
+
+function menuAction(win, act) {
+  const btn = win.document.querySelector(`#ssrowmenu [data-ss-row-act="${act}"]`)
+  assert.ok(btn, act)
+  btn.click()
+}
+
+function strikeSelected(win, row) {
+  if (row != null) openRowMenu(win, row)
+  menuAction(win, 'strike')
+}
+
+function insertAbove(win, row) {
+  if (row != null) openRowMenu(win, row)
+  menuAction(win, 'insert-above')
+}
+
+function openPrintPreview(doc) {
+  doc.getElementById('ssprint').click()
+}
+
+function setPrintMode(doc, sorted) {
+  doc.getElementById(sorted ? 'ssprintmodesorted' : 'ssprintmodeasis').click()
+}
+
 async function mount() {
   const toasts = []
   const fetches = []
@@ -108,8 +139,8 @@ async function mount() {
 function testVersionAndCss() {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
   const css = fs.readFileSync(path.join(ROOT, 'size-sheets.css'), 'utf8')
-  assert.ok(html.includes('/size-sheets.js?v=20270101_ss_batch5'))
-  assert.ok(html.includes('/size-sheets.css?v=20270101_ss_batch2'))
+  assert.ok(html.includes('/size-sheets.js?v=20270101_ss_ui1'))
+  assert.ok(html.includes('/size-sheets.css?v=20270101_ss_ui1'))
   assert.ok(css.includes('#sstable tr.ss-leave'))
   assert.ok(css.includes('#sssortedtable tr.ss-leave'))
   assert.ok(css.includes('.ss-print-table tbody tr.ss-leave td'))
@@ -126,15 +157,11 @@ function testVersionAndCss() {
 async function testNoteDoesNotAutoStrike() {
   const {window} = await mount()
   const doc = window.document
-  const addBtn = doc.getElementById('ssaddrows')
-  const insertBtn = doc.getElementById('ssinsertrow')
-  const strikeBtn = doc.getElementById('ssstrike')
-  assert.ok(insertBtn)
-  assert.ok(strikeBtn)
-  assert.strictEqual(addBtn.nextElementSibling, insertBtn)
-  assert.strictEqual(insertBtn.nextElementSibling, strikeBtn)
-  assert.strictEqual(insertBtn.textContent, '行を挿入')
-  assert.strictEqual(strikeBtn.textContent, '横線')
+  assert.strictEqual(doc.getElementById('ssaddrows'), null)
+  assert.strictEqual(doc.getElementById('ssinsertrow'), null)
+  assert.strictEqual(doc.getElementById('ssstrike'), null)
+  assert.ok(doc.getElementById('ssaddrow'))
+  assert.ok(doc.getElementById('ssrowmenu'))
 
   setCell(window, 0, 'name', '山田')
   setCell(window, 0, 'note', '退社')
@@ -156,16 +183,13 @@ async function testNoteDoesNotAutoStrike() {
 async function testManualStrikeToggle() {
   const {window, toasts} = await mount()
   const doc = window.document
-  doc.getElementById('ssstrike').click()
-  assert.ok(toasts.some((msg) => msg.includes('行を選んで')))
-
   setCell(window, 0, 'name', '山田')
   setCell(window, 0, 'note', '退社')
   setCell(window, 1, 'name', '佐藤')
   setCell(window, 2, 'name', '鈴木')
 
   focusCell(window, 0, 'name')
-  doc.getElementById('ssstrike').click()
+  strikeSelected(window, 0)
   assert.ok(rowEl(doc, 0).classList.contains('ss-leave'))
   assert.ok(rowEl(doc, 0).querySelector('td.ss-no'))
   assert.ok(rowEl(doc, 0).querySelector('td.ss-e'))
@@ -181,23 +205,23 @@ async function testManualStrikeToggle() {
   assert.ok(rowEl(doc, 0).classList.contains('ss-leave'))
 
   focusCell(window, 0, 'name')
-  doc.getElementById('ssstrike').click()
+  strikeSelected(window, 0)
   assert.ok(!rowEl(doc, 0).classList.contains('ss-leave'))
 
   mouseDown(window, 1, 0, false)
   mouseDown(window, 2, 1, true)
-  doc.getElementById('ssstrike').click()
+  strikeSelected(window, 1)
   assert.ok(rowEl(doc, 1).classList.contains('ss-leave'))
   assert.ok(rowEl(doc, 2).classList.contains('ss-leave'))
-  doc.getElementById('ssstrike').click()
+  strikeSelected(window, 1)
   assert.ok(!rowEl(doc, 1).classList.contains('ss-leave'))
   assert.ok(!rowEl(doc, 2).classList.contains('ss-leave'))
 
   mouseDown(window, 0, 0, false)
-  doc.getElementById('ssstrike').click()
+  strikeSelected(window, 0)
   mouseDown(window, 0, 0, false)
   mouseDown(window, 1, 1, true)
-  doc.getElementById('ssstrike').click()
+  strikeSelected(window, 1)
   assert.ok(rowEl(doc, 0).classList.contains('ss-leave'))
   assert.ok(rowEl(doc, 1).classList.contains('ss-leave'))
 
@@ -211,7 +235,8 @@ async function testManualStrikeToggle() {
   redo(window)
   assert.ok(rowEl(doc, 1).classList.contains('ss-leave'))
 
-  doc.querySelector('.ss-tab[data-sstab="sorted"]').click()
+  openPrintPreview(doc)
+  setPrintMode(doc, true)
   const sortedRows = [...doc.querySelectorAll('#sssortedtable tbody tr')]
   assert.strictEqual(sortedRows.length, 3)
   const leaveSorted = sortedRows.filter((tr) => tr.classList.contains('ss-leave'))
@@ -226,7 +251,8 @@ async function testManualStrikeToggle() {
   assert.ok(!doc.getElementById('sslabeltable').innerHTML.includes('ss-leave'))
 
   doc.querySelector('.ss-tab[data-sstab="size"]').click()
-  doc.getElementById('ssprint').click()
+  openPrintPreview(doc)
+  setPrintMode(doc, false)
   const printHtml = doc.getElementById('ssprintarea').innerHTML
   assert.ok(printHtml.includes('ss-leave'))
   assert.ok(printHtml.includes('山田'))
@@ -245,8 +271,7 @@ async function testManualStrikeToggle() {
   }
   assert.ok(printRows.filter((tr) => !tr.classList.contains('ss-leave')).every((tr) => !tr.classList.contains('ss-leave')))
 
-  doc.querySelector('.ss-tab[data-sstab="sorted"]').click()
-  doc.getElementById('ss-sort-print').click()
+  setPrintMode(doc, true)
   const sortedPrintRows = [...doc.querySelectorAll('#ssprintarea tbody tr')]
   const leaveSortedPrint = sortedPrintRows.filter((tr) => tr.classList.contains('ss-leave'))
   assert.strictEqual(leaveSortedPrint.length, 2)
@@ -261,16 +286,13 @@ async function testManualStrikeToggle() {
 async function testInsertBlankRow() {
   const {window, toasts} = await mount()
   const doc = window.document
-  doc.getElementById('ssinsertrow').click()
-  assert.ok(toasts.some((msg) => msg.includes('行を選んで')))
-
   setCell(window, 0, 'name', '山田')
   setCell(window, 1, 'name', '佐藤')
   setCell(window, 2, 'name', '鈴木')
   assert.deepStrictEqual(names(doc).slice(0, 3), ['山田', '佐藤', '鈴木'])
 
   focusCell(window, 1, 'name')
-  doc.getElementById('ssinsertrow').click()
+  insertAbove(window, 1)
   assert.deepStrictEqual(names(doc).slice(0, 4), ['山田', '', '佐藤', '鈴木'])
   assert.strictEqual(notes(doc)[1], '')
 
@@ -281,7 +303,7 @@ async function testInsertBlankRow() {
 
   mouseDown(window, 2, 0, false)
   mouseDown(window, 3, 1, true)
-  doc.getElementById('ssinsertrow').click()
+  insertAbove(window, 2)
   assert.deepStrictEqual(names(doc).slice(0, 5), ['山田', '', '', '佐藤', '鈴木'])
 }
 
@@ -314,14 +336,14 @@ async function testInsertAtMaxRows() {
   assert.strictEqual(doc.querySelectorAll('#sstable tbody tr').length, 500)
 
   focusCell(window, 499, 'name')
-  doc.getElementById('ssinsertrow').click()
+  insertAbove(window, 499)
   assert.ok(toasts.some((msg) => msg.includes('最大500行')))
   assert.strictEqual(doc.querySelectorAll('#sstable tbody tr').length, 500)
   assert.strictEqual(names(doc)[499], '人500')
 
   setCell(window, 499, 'name', '')
   focusCell(window, 10, 'name')
-  doc.getElementById('ssinsertrow').click()
+  insertAbove(window, 10)
   assert.strictEqual(doc.querySelectorAll('#sstable tbody tr').length, 500)
   assert.strictEqual(names(doc)[9], '人10')
   assert.strictEqual(names(doc)[10], '')
@@ -340,11 +362,11 @@ async function testSaveReloadAndOutputs() {
   setCell(window, 2, 'item:0', 'S')
 
   focusCell(window, 0, 'name')
-  doc.getElementById('ssstrike').click()
+  strikeSelected(window, 0)
   assert.ok(rowEl(doc, 0).classList.contains('ss-leave'))
 
   focusCell(window, 1, 'name')
-  doc.getElementById('ssinsertrow').click()
+  insertAbove(window, 1)
   assert.deepStrictEqual(names(doc).slice(0, 4), ['山田', '', '佐藤', '鈴木'])
 
   let saved = null
@@ -407,7 +429,8 @@ async function testSaveReloadAndOutputs() {
   assert.strictEqual(normal.body.rows[3].name, '鈴木')
   assert.ok(normal.body.rows.every((row, idx) => idx < 4 || !(row.name || row.note)))
 
-  doc.querySelector('.ss-tab[data-sstab="sorted"]').click()
+  openPrintPreview(doc)
+  setPrintMode(doc, true)
   const sortedNames = [...doc.querySelectorAll('#sssortedtable tbody tr td:nth-child(4)')].map((td) => td.textContent)
   assert.deepStrictEqual(sortedNames, ['鈴木', '佐藤', '山田'])
   assert.strictEqual(doc.querySelectorAll('#sssortedtable tbody tr').length, 3)
@@ -421,11 +444,10 @@ async function testSaveReloadAndOutputs() {
   assert.deepStrictEqual(sorted.body.rows.map((row) => row.name), ['鈴木', '佐藤', '山田'])
   assert.strictEqual(sorted.body.rows.find((row) => row.name === '山田').strike, true)
 
-  doc.getElementById('ss-sort-print').click()
   assert.strictEqual(doc.querySelectorAll('#ssprintarea tbody tr').length, 3)
   assert.deepStrictEqual(printNos(doc), ['1', '2', '3'])
 
-  doc.querySelector('.ss-tab[data-sstab="size"]').click()
+  doc.getElementById('ssprintpreviewclose').click()
   await doc.getElementById('sscopy').onclick()
   assert.ok(copies.length)
   const copyLines = copies[copies.length - 1].split(/\r?\n/)
@@ -436,7 +458,8 @@ async function testSaveReloadAndOutputs() {
   assert.ok(copyLines[3].includes('佐藤'))
   assert.ok(copyLines[4].includes('鈴木'))
 
-  doc.getElementById('ssprint').click()
+  openPrintPreview(doc)
+  setPrintMode(doc, false)
   const printRows = [...doc.querySelectorAll('#ssprintarea tbody tr')]
   assert.strictEqual(printRows.length, 4)
   assert.deepStrictEqual(printNos(doc), ['1', '', '2', '3'])

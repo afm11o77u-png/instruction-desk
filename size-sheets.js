@@ -51,7 +51,10 @@ let ssAnchor=null; // { r, c }
 let ssDrag=null; // { startR, startC, active }
 let ssLastRow=null; // 最後に触った行。行挿入の対象に使う
 let ssSort=null; // {key, dir:'asc'|'desc'} 表示だけ。保存しない
-let ssActiveTab='size'; // 'size' | 'sorted' | 'label'
+let ssActiveTab='size'; // 'size' | 'label'
+let ssRowMenuRow=null;
+let ssPrintSorted=false;
+let ssPrintPreviewOpen=false;
 let ssLblState={
   customer:'',
   format:'',
@@ -111,8 +114,6 @@ function ssClearHistory(){
     ssRenderLabelProdChecks();
     ssBuildLabelRows();
     ssRenderLabelTable();
-  }else if(ssActiveTab==='sorted'){
-    ssRenderSortedTable();
   }
   ssSyncHistoryButtons();
 }
@@ -265,11 +266,6 @@ function ssMount(){
       <button type="button" id="ssundo" disabled title="元に戻す (Ctrl+Z)">↶ 戻す</button>
       <button type="button" id="ssredo" disabled title="やり直す (Ctrl+Y / Ctrl+Shift+Z)">↷ 進む</button>
       <span class="sssep"></span>
-      <button type="button" id="ssaddprod">＋商品列を追加</button>
-      <button type="button" id="ssdelprod" title="一番右の商品列を削除します">－商品列を減らす</button>
-      <button type="button" id="ssaddrows">＋50行追加</button>
-      <button type="button" id="ssinsertrow" title="選んでいる行の上に空白行を1行挿入します">行を挿入</button>
-      <button type="button" id="ssstrike" title="選んでいる行の横線を付け外しします">横線</button>
       <button type="button" id="ssprefix" title="範囲選択したセルの先頭に同じ文字を一括追加します">先頭に文字追加</button>
       <button type="button" id="ssreplace" title="範囲選択したセル内の文字を一括置換します (Ctrl+H)">文字を置換</button>
       <button type="button" id="sscopy">表をコピー</button>
@@ -288,9 +284,7 @@ function ssMount(){
     </div>
     <div id="sstabs" role="tablist">
       <button type="button" class="ss-tab active" data-sstab="size" role="tab" aria-selected="true">サイズ表</button>
-      <button type="button" class="ss-tab" data-sstab="sorted" role="tab" aria-selected="false">現場セット用（サイズ順）</button>
       <button type="button" class="ss-tab" data-sstab="label" role="tab" aria-selected="false">統合ネームラベル発行表</button>
-      <span class="ss-tab-hint">サイズ順タブは現場セット用に左の商品列から若い順で並べ替え・印刷できます</span>
     </div>
     <p id="ssstatus">セルに直接入力、または Excel から複数セルをコピーして貼り付け（Ctrl+V）できます。</p>
     <div id="sslastsavedbar">
@@ -299,14 +293,6 @@ function ssMount(){
     </div>
     <div class="sswrap" id="sssizewrap"><table id="sstable"></table></div>
     <div id="sssortedview" hidden>
-      <div class="ss-sort-bar">
-        <span id="ss-sort-info" class="ss-sort-info"></span>
-        <div class="ss-sort-actions">
-          <button type="button" id="ss-sort-copy">サイズ順で表をコピー</button>
-          <button type="button" id="ss-sort-xlsx">サイズ順でExcel出力</button>
-          <button type="button" class="primary" id="ss-sort-print">サイズ順で現場セット用印刷</button>
-        </div>
-      </div>
       <div class="sswrap"><table id="sssortedtable"></table></div>
     </div>
     <div id="sslabelview" hidden>
@@ -350,6 +336,35 @@ function ssMount(){
     const pr=document.createElement('div');
     pr.id='ssprintarea';
     document.body.append(pr);
+  }
+
+  if(!document.getElementById('ssprintpreviewbar')){
+    const bar=document.createElement('div');
+    bar.id='ssprintpreviewbar';
+    bar.hidden=true;
+    bar.innerHTML=`
+      <p>現場セット用印刷</p>
+      <button type="button" id="ssprintmodeasis" data-ss-print-mode="asis" aria-pressed="true">そのまま</button>
+      <button type="button" id="ssprintmodesorted" data-ss-print-mode="sorted" aria-pressed="false">サイズ順</button>
+      <button type="button" id="ss-sort-copy" hidden>サイズ順で表をコピー</button>
+      <button type="button" id="ss-sort-xlsx" hidden>サイズ順でExcel出力</button>
+      <button type="button" class="primary" id="ssprintpreviewdo">印刷</button>
+      <button type="button" id="ssprintpreviewclose">閉じる</button>
+    `;
+    document.body.append(bar);
+  }
+
+  if(!document.getElementById('ssrowmenu')){
+    const menu=document.createElement('div');
+    menu.id='ssrowmenu';
+    menu.hidden=true;
+    menu.setAttribute('role','menu');
+    menu.innerHTML=`
+      <button type="button" role="menuitem" data-ss-row-act="insert-above">上に行を挿入</button>
+      <button type="button" role="menuitem" data-ss-row-act="insert-below">下に行を挿入</button>
+      <button type="button" role="menuitem" data-ss-row-act="strike">横線を引く</button>
+    `;
+    document.body.append(menu);
   }
 
   if(!document.getElementById('sslogdialog')){
@@ -408,13 +423,6 @@ function ssMount(){
   });
   $('#ssundo').onclick=ssUndo;
   $('#ssredo').onclick=ssRedo;
-  $('#ssaddprod').onclick=ssAddProduct;
-  $('#ssdelprod').onclick=ssRemoveLastProduct;
-  $('#ssaddrows').onclick=()=>{ssActiveEditKey=null;ssPushUndo();ssEnsureRows(ssState.rows.length+50);ssRenderTable();ssUpdateStatus()};
-  $('#ssinsertrow').addEventListener('mousedown',e=>{e.preventDefault()});
-  $('#ssinsertrow').onclick=ssInsertBlankRow;
-  $('#ssstrike').addEventListener('mousedown',e=>{e.preventDefault()});
-  $('#ssstrike').onclick=ssToggleStrike;
   $('#ssprefix').onclick=ssPrependTextToSelection;
   $('#ssreplace').onclick=ssReplaceTextInSelection;
   $('#sscopy').onclick=ssCopyAll;
@@ -425,11 +433,15 @@ function ssMount(){
   $('#sspadup').onclick=()=>ssSetPrintPad(ssPrintPad+1);
   $('#sspadval').onclick=()=>ssSetPrintPad(PRINT_PAD_DEFAULT);
   ssSetPrintPad(ssPrintPad);
-  $('#ssprint').onclick=()=>ssPrint({sorted:ssActiveTab==='sorted'});
+  $('#ssprint').onclick=ssOpenPrintPreview;
   $('#ssaddress').onclick=ssPrintAddressLabels;
-  $('#ss-sort-print').onclick=()=>ssPrint({sorted:true});
+  $('#ssprintpreviewdo').onclick=ssPrintFromPreview;
+  $('#ssprintpreviewclose').onclick=ssClosePrintPreview;
+  $('#ssprintmodeasis').onclick=()=>ssSetPrintPreviewMode(false);
+  $('#ssprintmodesorted').onclick=()=>ssSetPrintPreviewMode(true);
   $('#ss-sort-xlsx').onclick=()=>ssExportXlsx({sorted:true});
   $('#ss-sort-copy').onclick=()=>ssCopyAll({sorted:true});
+  document.getElementById('ssrowmenu').addEventListener('click',ssOnRowMenuClick);
 
   sec.querySelectorAll('.ss-tab').forEach(btn=>{
     btn.onclick=()=>ssSwitchTab(btn.dataset.sstab);
@@ -477,6 +489,7 @@ function ssMount(){
   tbl.addEventListener('focusout',()=>{ssActiveEditKey=null;});
   tbl.addEventListener('click',ssOnClick);
   tbl.addEventListener('mousedown',ssOnMouseDown);
+  tbl.addEventListener('contextmenu',ssOnContextMenu);
   tbl.addEventListener('keydown',ssOnKeyDown);
   tbl.addEventListener('paste',ssOnPaste);
   const wrap=sec.querySelector('.sswrap');
@@ -495,10 +508,22 @@ function ssMount(){
       if(!desk||desk.hidden||e.isComposing)return;
       const ae=document.activeElement;
       const inTitleOrProd=ae&&(ae.id==='sstitle'||ae.id==='sscustomer'||ae.id==='sssite'||(ae.classList&&ae.classList.contains('ss-pname')));
-      if(e.key==='Escape'&&ssSel){
-        e.preventDefault();
-        ssClearSelection();
-        return;
+      if(e.key==='Escape'){
+        if(ssPrintPreviewOpen){
+          e.preventDefault();
+          ssClosePrintPreview();
+          return;
+        }
+        if(ssRowMenuOpen()){
+          e.preventDefault();
+          ssHideRowMenu();
+          return;
+        }
+        if(ssSel){
+          e.preventDefault();
+          ssClearSelection();
+          return;
+        }
       }
       if(ssSel&&!inTitleOrProd){
         if((e.ctrlKey||e.metaKey)&&!e.altKey&&String(e.key||'').toLowerCase()==='c'){
@@ -532,6 +557,12 @@ function ssMount(){
       const ae=document.activeElement;
       if(ae&&(ae.id==='sstitle'||ae.id==='sscustomer'||ae.id==='sssite'||(ae.classList&&ae.classList.contains('ss-pname'))))return;
       ssPasteToSelection(e);
+    });
+    document.addEventListener('mousedown',e=>{
+      const menu=document.getElementById('ssrowmenu');
+      if(!menu||menu.hidden)return;
+      if(e.target&&e.target.closest&&e.target.closest('#ssrowmenu'))return;
+      ssHideRowMenu();
     });
   }
 }
@@ -625,8 +656,6 @@ function ssUpdateStatus(){
   if(!ssSel){
     st.textContent=`入力済み ${filled}名 ／ 表示 ${ssState.rows.length}行 ／ 商品列 ${ssState.products.length}列　（ドラッグ・Shift+クリック・見出しクリックで並べ替え・▼で列選択 ／ Ctrl+Z 戻す）`;
   }
-  const delProd=document.getElementById('ssdelprod');
-  if(delProd)delProd.disabled=ssState.products.length<=1;
   ssRenderLastSaved();
 }
 
@@ -784,8 +813,9 @@ function ssHeaderCell(c,ci){
   const sel=`<button type="button" class="ss-colbtn" data-sel-col="${ci}" title="この列をまとめて選択">▼</button>`;
   if(c.prodIdx!=null){
     const mark=ssSortMark(c.key)||'⇅';
-    const delBtn=ssState.products.length>1?`<button type="button" class="ss-pdel" data-del-prod="${c.prodIdx}" title="この商品列を削除">×</button>`:'';
-    return `<th class="${c.cls}" data-col-idx="${ci}"><div class="ss-phead">${sel}<input type="text" class="ss-pname" data-prod-idx="${c.prodIdx}" value="${ssEsc(c.label)}" maxlength="60" aria-label="商品名"><button type="button" class="ss-sortbtn" data-sort-col="${ci}" title="この列で並べ替え" aria-label="この列で並べ替え">${mark}</button>${delBtn}</div></th>`;
+    const delBtn=ssState.products.length>1?`<button type="button" class="ss-pdel" data-del-prod="${c.prodIdx}" title="この商品列を削除" aria-label="この商品列を削除">×</button>`:'';
+    const addBtn=c.prodIdx===ssState.products.length-1?`<button type="button" class="ss-padd" data-add-prod title="商品列を追加" aria-label="商品列を追加"${ssState.products.length>=MAX_PRODUCTS?' disabled':''}>＋</button>`:'';
+    return `<th class="${c.cls}" data-col-idx="${ci}"><div class="ss-phead">${sel}<input type="text" class="ss-pname" data-prod-idx="${c.prodIdx}" value="${ssEsc(c.label)}" maxlength="60" aria-label="商品名"><button type="button" class="ss-sortbtn" data-sort-col="${ci}" title="この列で並べ替え" aria-label="この列で並べ替え">${mark}</button>${delBtn}${addBtn}</div></th>`;
   }
   const mark=ssSortMark(c.key);
   const markHtml=mark?`<span class="ss-sortmark">${mark}</span>`:'';
@@ -822,7 +852,11 @@ function ssRenderTable(){
     return `<tr data-r="${ri}"${leave?` class="${leave}"`:''}><td class="ss-no">${ri+1}</td>${cells}</tr>`;
   }).join('')+'</tbody>';
 
-  $('#sstable').innerHTML=thead+tbody;
+  const addDisabled=ssState.rows.length>=MAX_ROWS?' disabled':'';
+  const tfoot=`<tfoot><tr class="ss-addrow-row"><td class="ss-no"></td><td class="ss-addrow-cell" colspan="${cols.length}"><button type="button" class="ss-addrow" id="ssaddrow" title="行を追加" aria-label="行を追加"${addDisabled}>＋</button></td></tr></tfoot>`;
+
+  $('#sstable').innerHTML=thead+tbody+tfoot;
+  ssHideRowMenu();
   ssApplySelectionUi();
 }
 
@@ -1230,7 +1264,7 @@ function ssOnInput(e){
   ssUpdateStatus();
 }
 
-function ssRemoveProductAt(idx,requireConfirmWhenEmpty){
+function ssRemoveProductAt(idx){
   if(ssState.products.length<=1){
     toast('商品列は最低1列必要です。');
     return;
@@ -1238,7 +1272,7 @@ function ssRemoveProductAt(idx,requireConfirmWhenEmpty){
   if(idx<0||idx>=ssState.products.length)return;
   const label=ssState.products[idx]||`商品${idx+1}`;
   const hasData=ssState.rows.some(r=>(r.items&&r.items[idx])||(r.qtys&&r.qtys[idx]));
-  if((hasData||requireConfirmWhenEmpty)&&!confirm(`商品列「${label}」を削除しますか？`))return;
+  if(hasData&&!confirm(`商品列「${label}」を削除しますか？`))return;
   ssActiveEditKey=null;
   ssPushUndo();
   ssState.products.splice(idx,1);
@@ -1251,15 +1285,21 @@ function ssRemoveProductAt(idx,requireConfirmWhenEmpty){
   ssUpdateStatus();
 }
 
-function ssRemoveLastProduct(){
-  ssRemoveProductAt(ssState.products.length-1,false);
-}
-
 function ssOnClick(e){
+  const addRow=e.target.closest('#ssaddrow,button.ss-addrow');
+  if(addRow){
+    ssAddOneRow();
+    return;
+  }
+  const addProd=e.target.closest('button[data-add-prod]');
+  if(addProd){
+    ssAddProduct();
+    return;
+  }
   const btn=e.target.closest('button[data-del-prod]');
   if(btn){
     ssSel=null;
-    ssRemoveProductAt(Number(btn.dataset.delProd),true);
+    ssRemoveProductAt(Number(btn.dataset.delProd));
     return;
   }
   const sortBtn=e.target.closest('[data-sort-col]');
@@ -1327,19 +1367,22 @@ function ssToggleStrike(){
   ssUpdateStatus();
 }
 
-function ssInsertBlankRow(){
-  const at=ssSelectedInsertRow();
-  if(at<0||at>=ssState.rows.length){
+function ssCanInsertRow(){
+  if(ssState.rows.length<MAX_ROWS)return true;
+  const last=ssState.rows[ssState.rows.length-1];
+  if(!last||ssIsFilled(last)){
+    toast(`行数は最大${MAX_ROWS}行までです。`);
+    return false;
+  }
+  return true;
+}
+
+function ssInsertBlankRowAt(at){
+  if(at<0||at>ssState.rows.length){
     toast('行を選んでから操作してください。');
     return;
   }
-  if(ssState.rows.length>=MAX_ROWS){
-    const last=ssState.rows[ssState.rows.length-1];
-    if(!last||ssIsFilled(last)){
-      toast(`行数は最大${MAX_ROWS}行までです。`);
-      return;
-    }
-  }
+  if(!ssCanInsertRow())return;
   ssActiveEditKey=null;
   ssPushUndo();
   ssState.rows.splice(at,0,ssEmptyRow(ssState.products.length));
@@ -1347,10 +1390,101 @@ function ssInsertBlankRow(){
   ssState.dirty=true;
   ssSel=null;
   ssAnchor=null;
-  ssLastRow=at;
+  ssLastRow=Math.min(at,ssState.rows.length-1);
   ssRenderTable();
   ssUpdateStatus();
   toast('空白行を挿入しました（Ctrl+Zで戻せます）。');
+}
+
+function ssInsertBlankRow(){
+  const at=ssSelectedInsertRow();
+  if(at<0||at>=ssState.rows.length){
+    toast('行を選んでから操作してください。');
+    return;
+  }
+  ssInsertBlankRowAt(at);
+}
+
+function ssInsertBlankRowBelow(){
+  const range=ssSelectedRowRange();
+  if(!range){
+    toast('行を選んでから操作してください。');
+    return;
+  }
+  ssInsertBlankRowAt(range.r2+1);
+}
+
+function ssAddOneRow(){
+  if(ssState.rows.length>=MAX_ROWS){
+    toast(`行数は最大${MAX_ROWS}行までです。`);
+    return;
+  }
+  ssActiveEditKey=null;
+  ssPushUndo();
+  ssEnsureRows(ssState.rows.length+1);
+  ssState.dirty=true;
+  ssRenderTable();
+  ssUpdateStatus();
+}
+
+function ssRowMenuOpen(){
+  const menu=document.getElementById('ssrowmenu');
+  return !!(menu&&!menu.hidden);
+}
+
+function ssHideRowMenu(){
+  const menu=document.getElementById('ssrowmenu');
+  if(menu)menu.hidden=true;
+  ssRowMenuRow=null;
+}
+
+function ssShowRowMenu(x,y,row){
+  const menu=document.getElementById('ssrowmenu');
+  if(!menu)return;
+  ssRowMenuRow=row;
+  const range=ssSelectedRowRange();
+  const rows=[];
+  if(range){
+    for(let r=range.r1;r<=range.r2;r++){
+      if(ssState.rows[r])rows.push(ssState.rows[r]);
+    }
+  }else if(ssState.rows[row]){
+    rows.push(ssState.rows[row]);
+  }
+  const strikeBtn=menu.querySelector('[data-ss-row-act="strike"]');
+  if(strikeBtn){
+    const allStruck=rows.length&&rows.every(ssRowHasStrike);
+    strikeBtn.textContent=allStruck?'横線を消す':'横線を引く';
+  }
+  menu.hidden=false;
+  const left=Math.max(8,Math.min(x,window.innerWidth-180));
+  const top=Math.max(8,Math.min(y,window.innerHeight-120));
+  menu.style.left=`${left}px`;
+  menu.style.top=`${top}px`;
+}
+
+function ssOnContextMenu(e){
+  const tr=e.target.closest('#sstable tbody tr[data-r]');
+  if(!tr)return;
+  e.preventDefault();
+  const r=Number(tr.dataset.r);
+  if(!Number.isInteger(r)||r<0||r>=ssState.rows.length)return;
+  ssRememberRow(r);
+  const range=ssSel?ssSelectedRowRange():null;
+  if(range&&(r<range.r1||r>range.r2)){
+    ssClearSelection();
+  }
+  ssShowRowMenu(e.clientX||0,e.clientY||0,r);
+}
+
+function ssOnRowMenuClick(e){
+  const btn=e.target.closest('[data-ss-row-act]');
+  if(!btn)return;
+  const act=btn.dataset.ssRowAct;
+  ssHideRowMenu();
+  if(act==='insert-above')ssInsertBlankRow();
+  else if(act==='insert-below')ssInsertBlankRowBelow();
+  else if(act==='strike')ssToggleStrike();
 }
 
 function ssAddProduct(){
@@ -1704,11 +1838,10 @@ async function ssExportXlsx(opts){
   }catch(e){toast(e.message)}
 }
 
-function ssPrint(opts){
-  const isSorted=!!(opts&&opts.sorted);
+function ssFillPrintArea(isSorted){
   const rows=isSorted?ssGetSortedRows():ssRowsThroughLastFilled();
   const people=rows.filter(ssIsFilled).length;
-  if(!people){toast('印刷するデータがありません。');return}
+  if(!people)return false;
   const title=($('#sstitle').value||'').trim()||'サイズ表';
   const now=new Date();
   const stamp=`${now.getFullYear()}/${String(now.getMonth()+1).padStart(2,'0')}/${String(now.getDate()).padStart(2,'0')}`;
@@ -1760,7 +1893,57 @@ function ssPrint(opts){
       </table>
     </div>
   `;
+  return true;
+}
 
+function ssSyncPrintPreviewBar(){
+  const asis=$('#ssprintmodeasis');
+  const sorted=$('#ssprintmodesorted');
+  if(asis)asis.setAttribute('aria-pressed',String(!ssPrintSorted));
+  if(sorted)sorted.setAttribute('aria-pressed',String(ssPrintSorted));
+  const copyBtn=$('#ss-sort-copy');
+  const xlsxBtn=$('#ss-sort-xlsx');
+  if(copyBtn)copyBtn.hidden=!ssPrintSorted;
+  if(xlsxBtn)xlsxBtn.hidden=!ssPrintSorted;
+}
+
+function ssSetPrintPreviewMode(sorted){
+  ssPrintSorted=!!sorted;
+  if(!ssFillPrintArea(ssPrintSorted)){
+    toast('印刷するデータがありません。');
+    return;
+  }
+  if(ssPrintSorted)ssRenderSortedTable();
+  ssSyncPrintPreviewBar();
+}
+
+function ssOpenPrintPreview(){
+  if(!ssFillPrintArea(false)){
+    toast('印刷するデータがありません。');
+    return;
+  }
+  ssPrintSorted=false;
+  ssPrintPreviewOpen=true;
+  ssHideRowMenu();
+  ssSyncPrintPreviewBar();
+  const bar=$('#ssprintpreviewbar');
+  if(bar)bar.hidden=false;
+  document.body.classList.add('ss-previewing');
+}
+
+function ssClosePrintPreview(){
+  ssPrintPreviewOpen=false;
+  const bar=$('#ssprintpreviewbar');
+  if(bar)bar.hidden=true;
+  document.body.classList.remove('ss-previewing');
+  document.body.classList.remove('printing-size-sheet');
+}
+
+function ssPrintFromPreview(){
+  if(!ssFillPrintArea(ssPrintSorted)){
+    toast('印刷するデータがありません。');
+    return;
+  }
   let styleEl=document.getElementById('ss-print-page-css');
   if(!styleEl){
     styleEl=document.createElement('style');
@@ -1775,6 +1958,15 @@ function ssPrint(opts){
   };
   window.addEventListener('afterprint',cleanup);
   window.print();
+}
+
+function ssPrint(opts){
+  const isSorted=!!(opts&&opts.sorted);
+  if(!ssFillPrintArea(isSorted)){
+    toast('印刷するデータがありません。');
+    return;
+  }
+  ssPrintFromPreview();
 }
 
 // 4面重ね裁断（カット＆スタック）順で宛名リストを組み立てる
@@ -1822,14 +2014,13 @@ function ssPrintAddressLabels(){
 
 // --- 統合ネームラベル発行表（10列：顧客/形式/大/小/部署/区分/役職/ふりがな/氏名/番号/部数） ---
 function ssSwitchTab(tab){
-  ssActiveTab=(tab==='label'||tab==='sorted')?tab:'size';
+  ssActiveTab=tab==='label'?'label':'size';
   document.querySelectorAll('#sstabs .ss-tab').forEach(b=>{
     const on=b.dataset.sstab===ssActiveTab;
     b.classList.toggle('active',on);
     b.setAttribute('aria-selected',String(on));
   });
   const isSize=ssActiveTab==='size';
-  const isSorted=ssActiveTab==='sorted';
   const isLabel=ssActiveTab==='label';
   const sizeWrap=document.getElementById('sssizewrap');
   const statusEl=document.getElementById('ssstatus');
@@ -1837,12 +2028,9 @@ function ssSwitchTab(tab){
   const lblView=document.getElementById('sslabelview');
   if(sizeWrap)sizeWrap.hidden=!isSize;
   if(statusEl)statusEl.hidden=!isSize;
-  if(sortedView)sortedView.hidden=!isSorted;
+  if(sortedView)sortedView.hidden=true;
   if(lblView)lblView.hidden=!isLabel;
-  if(isSorted){
-    ssClearSelection();
-    ssRenderSortedTable();
-  }else if(isLabel){
+  if(isLabel){
     ssClearSelection();
     ssRenderLabelProdChecks();
     ssBuildLabelRows();
