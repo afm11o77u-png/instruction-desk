@@ -346,20 +346,49 @@ class SeedCleaningSortDemoTest(unittest.TestCase):
         self.assertEqual(len(self.inbound_rows()), first)
 
     def test_demo_inbound_shortage_and_no_fake_customers(self):
+        floor = dict(id=1, name='現場担当', role='owner', manage=1, must_change=0)
+        with closing(sqlite3.connect(self.desk)) as desk:
+            desk.row_factory = sqlite3.Row
+            cleaning_sort.select_inbound_customer(self.sort, floor, self.cid, self.stock)
+            cleaning_sort.select_inbound_site(self.sort, floor, 'site', self.stock, desk)
+            recorded = cleaning_sort.record(self.sort, self.rental, self.stock, desk, floor, '入荷', 'REAL0001')
+        self.assertTrue(recorded['stored'])
+        cleaning_sort.clear_inbound_customer(self.sort, floor)
         code, out = self.seed(0, 0, demo_inbound_customers=5, demo_inbound_points=30, demo_inbound_days=3, demo_delivery=0)
         self.assertEqual(code, 0, out)
         self.assert_hidden(out)
         self.assertRegex(out, r'未確定の入荷: 作成 \d+件')
         self.assertRegex(out, r'未確定の入荷: 不足 \d+件')
+        self.assertNotIn('NOT_ENOUGH_BARCODES', out)
+        created = int(out.split('未確定の入荷: 作成 ')[1].split('件')[0])
+        rows = self.inbound_rows()
+        seeded = [row for row in rows if row['barcode'] != 'REAL0001']
+        self.assertEqual(created, len(seeded))
+        self.assertNotEqual(created, len(rows))
         names = [c['name'] for c in web_requests.catalog(self.stock)['customers']]
         self.assertFalse(any(name.startswith('デモ商事') for name in names))
         with closing(sqlite3.connect(self.sort)) as conn:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM records WHERE barcode LIKE 'DEMOIN%'").fetchone()[0], 0)
-        rows = self.inbound_rows()
-        self.assertTrue(rows)
-        self.assertTrue(all(row['scope_level'] == 'site' for row in rows))
-        self.assertTrue(all(not row['department'] for row in rows))
-        self.assertTrue(all(row['barcode'].startswith('REAL') for row in rows))
+        self.assertTrue(seeded)
+        self.assertTrue(all(row['scope_level'] == 'site' for row in seeded))
+        self.assertTrue(all(not row['department'] for row in seeded))
+        self.assertTrue(all(row['barcode'].startswith('REAL') for row in seeded))
+
+    def test_seed_existing_hold_has_no_department(self):
+        code, out = self.seed(3, 2, demo_inbound_customers=0, demo_delivery=0)
+        self.assertEqual(code, 0, out)
+        self.assert_hidden(out)
+        holds = [row for row in self.inbound_rows() if row['customer_id'] == self.cid]
+        self.assertEqual(len(holds), 1)
+        self.assertEqual(holds[0]['scope_level'], 'site')
+        self.assertFalse(holds[0]['department'])
+        self.assertTrue(holds[0]['site_id'])
+
+    def presentation_rows(self):
+        with closing(sqlite3.connect(self.sort)) as conn:
+            conn.row_factory = sqlite3.Row
+            return [dict(row) for row in conn.execute(
+                "SELECT * FROM records WHERE barcode LIKE 'DEMOIN%' AND cancelled=0 ORDER BY id")]
 
     def test_no_existing_and_rerun(self):
         before = self.snapshot()
@@ -369,22 +398,33 @@ class SeedCleaningSortDemoTest(unittest.TestCase):
 
         def totals():
             snap = cleaning_sort.rental_snapshot(self.rental)
-            with closing(sqlite3.connect(self.sort)) as conn:
-                real = conn.execute("SELECT COUNT(*) FROM records WHERE barcode LIKE 'REAL%'").fetchone()[0]
             return (len(web_requests.catalog(self.stock)['customers']), len(snap['wearers']),
-                    len(snap['units']), len(snap['loans']), real)
+                    len(snap['units']), len(snap['loans']), len(self.presentation_rows()))
 
         with patch.object(demo, 'data_dir', return_value=self.folder):
             code, out = capture(demo.main, args)
             self.assertEqual(code, 0, out)
             self.assert_hidden(out)
             first = totals()
-            self.assertEqual(first[-1], 0)
+            self.assertEqual(first[-1], 24 + 6 + 3 + 6)
             code, out = capture(demo.main, args)
             self.assertEqual(code, 0, out)
         self.assertEqual(totals(), first)
+        with closing(sqlite3.connect(self.sort)) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM records WHERE barcode LIKE 'REAL%'").fetchone()[0], 0)
+        rows = self.presentation_rows()
+        inbound = [row for row in rows if row['direction'] == '入荷']
+        self.assertTrue(inbound)
+        self.assertTrue(all(row['scope_level'] == 'site' for row in inbound))
+        self.assertTrue(all(not row['department'] for row in inbound))
+        self.assertTrue(all(row['site_id'] for row in inbound))
         names = [c['name'] for c in web_requests.catalog(self.stock)['customers']]
-        self.assertFalse(any(name.startswith('デモ商事') for name in names))
+        self.assertEqual(sum(name.startswith('デモ商事') for name in names), 4)
+        matches = {m['customer_name']: m for m in cleaning_sort.match_customers(self.sort, self.rental)['customers']}
+        self.assertEqual((matches['デモ商事A']['outbound_count'], matches['デモ商事A']['matched']), (6, True))
+        self.assertEqual((matches['デモ商事B']['outbound_count'], matches['デモ商事B']['matched']), (3, False))
+        self.assertNotIn('デモ商事C', matches)
+        self.assertEqual(matches['デモ商事D']['outbound_count'], 0)
         self.assertIn('--no-existing', (ROOT / 'プレゼン用データ作成.cmd').read_text(encoding='utf-8'))
         demo.restore_files(self.folder, demo.backups(self.folder)[0])
         self.assertEqual(self.snapshot(), before)
