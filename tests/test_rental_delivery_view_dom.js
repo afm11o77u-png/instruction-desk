@@ -161,8 +161,8 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_barcode_wearer_fees'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_barcode_wearer_pick'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_exchange_pending_btn'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_exchange_pending_btn'))
   const menu = HTML_RAW.split('id="customer-nav"')[1].split('</div>')[0]
   assert.ok(menu.includes('料金・請求'))
   assert.ok(!menu.includes('データ閲覧'))

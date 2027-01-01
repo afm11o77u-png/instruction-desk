@@ -438,8 +438,14 @@ th.sort-head[aria-sort="descending"]::after{content:" ▼";font-size:10px}
 .rental-fees-customer-sites table{width:100%;border-collapse:collapse;margin:0}
 .rental-fees-customer-sites th,.rental-fees-customer-sites td{padding:4px 8px;font-size:13px;border-bottom:1px solid #e3ebe5;background:transparent}
 .rental-fees-customer-sites .rental-fees-unbilled td{background:#fff6d8}
-#exchange-pending-panel tr[data-exchange-id]{cursor:pointer}
-#exchange-pending-panel tr.is-selected{background:#eef6f0}
+#exchange-pending-open{margin:12px 0 8px}
+#exchange-pending-dialog{width:min(960px,96vw);padding:0;border:1px solid #c9dcc9;border-radius:10px}
+#exchange-pending-dialog .dialog-header{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid #dce6dc}
+#exchange-pending-dialog h2{margin:0;font-size:1.05rem}
+#exchange-pending-dialog .table-wrap{padding:10px 14px}
+#exchange-pending-dialog #exchange-pending-empty{padding:0 14px 14px}
+#exchange-pending-dialog tr[data-exchange-id]{cursor:pointer}
+#exchange-pending-dialog tr.is-selected{background:#eef6f0}
 .transfer-process{margin:0 0 28px}
 .transfer-process .section-title{margin:0 0 12px}
 .transfer-process-plan{display:flex;gap:10px;align-items:center;margin:0 0 12px}
