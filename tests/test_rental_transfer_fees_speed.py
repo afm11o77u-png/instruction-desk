@@ -525,7 +525,7 @@ class TransferFeesSpeedTest(unittest.TestCase):
         self.assertIn('function transferListRowHtml', app)
         self.assertIn('insertAdjacentHTML', app)
         html = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
-        self.assertIn('/rental/app.js?v=20270101_barcode_wearer_fees', html)
+        self.assertIn('/rental/app.js?v=20270101_exchange_pending_btn', html)
 
 
 class DummyScaleTimingTest(unittest.TestCase):

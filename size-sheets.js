@@ -258,7 +258,7 @@ function ssMount(){
         <input id="sssite" type="text" maxlength="100" placeholder="拠点名">
       </label>
       <button type="button" class="primary" id="sssave">保存</button>
-      <button type="button" id="ssbarcode" hidden>このサイズ表でバーコード発行</button>
+      <button type="button" id="ssbarcode" hidden>まとめて発行</button>
       <button type="button" id="ssnew">新規</button>
       <button type="button" id="ssdel" hidden>削除</button>
       <span class="sssep"></span>
@@ -547,9 +547,8 @@ function ssCanBarcodeIssue(){
 function ssOpenBarcodeIssue(){
   if(!ssCanBarcodeIssue())return;
   if(!ssState.id){toast('先にサイズ表を保存してください。');return}
-  if(ssState.dirty){toast('保存してからバーコード発行へ進んでください。');return}
-  const url='/?module=info&view=barcode-issue&size_sheet_id='+Number(ssState.id);
-  location.href=url;
+  if(ssState.dirty){toast('保存してからまとめて発行してください。');return}
+  if(typeof window.openSizeSheetBatchIssue==='function')window.openSizeSheetBatchIssue(ssState.id);
 }
 
 async function loadSizeSheets(){

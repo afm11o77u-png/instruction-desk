@@ -1,6 +1,5 @@
 (() => {
   'use strict';
-  if (!/^\/rental\/uniforms\/?$/.test(location.pathname)) return;
 
   const $ = (s, root = document) => root.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
@@ -18,11 +17,51 @@
     busy: false,
   };
 
+  function deskOrigin() {
+    try {
+      if (location.origin && location.origin !== 'null') return location.origin;
+    } catch (_) { /* 無効な origin は親画面を見る */ }
+    try {
+      if (window.parent && window.parent !== window && parent.location.origin && parent.location.origin !== 'null') {
+        return parent.location.origin;
+      }
+    } catch (_) { /* 親が読めないときは相対パスのまま */ }
+    return '';
+  }
+
+  function apiUrl(path) {
+    const origin = deskOrigin();
+    if (!origin) return path;
+    try {
+      return new URL(path, origin).href;
+    } catch (_) {
+      return path;
+    }
+  }
+
+  function fetchErrorMessage(err) {
+    const msg = String((err && err.message) || err || '');
+    if (!msg || /failed to fetch|networkerror|load failed|network request failed/i.test(msg)) {
+      return 'サーバーに接続できませんでした。画面を再読み込みして、もう一度お試しください。';
+    }
+    return msg;
+  }
+
   async function api(url, body) {
-    const response = await fetch(url, body
-      ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Desk-Request': '1' }, body: JSON.stringify(body) }
-      : { cache: 'no-store' });
-    const result = await response.json();
+    let response;
+    try {
+      response = await fetch(apiUrl(url), body
+        ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Desk-Request': '1' }, body: JSON.stringify(body), credentials: 'same-origin' }
+        : { cache: 'no-store', credentials: 'same-origin' });
+    } catch (err) {
+      throw Error(fetchErrorMessage(err));
+    }
+    let result;
+    try {
+      result = await response.json();
+    } catch (_) {
+      throw Error('サーバーの応答を読み取れませんでした。');
+    }
     if (!response.ok) {
       const err = Error(result.error || '処理できませんでした。');
       err.status = response.status;
@@ -31,53 +70,52 @@
     return result;
   }
 
-  function requestedSheetId() {
-    const q = new URLSearchParams(location.search);
-    const raw = q.get('size_sheet_id') || '';
-    return /^\d+$/.test(raw) ? Number(raw) : null;
+  function canBatchIssue() {
+    const user = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : window.currentUser;
+    if (!user || user.must_change) return false;
+    return user.role === 'owner' || user.role === 'sales' || !!user.manage;
   }
 
   function mount() {
-    if ($('#size-sheet-batch')) return;
-    const host = document.querySelector('main');
-    if (!host) return;
-    const section = document.createElement('section');
-    section.id = 'size-sheet-batch';
-    section.innerHTML = `
-      <h2>サイズ表から一括発行</h2>
-      <div class="ssb-bar">
-        <button type="button" id="ssb-pick-sheet">サイズ表を選ぶ</button>
-        <span id="ssb-sheet-label">未選択</span>
-        <button type="button" id="ssb-pick-customer">顧客を選ぶ</button>
-        <span id="ssb-customer-label">顧客未選択</span>
-        <button type="button" id="ssb-pick-site">拠点を選ぶ</button>
-        <span id="ssb-site-label">拠点未選択</span>
+    if ($('#ssb-batch-dialog')) return;
+    const dlg = document.createElement('dialog');
+    dlg.id = 'ssb-batch-dialog';
+    dlg.innerHTML = `
+      <div class="dialog-header">
+        <h2>まとめて発行</h2>
+        <button type="button" id="ssb-batch-close">閉じる</button>
       </div>
-      <div class="ssb-bar" id="ssb-product-maps"></div>
-      <div class="ssb-bar">
-        <label>何人ずつ
-          <select id="ssb-count-preset">
-            <option value="10">10人</option>
-            <option value="20">20人</option>
-            <option value="50">50人</option>
-            <option value="custom">自由入力</option>
-          </select>
-        </label>
-        <input id="ssb-count-custom" type="number" min="1" max="200" value="10" hidden>
-        <button type="button" class="primary" id="ssb-issue">次のN人を発行</button>
+      <div class="ssb-body">
+        <div class="ssb-bar" id="ssb-resolve-bar">
+          <button type="button" id="ssb-pick-customer" hidden>顧客を選ぶ</button>
+          <span id="ssb-customer-label">顧客未選択</span>
+          <button type="button" id="ssb-pick-site" hidden>拠点を選ぶ</button>
+          <span id="ssb-site-label">拠点未選択</span>
+        </div>
+        <div class="ssb-bar" id="ssb-product-maps"></div>
+        <div class="ssb-bar">
+          <label>何人ずつ
+            <select id="ssb-count-preset">
+              <option value="10">10人</option>
+              <option value="20">20人</option>
+              <option value="50">50人</option>
+              <option value="custom">自由入力</option>
+            </select>
+          </label>
+          <input id="ssb-count-custom" type="number" min="1" max="200" value="10" hidden>
+          <button type="button" class="primary" id="ssb-issue">次のN人を発行</button>
+        </div>
+        <p class="ssb-status" id="ssb-status"></p>
+        <div id="ssb-pending" class="ssb-pending" hidden></div>
+        <div class="table-wrap"><table>
+          <thead><tr>
+            <th>部署</th><th>管理番号</th><th>着用者</th><th>社員番号</th><th>制服</th><th>状態</th>
+          </tr></thead>
+          <tbody id="ssb-rows"></tbody>
+        </table></div>
       </div>
-      <p class="ssb-status" id="ssb-status"></p>
-      <div id="ssb-pending" class="ssb-pending" hidden></div>
-      <div class="table-wrap"><table>
-        <thead><tr>
-          <th>部署</th><th>管理番号</th><th>着用者</th><th>社員番号</th><th>制服</th><th>状態</th>
-        </tr></thead>
-        <tbody id="ssb-rows"></tbody>
-      </table></div>
     `;
-    const footer = host.querySelector('footer');
-    if (footer) footer.before(section);
-    else host.append(section);
+    document.body.append(dlg);
 
     const pick = document.createElement('dialog');
     pick.id = 'ssb-pick-dialog';
@@ -99,18 +137,30 @@
       <button type="button" class="primary" id="ssb-confirm-run">発行する</button></div>`;
     document.body.append(confirmDlg);
 
-    $('#ssb-pick-sheet').onclick = () => openPicker('sheet');
+    $('#ssb-batch-close').onclick = () => closeDialog(dlg);
     $('#ssb-pick-customer').onclick = () => openPicker('customer');
     $('#ssb-pick-site').onclick = () => openPicker('site');
-    $('#ssb-pick-close').onclick = () => pick.close();
-    $('#ssb-person-close').onclick = () => person.close();
-    $('#ssb-confirm-close').onclick = () => confirmDlg.close();
+    $('#ssb-pick-close').onclick = () => closeDialog(pick);
+    $('#ssb-person-close').onclick = () => closeDialog(person);
+    $('#ssb-confirm-close').onclick = () => closeDialog(confirmDlg);
     $('#ssb-count-preset').onchange = () => {
       $('#ssb-count-custom').hidden = $('#ssb-count-preset').value !== 'custom';
       syncIssueButton();
     };
     $('#ssb-count-custom').oninput = syncIssueButton;
     $('#ssb-issue').onclick = issueNext;
+  }
+
+  function openDialog(dlg) {
+    if (!dlg) return;
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    else dlg.setAttribute('open', '');
+  }
+
+  function closeDialog(dlg) {
+    if (!dlg) return;
+    if (dlg.open && typeof dlg.close === 'function') dlg.close();
+    else dlg.removeAttribute('open');
   }
 
   function issueCount() {
@@ -155,13 +205,7 @@
     const search = $('#ssb-pick-search');
     const list = $('#ssb-pick-list');
     let items = [];
-    if (kind === 'sheet') {
-      title.textContent = 'サイズ表を選ぶ';
-      items = state.sheets.map((s) => ({
-        id: s.id,
-        label: `${s.title}（${s.customer || '顧客なし'} / ${s.site || '拠点なし'} / ${s.rowCount}名）`,
-      }));
-    } else if (kind === 'customer') {
+    if (kind === 'customer') {
       title.textContent = '顧客を選ぶ';
       items = (state.preview?.customers || []).map((c) => ({ id: c.id, label: c.name }));
     } else if (kind === 'product') {
@@ -185,15 +229,8 @@
     list.onclick = async (e) => {
       const btn = e.target.closest('button[data-id]');
       if (!btn) return;
-      dlg.close();
-      if (kind === 'sheet') {
-        state.sheetId = Number(btn.dataset.id);
-        state.productMaps = {};
-        state.personChoices = {};
-        state.customerId = null;
-        state.siteId = null;
-        await loadPreview();
-      } else if (kind === 'customer') {
+      closeDialog(dlg);
+      if (kind === 'customer') {
         state.customerId = Number(btn.dataset.id);
         state.siteId = null;
         await loadPreview();
@@ -206,7 +243,7 @@
       }
     };
     render();
-    dlg.showModal();
+    openDialog(dlg);
     search.focus();
   }
 
@@ -219,10 +256,14 @@
 
   function render() {
     const preview = state.preview;
-    const sheet = state.sheets.find((s) => s.id === state.sheetId);
-    $('#ssb-sheet-label').textContent = sheet ? sheet.title : (preview?.sheet?.title || '未選択');
     const customer = (preview?.customers || []).find((c) => c.id === preview?.customerId);
     const site = (preview?.sites || []).find((s) => String(s.id) === String(preview?.siteId));
+    const customerResolved = Boolean(preview?.customerId);
+    const siteResolved = Boolean(preview?.siteId);
+    const pickCustomer = $('#ssb-pick-customer');
+    const pickSite = $('#ssb-pick-site');
+    if (pickCustomer) pickCustomer.hidden = customerResolved;
+    if (pickSite) pickSite.hidden = siteResolved || !customerResolved;
     $('#ssb-customer-label').textContent = customer ? customer.name : '顧客未選択';
     $('#ssb-site-label').textContent = site ? site.name : '拠点未選択';
 
@@ -258,7 +299,7 @@
         <td>${uniforms}</td>
         <td>${esc(row.status)}${warn ? '<div class="ssb-unresolved">' + esc(warn) + '</div>' : ''}</td>
       </tr>`;
-    }).join('') || '<tr><td colspan="6">サイズ表を選ぶと一覧が出ます。</td></tr>';
+    }).join('') || '<tr><td colspan="6">対象の行がありません。</td></tr>';
     body.querySelectorAll('button[data-person]').forEach((btn) => {
       btn.onclick = () => openPersonChoice(btn.dataset.person);
     });
@@ -285,15 +326,10 @@
       const btn = e.target.closest('button[data-id]');
       if (!btn) return;
       state.personChoices[rowId] = btn.dataset.id === 'new' ? 'new' : Number(btn.dataset.id);
-      dlg.close();
+      closeDialog(dlg);
       await loadPreview();
     };
-    dlg.showModal();
-  }
-
-  async function loadSheets() {
-    const data = await api('/api/size-sheet-barcode/sheets');
-    state.sheets = data.sheets || [];
+    openDialog(dlg);
   }
 
   async function loadPreview() {
@@ -387,8 +423,7 @@
     }).join('');
     $('#ssb-confirm-summary').textContent = `${issuable.length}人・合計${sheets}枚を発行します`;
     $('#ssb-confirm-run').onclick = () => runConfirmed(targets);
-    if (typeof dlg.showModal === 'function') dlg.showModal();
-    else dlg.setAttribute('open', '');
+    openDialog(dlg);
   }
 
   async function runConfirmed(targets) {
@@ -432,19 +467,13 @@
         msg += ' 飛ばした行：' + result.skipped.map((s) => `${s.name || s.rowId}（${s.reason}）`).join('、');
       }
       $('#ssb-status').textContent = msg;
-      if (dlg.open) {
-        if (typeof dlg.close === 'function') dlg.close();
-        else dlg.removeAttribute('open');
-      }
+      closeDialog(dlg);
       await printIssued(result.units || []);
       await loadPreview();
     } catch (e) {
-      $('#ssb-status').textContent = e.message;
+      $('#ssb-status').textContent = fetchErrorMessage(e);
       if (e.status === 409) {
-        if (dlg.open) {
-          if (typeof dlg.close === 'function') dlg.close();
-          else dlg.removeAttribute('open');
-        }
+        closeDialog(dlg);
         await loadPreview();
       }
     } finally {
@@ -453,29 +482,40 @@
     }
   }
 
-  async function boot() {
+  async function openSizeSheetBatchIssue(sheetId) {
+    if (!canBatchIssue()) return;
+    const id = Number(sheetId);
+    if (!Number.isInteger(id) || id < 1) return;
     mount();
+    state.sheetId = id;
+    state.preview = null;
+    state.productMaps = {};
+    state.personChoices = {};
+    state.customerId = null;
+    state.siteId = null;
+    state.busy = false;
+    const status = $('#ssb-status');
+    if (status) status.textContent = '';
+    const preset = $('#ssb-count-preset');
+    if (preset) preset.value = '10';
+    const custom = $('#ssb-count-custom');
+    if (custom) {
+      custom.hidden = true;
+      custom.value = '10';
+    }
+    openDialog($('#ssb-batch-dialog'));
     try {
       const catalog = await api('/api/rental/catalog');
       if (!catalog.canWrite) {
-        const section = $('#size-sheet-batch');
-        if (section) section.hidden = true;
+        if (status) status.textContent = '登録・貸与を行う権限がありません。';
         return;
       }
-      await loadSheets();
-      const want = requestedSheetId();
-      if (want) {
-        state.sheetId = want;
-        await loadPreview();
-      } else {
-        render();
-      }
+      await loadPreview();
     } catch (e) {
-      const status = $('#ssb-status');
-      if (status) status.textContent = e.message;
+      if (status) status.textContent = fetchErrorMessage(e);
     }
   }
 
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
-  else boot();
+  window.openSizeSheetBatchIssue = openSizeSheetBatchIssue;
+  window.canSizeSheetBatchIssue = canBatchIssue;
 })();

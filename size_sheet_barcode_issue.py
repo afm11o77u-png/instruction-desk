@@ -13,20 +13,34 @@ from rental_management import service as rental
 ISSUE_TABLE = 'size_sheet_barcode_issues'
 
 
+def _user_field(user, key, default=None):
+    """sqlite3.Row と dict のどちらでも項目を読む。Row には .get がない。"""
+    if user is None:
+        return default
+    if isinstance(user, dict):
+        value = user.get(key, default)
+        return default if value is None else value
+    try:
+        value = user[key]
+    except (KeyError, IndexError, TypeError):
+        return default
+    return default if value is None else value
+
+
 def can_issue(user):
     return bool(user and rental.can_write(user))
 
 
 def can_read_sheets(user):
-    if not user or user.get('must_change'):
+    if not user or _user_field(user, 'must_change'):
         return False
     if can_issue(user):
         return True
-    return user.get('role') in ('owner', 'floor2', 'floor3')
+    return _user_field(user, 'role') in ('owner', 'floor2', 'floor3')
 
 
 def _deny_issue(user):
-    if not user or user.get('must_change'):
+    if not user or _user_field(user, 'must_change'):
         return 401, {'error': 'ログインし直してください。'}
     if not rental.can_open(user):
         return 403, {'error': 'レンタル管理を利用する権限がありません。'}
@@ -602,7 +616,7 @@ def _allowed_customer_names(catalog):
 def _restricts_customers(user):
     if not user:
         return True
-    if user.get('role') == 'owner' or user.get('manage'):
+    if _user_field(user, 'role') == 'owner' or _user_field(user, 'manage'):
         return False
     return True
 
@@ -644,6 +658,8 @@ def list_sheets(handler, desk_conn, catalog=None):
     allowed = _allowed_customer_names(catalog or {})
     for r in rows:
         data_rows = size_sheets._parse_json(r['rows_json'], [])
+        if not isinstance(data_rows, list):
+            data_rows = []
         filled = sum(1 for item in data_rows if isinstance(item, dict) and size_sheets._is_filled_row(item))
         site = ''
         try:
