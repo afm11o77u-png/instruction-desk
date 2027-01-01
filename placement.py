@@ -42,8 +42,18 @@ def schema(c):
         updated_at TEXT NOT NULL,
         created_by_id INTEGER,
         updated_by_id INTEGER,
-        version INTEGER NOT NULL DEFAULT 1
+        version INTEGER NOT NULL DEFAULT 1,
+        original_relative_path TEXT NOT NULL DEFAULT '',
+        original_thumb_path TEXT NOT NULL DEFAULT '',
+        overlay_json TEXT NOT NULL DEFAULT ''
     )''')
+    cols={r[1] for r in c.execute('PRAGMA table_info(placements)')}
+    if 'original_relative_path' not in cols:
+        c.execute("ALTER TABLE placements ADD COLUMN original_relative_path TEXT NOT NULL DEFAULT ''")
+    if 'original_thumb_path' not in cols:
+        c.execute("ALTER TABLE placements ADD COLUMN original_thumb_path TEXT NOT NULL DEFAULT ''")
+    if 'overlay_json' not in cols:
+        c.execute("ALTER TABLE placements ADD COLUMN overlay_json TEXT NOT NULL DEFAULT ''")
     c.execute('''CREATE TABLE IF NOT EXISTS placement_history (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         placement_id INTEGER NOT NULL,
@@ -125,8 +135,14 @@ def _store_image(data, raw, original_name):
 def _actor(user):
     return f"{user['name']} ({user['login']})"
 
+def _row_get(row, key, default=''):
+    try: return row[key]
+    except (KeyError, IndexError): return default
+
 def _row_public(row):
-    return {'id':row['id'],'sourceId':row['source_id'],'number':row['source_id'] or row['id'],'originalName':row['original_name'],'customer':row['customer'],'part':row['part'],'hasImage':bool(row['relative_path']),'createdAt':row['created_at'],'updatedAt':row['updated_at'],'version':row['version']}
+    overlay=_row_get(row, 'overlay_json', '') or ''
+    original=_row_get(row, 'original_relative_path', '') or ''
+    return {'id':row['id'],'sourceId':row['source_id'],'number':row['source_id'] or row['id'],'originalName':row['original_name'],'customer':row['customer'],'part':row['part'],'hasImage':bool(row['relative_path']),'hasEdit':bool(overlay or original),'createdAt':row['created_at'],'updatedAt':row['updated_at'],'version':row['version']}
 
 def _require_view(user):
     if not user or user['must_change']: return 401, {'error':'ログインし直してください。'}
@@ -180,12 +196,15 @@ def history(handler, c, pid):
     rows=[dict(r) for r in c.execute('SELECT at,action,actor,changes FROM placement_history WHERE placement_id=? ORDER BY id DESC',(pid,))]
     return 200, rows
 
-def send_file(handler, c, pid, thumb):
+def send_file(handler, c, pid, thumb, original=False):
     blocked=_require_view(handler.user)
     if blocked: return blocked
     row=c.execute('SELECT * FROM placements WHERE id=?',(pid,)).fetchone()
     if not row: return 404, {'error':'貼付け位置が見つかりません。'}
-    rel=row['thumb_path'] if thumb else row['relative_path']
+    if original:
+        rel=_row_get(row, 'original_relative_path', '') or row['relative_path']
+    else:
+        rel=row['thumb_path'] if thumb else row['relative_path']
     path=_safe_file(DATA_DIR, rel)
     if not path or not path.is_file(): return 404, {'error':'画像が見つかりません。'}
     kind='image/jpeg' if path.suffix.lower() in ('.jpg','.jpeg') else 'image/png'
@@ -244,10 +263,8 @@ def update(handler, c, d):
     changes['image']={'before':row['original_name'] or '（なし）','after':'差し替え'}
     c.execute('''UPDATE placements SET original_name=?,relative_path=?,thumb_path=?,customer=?,part=?,updated_at=?,updated_by_id=?,version=version+1 WHERE id=?''',(original, rel, thumb, customer, part, now, handler.user['id'], row['id']))
     c.execute('INSERT INTO placement_history(placement_id,at,action,actor_id,actor,changes) VALUES(?,?,?,?,?,?)',(row['id'], now, '修正', handler.user['id'], _actor(handler.user), json.dumps(changes, ensure_ascii=False)))
-    if row['relative_path'] and row['relative_path']!=rel:
-        for old in (row['relative_path'], row['thumb_path']):
-            path=_safe_file(data, old)
-            if path and path.is_file(): path.unlink()
+    _forget_files(data, row, keep=(rel, thumb))
+    c.execute("UPDATE placements SET original_relative_path='',original_thumb_path='',overlay_json='' WHERE id=?",(row['id'],))
     return 200, _row_public(c.execute('SELECT * FROM placements WHERE id=?',(row['id'],)).fetchone())
 
 def _sql_rows(text):
@@ -328,7 +345,152 @@ def get(handler, c, pid):
     if blocked: return blocked
     row=c.execute('SELECT * FROM placements WHERE id=?',(pid,)).fetchone()
     if not row: return 404, {'error':'貼付け位置が見つかりません。'}
-    return 200, _row_public(row)
+    item=_row_public(row)
+    try:
+        item['overlay']=_parse_overlay(_row_get(row, 'overlay_json', '') or '', required=False)
+    except ValueError:
+        item['overlay']={'shapes':[]}
+    return 200, item
+
+OVERLAY_TYPES=('line','arrow','rect','ellipse','text')
+OVERLAY_COLORS=('#cc0000','#1a4db3','#000000')
+OVERLAY_WIDTHS=(2,4,8)
+OVERLAY_FONTS=('Yu Gothic','Meiryo','MS Gothic','MS Mincho','BIZ UDGothic')
+OVERLAY_MAX=200
+
+def _num(value, label):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f'{label}を確認してください。')
+    n=float(value)
+    if n!=n or n in (float('inf'), float('-inf')): raise ValueError(f'{label}を確認してください。')
+    if abs(n)>20000: raise ValueError(f'{label}を確認してください。')
+    return n
+
+def _parse_overlay(raw, required=True):
+    if raw in (None, ''):
+        if required: raise ValueError('図形データを確認してください。')
+        return {'shapes':[]}
+    if isinstance(raw, str):
+        try: raw=json.loads(raw)
+        except Exception: raise ValueError('図形データを確認してください。')
+    if raw==[]: raw={'shapes':[]}
+    if isinstance(raw, list): raw={'shapes':raw}
+    if not isinstance(raw, dict): raise ValueError('図形データを確認してください。')
+    shapes=raw.get('shapes')
+    if shapes is None: shapes=[]
+    if not isinstance(shapes, list) or len(shapes)>OVERLAY_MAX:
+        raise ValueError('図形データを確認してください。')
+    out=[]
+    for i, shape in enumerate(shapes):
+        if not isinstance(shape, dict): raise ValueError('図形データを確認してください。')
+        kind=shape.get('type')
+        if kind not in OVERLAY_TYPES: raise ValueError('図形の種類を確認してください。')
+        color=shape.get('color') or '#cc0000'
+        if color not in OVERLAY_COLORS: raise ValueError('図形の色を確認してください。')
+        width=shape.get('width', 4)
+        if width not in OVERLAY_WIDTHS: raise ValueError('線の太さを確認してください。')
+        item={
+            'id': str(shape.get('id') or f's{i+1}')[:40],
+            'type': kind,
+            'dash': bool(shape.get('dash')),
+            'color': color,
+            'width': int(width),
+            'x1': _num(shape.get('x1', 0), '位置'),
+            'y1': _num(shape.get('y1', 0), '位置'),
+            'x2': _num(shape.get('x2', 0), '位置'),
+            'y2': _num(shape.get('y2', 0), '位置'),
+        }
+        if kind=='text':
+            text=shape.get('text')
+            if not isinstance(text, str) or not text.strip(): raise ValueError('文字を入力してください。')
+            text=text.strip()
+            if len(text)>200: raise ValueError('文字は200文字以内で入力してください。')
+            font=shape.get('font') or 'Yu Gothic'
+            if font not in OVERLAY_FONTS: raise ValueError('フォントを確認してください。')
+            size=shape.get('fontSize', 24)
+            if type(size) is not int or size<10 or size>96: raise ValueError('文字の大きさを確認してください。')
+            item.update({'text':text,'font':font,'fontSize':size})
+        out.append(item)
+    return {'shapes':out}
+
+def _unlink_rel(data, relative):
+    path=_safe_file(data, relative)
+    if path and path.is_file(): path.unlink()
+
+def _forget_files(data, row, keep=()):
+    keep=set(x for x in keep if x)
+    for rel in (row['relative_path'], row['thumb_path'], _row_get(row,'original_relative_path',''), _row_get(row,'original_thumb_path','')):
+        if rel and rel not in keep:
+            _unlink_rel(data, rel)
+
+def save_overlay(handler, c, d):
+    blocked=_require_edit(handler.user)
+    if blocked: return blocked
+    if type(d.get('id')) is not int or type(d.get('version')) is not int:
+        return 400, {'error':'貼付け位置を選択してください。'}
+    row=c.execute('SELECT * FROM placements WHERE id=?',(d['id'],)).fetchone()
+    if not row: return 404, {'error':'貼付け位置が見つかりません。'}
+    if row['version']!=d['version']:
+        return 409, {'error':'別の画面で更新されました。開き直してから保存してください。'}
+    if not row['relative_path']:
+        return 400, {'error':'画像がないため編集できません。'}
+    overlay=_parse_overlay(d.get('overlay'))
+    raw=_decode_image(d)
+    stored_name, rel, thumb=_store_image(DATA_DIR, raw, d.get('filename') or 'placement-edit.png')
+    now=datetime.now().isoformat(timespec='seconds')
+    orig_rel=_row_get(row,'original_relative_path','') or row['relative_path']
+    orig_thumb=_row_get(row,'original_thumb_path','') or row['thumb_path']
+    old_display=row['relative_path']
+    old_thumb=row['thumb_path']
+    overlay_text=json.dumps(overlay, ensure_ascii=False)
+    c.execute('''UPDATE placements SET relative_path=?,thumb_path=?,original_relative_path=?,original_thumb_path=?,overlay_json=?,updated_at=?,updated_by_id=?,version=version+1 WHERE id=?''',
+        (rel, thumb, orig_rel, orig_thumb, overlay_text, now, handler.user['id'], row['id']))
+    changes={'image':{'before':'編集前','after':'画像を編集'}}
+    c.execute('INSERT INTO placement_history(placement_id,at,action,actor_id,actor,changes) VALUES(?,?,?,?,?,?)',
+        (row['id'], now, '画像を編集', handler.user['id'], _actor(handler.user), json.dumps(changes, ensure_ascii=False)))
+    if old_display and old_display not in (rel, orig_rel):
+        _unlink_rel(DATA_DIR, old_display)
+    if old_thumb and old_thumb not in (thumb, orig_thumb):
+        _unlink_rel(DATA_DIR, old_thumb)
+    return 200, get(handler, c, row['id'])[1]
+
+def restore_image(handler, c, d):
+    blocked=_require_edit(handler.user)
+    if blocked: return blocked
+    if type(d.get('id')) is not int or type(d.get('version')) is not int:
+        return 400, {'error':'貼付け位置を選択してください。'}
+    row=c.execute('SELECT * FROM placements WHERE id=?',(d['id'],)).fetchone()
+    if not row: return 404, {'error':'貼付け位置が見つかりません。'}
+    if row['version']!=d['version']:
+        return 409, {'error':'別の画面で更新されました。開き直してから保存してください。'}
+    orig_rel=_row_get(row,'original_relative_path','')
+    orig_thumb=_row_get(row,'original_thumb_path','')
+    overlay=_row_get(row,'overlay_json','')
+    if not orig_rel and not overlay:
+        return 200, get(handler, c, row['id'])[1]
+    if not orig_rel:
+        return 400, {'error':'元の画像が見つかりません。'}
+    path=_safe_file(DATA_DIR, orig_rel)
+    if not path or not path.is_file():
+        return 404, {'error':'元の画像が見つかりません。'}
+    if not orig_thumb or not (_safe_file(DATA_DIR, orig_thumb) and _safe_file(DATA_DIR, orig_thumb).is_file()):
+        thumb_name=Path(orig_rel).stem
+        dest=image_root(DATA_DIR)/'thumbs'/f'{thumb_name}.jpg'
+        _write_thumb(path, dest)
+        orig_thumb=f'images/placement/thumbs/{thumb_name}.jpg'
+    now=datetime.now().isoformat(timespec='seconds')
+    old_display=row['relative_path']
+    old_thumb=row['thumb_path']
+    c.execute('''UPDATE placements SET relative_path=?,thumb_path=?,original_relative_path='',original_thumb_path='',overlay_json='',updated_at=?,updated_by_id=?,version=version+1 WHERE id=?''',
+        (orig_rel, orig_thumb, now, handler.user['id'], row['id']))
+    changes={'image':{'before':'編集後','after':'元の画像'}}
+    c.execute('INSERT INTO placement_history(placement_id,at,action,actor_id,actor,changes) VALUES(?,?,?,?,?,?)',
+        (row['id'], now, '画像を元に戻す', handler.user['id'], _actor(handler.user), json.dumps(changes, ensure_ascii=False)))
+    if old_display and old_display!=orig_rel:
+        _unlink_rel(DATA_DIR, old_display)
+    if old_thumb and old_thumb!=orig_thumb:
+        _unlink_rel(DATA_DIR, old_thumb)
+    return 200, get(handler, c, row['id'])[1]
 
 def _correction_public(row):
     return {
