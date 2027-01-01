@@ -186,12 +186,15 @@
   let barcodeTransferWearerLoans = [];
   let rentalFeesState = null;
   let rentalFeesMonth = '';
-  let rentalFeesSiteId = 'all';
+  let rentalFeesSiteId = '';
+  let rentalFeesDepartment = 'all';
+  let rentalFeesDepartments = [];
+  let rentalFeesDepartmentUnassigned = 0;
   let rentalFeesKind = 'レンタル';
   let rentalFeesOpenRows = new Set();
   let deliveryViewState = null;
   let deliveryViewMonth = '';
-  let deliveryViewSiteId = 'all';
+  let deliveryViewSiteId = '';
   let deliveryViewService = 'all';
   let deliveryViewMode = 'product';
   let rentalFeeCustomersOpen = false;
@@ -284,6 +287,8 @@
       rentalFeesSiteId = site;
       deliveryViewSiteId = site;
     }
+    const department = new URLSearchParams(location.search).get('department');
+    if (department) rentalFeesDepartment = department;
   }
   function defaultTab() {
     if (pageMode === 'uniforms') return 'uniforms';
@@ -782,7 +787,8 @@
       if (isRentalFeesPage() && rentalFeesKind && rentalFeesKind !== 'all' && rentalFeesKind !== 'レンタル') {
         url.searchParams.set('service_type', rentalFeesKind);
       }
-      if (isRentalFeesPage() && rentalFeesSiteId && rentalFeesSiteId !== 'all') url.searchParams.set('site_id', rentalFeesSiteId);
+      if (isRentalFeesPage() && rentalFeesSiteId) url.searchParams.set('site_id', rentalFeesSiteId);
+      if (isRentalFeesPage() && rentalFeesDepartment && rentalFeesDepartment !== 'all') url.searchParams.set('department', rentalFeesDepartment);
     }
     const hash = showImport() ? '#legacy-import' : (isRentalFeesPage() && location.hash === '#delivery-view' ? '#delivery-view' : '');
     const next = url.pathname + url.search + hash;
@@ -2312,7 +2318,7 @@
     const deliveryViewBox = $('#delivery-view');
     if (deliveryViewBox) deliveryViewBox.hidden = !hasCustomer || !rentalFeesPage;
     const invoiceBox = $('#rental-invoice');
-    if (invoiceBox) invoiceBox.hidden = !hasCustomer || !rentalFeesPage;
+    if (invoiceBox) invoiceBox.hidden = !hasCustomer || !rentalFeesPage || !rentalFeesHasSite();
     syncRentalFeeCustomersChrome();
     $('#home').hidden = !showHome;
     $('#ledger').hidden = !showLedger;
@@ -2361,6 +2367,7 @@
       if (isRentalFeesPage()) {
         takeBootHomeSummary(null);
         if (selectedCustomerId) {
+          syncRentalFeesSitePicker();
           await refreshRentalFees(current);
           await refreshDeliveryView(current);
           await refreshRentalInvoice(current);
@@ -2512,11 +2519,16 @@
     uniformsLoanSort = { key: '', dir: '' };
     rosterSort = { key: '', dir: '' };
     rosterDialogSort = { key: '', dir: '' };
-    rentalFeesSiteId = 'all';
+    rentalFeesSiteId = '';
+    rentalFeesDepartment = 'all';
+    rentalFeesDepartments = [];
+    rentalFeesDepartmentUnassigned = 0;
     rentalFeesKind = 'レンタル';
     const feesPop = $('#rental-fees-site-pop');
     if (feesPop) feesPop.hidden = true;
-    deliveryViewSiteId = 'all';
+    const feesDeptPop = $('#rental-fees-department-pop');
+    if (feesDeptPop) feesDeptPop.hidden = true;
+    deliveryViewSiteId = '';
     deliveryViewService = 'all';
     const deliveryPop = $('#delivery-view-site-pop');
     if (deliveryPop) deliveryPop.hidden = true;
@@ -3669,21 +3681,53 @@
     return '<input type="number" min="0" step="1" inputmode="numeric" value="' + esc(shown) + '" ' + attrs + '>';
   }
 
+  function rentalFeesHasSite() {
+    return !!rentalFeesSiteId;
+  }
+
   function rentalFeesSiteChoices() {
-    const choices = [{ id: 'all', name: 'すべて' }];
+    const choices = [];
     customerSites().forEach((s) => choices.push({ id: String(s.id), name: s.name || '' }));
-    const unassigned = Number(rentalFeesState?.site_unassigned || 0);
-    if (unassigned >= 1) choices.push({ id: WEARER_UNASSIGNED_SITE, name: '拠点未設定' });
+    choices.push({ id: WEARER_UNASSIGNED_SITE, name: '拠点未設定' });
+    choices.push({ id: 'all', name: 'すべて' });
     return choices;
   }
 
   function rentalFeesSiteButtonName() {
+    if (!rentalFeesSiteId) return '選んでください';
     const choice = rentalFeesSiteChoices().find((c) => c.id === rentalFeesSiteId);
-    if (choice) return choice.name || 'すべて';
+    if (choice) return choice.name || '拠点';
     if (rentalFeesSiteId === WEARER_UNASSIGNED_SITE) return '拠点未設定';
     const site = customerSites().find((s) => String(s.id) === rentalFeesSiteId);
     if (site) return site.name || '拠点';
-    return 'すべて';
+    return '選んでください';
+  }
+
+  function rentalFeesDepartmentChoices() {
+    const choices = [{ id: 'all', name: 'すべて' }];
+    (rentalFeesDepartments || []).forEach((name) => {
+      const label = String(name || '').trim();
+      if (label) choices.push({ id: label, name: label });
+    });
+    if (rentalFeesDepartmentUnassigned >= 1) choices.push({ id: WEARER_DEPARTMENT_EMPTY, name: '未設定' });
+    return choices;
+  }
+
+  function rentalFeesDepartmentButtonName() {
+    if (!rentalFeesDepartment || rentalFeesDepartment === 'all') return 'すべて';
+    if (rentalFeesDepartment === WEARER_DEPARTMENT_EMPTY) return '未設定';
+    return rentalFeesDepartment;
+  }
+
+  function rememberRentalFeesDepartments(result) {
+    const names = Array.isArray(result && result.departments) ? result.departments : [];
+    rentalFeesDepartments = names.map((name) => String(name || '').trim()).filter(Boolean);
+    const raw = Number(result && result.department_unassigned);
+    rentalFeesDepartmentUnassigned = Number.isFinite(raw) && raw > 0 ? raw : 0;
+    if (rentalFeesDepartment && rentalFeesDepartment !== 'all') {
+      const available = rentalFeesDepartmentChoices().some((c) => c.id === rentalFeesDepartment);
+      if (!available) rentalFeesDepartment = 'all';
+    }
   }
 
   function syncRentalFeesSitePicker() {
@@ -3702,6 +3746,63 @@
       btn.textContent = '拠点：' + rentalFeesSiteButtonName() + ' ▾';
       btn.setAttribute('aria-expanded', pop && !pop.hidden ? 'true' : 'false');
     }
+    syncRentalFeesDepartmentPicker();
+  }
+
+  function syncRentalFeesDepartmentPicker() {
+    const wrap = $('#rental-fees-department-wrap');
+    const btn = $('#rental-fees-department-btn');
+    const pop = $('#rental-fees-department-pop');
+    if (!wrap) return;
+    const show = isRentalFeesPage() && !!selectedCustomerId && !$('#rental-fees').hidden;
+    wrap.hidden = !show;
+    if (!show) {
+      if (pop) pop.hidden = true;
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    if (btn) {
+      btn.disabled = !rentalFeesHasSite();
+      btn.textContent = '部署：' + rentalFeesDepartmentButtonName() + ' ▾';
+      btn.setAttribute('aria-expanded', pop && !pop.hidden ? 'true' : 'false');
+    }
+  }
+
+  function renderRentalFeesDepartmentOptions() {
+    const box = $('#rental-fees-department-options');
+    const input = $('#rental-fees-department-search');
+    if (!box) return;
+    const term = normalize(input?.value || '');
+    const choices = rentalFeesDepartmentChoices().filter((c) => !term || normalize(c.name).includes(term));
+    box.innerHTML = choices.length
+      ? choices.map((c) =>
+        `<div role="option" data-rental-fees-department="${esc(c.id)}" aria-selected="${c.id === rentalFeesDepartment}">${esc(c.name)}</div>`
+      ).join('')
+      : '<div class="customer-no-match" role="status">一致する部署がありません</div>';
+  }
+
+  function setRentalFeesDepartmentPop(open) {
+    const pop = $('#rental-fees-department-pop');
+    const btn = $('#rental-fees-department-btn');
+    if (!pop) return;
+    if (open) setRentalFeesSitePop(false);
+    pop.hidden = !open;
+    if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+      const search = $('#rental-fees-department-search');
+      if (search) search.value = '';
+      renderRentalFeesDepartmentOptions();
+      search?.focus();
+    }
+  }
+
+  function selectRentalFeesDepartment(nextId) {
+    const next = nextId || 'all';
+    if (next === rentalFeesDepartment) return;
+    rentalFeesDepartment = next;
+    rentalFeesOpenRows = new Set();
+    syncRentalFeesDepartmentPicker();
+    refresh().catch(error);
   }
 
   function renderRentalFeesSiteOptions() {
@@ -3724,6 +3825,7 @@
     pop.hidden = !open;
     if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (open) {
+      setRentalFeesDepartmentPop(false);
       const search = $('#rental-fees-site-search');
       if (search) search.value = '';
       renderRentalFeesSiteOptions();
@@ -3732,13 +3834,53 @@
   }
 
   function selectRentalFeesSite(nextId) {
-    const next = nextId || 'all';
-    if (next === rentalFeesSiteId) return;
+    const next = nextId || '';
+    if (!next || next === rentalFeesSiteId) return;
     rentalFeesSiteId = next;
     deliveryViewSiteId = next;
+    rentalFeesDepartment = 'all';
+    rentalFeesDepartments = [];
+    rentalFeesDepartmentUnassigned = 0;
     rentalFeesOpenRows = new Set();
     syncRentalFeesSitePicker();
     refresh().catch(error);
+  }
+
+  function renderRentalFeesNeedSite() {
+    const prompt = $('#rental-fees-need-site');
+    const monthly = $('#rental-fees-monthly');
+    const cleaning = $('#rental-fees-cleaning');
+    const peopleWrap = $('#rental-fees-people-wrap');
+    const totals = $('#rental-fees-totals');
+    const deliveryTable = $('#delivery-view-table');
+    const invoiceSheet = $('#rental-invoice-sheet');
+    const invoiceBox = $('#rental-invoice');
+    const needSite = !rentalFeesHasSite();
+    if (prompt) prompt.hidden = !needSite;
+    if (needSite) {
+      if (monthly) monthly.hidden = true;
+      if (cleaning) cleaning.hidden = true;
+      if (peopleWrap) peopleWrap.hidden = true;
+      if (totals) totals.hidden = true;
+      if (deliveryTable) deliveryTable.hidden = true;
+      if (invoiceSheet) invoiceSheet.innerHTML = '';
+      if (invoiceBox) invoiceBox.hidden = true;
+      const feesBody = $('#rental-fees-rows');
+      if (feesBody) feesBody.innerHTML = '';
+      const peopleBody = $('#rental-fees-people-rows');
+      if (peopleBody) peopleBody.innerHTML = '';
+      const cleaningBody = $('#rental-fees-cleaning-rows');
+      if (cleaningBody) cleaningBody.innerHTML = '';
+      const deliveryBody = $('#delivery-view-rows');
+      if (deliveryBody) deliveryBody.innerHTML = '';
+      const deliveryHead = $('#delivery-view-head');
+      if (deliveryHead) deliveryHead.innerHTML = '';
+    } else {
+      if (totals) totals.hidden = false;
+      if (deliveryTable) deliveryTable.hidden = false;
+      if (invoiceBox) invoiceBox.hidden = false;
+    }
+    return needSite;
   }
 
   async function refreshRentalFees(current) {
@@ -3749,11 +3891,20 @@
     deliveryViewMonth = rentalFeesMonth;
     deliveryViewSiteId = rentalFeesSiteId;
     deliveryViewService = rentalFeesKind === 'all' ? 'all' : (rentalFeesKind || 'レンタル');
+    if (!rentalFeesHasSite()) {
+      rentalFeesState = null;
+      rentalFeesDepartments = [];
+      rentalFeesDepartmentUnassigned = 0;
+      renderRentalFees();
+      syncUrl('replace');
+      return;
+    }
     const query = new URLSearchParams({
       customer_id: String(cid()),
       month: rentalFeesMonth
     });
-    if (rentalFeesSiteId && rentalFeesSiteId !== 'all') query.set('site_id', rentalFeesSiteId);
+    query.set('site_id', rentalFeesSiteId);
+    if (rentalFeesDepartment && rentalFeesDepartment !== 'all') query.set('department', rentalFeesDepartment);
     query.set('kind', rentalFeesKind || 'レンタル');
     const result = await api('/api/rental/rental_fees?' + query);
     if (current !== ticket) return;
@@ -3761,6 +3912,8 @@
     rentalFeesMonth = result.month || rentalFeesMonth;
     if (result.site_id) rentalFeesSiteId = result.site_id;
     if (result.kind) rentalFeesKind = result.kind;
+    if (result.department) rentalFeesDepartment = result.department;
+    rememberRentalFeesDepartments(result);
     deliveryViewService = rentalFeesKind === 'all' ? 'all' : rentalFeesKind;
     renderRentalFees();
     syncUrl('replace');
@@ -3828,6 +3981,7 @@
     }
     syncRentalFeesKindButtons();
     syncRentalFeesSitePicker();
+    if (renderRentalFeesNeedSite()) return;
     const rows = rentalFeesState?.rows || [];
     if (!rows.length) {
       const emptyLabel = rentalFeesKind === 'リース'
@@ -3984,14 +4138,20 @@
 
   async function refreshDeliveryView(current) {
     deliveryViewMonth = rentalFeesMonth || monthFromLocation() || currentMonthValue();
-    deliveryViewSiteId = rentalFeesSiteId || 'all';
+    deliveryViewSiteId = rentalFeesSiteId || '';
     deliveryViewService = rentalFeesKind === 'all' ? 'all' : (rentalFeesKind || deliveryViewService || 'all');
+    if (!rentalFeesHasSite()) {
+      deliveryViewState = null;
+      renderDeliveryView();
+      return;
+    }
     const query = new URLSearchParams({
       customer_id: String(cid()),
       month: deliveryViewMonth,
       service_type: deliveryViewService
     });
-    if (deliveryViewSiteId && deliveryViewSiteId !== 'all') query.set('site_id', deliveryViewSiteId);
+    query.set('site_id', deliveryViewSiteId);
+    if (rentalFeesDepartment && rentalFeesDepartment !== 'all') query.set('department', rentalFeesDepartment);
     if (deliveryViewMode === 'person' && (rentalFeesKind === 'リース' || rentalFeesKind === 'CL' || rentalFeesKind === 'all')) {
       query.set('billing', '1');
       query.set('kind', rentalFeesKind);
@@ -4013,6 +4173,13 @@
     const table = $('#delivery-view-table');
     if (!head || !body || !table) return;
     syncDeliveryViewToggles();
+    if (!rentalFeesHasSite()) {
+      table.hidden = true;
+      head.innerHTML = '';
+      body.innerHTML = '';
+      return;
+    }
+    table.hidden = false;
     const days = deliveryViewState?.days || [];
     const person = deliveryViewMode === 'person';
     const billing = !!deliveryViewState?.billing;
@@ -4084,7 +4251,7 @@
   }
 
   async function downloadDeliveryViewExcel(billing) {
-    if (!selectedCustomerId) return;
+    if (!selectedCustomerId || !rentalFeesHasSite()) return;
     const query = new URLSearchParams({
       customer_id: String(cid()),
       month: deliveryViewMonth || rentalFeesMonth || currentMonthValue(),
@@ -4095,7 +4262,8 @@
       query.set('billing', '1');
       query.set('kind', rentalFeesKind || deliveryViewService);
     }
-    if (deliveryViewSiteId && deliveryViewSiteId !== 'all') query.set('site_id', deliveryViewSiteId);
+    if (deliveryViewSiteId) query.set('site_id', deliveryViewSiteId);
+    if (rentalFeesDepartment && rentalFeesDepartment !== 'all') query.set('department', rentalFeesDepartment);
     const response = await fetch('/api/rental/delivery_view.xlsx?' + query, { cache: 'no-store' });
     if (!response.ok) {
       let message = 'Excelを出力できませんでした。';
@@ -4211,8 +4379,10 @@
       customer_id: cid(),
       month: rentalFeesMonth || currentMonthValue(),
       site_id: rentalFeesSiteId || 'all',
+      department: rentalFeesDepartment || 'all',
       kind: rentalFeesKind || 'レンタル'
     }, body));
+    rememberRentalFeesDepartments(result);
     rentalFeesState = result;
     rentalFeesMonth = result.month || rentalFeesMonth;
     renderRentalFees();
@@ -4458,6 +4628,20 @@
 
   async function refreshRentalInvoice(current) {
     if (!selectedCustomerId) return;
+    if (!rentalFeesHasSite()) {
+      rentalInvoiceState = null;
+      const invoiceBox = $('#rental-invoice');
+      if (invoiceBox) invoiceBox.hidden = true;
+      const sheet = $('#rental-invoice-sheet');
+      if (sheet) sheet.innerHTML = '';
+      const confirmBtn = $('#rental-invoice-confirm');
+      const cancelBtn = $('#rental-invoice-cancel');
+      if (confirmBtn) confirmBtn.hidden = true;
+      if (cancelBtn) cancelBtn.hidden = true;
+      return;
+    }
+    const invoiceBox = $('#rental-invoice');
+    if (invoiceBox) invoiceBox.hidden = false;
     const query = new URLSearchParams({
       customer_id: String(cid()),
       month: rentalFeesMonth || currentMonthValue(),
@@ -4474,7 +4658,7 @@
   }
 
   async function saveRentalInvoice(action, siteId) {
-    if (!catalog.canWrite) return;
+    if (!catalog.canWrite || !rentalFeesHasSite()) return;
     const issuer = $('#rental-invoice-issuer');
     const body = {
       action,
@@ -4529,6 +4713,8 @@
     if (!rentalFeeCustomersMonth) rentalFeeCustomersMonth = rentalFeesMonth || currentMonthValue();
     syncRentalFeeCustomersChrome();
     await refreshRentalFeeCustomers();
+    const box = $('#rental-fees-customers');
+    if (box && typeof box.scrollIntoView === 'function') box.scrollIntoView({ block: 'start' });
   }
 
   async function saveRentalFeeCustomers(body) {
@@ -8839,9 +9025,24 @@
   $('#rental-fees-site-options')?.addEventListener('click', (e) => {
     const opt = e.target?.closest?.('[data-rental-fees-site]');
     if (!opt) return;
-    const next = opt.getAttribute('data-rental-fees-site') || 'all';
+    const next = opt.getAttribute('data-rental-fees-site') || '';
     setRentalFeesSitePop(false);
     selectRentalFeesSite(next);
+  });
+  $('#rental-fees-department-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!rentalFeesHasSite()) return;
+    const pop = $('#rental-fees-department-pop');
+    if (!pop) return;
+    setRentalFeesDepartmentPop(pop.hidden);
+  });
+  $('#rental-fees-department-search')?.addEventListener('input', () => renderRentalFeesDepartmentOptions());
+  $('#rental-fees-department-options')?.addEventListener('click', (e) => {
+    const opt = e.target?.closest?.('[data-rental-fees-department]');
+    if (!opt) return;
+    const next = opt.getAttribute('data-rental-fees-department') || 'all';
+    setRentalFeesDepartmentPop(false);
+    selectRentalFeesDepartment(next);
   });
   $('#delivery-view-site-btn')?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -8894,6 +9095,9 @@
     const feesWrap = $('#rental-fees-site-wrap');
     const feesPop = $('#rental-fees-site-pop');
     if (feesWrap && feesPop && !feesPop.hidden && !feesWrap.contains(e.target)) setRentalFeesSitePop(false);
+    const feesDeptWrap = $('#rental-fees-department-wrap');
+    const feesDeptPop = $('#rental-fees-department-pop');
+    if (feesDeptWrap && feesDeptPop && !feesDeptPop.hidden && !feesDeptWrap.contains(e.target)) setRentalFeesDepartmentPop(false);
     const deliveryWrap = $('#delivery-view-site-wrap');
     const deliveryPop = $('#delivery-view-site-pop');
     if (deliveryWrap && deliveryPop && !deliveryPop.hidden && !deliveryWrap.contains(e.target)) setDeliveryViewSitePop(false);
@@ -8907,6 +9111,8 @@
     if (pop && !pop.hidden) setWearerSitePop(false);
     const feesPop = $('#rental-fees-site-pop');
     if (feesPop && !feesPop.hidden) setRentalFeesSitePop(false);
+    const feesDeptPop = $('#rental-fees-department-pop');
+    if (feesDeptPop && !feesDeptPop.hidden) setRentalFeesDepartmentPop(false);
     const deliveryPop = $('#delivery-view-site-pop');
     if (deliveryPop && !deliveryPop.hidden) setDeliveryViewSitePop(false);
     const deptPop = $('#wearer-department-pop');

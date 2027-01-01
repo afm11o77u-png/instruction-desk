@@ -225,7 +225,7 @@ function makeFetch(state) {
           customers,
           products: [],
           handles: [],
-          sites: [],
+          sites: [{ id: 'site-a', customer_id: 1, name: '本店' }],
           presets: [],
           common_contracts: [],
           sharedContracts: true,
@@ -312,7 +312,7 @@ async function boot(search, { canWrite = true, payload } = {}) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_barcode_wearer_pick'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_barcode_wearer_fees'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_barcode_wearer_pick'))
   assert.ok(HTML_RAW.includes('>料金・請求</a>'))
   const menu = HTML_RAW.split('id="customer-nav"')[1].split('</div>')[0]
@@ -332,7 +332,14 @@ async function boot(search, { canWrite = true, payload } = {}) {
   assert.strictEqual(empty.$('#rental-fees').hidden, true)
   assert.ok(!empty.state.calls.some((c) => String(c.url).startsWith('/api/rental/wearer_roster')))
 
-  const page = await boot('/rental/rental-fees?customer_id=1')
+  const waiting = await boot('/rental/rental-fees?customer_id=1')
+  assert.strictEqual(waiting.$('#customer-empty').hidden, true)
+  assert.strictEqual(waiting.$('#rental-fees').hidden, false)
+  assert.ok(waiting.$('#rental-fees-need-site').textContent.includes('拠点を選んでください'))
+  assert.ok(!waiting.state.calls.some((c) => String(c.url).startsWith('/api/rental/rental_fees')))
+  assert.ok(!waiting.state.calls.some((c) => String(c.url).startsWith('/api/rental/delivery_view')))
+
+  const page = await boot('/rental/rental-fees?customer_id=1&site_id=all')
   assert.strictEqual(page.$('#customer-empty').hidden, true)
   assert.strictEqual(page.$('#rental-fees').hidden, false)
   assert.strictEqual(page.$('#home').hidden, true)
@@ -359,7 +366,7 @@ async function boot(search, { canWrite = true, payload } = {}) {
   assert.ok(page.$('#rental-fees-total').textContent.includes('11,001'))
   assert.ok(!page.state.calls.some((c) => String(c.url).startsWith('/api/rental/wearer_roster')))
 
-  const emptyRows = await boot('/rental/rental-fees?customer_id=1', {
+  const emptyRows = await boot('/rental/rental-fees?customer_id=1&site_id=all', {
     payload: feePayload({ rows: [], people: [], subtotal: 0, tax: 0, total: 0 }),
   })
   const emptyCell = emptyRows.$('#rental-fees-rows td.empty')
@@ -461,7 +468,7 @@ async function boot(search, { canWrite = true, payload } = {}) {
   )))
   assert.strictEqual(page.document.querySelector('[data-rental-contract-fee="12"]').value, '7500')
 
-  const readonly = await boot('/rental/rental-fees?customer_id=1', { canWrite: false })
+  const readonly = await boot('/rental/rental-fees?customer_id=1&site_id=all', { canWrite: false })
   assert.strictEqual(readonly.$('#rental-fees-divisor').disabled, true)
   assert.ok(!readonly.document.querySelector('[data-rental-contract-fee]'))
   readonly.document.querySelector('.rental-fees-department').click()

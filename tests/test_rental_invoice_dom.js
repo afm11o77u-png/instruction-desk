@@ -42,6 +42,9 @@ function feePayload(kind, siteId, month) {
     month: month || currentMonth(),
     kind,
     site_id: siteId || 'all',
+    department: 'all',
+    departments: ['営業部'],
+    department_unassigned: 0,
     divisor: 'month_days',
     can_write: true,
     rows: kind === 'CL' ? [] : [{
@@ -230,7 +233,7 @@ async function boot(search, options) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_barcode_wearer_pick'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_barcode_wearer_fees'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_barcode_wearer_pick'))
   assert.ok(HTML_RAW.includes('>料金・請求</a>'))
   assert.ok(!HTML_RAW.includes('>料金</a>'))
@@ -241,7 +244,38 @@ async function boot(search, options) {
   assert.ok(menu.includes('料金・請求'))
   assert.ok(!menu.includes('データ閲覧'))
 
-  const page = await boot('/rental/rental-fees?customer_id=1&month=2026-12')
+  const waiting = await boot('/rental/rental-fees?customer_id=1&month=2026-12')
+  assert.ok(waiting.$('#rental-fees-need-site').textContent.includes('拠点を選んでください'))
+  assert.strictEqual(waiting.$('#rental-invoice').hidden, true)
+  assert.strictEqual(waiting.document.querySelectorAll('#rental-invoice-sheet .rental-invoice-page').length, 0)
+  assert.strictEqual(waiting.$('#rental-invoice-sheet').textContent.trim(), '')
+  assert.ok(!waiting.state.calls.some((u) => String(u).includes('/api/rental/rental_invoice')))
+
+  const oneSite = await boot('/rental/rental-fees?customer_id=1&month=2026-12')
+  oneSite.$('#rental-fees-site-btn').click()
+  oneSite.document.querySelector('[data-rental-fees-site="site-b"]').click()
+  await settle()
+  assert.strictEqual(oneSite.$('#rental-invoice').hidden, false)
+  const oneSitePages = [...oneSite.document.querySelectorAll('#rental-invoice-sheet .rental-invoice-page')]
+  assert.strictEqual(oneSitePages.length, 1)
+  assert.ok(oneSitePages[0].textContent.includes('支店'))
+  assert.ok(!oneSite.$('#rental-invoice-sheet').textContent.includes('本店'))
+  assert.ok(!oneSite.$('#rental-invoice-sheet').textContent.includes('拠点未設定'))
+  const oneSiteInvoice = [...oneSite.state.calls].reverse().find((u) => String(u).includes('/api/rental/rental_invoice?'))
+  assert.ok(String(oneSiteInvoice).includes('site_id=site-b'))
+  assert.ok(!String(oneSiteInvoice).includes('department='))
+  oneSite.$('#rental-fees-department-btn').click()
+  const deptOpt = oneSite.document.querySelector('[data-rental-fees-department="all"]')
+  if (deptOpt) deptOpt.click()
+  await settle()
+  const afterDeptInvoice = [...oneSite.state.calls].reverse().find((u) => String(u).includes('/api/rental/rental_invoice?'))
+  assert.ok(!String(afterDeptInvoice).includes('department='))
+  assert.ok(oneSite.$('#rental-invoice-sheet').textContent.includes('5,500'))
+
+  waiting.$('#rental-fees-site-btn').click()
+  waiting.document.querySelector('[data-rental-fees-site="all"]').click()
+  await settle()
+  const page = waiting
   assert.strictEqual(page.document.title, '料金・請求 | 指示書デスク')
   assert.strictEqual(page.$('#rental-fees').hidden, false)
   assert.strictEqual(page.$('#delivery-view').hidden, false)
@@ -301,7 +335,7 @@ async function boot(search, options) {
   assert.ok(page.$('#rental-invoice-sheet').textContent.includes('支店'))
   assert.ok(!page.$('#rental-invoice-sheet').textContent.includes('拠点小計'))
 
-  const cancelPage = await boot('/rental/rental-fees?customer_id=1&month=2026-12', { confirmResult: false })
+  const cancelPage = await boot('/rental/rental-fees?customer_id=1&month=2026-12&site_id=all', { confirmResult: false })
   cancelPage.document.querySelector('[data-rental-invoice-confirm-site="site-a"]').click()
   await settle()
   assert.strictEqual(cancelPage.state.confirms.length, 1)
@@ -312,7 +346,7 @@ async function boot(search, options) {
   assert.ok(cancelPage.state.confirms[0].includes('11,000円'))
   assert.strictEqual(cancelPage.state.posts.length, 0)
 
-  const confirmPage = await boot('/rental/rental-fees?customer_id=1&month=2026-12')
+  const confirmPage = await boot('/rental/rental-fees?customer_id=1&month=2026-12&site_id=all')
   confirmPage.document.querySelector('[data-rental-invoice-confirm-site="site-b"]').click()
   await settle()
   assert.strictEqual(confirmPage.state.confirms.length, 1)
@@ -322,7 +356,7 @@ async function boot(search, options) {
   assert.strictEqual(confirmPage.state.posts[0].action, 'confirm')
   assert.strictEqual(confirmPage.state.posts[0].site_id, 'site-b')
 
-  const companyConfirm = await boot('/rental/rental-fees?customer_id=1&month=2026-12')
+  const companyConfirm = await boot('/rental/rental-fees?customer_id=1&month=2026-12&site_id=all')
   companyConfirm.document.querySelector('[data-rental-invoice-scope="company"]').click()
   await settle()
   companyConfirm.$('#rental-invoice-confirm').click()
@@ -331,7 +365,7 @@ async function boot(search, options) {
   assert.ok(companyConfirm.state.confirms[0].includes('16,500円'))
   assert.strictEqual(companyConfirm.state.posts[0].scope, 'company')
 
-  const legacy = await boot('/rental/data-view?customer_id=1&month=2026-12&service_type=CL')
+  const legacy = await boot('/rental/data-view?customer_id=1&month=2026-12&service_type=CL&site_id=all')
   assert.ok(legacy.window.location.pathname.includes('/rental/rental-fees'))
   assert.ok(legacy.window.location.hash.includes('delivery-view'))
   assert.strictEqual(legacy.$('#rental-fees').hidden, false)

@@ -400,7 +400,7 @@ async function fillUnitTransferDialog(ctx) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_barcode_wearer_pick'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_barcode_wearer_fees'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_barcode_wearer_pick'))
   assert.ok(HTML_RAW.includes('id="wearers-batch-leave"'))
   assert.ok(HTML_RAW.includes('id="wearers-batch-transfer"'))

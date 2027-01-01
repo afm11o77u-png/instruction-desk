@@ -86,7 +86,7 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_barcode_wearer_pick'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_barcode_wearer_fees'))
   assert.ok(INDEX.includes('/app.js?v=20270101_carry_stock'))
   assert.ok(!INDEX.includes('/app.js?v=20270101_barcode_issue_bar'))
   assert.ok(!INDEX.includes('/app.js?v=20270101_floor_delay'))

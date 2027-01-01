@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_idcode_import_update.js'
-APP_VERSION = '20270101_barcode_wearer_pick'
+APP_VERSION = '20270101_barcode_wearer_fees'
 
 
 def _ensure_jsdom() -> None:
