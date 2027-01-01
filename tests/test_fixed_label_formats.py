@@ -416,9 +416,10 @@ class FixedLabelFormatWiringTest(unittest.TestCase):
             'id="fixedregsave"',
             'id="fixedregupdate"',
             'id="fixedregload"',
-            '登録した書式も、この書式一覧から選べます。',
         ):
             self.assertIn(token, index)
+        self.assertNotIn('登録した書式も、この書式一覧から選べます。', index)
+        self.assertNotIn('定型の書式をA4横・2列×2段（4枠）で印刷します。', index)
         self.assertIn('この行を外す', sheet)
         self.assertNotIn('id="fixedregdelete"', index)
         self.assertIn('id="fixeddelete" hidden>この書式を削除</button>', index)

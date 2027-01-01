@@ -14,7 +14,7 @@ SERVER = (ROOT / 'server.py').read_text(encoding='utf-8')
 class LabelPasteAssetsTest(unittest.TestCase):
     def test_label_paste_script_loaded_before_sheet(self):
         self.assertIn('src="/label_paste.js"', INDEX)
-        self.assertLess(INDEX.index('src="/label_paste.js"'), INDEX.index('src="/sheet.js"'))
+        self.assertLess(INDEX.index('src="/label_paste.js"'), INDEX.index('src="/sheet.js'))
         self.assertIn("'/label_paste.js':'label_paste.js'", SERVER)
 
     def test_sheet_wires_paste_origin_and_confirm(self):
@@ -39,10 +39,12 @@ class LabelPasteAssetsTest(unittest.TestCase):
         self.assertNotIn('上から順に、左上・右上・左下・右下へ印刷されます', INDEX)
         self.assertNotIn('id="labelactions"', INDEX)
         self.assertIn('id="labeltoolbar"', INDEX)
-        self.assertIn('受付内容を一括設定', INDEX)
-        self.assertIn('id="labelrequestbulk"', INDEX)
+        self.assertNotIn('受付内容を一括設定', INDEX)
+        self.assertNotIn('顧客名を一括設定', INDEX)
+        self.assertNotIn('id="labelrequestbulk"', INDEX)
+        self.assertNotIn('id="labelcustomerbulk"', INDEX)
         self.assertIn('id="labelrequestapply"', INDEX)
-        self.assertIn('全行に適用', INDEX)
+        self.assertIn('id="labelcustomerapply"', INDEX)
         self.assertIn('id="labelpatternbox"', INDEX)
         css = (ROOT / 'style.css').read_text(encoding='utf-8')
         self.assertIn('#labeldesk .labelpattern label{display:inline-flex;flex-direction:row;gap:4px;align-items:center;font-size:16px;', css)
@@ -59,8 +61,9 @@ class LabelPasteAssetsTest(unittest.TestCase):
         self.assertIn('class="labeladdrow"', INDEX)
         self.assertIn('id="labeladd"', INDEX)
         toolbar = INDEX[INDEX.index('id="labeltoolbar"'):INDEX.index('class="labeltablewrap"')]
-        self.assertLess(toolbar.index('id="labelpatternbox"'), toolbar.index('id="labelrequestbatch"'))
-        self.assertLess(toolbar.index('id="labelrequestbatch"'), toolbar.index('labeltoolbar-actions'))
+        self.assertLess(toolbar.index('id="labelpatternbox"'), toolbar.index('labeltoolbar-actions'))
+        pattern = INDEX[INDEX.index('id="labelpatternbox"'):INDEX.index('id="labelprint"')]
+        self.assertLess(pattern.index('value="3"'), pattern.index('value="4"'))
         self.assertLess(INDEX.index('id="labeltoolbar"'), INDEX.index('class="labeltablewrap"'))
         self.assertLess(INDEX.index('class="labeltablewrap"'), INDEX.index('class="labeladdrow"'))
         self.assertNotIn('受付内容の一括変更ができます。', INDEX)
@@ -72,7 +75,8 @@ class LabelPasteAssetsTest(unittest.TestCase):
             "confirm(planned.confirmMessage)",
             "[data-key=\"request\"]",
             'labelrequestapply',
-            'labelrequestbulk',
+            'applyLabelRequestFromFirstRow',
+            'applyLabelCustomerFromFirstRow',
         ):
             self.assertIn(needle, SHEET)
         self.assertIn('planLabelRequestBatch', (ROOT / 'label_paste.js').read_text(encoding='utf-8'))
@@ -88,8 +92,7 @@ class LabelPasteAssetsTest(unittest.TestCase):
         self.assertNotIn('labelrequestshowbox', INDEX)
         self.assertNotIn('name="labelrequestshow"', INDEX)
         self.assertNotIn('受付内容の印刷', INDEX)
-        self.assertIn('id="labelrequestbulk"', INDEX)
-        self.assertIn('<option>表示なし</option>', INDEX)
+        self.assertNotIn('id="labelrequestbulk"', INDEX)
         self.assertIn('<option>表示なし</option>', SHEET)
         self.assertIn('taghidejob', SHEET)
         self.assertIn('labelPrintShowsRequest', SHEET)

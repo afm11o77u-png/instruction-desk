@@ -152,9 +152,9 @@ class LabelDeskAssetsTest(unittest.TestCase):
             'class="labelcol-mid"',
             'id="noticeto"',
             'value="宮の森事務所"',
-            '表示なし',
         ):
             self.assertIn(needle, html)
+        self.assertIn('表示なし', (ROOT / 'sheet.js').read_text(encoding='utf-8'))
         self.assertNotIn('labelrequestshowbox', html)
         self.assertNotIn('name="labelrequestshow"', html)
 
@@ -222,9 +222,9 @@ class LabelDeskAssetsTest(unittest.TestCase):
         self.assertIn('<title></title>', js)
         self.assertIn('@page labels{size:A4 landscape;margin:0}', sheet_css)
         self.assertIn('@page{size:A4 portrait;margin:12mm}', sheet_css)
-        # 宛名タブの常時表示の印刷設定ヒントは撤去。他モード／印刷ダイアログ側の案内は残す。
+        # 宛名タブの常時表示の印刷設定ヒントは撤去。納品案内などの画面案内も外し、印刷ダイアログ側の案内は残す。
         self.assertNotIn('id="labelprinttip"', html)
-        self.assertIn('ヘッダーとフッター', html)
+        self.assertNotIn('印刷するとき：Chrome／Edge', html)
         self.assertIn('ヘッダーとフッター', js)
 
 
