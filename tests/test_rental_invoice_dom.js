@@ -93,8 +93,29 @@ function deliveryPayload(service, siteId, month) {
   }
 }
 
+function siteInvoice(siteId, month, kind, status) {
+  const siteName = siteId === 'site-b' ? '支店' : siteId === '__unassigned__' ? '拠点未設定' : '本店'
+  const subtotal = siteId === 'site-b' ? 5000 : siteId === '__unassigned__' ? 0 : 10000
+  return {
+    customer_id: 1,
+    customer_name: 'ダミー顧客甲',
+    month: month || currentMonth(),
+    kind: kind || 'レンタル',
+    scope: 'site',
+    site_id: siteId,
+    site_name: siteName,
+    status: status || 'draft',
+    can_write: true,
+    people: siteId === '__unassigned__' ? [] : [{ name: '着用者A', employee_code: 'A1', department: '営業部', days: 31, amount: subtotal, fee_unset: false }],
+    cleaning_rows: [],
+    sites: [],
+    subtotal,
+    tax: Math.floor(subtotal * 0.1),
+    total: subtotal + Math.floor(subtotal * 0.1),
+  }
+}
+
 function invoicePayload(scope, siteId, month, kind) {
-  const siteName = siteId === 'site-b' ? '支店' : siteId === 'site-a' ? '本店' : 'すべて'
   if (scope === 'company') {
     return {
       customer_id: 1,
@@ -115,23 +136,30 @@ function invoicePayload(scope, siteId, month, kind) {
       total: 16500,
     }
   }
-  return {
-    customer_id: 1,
-    customer_name: 'ダミー顧客甲',
-    month: month || currentMonth(),
-    kind: kind || 'レンタル',
-    scope: 'site',
-    site_id: siteId || '',
-    site_name: siteName,
-    status: 'draft',
-    can_write: true,
-    people: [{ name: '着用者A', employee_code: 'A1', department: '営業部', days: 31, amount: 10000, fee_unset: false }],
-    cleaning_rows: [],
-    sites: [],
-    subtotal: siteId === 'site-b' ? 5000 : 10000,
-    tax: siteId === 'site-b' ? 500 : 1000,
-    total: siteId === 'site-b' ? 5500 : 11000,
+  if (!siteId || siteId === 'all') {
+    return {
+      customer_id: 1,
+      customer_name: 'ダミー顧客甲',
+      month: month || currentMonth(),
+      kind: kind || 'レンタル',
+      scope: 'site',
+      site_id: '',
+      site_name: 'すべて',
+      split_by_site: true,
+      status: 'draft',
+      can_write: true,
+      invoices: [
+        siteInvoice('site-a', month, kind),
+        siteInvoice('site-b', month, kind),
+        siteInvoice('__unassigned__', month, kind),
+      ],
+      legacy_invoice: null,
+      sites: [],
+      people: [],
+      cleaning_rows: [],
+    }
   }
+  return siteInvoice(siteId, month, kind)
 }
 
 function makeFetch(state) {
@@ -161,7 +189,7 @@ function makeFetch(state) {
         const body = options.body ? JSON.parse(options.body) : {}
         state.posts.push(body)
         const next = invoicePayload(body.scope, body.site_id, body.month, body.kind)
-        next.status = body.action === 'confirm' ? 'confirmed' : 'draft'
+        if (!next.split_by_site) next.status = body.action === 'confirm' ? 'confirmed' : 'draft'
         return { ok: true, json: async () => next }
       }
       const q = new URL(u, 'http://local').searchParams
@@ -174,8 +202,9 @@ function makeFetch(state) {
   }
 }
 
-async function boot(search) {
-  const state = { calls: [], posts: [] }
+async function boot(search, options) {
+  const state = { calls: [], posts: [], confirms: [], confirmResult: true }
+  if (options && options.confirmResult === false) state.confirmResult = false
   const dom = new JSDOM(HTML, { url: 'http://local' + search, runScripts: 'outside-only' })
   const { window } = dom
   window.HTMLDialogElement.prototype.showModal = function showModal() { this.open = true }
@@ -184,7 +213,10 @@ async function boot(search) {
     this.dispatchEvent(new window.Event('close'))
   }
   window.fetch = makeFetch(state)
-  window.confirm = () => true
+  window.confirm = (message) => {
+    state.confirms.push(String(message || ''))
+    return state.confirmResult
+  }
   window.print = () => { state.printed = true }
   const applyUrl = (url) => {
     const next = new URL(url, 'http://local')
@@ -198,12 +230,13 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_fee_invoice'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_fee_invoice'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_invoice_confirm'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_invoice_page'))
   assert.ok(HTML_RAW.includes('>料金・請求</a>'))
   assert.ok(!HTML_RAW.includes('>料金</a>'))
   assert.ok(!HTML_RAW.includes('データ閲覧'))
   assert.ok(CSS.includes('size:A4'))
+  assert.ok(CSS.includes('page-break-before:always'))
   const menu = HTML_RAW.split('id="customer-nav"')[1].split('</div>')[0]
   assert.ok(menu.includes('料金・請求'))
   assert.ok(!menu.includes('データ閲覧'))
@@ -213,6 +246,13 @@ async function boot(search) {
   assert.strictEqual(page.$('#rental-fees').hidden, false)
   assert.strictEqual(page.$('#delivery-view').hidden, false)
   assert.strictEqual(page.$('#rental-invoice').hidden, false)
+  const splitPages = [...page.document.querySelectorAll('#rental-invoice-sheet .rental-invoice-page')]
+  assert.strictEqual(splitPages.length, 3)
+  assert.ok(splitPages[0].textContent.includes('本店'))
+  assert.ok(splitPages[1].textContent.includes('支店'))
+  assert.ok(splitPages[2].textContent.includes('拠点未設定'))
+  assert.strictEqual(page.$('#rental-invoice-confirm').hidden, true)
+  assert.ok(page.document.querySelector('[data-rental-invoice-confirm-site="site-a"]'))
   assert.ok(page.$('#rental-fees-rows').textContent.includes('夏レンタル'))
   assert.ok(page.$('#delivery-view-rows').textContent.includes('白衣'))
   assert.ok(page.state.calls.some((u) => String(u).includes('/api/rental/rental_fees?') && String(u).includes('kind=')))
@@ -260,6 +300,36 @@ async function boot(search) {
   await settle()
   assert.ok(page.$('#rental-invoice-sheet').textContent.includes('支店'))
   assert.ok(!page.$('#rental-invoice-sheet').textContent.includes('拠点小計'))
+
+  const cancelPage = await boot('/rental/rental-fees?customer_id=1&month=2026-12', { confirmResult: false })
+  cancelPage.document.querySelector('[data-rental-invoice-confirm-site="site-a"]').click()
+  await settle()
+  assert.strictEqual(cancelPage.state.confirms.length, 1)
+  assert.ok(cancelPage.state.confirms[0].includes('ダミー顧客甲'))
+  assert.ok(cancelPage.state.confirms[0].includes('本店'))
+  assert.ok(cancelPage.state.confirms[0].includes('2026年12月'))
+  assert.ok(cancelPage.state.confirms[0].includes('レンタル'))
+  assert.ok(cancelPage.state.confirms[0].includes('11,000円'))
+  assert.strictEqual(cancelPage.state.posts.length, 0)
+
+  const confirmPage = await boot('/rental/rental-fees?customer_id=1&month=2026-12')
+  confirmPage.document.querySelector('[data-rental-invoice-confirm-site="site-b"]').click()
+  await settle()
+  assert.strictEqual(confirmPage.state.confirms.length, 1)
+  assert.ok(confirmPage.state.confirms[0].includes('支店'))
+  assert.ok(confirmPage.state.confirms[0].includes('5,500円'))
+  assert.strictEqual(confirmPage.state.posts.length, 1)
+  assert.strictEqual(confirmPage.state.posts[0].action, 'confirm')
+  assert.strictEqual(confirmPage.state.posts[0].site_id, 'site-b')
+
+  const companyConfirm = await boot('/rental/rental-fees?customer_id=1&month=2026-12')
+  companyConfirm.document.querySelector('[data-rental-invoice-scope="company"]').click()
+  await settle()
+  companyConfirm.$('#rental-invoice-confirm').click()
+  await settle()
+  assert.ok(companyConfirm.state.confirms[0].includes('会社まとめ'))
+  assert.ok(companyConfirm.state.confirms[0].includes('16,500円'))
+  assert.strictEqual(companyConfirm.state.posts[0].scope, 'company')
 
   const legacy = await boot('/rental/data-view?customer_id=1&month=2026-12&service_type=CL')
   assert.ok(legacy.window.location.pathname.includes('/rental/rental-fees'))

@@ -161,8 +161,8 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_fee_invoice'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_fee_invoice'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_invoice_confirm'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_invoice_page'))
   const menu = HTML_RAW.split('id="customer-nav"')[1].split('</div>')[0]
   assert.ok(menu.includes('料金・請求'))
   assert.ok(!menu.includes('データ閲覧'))

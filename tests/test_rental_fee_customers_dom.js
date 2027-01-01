@@ -161,8 +161,8 @@ async function boot(search, { canWrite = true, payload } = {}) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_fee_invoice'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_fee_invoice'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_invoice_confirm'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_invoice_page'))
   assert.ok(HTML_RAW.includes('id="rental-fees-customers-btn"'))
   assert.ok(HTML_RAW.includes('id="rental-fees-customers"'))
   const workspace = HTML_RAW.split('id="customer-workspace"')[1]

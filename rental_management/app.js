@@ -4361,6 +4361,64 @@
     return html;
   }
 
+  function invoiceMonthLabel(month) {
+    return String(month || '').replace('-', '年') + '月';
+  }
+
+  function invoiceSiteLabel(invoice) {
+    if (!invoice) return '';
+    if (invoice.scope === 'company') return '会社まとめ';
+    return invoice.site_name || '';
+  }
+
+  function invoiceConfirmMessage(invoice) {
+    return '次の請求書を確定しますか？\n'
+      + '顧客　' + (invoice.customer_name || '') + '\n'
+      + '拠点　' + invoiceSiteLabel(invoice) + '\n'
+      + '対象月　' + invoiceMonthLabel(invoice.month) + '\n'
+      + '区分　' + (invoice.kind || '') + '\n'
+      + '税込合計　' + invoiceYen(invoice.total || 0);
+  }
+
+  function invoicePageHtml(invoice, options) {
+    const issuer = $('#rental-invoice-issuer');
+    const confirmed = invoice.status === 'confirmed';
+    const monthLabel = invoiceMonthLabel(invoice.month);
+    const siteId = invoice.legacy_all ? 'all' : (invoice.site_id || '');
+    let html = '<article class="rental-invoice-page" data-rental-invoice-site="' + esc(siteId) + '">'
+      + '<p class="rental-invoice-status">' + (confirmed ? '確定' : '下書き') + '</p>'
+      + '<h3>請求書</h3>'
+      + '<p>顧客名　' + esc(invoice.customer_name || '') + '</p>'
+      + '<p>拠点名　' + esc(invoice.site_name || '') + '</p>'
+      + '<p>対象月　' + esc(monthLabel) + '</p>'
+      + '<p>発行元　' + esc((issuer && issuer.value) || invoice.issuer || '') + '</p>';
+    if (invoice.scope === 'company') {
+      (invoice.sites || []).forEach((site) => {
+        html += '<h4>' + esc(site.site_name || '拠点') + '</h4>';
+        html += invoiceLinesHtml(site, invoice.kind);
+        html += '<p class="rental-invoice-site-sub">拠点小計　' + esc(invoiceYen(site.subtotal || 0)) + '</p>';
+      });
+      html += '<dl class="rental-invoice-totals rental-invoice-grand">'
+        + '<div><dt>小計</dt><dd id="rental-invoice-subtotal">' + esc(invoiceYen(invoice.subtotal || 0)) + '</dd></div>'
+        + '<div><dt>消費税</dt><dd id="rental-invoice-tax">' + esc(invoiceYen(invoice.tax || 0)) + '</dd></div>'
+        + '<div><dt>合計</dt><dd id="rental-invoice-total">' + esc(invoiceYen(invoice.total || 0)) + '</dd></div>'
+        + '</dl>';
+    } else {
+      html += invoiceLinesHtml(invoice, invoice.kind);
+    }
+    if (options && options.siteActions && catalog.canWrite) {
+      html += '<div class="rental-invoice-actions">';
+      if (confirmed) {
+        html += '<button type="button" data-rental-invoice-cancel-site="' + esc(siteId || 'all') + '">確定取り消し</button>';
+      } else if (!invoice.legacy_all) {
+        html += '<button type="button" data-rental-invoice-confirm-site="' + esc(siteId) + '">確定</button>';
+      }
+      html += '</div>';
+    }
+    html += '</article>';
+    return html;
+  }
+
   function renderRentalInvoice() {
     const sheet = $('#rental-invoice-sheet');
     const confirmBtn = $('#rental-invoice-confirm');
@@ -4376,33 +4434,20 @@
     }
     const issuer = $('#rental-invoice-issuer');
     if (issuer && state.issuer && !issuer.value) issuer.value = state.issuer;
+    const split = state.scope !== 'company' && !!state.split_by_site;
     const confirmed = state.status === 'confirmed';
-    if (confirmBtn) confirmBtn.hidden = !catalog.canWrite || confirmed;
-    if (cancelBtn) cancelBtn.hidden = !catalog.canWrite || !confirmed;
-    const monthLabel = String(state.month || '').replace('-', '年') + '月';
-    let html = '<article class="rental-invoice-page">'
-      + '<p class="rental-invoice-status">' + (confirmed ? '確定' : '下書き') + '</p>'
-      + '<h3>請求書</h3>'
-      + '<p>顧客名　' + esc(state.customer_name || '') + '</p>'
-      + '<p>拠点名　' + esc(state.site_name || '') + '</p>'
-      + '<p>対象月　' + esc(monthLabel) + '</p>'
-      + '<p>発行元　' + esc((issuer && issuer.value) || state.issuer || '') + '</p>';
-    if (state.scope === 'company') {
-      (state.sites || []).forEach((site) => {
-        html += '<h4>' + esc(site.site_name || '拠点') + '</h4>';
-        html += invoiceLinesHtml(site, state.kind);
-        html += '<p class="rental-invoice-site-sub">拠点小計　' + esc(invoiceYen(site.subtotal || 0)) + '</p>';
+    if (confirmBtn) confirmBtn.hidden = !catalog.canWrite || confirmed || split;
+    if (cancelBtn) cancelBtn.hidden = !catalog.canWrite || !confirmed || split;
+    if (split) {
+      let html = '';
+      if (state.legacy_invoice) html += invoicePageHtml(state.legacy_invoice, { siteActions: true });
+      (state.invoices || []).forEach((invoice) => {
+        html += invoicePageHtml(invoice, { siteActions: true });
       });
-      html += '<dl class="rental-invoice-totals rental-invoice-grand">'
-        + '<div><dt>小計</dt><dd id="rental-invoice-subtotal">' + esc(invoiceYen(state.subtotal || 0)) + '</dd></div>'
-        + '<div><dt>消費税</dt><dd id="rental-invoice-tax">' + esc(invoiceYen(state.tax || 0)) + '</dd></div>'
-        + '<div><dt>合計</dt><dd id="rental-invoice-total">' + esc(invoiceYen(state.total || 0)) + '</dd></div>'
-        + '</dl>';
-    } else {
-      html += invoiceLinesHtml(state, state.kind);
+      sheet.innerHTML = html;
+      return;
     }
-    html += '</article>';
-    sheet.innerHTML = html;
+    sheet.innerHTML = invoicePageHtml(state);
   }
 
   async function refreshRentalInvoice(current) {
@@ -4422,7 +4467,7 @@
     renderRentalInvoice();
   }
 
-  async function saveRentalInvoice(action) {
+  async function saveRentalInvoice(action, siteId) {
     if (!catalog.canWrite) return;
     const issuer = $('#rental-invoice-issuer');
     const body = {
@@ -4433,10 +4478,31 @@
       scope: rentalInvoiceScope || 'site',
       issuer: issuer ? issuer.value : ''
     };
-    if (rentalInvoiceScope !== 'company') body.site_id = rentalFeesSiteId || 'all';
-    const result = await api('/api/rental/rental_invoice', body);
-    rentalInvoiceState = result;
-    renderRentalInvoice();
+    if (rentalInvoiceScope !== 'company') body.site_id = siteId || rentalFeesSiteId || 'all';
+    await api('/api/rental/rental_invoice', body);
+    await refreshRentalInvoice();
+  }
+
+  async function confirmRentalInvoice(invoice, siteId) {
+    if (!catalog.canWrite || !invoice) return;
+    if (!confirm(invoiceConfirmMessage(invoice))) return;
+    await saveRentalInvoice('confirm', siteId);
+  }
+
+  async function cancelRentalInvoice(siteId) {
+    if (!catalog.canWrite) return;
+    if (!confirm('確定を取り消して下書きに戻しますか？')) return;
+    await saveRentalInvoice('cancel', siteId);
+  }
+
+  function rentalInvoiceBySite(siteId) {
+    const state = rentalInvoiceState;
+    if (!state) return null;
+    if (state.legacy_invoice && (!siteId || siteId === 'all')) return state.legacy_invoice;
+    if (state.split_by_site) {
+      return (state.invoices || []).find((invoice) => String(invoice.site_id || '') === String(siteId || '')) || null;
+    }
+    return state;
   }
 
   function printRentalInvoice() {
@@ -7123,11 +7189,22 @@
   });
   $('#rental-invoice-print')?.addEventListener('click', () => printRentalInvoice());
   $('#rental-invoice-confirm')?.addEventListener('click', () => {
-    saveRentalInvoice('confirm').catch(error);
+    confirmRentalInvoice(rentalInvoiceState).catch(error);
   });
   $('#rental-invoice-cancel')?.addEventListener('click', () => {
-    if (!confirm('確定を取り消して下書きに戻しますか？')) return;
-    saveRentalInvoice('cancel').catch(error);
+    cancelRentalInvoice().catch(error);
+  });
+  $('#rental-invoice-sheet')?.addEventListener('click', (event) => {
+    const confirmSite = event.target.closest('[data-rental-invoice-confirm-site]');
+    if (confirmSite) {
+      const siteId = confirmSite.getAttribute('data-rental-invoice-confirm-site') || '';
+      confirmRentalInvoice(rentalInvoiceBySite(siteId), siteId).catch(error);
+      return;
+    }
+    const cancelSite = event.target.closest('[data-rental-invoice-cancel-site]');
+    if (cancelSite) {
+      cancelRentalInvoice(cancelSite.getAttribute('data-rental-invoice-cancel-site') || '').catch(error);
+    }
   });
   $('#rental-invoice-issuer')?.addEventListener('input', () => renderRentalInvoice());
   document.querySelectorAll('[data-delivery-view]').forEach((btn) => {
