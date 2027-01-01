@@ -87,10 +87,10 @@ async function boot(search) {
 
 ;(async () => {
   assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_fees_site_dept'))
-  assert.ok(INDEX.includes('/app.js?v=20270101_carry_stock'))
+  assert.ok(INDEX.includes('/app.js?v=20270101_delay_shortage_rows'))
   assert.ok(!INDEX.includes('/app.js?v=20270101_barcode_issue_bar'))
   assert.ok(!INDEX.includes('/app.js?v=20270101_floor_delay'))
-  assert.ok(INDEX.includes('/style.css?v=20270101_labeldesk_ui'))
+  assert.ok(INDEX.includes('/style.css?v=20270101_delay_shortage_rows'))
   assert.ok(INDEX.includes('/sheet.js?v=20270101_labeldesk_ui'))
   assert.ok(INDEX.includes('/account.js?v=20270101_labeldesk_perm'))
   assert.ok(INDEX.includes('id="nav-rental-transfers" hidden>異動処理</button>'))

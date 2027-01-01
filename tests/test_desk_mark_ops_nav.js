@@ -281,13 +281,13 @@ async function testTopCardAndPermissions() {
 
 ;(async () => {
   assert.ok(INDEX.includes('/desk-nav.js?v=20270101_desk_groups'))
-  assert.ok(INDEX.includes('/style.css?v=20270101_labeldesk_ui'))
+  assert.ok(INDEX.includes('/style.css?v=20270101_delay_shortage_rows'))
   assert.ok(!INDEX.includes('<details class="navsubgroup" data-subgroup="desk-orders"'))
   assert.ok(INDEX.includes('<div class="navsubgroup navsubgroup-static" data-subgroup="desk-orders"'))
   assert.ok(INDEX.includes('<div class="navsubgroup navsubgroup-static" data-subgroup="floor-work"'))
   assert.ok(!INDEX.includes('data-subgroup="barcode-issue"'))
   assert.ok(INDEX.includes('details class="navsubgroup legacy-nav" data-subgroup="legacy"'))
-  assert.ok(INDEX.includes('/app.js?v=20270101_carry_stock'))
+  assert.ok(INDEX.includes('/app.js?v=20270101_delay_shortage_rows'))
   assert.ok(INDEX.includes('/account.js?v=20270101_labeldesk_perm'))
   assert.ok(INDEX.includes('/placement.js?v=20270101_carry_stock'))
   assert.ok(INDEX.includes('data-workspace="info"'))
