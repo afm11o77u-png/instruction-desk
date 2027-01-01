@@ -70,9 +70,16 @@ def _create_tables(c):
 
 
 def _user_id(user):
+    """ログイン中の利用者ID。dict でも sqlite3.Row でも読む。Row には .get がない。"""
     try:
-        return int(user.get('id'))
-    except (TypeError, ValueError, AttributeError):
+        raw = user['id']
+    except (KeyError, IndexError, TypeError, AttributeError):
+        raise PermissionError('登録・貸与を行う権限がありません。')
+    if raw is None:
+        raise PermissionError('登録・貸与を行う権限がありません。')
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
         raise PermissionError('登録・貸与を行う権限がありません。')
 
 
