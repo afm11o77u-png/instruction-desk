@@ -83,6 +83,8 @@ class PlacementTemplateFilesTest(unittest.TestCase):
         self.assertIn("setPlacementEditorDash", JS)
         self.assertIn('paintPlacementEditorCanvas(canvas, false)', JS)
         self.assertIn('PLACEMENT_SAMPLE_SCALE=3', JS)
+        self.assertIn('placementEditorScale', JS)
+        self.assertIn('PLACEMENT_EDITOR_REF=400', JS)
         self.assertIn('placementEditorFontSize', JS)
         self.assertIn('openPlacementTextEditor', JS)
         self.assertIn('保存していない内容を破棄して閉じますか？', JS)
@@ -327,6 +329,50 @@ class PlacementOverlayEditTest(unittest.TestCase):
                         filename='placement-edit.png',
                         data=_png_b64((1, 2, 3)),
                         overlay={'shapes': [{'id': 't', 'type': 'text', 'dash': False, 'color': '#000000', 'width': 2, 'x1': 1, 'y1': 8, 'x2': 1, 'y2': 8, 'text': '名前', 'font': 'Yu Gothic', 'fontSize': 24.5}]},
+                    ),
+                )
+
+    def test_large_image_accepts_scaled_width_and_font(self):
+        with _connect(self.db) as c:
+            status, created = placement.create(
+                _handler(),
+                c,
+                dict(customer='会社A', part='胸', filename='large.png', data=_png_b64((20, 30, 40), (1200, 1440))),
+            )
+            c.commit()
+        self.assertEqual(status, 200)
+        with _connect(self.db) as c:
+            status, saved = placement.save_overlay(
+                _handler(),
+                c,
+                dict(
+                    id=created['id'],
+                    version=created['version'],
+                    filename='placement-edit.png',
+                    data=_png_b64((50, 60, 70), (1200, 1440)),
+                    overlay={'shapes': [
+                        {'id': 'r', 'type': 'rect', 'dash': True, 'color': '#cc0000', 'width': 12, 'x1': 10, 'y1': 10, 'x2': 80, 'y2': 80},
+                        {'id': 't', 'type': 'text', 'dash': False, 'color': '#000000', 'width': 12, 'x1': 20, 'y1': 40, 'x2': 20, 'y2': 40, 'text': '名前', 'font': 'Yu Gothic', 'fontSize': 72},
+                    ]},
+                ),
+            )
+            c.commit()
+            row = c.execute('SELECT overlay_json FROM placements WHERE id=?', (created['id'],)).fetchone()
+        self.assertEqual(status, 200)
+        stored = json.loads(row['overlay_json'])
+        self.assertEqual(stored['shapes'][0]['width'], 12)
+        self.assertEqual(stored['shapes'][1]['fontSize'], 72)
+        with _connect(self.db) as c:
+            with self.assertRaises(ValueError):
+                placement.save_overlay(
+                    _handler(),
+                    c,
+                    dict(
+                        id=saved['id'],
+                        version=saved['version'],
+                        filename='placement-edit.png',
+                        data=_png_b64((1, 2, 3), (1200, 1440)),
+                        overlay={'shapes': [{'id': 't', 'type': 'text', 'dash': False, 'color': '#000000', 'width': 12, 'x1': 1, 'y1': 8, 'x2': 1, 'y2': 8, 'text': '名前', 'font': 'Yu Gothic', 'fontSize': 400}]},
                     ),
                 )
 

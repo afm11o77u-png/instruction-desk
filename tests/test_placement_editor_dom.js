@@ -85,6 +85,29 @@ function testSampleButtonAndEditorTools() {
   assert.strictEqual(window.placementEditorFontSize(24.6), 25)
   const rounded = window.placementEditorShapesForSave([{ type: 'text', fontSize: 18.2, text: 'あ' }])
   assert.strictEqual(rounded[0].fontSize, 18)
+  window.bindPlacementEditorForTest({
+    item: { id: 1, hasEdit: false },
+    image: { naturalWidth: 1200, naturalHeight: 1440 },
+    shapes: [],
+    undo: [],
+    redo: [],
+    tool: 'select',
+    dash: false,
+    color: '#cc0000',
+    width: 4,
+    font: 'Yu Gothic',
+    fontSize: 24,
+    selectedId: null,
+  })
+  assert.strictEqual(window.placementEditorScale(), 3)
+  assert.strictEqual(window.placementEditorPixelWidth(4), 12)
+  assert.strictEqual(window.placementEditorPixelFont(24), 72)
+  const saved = window.placementEditorShapesForSave([{ type: 'text', width: 4, fontSize: 24, text: 'あ' }])
+  assert.strictEqual(saved[0].width, 12)
+  assert.strictEqual(saved[0].fontSize, 72)
+  const logical = window.placementEditorShapesToLogical([{ type: 'text', width: 12, fontSize: 72, text: 'あ' }])
+  assert.strictEqual(logical[0].width, 4)
+  assert.strictEqual(logical[0].fontSize, 24)
 }
 
 function testCloseConfirmWhenDirty() {

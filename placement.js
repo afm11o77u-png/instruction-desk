@@ -427,10 +427,11 @@ function editorPoint(canvas, event){
   return {x,y};
 }
 function hitPlacementShape(shape, x, y){
-  const pad=Math.max(8, shape.width*2);
+  const pad=Math.max(8, placementEditorPixelWidth(shape.width)*2);
   if(shape.type==='text'){
-    const w=Math.max(24, (shape.text||'').length*(shape.fontSize||24)*0.6);
-    const h=(shape.fontSize||24)+8;
+    const fontPx=placementEditorPixelFont(shape.fontSize);
+    const w=Math.max(24, (shape.text||'').length*fontPx*0.6);
+    const h=fontPx+8;
     return x>=shape.x1-4 && x<=shape.x1+w && y>=shape.y1-h && y<=shape.y1+8;
   }
   if(shape.type==='rect' || shape.type==='ellipse'){
@@ -448,10 +449,11 @@ function drawPlacementShape(ctx, shape, selected){
   ctx.save();
   ctx.strokeStyle=shape.color;
   ctx.fillStyle=shape.color;
-  ctx.lineWidth=shape.width;
+  const linePx=placementEditorPixelWidth(shape.width);
+  ctx.lineWidth=linePx;
   ctx.lineCap='round';
   ctx.lineJoin='round';
-  if(shape.dash) ctx.setLineDash([Math.max(6, shape.width*3), Math.max(4, shape.width*2)]);
+  if(shape.dash) ctx.setLineDash([Math.max(6, linePx*3), Math.max(4, linePx*2)]);
   else ctx.setLineDash([]);
   if(shape.type==='line' || shape.type==='arrow'){
     ctx.beginPath();
@@ -460,7 +462,7 @@ function drawPlacementShape(ctx, shape, selected){
     ctx.stroke();
     if(shape.type==='arrow'){
       const angle=Math.atan2(shape.y2-shape.y1, shape.x2-shape.x1);
-      const size=10+shape.width*2;
+      const size=10+linePx*2;
       ctx.beginPath();
       ctx.moveTo(shape.x2, shape.y2);
       ctx.lineTo(shape.x2-size*Math.cos(angle-Math.PI/7), shape.y2-size*Math.sin(angle-Math.PI/7));
@@ -477,7 +479,7 @@ function drawPlacementShape(ctx, shape, selected){
     ctx.stroke();
   }else if(shape.type==='text'){
     ctx.setLineDash([]);
-    ctx.font=`${shape.fontSize||24}px "${shape.font||'Yu Gothic'}", sans-serif`;
+    ctx.font=`${placementEditorPixelFont(shape.fontSize)}px "${shape.font||'Yu Gothic'}", sans-serif`;
     ctx.fillText(shape.text||'', shape.x1, shape.y1);
   }
   if(selected){
@@ -489,13 +491,50 @@ function drawPlacementShape(ctx, shape, selected){
   }
   ctx.restore();
 }
+const PLACEMENT_EDITOR_REF=400;
+function placementEditorScale(){
+  const img=placementEditor?.image;
+  const canvas=typeof $==='function'?$('#placementeditorcanvas'):null;
+  const w=img?.naturalWidth||canvas?.width||PLACEMENT_EDITOR_REF;
+  const h=img?.naturalHeight||canvas?.height||480;
+  return Math.max(1, Math.min(w,h)/PLACEMENT_EDITOR_REF);
+}
 function placementEditorFontSize(value){
   return Math.max(10, Math.min(96, Math.round(Number(value)||24)));
 }
+function placementEditorPixelFont(logical){
+  return Math.max(1, Math.round(placementEditorFontSize(logical)*placementEditorScale()));
+}
+function placementEditorLogicalFont(px){
+  return placementEditorFontSize(Math.round((Number(px)||24)/placementEditorScale()));
+}
+function placementEditorPixelWidth(logical){
+  const n=Number(logical)||4;
+  const base=[2,4,8].includes(n)?n:placementEditorLogicalWidth(n);
+  return Math.max(1, Math.round(base*placementEditorScale()));
+}
+function placementEditorLogicalWidth(px){
+  const n=Number(px)||4;
+  const scale=placementEditorScale();
+  for(const logical of [2,4,8]){
+    if(n===Math.max(1, Math.round(logical*scale))) return logical;
+  }
+  if([2,4,8].includes(n)) return n;
+  const logical=Math.round(n/scale);
+  return [2,4,8].reduce((best,v)=>Math.abs(v-logical)<Math.abs(best-logical)?v:best, 4);
+}
+function placementEditorShapesToLogical(shapes){
+  return (shapes||[]).map(shape=>{
+    const next={...shape, width:placementEditorLogicalWidth(shape.width)};
+    if(shape.type==='text') next.fontSize=placementEditorLogicalFont(shape.fontSize);
+    return next;
+  });
+}
 function placementEditorShapesForSave(shapes){
   return (shapes||[]).map(shape=>{
-    if(shape.type!=='text') return shape;
-    return {...shape, fontSize:placementEditorFontSize(shape.fontSize)};
+    const next={...shape, width:placementEditorPixelWidth(shape.width)};
+    if(shape.type==='text') next.fontSize=placementEditorPixelFont(shape.fontSize);
+    return next;
   });
 }
 function paintPlacementEditorCanvas(canvas, withSelection){
@@ -792,7 +831,7 @@ async function openPlacementEditor(item){
     placementEditor={
       item:fresh,
       image:img,
-      shapes:clonePlacementShapes(fresh.overlay?.shapes||[]),
+      shapes:placementEditorShapesToLogical(clonePlacementShapes(fresh.overlay?.shapes||[])),
       undo:[],
       redo:[],
       tool:'select',
@@ -805,7 +844,7 @@ async function openPlacementEditor(item){
       draft:null,
       moving:false,
       originalJpeg,
-      initialShapes:clonePlacementShapes(fresh.overlay?.shapes||[]),
+      initialShapes:placementEditorShapesToLogical(clonePlacementShapes(fresh.overlay?.shapes||[])),
     };
     paintPlacementEditorTools();
     drawPlacementEditor();
@@ -881,6 +920,10 @@ window.closePlacementEditor=closePlacementEditor;
 window.placementEditorDirty=placementEditorDirty;
 window.placementEditorFontSize=placementEditorFontSize;
 window.placementEditorShapesForSave=placementEditorShapesForSave;
+window.placementEditorScale=placementEditorScale;
+window.placementEditorPixelWidth=placementEditorPixelWidth;
+window.placementEditorPixelFont=placementEditorPixelFont;
+window.placementEditorShapesToLogical=placementEditorShapesToLogical;
 window.encodePlacementEditorBlob=encodePlacementEditorBlob;
 window.openPlacementTextEditor=openPlacementTextEditor;
 window.paintPlacementEditorCanvas=paintPlacementEditorCanvas;

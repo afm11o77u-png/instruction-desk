@@ -347,7 +347,7 @@ def get(handler, c, pid):
     if not row: return 404, {'error':'貼付け位置が見つかりません。'}
     item=_row_public(row)
     try:
-        item['overlay']=_parse_overlay(_row_get(row, 'overlay_json', '') or '', required=False)
+        item['overlay']=_parse_overlay(_row_get(row, 'overlay_json', '') or '', required=False, image_size=_placement_image_size(row))
     except ValueError:
         item['overlay']={'shapes':[]}
     return 200, item
@@ -357,6 +357,22 @@ OVERLAY_COLORS=('#cc0000','#1a4db3','#000000')
 OVERLAY_WIDTHS=(2,4,8)
 OVERLAY_FONTS=('Yu Gothic','Meiryo','MS Gothic','MS Mincho','BIZ UDGothic')
 OVERLAY_MAX=200
+OVERLAY_REF=400
+
+def _overlay_scale(width, height):
+    side=min(int(width or OVERLAY_REF), int(height or 480))
+    return max(1.0, side / float(OVERLAY_REF))
+
+def _overlay_limits(image_size=None):
+    width, height = image_size or (OVERLAY_REF, 480)
+    scale=_overlay_scale(width, height)
+    widths=tuple(sorted(set(OVERLAY_WIDTHS + tuple(max(1, int(round(w*scale))) for w in OVERLAY_WIDTHS))))
+    min_font=max(1, int(round(10*scale)))
+    max_font=max(min_font, int(round(96*scale)))
+    # 画面上の論理サイズ（10〜96）も受け付ける
+    min_font=min(min_font, 10)
+    max_font=max(max_font, 96)
+    return widths, min_font, max_font
 
 def _num(value, label):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -366,7 +382,7 @@ def _num(value, label):
     if abs(n)>20000: raise ValueError(f'{label}を確認してください。')
     return n
 
-def _parse_overlay(raw, required=True):
+def _parse_overlay(raw, required=True, image_size=None):
     if raw in (None, ''):
         if required: raise ValueError('図形データを確認してください。')
         return {'shapes':[]}
@@ -388,7 +404,8 @@ def _parse_overlay(raw, required=True):
         color=shape.get('color') or '#cc0000'
         if color not in OVERLAY_COLORS: raise ValueError('図形の色を確認してください。')
         width=shape.get('width', 4)
-        if width not in OVERLAY_WIDTHS: raise ValueError('線の太さを確認してください。')
+        allowed_widths, min_font, max_font=_overlay_limits(image_size)
+        if width not in allowed_widths: raise ValueError('線の太さを確認してください。')
         item={
             'id': str(shape.get('id') or f's{i+1}')[:40],
             'type': kind,
@@ -408,10 +425,21 @@ def _parse_overlay(raw, required=True):
             font=shape.get('font') or 'Yu Gothic'
             if font not in OVERLAY_FONTS: raise ValueError('フォントを確認してください。')
             size=shape.get('fontSize', 24)
-            if type(size) is not int or size<10 or size>96: raise ValueError('文字の大きさを確認してください。')
+            if type(size) is not int or size<min_font or size>max_font: raise ValueError('文字の大きさを確認してください。')
             item.update({'text':text,'font':font,'fontSize':size})
         out.append(item)
     return {'shapes':out}
+
+def _placement_image_size(row):
+    rel=_row_get(row, 'original_relative_path', '') or row['relative_path']
+    path=_safe_file(DATA_DIR, rel)
+    if not path or not path.is_file():
+        return (OVERLAY_REF, 480)
+    try:
+        with Image.open(path) as im:
+            return im.size
+    except Exception:
+        return (OVERLAY_REF, 480)
 
 def _unlink_rel(data, relative):
     path=_safe_file(data, relative)
@@ -434,7 +462,7 @@ def save_overlay(handler, c, d):
         return 409, {'error':'別の画面で更新されました。開き直してから保存してください。'}
     if not row['relative_path']:
         return 400, {'error':'画像がないため編集できません。'}
-    overlay=_parse_overlay(d.get('overlay'))
+    overlay=_parse_overlay(d.get('overlay'), image_size=_placement_image_size(row))
     raw=_decode_image(d)
     stored_name, rel, thumb=_store_image(DATA_DIR, raw, d.get('filename') or 'placement-edit.png')
     now=datetime.now().isoformat(timespec='seconds')
