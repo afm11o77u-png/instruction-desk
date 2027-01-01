@@ -481,12 +481,22 @@ def _token_for(day, keys, nonce):
 
 
 def _nonce_for(c, day, keys):
+    """取り消し済みも含め、これまでの出庫回数より大きい番号を返す。"""
     marks = ','.join('?' for _ in keys)
     row = c.execute(
-        f'SELECT COUNT(*) AS n FROM carry_outbounds WHERE day=? AND row_key IN ({marks})',
+        f'SELECT COALESCE(MAX(attempt),0) AS n FROM carry_outbounds WHERE day=? AND row_key IN ({marks})',
         (day, *keys),
     ).fetchone()
-    return int(row['n'] if row else 0)
+    return int(row['n'] if row else 0) + 1
+
+
+def _fresh_token(stock_c, day, keys, nonce):
+    while True:
+        token = _token_for(day, keys, nonce)
+        used = stock_c.execute('SELECT 1 FROM move_batches WHERE client_token=?', (token,)).fetchone()
+        if not used:
+            return token, nonce
+        nonce += 1
 
 
 def register_outbound_rows(c, user, body):
@@ -539,10 +549,11 @@ def register_outbound_rows(c, user, body):
             for members in groups.values():
                 keys = [key for key, _line, _raw in members]
                 line = members[0][1]
+                token, nonce = _fresh_token(stock_c, day, keys, _nonce_for(c, day, keys))
                 payload = {
                     '_canWrite': True,
                     '_actor': {'id': _user_dict(user).get('id'), 'name': _login_name(user)},
-                    'token': _token_for(day, keys, _nonce_for(c, day, keys)),
+                    'token': token,
                     'customerProductId': line['customerProductId'],
                     'size': line['size'],
                     'locationId': line['locationId'],
@@ -558,15 +569,17 @@ def register_outbound_rows(c, user, body):
                 except stock.StockConflict as e:
                     stock_c.rollback()
                     return 409, e.payload
-                registered.append((members, result))
+                if result.get('already') or not result.get('batchId'):
+                    raise ValueError('在庫への出庫が登録されませんでした。')
+                registered.append((members, result, nonce))
             now = datetime.now().isoformat(timespec='seconds')
             results = []
-            for members, result in registered:
+            for members, result, nonce in registered:
                 batch_id = result.get('batchId')
                 for key, line, _raw in members:
                     c.execute(
-                        '''INSERT INTO carry_outbounds(day,row_key,batch_id,location_id,at,by_name,undone,undo_by,undo_at)
-                           VALUES(?,?,?,?,?,?,0,'','')
+                        '''INSERT INTO carry_outbounds(day,row_key,batch_id,location_id,at,by_name,undone,undo_by,undo_at,attempt)
+                           VALUES(?,?,?,?,?,?,0,'','',?)
                            ON CONFLICT(day,row_key) DO UPDATE SET
                              batch_id=excluded.batch_id,
                              location_id=excluded.location_id,
@@ -574,8 +587,9 @@ def register_outbound_rows(c, user, body):
                              by_name=excluded.by_name,
                              undone=0,
                              undo_by='',
-                             undo_at='' ''',
-                        (day, key, batch_id, line['locationId'], now, _login_name(user)),
+                             undo_at='',
+                             attempt=excluded.attempt''',
+                        (day, key, batch_id, line['locationId'], now, _login_name(user), nonce),
                     )
                     results.append({
                         'key': key,

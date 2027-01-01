@@ -480,6 +480,74 @@ class CarryStockTest(unittest.TestCase):
         })
         self.assertEqual(code, 403)
 
+    def test_repeat_outbound_after_undo_reduces_stock_each_time(self):
+        day = '2026-12-22'
+        key = 'carry:2026-12-22:abababababab'
+        self._save_linked(day, key, 1)
+        start = stock.current_qty_for_target(self.stock, self.cp_id, 'M', self.loc_a, '新品')
+        tokens = []
+        for step in range(3):
+            code, preview = self.handle(OWNER, '/api/picking/carry-outbound/preview', {'date': day, 'keys': [key]})
+            self.assertEqual(code, 200)
+            line = preview['lines'][0]
+            code, result = self.handle(OWNER, '/api/picking/carry-outbound', {
+                'date': day,
+                'lines': [{'key': key, 'locationId': line['locationId'], 'fingerprint': line['fingerprint']}],
+            })
+            self.assertEqual(code, 200)
+            self.assertFalse(result['rows'][0]['already'])
+            self.desk.commit()
+            self.assertEqual(
+                stock.current_qty_for_target(self.stock, self.cp_id, 'M', self.loc_a, '新品'),
+                start - 1,
+            )
+            rec = self.desk.execute(
+                'SELECT batch_id, undone, attempt FROM carry_outbounds WHERE day=? AND row_key=?',
+                (day, key),
+            ).fetchone()
+            self.assertEqual(rec['undone'], 0)
+            self.assertEqual(rec['attempt'], step + 1)
+            token = self.stock.execute(
+                'SELECT client_token FROM move_batches WHERE id=?',
+                (rec['batch_id'],),
+            ).fetchone()['client_token']
+            self.assertNotIn(token, tokens)
+            tokens.append(token)
+            if step == 2:
+                break
+            code, undone = self.handle(OWNER, '/api/picking/carry-outbound/undo', {'date': day, 'key': key})
+            self.assertEqual(code, 200)
+            self.desk.commit()
+            self.assertEqual(
+                stock.current_qty_for_target(self.stock, self.cp_id, 'M', self.loc_a, '新品'),
+                start,
+            )
+            listed = self.handle(OWNER, '/api/picking/carry-day', {'date': day})[1]
+            row = next(r for r in listed['manual'] if r['key'] == key)
+            self.assertFalse(row['outbound'])
+
+    def test_skipped_stock_registration_does_not_mark_outbound(self):
+        day = '2026-12-23'
+        key = 'carry:2026-12-23:cdcdcdcdcdcd'
+        self._save_linked(day, key, 1)
+        before = stock.current_qty_for_target(self.stock, self.cp_id, 'M', self.loc_a, '新品')
+        code, preview = self.handle(OWNER, '/api/picking/carry-outbound/preview', {'date': day, 'keys': [key]})
+        line = preview['lines'][0]
+        from unittest import mock
+
+        def skipped(conn, payload):
+            return {'already': True, 'batchId': 1, 'currentQtyAfter': before}
+
+        with mock.patch.object(stock, 'register_outbound', side_effect=skipped):
+            with self.assertRaises(ValueError):
+                self.handle(OWNER, '/api/picking/carry-outbound', {
+                    'date': day,
+                    'lines': [{'key': key, 'locationId': line['locationId'], 'fingerprint': line['fingerprint']}],
+                })
+        self.desk.rollback()
+        self.assertEqual(stock.current_qty_for_target(self.stock, self.cp_id, 'M', self.loc_a, '新品'), before)
+        self.assertIsNone(self.desk.execute('SELECT 1 FROM carry_outbounds WHERE day=?', (day,)).fetchone())
+
 
 if __name__ == '__main__':
     unittest.main()
