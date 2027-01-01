@@ -4081,8 +4081,8 @@ def wearer_roster_xlsx(path, data, params):
 
 
 RESET_CONFIRM='全消去'
-_RESET_DELETE_ORDER=('unit_transfers','loans','unit_legacy','units','wearer_contracts','wearer_legacy','wearers','legacy_idcode_skipped_records')
-_RESET_OPTIONAL_TABLES=frozenset({'unit_transfers','unit_legacy','wearer_legacy','legacy_idcode_skipped_records'})
+_RESET_DELETE_ORDER=('unit_transfers','loans','unit_legacy','units','wearer_contracts','wearer_legacy','wearers','legacy_idcode_skipped_records','size_sheet_barcode_issues')
+_RESET_OPTIONAL_TABLES=frozenset({'unit_transfers','unit_legacy','wearer_legacy','legacy_idcode_skipped_records','size_sheet_barcode_issues'})
 _RESET_COUNT_TABLES=('wearers','units','loans')
 
 

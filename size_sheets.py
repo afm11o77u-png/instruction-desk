@@ -6,6 +6,7 @@ import io
 import json
 import posixpath
 import re
+import sqlite3
 import unicodedata
 import uuid
 import zipfile
@@ -22,6 +23,7 @@ MAX_IMPORT_B64 = 11_000_000
 MAX_IMPORT_ROWS = MAX_ROWS + 50
 MAX_IMPORT_COLS = 200
 MAX_IMPORT_MERGES = 5000
+MAX_IMPORT_MERGE_AREA = 20000
 MAX_TITLE = 120
 MAX_CUSTOMER = 100
 MAX_DEPARTMENT = 100
@@ -87,7 +89,12 @@ def schema(c):
         'CREATE INDEX IF NOT EXISTS size_sheet_logs_sheet_id ON size_sheet_logs(sheet_id, id DESC)'
     )
     _ensure_site_column(c)
-    _ensure_row_ids(c)
+    c.execute(
+        '''CREATE TABLE IF NOT EXISTS size_sheet_meta (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL DEFAULT ''
+        )'''
+    )
 
 
 def _table_columns(c, table):
@@ -102,6 +109,41 @@ def _ensure_site_column(c):
 
 def _new_row_id():
     return uuid.uuid4().hex
+
+
+def migrate_row_ids(c):
+    """古い行へ安定した rowId を一度だけ付ける。読み取り処理からは呼ばない。"""
+    c.execute(
+        '''CREATE TABLE IF NOT EXISTS size_sheet_meta (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL DEFAULT ''
+        )'''
+    )
+    done = c.execute("SELECT value FROM size_sheet_meta WHERE key='row_ids_migrated'").fetchone()
+    if done and str(done[0] if not isinstance(done, sqlite3.Row) else done['value']) == '1':
+        return
+    started = False
+    try:
+        c.execute('BEGIN IMMEDIATE')
+        started = True
+    except sqlite3.OperationalError:
+        started = False
+    try:
+        done = c.execute("SELECT value FROM size_sheet_meta WHERE key='row_ids_migrated'").fetchone()
+        if done and str(done[0] if not isinstance(done, sqlite3.Row) else done['value']) == '1':
+            if started:
+                c.commit()
+            return
+        _ensure_row_ids(c)
+        c.execute(
+            "INSERT OR REPLACE INTO size_sheet_meta(key, value) VALUES('row_ids_migrated', '1')"
+        )
+        if started:
+            c.commit()
+    except Exception:
+        if started:
+            c.rollback()
+        raise
 
 
 def _ensure_row_ids(c):
@@ -1235,8 +1277,10 @@ def _read_xlsx_sheet(book, sheet_path: str, strings, formats):
         row, col = _row_index(ref), _col_index(ref)
         if row < 1 or col < 1:
             continue
-        _check_import_extent(row, col)
         text, bad = _xlsx_cell_value(cell, strings)
+        if not text and not bad:
+            continue
+        _check_import_extent(row, col)
         cells[(row, col)] = text
         style_idx = cell.get('s')
         if style_idx not in (None, ''):
@@ -1255,12 +1299,17 @@ def _read_xlsx_sheet(book, sheet_path: str, strings, formats):
     if len(merge_nodes) > MAX_IMPORT_MERGES:
         raise ValueError(f'Excelの結合セルは{MAX_IMPORT_MERGES}件までです。')
     parsed_merges = []
+    merge_area = 0
     for merge in merge_nodes:
         parsed = _parse_merge_ref(merge.get('ref') or '')
         if not parsed:
             continue
         r1, c1, r2, c2 = parsed
-        _check_import_extent(r2, c2)
+        merge_area += max(0, r2 - r1 + 1) * max(0, c2 - c1 + 1)
+        if merge_area > MAX_IMPORT_MERGE_AREA:
+            raise ValueError(f'Excelの結合セルの合計は{MAX_IMPORT_MERGE_AREA}マスまでです。')
+        if (r1, c1) in cells:
+            _check_import_extent(r2, c2)
         parsed_merges.append(parsed)
     for r1, c1, r2, c2 in parsed_merges:
         origin = cells.get((r1, c1), '')
@@ -1508,6 +1557,25 @@ def _split_size_qty(raw: str):
     return text, '', False
 
 
+def _split_export_title_cell(text: str):
+    raw = _nfkc(text)
+    customer = ''
+    site = ''
+    m_site = re.search(r'(?:^|[　\s])拠点\s*[:：]\s*(.+)$', raw)
+    if m_site:
+        site = m_site.group(1).strip()
+        raw = raw[:m_site.start()].strip()
+    m_cust = re.search(r'(?:^|[　\s])(?:顧客名|顧客)\s*[:：]\s*(.+)$', raw)
+    if m_cust:
+        customer = m_cust.group(1).strip()
+        raw = raw[:m_cust.start()].strip()
+    title = raw
+    m = _TITLE_COUNT_RE.match(title)
+    if m:
+        title = m.group(1).strip()
+    return title, customer, site
+
+
 def _head_meta(sheet, header_row: int):
     title = ''
     customer = ''
@@ -1517,9 +1585,14 @@ def _head_meta(sheet, header_row: int):
         if not values:
             continue
         first = values[0]
+        split_title, split_customer, split_site = _split_export_title_cell(first)
+        if split_customer and not customer:
+            customer = split_customer
+        if split_site and not site:
+            site = split_site
         m = _TITLE_COUNT_RE.match(first)
-        if m and not title:
-            title = m.group(1).strip()
+        if (m or split_customer or split_site) and not title:
+            title = split_title or (m.group(1).strip() if m else first)
         elif not title and first not in ('サイズ表',):
             labeled = _CUSTOMER_LABEL_RE.match(first)
             if labeled:
@@ -1534,7 +1607,19 @@ def _head_meta(sheet, header_row: int):
                 customer = labeled.group(2).strip()
             if (val.startswith('拠点：') or val.startswith('拠点:')) and not site:
                 site = re.split(r'[:：]', val, 1)[1].strip()
+            split_title, split_customer, split_site = _split_export_title_cell(val)
+            if split_customer and not customer:
+                customer = split_customer
+            if split_site and not site:
+                site = split_site
     if title:
+        split_title, split_customer, split_site = _split_export_title_cell(title)
+        if split_title:
+            title = split_title
+        if split_customer and not customer:
+            customer = split_customer
+        if split_site and not site:
+            site = split_site
         m = _TITLE_COUNT_RE.match(title)
         if m:
             title = m.group(1).strip()
@@ -1731,6 +1816,8 @@ def _build_import_preview(d):
         title = str(d.get('title'))
     if 'customer' in d and d.get('customer') is not None and str(d.get('customer')) != '':
         customer = str(d.get('customer'))
+    if 'site' in d and d.get('site') is not None:
+        site = str(d.get('site'))
     filled = sum(1 for row in rows if _is_filled_row(row))
     limit_error = _over_limit_error(products, rows, title, customer)
     preview_rows = []
@@ -1758,6 +1845,7 @@ def _build_import_preview(d):
         'mapping': mapping,
         'title': title,
         'customer': customer,
+        'site': site,
         'products': products,
         'rows': rows,
         'previewRows': preview_rows,
@@ -1780,8 +1868,6 @@ def _build_import_preview(d):
             {'id': 'qty', 'label': '枚数'},
         ],
     }
-    if site:
-        result['site'] = site
     return result
 
 
@@ -1809,6 +1895,7 @@ def prepare_import_save(handler, d):
         return 400, {'error': str(e)}
     title = _nfkc(d.get('title') if d.get('title') not in (None, '') else preview.get('title'))
     customer = _nfkc(d.get('customer') if 'customer' in d else preview.get('customer'))
+    site = _nfkc(d.get('site') if 'site' in d else preview.get('site'))
     if not title:
         return 400, {'error': 'シート名を入力してください。'}
     limit_error = _over_limit_error(preview.get('products') or [], preview.get('rows') or [], title, customer)
@@ -1822,6 +1909,7 @@ def prepare_import_save(handler, d):
     payload = {
         'title': title,
         'customer': customer,
+        'site': site,
         'products': products,
         'rows': preview.get('rows') or [],
     }

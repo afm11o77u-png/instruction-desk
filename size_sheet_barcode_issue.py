@@ -55,6 +55,16 @@ def ensure_issue_table(rental_conn):
         "issued_by TEXT NOT NULL DEFAULT '',"
         'PRIMARY KEY(sheet_id, row_id))'
     )
+    cols = {row[1] for row in rental_conn.execute('PRAGMA table_info(size_sheet_barcode_issues)')}
+    extras = {
+        'customer_id': 'INTEGER',
+        'fingerprint': "TEXT NOT NULL DEFAULT ''",
+        'person_key': "TEXT NOT NULL DEFAULT ''",
+        'items_json': "TEXT NOT NULL DEFAULT '[]'",
+    }
+    for name, decl in extras.items():
+        if name not in cols:
+            rental_conn.execute(f'ALTER TABLE size_sheet_barcode_issues ADD COLUMN {name} {decl}')
 
 
 def nfkc(value) -> str:
@@ -105,25 +115,139 @@ def expand_row_items(products, row):
     return items, unresolved
 
 
-def person_fields_match(sheet_row, wearer) -> bool:
-    pairs = (
-        (norm_text(sheet_row.get('managementNo')), norm_text(wearer.get('employee_code')), False),
-        (norm_name(sheet_row.get('name')), norm_name(wearer.get('name')), True),
-        (norm_text(sheet_row.get('employeeCode')), norm_text(wearer.get('staff_code')), False),
-        (norm_text(sheet_row.get('department')), norm_text(wearer.get('department')), False),
+def _sheet_person_fields(sheet_row):
+    return (
+        ('managementNo', norm_text(sheet_row.get('managementNo')), False),
+        ('name', norm_name(sheet_row.get('name')), True),
+        ('employeeCode', norm_text(sheet_row.get('employeeCode')), False),
+        ('department', norm_text(sheet_row.get('department')), False),
     )
+
+
+def _wearer_person_fields(wearer):
+    return {
+        'managementNo': norm_text(wearer.get('employee_code')),
+        'name': norm_name(wearer.get('name')),
+        'employeeCode': norm_text(wearer.get('staff_code')),
+        'department': norm_text(wearer.get('department')),
+    }
+
+
+def classify_wearer_match(sheet_row, wearer) -> str:
+    """exact / partial / none。サイズ表が空の項目は見ない。"""
+    wearer_fields = _wearer_person_fields(wearer)
     compared = 0
-    for left, right, _is_name in pairs:
-        if not left or not right:
+    missing = 0
+    for key, left, _is_name in _sheet_person_fields(sheet_row):
+        if not left:
             continue
         compared += 1
+        right = wearer_fields[key]
+        if not right:
+            missing += 1
+            continue
         if left != right:
-            return False
-    return compared > 0
+            return 'none'
+    if compared == 0:
+        return 'none'
+    if missing:
+        return 'partial'
+    return 'exact'
+
+
+def person_fields_match(sheet_row, wearer) -> bool:
+    return classify_wearer_match(sheet_row, wearer) == 'exact'
 
 
 def match_wearers(sheet_row, wearers):
-    return [w for w in wearers if person_fields_match(sheet_row, w)]
+    exact = []
+    partial = []
+    for wearer in wearers:
+        kind = classify_wearer_match(sheet_row, wearer)
+        if kind == 'exact':
+            exact.append(wearer)
+        elif kind == 'partial':
+            partial.append(wearer)
+    return exact, partial
+
+
+def _wearer_brief(wearer):
+    return {
+        'id': wearer['id'],
+        'name': wearer.get('name') or '',
+        'employeeCode': wearer.get('employee_code') or '',
+        'staffCode': wearer.get('staff_code') or '',
+        'department': wearer.get('department') or '',
+        'siteId': wearer.get('site_id') or '',
+        'siteName': wearer.get('site_name') or '',
+    }
+
+
+def person_issue_key(row):
+    return '|'.join((
+        norm_text(row.get('managementNo')),
+        norm_name(row.get('name')),
+        norm_text(row.get('employeeCode')),
+        norm_text(row.get('department')),
+    ))
+
+
+def item_issue_keys(uniforms):
+    keys = []
+    for item in uniforms or []:
+        if item.get('resolved') is False:
+            continue
+        keys.append(f"{norm_text(item.get('product'))}|{norm_text(item.get('size'))}")
+    return keys
+
+
+def _attach_duplicate_warnings(rental_path, customer_id, rows_out):
+    if not customer_id:
+        return
+    with rental.connection(rental_path) as rc:
+        ensure_issue_table(rc)
+        issued_rows = rc.execute(
+            'SELECT sheet_id, row_id, person_key, items_json FROM size_sheet_barcode_issues WHERE customer_id=?',
+            (int(customer_id),),
+        ).fetchall()
+    issued_index = []
+    for row in issued_rows:
+        issued_index.append({
+            'sheetId': row['sheet_id'],
+            'rowId': row['row_id'],
+            'personKey': row['person_key'] or '',
+            'items': set(size_sheets._parse_json(row['items_json'], [])),
+        })
+    for row in rows_out:
+        if row.get('issued') and not row.get('contentChanged'):
+            continue
+        person = person_issue_key(row)
+        items = set(item_issue_keys(row.get('uniforms')))
+        if not person.strip('|') or not items:
+            continue
+        hits = [
+            item for item in issued_index
+            if item['personKey'] == person and item['items'] & items
+            and not (item['rowId'] == row.get('rowId'))
+        ]
+        if hits:
+            row['duplicateWarning'] = '発行済みの可能性'
+            if not row.get('skipReason'):
+                row['canIssue'] = False
+                row['skipReason'] = '発行済みの可能性があるため、確認して選んでください。'
+
+
+def row_fingerprint(row, products):
+    payload = {
+        'managementNo': row.get('managementNo') or '',
+        'name': row.get('name') or '',
+        'employeeCode': row.get('employeeCode') or '',
+        'department': row.get('department') or '',
+        'items': list(row.get('items') or []),
+        'qtys': list(row.get('qtys') or []),
+        'products': list(products or []),
+    }
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True)
 
 
 def _product_names(data, handle):
@@ -239,13 +363,39 @@ def resolve_department(data, customer_id, site_id, department):
     return raw
 
 
-def _load_sheet(desk_conn, sheet_id):
+def _persist_missing_row_ids(desk_conn, sheet_id, rows, products):
+    raw = desk_conn.execute('SELECT rows_json FROM size_sheets WHERE id=?', (int(sheet_id),)).fetchone()
+    if not raw:
+        return rows
+    stored = size_sheets._parse_json(raw['rows_json'] if isinstance(raw, sqlite3.Row) else raw[0], [])
+    needs = False
+    if isinstance(stored, list):
+        seen = set()
+        for item in stored:
+            if not isinstance(item, dict):
+                continue
+            rid = size_sheets._clean(item.get('rowId') or item.get('row_id'), 40)
+            if not rid or rid in seen:
+                needs = True
+                break
+            seen.add(rid)
+    if needs:
+        desk_conn.execute(
+            'UPDATE size_sheets SET rows_json=? WHERE id=?',
+            (json.dumps(rows, ensure_ascii=False), int(sheet_id)),
+        )
+    return rows
+
+
+def _load_sheet(desk_conn, sheet_id, persist_ids=False):
     size_sheets.schema(desk_conn)
     row = desk_conn.execute('SELECT * FROM size_sheets WHERE id=?', (int(sheet_id),)).fetchone()
     if not row:
         return None
     products = size_sheets._normalize_products(size_sheets._parse_json(row['products_json'], []))
     rows = size_sheets._normalize_rows(size_sheets._parse_json(row['rows_json'], []), len(products))
+    if persist_ids:
+        _persist_missing_row_ids(desk_conn, sheet_id, rows, products)
     site = ''
     try:
         site = row['site'] or ''
@@ -265,13 +415,17 @@ def _issued_map(rental_conn, sheet_id):
     ensure_issue_table(rental_conn)
     out = {}
     for row in rental_conn.execute(
-        'SELECT row_id, wearer_id, barcodes_json, issued_at FROM size_sheet_barcode_issues WHERE sheet_id=?',
+        'SELECT * FROM size_sheet_barcode_issues WHERE sheet_id=?',
         (int(sheet_id),),
     ):
+        keys = row.keys()
         out[row['row_id']] = {
             'wearerId': row['wearer_id'],
             'barcodes': size_sheets._parse_json(row['barcodes_json'], []),
             'issuedAt': row['issued_at'] or '',
+            'fingerprint': row['fingerprint'] if 'fingerprint' in keys else '',
+            'personKey': row['person_key'] if 'person_key' in keys else '',
+            'items': size_sheets._parse_json(row['items_json'] if 'items_json' in keys else '[]', []),
         }
     return out
 
@@ -345,7 +499,24 @@ def _product_maps(raw):
     return out
 
 
-def list_sheets(handler, desk_conn):
+def _allowed_customer_names(catalog):
+    return {norm_text(c.get('name')) for c in (catalog.get('customers') or []) if norm_text(c.get('name'))}
+
+
+def _sheet_customer_allowed(sheet, catalog):
+    name = _sheet_customer_name(sheet)
+    if not name:
+        return False
+    return name in _allowed_customer_names(catalog)
+
+
+def _deny_sheet_customer(sheet, catalog):
+    if _sheet_customer_allowed(sheet, catalog):
+        return None
+    return 403, {'error': 'このサイズ表の顧客を扱う権限がありません。'}
+
+
+def list_sheets(handler, desk_conn, catalog=None):
     blocked = _deny_read(handler.user)
     if blocked:
         return blocked
@@ -355,6 +526,7 @@ def list_sheets(handler, desk_conn):
         'FROM size_sheets ORDER BY updated_at DESC, id DESC'
     ).fetchall()
     result = []
+    allowed = _allowed_customer_names(catalog or {})
     for r in rows:
         data_rows = size_sheets._parse_json(r['rows_json'], [])
         filled = sum(1 for item in data_rows if isinstance(item, dict) and size_sheets._is_filled_row(item))
@@ -363,6 +535,14 @@ def list_sheets(handler, desk_conn):
             site = r['site'] or ''
         except (KeyError, IndexError):
             site = ''
+        customer = r['customer'] or ''
+        if not customer:
+            for item in data_rows:
+                if isinstance(item, dict) and item.get('customer'):
+                    customer = item.get('customer')
+                    break
+        if catalog is not None and norm_text(customer) not in allowed:
+            continue
         result.append({
             'id': r['id'],
             'title': r['title'],
@@ -384,9 +564,12 @@ def preview(handler, desk_conn, rental_path, catalog, payload):
         sheet_id = int(payload.get('sheet_id') or payload.get('sheetId'))
     except (TypeError, ValueError):
         return 400, {'error': 'サイズ表を選んでください。'}
-    sheet = _load_sheet(desk_conn, sheet_id)
+    sheet = _load_sheet(desk_conn, sheet_id, persist_ids=True)
     if not sheet:
         return 404, {'error': 'サイズ表が見つかりません。'}
+    denied = _deny_sheet_customer(sheet, catalog)
+    if denied:
+        return denied
 
     customer_id = payload.get('customer_id') or payload.get('customerId')
     site_id = payload.get('site_id') or payload.get('siteId')
@@ -415,6 +598,13 @@ def preview(handler, desk_conn, rental_path, catalog, payload):
     with rental.connection(rental_path) as rc:
         issued = _issued_map(rc, sheet_id)
         wearers = _wearers_for_customer(rc, customer_id) if customer_id else []
+        site_names = {
+            str(s.get('id')): s.get('name') or ''
+            for s in catalog.get('sites') or []
+            if not customer_id or s.get('customer_id') == customer_id
+        }
+        for wearer in wearers:
+            wearer['site_name'] = site_names.get(str(wearer.get('site_id') or ''), '')
 
     products_needed = []
     seen_products = set()
@@ -449,16 +639,23 @@ def preview(handler, desk_conn, rental_path, catalog, payload):
                 unresolved.append({'product': item['product'], 'size': item['size'], 'qty': item['qty'], 'reason': err})
 
         issued_info = issued.get(row_id)
-        matches = match_wearers(row, wearers) if customer_id else []
+        exact, partial = match_wearers(row, wearers) if customer_id else ([], [])
+        matches = exact + [w for w in partial if w['id'] not in {x['id'] for x in exact}]
         choice = person_choices.get(row_id)
         wearer_kind = 'new'
         wearer_id = None
         candidates = []
         needs_person_choice = False
+        match_kind = 'none'
+        fingerprint = row_fingerprint(row, sheet['products'])
+        content_changed = False
         if issued_info:
             wearer_kind = 'issued'
             wearer_id = issued_info.get('wearerId')
-        elif choice not in (None, ''):
+            stored_fp = issued_info.get('fingerprint') or ''
+            if stored_fp and stored_fp != fingerprint:
+                content_changed = True
+        if (not issued_info or content_changed) and choice not in (None, ''):
             if str(choice) == 'new':
                 wearer_kind = 'new'
             else:
@@ -466,36 +663,45 @@ def preview(handler, desk_conn, rental_path, catalog, payload):
                     wearer_id = int(choice)
                 except (TypeError, ValueError):
                     wearer_id = None
-                if wearer_id and any(w['id'] == wearer_id for w in wearers):
+                chosen = next((w for w in matches if w['id'] == wearer_id), None)
+                if chosen:
                     wearer_kind = 'existing'
+                    match_kind = classify_wearer_match(row, chosen)
                 else:
                     wearer_kind = 'choice'
                     needs_person_choice = True
-        elif len(matches) == 1:
-            wearer_kind = 'existing'
-            wearer_id = matches[0]['id']
-        elif len(matches) > 1:
-            wearer_kind = 'choice'
-            needs_person_choice = True
-            candidates = [
-                {
-                    'id': w['id'],
-                    'name': w.get('name') or '',
-                    'employeeCode': w.get('employee_code') or '',
-                    'staffCode': w.get('staff_code') or '',
-                    'department': w.get('department') or '',
-                }
-                for w in matches
-            ]
-        else:
-            wearer_kind = 'new'
+        elif not issued_info or content_changed:
+            if len(exact) == 1 and not partial:
+                wearer_kind = 'existing'
+                wearer_id = exact[0]['id']
+                match_kind = 'exact'
+            elif exact or partial:
+                wearer_kind = 'choice'
+                needs_person_choice = True
+                match_kind = 'partial' if partial else 'choice'
+                candidates = [_wearer_brief(w) for w in matches]
+            else:
+                wearer_kind = 'new'
 
         department = resolve_department(catalog, customer_id, site_id, row.get('department')) if customer_id else (row.get('department') or '')
         barcode_count = sum(u['qty'] for u in uniforms)
-        can_issue_row = bool(
-            customer_id and site_id and not issued_info and not unresolved and not needs_person_choice
-            and (row.get('name') or '').strip() and barcode_count > 0
-        )
+        skip_reason = ''
+        if not (row.get('name') or '').strip():
+            skip_reason = '氏名がありません。'
+        elif unresolved:
+            skip_reason = unresolved[0].get('reason') or '商品またはサイズが未解決です。'
+        elif needs_person_choice:
+            skip_reason = '着用者を選んでください。'
+        elif barcode_count <= 0:
+            skip_reason = '発行する制服がありません。'
+        elif not customer_id or not site_id:
+            skip_reason = '顧客と拠点を選んでください。'
+        can_issue_row = (not skip_reason) and ((not issued_info) or content_changed)
+        status = '未発行'
+        if issued_info and content_changed:
+            status = '発行済みの後で内容が変わった'
+        elif issued_info:
+            status = '発行済み'
         rows_out.append({
             'rowId': row_id,
             'department': department,
@@ -507,11 +713,16 @@ def preview(handler, desk_conn, rental_path, catalog, payload):
             'wearerId': wearer_id,
             'candidates': candidates,
             'needsPersonChoice': needs_person_choice,
+            'matchKind': match_kind,
             'uniforms': uniforms,
             'barcodeCount': barcode_count,
             'unresolved': unresolved,
-            'issued': bool(issued_info),
-            'status': '発行済み' if issued_info else '未発行',
+            'issued': bool(issued_info) and not content_changed,
+            'contentChanged': content_changed,
+            'duplicateWarning': '',
+            'fingerprint': fingerprint,
+            'skipReason': skip_reason,
+            'status': status,
             'canIssue': can_issue_row,
         })
 
@@ -555,6 +766,7 @@ def preview(handler, desk_conn, rental_path, catalog, payload):
             'customerProductId': int(mapped_id) if str(mapped_id or '').isdigit() else None,
         })
 
+    _attach_duplicate_warnings(rental_path, customer_id, rows_out)
     return 200, {
         'sheet': {
             'id': sheet['id'],
@@ -608,17 +820,18 @@ def _issue_one_row(rental_path, rental_conn, catalog, user, *, customer_id, site
         raise ValueError('発行する制服がありません。')
 
     wearers = _wearers_for_customer(rental_conn, customer_id)
-    matches = match_wearers(row, wearers)
+    exact, partial = match_wearers(row, wearers)
+    matches = exact + [w for w in partial if w['id'] not in {x['id'] for x in exact}]
     wearer_id = None
     if person_choice not in (None, ''):
         if str(person_choice) != 'new':
             wearer_id = int(person_choice)
             if not any(w['id'] == wearer_id for w in matches):
                 raise ValueError('着用者の選択を確認してください。')
-    elif len(matches) == 1:
-        wearer_id = matches[0]['id']
-    elif len(matches) > 1:
-        raise ValueError('同じ人の候補が複数あります。着用者を選んでください。')
+    elif len(exact) == 1 and not partial:
+        wearer_id = exact[0]['id']
+    elif exact or partial:
+        raise ValueError('着用者を選んでください。')
 
     actor = ''
     try:
@@ -689,9 +902,24 @@ def _issue_one_row(rental_path, rental_conn, catalog, user, *, customer_id, site
 
     now = datetime.now().isoformat(timespec='seconds')
     rental_conn.execute(
-        'UPDATE size_sheet_barcode_issues SET wearer_id=?, barcodes_json=?, issued_at=?, issued_by=? '
+        'UPDATE size_sheet_barcode_issues SET wearer_id=?, barcodes_json=?, issued_at=?, issued_by=?, '
+        'customer_id=?, fingerprint=?, person_key=?, items_json=? '
         'WHERE sheet_id=? AND row_id=?',
-        (wearer_id, json.dumps(barcodes, ensure_ascii=False), now, actor, int(sheet_id), row.get('rowId')),
+        (
+            wearer_id,
+            json.dumps(barcodes, ensure_ascii=False),
+            now,
+            actor,
+            int(customer_id),
+            row_fingerprint(row, row.get('_products') or []),
+            person_issue_key(row),
+            json.dumps(item_issue_keys([
+                {'product': mapped['product_name'], 'size': mapped['size'], 'resolved': True}
+                for mapped, _qty in resolved_items
+            ]), ensure_ascii=False),
+            int(sheet_id),
+            row.get('rowId'),
+        ),
     )
     return {
         'rowId': row.get('rowId'),
@@ -713,39 +941,67 @@ def issue_next(handler, desk_conn, rental_path, catalog, payload):
         return code, preview_body
     if not preview_body.get('customerId') or not preview_body.get('siteId'):
         return 400, {'error': '顧客と拠点を選んでください。'}
-    try:
-        count = int(payload.get('count') or payload.get('n') or 0)
-    except (TypeError, ValueError):
-        return 400, {'error': '発行する人数を確認してください。'}
-    if count < 1 or count > 200:
-        return 400, {'error': '発行する人数を確認してください。'}
+    confirmed = payload.get('row_ids') or payload.get('rowIds') or []
+    if not isinstance(confirmed, list) or not confirmed:
+        return 400, {'error': '確認した行を送ってください。'}
+    fingerprints = payload.get('fingerprints') or {}
+    if not isinstance(fingerprints, dict):
+        fingerprints = {}
+    reissue_ids = set(str(x) for x in (payload.get('reissue_row_ids') or payload.get('reissueRowIds') or []))
+    dup_ok = set(str(x) for x in (payload.get('duplicate_ok_row_ids') or payload.get('duplicateOkRowIds') or []))
 
-    sheet = _load_sheet(desk_conn, preview_body['sheet']['id'])
+    sheet = _load_sheet(desk_conn, preview_body['sheet']['id'], persist_ids=True)
+    denied = _deny_sheet_customer(sheet, catalog)
+    if denied:
+        return denied
     product_maps = _product_maps(payload.get('product_maps') or payload.get('productMaps'))
     person_choices = _choice_map(payload.get('person_choices') or payload.get('personChoices'))
-    pending = [r for r in preview_body['rows'] if not r['issued']]
-    targets = pending[:count]
-    if not targets:
-        return 400, {'error': '発行できる未発行の行がありません。'}
-
+    preview_by_id = {r.get('rowId'): r for r in preview_body['rows']}
     row_by_id = {r.get('rowId'): r for r in sheet['rows']}
     succeeded = []
-    failed = None
+    skipped = []
     printed_units = []
     with rental.connection(rental_path) as rc:
         ensure_issue_table(rc)
-        for target in targets:
-            if not target.get('canIssue'):
-                failed = {
-                    'rowId': target.get('rowId'),
+        for raw_id in confirmed:
+            row_id = str(raw_id or '')
+            target = preview_by_id.get(row_id)
+            src = dict(row_by_id.get(row_id) or {})
+            if not target or not src:
+                return 409, {'error': 'サイズ表の行が変わっています。もう一度確認してください。'}
+            current_fp = row_fingerprint(src, sheet['products'])
+            sent_fp = fingerprints.get(row_id) or fingerprints.get(str(row_id))
+            if sent_fp and sent_fp != current_fp:
+                return 409, {'error': 'サイズ表の行が変わっています。もう一度確認してください。'}
+            if target.get('fingerprint') and target.get('fingerprint') != current_fp:
+                return 409, {'error': 'サイズ表の行が変わっています。もう一度確認してください。'}
+            if target.get('duplicateWarning') and row_id not in dup_ok:
+                skipped.append({'rowId': row_id, 'name': target.get('name') or '', 'reason': target.get('duplicateWarning')})
+                continue
+            if target.get('contentChanged') and row_id not in reissue_ids:
+                skipped.append({'rowId': row_id, 'name': target.get('name') or '', 'reason': '発行済みの後で内容が変わったため、再発行を選んでください。'})
+                continue
+            if target.get('issued') and not target.get('contentChanged'):
+                skipped.append({'rowId': row_id, 'name': target.get('name') or '', 'reason': 'すでに発行済みです。'})
+                continue
+            if not target.get('canIssue') and not (
+                (target.get('duplicateWarning') and row_id in dup_ok)
+                or (target.get('contentChanged') and row_id in reissue_ids)
+            ):
+                skipped.append({
+                    'rowId': row_id,
                     'name': target.get('name') or '',
-                    'error': 'この行はまだ発行できません。',
-                }
-                break
-            src = dict(row_by_id.get(target['rowId']) or {})
+                    'reason': target.get('skipReason') or 'この行はまだ発行できません。',
+                })
+                continue
             src['_products'] = sheet['products']
             rc.execute('BEGIN IMMEDIATE')
             try:
+                if target.get('contentChanged') and row_id in reissue_ids:
+                    rc.execute(
+                        'DELETE FROM size_sheet_barcode_issues WHERE sheet_id=? AND row_id=?',
+                        (int(sheet['id']), row_id),
+                    )
                 result = _issue_one_row(
                     rental_path,
                     rc,
@@ -756,30 +1012,33 @@ def issue_next(handler, desk_conn, rental_path, catalog, payload):
                     sheet_id=sheet['id'],
                     row=src,
                     product_maps=product_maps,
-                    person_choice=person_choices.get(target['rowId']),
+                    person_choice=person_choices.get(row_id),
                 )
                 rc.commit()
                 for unit in result.get('units') or []:
                     if unit.get('barcode'):
-                        rental._seed_issued_factory_flag(rental_path, unit['barcode'])
+                        try:
+                            rental._seed_issued_factory_flag(rental_path, unit['barcode'])
+                        except Exception:
+                            pass
                 succeeded.append(result)
                 printed_units.extend(result.get('units') or [])
             except Exception as exc:
                 rc.rollback()
-                failed = {
-                    'rowId': target.get('rowId'),
+                skipped.append({
+                    'rowId': row_id,
                     'name': target.get('name') or src.get('name') or '',
-                    'error': str(exc) or '発行できませんでした。',
-                }
-                break
+                    'reason': str(exc) or '発行できませんでした。',
+                })
 
     return 200, {
-        'ok': failed is None,
-        'requested': count,
+        'ok': not skipped,
+        'requested': len(confirmed),
         'issuedPeople': len(succeeded),
         'issuedBarcodes': sum(item['barcodeCount'] for item in succeeded),
         'succeeded': succeeded,
-        'failed': failed,
+        'skipped': skipped,
+        'failed': skipped[0] if skipped else None,
         'units': printed_units,
-        'stoppedAt': failed,
+        'stoppedAt': skipped[0] if skipped else None,
     }

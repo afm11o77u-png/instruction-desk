@@ -159,6 +159,7 @@ def initialize():
         name_source.bind(DATA)
         name_source.schema(c)
         size_sheets.schema(c)
+        size_sheets.migrate_row_ids(c)
         estimates.schema(c)
         label_sets.initialize(c)
         fixed_label_formats.initialize(c)
@@ -2343,7 +2344,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if not user:
                     return self.reply(401, {'error': 'ログインしてから操作してください。'})
                 self.user = user
-                result = size_sheet_barcode_issue.list_sheets(self, c)
+                catalog = rental_management.catalog(c, STOCK_DB, user)
+                result = size_sheet_barcode_issue.list_sheets(self, c, catalog)
             return self.reply(*result)
         if path == '/api/size-sheets' or re.fullmatch(r'/api/size-sheets/\d+', path):
             with connect() as c:

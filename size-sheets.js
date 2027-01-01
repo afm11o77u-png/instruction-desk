@@ -541,7 +541,7 @@ function ssAllowed(){
 }
 
 function ssCanBarcodeIssue(){
-  return currentUser && (currentUser.role==='owner' || currentUser.role==='sales' || currentUser.role==='warehouse' || !!currentUser.manage);
+  return currentUser && (currentUser.role==='owner' || currentUser.role==='sales' || !!currentUser.manage);
 }
 
 function ssOpenBarcodeIssue(){
@@ -2203,6 +2203,7 @@ function ssEnsureImportDialog(){
       <div class="ss-import-fields">
         <label>シート名 <input type="text" id="ssimporttitle" maxlength="120"></label>
         <label>顧客名 <input type="text" id="ssimportcustomer" maxlength="100"></label>
+        <label>拠点 <input type="text" id="ssimportsite" maxlength="100"></label>
         <label>シート <select id="ssimportsheet" aria-label="取り込むシート"></select></label>
         <label>見出し行 <input type="number" id="ssimportheader" min="1" max="200"></label>
       </div>
@@ -2224,6 +2225,7 @@ function ssEnsureImportDialog(){
   $('#ssimportsheet').onchange=()=>ssReloadImportPreview({sheet:Number($('#ssimportsheet').value)||0,resetMap:true,headerRow:0});
   $('#ssimporttitle').oninput=()=>{if(ssImportState)ssImportState.title=$('#ssimporttitle').value};
   $('#ssimportcustomer').oninput=()=>{if(ssImportState)ssImportState.customer=$('#ssimportcustomer').value};
+  $('#ssimportsite').oninput=()=>{if(ssImportState)ssImportState.site=$('#ssimportsite').value};
 }
 
 function ssBytesToB64(bytes){
@@ -2268,6 +2270,7 @@ function ssRenderImportDialog(preview){
   const dlg=$('#ssimportdialog');
   $('#ssimporttitle').value=preview.title||ssImportState.title||'';
   $('#ssimportcustomer').value=preview.customer||ssImportState.customer||'';
+  if($('#ssimportsite'))$('#ssimportsite').value=preview.site||ssImportState.site||'';
   $('#ssimportheader').value=String(preview.headerRow||1);
   $('#ssimportheader').max=String(Math.max(preview.maxRow||1,1));
   const sheetSel=$('#ssimportsheet');
@@ -2311,6 +2314,7 @@ async function ssReloadImportPreview(extra){
   const headerEl=$('#ssimportheader');
   const titleEl=$('#ssimporttitle');
   const customerEl=$('#ssimportcustomer');
+  const siteEl=$('#ssimportsite');
   const sheetEl=$('#ssimportsheet');
   const payload={
     file:ssImportState.fileB64,
@@ -2322,6 +2326,7 @@ async function ssReloadImportPreview(extra){
   else if(ssImportState.sheetIndex!=null)payload.sheet=ssImportState.sheetIndex;
   if(titleEl)payload.title=titleEl.value;
   if(customerEl)payload.customer=customerEl.value;
+  if(siteEl)payload.site=siteEl.value;
   if(!(extra&&extra.resetMap)){
     payload.mapping=(extra&&extra.mapping)||ssCurrentImportMapping();
   }
@@ -2352,8 +2357,10 @@ async function ssOnImportFile(e){
   if(file.size>SS_IMPORT_MAX_BYTES){toast('ファイルが大きすぎます。');return}
   try{
     const bytes=await ssReadFileBytes(file);
-    ssImportState={fileB64:ssBytesToB64(bytes),filename:name,title:'',customer:'',headerRow:0,mapping:null,sheetIndex:null,previewSeq:0,saving:false};
-    await ssReloadImportPreview({resetMap:true,headerRow:0});
+    ssImportState={fileB64:ssBytesToB64(bytes),filename:name,title:'',customer:'',site:'',headerRow:0,mapping:null,sheetIndex:null,previewSeq:0,saving:false};
+    const sheetEl=$('#ssimportsheet');
+    if(sheetEl)sheetEl.innerHTML='';
+    await ssReloadImportPreview({resetMap:true,headerRow:0,sheet:0});
   }catch(err){toast(err.message)}
 }
 
@@ -2373,7 +2380,8 @@ async function ssSaveImportedSheet(){
       headerRow:Number($('#ssimportheader').value)||ssImportState.headerRow,
       mapping:ssImportState.native?undefined:ssCurrentImportMapping(),
       title,
-      customer:($('#ssimportcustomer').value||'').trim()
+      customer:($('#ssimportcustomer').value||'').trim(),
+      site:($('#ssimportsite')&&$('#ssimportsite').value||'').trim()
     });
     const dlg=$('#ssimportdialog');
     if(dlg&&(dlg.open||dlg.hasAttribute('open')))ssHideDialog(dlg);
@@ -2381,6 +2389,7 @@ async function ssSaveImportedSheet(){
     ssState.id=saved.id;
     ssState.title=saved.title||'';
     ssState.customer=saved.customer||'';
+    ssState.site=saved.site||'';
     ssState.products=saved.products&&saved.products.length?saved.products:['商品1','商品2','商品3'];
     ssState.rows=Array.isArray(saved.rows)?saved.rows:[];
     ssState.updatedAt=saved.updatedAt||'';

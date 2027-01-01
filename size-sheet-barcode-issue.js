@@ -86,11 +86,20 @@
       <div class="ssb-pick-body"><div id="ssb-person-list"></div></div>`;
     document.body.append(person);
 
+    const confirmDlg = document.createElement('dialog');
+    confirmDlg.id = 'ssb-confirm-dialog';
+    confirmDlg.innerHTML = `<div class="dialog-header"><h2>発行の確認</h2><button type="button" id="ssb-confirm-close">閉じる</button></div>
+      <div class="ssb-pick-body"><div id="ssb-confirm-list"></div>
+      <p id="ssb-confirm-summary"></p>
+      <button type="button" class="primary" id="ssb-confirm-run">発行する</button></div>`;
+    document.body.append(confirmDlg);
+
     $('#ssb-pick-sheet').onclick = () => openPicker('sheet');
     $('#ssb-pick-customer').onclick = () => openPicker('customer');
     $('#ssb-pick-site').onclick = () => openPicker('site');
     $('#ssb-pick-close').onclick = () => pick.close();
     $('#ssb-person-close').onclick = () => person.close();
+    $('#ssb-confirm-close').onclick = () => confirmDlg.close();
     $('#ssb-count-preset').onchange = () => {
       $('#ssb-count-custom').hidden = $('#ssb-count-preset').value !== 'custom';
       syncIssueButton();
@@ -106,8 +115,15 @@
   }
 
   function nextTargets(n) {
-    const rows = (state.preview?.rows || []).filter((r) => !r.issued);
-    return rows.slice(0, n);
+    const rows = (state.preview?.rows || []).filter((r) => !r.issued || r.contentChanged);
+    const picked = [];
+    let ready = 0;
+    for (const row of rows) {
+      picked.push(row);
+      if (row.canIssue || row.needsPersonChoice || row.duplicateWarning || row.contentChanged) ready += 1;
+      if (ready >= n) break;
+    }
+    return picked;
   }
 
   function syncIssueButton() {
@@ -116,7 +132,7 @@
     const n = issueCount();
     btn.textContent = n > 0 ? `次の${n}人を発行` : '次のN人を発行';
     const targets = nextTargets(n);
-    btn.disabled = state.busy || !state.preview?.ready || n < 1 || !targets.length || targets.some((r) => !r.canIssue);
+    btn.disabled = state.busy || !state.preview?.ready || n < 1 || !targets.length;
   }
 
   function openPicker(kind) {
@@ -217,6 +233,8 @@
       const pick = row.needsPersonChoice
         ? ` <button type="button" data-person="${esc(row.rowId)}">選ぶ</button>`
         : '';
+      const warn = [row.skipReason, row.duplicateWarning, row.contentChanged ? '発行済みの後で内容が変わった' : '']
+        .filter(Boolean).join(' / ');
       const cls = row.issued ? 'ssb-issued' : (row.canIssue ? '' : 'ssb-blocked');
       return `<tr class="${cls}">
         <td>${esc(row.department)}</td>
@@ -224,7 +242,7 @@
         <td>${esc(row.name)}（${esc(wearerLabel(row))}）${pick}</td>
         <td>${esc(row.employeeCode)}</td>
         <td>${uniforms}</td>
-        <td>${esc(row.status)}</td>
+        <td>${esc(row.status)}${warn ? '<div class="ssb-unresolved">' + esc(warn) + '</div>' : ''}</td>
       </tr>`;
     }).join('') || '<tr><td colspan="6">サイズ表を選ぶと一覧が出ます。</td></tr>';
     body.querySelectorAll('button[data-person]').forEach((btn) => {
@@ -239,8 +257,8 @@
     const dlg = $('#ssb-person-dialog');
     const list = $('#ssb-person-list');
     list.innerHTML = (row.candidates || []).map((c) =>
-      `<button type="button" data-id="${c.id}">${esc(c.name)} / ${esc(c.employeeCode)} / ${esc(c.staffCode)} / ${esc(c.department)}</button>`
-    ).join('') + '<button type="button" data-id="new">新規の着用者として登録</button>';
+      `<button type="button" data-id="${c.id}">${esc(c.name)} / ${esc(c.employeeCode)} / ${esc(c.staffCode)} / ${esc(c.department)} / ${esc(c.siteName || '')}</button>`
+    ).join('') + '<button type="button" data-id="new">新規にする</button>';
     list.onclick = async (e) => {
       const btn = e.target.closest('button[data-id]');
       if (!btn) return;
@@ -285,11 +303,24 @@
         const unit = (found.rows || [])[0];
         if (!unit) continue;
         const prepared = window.prepareUnitFields(unit, customer, catalog);
-        if (prepared) fields.push(prepared);
+        if (!prepared) continue;
+        prepared.employee_code = unit.wearer_employee_code || unit.employee_code || prepared.employee_code || '';
+        prepared.wearer_name = unit.name_label || unit.wearer_name_label || unit.wearer_name || prepared.wearer_name || '';
+        const siteId = unit.wearer_site_id || null;
+        const site = siteId ? (catalog.sites || []).find((s) => s.id === siteId && Number(s.customer_id) === Number(customer?.id)) : null;
+        const raw = (site && Object.prototype.hasOwnProperty.call(site, 'barcode_label_layout') && site.barcode_label_layout != null)
+          ? site.barcode_label_layout
+          : (customer?.barcodeLabelLayout ?? null);
+        fields.push({ fields: prepared, layout: raw });
       }
       if (!fields.length) return;
-      const layout = window.resolveLayout(customer?.barcodeLabelLayout ?? null);
-      window.openBarcodeLabelPrint(layout, fields);
+      const groups = new Map();
+      fields.forEach((item) => {
+        const key = JSON.stringify(item.layout ?? null);
+        if (!groups.has(key)) groups.set(key, { layout: window.resolveLayout(item.layout), fields: [] });
+        groups.get(key).fields.push(item.fields);
+      });
+      [...groups.values()].forEach((g) => window.openBarcodeLabelPrint(g.layout, g.fields));
     } catch (_) { /* 印刷は既存発行と同様、失敗しても登録は残す */ }
   }
 
@@ -298,12 +329,42 @@
     const n = issueCount();
     const targets = nextTargets(n);
     if (!targets.length) return;
-    if (targets.some((r) => !r.canIssue)) {
-      $('#ssb-status').textContent = '発行できない行があります。顧客・拠点・商品・着用者を確認してください。';
-      return;
-    }
-    const sheets = targets.reduce((sum, r) => sum + (r.barcodeCount || 0), 0);
-    if (!confirm(`${targets.length}人・合計${sheets}枚を発行します`)) return;
+    openConfirm(targets);
+  }
+
+  function openConfirm(targets) {
+    const dlg = $('#ssb-confirm-dialog');
+    const list = $('#ssb-confirm-list');
+    const issuable = targets.filter((r) => r.canIssue || r.duplicateWarning || r.contentChanged);
+    const sheets = issuable.reduce((sum, r) => sum + (r.barcodeCount || 0), 0);
+    list.innerHTML = targets.map((row) => {
+      const checks = [];
+      if (row.duplicateWarning) {
+        checks.push(`<label><input type="checkbox" data-dup="${esc(row.rowId)}"> 発行済みの可能性を確認して発行する</label>`);
+      }
+      if (row.contentChanged) {
+        checks.push(`<label><input type="checkbox" data-reissue="${esc(row.rowId)}"> 再発行する</label>`);
+      }
+      const reason = row.skipReason || row.duplicateWarning || (row.contentChanged ? '発行済みの後で内容が変わった' : '');
+      return `<div class="ssb-confirm-row" data-row="${esc(row.rowId)}">
+        <strong>${esc(row.name)}</strong> ${esc(row.managementNo)} ${esc(row.barcodeCount)}枚
+        ${reason ? '<div class="ssb-unresolved">' + esc(reason) + '</div>' : ''}
+        ${checks.join('')}
+      </div>`;
+    }).join('');
+    $('#ssb-confirm-summary').textContent = `${issuable.length}人・合計${sheets}枚を発行します`;
+    $('#ssb-confirm-run').onclick = () => runConfirmed(targets);
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    else dlg.setAttribute('open', '');
+  }
+
+  async function runConfirmed(targets) {
+    const dlg = $('#ssb-confirm-dialog');
+    const rowIds = targets.map((r) => r.rowId);
+    const fingerprints = {};
+    targets.forEach((r) => { fingerprints[r.rowId] = r.fingerprint; });
+    const duplicateOk = [...document.querySelectorAll('#ssb-confirm-list [data-dup]:checked')].map((el) => el.dataset.dup);
+    const reissue = [...document.querySelectorAll('#ssb-confirm-list [data-reissue]:checked')].map((el) => el.dataset.reissue);
     state.busy = true;
     syncIssueButton();
     try {
@@ -311,15 +372,22 @@
         sheet_id: state.sheetId,
         customer_id: state.customerId,
         site_id: state.siteId,
-        count: n,
-        product_maps: state.productMaps,
+        row_ids: rowIds,
+        fingerprints,
         person_choices: state.personChoices,
+        product_maps: state.productMaps,
+        duplicate_ok_row_ids: duplicateOk,
+        reissue_row_ids: reissue,
       });
       let msg = `${result.issuedPeople}人・${result.issuedBarcodes}枚を発行しました。`;
-      if (result.failed) {
-        msg += ` ${result.failed.name || ''}で停止：${result.failed.error}`;
+      if ((result.skipped || []).length) {
+        msg += ' 飛ばした行：' + result.skipped.map((s) => `${s.name || s.rowId}（${s.reason}）`).join('、');
       }
       $('#ssb-status').textContent = msg;
+      if (dlg.open) {
+        if (typeof dlg.close === 'function') dlg.close();
+        else dlg.removeAttribute('open');
+      }
       await printIssued(result.units || []);
       await loadPreview();
     } catch (e) {
@@ -333,6 +401,12 @@
   async function boot() {
     mount();
     try {
+      const catalog = await api('/api/rental/catalog');
+      if (!catalog.canWrite) {
+        const section = $('#size-sheet-batch');
+        if (section) section.hidden = true;
+        return;
+      }
       await loadSheets();
       const want = requestedSheetId();
       if (want) {

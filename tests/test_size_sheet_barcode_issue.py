@@ -133,6 +133,7 @@ class SizeSheetSiteAndBatchIssueTest(unittest.TestCase):
             ('旧シート', 'ダミー商事', '["上着"]', '[{"name":"山田","items":["M"],"qtys":["1"]}]'),
         )
         size_sheets.schema(old)
+        size_sheets.migrate_row_ids(old)
         cols = {row[1] for row in old.execute('PRAGMA table_info(size_sheets)')}
         self.assertIn('site', cols)
         row = old.execute('SELECT site, rows_json FROM size_sheets WHERE id=1').fetchone()
@@ -193,7 +194,13 @@ class SizeSheetSiteAndBatchIssueTest(unittest.TestCase):
         saved = self._save_sheet()
         first_id = saved['rows'][0]['rowId']
         second_id = saved['rows'][1]['rowId']
-        payload = {'sheet_id': saved['id'], 'count': 1}
+        code, preview = batch.preview(self.owner, self.desk, self.rental_path, self.catalog, {'sheet_id': saved['id']})
+        self.assertEqual(code, 200, preview)
+        payload = {
+            'sheet_id': saved['id'],
+            'row_ids': [first_id],
+            'fingerprints': {first_id: preview['rows'][0]['fingerprint']},
+        }
         code, result = batch.issue_next(self.owner, self.desk, self.rental_path, self.catalog, payload)
         self.assertEqual(code, 200, result)
         self.assertEqual(result['issuedPeople'], 1)
@@ -205,6 +212,11 @@ class SizeSheetSiteAndBatchIssueTest(unittest.TestCase):
         self.assertTrue(preview['rows'][0]['issued'])
         self.assertFalse(preview['rows'][1]['issued'])
 
+        payload = {
+            'sheet_id': saved['id'],
+            'row_ids': [second_id],
+            'fingerprints': {second_id: preview['rows'][1]['fingerprint']},
+        }
         code, again = batch.issue_next(self.owner, self.desk, self.rental_path, self.catalog, payload)
         self.assertEqual(code, 200, again)
         self.assertEqual(again['succeeded'][0]['rowId'], second_id)
@@ -227,7 +239,8 @@ class SizeSheetSiteAndBatchIssueTest(unittest.TestCase):
         self.assertEqual(code, 200, updated)
         self.assertEqual(updated['rows'][0]['rowId'], first_id)
         code, preview = batch.preview(self.owner, self.desk, self.rental_path, self.catalog, {'sheet_id': saved['id']})
-        self.assertTrue(preview['rows'][0]['issued'])
+        self.assertTrue(preview['rows'][0]['contentChanged'])
+        self.assertEqual(preview['rows'][0]['status'], '発行済みの後で内容が変わった')
         self.assertTrue(preview['rows'][1]['issued'])
 
     def test_failed_person_rolls_back_and_reports_progress(self):
@@ -242,13 +255,19 @@ class SizeSheetSiteAndBatchIssueTest(unittest.TestCase):
                 'employeeCode': 'E02', 'items': ['ZZ', 'M', 'F'], 'qtys': ['1', '1', '1'],
             },
         ])
+        code, preview = batch.preview(self.owner, self.desk, self.rental_path, self.catalog, {'sheet_id': saved['id']})
+        self.assertEqual(code, 200, preview)
         code, result = batch.issue_next(
             self.owner, self.desk, self.rental_path, self.catalog,
-            {'sheet_id': saved['id'], 'count': 2},
+            {
+                'sheet_id': saved['id'],
+                'row_ids': [preview['rows'][0]['rowId'], preview['rows'][1]['rowId']],
+                'fingerprints': {r['rowId']: r['fingerprint'] for r in preview['rows']},
+            },
         )
         self.assertEqual(code, 200, result)
         self.assertEqual(result['issuedPeople'], 1)
-        self.assertIsNotNone(result['failed'])
+        self.assertTrue(result['skipped'])
         with rental.connection(self.rental_path) as rc:
             wearers = rc.execute('SELECT count(*) FROM wearers').fetchone()[0]
             units = rc.execute('SELECT count(*) FROM units').fetchone()[0]
@@ -262,12 +281,84 @@ class SizeSheetSiteAndBatchIssueTest(unittest.TestCase):
         warehouse = _handler('warehouse', 33)
         self.assertEqual(batch.list_sheets(floor2, self.desk)[0], 403)
         self.assertEqual(batch.list_sheets(warehouse, self.desk)[0], 403)
-        self.assertEqual(batch.list_sheets(sales, self.desk)[0], 200)
-        self.assertEqual(batch.list_sheets(self.owner, self.desk)[0], 200)
+        self.assertEqual(batch.list_sheets(sales, self.desk, self.catalog)[0], 200)
+        self.assertEqual(batch.list_sheets(self.owner, self.desk, self.catalog)[0], 200)
         code, body = batch.preview(floor2, self.desk, self.rental_path, self.catalog, {'sheet_id': saved['id']})
         self.assertEqual(code, 403)
-        code, body = batch.issue_next(sales, self.desk, self.rental_path, self.catalog, {'sheet_id': saved['id'], 'count': 1})
+        code, preview = batch.preview(sales, self.desk, self.rental_path, self.catalog, {'sheet_id': saved['id']})
+        self.assertEqual(code, 200, preview)
+        code, body = batch.issue_next(
+            sales, self.desk, self.rental_path, self.catalog,
+            {'sheet_id': saved['id'], 'row_ids': [preview['rows'][0]['rowId']]},
+        )
         self.assertIn(code, (200, 400))
+
+    def test_sales_cannot_see_unassigned_customer_sheet(self):
+        saved = self._save_sheet(customer='別会社', rows=[{
+            'customer': '別会社', 'department': '営業', 'managementNo': '009',
+            'name': '担当外', 'employeeCode': 'E09', 'items': ['M', 'S', 'F'], 'qtys': ['1', '1', '1'],
+        }])
+        sales = _handler('sales', 11)
+        limited = dict(self.catalog)
+        limited['customers'] = [dict(id=1, name='ダミー商事')]
+        code, body = batch.list_sheets(sales, self.desk, limited)
+        self.assertEqual(code, 200)
+        self.assertFalse(any(item['id'] == saved['id'] for item in body['sheets']))
+        code, preview = batch.preview(sales, self.desk, self.rental_path, limited, {'sheet_id': saved['id']})
+        self.assertEqual(code, 403)
+        self.assertNotIn('担当外', str(preview))
+
+    def test_partial_match_requires_choice(self):
+        self._seed_contract()
+        rental.save(self.rental_path, self.catalog, self.owner.user, dict(
+            entity='wearer', customer_id=1, employee_code='001', name='山田 太郎',
+            status='在籍', contract_ids=[], site_id='site-a', department='',
+            staff_code='E01',
+        ))
+        saved = self._save_sheet()
+        code, preview = batch.preview(self.owner, self.desk, self.rental_path, self.catalog, {'sheet_id': saved['id']})
+        self.assertEqual(code, 200, preview)
+        row = preview['rows'][0]
+        self.assertTrue(row['needsPersonChoice'])
+        self.assertTrue(row['candidates'])
+        self.assertIn('siteName', row['candidates'][0])
+        code, result = batch.issue_next(
+            self.owner, self.desk, self.rental_path, self.catalog,
+            {'sheet_id': saved['id'], 'row_ids': [row['rowId']], 'fingerprints': {row['rowId']: row['fingerprint']}},
+        )
+        self.assertEqual(code, 200, result)
+        self.assertEqual(result['issuedPeople'], 0)
+        self.assertTrue(result['skipped'])
+
+    def test_issue_only_confirmed_rows_and_skip_blocked(self):
+        self._seed_contract()
+        saved = self._save_sheet(rows=[
+            {
+                'department': '営業', 'managementNo': '001', 'name': '',
+                'employeeCode': 'E01', 'items': ['M', 'S', 'F'], 'qtys': ['1', '1', '1'],
+            },
+            {
+                'department': '営業', 'managementNo': '002', 'name': '佐藤花子',
+                'employeeCode': 'E02', 'items': ['L', 'M', 'F'], 'qtys': ['1', '1', '1'],
+            },
+        ])
+        code, preview = batch.preview(self.owner, self.desk, self.rental_path, self.catalog, {'sheet_id': saved['id']})
+        self.assertEqual(code, 200, preview)
+        first, second = preview['rows']
+        self.assertFalse(first['canIssue'])
+        self.assertTrue(second['canIssue'])
+        code, result = batch.issue_next(
+            self.owner, self.desk, self.rental_path, self.catalog,
+            {
+                'sheet_id': saved['id'],
+                'row_ids': [first['rowId'], second['rowId']],
+                'fingerprints': {first['rowId']: first['fingerprint'], second['rowId']: second['fingerprint']},
+            },
+        )
+        self.assertEqual(code, 200, result)
+        self.assertEqual(result['issuedPeople'], 1)
+        self.assertEqual(result['succeeded'][0]['rowId'], second['rowId'])
+        self.assertTrue(any(item['rowId'] == first['rowId'] for item in result['skipped']))
 
 
 if __name__ == '__main__':

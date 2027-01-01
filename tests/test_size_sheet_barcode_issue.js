@@ -109,6 +109,7 @@ async function bootBatch(role) {
         {product: '帽子', size: 'F', qty: 3, resolved: true},
       ],
       barcodeCount: 9, issued: false, status: '未発行', canIssue: true, needsPersonChoice: false, candidates: [],
+      fingerprint: 'fp1',
     }],
     ready: true,
     canWrite: true,
@@ -130,6 +131,7 @@ async function bootBatch(role) {
         if (pathName === '/api/size-sheet-barcode/sheets') {
           return jsonResponse(window, {sheets: [{id: 7, title: '本社サイズ表', customer: 'ダミー商事', site: '本社', rowCount: 1}]})
         }
+        if (pathName === '/api/rental/catalog') return jsonResponse(window, {canWrite: true, customers: [], sites: []})
         if (pathName === '/api/size-sheet-barcode/preview') return jsonResponse(window, preview)
         if (pathName === '/api/size-sheet-barcode/issue') {
           return jsonResponse(window, {ok: true, issuedPeople: 1, issuedBarcodes: 9, units: [], succeeded: [], failed: null})
@@ -175,6 +177,9 @@ async function testSizeSheetSiteAndButton() {
   await floor2.window.document.getElementById('sslist').onchange()
   await new Promise((resolve) => setTimeout(resolve, 50))
   assert.strictEqual(floorBtn.hidden, true)
+
+  const sizeJs = fs.readFileSync(path.join(ROOT, 'size-sheets.js'), 'utf8')
+  assert.ok(!sizeJs.includes("role==='warehouse'"))
 }
 
 async function testBatchUi() {
@@ -189,6 +194,8 @@ async function testBatchUi() {
   assert.ok(text.includes('未発行'))
   assert.ok(calls.some((c) => c.path === '/api/size-sheet-barcode/preview'))
   window.document.getElementById('ssb-issue').click()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  window.document.getElementById('ssb-confirm-run').click()
   await new Promise((resolve) => setTimeout(resolve, 50))
   assert.ok(calls.some((c) => c.path === '/api/size-sheet-barcode/issue'))
 }
