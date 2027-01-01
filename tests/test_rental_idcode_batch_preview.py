@@ -11,7 +11,7 @@ APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 CSS = (ROOT / 'rental_management' / 'style.css').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_idcode_batch_preview.js'
 APP_VERSION = '20261231_browser_history3'
-STYLE_VERSION = '20261231_sales_desk2'
+STYLE_VERSION = '20270101_rental_embed_bar'
 
 
 def _ensure_jsdom() -> None:

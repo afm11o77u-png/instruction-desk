@@ -277,7 +277,7 @@ async function testTopCardAndPermissions() {
 
 ;(async () => {
   assert.ok(INDEX.includes('/desk-nav.js?v=20270101_desk_groups'))
-  assert.ok(INDEX.includes('/style.css?v=20270101_desk_groups'))
+  assert.ok(INDEX.includes('/style.css?v=20270101_formats_sidebar'))
   assert.ok(!INDEX.includes('<details class="navsubgroup" data-subgroup="desk-orders"'))
   assert.ok(INDEX.includes('<div class="navsubgroup navsubgroup-static" data-subgroup="desk-orders"'))
   assert.ok(INDEX.includes('<div class="navsubgroup navsubgroup-static" data-subgroup="floor-work"'))

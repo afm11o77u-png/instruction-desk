@@ -186,7 +186,7 @@ async function boot() {
 
 ;(async () => {
   assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_browser_history3'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_sales_desk2'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_rental_embed_bar'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(APP.includes('表示名（ユニフォーム管理・WEB依頼共通）'))
   assert.ok(APP.includes('display_names'))

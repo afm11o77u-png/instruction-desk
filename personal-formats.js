@@ -22,9 +22,32 @@
  const sizes = {small:[100,94],medium:[140,124],large:[180,156]};
  const gap = 8;
 
+ function markFormatsNavActive() {
+  document.querySelectorAll('.nav.active').forEach(nav => {
+   if(nav.id !== 'personalformatsopen')nav.classList.remove('active');
+  });
+  const btn = $('#personalformatsopen');
+  if(btn)btn.classList.add('active');
+ }
+
+ function restoreUnderlyingDeskChrome() {
+  const btn = $('#personalformatsopen');
+  if(btn)btn.classList.remove('active');
+  if(typeof view !== 'undefined'){
+   document.querySelectorAll('.nav[data-view]').forEach(nav => {
+    nav.classList.toggle('active', nav.dataset.view === (view === 'draft' ? 'all' : view));
+   });
+  }
+  if(typeof listChrome === 'function')listChrome();
+  else if(typeof deskNavSync === 'function')deskNavSync();
+ }
+
  function showPage() {
   page.hidden = false;
   document.body.classList.add('personal-formats-page');
+  markFormatsNavActive();
+  if(typeof deskNavSync === 'function')deskNavSync();
+  if(typeof deskSidebarFloatSync === 'function')deskSidebarFloatSync();
  }
 
  function closePage(restoreHistory = true) {
@@ -40,15 +63,60 @@
   historyToken = '';
   if(resumeEditor&&canManagePosting()&&!editor.open)editor.showModal();
   resumeEditor = false;
+  restoreUnderlyingDeskChrome();
+ }
+
+ function confirmLeaveDirtyEditor() {
+  if(typeof dirty === 'undefined' || !dirty)return true;
+  if(!confirm('保存していない変更を破棄して閉じますか？'))return false;
+  dirty = false;
+  return true;
+ }
+
+ function stripFormatsHistoryMark() {
+  if(!page.hidden)return;
+  try {
+   const url = new URL(location.href);
+   const hadFormats = url.searchParams.has('formats');
+   url.searchParams.delete('formats');
+   const state = history.state && typeof history.state === 'object' ? Object.assign({}, history.state) : {};
+   const hadMark = !!state.personalFormats;
+   delete state.personalFormats;
+   if(hadFormats || hadMark)history.replaceState(state, '', url.pathname + url.search + url.hash);
+  } catch (e) { /* 履歴を直せなくても画面は閉じたままにする */ }
+ }
+
+ function keepFormatsHistoryMark() {
+  if(page.hidden || !historyToken)return;
+  try {
+   const url = new URL(location.href);
+   if(url.searchParams.get('formats') === '1' && history.state?.personalFormats?.token === historyToken)return;
+   url.searchParams.set('formats','1');
+   const depth = history.state?.personalFormats?.depth || 1;
+   history.replaceState(formatHistoryState(depth), '', url.pathname + url.search + url.hash);
+  } catch (e) { /* URL を戻せなくても表示は続ける */ }
+ }
+
+ function leavePersonalFormatsForMenu() {
+  if(page.hidden)return true;
+  if(!confirmLeaveDirtyEditor())return false;
+  resumeEditor = false;
+  closePage(false);
+  return true;
  }
 
  window.resetPersonalFormatsPage = () => {resumeEditor=false;closePage()};
 
 
+ function formatHistoryState(depth) {
+  const prev = history.state && typeof history.state === 'object' ? history.state : {};
+  return Object.assign({}, prev, {personalFormats:{token:historyToken,depth,folder,previewId,rightFolder,selectedSide,split}});
+ }
+
  function pushFormatLocation(depth) {
   const url = new URL(location.href);
   url.searchParams.set('formats','1');
-  history.pushState({personalFormats:{token:historyToken,depth,folder,previewId,rightFolder,selectedSide,split}},'',url);
+  history.pushState(formatHistoryState(depth),'',url);
  }
 
  function rememberFormatLocation() {
@@ -430,17 +498,18 @@
   update(library.entries.map(item => item.id===id ? {...item,parent:target,slot:undefined} : item));
  }
 
- const openPage = async (fromEditor = false) => {
+ const openPage = async (fromEditor = false, fromHistory = null) => {
   if(!canManagePosting() || changing || !page.hidden || returningToPage)return;
   const user = currentUser;
-  resumeEditor = fromEditor;
-  if(fromEditor)editor.close();
+  resumeEditor = fromHistory ? false : fromEditor;
+  if(fromEditor && !fromHistory)editor.close();
   folder = rightFolder = selectedId = previewId = '';
   split = false;
   selectedSide = 'left';
-  historyToken = crypto.randomUUID();
+  const mark = fromHistory && fromHistory.personalFormats;
+  historyToken = mark?.token || crypto.randomUUID();
   showPage();
-  pushFormatLocation(1);
+  if(!fromHistory)pushFormatLocation(1);
   for(const pane of Object.values(panes))pane.grid.replaceChildren();
   $('#formatrightpane').hidden = true;
   preview.hidden = true;
@@ -451,7 +520,15 @@
    const loaded = await api('/api/personal-formats');
    if(currentUser !== user || page.hidden)return;
    library = loaded;
-   openFolder('',false);
+   if(fromHistory && mark){
+    folder = get(mark.folder)?.kind === 'folder' ? mark.folder : '';
+    rightFolder = get(mark.rightFolder)?.kind === 'folder' ? mark.rightFolder : '';
+    split = !!mark.split;
+    selectedSide = split && mark.selectedSide==='right' ? 'right' : 'left';
+    const entry = get(mark.previewId);
+    selectedId = previewId = entry?.kind === 'format' && entry.parent === folderOf(selectedSide) ? entry.id : '';
+    paint();
+   } else openFolder('',false);
    message('');
   } catch(error) {
    library = {version:0,entries:[]};
@@ -718,4 +795,99 @@
    saveButton.disabled = false;
   }
  };
+
+ function historyRestoring() {
+  return !!(window.DeskHistory && DeskHistory.isRestoring && DeskHistory.isRestoring());
+ }
+
+ function onFormatsMenuClick(event) {
+  if(page.hidden || historyRestoring())return;
+  const target = event.target;
+  if(!target || typeof target.closest !== 'function')return;
+  if(target.closest('#personalformats') || target.closest('#personalformatsopen'))return;
+  if(!target.closest('.nav, [data-workspace-switch]'))return;
+  if(!leavePersonalFormatsForMenu()){
+   event.preventDefault();
+   event.stopPropagation();
+   event.stopImmediatePropagation();
+   return;
+  }
+  setTimeout(() => {
+   if(!page.hidden)return;
+   if(new URLSearchParams(location.search).has('formats') && typeof recordDeskHistory === 'function')recordDeskHistory();
+   else stripFormatsHistoryMark();
+  }, 0);
+ }
+
+ function bindFormatsMenuLeave(doc) {
+  if(!doc || !doc.documentElement || doc.documentElement.dataset.personalFormatsLeaveBound === '1')return;
+  doc.documentElement.dataset.personalFormatsLeaveBound = '1';
+  doc.addEventListener('click', onFormatsMenuClick, true);
+ }
+
+ bindFormatsMenuLeave(document);
+ window.addEventListener('desk-sidebar-pip', () => {
+  const pip = window.deskSidebarPipWindow;
+  if(pip && pip.document)bindFormatsMenuLeave(pip.document);
+ });
+
+ if(typeof listChrome === 'function'){
+  const originalListChrome = listChrome;
+  listChrome = function() {
+   const result = originalListChrome.apply(this, arguments);
+   if(!page.hidden)markFormatsNavActive();
+   return result;
+  };
+ }
+
+ if(typeof recordDeskHistory === 'function'){
+  const originalRecordDeskHistory = recordDeskHistory;
+  recordDeskHistory = function(replace) {
+   const restoring = historyRestoring();
+   const mark = history.state && history.state.personalFormats;
+   if(!restoring && replace && mark && page.hidden)return;
+   const result = originalRecordDeskHistory.apply(this, arguments);
+   if(restoring)return result;
+   if(page.hidden)stripFormatsHistoryMark();
+   else keepFormatsHistoryMark();
+   return result;
+  };
+  window.recordDeskHistory = recordDeskHistory;
+ }
+
+ if(typeof switchDeskView === 'function'){
+  const originalSwitchDeskView = switchDeskView;
+  switchDeskView = function(next) {
+   if(!page.hidden && !historyRestoring() && !leavePersonalFormatsForMenu())return;
+   return originalSwitchDeskView(next);
+  };
+ }
+
+ async function syncPersonalFormatsFromLocation() {
+  const mark = history.state && history.state.personalFormats;
+  const wantsFormats = new URLSearchParams(location.search).has('formats') || !!mark;
+  if(wantsFormats){
+   if(page.hidden)await openPage(false, history.state || {});
+   else markFormatsNavActive();
+   keepFormatsHistoryMark();
+   return;
+  }
+  if(!page.hidden){
+   resumeEditor = false;
+   closePage(false);
+  }
+ }
+
+ if(typeof restoreDeskHistoryFromLocation === 'function'){
+  const originalRestore = restoreDeskHistoryFromLocation;
+  restoreDeskHistoryFromLocation = async function() {
+   const result = await originalRestore.apply(this, arguments);
+   await syncPersonalFormatsFromLocation();
+   return result;
+  };
+  window.restoreDeskHistoryFromLocation = restoreDeskHistoryFromLocation;
+ }
+
+ window.leavePersonalFormatsForMenu = leavePersonalFormatsForMenu;
+ window.syncPersonalFormatsFromLocation = syncPersonalFormatsFromLocation;
 })();

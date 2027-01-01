@@ -320,7 +320,7 @@ async function fillTransferDialog(ctx) {
 
 ;(async () => {
   assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_browser_history3'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_sales_desk2'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_rental_embed_bar'))
   assert.ok(HTML_RAW.includes('id="units-batch-transfer"'))
   assert.ok(HTML_RAW.includes('id="units-batch-return"'))
   assert.ok(HTML_RAW.includes('id="units-print-bar"'))
