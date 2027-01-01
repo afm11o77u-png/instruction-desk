@@ -260,7 +260,7 @@ async function testFetchFailureShowsJapanese() {
 
 ;(async () => {
   const index = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
-  assert.ok(index.includes('/size-sheets.js?v=20270101_ss_batch5'))
+  assert.ok(index.includes('/size-sheets.js?v=20270101_ss_ui1'))
   assert.ok(index.includes('/size-sheet-barcode-issue.js?v=20270101_ss_batch5'))
   await testSizeSheetSiteAndButton()
   await testBatchPopup()
