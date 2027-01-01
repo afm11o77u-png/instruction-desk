@@ -46,7 +46,7 @@ class SalesDeskUnifySourceTest(unittest.TestCase):
         self.assertIn('data-view="all"', desk)
         self.assertIn('data-view="web-requests"', desk)
         self.assertIn('id="personalformatsopen"', desk)
-        for view in ('rental-home', 'rental-wearers', 'rental-transfers', 'rental-fees', 'rental-data'):
+        for view in ('rental-home', 'rental-wearers', 'rental-transfers', 'rental-fees'):
             self.assertIn(f'data-view="{view}"', desk)
         self.assertNotIn('バーコード発行', desk)
         self.assertIn('id="rentalframe"', INDEX)
@@ -127,7 +127,7 @@ class SalesDeskUnifyHttpTest(unittest.TestCase):
             ('/rental/wearers?customer_id=7', '/?module=desk&view=rental-wearers&customer_id=7'),
             ('/rental/transfer-schedules', '/?module=desk&view=rental-transfers'),
             ('/rental/rental-fees?customer_id=3&month=2026-12', '/?module=desk&view=rental-fees&customer_id=3&month=2026-12'),
-            ('/rental/data-view?customer_id=3&month=2026-11', '/?module=desk&view=rental-data&customer_id=3&month=2026-11'),
+            ('/rental/data-view?customer_id=3&month=2026-11', '/?module=desk&view=rental-fees&customer_id=3&month=2026-11#delivery-view'),
         ]
         for path, location in cases:
             code, got, _ = self.request_raw(path, 'owner')
@@ -143,13 +143,15 @@ class SalesDeskUnifyHttpTest(unittest.TestCase):
             '/rental/wearers?embed=1',
             '/rental/transfer-schedules?embed=1',
             '/rental/rental-fees?embed=1',
-            '/rental/data-view?embed=1',
             '/rental/uniforms?embed=1',
         ):
             code, location, body = self.request_raw(path, 'sales')
             self.assertEqual(code, 200, path)
             self.assertIsNone(location, path)
             self.assertIn('ユニフォーム管理'.encode(), body)
+        code, location, _ = self.request_raw('/rental/data-view?embed=1', 'sales')
+        self.assertEqual(code, 302)
+        self.assertEqual(location, '/rental/rental-fees?embed=1#delivery-view')
 
     def test_redirect_still_requires_rental_permission(self):
         self.assertEqual(self.request_raw('/rental', None)[0], 401)

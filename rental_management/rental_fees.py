@@ -2,6 +2,7 @@
 from calendar import monthrange
 from contextlib import contextmanager
 from datetime import date, datetime
+import json
 import sqlite3
 
 DIVISOR_MONTH_DAYS = 'month_days'
@@ -27,10 +28,15 @@ def is_fee_service_type(value):
     return str(value or '') in FEE_SERVICE_TYPES
 
 
+KIND_ALL = 'all'
+
+
 def parse_kind(value):
     raw = '' if value is None else str(value).strip()
     if not raw:
         return KIND_RENTAL
+    if raw in ('all', 'すべて'):
+        return KIND_ALL
     if raw in ('CL', 'クリーニングのみ'):
         return KIND_CL
     if raw in KINDS:
@@ -86,6 +92,17 @@ CREATE TABLE IF NOT EXISTS rental_fee_billing_status(
     updated_at TEXT NOT NULL DEFAULT '',
     PRIMARY KEY(customer_id, site_id, month)
 );
+CREATE TABLE IF NOT EXISTS rental_fee_invoices(
+    customer_id INTEGER NOT NULL,
+    month TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    site_id TEXT NOT NULL DEFAULT '',
+    payload TEXT NOT NULL,
+    confirmed_at TEXT NOT NULL DEFAULT '',
+    confirmed_by INTEGER,
+    PRIMARY KEY(customer_id, month, kind, scope, site_id)
+);
 """
 
 
@@ -125,7 +142,7 @@ def ensure_tables(path):
         existing = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         needed = {
             'rental_fee_settings', 'rental_contract_fees', 'rental_wearer_fees', 'rental_fee_periods',
-            'rental_fee_closing_days', 'rental_fee_billing_status',
+            'rental_fee_closing_days', 'rental_fee_billing_status', 'rental_fee_invoices',
         }
         if needed <= existing:
             return
@@ -748,6 +765,8 @@ def rental_fees_state(path, data, params, sort_path=None):
     month = parse_month(params.get('month'))
     site_id = parse_site_id(params.get('site_id'))
     kind = parse_kind(params.get('kind') or params.get('service_type'))
+    if kind == KIND_ALL:
+        return rental_fees_all_state(path, data, params, sort_path=sort_path)
     ensure_tables(path)
     monthly = dict(
         month_days=month_bounds(month)[2],
@@ -795,6 +814,61 @@ def rental_fees_state(path, data, params, sort_path=None):
         total=tax_base + tax,
         can_write=bool(data.get('canWrite')),
     )
+
+
+def rental_fees_all_state(path, data, params, sort_path=None):
+    parts = []
+    for kind in KINDS:
+        next_params = dict(params or {})
+        next_params['kind'] = kind
+        parts.append(rental_fees_state(path, data, next_params, sort_path=sort_path))
+    monthly_subtotal = sum(int(part.get('monthly_subtotal') or 0) for part in parts)
+    cleaning_subtotal = sum(int(part.get('cleaning_subtotal') or 0) for part in parts)
+    tax_base = monthly_subtotal + cleaning_subtotal
+    tax = tax_amount(tax_base)
+    first = parts[0]
+    return dict(
+        customer_id=first['customer_id'],
+        month=first['month'],
+        kind=KIND_ALL,
+        month_days=first['month_days'],
+        divisor=first['divisor'],
+        divisor_days=first['divisor_days'],
+        site_id=first['site_id'],
+        site_unassigned=max(int(part.get('site_unassigned') or 0) for part in parts),
+        rows=[row for part in parts for row in (part.get('rows') or [])],
+        people=[person for part in parts for person in (part.get('people') or [])],
+        monthly_subtotal=monthly_subtotal,
+        cleaning_rows=_merge_cleaning_rows(parts),
+        cleaning_quantity=sum(int(part.get('cleaning_quantity') or 0) for part in parts),
+        cleaning_unset_count=sum(int(part.get('cleaning_unset_count') or 0) for part in parts),
+        cleaning_subtotal=cleaning_subtotal,
+        subtotal=tax_base,
+        tax=tax,
+        total=tax_base + tax,
+        can_write=bool(data.get('canWrite')),
+        kinds={part['kind']: part for part in parts},
+    )
+
+
+def _merge_cleaning_rows(parts):
+    groups = {}
+    for part in parts:
+        for row in part.get('cleaning_rows') or []:
+            key = (row.get('product_name') or '', row.get('unit_price'), bool(row.get('fee_unset')))
+            found = groups.setdefault(key, dict(
+                product_name=row.get('product_name') or '',
+                quantity=0,
+                unit_price=row.get('unit_price'),
+                fee_unset=bool(row.get('fee_unset')),
+                amount=0,
+            ))
+            found['quantity'] += int(row.get('quantity') or 0)
+            if not found['fee_unset']:
+                found['amount'] = int(found['unit_price'] or 0) * int(found['quantity'])
+    rows = list(groups.values())
+    rows.sort(key=lambda row: (row['product_name'], 1 if row['fee_unset'] else 0, row['unit_price'] or 0))
+    return rows
 
 
 def _require_write(user):
@@ -1267,3 +1341,298 @@ def save_rental_fee_customers(path, data, user, body):
     state = rental_fee_customers_state(path, data, dict(month=month))
     state['saved_at'] = now
     return state
+
+
+INVOICE_SCOPE_SITE = 'site'
+INVOICE_SCOPE_COMPANY = 'company'
+INVOICE_SCOPES = (INVOICE_SCOPE_SITE, INVOICE_SCOPE_COMPANY)
+
+
+def parse_invoice_scope(value):
+    raw = '' if value is None else str(value).strip()
+    if not raw or raw in ('site', '拠点', '拠点ごと'):
+        return INVOICE_SCOPE_SITE
+    if raw in ('company', '会社', '会社でまとめる'):
+        return INVOICE_SCOPE_COMPANY
+    raise ValueError('請求のまとめ方を確認してください。')
+
+
+def parse_invoice_kind(value):
+    raw = '' if value is None else str(value).strip()
+    if not raw:
+        return KIND_RENTAL
+    return parse_kind(raw)
+
+
+def _invoice_customer_name(data, customer_id):
+    nodes = _org_nodes(data)
+    for item in data.get('customers') or []:
+        if item.get('id') == customer_id:
+            return _company_name(item, nodes) or str(item.get('name') or '').strip() or '顧客'
+    return '顧客'
+
+
+def _invoice_site_name(data, site_id):
+    if not site_id or site_id == SITE_ALL:
+        return 'すべて'
+    if site_id == SITE_UNASSIGNED:
+        return UNASSIGNED_SITE_NAME
+    for item in data.get('sites') or []:
+        if str(item.get('id') or '') == str(site_id):
+            return str(item.get('name') or '').strip() or site_id
+    nodes = _org_nodes(data)
+    for node in nodes:
+        if node.get('kind') == 'site' and str(node.get('id') or '') == str(site_id):
+            return str(node.get('name') or '').strip() or site_id
+    return site_id
+
+
+def _invoice_people_lines(fees_payload):
+    lines = []
+    seen = set()
+    for person in fees_payload.get('people') or []:
+        ident = int(person.get('id') or 0)
+        if ident in seen:
+            continue
+        seen.add(ident)
+        lines.append(dict(
+            wearer_id=ident,
+            name=person.get('name') or '',
+            employee_code=person.get('employee_code') or '',
+            department=person.get('department') or '',
+            monthly_fee=person.get('monthly_fee'),
+            fee_unset=bool(person.get('fee_unset')),
+            days=int(person.get('days') or 0),
+            amount=None if person.get('fee_unset') else person.get('amount'),
+        ))
+    return lines
+
+
+def _invoice_cleaning_lines(fees_payload):
+    lines = []
+    for row in fees_payload.get('cleaning_rows') or []:
+        lines.append(dict(
+            product_name=row.get('product_name') or '',
+            quantity=int(row.get('quantity') or 0),
+            unit_price=row.get('unit_price'),
+            fee_unset=bool(row.get('fee_unset')),
+            amount=0 if row.get('fee_unset') else int(row.get('amount') or 0),
+        ))
+    return lines
+
+
+def _site_invoice_block(path, data, customer_id, month, kind, site_id, sort_path):
+    params = dict(customer_id=customer_id, month=month, kind=kind, site_id=site_id or SITE_ALL)
+    fees_payload = rental_fees_state(path, data, params, sort_path=sort_path)
+    subtotal = int(fees_payload.get('subtotal') or 0)
+    tax = tax_amount(subtotal)
+    return dict(
+        site_id=site_id or '',
+        site_name=_invoice_site_name(data, site_id),
+        kind=fees_payload.get('kind') or kind,
+        people=_invoice_people_lines(fees_payload),
+        cleaning_rows=_invoice_cleaning_lines(fees_payload),
+        monthly_subtotal=int(fees_payload.get('monthly_subtotal') or 0),
+        cleaning_subtotal=int(fees_payload.get('cleaning_subtotal') or 0),
+        cleaning_unset_count=int(fees_payload.get('cleaning_unset_count') or 0),
+        subtotal=subtotal,
+        tax=tax,
+        total=subtotal + tax,
+        billed=False,
+    )
+
+
+def _invoice_sites_for_customer(path, data, customer_id):
+    nodes = _org_nodes(data)
+    with connection(path) as c:
+        return _site_rows_for_customer(c, data, customer_id, nodes)
+
+
+def _confirmed_invoice_row(c, customer_id, month, kind, invoice_scope, site_id):
+    return c.execute(
+        'SELECT payload, confirmed_at, confirmed_by FROM rental_fee_invoices '
+        'WHERE customer_id=? AND month=? AND kind=? AND scope=? AND site_id=?',
+        (customer_id, month, kind, invoice_scope, site_id),
+    ).fetchone()
+
+
+def _billed_flag(c, customer_id, site_id, month):
+    row = c.execute(
+        'SELECT billed FROM rental_fee_billing_status WHERE customer_id=? AND site_id=? AND month=?',
+        (customer_id, site_id, month),
+    ).fetchone()
+    return bool(row and row['billed'])
+
+
+def _attach_billed(path, payload):
+    customer_id = int(payload['customer_id'])
+    month = payload['month']
+    with connection(path) as c:
+        if payload.get('scope') == INVOICE_SCOPE_COMPANY:
+            sites = payload.get('sites') or []
+            billed_all = True
+            for site in sites:
+                site['billed'] = _billed_flag(c, customer_id, site.get('site_id') or '', month)
+                billed_all = billed_all and site['billed']
+            payload['billed'] = bool(sites) and billed_all
+        else:
+            payload['billed'] = _billed_flag(c, customer_id, payload.get('site_id') or '', month)
+            for site in payload.get('sites') or []:
+                site['billed'] = payload['billed']
+    return payload
+
+
+def compute_invoice_payload(path, data, customer_id, month, kind, invoice_scope, site_id, sort_path=None):
+    customer_name = _invoice_customer_name(data, customer_id)
+    if invoice_scope == INVOICE_SCOPE_COMPANY:
+        site_defs = _invoice_sites_for_customer(path, data, customer_id)
+        blocks = []
+        for site in site_defs:
+            block = _site_invoice_block(
+                path, data, customer_id, month, kind, site.get('site_id') or '', sort_path,
+            )
+            if site.get('name'):
+                block['site_name'] = site['name']
+            blocks.append(block)
+        if not blocks:
+            blocks.append(_site_invoice_block(path, data, customer_id, month, kind, '', sort_path))
+        subtotal = sum(int(block['subtotal'] or 0) for block in blocks)
+        tax = tax_amount(subtotal)
+        return dict(
+            customer_id=customer_id,
+            customer_name=customer_name,
+            month=month,
+            kind=kind,
+            scope=invoice_scope,
+            site_id='',
+            site_name='会社',
+            sites=blocks,
+            people=[],
+            cleaning_rows=[],
+            monthly_subtotal=sum(int(block['monthly_subtotal'] or 0) for block in blocks),
+            cleaning_subtotal=sum(int(block['cleaning_subtotal'] or 0) for block in blocks),
+            cleaning_unset_count=sum(int(block['cleaning_unset_count'] or 0) for block in blocks),
+            subtotal=subtotal,
+            tax=tax,
+            total=subtotal + tax,
+            status='draft',
+            confirmed_at='',
+            issuer='',
+        )
+    wanted = '' if not site_id or site_id == SITE_ALL else site_id
+    block = _site_invoice_block(path, data, customer_id, month, kind, wanted, sort_path)
+    return dict(
+        customer_id=customer_id,
+        customer_name=customer_name,
+        month=month,
+        kind=kind,
+        scope=invoice_scope,
+        site_id=wanted,
+        site_name=block['site_name'] if wanted else 'すべて',
+        sites=[block],
+        people=block['people'],
+        cleaning_rows=block['cleaning_rows'],
+        monthly_subtotal=block['monthly_subtotal'],
+        cleaning_subtotal=block['cleaning_subtotal'],
+        cleaning_unset_count=block['cleaning_unset_count'],
+        subtotal=block['subtotal'],
+        tax=block['tax'],
+        total=block['total'],
+        status='draft',
+        confirmed_at='',
+        issuer='',
+    )
+
+
+def rental_invoice_state(path, data, params, sort_path=None):
+    customer_id = scope(data, int(params.get('customer_id')))
+    month = parse_month(params.get('month'))
+    kind = parse_invoice_kind(params.get('kind') or params.get('service_type'))
+    scope_name = parse_invoice_scope(params.get('scope'))
+    site_id = parse_site_id(params.get('site_id'))
+    if scope_name == INVOICE_SCOPE_COMPANY:
+        site_id = ''
+    ensure_tables(path)
+    stored_site = '' if scope_name == INVOICE_SCOPE_COMPANY else (site_id or '')
+    with connection(path) as c:
+        row = _confirmed_invoice_row(c, customer_id, month, kind, scope_name, stored_site)
+    if row:
+        payload = json.loads(row['payload'])
+        payload['status'] = 'confirmed'
+        payload['confirmed_at'] = row['confirmed_at'] or payload.get('confirmed_at') or ''
+        payload['can_write'] = bool(data.get('canWrite'))
+        return _attach_billed(path, payload)
+    payload = compute_invoice_payload(
+        path, data, customer_id, month, kind, scope_name, site_id, sort_path=sort_path,
+    )
+    payload['can_write'] = bool(data.get('canWrite'))
+    return _attach_billed(path, payload)
+
+
+def save_rental_invoice(path, data, user, body, sort_path=None):
+    _require_write(user)
+    if not isinstance(body, dict):
+        raise ValueError('送信する内容を確認してください。')
+    customer_id = scope(data, body.get('customer_id'))
+    month = parse_month(body.get('month'), required=True)
+    kind = parse_invoice_kind(body.get('kind') or body.get('service_type'))
+    scope_name = parse_invoice_scope(body.get('scope'))
+    site_id = parse_site_id(body.get('site_id'))
+    if scope_name == INVOICE_SCOPE_COMPANY:
+        site_id = ''
+    stored_site = site_id or ''
+    action = str(body.get('action') or '')
+    now = datetime.now().isoformat(timespec='seconds')
+    ensure_tables(path)
+    data = dict(data)
+    data['canWrite'] = True
+    if action == 'confirm':
+        snapshot = compute_invoice_payload(
+            path, data, customer_id, month, kind, scope_name, site_id, sort_path=sort_path,
+        )
+        snapshot['status'] = 'confirmed'
+        snapshot['confirmed_at'] = now
+        snapshot['issuer'] = str(body.get('issuer') or '')[:200]
+        with connection(path) as c:
+            c.execute('BEGIN IMMEDIATE')
+            try:
+                existing = _confirmed_invoice_row(c, customer_id, month, kind, scope_name, stored_site)
+                if existing:
+                    raise ValueError('この請求書はすでに確定しています。')
+                c.execute(
+                    'INSERT INTO rental_fee_invoices('
+                    'customer_id, month, kind, scope, site_id, payload, confirmed_at, confirmed_by'
+                    ') VALUES(?,?,?,?,?,?,?,?)',
+                    (
+                        customer_id, month, kind, scope_name, stored_site,
+                        json.dumps(snapshot, ensure_ascii=False), now, user['id'] if user else None,
+                    ),
+                )
+                c.commit()
+            except Exception:
+                c.rollback()
+                raise
+    elif action == 'cancel':
+        with connection(path) as c:
+            c.execute('BEGIN IMMEDIATE')
+            try:
+                existing = _confirmed_invoice_row(c, customer_id, month, kind, scope_name, stored_site)
+                if not existing:
+                    raise ValueError('確定済みの請求書がありません。')
+                c.execute(
+                    'DELETE FROM rental_fee_invoices '
+                    'WHERE customer_id=? AND month=? AND kind=? AND scope=? AND site_id=?',
+                    (customer_id, month, kind, scope_name, stored_site),
+                )
+                c.commit()
+            except Exception:
+                c.rollback()
+                raise
+    else:
+        raise ValueError('操作を確認してください。')
+    state = rental_invoice_state(path, data, dict(
+        customer_id=customer_id, month=month, kind=kind, scope=scope_name, site_id=stored_site or SITE_ALL,
+    ), sort_path=sort_path)
+    state['saved_at'] = now
+    return state
+

@@ -129,6 +129,12 @@ function makeFetch(state) {
       const kind = new URL(u, 'http://local').searchParams.get('kind') || 'レンタル'
       return { ok: true, json: async () => payloadFor(kind) }
     }
+    if (u.startsWith('/api/rental/delivery_view')) {
+      return { ok: true, json: async () => ({ month: currentMonth(), days: [], product_rows: [], person_groups: [], daily_totals: [], grand_total: 0 }) }
+    }
+    if (u.startsWith('/api/rental/rental_invoice')) {
+      return { ok: true, json: async () => ({ status: 'draft', scope: 'site', sites: [], people: [], cleaning_rows: [], subtotal: 0, tax: 0, total: 0, can_write: true }) }
+    }
     if (u.startsWith('/api/rental/records?')) {
       return { ok: true, json: async () => ({ rows: [], total: 0, page: 1, pageSize: 50 }) }
     }
@@ -158,10 +164,10 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('>料金</a>'))
+  assert.ok(HTML_RAW.includes('>料金・請求</a>'))
   assert.ok(HTML_RAW.includes('data-rental-fee-kind="レンタル"'))
   const page = await boot('/rental/rental-fees?customer_id=1')
-  assert.strictEqual(page.document.title, '料金 | 指示書デスク')
+  assert.strictEqual(page.document.title, '料金・請求 | 指示書デスク')
   assert.ok(page.$('#rental-fees-rows').textContent.includes('夏レンタル'))
   assert.strictEqual(page.$('#rental-fees-cleaning').hidden, true)
   assert.ok(page.state.calls.some((u) => String(u).includes('kind=' + encodeURIComponent('レンタル')) || String(u).includes('kind=レンタル')))
@@ -176,9 +182,7 @@ async function boot(search) {
   assert.ok(page.$('#rental-fees-cleaning-subtotal').textContent.includes('600'))
   const qtyLink = page.document.querySelector('.rental-fees-cleaning-qty a')
   assert.ok(qtyLink)
-  assert.ok(qtyLink.getAttribute('href').includes('/rental/data-view'))
-  assert.ok(qtyLink.getAttribute('href').includes('customer_id=1'))
-  assert.ok(qtyLink.getAttribute('href').includes('service_type=' + encodeURIComponent('リース')) || qtyLink.getAttribute('href').includes('service_type=リース'))
+  assert.ok(qtyLink.getAttribute('href').includes('#delivery-view'))
 
   page.document.querySelector('[data-rental-fee-kind="CL"]').click()
   await settle()

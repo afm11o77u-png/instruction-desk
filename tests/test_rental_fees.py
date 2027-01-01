@@ -581,7 +581,7 @@ class RentalFeesHttpTest(unittest.TestCase):
         code, body = self.request('/rental/rental-fees?embed=1', 'owner')
         self.assertEqual(code, 200)
         html = body.decode()
-        self.assertIn('>料金</a>', html)
+        self.assertIn('>料金・請求</a>', html)
         self.assertIn('data-tab="rental_fees"', html)
         self.assertIn('/rental/rental-fees', html)
         self.assertIn('<th>取引区分</th>', html)
@@ -589,7 +589,7 @@ class RentalFeesHttpTest(unittest.TestCase):
         self.assertNotIn('日割りの調整額', html)
         self.assertNotIn('>レンタル料金</a>', html)
         menu = html.split('id="customer-nav"', 1)[1].split('</div>', 1)[0]
-        self.assertLess(menu.index('異動一覧'), menu.index('>料金</a>'))
+        self.assertLess(menu.index('異動一覧'), menu.index('>料金・請求</a>'))
         code, body = self.request('/api/rental/rental_fees?customer_id=1&month=2026-12', 'warehouse')
         self.assertEqual(code, 200, body)
         payload = json.loads(body)

@@ -120,6 +120,7 @@ function makeFetch(state) {
           month_days: 31,
           divisor: 'month_days',
           can_write: true,
+          kind: parsed.searchParams.get('kind') || 'レンタル',
           subtotal: 0,
           tax: 0,
           total: 0,
@@ -127,6 +128,9 @@ function makeFetch(state) {
           rows: [],
         }),
       }
+    }
+    if (u.startsWith('/api/rental/rental_invoice')) {
+      return { ok: true, json: async () => ({ status: 'draft', scope: 'site', sites: [], people: [], cleaning_rows: [], subtotal: 0, tax: 0, total: 0, can_write: true }) }
     }
     if (u.startsWith('/api/rental/records?')) {
       return { ok: true, json: async () => ({ rows: [], total: 0, page: 1, pageSize: 50 }) }
@@ -157,17 +161,17 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_list_speed'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_ui_fonts'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_fee_invoice'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_fee_invoice'))
   const menu = HTML_RAW.split('id="customer-nav"')[1].split('</div>')[0]
-  assert.ok(menu.indexOf('>料金</a>') < menu.indexOf('データ閲覧'))
+  assert.ok(menu.includes('料金・請求'))
+  assert.ok(!menu.includes('データ閲覧'))
   assert.ok(HTML_RAW.includes('data-delivery-view="person"'))
-  assert.ok(HTML_RAW.includes('id="rental-fees-data-view"'))
   assert.ok(CSS.includes('.delivery-view-table .dv-name'))
   assert.ok(CSS.includes('position:sticky'))
 
   const empty = await boot('/rental/data-view')
-  assert.strictEqual(empty.document.title, 'データ閲覧 | 指示書デスク')
+  assert.strictEqual(empty.document.title, '料金・請求 | 指示書デスク')
   assert.strictEqual(empty.$('#customer-empty').hidden, false)
   assert.strictEqual(empty.$('#delivery-view').hidden, true)
 
@@ -175,8 +179,8 @@ async function boot(search) {
   assert.strictEqual(page.$('#customer-empty').hidden, true)
   assert.strictEqual(page.$('#delivery-view').hidden, false)
   assert.strictEqual(page.$('#home').hidden, true)
-  assert.strictEqual(page.$('#rental-fees').hidden, true)
-  assert.strictEqual(page.$('#delivery-view-month').value, '2026-12')
+  assert.strictEqual(page.$('#rental-fees').hidden, false)
+  assert.strictEqual(page.$('#rental-fees-month').value, '2026-12')
   assert.ok(page.$('#delivery-view-head').textContent.includes('31'))
   assert.ok(page.$('#delivery-view-rows').textContent.includes('白衣'))
   assert.ok(page.$('#delivery-view-rows').textContent.includes('日別合計'))
@@ -201,7 +205,7 @@ async function boot(search) {
   page.$('[data-delivery-service="CL"]').click()
   await settle()
   assert.strictEqual(page.$('[data-delivery-service="CL"]').getAttribute('aria-pressed'), 'true')
-  assert.ok(page.window.location.search.includes('service_type=CL'))
+  assert.ok(page.window.location.search.includes('kind=CL') || page.window.location.search.includes('service_type=CL'))
   for (const next of ['all', 'レンタル', 'リース']) {
     page.$(`[data-delivery-service="${next}"]`).click()
     await settle()
@@ -228,8 +232,7 @@ async function boot(search) {
   fees.$('#rental-fees-month').value = '2026-11'
   fees.$('#rental-fees-month').dispatchEvent(new fees.window.Event('change'))
   await settle()
-  assert.ok(fees.$('#rental-fees-data-view').getAttribute('href').includes('customer_id=1'))
-  assert.ok(fees.$('#rental-fees-data-view').getAttribute('href').includes('month=2026-11'))
+  assert.ok(fees.state.calls.some((u) => String(u).includes('/api/rental/delivery_view?') && String(u).includes('month=2026-11')))
 
   console.log('ok')
 })().catch((err) => {

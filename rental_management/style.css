@@ -443,4 +443,39 @@ th.sort-head[aria-sort="descending"]::after{content:" ▼";font-size:10px}
 #transfer-process-error:empty{display:none}
 @media(max-width:760px){.transfer-process-row{grid-template-columns:1fr}}
 
+.rental-fees-people-wrap{margin-top:18px}
+.rental-fees-roster{width:100%;border-collapse:collapse}
+#rental-invoice[hidden]{display:none!important}
+.rental-invoice-sheet{margin-top:8px}
+.rental-invoice-page{background:#fff;border:1px solid #dce6df;border-radius:10px;padding:20px 24px;max-width:210mm}
+.rental-invoice-page h3{margin:0 0 12px;font-size:22px}
+.rental-invoice-page h4{margin:18px 0 8px}
+.rental-invoice-status{margin:0 0 8px;font-weight:bold;color:#184E2C}
+.rental-invoice-table{width:100%;border-collapse:collapse;margin:8px 0 12px}
+.rental-invoice-table th,.rental-invoice-table td{border:1px solid #d5e2d9;padding:6px 8px;text-align:left}
+.rental-invoice-totals{display:flex;gap:24px;justify-content:flex-end;margin:12px 0 0}
+.rental-invoice-totals dt{font-size:12px;color:#6b8375}
+.rental-invoice-totals dd{margin:4px 0 0;font-size:18px;font-weight:bold}
+.rental-invoice-site-sub{text-align:right;font-weight:bold}
+.delivery-view-table.is-billing .dv-product{min-width:140px}
+@media print{
+  @page{size:A4;margin:12mm}
+  body.rental-invoice-printing .rental-menu,
+  body.rental-invoice-printing .page-title,
+  body.rental-invoice-printing .foundation-note,
+  body.rental-invoice-printing #rental-fees,
+  body.rental-invoice-printing #delivery-view,
+  body.rental-invoice-printing #rental-fees-customers,
+  body.rental-invoice-printing #rental-fees-customers-bar,
+  body.rental-invoice-printing #rental-invoice .section-title,
+  body.rental-invoice-printing #rental-invoice .rental-fees-toolbar,
+  body.rental-invoice-printing .customer-banner,
+  body.rental-invoice-printing #error,
+  body.rental-invoice-printing #notice{display:none!important}
+  body.rental-invoice-printing #rental-invoice,
+  body.rental-invoice-printing #customer-workspace,
+  body.rental-invoice-printing #customer-selected{display:block!important}
+  body.rental-invoice-printing .rental-invoice-page{border:0;padding:0;max-width:none}
+}
+
 @media screen{body{font-family:var(--font-ui,"Yu Gothic UI",Meiryo,sans-serif)}}

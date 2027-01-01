@@ -99,8 +99,7 @@ RENTAL_ITEMS = [
     ('着用者一覧', 'data-tab="wearers_roster"'),
     ('バーコード発行', 'data-tab="uniforms"'),
     ('異動一覧', 'data-tab="transfers"'),
-    ('料金', 'data-tab="rental_fees"'),
-    ('データ閲覧', 'data-tab="delivery_view"'),
+    ('料金・請求', 'data-tab="rental_fees"'),
 ]
 
 PREVIOUS_DATA_VIEWS = [

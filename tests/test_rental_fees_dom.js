@@ -276,6 +276,12 @@ function makeFetch(state) {
         }),
       }
     }
+    if (u.startsWith('/api/rental/delivery_view')) {
+      return { ok: true, json: async () => ({ month: currentMonth(), days: [], product_rows: [], person_groups: [], daily_totals: [], grand_total: 0 }) }
+    }
+    if (u.startsWith('/api/rental/rental_invoice')) {
+      return { ok: true, json: async () => ({ status: 'draft', scope: 'site', sites: [], people: [], cleaning_rows: [], subtotal: 0, tax: 0, total: 0, can_write: true }) }
+    }
     if (u.startsWith('/api/rental/records?')) {
       return { ok: true, json: async () => ({ rows: [], total: 0, page: 1, pageSize: 50 }) }
     }
@@ -306,11 +312,11 @@ async function boot(search, { canWrite = true, payload } = {}) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_list_speed'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_ui_fonts'))
-  assert.ok(HTML_RAW.includes('>料金</a>'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_fee_invoice'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_fee_invoice'))
+  assert.ok(HTML_RAW.includes('>料金・請求</a>'))
   const menu = HTML_RAW.split('id="customer-nav"')[1].split('</div>')[0]
-  assert.ok(menu.indexOf('異動一覧') < menu.indexOf('>料金</a>'))
+  assert.ok(menu.indexOf('異動一覧') < menu.indexOf('>料金・請求</a>'))
   assert.ok(CSS.includes('.rental-fees-toolbar'))
   assert.ok(!HTML_RAW.includes('id="rental-fees-wearer-pick"'))
   assert.ok(!HTML_RAW.includes('data-rental-fee-pick'))
@@ -321,7 +327,7 @@ async function boot(search, { canWrite = true, payload } = {}) {
   assert.ok(HTML_RAW.includes('data-rental-fee-kind="CL"'))
 
   const empty = await boot('/rental/rental-fees')
-  assert.strictEqual(empty.document.title, '料金 | 指示書デスク')
+  assert.strictEqual(empty.document.title, '料金・請求 | 指示書デスク')
   assert.strictEqual(empty.$('#customer-empty').hidden, false)
   assert.strictEqual(empty.$('#rental-fees').hidden, true)
   assert.ok(!empty.state.calls.some((c) => String(c.url).startsWith('/api/rental/wearer_roster')))

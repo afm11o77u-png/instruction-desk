@@ -489,7 +489,7 @@ def delivery_view_state(sort_path, rental_path, data, params):
     filtered = [item for item in service_filtered if _matches_site(item['site_id'], site_id)]
     product_rows, person_groups, daily, grand_total = _build_views(filtered, month_days)
     month_start, month_end, _ = month_bounds(month)
-    return dict(
+    payload = dict(
         customer_id=customer_id,
         customer_name=_customer_name(data, customer_id),
         month=month,
@@ -508,10 +508,78 @@ def delivery_view_state(sort_path, rental_path, data, params):
         daily_totals=daily,
         grand_total=grand_total,
     )
+    billing = str(params.get('billing') or '') in ('1', 'true', 'person_bill')
+    if billing:
+        kind = str(params.get('kind') or service_type or '')
+        payload = _attach_billing_prices(payload, data, rental_path, customer_id, kind)
+    return payload
 
 
 def _xlsx_count(value):
     return int(value) if value else None
+
+
+def _attach_billing_prices(payload, data, rental_path, customer_id, kind):
+    from rental_management.rental_fees import (
+        KIND_CL, KIND_LEASE, _cleaning_price_maps, _fallback_cleaning_prices, _item_cleaning_fee,
+    )
+    if kind not in (KIND_LEASE, KIND_CL, 'all'):
+        return payload
+    prices_by_ref = _cleaning_price_maps(data)
+    fallback = {}
+    if kind in (KIND_LEASE, KIND_CL):
+        fallback = _fallback_cleaning_prices(data, customer_id, kind)
+    else:
+        fallback.update(_fallback_cleaning_prices(data, customer_id, KIND_LEASE))
+        fallback.update(_fallback_cleaning_prices(data, customer_id, KIND_CL))
+    name_keys = {}
+
+    def price_for(product_name):
+        item = dict(product_name=product_name, customer_product_id=None, source_ref='')
+        return _item_cleaning_fee(item, prices_by_ref, fallback, name_keys)
+
+    def with_price(row):
+        fee = price_for(row.get('product_name') or '')
+        total = int(row.get('total') or 0)
+        row = dict(row)
+        row['unit_price'] = fee
+        row['fee_unset'] = fee is None
+        row['amount'] = None if fee is None else int(fee) * total
+        return row
+
+    payload = dict(payload)
+    payload['product_rows'] = [with_price(row) for row in payload.get('product_rows') or []]
+    groups = []
+    for group in payload.get('person_groups') or []:
+        wearers = []
+        dept_amount = 0
+        dept_unset = False
+        for wearer in group.get('wearers') or []:
+            products = [with_price(product) for product in wearer.get('products') or []]
+            amount = 0
+            unset = False
+            for product in products:
+                if product['fee_unset']:
+                    unset = True
+                else:
+                    amount += int(product['amount'] or 0)
+            wearer = dict(wearer)
+            wearer['products'] = products
+            wearer['amount'] = amount
+            wearer['fee_unset'] = unset
+            wearer['tax'] = 0 if unset else (amount * 10) // 100
+            wearers.append(wearer)
+            dept_amount += amount
+            dept_unset = dept_unset or unset
+        group = dict(group)
+        group['wearers'] = wearers
+        group['amount'] = dept_amount
+        group['fee_unset'] = dept_unset
+        group['tax'] = 0 if dept_unset else (dept_amount * 10) // 100
+        groups.append(group)
+    payload['person_groups'] = groups
+    payload['billing'] = True
+    return payload
 
 
 def delivery_view_xlsx(sort_path, rental_path, data, params):
@@ -521,9 +589,17 @@ def delivery_view_xlsx(sort_path, rental_path, data, params):
 
     payload = delivery_view_state(sort_path, rental_path, data, params)
     view = parse_view(params.get('view'))
+    billing = str(params.get('billing') or '') in ('1', 'true', 'person_bill')
+    kind = str(params.get('kind') or params.get('service_type') or '')
+    if billing:
+        payload = _attach_billing_prices(payload, data, rental_path, payload['customer_id'], kind or payload.get('service_type'))
+        view = VIEW_PERSON
     month_days = int(payload['month_days'])
     customer_name = payload['customer_name']
-    title = '商品別納品実績一覧（個人）' if view == VIEW_PERSON else 'マスタ商品別納品実績一覧'
+    if billing:
+        title = '商品別納品実績一覧（個人請求資料）'
+    else:
+        title = '商品別納品実績一覧（個人）' if view == VIEW_PERSON else 'マスタ商品別納品実績一覧'
     period = payload['period_start'].replace('-', '/') + '～' + payload['period_end'].replace('-', '/')
 
     wb = openpyxl.Workbook()
@@ -544,10 +620,13 @@ def delivery_view_xlsx(sort_path, rental_path, data, params):
 
     name_cols = 3 if view == VIEW_PERSON else 1
     total_col = name_cols + month_days + 1
-    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=max(1, total_col - 1))
+    price_col = total_col + 1 if billing else None
+    amount_col = total_col + 2 if billing else None
+    last_col = amount_col or total_col
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=max(1, last_col - 1))
     cell = ws.cell(1, 1, title)
     cell.font = title_font
-    ws.cell(1, total_col, period).font = name_font
+    ws.cell(1, last_col, period).font = name_font
     ws.cell(2, 1, customer_name).font = Font(name='Yu Gothic', size=11, bold=True)
     bits = []
     if payload['service_type'] != SERVICE_ALL:
@@ -564,6 +643,8 @@ def delivery_view_xlsx(sort_path, rental_path, data, params):
         headers = ['商品']
     headers.extend(str(day) for day in payload['days'])
     headers.append('合計')
+    if billing:
+        headers.extend(['単価', '金額'])
     for col, label in enumerate(headers, 1):
         item = ws.cell(header_row, col, label)
         item.font = head_font
@@ -585,6 +666,25 @@ def delivery_view_xlsx(sort_path, rental_path, data, params):
         item.border = thin
         if fill:
             item.fill = fill
+        if billing:
+            for col in (price_col, amount_col):
+                extra = ws.cell(row_idx, col, '')
+                extra.border = thin
+                if fill:
+                    extra.fill = fill
+
+    def write_billing(row_idx, unit_price, amount, fee_unset=False, fill=None):
+        if not billing:
+            return
+        price_text = '単価未設定' if fee_unset else ('' if unit_price is None else int(unit_price))
+        amount_text = '' if fee_unset or amount is None else int(amount)
+        for col, value in ((price_col, price_text), (amount_col, amount_text)):
+            item = ws.cell(row_idx, col, value)
+            item.font = name_font
+            item.alignment = Alignment(horizontal='center')
+            item.border = thin
+            if fill:
+                item.fill = fill
 
     def write_name_cells(row_idx, values, fill=None, bold=False):
         for col in range(1, name_cols + 1):
@@ -600,26 +700,54 @@ def delivery_view_xlsx(sort_path, rental_path, data, params):
     if view == VIEW_PERSON:
         for group in payload['person_groups']:
             write_name_cells(row_idx, [group['department'], '', ''], fill=head_fill, bold=True)
-            for col in range(name_cols + 1, total_col + 1):
+            for col in range(name_cols + 1, last_col + 1):
                 item = ws.cell(row_idx, col, '')
                 item.fill = head_fill
                 item.border = thin
             row_idx += 1
             for wearer in group['wearers']:
                 write_name_cells(row_idx, ['', wearer['wearer_label'], ''], bold=True)
-                for col in range(name_cols + 1, total_col + 1):
+                for col in range(name_cols + 1, last_col + 1):
                     ws.cell(row_idx, col, '').border = thin
                 row_idx += 1
                 for product in wearer['products']:
                     write_name_cells(row_idx, ['', '', product['product_name']])
                     write_counts(row_idx, product['counts'], product['total'])
+                    write_billing(
+                        row_idx, product.get('unit_price'), product.get('amount'),
+                        fee_unset=bool(product.get('fee_unset')),
+                    )
                     row_idx += 1
-                write_name_cells(row_idx, ['', '', '個人合計'], fill=total_fill, bold=True)
+                write_name_cells(row_idx, ['', '', '個人計' if billing else '個人合計'], fill=total_fill, bold=True)
                 write_counts(row_idx, wearer['counts'], wearer['total'], fill=total_fill)
+                write_billing(row_idx, None, wearer.get('amount'), fee_unset=bool(wearer.get('fee_unset')), fill=total_fill)
                 row_idx += 1
-            write_name_cells(row_idx, ['', '', '部署合計'], fill=total_fill, bold=True)
+                if billing:
+                    tax = int(wearer.get('tax') or 0)
+                    amount = int(wearer.get('amount') or 0)
+                    write_name_cells(row_idx, ['', '', '消費税'], fill=total_fill, bold=True)
+                    write_counts(row_idx, [0] * month_days, 0, fill=total_fill)
+                    write_billing(row_idx, None, tax, fill=total_fill)
+                    row_idx += 1
+                    write_name_cells(row_idx, ['', '', '消費税込'], fill=total_fill, bold=True)
+                    write_counts(row_idx, [0] * month_days, 0, fill=total_fill)
+                    write_billing(row_idx, None, amount + tax, fill=total_fill)
+                    row_idx += 1
+            write_name_cells(row_idx, ['', '', '部署計' if billing else '部署合計'], fill=total_fill, bold=True)
             write_counts(row_idx, group['counts'], group['total'], fill=total_fill)
+            write_billing(row_idx, None, group.get('amount'), fee_unset=bool(group.get('fee_unset')), fill=total_fill)
             row_idx += 1
+            if billing:
+                tax = int(group.get('tax') or 0)
+                amount = int(group.get('amount') or 0)
+                write_name_cells(row_idx, ['', '', '消費税'], fill=total_fill, bold=True)
+                write_counts(row_idx, [0] * month_days, 0, fill=total_fill)
+                write_billing(row_idx, None, tax, fill=total_fill)
+                row_idx += 1
+                write_name_cells(row_idx, ['', '', '消費税込'], fill=total_fill, bold=True)
+                write_counts(row_idx, [0] * month_days, 0, fill=total_fill)
+                write_billing(row_idx, None, amount + tax, fill=total_fill)
+                row_idx += 1
     else:
         for product in payload['product_rows']:
             write_name_cells(row_idx, [product['product_name']])
@@ -637,6 +765,10 @@ def delivery_view_xlsx(sort_path, rental_path, data, params):
     for i in range(name_cols + 1, total_col):
         ws.column_dimensions[get_column_letter(i)].width = 4.2
     ws.column_dimensions[get_column_letter(total_col)].width = 8
+    if billing:
+        ws.column_dimensions[get_column_letter(price_col)].width = 10
+        ws.column_dimensions[get_column_letter(amount_col)].width = 10
+        ws.title = '個人請求'
     ws.page_setup.orientation = 'landscape'
     ws.page_setup.fitToPage = True
     ws.page_setup.fitToWidth = 1
@@ -647,8 +779,8 @@ def delivery_view_xlsx(sort_path, rental_path, data, params):
     buf = io.BytesIO()
     wb.save(buf)
     safe_name = ''.join(ch for ch in customer_name if ch not in '\\/:*?"<>|')[:60] or '顧客'
-    kind = '個人別' if view == VIEW_PERSON else '商品別'
-    fname = f'{safe_name}_{payload["month"]}_{kind}納品実績.xlsx'
+    kind_label = '個人請求' if billing else ('個人別' if view == VIEW_PERSON else '商品別')
+    fname = f'{safe_name}_{payload["month"]}_{kind_label}納品実績.xlsx'
     return (
         200,
         buf.getvalue(),

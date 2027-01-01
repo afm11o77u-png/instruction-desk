@@ -93,6 +93,12 @@ function makeFetch(state) {
       const q = new URL(u, 'http://local').searchParams
       return { ok: true, json: async () => payloadFor(q.get('site_id') || 'all') }
     }
+    if (u.startsWith('/api/rental/delivery_view')) {
+      return { ok: true, json: async () => ({ month: currentMonth(), days: [], product_rows: [], person_groups: [], daily_totals: [], grand_total: 0, site_id: 'all' }) }
+    }
+    if (u.startsWith('/api/rental/rental_invoice')) {
+      return { ok: true, json: async () => ({ status: 'draft', scope: 'site', sites: [], people: [], cleaning_rows: [], subtotal: 0, tax: 0, total: 0, can_write: true, site_name: 'すべて' }) }
+    }
     return { ok: false, json: async () => ({ error: 'unexpected ' + u }) }
   }
 }
