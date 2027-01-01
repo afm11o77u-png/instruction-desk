@@ -406,13 +406,50 @@ function setPlacementEditorDash(dash){
   paintPlacementEditorTools();
   drawPlacementEditor();
 }
+const PLACEMENT_EDITOR_STROKES=['line','arrow','rect','ellipse'];
+function placementEditorSelectedStroke(){
+  if(!placementEditor)return null;
+  const shape=placementEditor.shapes.find(s=>s.id===placementEditor.selectedId);
+  return shape && PLACEMENT_EDITOR_STROKES.includes(shape.type) ? shape : null;
+}
+function placementEditorShownWidth(){
+  const selected=placementEditorSelectedStroke();
+  return placementEditorWidth(selected?selected.width:placementEditor?.width);
+}
+let placementEditorWidthHistoryOpen=false;
+function setPlacementEditorWidth(value, record){
+  if(!placementEditor)return;
+  const width=placementEditorWidth(value);
+  const selected=placementEditorSelectedStroke();
+  const current=selected?placementEditorWidth(selected.width):placementEditorWidth(placementEditor.width);
+  placementEditor.width=width;
+  if(selected){
+    if(width!==current){
+      if(!placementEditorWidthHistoryOpen){
+        pushPlacementEditorHistory();
+        placementEditorWidthHistoryOpen=true;
+      }
+      selected.width=width;
+    }
+  }else{
+    placementEditorWidthHistoryOpen=false;
+  }
+  if(record!==false) placementEditorWidthHistoryOpen=false;
+  paintPlacementEditorTools();
+  drawPlacementEditor();
+}
 function paintPlacementEditorTools(){
   const root=$('#placementeditor');
   if(!root||!placementEditor)return;
   root.querySelectorAll('[data-editor-tool]').forEach(btn=>btn.classList.toggle('primary', btn.dataset.editorTool===placementEditor.tool));
   root.querySelectorAll('[data-editor-dash]').forEach(btn=>btn.classList.toggle('primary', (btn.dataset.editorDash==='1')===placementEditor.dash));
   root.querySelectorAll('[data-editor-color]').forEach(btn=>btn.classList.toggle('is-on', btn.dataset.editorColor===placementEditor.color));
-  root.querySelectorAll('[data-editor-width]').forEach(btn=>btn.classList.toggle('primary', Number(btn.dataset.editorWidth)===placementEditor.width));
+  const shownWidth=placementEditorShownWidth();
+  root.querySelectorAll('[data-editor-width]').forEach(btn=>btn.classList.toggle('primary', Number(btn.dataset.editorWidth)===shownWidth));
+  const widthInput=root.querySelector('#placementeditorwidth');
+  const widthRange=root.querySelector('#placementeditorwidthrange');
+  if(widthInput && widthInput.value!==String(shownWidth)) widthInput.value=String(shownWidth);
+  if(widthRange && widthRange.value!==String(shownWidth)) widthRange.value=String(shownWidth);
   const textTools=root.querySelector('#placementeditortext');
   if(textTools) textTools.hidden=placementEditor.tool!=='text' && !(placementEditor.shapes.find(s=>s.id===placementEditor.selectedId)||{}).type==='text';
   const selected=placementEditor.shapes.find(s=>s.id===placementEditor.selectedId);
@@ -508,20 +545,24 @@ function placementEditorPixelFont(logical){
 function placementEditorLogicalFont(px){
   return placementEditorFontSize(Math.round((Number(px)||24)/placementEditorScale()));
 }
+function placementEditorWidth(value){
+  const n=Math.round(Number(value));
+  if(!Number.isFinite(n)) return 4;
+  return Math.max(1, Math.min(20, n));
+}
 function placementEditorPixelWidth(logical){
-  const n=Number(logical)||4;
-  const base=[2,4,8].includes(n)?n:placementEditorLogicalWidth(n);
-  return Math.max(1, Math.round(base*placementEditorScale()));
+  return Math.max(1, Math.round(placementEditorWidth(logical)*placementEditorScale()));
 }
 function placementEditorLogicalWidth(px){
-  const n=Number(px)||4;
+  const n=Math.round(Number(px)||4);
   const scale=placementEditorScale();
-  for(const logical of [2,4,8]){
+  const fromPixel=placementEditorWidth(Math.round(n/scale));
+  if(n===Math.max(1, Math.round(fromPixel*scale))) return fromPixel;
+  for(let logical=1;logical<=20;logical++){
     if(n===Math.max(1, Math.round(logical*scale))) return logical;
   }
-  if([2,4,8].includes(n)) return n;
-  const logical=Math.round(n/scale);
-  return [2,4,8].reduce((best,v)=>Math.abs(v-logical)<Math.abs(best-logical)?v:best, 4);
+  if(n>=1 && n<=20) return n;
+  return fromPixel;
 }
 function placementEditorShapesToLogical(shapes){
   return (shapes||[]).map(shape=>{
@@ -596,6 +637,8 @@ function undoPlacementEditor(){
   placementEditor.redo.push(clonePlacementShapes(placementEditor.shapes));
   placementEditor.shapes=placementEditor.undo.pop();
   placementEditor.selectedId=null;
+  placementEditorWidthHistoryOpen=false;
+  paintPlacementEditorTools();
   drawPlacementEditor();
 }
 function redoPlacementEditor(){
@@ -603,6 +646,8 @@ function redoPlacementEditor(){
   placementEditor.undo.push(clonePlacementShapes(placementEditor.shapes));
   placementEditor.shapes=placementEditor.redo.pop();
   placementEditor.selectedId=null;
+  placementEditorWidthHistoryOpen=false;
+  paintPlacementEditorTools();
   drawPlacementEditor();
 }
 function deletePlacementEditorShape(){
@@ -610,6 +655,7 @@ function deletePlacementEditorShape(){
   pushPlacementEditorHistory();
   placementEditor.shapes=placementEditor.shapes.filter(s=>s.id!==placementEditor.selectedId);
   placementEditor.selectedId=null;
+  paintPlacementEditorTools();
   drawPlacementEditor();
 }
 function ensurePlacementEditorDialog(){
@@ -630,6 +676,7 @@ function ensurePlacementEditorDialog(){
       <button type="button" class="placementeditorcolor" data-editor-color="#cc0000" title="赤" style="background:#cc0000"></button>
       <button type="button" class="placementeditorcolor" data-editor-color="#1a4db3" title="青" style="background:#1a4db3"></button>
       <button type="button" class="placementeditorcolor" data-editor-color="#000000" title="黒" style="background:#000000"></button>
+      <label class="placementeditorwidth">太さ<input id="placementeditorwidth" type="number" min="1" max="20" step="1" value="4" inputmode="numeric"><input id="placementeditorwidthrange" type="range" min="1" max="20" step="1" value="4" aria-label="太さ"></label>
       <button type="button" data-editor-width="2">細</button>
       <button type="button" data-editor-width="4">中</button>
       <button type="button" data-editor-width="8">太</button>
@@ -665,12 +712,14 @@ function ensurePlacementEditorDialog(){
     }
     const width=e.target.closest('[data-editor-width]');
     if(width&&placementEditor){
-      placementEditor.width=Number(width.dataset.editorWidth);
-      const selected=placementEditor.shapes.find(s=>s.id===placementEditor.selectedId);
-      if(selected){pushPlacementEditorHistory();selected.width=placementEditor.width;drawPlacementEditor()}
-      paintPlacementEditorTools();
+      setPlacementEditorWidth(width.dataset.editorWidth);
     }
   });
+  const widthInput=dlg.querySelector('#placementeditorwidth');
+  const widthRange=dlg.querySelector('#placementeditorwidthrange');
+  widthInput.onchange=()=>setPlacementEditorWidth(widthInput.value);
+  widthRange.oninput=()=>setPlacementEditorWidth(widthRange.value, false);
+  widthRange.onchange=()=>setPlacementEditorWidth(widthRange.value);
   dlg.querySelector('#placementeditorundo').onclick=undoPlacementEditor;
   dlg.querySelector('#placementeditorredo').onclick=redoPlacementEditor;
   dlg.querySelector('#placementeditordelete').onclick=deletePlacementEditorShape;
@@ -698,7 +747,10 @@ function ensurePlacementEditorDialog(){
       const hit=[...placementEditor.shapes].reverse().find(s=>hitPlacementShape(s,p.x,p.y));
       placementEditor.selectedId=hit?hit.id:null;
       placementEditor.moving=!!hit;
-      if(hit) placementEditor.moveOrigin={x:p.x,y:p.y, shapes:clonePlacementShapes(placementEditor.shapes)};
+      if(hit){
+        placementEditor.moveOrigin={x:p.x,y:p.y, shapes:clonePlacementShapes(placementEditor.shapes)};
+        if(PLACEMENT_EDITOR_STROKES.includes(hit.type)) placementEditor.width=placementEditorWidth(hit.width);
+      }
       paintPlacementEditorTools();
       drawPlacementEditor();
       return;
@@ -756,6 +808,7 @@ function ensurePlacementEditorDialog(){
         placementEditor.shapes.push(draft);
         placementEditor.selectedId=draft.id;
       }
+      paintPlacementEditorTools();
       drawPlacementEditor();
     }
   });
@@ -924,6 +977,11 @@ window.placementEditorScale=placementEditorScale;
 window.placementEditorPixelWidth=placementEditorPixelWidth;
 window.placementEditorPixelFont=placementEditorPixelFont;
 window.placementEditorShapesToLogical=placementEditorShapesToLogical;
+window.placementEditorWidth=placementEditorWidth;
+window.placementEditorLogicalWidth=placementEditorLogicalWidth;
+window.setPlacementEditorWidth=setPlacementEditorWidth;
+window.undoPlacementEditor=undoPlacementEditor;
+window.redoPlacementEditor=redoPlacementEditor;
 window.encodePlacementEditorBlob=encodePlacementEditorBlob;
 window.openPlacementTextEditor=openPlacementTextEditor;
 window.paintPlacementEditorCanvas=paintPlacementEditorCanvas;
