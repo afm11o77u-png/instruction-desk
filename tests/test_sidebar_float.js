@@ -294,17 +294,87 @@ async function testResizeHandlesStayOnWindow() {
   assert.ok(aside.querySelector(':scope > .sidebar-float-bar'))
 }
 
+async function flushObserver() {
+  await new Promise((resolve) => setTimeout(resolve, 20))
+}
+
 async function testPreviewHidesFloatingWindow() {
   const { window } = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=desk')
-  window.document.getElementById('sidebar-detach').click()
   window.document.body.classList.add('previewing')
   window.document.getElementById('previewbar').hidden = false
-  window.deskSidebarFloatSync()
-  assert.strictEqual(window.document.body.classList.contains('sidebar-float-preview'), true)
+  await flushObserver()
+  assert.strictEqual(window.document.body.classList.contains('sidebar-float-preview'), false)
   window.document.body.classList.remove('previewing')
   window.document.getElementById('previewbar').hidden = true
-  window.deskSidebarFloatSync()
-  assert.strictEqual(window.document.body.classList.contains('sidebar-float-preview'), false)
+
+  window.document.getElementById('sidebar-detach').click()
+  for (let i = 0; i < 2; i++) {
+    window.document.body.classList.add('previewing')
+    window.document.getElementById('previewbar').hidden = false
+    await flushObserver()
+    assert.strictEqual(window.document.body.classList.contains('sidebar-float-preview'), true, '通常プレビュー ' + (i + 1) + ' 回目で隠れる')
+    window.document.body.classList.remove('previewing')
+    window.document.getElementById('previewbar').hidden = true
+    await flushObserver()
+    assert.strictEqual(window.document.body.classList.contains('sidebar-float-preview'), false, '通常プレビュー ' + (i + 1) + ' 回目で戻る')
+    assert.strictEqual(window.document.body.classList.contains('sidebar-floating'), true)
+  }
+
+  for (let i = 0; i < 2; i++) {
+    let panel = window.document.getElementById('placementprintpreview')
+    if (!panel) {
+      panel = window.document.createElement('div')
+      panel.id = 'placementprintpreview'
+      window.document.body.append(panel)
+    }
+    panel.hidden = false
+    window.document.body.classList.add('placementprinting')
+    await flushObserver()
+    assert.strictEqual(window.document.body.classList.contains('sidebar-float-preview'), true, '貼付け位置プレビュー ' + (i + 1) + ' 回目で隠れる')
+    panel.hidden = true
+    window.document.body.classList.remove('placementprinting')
+    await flushObserver()
+    assert.strictEqual(window.document.body.classList.contains('sidebar-float-preview'), false, '貼付け位置プレビュー ' + (i + 1) + ' 回目で戻る')
+  }
+}
+
+async function testDockDoesNotSaveClampedSize() {
+  const store = new Map()
+  store.set('deskSidebarFloat', JSON.stringify({
+    detached: false,
+    left: 24,
+    top: 18,
+    width: 200,
+    height: 400,
+  }))
+  const estimates = fs.readFileSync(path.join(ROOT, 'estimates.html'), 'utf8')
+  const est = await bootStatic(estimates, store)
+  est.window.document.getElementById('sidebar-detach').click()
+  const menu = est.window.document.querySelector('aside.est-sidebar')
+  assert.ok(parseFloat(menu.style.width) >= 250)
+  est.window.document.getElementById('sidebar-float-dock').click()
+  const saved = savedState(store)
+  assert.strictEqual(saved.detached, false)
+  assert.strictEqual(saved.width, 200)
+  assert.strictEqual(saved.height, 400)
+  assert.strictEqual(saved.left, 24)
+  assert.strictEqual(saved.top, 18)
+}
+
+async function testCollapsedDockFocusesToggle() {
+  const store = new Map()
+  store.set('deskSidebarCollapsed', '1')
+  const { window } = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=desk', store)
+  window.document.getElementById('sidebar-collapse').click()
+  window.document.getElementById('sidebar-detach').click()
+  window.document.body.classList.add('sidebar-collapsed')
+  window.deskNavSync()
+  assert.strictEqual(window.document.body.classList.contains('sidebar-floating'), true)
+  assert.strictEqual(window.document.body.classList.contains('sidebar-collapsed'), false)
+  store.set('deskSidebarCollapsed', '1')
+  window.document.getElementById('sidebar-float-dock').click()
+  assert.strictEqual(window.document.body.classList.contains('sidebar-collapsed'), true)
+  assert.strictEqual(window.document.activeElement, window.document.getElementById('sidebar-collapse'))
 }
 
 async function bootStatic(html, store = new Map()) {
@@ -331,8 +401,8 @@ async function bootStatic(html, store = new Map()) {
 async function testEstimatesAndGeneralAdmin() {
   const estimates = fs.readFileSync(path.join(ROOT, 'estimates.html'), 'utf8')
   const admin = fs.readFileSync(path.join(ROOT, 'general-admin.html'), 'utf8')
-  assert.ok(estimates.includes('/desk-sidebar-float.js?v=20270101_sidebar_float2'))
-  assert.ok(admin.includes('/desk-sidebar-float.js?v=20270101_sidebar_float2'))
+  assert.ok(estimates.includes('/desk-sidebar-float.js?v=20270101_sidebar_float3'))
+  assert.ok(admin.includes('/desk-sidebar-float.js?v=20270101_sidebar_float3'))
 
   const est = await bootStatic(estimates)
   const estMenu = est.window.document.querySelector('aside.est-sidebar')
@@ -379,8 +449,8 @@ async function testCollapsedDoesNotHideFloatingMenu() {
 }
 
 ;(async () => {
-  assert.ok(INDEX.includes('/desk-sidebar-float.js?v=20270101_sidebar_float2'))
-  assert.ok(INDEX.includes('/desk-sidebar-float.css?v=20270101_sidebar_float2'))
+  assert.ok(INDEX.includes('/desk-sidebar-float.js?v=20270101_sidebar_float3'))
+  assert.ok(INDEX.includes('/desk-sidebar-float.css?v=20270101_sidebar_float3'))
   assert.ok(fs.readFileSync(path.join(ROOT, 'desk-sidebar-float.css'), 'utf8').includes('@media print'))
   assert.ok(INDEX.includes('id="sidebar-detach"'))
   assert.ok(SERVER.includes("'/desk-sidebar-float.js'"))
@@ -398,6 +468,8 @@ async function testCollapsedDoesNotHideFloatingMenu() {
   await testDragIgnoresSyncReset()
   await testResizeHandlesStayOnWindow()
   await testPreviewHidesFloatingWindow()
+  await testDockDoesNotSaveClampedSize()
+  await testCollapsedDockFocusesToggle()
   await testEstimatesAndGeneralAdmin()
   console.log('ok')
 })().catch((err) => {

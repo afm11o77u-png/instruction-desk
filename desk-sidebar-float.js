@@ -4,14 +4,14 @@
 
   const KEY = 'deskSidebarFloat';
   const DEFAULT_H = 520;
-  const VERSION = '20270101_sidebar_float2';
+  const VERSION = '20270101_sidebar_float3';
 
   let aside = null;
   let detachBtn = null;
   let bar = null;
   let body = null;
   let drag = null;
-  let watching = false;
+  let previewObs = null;
 
   function storageGet() {
     try { return localStorage.getItem(KEY); } catch (e) { return null; }
@@ -210,7 +210,31 @@
   }
 
   function syncPreviewClass() {
-    document.body.classList.toggle('sidebar-float-preview', previewOpen());
+    const floating = document.body.classList.contains('sidebar-floating');
+    document.body.classList.toggle('sidebar-float-preview', floating && previewOpen());
+  }
+
+  function startPreviewWatch() {
+    if (previewObs) {
+      syncPreviewClass();
+      return;
+    }
+    previewObs = new MutationObserver(() => syncPreviewClass());
+    previewObs.observe(document.body, {
+      attributes: true,
+      attributeFilter: ['class', 'hidden', 'style'],
+      childList: true,
+      subtree: true,
+    });
+    syncPreviewClass();
+  }
+
+  function stopPreviewWatch() {
+    if (previewObs) {
+      previewObs.disconnect();
+      previewObs = null;
+    }
+    document.body.classList.remove('sidebar-float-preview');
   }
 
   function applyDetached(state) {
@@ -221,14 +245,14 @@
     aside.classList.add('sidebar-float-window');
     if (!drag) applyBox(state || readRaw());
     if (detachBtn) detachBtn.hidden = true;
-    syncPreviewClass();
+    startPreviewWatch();
   }
 
   function applyDocked() {
     if (!aside) return;
     stopDrag(false);
     document.body.classList.remove('sidebar-floating');
-    document.body.classList.remove('sidebar-float-preview');
+    stopPreviewWatch();
     aside.classList.remove('sidebar-float-window');
     removeChrome();
     clearInlineBox();
@@ -255,9 +279,14 @@
   }
 
   function dock() {
-    persistUserBox(false);
+    const raw = readRaw();
+    writeState(Object.assign({}, raw, { detached: false }));
     applyDocked();
-    focusSoon(detachBtn);
+    if (document.body.classList.contains('sidebar-collapsed')) {
+      focusSoon(document.getElementById('sidebar-collapse'));
+    } else {
+      focusSoon(detachBtn);
+    }
   }
 
   function onPointerMove(event) {
@@ -399,7 +428,10 @@
     function wrapped() {
       orig();
       if (drag) return;
-      if (readRaw().detached) applyDetached(readRaw());
+      if (readRaw().detached) {
+        document.body.classList.remove('sidebar-collapsed');
+        applyDetached(readRaw());
+      }
     }
     wrapped.sidebarFloatWrapped = true;
     window.deskNavSync = wrapped;
@@ -427,32 +459,20 @@
     obs.observe(menu, { childList: true });
   }
 
-  function watchPreview() {
-    if (watching) return;
-    watching = true;
-    const obs = new MutationObserver(() => syncPreviewClass());
-    obs.observe(document.body, { attributes: true, attributeFilter: ['class'] });
-    ['previewbar', 'placementprintpreview'].forEach((id) => {
-      const node = document.getElementById(id);
-      if (node) obs.observe(node, { attributes: true, attributeFilter: ['hidden'] });
-    });
-    const later = document.body;
-    obs.observe(later, { childList: true, subtree: true });
-  }
-
   function sync() {
     aside = findMenu();
     if (!aside) return;
     wrapNavSync();
     ensureDetachButton();
     bindChromeEvents();
-    watchPreview();
     watchMenu();
     const raw = readRaw();
     if (raw.detached) applyDetached(raw);
     else if (document.body.classList.contains('sidebar-floating')) applyDocked();
-    else if (detachBtn) detachBtn.hidden = false;
-    syncPreviewClass();
+    else {
+      if (detachBtn) detachBtn.hidden = false;
+      stopPreviewWatch();
+    }
   }
 
   window.deskSidebarFloatSync = sync;

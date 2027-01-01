@@ -15,6 +15,10 @@ body.sidebar-floating>main{margin-left:0;max-width:none}
 body.sidebar-floating .est-main{flex:1 1 auto;width:100%;min-width:0}
 body.sidebar-floating.general-admin .ga-layout{grid-template-columns:minmax(0,1fr)}
 body.sidebar-floating #sidebar-collapse,body.sidebar-floating #sidebar-detach{display:none!important}
+body.sidebar-floating.sidebar-collapsed .sidebar-float-window{width:auto;padding:0;overflow:hidden}
+body.sidebar-floating.sidebar-collapsed .sidebar-float-window>.sidebar-float-body{display:block!important}
+body.sidebar-floating.sidebar-collapsed .sidebar-float-body>.brand,body.sidebar-floating.sidebar-collapsed .sidebar-float-body .brandhead{padding:2px 6px 10px;gap:8px}
+body.sidebar-floating.sidebar-collapsed .sidebar-float-body .brandrow{display:grid!important}
 body.sidebar-floating.sidebar-float-preview .sidebar-float-window{display:none!important}
 
 .sidebar-float-bar{display:flex;align-items:center;justify-content:flex-end;flex:0 0 32px;height:32px;margin:0;padding:0 6px;background:#163828;border-bottom:1px solid #7eaa90;cursor:move;touch-action:none;user-select:none;position:relative;z-index:2}
