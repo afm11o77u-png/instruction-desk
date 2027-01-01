@@ -187,8 +187,8 @@ function mapRows(document) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_fee_invoice'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_fee_invoice'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_invoice_confirm'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_invoice_page'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(APP.includes('idcodePreviewDirty'))
   assert.ok(APP.includes('未反映の変更があります。プレビューを更新してから取り込んでください。'))

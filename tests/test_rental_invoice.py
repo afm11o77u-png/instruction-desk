@@ -247,6 +247,110 @@ class RentalInvoiceCalcTest(unittest.TestCase):
                 action='confirm', customer_id=1, month='2026-12', kind='リース', scope='site', site_id='site-a',
             ), self.sort)
 
+    def test_site_all_splits_invoices_and_confirms_per_site(self):
+        a = self.setup_unit('IV5001', '本店花子', 'A1', 'リース', 'site-a')
+        b = self.setup_unit('IV5002', '支店次郎', 'B1', 'リース', 'site-b')
+        self.set_source_ref(a['contract'], '1:dep:a')
+        self.set_source_ref(b['contract'], '1:dep:b')
+        self.add_common_contract('1:dep:a', 'リース', [
+            dict(customer_product_id=10, display_name='白衣', cleaning_fee=100),
+        ])
+        self.add_common_contract('1:dep:b', 'リース', [
+            dict(customer_product_id=10, display_name='白衣', cleaning_fee=100),
+        ])
+        fees.save_rental_fees(self.path, self.data, self.owner, dict(
+            action='save_contract_fee', customer_id=1, contract_id=a['contract'],
+            monthly_fee=8000, month='2026-12', kind='リース',
+        ), self.sort)
+        fees.save_rental_fees(self.path, self.data, self.owner, dict(
+            action='save_contract_fee', customer_id=1, contract_id=b['contract'],
+            monthly_fee=5000, month='2026-12', kind='リース',
+        ), self.sort)
+        unassigned = self.save(dict(
+            entity='wearer', customer_id=1, employee_code='U1', name='未設定三郎',
+            status='在籍', contract_ids=[a['contract']], site_id='', department='営業部',
+            service_start_date='2026-01-01',
+        ))
+        self.assertTrue(unassigned)
+        conf = self.add_confirmation('2026-12-08')
+        self.add_record(barcode=a['barcode'], delivery_date='2026-12-08', confirmation_id=conf, site_id='site-a')
+        self.add_record(barcode=b['barcode'], delivery_date='2026-12-08', confirmation_id=conf, site_id='site-b')
+
+        split = self.invoice(site_id='all')
+        self.assertTrue(split['split_by_site'])
+        names = [row['site_name'] for row in split['invoices']]
+        self.assertEqual(names, ['本店', '支店', '拠点未設定'])
+        by_site = {row['site_id']: row for row in split['invoices']}
+        self.assertEqual(by_site['site-a']['subtotal'], 8100)
+        self.assertEqual(by_site['site-b']['subtotal'], 5100)
+        self.assertEqual(by_site['__unassigned__']['site_name'], '拠点未設定')
+        self.assertEqual(split['legacy_invoice'], None)
+
+        with self.assertRaises(ValueError):
+            fees.save_rental_invoice(self.path, self.data, self.owner, dict(
+                action='confirm', customer_id=1, month='2026-12', kind='リース', scope='site', site_id='all',
+            ), self.sort)
+
+        confirmed = fees.save_rental_invoice(self.path, self.data, self.owner, dict(
+            action='confirm', customer_id=1, month='2026-12', kind='リース', scope='site', site_id='site-a',
+        ), self.sort)
+        self.assertEqual(confirmed['status'], 'confirmed')
+        self.assertEqual(confirmed['site_id'], 'site-a')
+        self.assertEqual(confirmed['subtotal'], 8100)
+
+        self.add_record(barcode=a['barcode'], delivery_date='2026-12-08', confirmation_id=conf, site_id='site-a')
+        frozen = self.invoice(site_id='all')
+        frozen_sites = {row['site_id']: row for row in frozen['invoices']}
+        self.assertEqual(frozen_sites['site-a']['status'], 'confirmed')
+        self.assertEqual(frozen_sites['site-a']['subtotal'], 8100)
+        self.assertEqual(frozen_sites['site-b']['status'], 'draft')
+        self.assertEqual(frozen_sites['site-b']['subtotal'], 5100)
+
+        cancelled = fees.save_rental_invoice(self.path, self.data, self.owner, dict(
+            action='cancel', customer_id=1, month='2026-12', kind='リース', scope='site', site_id='site-a',
+        ), self.sort)
+        self.assertEqual(cancelled['status'], 'draft')
+        self.assertEqual(cancelled['subtotal'], 8200)
+
+        company = self.invoice(scope='company', site_id='all')
+        self.assertEqual(company['scope'], 'company')
+        self.assertFalse(company.get('split_by_site'))
+        self.assertEqual(company['site_name'], '会社')
+
+    def test_legacy_all_confirmed_invoice_still_loads(self):
+        lease = self.setup_unit('IV6001', 'リース花子', 'L1', 'リース', 'site-a')
+        self.set_source_ref(lease['contract'], '1:dep:lease')
+        self.add_common_contract('1:dep:lease', 'リース', [
+            dict(customer_product_id=10, display_name='白衣', cleaning_fee=200),
+        ])
+        fees.save_rental_fees(self.path, self.data, self.owner, dict(
+            action='save_contract_fee', customer_id=1, contract_id=lease['contract'],
+            monthly_fee=10000, month='2026-12', kind='リース',
+        ), self.sort)
+        snapshot = fees.compute_invoice_payload(
+            self.path, self.data, 1, '2026-12', 'リース', 'site', '', sort_path=self.sort,
+        )
+        snapshot['status'] = 'confirmed'
+        snapshot['site_name'] = 'すべて'
+        with sqlite3.connect(self.path) as conn:
+            conn.execute(
+                'INSERT INTO rental_fee_invoices('
+                'customer_id, month, kind, scope, site_id, payload, confirmed_at, confirmed_by'
+                ') VALUES(?,?,?,?,?,?,?,?)',
+                (1, '2026-12', 'リース', 'site', '', json.dumps(snapshot, ensure_ascii=False), '2026-12-31T00:00:00', 1),
+            )
+            conn.commit()
+        split = self.invoice(site_id='all')
+        self.assertTrue(split['split_by_site'])
+        self.assertEqual(split['legacy_invoice']['status'], 'confirmed')
+        self.assertEqual(split['legacy_invoice']['site_name'], 'すべて')
+        self.assertEqual(split['legacy_invoice']['subtotal'], snapshot['subtotal'])
+        cancelled = fees.save_rental_invoice(self.path, self.data, self.owner, dict(
+            action='cancel', customer_id=1, month='2026-12', kind='リース', scope='site', site_id='all',
+        ), self.sort)
+        self.assertTrue(cancelled['split_by_site'])
+        self.assertIsNone(cancelled['legacy_invoice'])
+
 
 class RentalInvoiceHttpTest(unittest.TestCase):
     def setUp(self):
@@ -316,8 +420,8 @@ class RentalInvoiceHttpTest(unittest.TestCase):
         self.assertIn('>料金・請求</a>', html)
         self.assertNotIn('>料金</a>', html)
         self.assertNotIn('データ閲覧', html)
-        self.assertIn('/rental/app.js?v=20270101_fee_invoice', html)
-        self.assertIn('/rental/style.css?v=20270101_fee_invoice', html)
+        self.assertIn('/rental/app.js?v=20270101_invoice_confirm', html)
+        self.assertIn('/rental/style.css?v=20270101_invoice_page', html)
         code, _ = self.request('/api/rental/rental_invoice', 'warehouse', dict(
             action='confirm', customer_id=1, month='2026-12', kind='レンタル', scope='site',
         ))

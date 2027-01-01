@@ -319,8 +319,8 @@ async function fillTransferDialog(ctx) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_fee_invoice'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_fee_invoice'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_invoice_confirm'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_invoice_page'))
   assert.ok(HTML_RAW.includes('id="units-batch-transfer"'))
   assert.ok(HTML_RAW.includes('id="units-batch-return"'))
   assert.ok(HTML_RAW.includes('id="units-print-bar"'))

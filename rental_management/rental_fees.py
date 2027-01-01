@@ -1475,6 +1475,16 @@ def _attach_billed(path, payload):
                 site['billed'] = _billed_flag(c, customer_id, site.get('site_id') or '', month)
                 billed_all = billed_all and site['billed']
             payload['billed'] = bool(sites) and billed_all
+        elif payload.get('split_by_site'):
+            invoices = payload.get('invoices') or []
+            billed_all = True
+            for invoice in invoices:
+                invoice['billed'] = _billed_flag(c, customer_id, invoice.get('site_id') or '', month)
+                billed_all = billed_all and invoice['billed']
+            payload['billed'] = bool(invoices) and billed_all
+            legacy = payload.get('legacy_invoice')
+            if isinstance(legacy, dict):
+                legacy['billed'] = _billed_flag(c, customer_id, '', month)
         else:
             payload['billed'] = _billed_flag(c, customer_id, payload.get('site_id') or '', month)
             for site in payload.get('sites') or []:
@@ -1544,6 +1554,94 @@ def compute_invoice_payload(path, data, customer_id, month, kind, invoice_scope,
     )
 
 
+def _payload_from_confirmed_row(row, data):
+    payload = json.loads(row['payload'])
+    payload['status'] = 'confirmed'
+    payload['confirmed_at'] = row['confirmed_at'] or payload.get('confirmed_at') or ''
+    payload['can_write'] = bool(data.get('canWrite'))
+    return payload
+
+
+def _invoice_payload_for_site(path, data, customer_id, month, kind, invoice_scope, site_id, sort_path=None):
+    stored_site = '' if invoice_scope == INVOICE_SCOPE_COMPANY else (site_id or '')
+    with connection(path) as c:
+        row = _confirmed_invoice_row(c, customer_id, month, kind, invoice_scope, stored_site)
+    if row:
+        return _payload_from_confirmed_row(row, data)
+    payload = compute_invoice_payload(
+        path, data, customer_id, month, kind, invoice_scope, site_id, sort_path=sort_path,
+    )
+    payload['can_write'] = bool(data.get('canWrite'))
+    return payload
+
+
+def _named_invoice_sites(path, data, customer_id):
+    return [
+        site for site in _invoice_sites_for_customer(path, data, customer_id)
+        if site.get('site_id') and site.get('site_id') != SITE_UNASSIGNED
+    ]
+
+
+def _include_unassigned_invoice(path, data, customer_id, month, kind, sort_path=None):
+    with connection(path) as c:
+        if _has_unassigned_wearer(c, customer_id):
+            return True
+        if _confirmed_invoice_row(c, customer_id, month, kind, INVOICE_SCOPE_SITE, SITE_UNASSIGNED):
+            return True
+    if kind in (KIND_LEASE, KIND_CL):
+        cleaning = cleaning_fee_rows(
+            _sort_db_path(path, sort_path), path, data, customer_id, month, kind, SITE_UNASSIGNED,
+        )
+        if int(cleaning.get('quantity') or 0) or cleaning.get('rows'):
+            return True
+    return False
+
+
+def _split_invoice_site_defs(path, data, customer_id, month, kind, sort_path=None):
+    named = _named_invoice_sites(path, data, customer_id)
+    if not named:
+        return _invoice_sites_for_customer(path, data, customer_id)
+    rows = list(named)
+    if _include_unassigned_invoice(path, data, customer_id, month, kind, sort_path=sort_path):
+        rows.append(dict(site_id=SITE_UNASSIGNED, name=UNASSIGNED_SITE_NAME, category_name=''))
+    return rows
+
+
+def _split_site_invoices_state(path, data, customer_id, month, kind, sort_path=None):
+    invoices = []
+    for site in _split_invoice_site_defs(path, data, customer_id, month, kind, sort_path=sort_path):
+        site_id = site.get('site_id') or ''
+        invoice = _invoice_payload_for_site(
+            path, data, customer_id, month, kind, INVOICE_SCOPE_SITE, site_id, sort_path=sort_path,
+        )
+        if site.get('name'):
+            invoice['site_name'] = site['name']
+        invoices.append(invoice)
+    legacy = None
+    with connection(path) as c:
+        row = _confirmed_invoice_row(c, customer_id, month, kind, INVOICE_SCOPE_SITE, '')
+    if row:
+        legacy = _payload_from_confirmed_row(row, data)
+        legacy['legacy_all'] = True
+    return dict(
+        customer_id=customer_id,
+        customer_name=_invoice_customer_name(data, customer_id),
+        month=month,
+        kind=kind,
+        scope=INVOICE_SCOPE_SITE,
+        site_id='',
+        site_name='すべて',
+        split_by_site=True,
+        invoices=invoices,
+        legacy_invoice=legacy,
+        sites=[],
+        people=[],
+        cleaning_rows=[],
+        status='confirmed' if invoices and all(item.get('status') == 'confirmed' for item in invoices) else 'draft',
+        can_write=bool(data.get('canWrite')),
+    )
+
+
 def rental_invoice_state(path, data, params, sort_path=None):
     customer_id = scope(data, int(params.get('customer_id')))
     month = parse_month(params.get('month'))
@@ -1553,19 +1651,13 @@ def rental_invoice_state(path, data, params, sort_path=None):
     if scope_name == INVOICE_SCOPE_COMPANY:
         site_id = ''
     ensure_tables(path)
-    stored_site = '' if scope_name == INVOICE_SCOPE_COMPANY else (site_id or '')
-    with connection(path) as c:
-        row = _confirmed_invoice_row(c, customer_id, month, kind, scope_name, stored_site)
-    if row:
-        payload = json.loads(row['payload'])
-        payload['status'] = 'confirmed'
-        payload['confirmed_at'] = row['confirmed_at'] or payload.get('confirmed_at') or ''
-        payload['can_write'] = bool(data.get('canWrite'))
-        return _attach_billed(path, payload)
-    payload = compute_invoice_payload(
+    if scope_name == INVOICE_SCOPE_SITE and not site_id and _named_invoice_sites(path, data, customer_id):
+        return _attach_billed(path, _split_site_invoices_state(
+            path, data, customer_id, month, kind, sort_path=sort_path,
+        ))
+    payload = _invoice_payload_for_site(
         path, data, customer_id, month, kind, scope_name, site_id, sort_path=sort_path,
     )
-    payload['can_write'] = bool(data.get('canWrite'))
     return _attach_billed(path, payload)
 
 
@@ -1586,6 +1678,13 @@ def save_rental_invoice(path, data, user, body, sort_path=None):
     ensure_tables(path)
     data = dict(data)
     data['canWrite'] = True
+    if (
+        action == 'confirm'
+        and scope_name == INVOICE_SCOPE_SITE
+        and not stored_site
+        and _named_invoice_sites(path, data, customer_id)
+    ):
+        raise ValueError('拠点ごとに確定してください。')
     if action == 'confirm':
         snapshot = compute_invoice_payload(
             path, data, customer_id, month, kind, scope_name, site_id, sort_path=sort_path,
@@ -1635,4 +1734,3 @@ def save_rental_invoice(path, data, user, body, sort_path=None):
     ), sort_path=sort_path)
     state['saved_at'] = now
     return state
-
