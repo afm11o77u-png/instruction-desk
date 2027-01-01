@@ -8,6 +8,27 @@ body:has(#sizesheetdesk:not([hidden])) footer{display:none}
 #sslist{max-width:420px}
 #sstitle{width:220px}
 #ssbar .sssep{width:1px;height:22px;background:#c9dcc9;margin:0 2px}
+#ssimport.ss-quiet{font-size:.8rem;padding:3px 8px;background:#f4f8f4;color:#2b4a36;border:1px solid #c5d6c8}
+#ssimportdialog{width:min(920px,96vw);max-height:88vh;padding:0;border:1px solid #c9dcc9;border-radius:10px}
+#ssimportdialog .dialoghead{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid #dce6dc}
+#ssimportdialog h2{margin:0;font-size:1.05rem;color:#143824}
+.ss-import-body{padding:10px 14px 14px;overflow:auto;max-height:74vh}
+.ss-import-fields{display:flex;flex-wrap:wrap;gap:8px 12px;margin:0 0 8px}
+.ss-import-fields label{display:inline-flex;align-items:center;gap:4px;font-size:.82rem;font-weight:600;color:#23402e}
+.ss-import-fields input[type="text"]{width:200px}
+.ss-import-fields input[type="number"]{width:64px}
+.ss-import-fields select{max-width:180px}
+#ssimportmapwrap{overflow:auto;max-height:180px;margin:0 0 8px;border:1px solid #dce6dc;border-radius:6px}
+#ssimportmap{width:100%;border-collapse:collapse;font-size:.8rem}
+#ssimportmap th,#ssimportmap td{border-bottom:1px solid #e3eee3;padding:4px 6px;text-align:left}
+#ssimportmap th{background:#f3f8f4;color:#143824}
+#ssimportsummary{margin:0 0 6px;font-size:.82rem;color:#23402e}
+#ssimporterror{margin:0 0 6px;min-height:1.1em;color:#8a2c2c;font-size:.82rem}
+.ss-import-preview{overflow:auto;max-height:220px;border:1px solid #dce6dc;border-radius:6px;margin:0 0 10px}
+.ss-import-preview table{border-collapse:collapse;font-size:.78rem;width:max-content;min-width:100%}
+.ss-import-preview th,.ss-import-preview td{border:1px solid #e3eee3;padding:3px 6px;white-space:nowrap}
+.ss-import-preview th{background:#f3f8f4}
+.ss-import-actions{display:flex;justify-content:flex-end}
 .ss-pad-ctrl{display:inline-flex;align-items:center;gap:3px;font-size:.82rem;color:#23402e;font-weight:600}
 .ss-pad-ctrl button{min-width:26px;padding:2px 6px;line-height:1.2}
 #sspadval{display:inline-block;min-width:34px;text-align:center;font-variant-numeric:tabular-nums;cursor:pointer;padding:2px 4px;border-radius:4px;background:#eef5ee;color:#143824}

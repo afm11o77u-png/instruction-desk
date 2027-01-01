@@ -1,15 +1,36 @@
-"""サイズ表作成（主管理者・現場２・現場３専用）。DB保存・一覧・Excel出力を担当。"""
+"""サイズ表作成（主管理者・現場２・現場３専用）。DB保存・一覧・Excel出力・Excel取込を担当。"""
 from __future__ import annotations
 
+import base64
 import io
 import json
+import posixpath
+import re
+import unicodedata
 import zipfile
+import zlib
 from datetime import datetime
 from urllib.parse import quote
+from xml.etree import ElementTree as ET
 
 MAX_ROWS = 500
 MAX_PRODUCTS = 30
 MAX_TEXT = 200
+MAX_IMPORT_BYTES = 8_000_000
+MAX_IMPORT_B64 = 11_000_000
+MAX_IMPORT_ROWS = MAX_ROWS + 50
+MAX_IMPORT_COLS = 200
+MAX_IMPORT_MERGES = 5000
+MAX_TITLE = 120
+MAX_CUSTOMER = 100
+MAX_DEPARTMENT = 100
+MAX_MANAGEMENT = 60
+MAX_NAME = 100
+MAX_EMPLOYEE = 60
+MAX_NOTE = 200
+MAX_PRODUCT_NAME = 60
+MAX_ITEM = 60
+MAX_QTY = 20
 MAX_LOGS = 5000
 LOG_ACTION_LABELS = {
     'create': '新規作成',
@@ -818,3 +839,927 @@ def export_xlsx(handler, c, d):
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         {'Content-Disposition': f"attachment; filename*=UTF-8''{quote(fname)}"},
     )
+
+
+# ---------- Excel取込（zipfile + XML。ディスクには残さない） ----------
+
+_XLSX_NS = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+_XLSX_REL = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'
+_XLSX_PKG = '{http://schemas.openxmlformats.org/package/2006/relationships}'
+_XDR_NS = '{http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing}'
+_IMPORT_ROLES = (
+    'skip', 'customer', 'department', 'managementNo', 'name',
+    'employeeCode', 'note', 'product', 'qty',
+)
+_NATIVE_HEAD = ('No.', '顧客名', '部署名', '管理番号のみ', '管理番号+氏名', '氏名のみ')
+_NATIVE_TAIL = ('社員番号', '備考')
+_TITLE_COUNT_RE = re.compile(r'^(.*)[（(]\d+名[）)]\s*$')
+_CUSTOMER_LABEL_RE = re.compile(r'^(顧客名|顧客)\s*[:：]\s*(.+)$')
+_QTY_PAIR_RE = re.compile(
+    r'^(?P<size>.+?)\s*(?:[×xX＊*／/]|[（(])\s*(?P<qty>\d+)\s*(?:枚)?\s*[）)]?\s*$'
+)
+_QTY_SPACE_RE = re.compile(r'^(?P<size>\S(?:.*\S)?)\s+(?P<qty>\d+)\s*枚?$')
+_EXCEL_ERRORS = {'#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#GETTING_DATA'}
+
+
+def _nfkc(val) -> str:
+    return unicodedata.normalize('NFKC', str(val or '')).replace('\u3000', ' ').replace('\u00a0', ' ').strip()
+
+
+def _header_key(val) -> str:
+    return re.sub(r'\s+', '', _nfkc(val))
+
+
+def _decode_import_blob(d):
+    if not isinstance(d, dict):
+        raise ValueError('Excelファイル（.xlsx）を選んでください。')
+    raw = d.get('file')
+    if raw is None:
+        raw = d.get('data')
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError('Excelファイル（.xlsx）を選んでください。')
+    if len(raw) > MAX_IMPORT_B64:
+        raise ValueError('ファイルが大きすぎます。')
+    try:
+        blob = base64.b64decode(raw, validate=True)
+    except Exception:
+        raise ValueError('Excelファイル（.xlsx）を選んでください。')
+    if len(blob) > MAX_IMPORT_BYTES:
+        raise ValueError('ファイルが大きすぎます。')
+    if not blob.startswith(b'PK'):
+        raise ValueError('Excelファイル（.xlsx）を選んでください。')
+    return blob
+
+
+def _zip_read(book, name, limit=8_000_000):
+    try:
+        info = book.getinfo(name)
+    except KeyError:
+        raise ValueError('このExcelの書式は読み取れませんでした。')
+    if info.file_size > limit:
+        raise ValueError('このExcelの書式は読み取れませんでした。')
+    try:
+        return book.read(name)
+    except (zipfile.BadZipFile, zlib.error, OSError, RuntimeError):
+        raise ValueError('Excelファイル（.xlsx）を読めませんでした。')
+
+
+def _xlsx_rich(node, phonetic=False):
+    parts = []
+    if node is None:
+        return ''
+    if node.tag == f'{_XLSX_NS}t' and not phonetic and node.text:
+        parts.append(node.text)
+    for child in list(node):
+        parts.append(_xlsx_rich(child, phonetic or node.tag == f'{_XLSX_NS}rPh'))
+    return ''.join(parts)
+
+
+def _xlsx_xml(book, name, limit=8_000_000):
+    try:
+        return ET.fromstring(_zip_read(book, name, limit=limit))
+    except ET.ParseError:
+        raise ValueError('Excelファイル（.xlsx）を読めませんでした。')
+
+
+def _xlsx_strings(book):
+    if 'xl/sharedStrings.xml' not in book.namelist():
+        return []
+    root = _xlsx_xml(book, 'xl/sharedStrings.xml')
+    return [_xlsx_rich(item).strip() for item in root.findall(f'{_XLSX_NS}si')]
+
+
+_BUILTIN_NUM_FMTS = {
+    0: 'General',
+    1: '0',
+    2: '0.00',
+    3: '#,##0',
+    4: '#,##0.00',
+}
+
+
+def _xlsx_style_formats(book):
+    if 'xl/styles.xml' not in book.namelist():
+        return []
+    root = _xlsx_xml(book, 'xl/styles.xml')
+    custom = {}
+    num_fmts = root.find(f'{_XLSX_NS}numFmts')
+    if num_fmts is not None:
+        for item in num_fmts.findall(f'{_XLSX_NS}numFmt'):
+            try:
+                custom[int(item.get('numFmtId'))] = item.get('formatCode') or ''
+            except (TypeError, ValueError):
+                continue
+    formats = []
+    xfs = root.find(f'{_XLSX_NS}cellXfs')
+    if xfs is None:
+        return formats
+    for xf in xfs.findall(f'{_XLSX_NS}xf'):
+        try:
+            fmt_id = int(xf.get('numFmtId') or 0)
+        except (TypeError, ValueError):
+            fmt_id = 0
+        formats.append(custom.get(fmt_id) or _BUILTIN_NUM_FMTS.get(fmt_id) or '')
+    return formats
+
+
+def _zero_pad_format(text, fmt) -> str:
+    if not fmt or not text:
+        return text
+    code = str(fmt).split(';', 1)[0].strip().strip('"')
+    if not re.fullmatch(r'0+', code):
+        return text
+    if not re.fullmatch(r'-?\d+', text):
+        return text
+    negative = text.startswith('-')
+    digits = text[1:] if negative else text
+    padded = digits.zfill(len(code))
+    return f'-{padded}' if negative else padded
+
+
+def _col_index(ref: str) -> int:
+    letters = ''.join(ch for ch in ref if ch.isalpha())
+    number = 0
+    for ch in letters:
+        number = number * 26 + ord(ch.upper()) - 64
+    return number
+
+
+def _row_index(ref: str) -> int:
+    digits = ''.join(ch for ch in ref if ch.isdigit())
+    return int(digits) if digits else 0
+
+
+def _parse_merge_ref(ref: str):
+    if not ref or ':' not in ref:
+        return None
+    left, right = ref.split(':', 1)
+    r1, c1 = _row_index(left), _col_index(left)
+    r2, c2 = _row_index(right), _col_index(right)
+    if min(r1, c1, r2, c2) < 1:
+        return None
+    return min(r1, r2), min(c1, c2), max(r1, r2), max(c1, c2)
+
+
+def _xlsx_cell_value(cell, strings):
+    kind = cell.get('t')
+    if kind == 'e':
+        raw = ''
+        value = cell.find(f'{_XLSX_NS}v')
+        if value is not None and value.text:
+            raw = value.text.strip()
+        return raw or '#VALUE!', True
+    if kind == 'inlineStr':
+        text = _xlsx_rich(cell.find(f'{_XLSX_NS}is')).strip()
+        return text, text in _EXCEL_ERRORS
+    if kind == 's':
+        value = cell.find(f'{_XLSX_NS}v')
+        if value is None or value.text is None:
+            return '', False
+        try:
+            text = strings[int(value.text)]
+        except (IndexError, ValueError):
+            return '', True
+        text = str(text).strip()
+        return text, text in _EXCEL_ERRORS
+    if kind == 'str':
+        value = cell.find(f'{_XLSX_NS}v')
+        text = (value.text or '').strip() if value is not None else ''
+        if not text:
+            text = _xlsx_rich(cell.find(f'{_XLSX_NS}is')).strip()
+        return text, text in _EXCEL_ERRORS
+    if kind == 'b':
+        value = cell.find(f'{_XLSX_NS}v')
+        raw = (value.text or '').strip() if value is not None else ''
+        if raw in ('1', 'true', 'TRUE'):
+            return 'TRUE', False
+        if raw in ('0', 'false', 'FALSE', ''):
+            return 'FALSE' if raw else '', False
+        return raw, False
+    value = cell.find(f'{_XLSX_NS}v')
+    formula = cell.find(f'{_XLSX_NS}f')
+    if value is None or value.text is None:
+        if formula is not None:
+            return '', True
+        return '', False
+    text = value.text.strip()
+    if text in _EXCEL_ERRORS:
+        return text, True
+    if re.fullmatch(r'-?\d+\.0+', text):
+        text = text.split('.')[0]
+    return text, False
+
+
+def _sheet_targets(book):
+    workbook = _xlsx_xml(book, 'xl/workbook.xml')
+    rels = _xlsx_xml(book, 'xl/_rels/workbook.xml.rels')
+    targets = {}
+    for rel in rels:
+        rid = rel.get('Id')
+        target = (rel.get('Target') or '').lstrip('/')
+        if not rid or not target:
+            continue
+        path = target if target.startswith('xl/') else posixpath.normpath('xl/' + target)
+        targets[rid] = path
+    sheets = []
+    for sheet in workbook.findall(f'{_XLSX_NS}sheets/{_XLSX_NS}sheet'):
+        name = sheet.get('name') or ''
+        path = targets.get(sheet.get(f'{_XLSX_REL}id') or '')
+        if path:
+            sheets.append((name, path))
+    if not sheets:
+        raise ValueError('Excelのシートを読み取れませんでした。')
+    return sheets
+
+
+def _drawing_strike_rows(book, sheet_path: str) -> set[int]:
+    rels_path = posixpath.join(posixpath.dirname(sheet_path), '_rels', posixpath.basename(sheet_path) + '.rels')
+    if rels_path not in book.namelist():
+        return set()
+    try:
+        rels = _xlsx_xml(book, rels_path, limit=1_000_000)
+    except ValueError:
+        return set()
+    rows = set()
+    for rel in rels:
+        target = (rel.get('Target') or '')
+        if 'drawing' not in target.lower() and not (rel.get('Type') or '').endswith('/drawing'):
+            continue
+        draw_path = posixpath.normpath(posixpath.join(posixpath.dirname(sheet_path), target))
+        if draw_path not in book.namelist():
+            continue
+        try:
+            root = _xlsx_xml(book, draw_path, limit=2_000_000)
+        except ValueError:
+            continue
+        for anchor in list(root):
+            if not _drawing_anchor_is_line(anchor):
+                continue
+            frm = anchor.find(f'{_XDR_NS}from')
+            if frm is None:
+                continue
+            row_el = frm.find(f'{_XDR_NS}row')
+            if row_el is None or row_el.text is None:
+                continue
+            try:
+                rows.add(int(row_el.text) + 1)
+            except ValueError:
+                continue
+    return rows
+
+
+_LINE_PRESETS = {
+    'line', 'straightConnector1', 'bentConnector2', 'bentConnector3',
+    'bentConnector4', 'bentConnector5', 'curvedConnector2', 'curvedConnector3',
+    'curvedConnector4', 'curvedConnector5',
+}
+
+
+def _drawing_anchor_is_line(anchor) -> bool:
+    if anchor.find(f'{_XDR_NS}pic') is not None:
+        return False
+    if anchor.find(f'{_XDR_NS}cxnSp') is not None:
+        return True
+    shape = anchor.find(f'{_XDR_NS}sp')
+    if shape is None:
+        return False
+    nv = shape.find(f'{_XDR_NS}nvSpPr')
+    if nv is not None:
+        cnv = nv.find(f'{_XDR_NS}cNvPr')
+        name = (cnv.get('name') or '') if cnv is not None else ''
+        if name.startswith('横線'):
+            return True
+    prst = shape.find(f'.//{{http://schemas.openxmlformats.org/drawingml/2006/main}}prstGeom')
+    if prst is not None and (prst.get('prst') or '') in _LINE_PRESETS:
+        return True
+    cust = shape.find(f'.//{{http://schemas.openxmlformats.org/drawingml/2006/main}}custGeom')
+    if cust is None:
+        return False
+    path = cust.find(f'.//{{http://schemas.openxmlformats.org/drawingml/2006/main}}path')
+    if path is None:
+        return False
+    kids = [child.tag.rsplit('}', 1)[-1] for child in list(path)]
+    return kids == ['moveTo', 'lnTo']
+
+
+def _check_import_extent(row, col):
+    if row > MAX_IMPORT_ROWS:
+        raise ValueError(f'Excelの行数は{MAX_IMPORT_ROWS}行までです。')
+    if col > MAX_IMPORT_COLS:
+        raise ValueError(f'Excelの列数は{MAX_IMPORT_COLS}列までです。')
+
+
+def _read_xlsx_sheet(book, sheet_path: str, strings, formats):
+    root = _xlsx_xml(book, sheet_path)
+    cells = {}
+    cell_formats = {}
+    unread = []
+    max_row = 0
+    max_col = 0
+    for cell in root.iter(f'{_XLSX_NS}c'):
+        ref = cell.get('r') or ''
+        if not ref:
+            continue
+        row, col = _row_index(ref), _col_index(ref)
+        if row < 1 or col < 1:
+            continue
+        _check_import_extent(row, col)
+        text, bad = _xlsx_cell_value(cell, strings)
+        cells[(row, col)] = text
+        style_idx = cell.get('s')
+        if style_idx not in (None, ''):
+            try:
+                fmt = formats[int(style_idx)] if int(style_idx) < len(formats) else ''
+            except (TypeError, ValueError):
+                fmt = ''
+            if fmt:
+                cell_formats[(row, col)] = fmt
+        if bad:
+            unread.append({'row': row, 'col': col, 'value': text})
+        max_row = max(max_row, row)
+        max_col = max(max_col, col)
+    merges = root.find(f'{_XLSX_NS}mergeCells')
+    merge_nodes = merges.findall(f'{_XLSX_NS}mergeCell') if merges is not None else []
+    if len(merge_nodes) > MAX_IMPORT_MERGES:
+        raise ValueError(f'Excelの結合セルは{MAX_IMPORT_MERGES}件までです。')
+    parsed_merges = []
+    for merge in merge_nodes:
+        parsed = _parse_merge_ref(merge.get('ref') or '')
+        if not parsed:
+            continue
+        r1, c1, r2, c2 = parsed
+        _check_import_extent(r2, c2)
+        parsed_merges.append(parsed)
+    for r1, c1, r2, c2 in parsed_merges:
+        origin = cells.get((r1, c1), '')
+        origin_fmt = cell_formats.get((r1, c1), '')
+        for r in range(r1, r2 + 1):
+            for c in range(c1, c2 + 1):
+                if (r, c) not in cells or not cells[(r, c)]:
+                    cells[(r, c)] = origin
+                if origin_fmt and (r, c) not in cell_formats:
+                    cell_formats[(r, c)] = origin_fmt
+        max_row = max(max_row, r2)
+        max_col = max(max_col, c2)
+    return {
+        'cells': cells,
+        'formats': cell_formats,
+        'unread': unread,
+        'maxRow': max_row,
+        'maxCol': max_col,
+        'strikeRows': _drawing_strike_rows(book, sheet_path),
+    }
+
+
+def _pick_sheet_meta(sheet_metas, wanted):
+    if wanted not in (None, ''):
+        try:
+            idx = int(wanted)
+        except (TypeError, ValueError):
+            idx = -1
+        if 0 <= idx < len(sheet_metas):
+            return idx, sheet_metas[idx]
+        for i, (name, _path) in enumerate(sheet_metas):
+            if name == str(wanted):
+                return i, sheet_metas[i]
+    for i, (name, _path) in enumerate(sheet_metas):
+        if name == 'サイズ表':
+            return i, sheet_metas[i]
+    return 0, sheet_metas[0]
+
+
+def _load_import_workbook(blob, wanted=None):
+    try:
+        book = zipfile.ZipFile(io.BytesIO(blob), 'r')
+    except (zipfile.BadZipFile, zlib.error, OSError):
+        raise ValueError('Excelファイル（.xlsx）を選んでください。')
+    try:
+        if len(book.infolist()) > 5000 or sum(item.file_size for item in book.infolist()) > 40_000_000:
+            raise ValueError('ファイルが大きすぎます。')
+        strings = _xlsx_strings(book)
+        formats = _xlsx_style_formats(book)
+        sheet_metas = [(name, path) for name, path in _sheet_targets(book) if path in book.namelist()]
+        if not sheet_metas:
+            raise ValueError('Excelのシートを読み取れませんでした。')
+        sheet_index, (sheet_name, sheet_path) = _pick_sheet_meta(sheet_metas, wanted)
+        data = _read_xlsx_sheet(book, sheet_path, strings, formats)
+        data['name'] = sheet_name
+        return [name for name, _path in sheet_metas], sheet_index, data
+    except ValueError:
+        raise
+    except (zipfile.BadZipFile, zlib.error, ET.ParseError, OSError, RuntimeError, KeyError):
+        raise ValueError('Excelファイル（.xlsx）を読めませんでした。')
+    finally:
+        book.close()
+
+
+def _cell(sheet, row, col) -> str:
+    return str(sheet['cells'].get((row, col), '') or '')
+
+
+def _cell_code(sheet, row, col) -> str:
+    text = _cell(sheet, row, col)
+    fmt = (sheet.get('formats') or {}).get((row, col), '')
+    return _zero_pad_format(text, fmt)
+
+
+def _row_values(sheet, row) -> list[str]:
+    width = max(sheet['maxCol'], 1)
+    return [_cell(sheet, row, col) for col in range(1, width + 1)]
+
+
+def _detect_header_row(sheet) -> int:
+    best_row = 1
+    best_score = -1
+    limit = min(max(sheet['maxRow'], 1), 30)
+    known = {
+        'no', 'no.', '顧客名', '顧客', '部署', '部署名', '管理番号', '管理番号のみ',
+        '管理番号＋氏名', '管理番号+氏名', '氏名', '氏名のみ', '名前', '社員番号',
+        '社員コード', '備考', '枚数',
+    }
+    for row in range(1, limit + 1):
+        values = [_header_key(v) for v in _row_values(sheet, row)]
+        filled = [v for v in values if v]
+        if len(filled) < 2:
+            continue
+        score = sum(3 if v.lower() in known or v in known else 0 for v in filled)
+        score += min(len(filled), 8)
+        if _is_native_headers(values):
+            score += 50
+        if score > best_score:
+            best_score = score
+            best_row = row
+    return best_row
+
+
+def _is_native_headers(headers) -> bool:
+    keys = [_header_key(h) for h in headers]
+    while keys and not keys[-1]:
+        keys.pop()
+    if len(keys) < 8:
+        return False
+    if tuple(keys[:6]) != tuple(_header_key(h) for h in _NATIVE_HEAD):
+        return False
+    if tuple(keys[-2:]) != tuple(_header_key(h) for h in _NATIVE_TAIL):
+        return False
+    mid = keys[6:-2]
+    if not mid or len(mid) % 2:
+        return False
+    for i in range(0, len(mid), 2):
+        if not mid[i] or mid[i + 1] != '枚数':
+            return False
+    return True
+
+
+def _guess_role(header: str, native: bool, prev_role: str) -> str:
+    key = _header_key(header)
+    low = key.lower()
+    if not key:
+        return 'skip'
+    if native:
+        if key in ('No.', 'No', '管理番号＋氏名', '管理番号+氏名'):
+            return 'skip'
+        if key == '顧客名':
+            return 'customer'
+        if key == '部署名':
+            return 'department'
+        if key == '管理番号のみ':
+            return 'managementNo'
+        if key == '氏名のみ':
+            return 'name'
+        if key == '社員番号':
+            return 'employeeCode'
+        if key == '備考':
+            return 'note'
+        if key == '枚数':
+            return 'qty'
+        return 'product'
+    aliases = {
+        'customer': ('顧客名', '顧客'),
+        'department': ('部署名', '部署', '所属', '所属部署'),
+        'managementNo': ('管理番号のみ', '管理番号', '管理no', '管理No'),
+        'name': ('氏名のみ', '氏名', '名前', '従業員名'),
+        'employeeCode': ('社員番号', '社員コード', '従業員番号', '従業員コード'),
+        'note': ('備考', '備考欄', 'メモ', '注記'),
+    }
+    for role, names in aliases.items():
+        if key in names or low in {n.lower() for n in names}:
+            return role
+        if role == 'note' and key.startswith('備考'):
+            return role
+    if key in ('No.', 'No', '番号', '管理番号＋氏名', '管理番号+氏名'):
+        return 'skip'
+    if key == '枚数' and prev_role == 'product':
+        return 'qty'
+    return 'product'
+
+
+def _native_mapping(headers) -> list[dict]:
+    mapping = []
+    prod_i = 0
+    for i, header in enumerate(headers):
+        role = _guess_role(header, True, mapping[-1]['role'] if mapping else '')
+        item = {'index': i, 'header': header, 'role': role}
+        if role == 'product':
+            item['productName'] = _clean(header, MAX_PRODUCT_NAME) or f'商品{prod_i + 1}'
+            prod_i += 1
+        mapping.append(item)
+    return mapping
+
+
+def _guess_mapping(headers, native: bool) -> list[dict]:
+    if native:
+        return _native_mapping(headers)
+    mapping = []
+    used = set()
+    unique = {'customer', 'department', 'managementNo', 'name', 'employeeCode', 'note'}
+    for i, header in enumerate(headers):
+        prev = mapping[-1]['role'] if mapping else ''
+        role = _guess_role(header, False, prev)
+        if role in unique:
+            if role in used:
+                role = 'skip'
+            else:
+                used.add(role)
+        item = {'index': i, 'header': header, 'role': role}
+        if role == 'product':
+            item['productName'] = _clean(header, MAX_PRODUCT_NAME) or f'商品{sum(1 for m in mapping if m["role"]=="product") + 1}'
+        mapping.append(item)
+    return mapping
+
+
+def _normalize_mapping(raw, headers) -> list[dict]:
+    guessed = _guess_mapping(headers, _is_native_headers(headers))
+    if not isinstance(raw, list) or not raw:
+        return guessed
+    by_index = {}
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        try:
+            idx = int(item.get('index'))
+        except (TypeError, ValueError):
+            continue
+        role = str(item.get('role') or 'skip')
+        if role not in _IMPORT_ROLES:
+            role = 'skip'
+        entry = {'index': idx, 'header': headers[idx] if 0 <= idx < len(headers) else '', 'role': role}
+        if role == 'product':
+            name = item.get('productName')
+            if name in (None, ''):
+                name = entry['header']
+            entry['productName'] = _clean(name, MAX_PRODUCT_NAME) or f'商品{idx + 1}'
+        by_index[idx] = entry
+    out = []
+    for i, header in enumerate(headers):
+        if i in by_index:
+            item = by_index[i]
+            item['header'] = header
+            out.append(item)
+        else:
+            out.append({'index': i, 'header': header, 'role': 'skip'})
+    return out
+
+
+def _split_size_qty(raw: str):
+    text = _nfkc(raw)
+    if not text:
+        return '', '', False
+    if text in _EXCEL_ERRORS:
+        return '', '', True
+    m = _QTY_PAIR_RE.match(text)
+    if m and m.group('size').strip():
+        return m.group('size').strip(), m.group('qty'), False
+    m = _QTY_SPACE_RE.match(text)
+    if m and not re.fullmatch(r'\d+(?:\.\d+)?', m.group('size')):
+        return m.group('size').strip(), m.group('qty'), False
+    return text, '', False
+
+
+def _head_meta(sheet, header_row: int):
+    title = ''
+    customer = ''
+    site = ''
+    for row in range(1, header_row):
+        values = [_nfkc(v) for v in _row_values(sheet, row) if _nfkc(v)]
+        if not values:
+            continue
+        first = values[0]
+        m = _TITLE_COUNT_RE.match(first)
+        if m and not title:
+            title = m.group(1).strip()
+        elif not title and first not in ('サイズ表',):
+            labeled = _CUSTOMER_LABEL_RE.match(first)
+            if labeled:
+                customer = labeled.group(2).strip()
+            elif first.startswith('拠点') and ('：' in first or ':' in first):
+                site = re.split(r'[:：]', first, 1)[1].strip()
+            elif not title:
+                title = first
+        for val in values:
+            labeled = _CUSTOMER_LABEL_RE.match(val)
+            if labeled and not customer:
+                customer = labeled.group(2).strip()
+            if (val.startswith('拠点：') or val.startswith('拠点:')) and not site:
+                site = re.split(r'[:：]', val, 1)[1].strip()
+    if title:
+        m = _TITLE_COUNT_RE.match(title)
+        if m:
+            title = m.group(1).strip()
+    return title, customer, site
+
+
+def _over_limit_error(products, rows, title, customer) -> str:
+    if len(products) > MAX_PRODUCTS:
+        return f'商品列は{MAX_PRODUCTS}列までです。'
+    stored = _trim_trailing_empty(rows)
+    if len(stored) > MAX_ROWS:
+        return f'行数は{MAX_ROWS}行までです。'
+    checks = [
+        (title, MAX_TITLE, 'シート名'),
+        (customer, MAX_CUSTOMER, '顧客名'),
+    ]
+    for val, limit, label in checks:
+        if len(_nfkc(val)) > limit:
+            return f'{label}は{limit}文字までです。'
+    for i, row in enumerate(stored, start=1):
+        fields = (
+            (row.get('customer'), MAX_CUSTOMER, '顧客名'),
+            (row.get('department'), MAX_DEPARTMENT, '部署'),
+            (row.get('managementNo'), MAX_MANAGEMENT, '管理番号'),
+            (row.get('name'), MAX_NAME, '氏名'),
+            (row.get('employeeCode'), MAX_EMPLOYEE, '社員番号'),
+            (row.get('note'), MAX_NOTE, '備考'),
+        )
+        for val, limit, label in fields:
+            if len(_nfkc(val)) > limit:
+                return f'{i}行目の{label}は{limit}文字までです。'
+        for pi, item in enumerate(row.get('items') or []):
+            if len(_nfkc(item)) > MAX_ITEM:
+                return f'{i}行目の商品サイズは{MAX_ITEM}文字までです。'
+        for pi, qty in enumerate(row.get('qtys') or []):
+            if len(_nfkc(qty)) > MAX_QTY:
+                return f'{i}行目の枚数は{MAX_QTY}文字までです。'
+    for name in products:
+        if len(_nfkc(name)) > MAX_PRODUCT_NAME:
+            return f'商品名は{MAX_PRODUCT_NAME}文字までです。'
+    return ''
+
+
+def _apply_mapping(sheet, header_row: int, mapping: list[dict], native: bool):
+    headers = _row_values(sheet, header_row)
+    products = []
+    product_cols = []
+    qty_for = {}
+    field_cols = {}
+    pending_product = None
+    for item in mapping:
+        idx = item['index']
+        role = item['role']
+        col = idx + 1
+        if role == 'product':
+            name = item.get('productName') or item.get('header') or f'商品{len(products) + 1}'
+            products.append(_clean(name, MAX_PRODUCT_NAME) or f'商品{len(products) + 1}')
+            product_cols.append(col)
+            pending_product = len(products) - 1
+        elif role == 'qty':
+            if pending_product is not None and pending_product not in qty_for:
+                qty_for[pending_product] = col
+            pending_product = None
+        elif role in ('customer', 'department', 'managementNo', 'name', 'employeeCode', 'note'):
+            field_cols[role] = col
+            pending_product = None
+        else:
+            if (
+                pending_product is not None
+                and pending_product not in qty_for
+                and _header_key(item.get('header') or (headers[idx] if idx < len(headers) else '')) == '枚数'
+            ):
+                qty_for[pending_product] = col
+            pending_product = None
+
+    unread = []
+    unread_keys = {(u['row'], u['col']) for u in sheet['unread']}
+    empty_rows = []
+    rows = []
+    last_data = header_row
+    last_row = min(sheet['maxRow'], MAX_IMPORT_ROWS)
+    last_col = min(sheet['maxCol'], MAX_IMPORT_COLS)
+    for row in range(header_row + 1, last_row + 1):
+        values_present = any(_nfkc(_cell(sheet, row, col)) for col in range(1, last_col + 1))
+        mapped = {
+            'customer': _clean(_cell(sheet, row, field_cols['customer']), 10_000) if 'customer' in field_cols else '',
+            'department': _clean(_cell(sheet, row, field_cols['department']), 10_000) if 'department' in field_cols else '',
+            'managementNo': _clean(_cell_code(sheet, row, field_cols['managementNo']), 10_000) if 'managementNo' in field_cols else '',
+            'name': _clean(_cell(sheet, row, field_cols['name']), 10_000) if 'name' in field_cols else '',
+            'employeeCode': _clean(_cell_code(sheet, row, field_cols['employeeCode']), 10_000) if 'employeeCode' in field_cols else '',
+            'note': _clean(_cell(sheet, row, field_cols['note']), 10_000) if 'note' in field_cols else '',
+            'items': [],
+            'qtys': [],
+            'strike': row in sheet['strikeRows'],
+        }
+        for pi, col in enumerate(product_cols):
+            raw = _cell(sheet, row, col)
+            if (row, col) in unread_keys:
+                unread.append({'row': row, 'col': col, 'header': headers[col - 1] if col - 1 < len(headers) else '', 'value': raw})
+                mapped['items'].append('')
+                mapped['qtys'].append('')
+                continue
+            if native or pi in qty_for:
+                size = _clean(raw, 10_000)
+                qty = _clean(_cell(sheet, row, qty_for[pi]), 10_000) if pi in qty_for else ''
+                if pi in qty_for and (row, qty_for[pi]) in unread_keys:
+                    unread.append({
+                        'row': row,
+                        'col': qty_for[pi],
+                        'header': headers[qty_for[pi] - 1] if qty_for[pi] - 1 < len(headers) else '',
+                        'value': _cell(sheet, row, qty_for[pi]),
+                    })
+                    qty = ''
+                mapped['items'].append(size)
+                mapped['qtys'].append(qty)
+            else:
+                size, qty, bad = _split_size_qty(raw)
+                if bad:
+                    unread.append({'row': row, 'col': col, 'header': headers[col - 1] if col - 1 < len(headers) else '', 'value': raw})
+                    mapped['items'].append('')
+                    mapped['qtys'].append('')
+                else:
+                    mapped['items'].append(_clean(size, 10_000))
+                    mapped['qtys'].append(_clean(qty, 10_000))
+        for role, col in field_cols.items():
+            if (row, col) in unread_keys:
+                unread.append({'row': row, 'col': col, 'header': headers[col - 1] if col - 1 < len(headers) else '', 'value': _cell(sheet, row, col)})
+                mapped[role] = ''
+        filled = _is_filled_row(mapped)
+        if not filled:
+            if values_present or row <= sheet['maxRow']:
+                # 見出し以降の空行。末尾の連続空行は後で落とす。
+                empty_rows.append(row)
+            mapped['strike'] = False
+        if filled or values_present or mapped['strike']:
+            last_data = row
+        rows.append(mapped)
+
+    # 見出し直後から最終データ行までを残し、末尾の空行は落とす
+    keep = max(0, last_data - header_row)
+    rows = rows[:keep]
+    empty_rows = [r for r in empty_rows if header_row < r <= last_data]
+    # 途中の空行はサイズ表の空白行として残す
+    if not products:
+        products = []
+    for row in rows:
+        while len(row['items']) < len(products):
+            row['items'].append('')
+        while len(row['qtys']) < len(products):
+            row['qtys'].append('')
+    # シート全体の未読セル（見出し以外）
+    for item in sheet['unread']:
+        if item['row'] <= header_row:
+            continue
+        if not any(u['row'] == item['row'] and u['col'] == item['col'] for u in unread):
+            unread.append({
+                'row': item['row'],
+                'col': item['col'],
+                'header': headers[item['col'] - 1] if 0 < item['col'] <= len(headers) else '',
+                'value': item.get('value') or '',
+            })
+    return products, rows, empty_rows, unread
+
+
+def _build_import_preview(d):
+    blob = _decode_import_blob(d)
+    sheet_names, sheet_index, sheet = _load_import_workbook(blob, d.get('sheet'))
+    header_row = d.get('headerRow')
+    try:
+        header_row = int(header_row) if header_row not in (None, '') else 0
+    except (TypeError, ValueError):
+        header_row = 0
+    if header_row < 1 or header_row > max(sheet['maxRow'], 1):
+        header_row = _detect_header_row(sheet)
+    headers = _row_values(sheet, header_row)
+    native = _is_native_headers(headers)
+    mapping = _normalize_mapping(d.get('mapping'), headers) if d.get('mapping') not in (None, '') else _guess_mapping(headers, native)
+    if native and d.get('mapping') in (None, ''):
+        mapping = _native_mapping(headers)
+        native_apply = True
+    else:
+        native_apply = native and all(
+            (mapping[i]['role'] == _native_mapping(headers)[i]['role'])
+            for i in range(min(len(mapping), len(headers)))
+        )
+    products, rows, empty_rows, unread = _apply_mapping(sheet, header_row, mapping, native_apply)
+    title, customer, site = _head_meta(sheet, header_row)
+    if not customer:
+        for row in rows:
+            if row.get('customer'):
+                customer = row['customer']
+                break
+    if d.get('title') not in (None, ''):
+        title = str(d.get('title'))
+    if 'customer' in d and d.get('customer') is not None and str(d.get('customer')) != '':
+        customer = str(d.get('customer'))
+    filled = sum(1 for row in rows if _is_filled_row(row))
+    limit_error = _over_limit_error(products, rows, title, customer)
+    preview_rows = []
+    for i, row in enumerate(rows[:12]):
+        preview_rows.append({
+            'row': header_row + 1 + i,
+            'customer': row.get('customer') or '',
+            'department': row.get('department') or '',
+            'managementNo': row.get('managementNo') or '',
+            'name': row.get('name') or '',
+            'items': row.get('items') or [],
+            'qtys': row.get('qtys') or [],
+            'employeeCode': row.get('employeeCode') or '',
+            'note': row.get('note') or '',
+            'strike': bool(row.get('strike')),
+        })
+    result = {
+        'native': native,
+        'sheetIndex': sheet_index,
+        'sheetName': sheet['name'],
+        'sheets': sheet_names,
+        'headerRow': header_row,
+        'maxRow': sheet['maxRow'],
+        'headers': headers,
+        'mapping': mapping,
+        'title': title,
+        'customer': customer,
+        'products': products,
+        'rows': rows,
+        'previewRows': preview_rows,
+        'rowCount': filled,
+        'productCount': len(products),
+        'emptyRowCount': len(empty_rows),
+        'emptyRows': empty_rows,
+        'unreadCount': len(unread),
+        'unreadCells': unread[:80],
+        'limitError': limit_error,
+        'roles': [
+            {'id': 'skip', 'label': '使わない'},
+            {'id': 'customer', 'label': '顧客'},
+            {'id': 'department', 'label': '部署'},
+            {'id': 'managementNo', 'label': '管理番号'},
+            {'id': 'name', 'label': '氏名'},
+            {'id': 'employeeCode', 'label': '社員番号'},
+            {'id': 'note', 'label': '備考'},
+            {'id': 'product', 'label': '商品'},
+            {'id': 'qty', 'label': '枚数'},
+        ],
+    }
+    if site:
+        result['site'] = site
+    return result
+
+
+def import_preview(handler, c, d):
+    blocked = _require(handler.user)
+    if blocked:
+        return blocked
+    try:
+        preview = _build_import_preview(d if isinstance(d, dict) else {})
+    except ValueError as e:
+        return 400, {'error': str(e)}
+    # 画面には行全体を返すが、保存は再解析する
+    return 200, preview
+
+
+def prepare_import_save(handler, d):
+    blocked = _require(handler.user)
+    if blocked:
+        return blocked
+    if not isinstance(d, dict):
+        return 400, {'error': '保存内容を確認してください。'}
+    try:
+        preview = _build_import_preview(d)
+    except ValueError as e:
+        return 400, {'error': str(e)}
+    title = _nfkc(d.get('title') if d.get('title') not in (None, '') else preview.get('title'))
+    customer = _nfkc(d.get('customer') if 'customer' in d else preview.get('customer'))
+    if not title:
+        return 400, {'error': 'シート名を入力してください。'}
+    limit_error = _over_limit_error(preview.get('products') or [], preview.get('rows') or [], title, customer)
+    if limit_error:
+        return 400, {'error': limit_error}
+    if not preview.get('rowCount'):
+        return 400, {'error': '取り込める行がありません。'}
+    products = preview.get('products') or []
+    if not products:
+        return 400, {'error': '商品列を割り当ててください。'}
+    payload = {
+        'title': title,
+        'customer': customer,
+        'products': products,
+        'rows': preview.get('rows') or [],
+    }
+    # 既存シートへは上書きしない
+    payload.pop('id', None)
+    return 200, payload
+
+
+def import_save(handler, c, d):
+    prepared = prepare_import_save(handler, d)
+    if prepared[0] != 200:
+        return prepared
+    return save_sheet(handler, c, prepared[1])
