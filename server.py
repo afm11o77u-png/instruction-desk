@@ -1262,7 +1262,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if cancel:
                     return self.reply(200, cleaning_sort.cancel(CLEANING_SORT_DB, user, body.get('id')))
                 if confirm:
-                    return self.reply(200, cleaning_sort.confirm(CLEANING_SORT_DB, user, body.get('customer_id'), RENTAL_DB, STOCK_DB, c, body.get('delivery_date')))
+                    return self.reply(200, cleaning_sort.confirm(CLEANING_SORT_DB, user, body.get('customer_id'), RENTAL_DB, STOCK_DB, c, body.get('delivery_date'), body.get('batches') or body.get('batch')))
                 if group:
                     action=body.get('action')
                     if action=='start':
@@ -1294,7 +1294,9 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     if action=='level':
                         return self.reply(200, cleaning_sort.set_outbound_level(CLEANING_SORT_DB, user, body.get('level'), STOCK_DB))
                     if action=='select':
-                        return self.reply(200, cleaning_sort.select_outbound_customer(CLEANING_SORT_DB, user, body.get('customer_id'), STOCK_DB))
+                        return self.reply(200, cleaning_sort.select_outbound_customer(CLEANING_SORT_DB, user, body.get('customer_id'), STOCK_DB, RENTAL_DB))
+                    if action=='select_batch':
+                        return self.reply(200, cleaning_sort.select_outbound_batch(CLEANING_SORT_DB, user, body, STOCK_DB, RENTAL_DB))
                     if action=='select_site':
                         return self.reply(200, cleaning_sort.select_outbound_site(CLEANING_SORT_DB, user, body.get('site_id'), STOCK_DB, c))
                     if action=='select_department':

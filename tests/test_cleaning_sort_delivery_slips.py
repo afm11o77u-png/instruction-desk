@@ -184,6 +184,19 @@ class CleaningSortDeliverySlipsTest(unittest.TestCase):
         empty = cleaning_sort.delivery_slips(self.sort, self.floor, '2026-12-28')
         self.assertEqual(empty['rows'], [])
 
+    def test_same_customer_same_day_two_batches_make_two_slips(self):
+        first = self.confirm_pair('UNIT001', delivery_date='2026-12-30')
+        cleaning_sort.clear_inbound_customer(self.sort, self.floor)
+        cleaning_sort.select_inbound_customer(self.sort, self.floor, 1, self.stock)
+        item = self.setup_in_use(barcode='UNIT002', wearer_name='着用者B', employee_code='EMP02')
+        self.record('入荷', item['barcode'])
+        self.record('出荷', item['barcode'])
+        second = self.confirm(1, '2026-12-30')
+        listed = cleaning_sort.delivery_slips(self.sort, self.floor, '2026-12-30')
+        ids = [row['confirmation_id'] for row in listed['rows']]
+        self.assertEqual(ids, [first['confirmation']['id'], second['confirmation']['id']])
+        self.assertEqual([row['outbound_count'] for row in listed['rows']], [1, 1])
+
     def test_delivery_slip_detail_uses_confirmation_records(self):
         result = self.confirm_pair('UNIT001', delivery_date='2026-12-30')
         detail = cleaning_sort.delivery_slip_detail(self.sort, self.floor, result['confirmation']['id'])
@@ -218,8 +231,8 @@ class CleaningSortDeliverySlipsTest(unittest.TestCase):
         self.assertIn('id="cs-delivery-print-checked"', html)
         outbound = (ROOT / 'cleaning-sort-outbound.html').read_text(encoding='utf-8')
         self.assertIn('id="cs-delivery-date"', outbound)
-        self.assertLess(outbound.index('id="cs-match-title"'), outbound.index('id="cs-delivery-date"'))
-        self.assertLess(outbound.index('id="cs-delivery-date"'), outbound.index('id="cs-match-rows"'))
+        self.assertLess(outbound.index('id="cs-outbound-compare-title"'), outbound.index('id="cs-delivery-date"'))
+        self.assertLess(outbound.index('id="cs-delivery-date"'), outbound.index('id="cs-confirm"'))
 
 
 class CleaningSortDeliverySlipsHttpTest(unittest.TestCase):

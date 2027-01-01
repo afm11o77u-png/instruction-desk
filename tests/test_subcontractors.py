@@ -246,7 +246,6 @@ class SiteDeliverySlipTest(unittest.TestCase):
         cleaning_sort.clear_inbound_customer(self.sort, self.branch)
         cleaning_sort.select_inbound_customer(self.sort, self.branch, customer_id, self.stock)
         cleaning_sort.clear_outbound_customer(self.sort, self.branch)
-        cleaning_sort.select_outbound_customer(self.sort, self.branch, customer_id, self.stock)
         cleaning_sort.record(self.sort, self.rental, self.stock, self.desk_conn, self.branch, '入荷', barcode)
         cleaning_sort.record(self.sort, self.rental, self.stock, self.desk_conn, self.branch, '出荷', barcode)
 
@@ -276,15 +275,18 @@ class SiteDeliverySlipTest(unittest.TestCase):
         self.assertEqual([(row['site_id'], row['site_name'], row['outbound_count']) for row in factory_a], [('site1', '札幌店', 1)])
         self.assertEqual([(row['site_id'], row['site_name'], row['outbound_count']) for row in factory_b], [('site1b', '函館店', 1)])
         self.assertEqual(branch, [])
-        self.assertEqual(factory_a[0]['confirmation_id'], confirmed['confirmation']['id'])
-        self.assertEqual(factory_b[0]['confirmation_id'], confirmed['confirmation']['id'])
+        self.assertEqual(len(confirmed['confirmations']), 2)
+        confirmed_ids = {item['id'] for item in confirmed['confirmations']}
+        self.assertIn(factory_a[0]['confirmation_id'], confirmed_ids)
+        self.assertIn(factory_b[0]['confirmation_id'], confirmed_ids)
+        self.assertNotEqual(factory_a[0]['confirmation_id'], factory_b[0]['confirmation_id'])
         detail_a = cleaning_sort.delivery_slip_detail(
-            self.sort, self.factory_a, confirmed['confirmation']['id'], self.rental, 'site1'
+            self.sort, self.factory_a, factory_a[0]['confirmation_id'], self.rental, 'site1'
         )
         self.assertEqual([row['barcode'] for row in detail_a['rows']], ['UNIT001', 'UNIT001'])
         with self.assertRaises(ValueError):
             cleaning_sort.delivery_slip_detail(
-                self.sort, self.factory_a, confirmed['confirmation']['id'], self.rental, 'site1b'
+                self.sort, self.factory_a, factory_a[0]['confirmation_id'], self.rental, 'site1b'
             )
 
     def test_own_branch_sees_only_own_sites_and_copy_flag(self):
@@ -314,7 +316,7 @@ class SiteDeliverySlipTest(unittest.TestCase):
         confirmed = self.confirm_customer(1)
         rows = cleaning_sort.delivery_slips(self.sort, self.branch, '2026-12-30', self.rental)['rows']
         self.assertEqual(len(rows), 2)
-        self.assertEqual({row['confirmation_id'] for row in rows}, {confirmed['confirmation']['id']})
+        self.assertEqual({row['confirmation_id'] for row in rows}, {item['id'] for item in confirmed['confirmations']})
         self.assertEqual(sorted(row['site_name'] for row in rows), ['函館店', '札幌店'])
         self.assertEqual(sorted(row['outbound_count'] for row in rows), [1, 1])
 

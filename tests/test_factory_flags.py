@@ -379,7 +379,7 @@ class FactoryFlagsTest(unittest.TestCase):
         self.assertLess(html.index('data-workspace-switch'), html.index('<nav class="cs-nav"'))
         self.assertIn('<h1>工場フラグ</h1>', html)
         self.assertIn('/factory-flags.css?v=20261229_barcode_list', html)
-        self.assertIn('/cleaning-sort.css?v=20270101_cs_switch', html)
+        self.assertIn('/cleaning-sort.css?v=20270101_outbound_lists', html)
         css = (ROOT / 'factory-flags.css').read_text(encoding='utf-8')
         shared = (ROOT / 'cleaning-sort.css').read_text(encoding='utf-8')
         self.assertIn('.ff-heading h1{margin:0 0 10px;font-size:18px;line-height:1.3;letter-spacing:.02em;color:#2c2a27;font-weight:600}', css)
