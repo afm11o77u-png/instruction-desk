@@ -90,8 +90,11 @@ class PlacementTemplateFilesTest(unittest.TestCase):
         self.assertIn('保存していない内容を破棄して閉じますか？', JS)
         self.assertIn('別の画像に差し替えますか？', JS)
         ga = (ROOT / 'general-admin.html').read_text(encoding='utf-8')
-        self.assertIn('/style.css?v=20270101_ui_fonts2', INDEX)
-        self.assertIn('/style.css?v=20270101_ui_fonts2', ga)
+        self.assertIn('/style.css?v=20270101_placement_width', INDEX)
+        self.assertIn('/style.css?v=20270101_placement_width', ga)
+        self.assertIn('/placement.js?v=20270101_placement_width', INDEX)
+        self.assertIn('id="placementeditorwidth"', JS)
+        self.assertIn('id="placementeditorwidthrange"', JS)
 
 
 class PlacementSchemaEditTest(unittest.TestCase):
@@ -379,12 +382,15 @@ class PlacementOverlayEditTest(unittest.TestCase):
     def test_half_pixel_rounding_matches_javascript(self):
         self.assertEqual(placement._js_round(8.5), 9)
         self.assertEqual(placement._js_round(10.5), 11)
-        widths, min_font, max_font = placement._overlay_limits((425, 425))
-        self.assertIn(9, widths)
+        min_width, max_width, min_font, max_font = placement._overlay_limits((425, 425))
+        self.assertLessEqual(min_width, 9)
+        self.assertGreaterEqual(max_width, 9)
         self.assertEqual(max_font, 102)
-        widths420, min420, _ = placement._overlay_limits((420, 420))
-        self.assertEqual(min420, 10)
-        self.assertIn(placement._js_round(8 * 1.05), widths420)
+        min420, max420, min_font420, _ = placement._overlay_limits((420, 420))
+        self.assertEqual(min_font420, 10)
+        self.assertLessEqual(min420, placement._js_round(8 * 1.05))
+        self.assertGreaterEqual(max420, placement._js_round(8 * 1.05))
+        self.assertGreaterEqual(max_width, placement._js_round(20 * 1.0625))
         with _connect(self.db) as c:
             status, created = placement.create(
                 _handler(),
@@ -411,6 +417,97 @@ class PlacementOverlayEditTest(unittest.TestCase):
             c.commit()
         self.assertEqual(status, 200)
         self.assertTrue(saved['hasEdit'])
+
+    def test_width_range_and_legacy_overlay(self):
+        created = self._create()
+        overlay_ok = {
+            'shapes': [
+                {'id': 'a', 'type': 'line', 'dash': False, 'color': '#cc0000', 'width': 1, 'x1': 1, 'y1': 1, 'x2': 8, 'y2': 8},
+                {'id': 'b', 'type': 'rect', 'dash': True, 'color': '#1a4db3', 'width': 20, 'x1': 1, 'y1': 1, 'x2': 8, 'y2': 8},
+                {'id': 'c', 'type': 'ellipse', 'dash': False, 'color': '#000000', 'width': 7, 'x1': 1, 'y1': 1, 'x2': 8, 'y2': 8},
+            ]
+        }
+        with _connect(self.db) as c:
+            status, saved = placement.save_overlay(
+                _handler(),
+                c,
+                dict(
+                    id=created['id'],
+                    version=created['version'],
+                    filename='placement-edit.png',
+                    data=_png_b64((9, 9, 9)),
+                    overlay=overlay_ok,
+                ),
+            )
+            c.commit()
+        self.assertEqual(status, 200)
+        self.assertEqual([s['width'] for s in saved['overlay']['shapes']], [1, 20, 7])
+        with _connect(self.db) as c:
+            for bad in (0, 21, 4.5):
+                with self.assertRaises(ValueError):
+                    placement.save_overlay(
+                        _handler(),
+                        c,
+                        dict(
+                            id=saved['id'],
+                            version=saved['version'],
+                            filename='placement-edit.png',
+                            data=_png_b64((8, 8, 8)),
+                            overlay={'shapes': [{'id': 'x', 'type': 'arrow', 'dash': False, 'color': '#cc0000', 'width': bad, 'x1': 0, 'y1': 0, 'x2': 4, 'y2': 4}]},
+                        ),
+                    )
+        with _connect(self.db) as c:
+            status, created_large = placement.create(
+                _handler(),
+                c,
+                dict(customer='会社A', part='袖', filename='large.png', data=_png_b64((20, 30, 40), (1200, 1440))),
+            )
+            c.commit()
+        self.assertEqual(status, 200)
+        min_width, max_width, _, _ = placement._overlay_limits((1200, 1440))
+        self.assertEqual(min_width, 1)
+        self.assertEqual(max_width, 60)
+        with _connect(self.db) as c:
+            status, saved_large = placement.save_overlay(
+                _handler(),
+                c,
+                dict(
+                    id=created_large['id'],
+                    version=created_large['version'],
+                    filename='placement-edit.png',
+                    data=_png_b64((50, 60, 70), (1200, 1440)),
+                    overlay={'shapes': [
+                        {'id': 'legacy', 'type': 'rect', 'dash': False, 'color': '#cc0000', 'width': 4, 'x1': 10, 'y1': 10, 'x2': 80, 'y2': 80},
+                        {'id': 'scaled', 'type': 'arrow', 'dash': True, 'color': '#1a4db3', 'width': 21, 'x1': 0, 'y1': 0, 'x2': 40, 'y2': 10},
+                    ]},
+                ),
+            )
+            c.commit()
+            _, loaded = placement.get(_handler(), c, created_large['id'])
+        self.assertEqual(status, 200)
+        self.assertEqual(saved_large['overlay']['shapes'][0]['width'], 4)
+        self.assertEqual(loaded['overlay']['shapes'][1]['width'], 21)
+        with _connect(self.db) as c:
+            with self.assertRaises(ValueError):
+                placement.save_overlay(
+                    _handler(),
+                    c,
+                    dict(
+                        id=saved_large['id'],
+                        version=saved_large['version'],
+                        filename='placement-edit.png',
+                        data=_png_b64((1, 2, 3), (1200, 1440)),
+                        overlay={'shapes': [{'id': 'x', 'type': 'line', 'dash': False, 'color': '#cc0000', 'width': 61, 'x1': 0, 'y1': 0, 'x2': 4, 'y2': 4}]},
+                    ),
+                )
+        parsed = placement._parse_overlay(
+            json.dumps({'shapes': [
+                {'id': 'a', 'type': 'line', 'dash': False, 'color': '#cc0000', 'width': 2, 'x1': 0, 'y1': 0, 'x2': 4, 'y2': 4},
+                {'id': 'b', 'type': 'rect', 'dash': True, 'color': '#000000', 'width': 8, 'x1': 1, 'y1': 1, 'x2': 5, 'y2': 5},
+            ]}),
+            image_size=(1200, 1440),
+        )
+        self.assertEqual([s['width'] for s in parsed['shapes']], [2, 8])
 
     def test_jpeg_edit_save_accepted(self):
         created = self._create()

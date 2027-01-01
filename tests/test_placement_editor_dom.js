@@ -108,6 +108,61 @@ function testSampleButtonAndEditorTools() {
   const logical = window.placementEditorShapesToLogical([{ type: 'text', width: 12, fontSize: 72, text: 'あ' }])
   assert.strictEqual(logical[0].width, 4)
   assert.strictEqual(logical[0].fontSize, 24)
+  assert.strictEqual(window.placementEditorPixelWidth(7), 21)
+  assert.strictEqual(window.placementEditorLogicalWidth(21), 7)
+  assert.strictEqual(window.placementEditorLogicalWidth(4), 4)
+  assert.strictEqual(window.placementEditorWidth(0), 1)
+  assert.strictEqual(window.placementEditorWidth(21), 20)
+}
+
+function testSelectedShapeWidth() {
+  const window = setup()
+  const doc = window.document
+  window.ensurePlacementEditorDialog()
+  window.bindPlacementEditorForTest({
+    item: { id: 1, hasEdit: false },
+    image: { naturalWidth: 400, naturalHeight: 480 },
+    shapes: [{ id: 's1', type: 'rect', dash: false, color: '#cc0000', width: 4, x1: 10, y1: 10, x2: 40, y2: 40 }],
+    initialShapes: [{ id: 's1', type: 'rect', dash: false, color: '#cc0000', width: 4, x1: 10, y1: 10, x2: 40, y2: 40 }],
+    undo: [],
+    redo: [],
+    tool: 'select',
+    dash: false,
+    color: '#cc0000',
+    width: 4,
+    font: 'Yu Gothic',
+    fontSize: 24,
+    selectedId: 's1',
+  })
+  assert.strictEqual(doc.getElementById('placementeditorwidth').value, '4')
+  assert.strictEqual(doc.getElementById('placementeditorwidthrange').value, '4')
+  window.setPlacementEditorWidth(11)
+  assert.strictEqual(window.placementEditorState().shapes[0].width, 11)
+  assert.strictEqual(doc.getElementById('placementeditorwidth').value, '11')
+  window.undoPlacementEditor()
+  assert.strictEqual(window.placementEditorState().shapes[0].width, 4)
+  window.bindPlacementEditorForTest({
+    item: { id: 1, hasEdit: false },
+    image: { naturalWidth: 400, naturalHeight: 480 },
+    shapes: [{ id: 's1', type: 'arrow', dash: true, color: '#cc0000', width: 6, x1: 10, y1: 10, x2: 40, y2: 40 }],
+    undo: [],
+    redo: [],
+    tool: 'select',
+    dash: false,
+    color: '#cc0000',
+    width: 4,
+    font: 'Yu Gothic',
+    fontSize: 24,
+    selectedId: 's1',
+  })
+  assert.strictEqual(doc.getElementById('placementeditorwidth').value, '6')
+  doc.querySelector('[data-editor-width="8"]').click()
+  assert.strictEqual(window.placementEditorState().shapes[0].width, 8)
+  window.placementEditorState().selectedId = null
+  window.setPlacementEditorWidth(13)
+  assert.strictEqual(window.placementEditorState().width, 13)
+  assert.strictEqual(window.placementEditorState().shapes[0].width, 8)
+  assert.strictEqual(doc.getElementById('placementeditorwidthrange').value, '13')
 }
 
 function testCloseConfirmWhenDirty() {
@@ -139,4 +194,5 @@ function testCloseConfirmWhenDirty() {
 
 testSampleButtonAndEditorTools()
 testCloseConfirmWhenDirty()
+testSelectedShapeWidth()
 console.log('ok')

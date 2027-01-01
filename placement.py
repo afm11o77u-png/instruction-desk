@@ -354,7 +354,8 @@ def get(handler, c, pid):
 
 OVERLAY_TYPES=('line','arrow','rect','ellipse','text')
 OVERLAY_COLORS=('#cc0000','#1a4db3','#000000')
-OVERLAY_WIDTHS=(2,4,8)
+OVERLAY_WIDTH_MIN=1
+OVERLAY_WIDTH_MAX=20
 OVERLAY_FONTS=('Yu Gothic','Meiryo','MS Gothic','MS Mincho','BIZ UDGothic')
 OVERLAY_MAX=200
 OVERLAY_REF=400
@@ -370,13 +371,17 @@ def _overlay_scale(width, height):
 def _overlay_limits(image_size=None):
     width, height = image_size or (OVERLAY_REF, 480)
     scale=_overlay_scale(width, height)
-    widths=tuple(sorted(set(OVERLAY_WIDTHS + tuple(max(1, _js_round(w*scale)) for w in OVERLAY_WIDTHS))))
+    min_width=max(1, _js_round(OVERLAY_WIDTH_MIN*scale))
+    max_width=max(min_width, _js_round(OVERLAY_WIDTH_MAX*scale))
+    # 画面上の論理サイズ（1〜20）と旧データ（2/4/8）も受け付ける
+    min_width=min(min_width, OVERLAY_WIDTH_MIN)
+    max_width=max(max_width, OVERLAY_WIDTH_MAX)
     min_font=max(1, _js_round(10*scale))
     max_font=max(min_font, _js_round(96*scale))
     # 画面上の論理サイズ（10〜96）も受け付ける
     min_font=min(min_font, 10)
     max_font=max(max_font, 96)
-    return widths, min_font, max_font
+    return min_width, max_width, min_font, max_font
 
 def _num(value, label):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -408,8 +413,8 @@ def _parse_overlay(raw, required=True, image_size=None):
         color=shape.get('color') or '#cc0000'
         if color not in OVERLAY_COLORS: raise ValueError('図形の色を確認してください。')
         width=shape.get('width', 4)
-        allowed_widths, min_font, max_font=_overlay_limits(image_size)
-        if width not in allowed_widths: raise ValueError('線の太さを確認してください。')
+        min_width, max_width, min_font, max_font=_overlay_limits(image_size)
+        if type(width) is not int or width<min_width or width>max_width: raise ValueError('線の太さを確認してください。')
         item={
             'id': str(shape.get('id') or f's{i+1}')[:40],
             'type': kind,
