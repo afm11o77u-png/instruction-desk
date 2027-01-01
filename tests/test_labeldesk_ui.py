@@ -48,6 +48,19 @@ class LabelDeskUiWiringTest(unittest.TestCase):
         self.assertIn('labelwebbarcodeform', ACCOUNT)
         self.assertIn("path == '/api/address-labels/web-barcode'", SERVER)
 
+    def test_barcode_permissions_match_legacy_address_api(self):
+        web = SERVER[SERVER.index("path == '/api/address-labels/web-barcode'") : SERVER.index("path == '/api/address-labels/barcode'")]
+        legacy = SERVER[SERVER.index("path == '/api/address-labels/barcode'") : SERVER.index("path=='/api/label-sets'")]
+        role_check = "if self.user['role'] not in ('owner', 'floor', 'floor2', 'floor3'):"
+        self.assertIn(role_check, web)
+        self.assertIn(role_check, legacy)
+        self.assertNotIn("_flag(self.user, 'manage')", web)
+        self.assertNotIn("currentUser.manage", ACCOUNT[ACCOUNT.index('labelBarcodeAllowed'):ACCOUNT.index('labelTicketLegacyBarcodeForm')])
+        self.assertIn("const labelBarcodeAllowed=['owner','floor','floor2','floor3'].includes(role);", ACCOUNT)
+        self.assertNotIn("labelBarcodeAllowed=['owner','floor','floor2','floor3'].includes(role)||!!currentUser.manage", ACCOUNT)
+        self.assertIn("labelWebBarcodeForm.hidden=!labelBarcodeAllowed", ACCOUNT)
+        self.assertIn("labelBarcodeForm.hidden=!labelBarcodeAllowed", ACCOUNT)
+
     def test_pattern_order_and_header_apply(self):
         pattern = INDEX[INDEX.index('id="labelpatternbox"') : INDEX.index('id="labelprint"')]
         self.assertLess(pattern.index('value="3"'), pattern.index('value="4"'))
@@ -68,7 +81,7 @@ class LabelDeskUiWiringTest(unittest.TestCase):
     def test_cache_busted(self):
         self.assertIn('src="/sheet.js?v=20270101_labeldesk_ui"', INDEX)
         self.assertIn('href="/style.css?v=20270101_labeldesk_ui"', INDEX)
-        self.assertIn('src="/account.js?v=20270101_labeldesk_ui"', INDEX)
+        self.assertIn('src="/account.js?v=20270101_labeldesk_perm"', INDEX)
 
     def test_syntax(self):
         for name in ('sheet.js', 'account.js', 'label_paste.js'):

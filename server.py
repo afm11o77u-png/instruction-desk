@@ -2265,7 +2265,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             with connect() as c: result=templates.handle(self,c,path)
             return self.reply(*result)
         if path == '/api/address-labels/web-barcode':
-            if self.user['role'] not in ('owner', 'floor', 'floor2', 'floor3') and not _flag(self.user, 'manage'):
+            if self.user['role'] not in ('owner', 'floor', 'floor2', 'floor3'):
                 return self.reply(403, {'error': 'バーコードで宛名を作成する権限がありません。'})
             from urllib.parse import parse_qs, urlparse
             import unicodedata
@@ -2288,7 +2288,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             if not found:
                 return self.reply(404, {'error': 'このバーコードの指示書が見つかりません。'})
             # 現場2・現場3は指示書一覧を見られないが、宛名バーコードと同じ権限で宛名項目だけ返す。
-            if self.user['role'] not in ('floor2', 'floor3') and not can_access(self.user, found) and not _flag(self.user, 'manage'):
+            if self.user['role'] not in ('floor2', 'floor3') and not can_access(self.user, found):
                 return self.reply(404, {'error': 'このバーコードの指示書が見つかりません。'})
             return self.reply(200, {
                 'found': True,
