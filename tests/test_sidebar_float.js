@@ -53,14 +53,15 @@ function memoryStorage(store) {
   }
 }
 
-function makePipWindow(parentWindow, options) {
+function makePipWindow(parentWindow, options, extras = {}) {
   const pipDoc = parentWindow.document.implementation.createHTMLDocument('pip')
   const listeners = {}
   const pip = {
     document: pipDoc,
     closed: false,
-    innerWidth: (options && options.width) || 260,
-    innerHeight: (options && options.height) || 520,
+    innerWidth: extras.pipWidth || (options && options.width) || 260,
+    innerHeight: extras.pipHeight || (options && options.height) || 520,
+    resizeCalls: [],
     addEventListener(type, fn) {
       (listeners[type] || (listeners[type] = [])).push(fn)
     },
@@ -77,6 +78,12 @@ function makePipWindow(parentWindow, options) {
       this.dispatchEvent(new parentWindow.Event('pagehide'))
     },
     focus() {},
+    resizeTo(width, height) {
+      this.resizeCalls.push({ width, height })
+      if (extras.pipResizeFail) throw new Error('resize failed')
+      this.innerWidth = width
+      this.innerHeight = height
+    },
   }
   return pip
 }
@@ -103,7 +110,7 @@ async function boot(user, url, store = new Map(), extras = {}) {
           requestWindow(options) {
             pipCalls.push(options)
             if (extras.pipFail) return Promise.reject(new Error('pip failed'))
-            const pip = makePipWindow(window, options)
+            const pip = makePipWindow(window, options, extras)
             window.__pipWindow = pip
             return Promise.resolve(pip)
           },
@@ -447,7 +454,7 @@ async function bootStatic(html, store = new Map(), extras = {}) {
           requestWindow(options) {
             pipCalls.push(options)
             if (extras.pipFail) return Promise.reject(new Error('pip failed'))
-            const pip = makePipWindow(window, options)
+            const pip = makePipWindow(window, options, extras)
             window.__pipWindow = pip
             return Promise.resolve(pip)
           },
@@ -464,8 +471,8 @@ async function bootStatic(html, store = new Map(), extras = {}) {
 async function testEstimatesAndGeneralAdmin() {
   const estimates = fs.readFileSync(path.join(ROOT, 'estimates.html'), 'utf8')
   const admin = fs.readFileSync(path.join(ROOT, 'general-admin.html'), 'utf8')
-  assert.ok(estimates.includes('/desk-sidebar-float.js?v=20270101_sidebar_pip2'))
-  assert.ok(admin.includes('/desk-sidebar-float.js?v=20270101_sidebar_pip2'))
+  assert.ok(estimates.includes('/desk-sidebar-float.js?v=20270101_sidebar_pip3'))
+  assert.ok(admin.includes('/desk-sidebar-float.js?v=20270101_sidebar_pip3'))
 
   const est = await bootStatic(estimates)
   const estMenu = est.window.document.querySelector('aside.est-sidebar')
@@ -515,6 +522,9 @@ async function testPipOpensOnFirstDetach() {
   detach.click()
   await waitFor(() => window.__pipWindow && window.__pipWindow.document.querySelector('body > aside'), '1回押すと小窓が開くこと')
   assert.strictEqual(pipCalls.length, 1)
+  assert.ok(pipCalls[0].width > 0)
+  assert.ok(pipCalls[0].height > 0)
+  assert.strictEqual(pipCalls[0].preferInitialWindowPlacement, undefined)
   assert.strictEqual([...window.document.body.children].some((node) => node.tagName === 'ASIDE'), false)
   assert.strictEqual(window.document.body.classList.contains('sidebar-floating'), true)
   assert.ok(window.__pipWindow.document.querySelector('link[href*="sidebar-cards.css"]') || window.__pipWindow.document.querySelector('style[data-sidebar-pip-styles]'))
@@ -581,9 +591,10 @@ async function testPipMoveClickCloseAndSize() {
   assert.strictEqual(first.window.document.getElementById('sidebar-detach').hidden, false)
 
   first.window.document.getElementById('sidebar-detach').click()
-  await waitFor(() => first.pipCalls.length === 2, '保存した大きさで再度開くこと')
-  assert.strictEqual(first.pipCalls[1].width, 312)
-  assert.strictEqual(first.pipCalls[1].height, 444)
+  await waitFor(() => first.pipCalls.length === 2, '2回目も小窓が開くこと')
+  assert.strictEqual(first.pipCalls[1].width, undefined)
+  assert.strictEqual(first.pipCalls[1].height, undefined)
+  assert.strictEqual(first.pipCalls[1].preferInitialWindowPlacement, false)
   first.window.__pipWindow.close()
   await waitFor(() => {
     const node = first.window.document.querySelector('body > aside')
@@ -633,6 +644,7 @@ async function testPipEstimatesAndReloadStaysFloating() {
   assert.ok(est.window.__pipWindow.document.querySelector('#est-list'))
   assert.strictEqual(est.pipCalls[0].width, 300)
   assert.strictEqual(est.pipCalls[0].height, 480)
+  assert.strictEqual(est.pipCalls[0].preferInitialWindowPlacement, undefined)
   est.window.__pipWindow.close()
   await waitFor(() => {
     const node = est.window.document.querySelector('aside.est-sidebar')
@@ -656,6 +668,78 @@ async function testPipEstimatesOpensOnFirstDetach() {
   assert.strictEqual(est.window.document.body.classList.contains('sidebar-floating'), false)
 }
 
+async function testPipRemembersPlacementAfterFirstOpen() {
+  const store = new Map()
+  const first = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=desk', store, { pip: true })
+  first.window.document.getElementById('sidebar-detach').click()
+  await waitFor(() => first.window.__pipWindow && first.window.__pipWindow.document.querySelector('body > aside'), '初回は小窓が開くこと')
+  assert.ok(first.pipCalls[0].width > 0)
+  assert.ok(first.pipCalls[0].height > 0)
+  assert.strictEqual(first.pipCalls[0].preferInitialWindowPlacement, undefined)
+  assert.strictEqual(store.get('deskSidebarPipOpened'), '1')
+  first.window.__pipWindow.close()
+  await waitFor(() => {
+    const node = first.window.document.querySelector('body > aside')
+    return node && node.ownerDocument === first.window.document
+  }, '初回の小窓を閉じるとメニューが戻ること')
+
+  first.window.document.getElementById('sidebar-detach').click()
+  await waitFor(() => first.pipCalls.length === 2 && first.window.__pipWindow && first.window.__pipWindow.document.querySelector('body > aside'), '2回目も小窓が開くこと')
+  assert.strictEqual(first.pipCalls[1].width, undefined)
+  assert.strictEqual(first.pipCalls[1].height, undefined)
+  assert.strictEqual(first.pipCalls[1].preferInitialWindowPlacement, false)
+  assert.deepStrictEqual(Object.keys(first.pipCalls[1]), ['preferInitialWindowPlacement'])
+  first.window.__pipWindow.close()
+  await waitFor(() => {
+    const node = first.window.document.querySelector('body > aside')
+    return node && node.ownerDocument === first.window.document
+  }, '2回目の小窓を閉じるとメニューが戻ること')
+
+  const second = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=info', store, { pip: true })
+  second.window.document.getElementById('sidebar-detach').click()
+  await waitFor(() => second.window.__pipWindow && second.window.__pipWindow.document.querySelector('body > aside'), '再読み込み後も前回位置で開くこと')
+  assert.strictEqual(second.pipCalls[0].width, undefined)
+  assert.strictEqual(second.pipCalls[0].height, undefined)
+  assert.strictEqual(second.pipCalls[0].preferInitialWindowPlacement, false)
+  assert.deepStrictEqual(Object.keys(second.pipCalls[0]), ['preferInitialWindowPlacement'])
+}
+
+async function testPipTinyWindowRestoresSavedSize() {
+  const store = new Map()
+  store.set('deskSidebarPipOpened', '1')
+  store.set('deskSidebarPip', JSON.stringify({ width: 312, height: 444 }))
+  const { window, pipCalls } = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=desk', store, {
+    pip: true,
+    pipWidth: 80,
+    pipHeight: 90,
+  })
+  window.document.getElementById('sidebar-detach').click()
+  await waitFor(() => window.__pipWindow && window.__pipWindow.document.querySelector('body > aside'), '極端に小さい小窓でも開くこと')
+  assert.strictEqual(pipCalls[0].width, undefined)
+  assert.strictEqual(pipCalls[0].height, undefined)
+  assert.strictEqual(pipCalls[0].preferInitialWindowPlacement, false)
+  assert.strictEqual(window.__pipWindow.resizeCalls.length, 1)
+  assert.strictEqual(window.__pipWindow.resizeCalls[0].width, 312)
+  assert.strictEqual(window.__pipWindow.resizeCalls[0].height, 444)
+  assert.strictEqual(window.__pipWindow.innerWidth, 312)
+  assert.strictEqual(window.__pipWindow.innerHeight, 444)
+}
+
+async function testPipTinyWindowIgnoresResizeFailure() {
+  const store = new Map()
+  store.set('deskSidebarPipOpened', '1')
+  store.set('deskSidebarPip', JSON.stringify({ width: 300, height: 480 }))
+  const { window } = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=desk', store, {
+    pip: true,
+    pipWidth: 120,
+    pipHeight: 520,
+    pipResizeFail: true,
+  })
+  window.document.getElementById('sidebar-detach').click()
+  await waitFor(() => window.__pipWindow && window.__pipWindow.document.querySelector('body > aside'), 'resizeTo が失敗しても小窓は開くこと')
+  assert.strictEqual(window.document.body.classList.contains('sidebar-floating'), true)
+}
+
 async function testCollapsedDoesNotHideFloatingMenu() {
   const store = new Map()
   store.set('deskSidebarCollapsed', '1')
@@ -670,7 +754,7 @@ async function testCollapsedDoesNotHideFloatingMenu() {
 }
 
 ;(async () => {
-  assert.ok(INDEX.includes('/desk-sidebar-float.js?v=20270101_sidebar_pip2'))
+  assert.ok(INDEX.includes('/desk-sidebar-float.js?v=20270101_sidebar_pip3'))
   assert.ok(INDEX.includes('/desk-sidebar-float.css?v=20270101_sidebar_pip1'))
   assert.ok(INDEX.includes('/sidebar-cards.css?v=20270101_sidebar_white'))
   assert.ok(fs.readFileSync(path.join(ROOT, 'desk-sidebar-float.css'), 'utf8').includes('@media print'))
@@ -702,6 +786,9 @@ async function testCollapsedDoesNotHideFloatingMenu() {
   await testPipPickingSortOpensModal()
   await testPipEstimatesAndReloadStaysFloating()
   await testPipEstimatesOpensOnFirstDetach()
+  await testPipRemembersPlacementAfterFirstOpen()
+  await testPipTinyWindowRestoresSavedSize()
+  await testPipTinyWindowIgnoresResizeFailure()
   console.log('ok')
   process.exit(0)
 })().catch((err) => {

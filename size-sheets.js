@@ -275,6 +275,8 @@ function ssMount(){
       <button type="button" id="sscopy">表をコピー</button>
       <span class="sssep"></span>
       <button type="button" id="ssxlsx">Excel出力</button>
+      <button type="button" id="ssimport" class="ss-quiet" title="Excelファイルから新しいサイズ表を作ります">Excelから取り込む</button>
+      <input id="ssimportfile" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
       <span class="ss-pad-ctrl" title="現場セット用印刷の行の上下余白を1px単位で調整します（数値クリックで標準4pxに戻る）">
         印刷行高
         <button type="button" id="sspaddown" aria-label="印刷行高を狭くする">－</button>
@@ -417,6 +419,8 @@ function ssMount(){
   $('#ssreplace').onclick=ssReplaceTextInSelection;
   $('#sscopy').onclick=ssCopyAll;
   $('#ssxlsx').onclick=ssExportXlsx;
+  $('#ssimport').onclick=()=>{const inp=$('#ssimportfile');if(inp){inp.value='';inp.click()}};
+  $('#ssimportfile').onchange=ssOnImportFile;
   $('#sspaddown').onclick=()=>ssSetPrintPad(ssPrintPad-1);
   $('#sspadup').onclick=()=>ssSetPrintPad(ssPrintPad+1);
   $('#sspadval').onclick=()=>ssSetPrintPad(PRINT_PAD_DEFAULT);
@@ -2169,6 +2173,231 @@ function ssExportLabelCsv(){
   a.download=`${safe}_統合ネームラベル.csv`;
   document.body.append(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),5000);
+}
+
+const SS_IMPORT_MAX_BYTES=8000000;
+let ssImportState=null;
+
+function ssShowDialog(dlg){
+  if(!dlg)return;
+  if(typeof dlg.showModal==='function')dlg.showModal();
+  else dlg.setAttribute('open','');
+}
+
+function ssHideDialog(dlg){
+  if(!dlg)return;
+  if(typeof dlg.close==='function')dlg.close();
+  else dlg.removeAttribute('open');
+}
+
+function ssEnsureImportDialog(){
+  if(document.getElementById('ssimportdialog'))return;
+  const dlg=document.createElement('dialog');
+  dlg.id='ssimportdialog';
+  dlg.innerHTML=`
+    <div class="dialoghead">
+      <h2>Excelから取り込む</h2>
+      <button type="button" class="quiet" id="ssimportclose">閉じる ×</button>
+    </div>
+    <div class="ss-import-body">
+      <div class="ss-import-fields">
+        <label>シート名 <input type="text" id="ssimporttitle" maxlength="120"></label>
+        <label>顧客名 <input type="text" id="ssimportcustomer" maxlength="100"></label>
+        <label>シート <select id="ssimportsheet" aria-label="取り込むシート"></select></label>
+        <label>見出し行 <input type="number" id="ssimportheader" min="1" max="200"></label>
+      </div>
+      <div id="ssimportmapwrap" hidden>
+        <table id="ssimportmap"><thead><tr><th>列</th><th>見出し</th><th>割当</th></tr></thead><tbody></tbody></table>
+      </div>
+      <p id="ssimportsummary"></p>
+      <p id="ssimporterror" role="alert"></p>
+      <div class="ss-import-preview" id="ssimportpreview"></div>
+      <div class="ss-import-actions">
+        <button type="button" class="primary" id="ssimportsave">新しいサイズ表として保存</button>
+      </div>
+    </div>
+  `;
+  document.body.append(dlg);
+  $('#ssimportclose').onclick=()=>{if(dlg.open||dlg.hasAttribute('open'))ssHideDialog(dlg)};
+  $('#ssimportsave').onclick=ssSaveImportedSheet;
+  $('#ssimportheader').onchange=()=>ssReloadImportPreview({headerRow:Number($('#ssimportheader').value)||1,resetMap:true});
+  $('#ssimportsheet').onchange=()=>ssReloadImportPreview({sheet:Number($('#ssimportsheet').value)||0,resetMap:true,headerRow:0});
+  $('#ssimporttitle').oninput=()=>{if(ssImportState)ssImportState.title=$('#ssimporttitle').value};
+  $('#ssimportcustomer').oninput=()=>{if(ssImportState)ssImportState.customer=$('#ssimportcustomer').value};
+}
+
+function ssBytesToB64(bytes){
+  let binary='';
+  const chunk=0x8000;
+  for(let i=0;i<bytes.length;i+=chunk){
+    binary+=String.fromCharCode.apply(null,bytes.subarray(i,i+chunk));
+  }
+  return btoa(binary);
+}
+
+function ssReadFileBytes(file){
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onerror=()=>reject(Error('ファイルを読めませんでした。'));
+    reader.onload=()=>resolve(new Uint8Array(reader.result));
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+function ssImportColLetter(idx){
+  let n=idx+1,s='';
+  while(n){const r=(n-1)%26;s=String.fromCharCode(65+r)+s;n=Math.floor((n-1)/26)}
+  return s;
+}
+
+function ssCurrentImportMapping(){
+  if(!ssImportState)return [];
+  const rows=[...document.querySelectorAll('#ssimportmap tbody tr')];
+  if(!rows.length)return ssImportState.mapping||[];
+  return rows.map(tr=>{
+    const idx=Number(tr.dataset.idx);
+    const role=(tr.querySelector('select')||{}).value||'skip';
+    const item={index:idx,role,header:(ssImportState.headers||[])[idx]||''};
+    if(role==='product')item.productName=item.header||`商品${idx+1}`;
+    return item;
+  });
+}
+
+function ssRenderImportDialog(preview){
+  ssEnsureImportDialog();
+  const dlg=$('#ssimportdialog');
+  $('#ssimporttitle').value=preview.title||ssImportState.title||'';
+  $('#ssimportcustomer').value=preview.customer||ssImportState.customer||'';
+  $('#ssimportheader').value=String(preview.headerRow||1);
+  $('#ssimportheader').max=String(Math.max(preview.maxRow||1,1));
+  const sheetSel=$('#ssimportsheet');
+  const sheets=preview.sheets||[];
+  sheetSel.innerHTML=sheets.map((name,i)=>`<option value="${i}">${ssEsc(name||('シート'+(i+1)))}</option>`).join('');
+  sheetSel.value=String(preview.sheetIndex||0);
+  sheetSel.parentElement.hidden=sheets.length<2;
+  const mapWrap=$('#ssimportmapwrap');
+  const native=!!preview.native;
+  mapWrap.hidden=native;
+  const tbody=$('#ssimportmap tbody');
+  const roles=preview.roles||[];
+  tbody.innerHTML=(preview.mapping||[]).map(item=>{
+    const opts=roles.map(r=>`<option value="${ssEsc(r.id)}"${r.id===item.role?' selected':''}>${ssEsc(r.label)}</option>`).join('');
+    return `<tr data-idx="${item.index}"><td>${ssImportColLetter(item.index)}</td><td>${ssEsc(item.header||'')}</td><td><select aria-label="${ssImportColLetter(item.index)}列の割当">${opts}</select></td></tr>`;
+  }).join('');
+  tbody.querySelectorAll('select').forEach(sel=>{
+    sel.onchange=()=>ssReloadImportPreview({mapping:ssCurrentImportMapping()});
+  });
+  const empty=(preview.emptyRows||[]);
+  const unread=(preview.unreadCells||[]);
+  const emptyTxt=empty.length?`空行 ${preview.emptyRowCount}（${empty.slice(0,20).join('・')}${empty.length>20?'…':''}行）`:'空行 0';
+  const unreadTxt=unread.length?`読めなかったセル ${preview.unreadCount}（${unread.slice(0,12).map(u=>`${u.row}行${ssImportColLetter((u.col||1)-1)}`).join('・')}${unread.length>12?'…':''}）`:'読めなかったセル 0';
+  $('#ssimportsummary').textContent=`${preview.rowCount||0}行 ／ 商品 ${preview.productCount||0}列 ／ ${emptyTxt} ／ ${unreadTxt}`;
+  const err=preview.limitError||'';
+  $('#ssimporterror').textContent=err;
+  $('#ssimportsave').disabled=!!err||!(preview.rowCount>0)||!!(ssImportState&&ssImportState.saving);
+  const heads=['行','部署','管理番号','氏名'].concat(preview.products||[]).concat(['社員番号']);
+  const body=(preview.previewRows||[]).map(r=>{
+    const sizes=(preview.products||[]).map((_,i)=>ssEsc(((r.items||[])[i]||'')+(((r.qtys||[])[i])?` / ${(r.qtys||[])[i]}`:'')));
+    return `<tr><td>${r.row}</td><td>${ssEsc(r.department)}</td><td>${ssEsc(r.managementNo)}</td><td>${ssEsc(r.name)}</td>${sizes.map(s=>`<td>${s}</td>`).join('')}<td>${ssEsc(r.employeeCode)}</td></tr>`;
+  }).join('');
+  $('#ssimportpreview').innerHTML=`<table><thead><tr>${heads.map(h=>`<th>${ssEsc(h)}</th>`).join('')}</tr></thead><tbody>${body||'<tr><td colspan="8">取り込める行がありません。</td></tr>'}</tbody></table>`;
+  if(!dlg.open)ssShowDialog(dlg);
+}
+
+async function ssReloadImportPreview(extra){
+  if(!ssImportState||!ssImportState.fileB64)return;
+  const seq=(ssImportState.previewSeq||0)+1;
+  ssImportState.previewSeq=seq;
+  const headerEl=$('#ssimportheader');
+  const titleEl=$('#ssimporttitle');
+  const customerEl=$('#ssimportcustomer');
+  const sheetEl=$('#ssimportsheet');
+  const payload={
+    file:ssImportState.fileB64,
+    filename:ssImportState.filename,
+    headerRow:(extra&&Object.prototype.hasOwnProperty.call(extra,'headerRow'))?extra.headerRow:((headerEl?Number(headerEl.value):0)||ssImportState.headerRow)
+  };
+  if(extra&&Object.prototype.hasOwnProperty.call(extra,'sheet'))payload.sheet=extra.sheet;
+  else if(sheetEl&&sheetEl.value!=='')payload.sheet=Number(sheetEl.value);
+  else if(ssImportState.sheetIndex!=null)payload.sheet=ssImportState.sheetIndex;
+  if(titleEl)payload.title=titleEl.value;
+  if(customerEl)payload.customer=customerEl.value;
+  if(!(extra&&extra.resetMap)){
+    payload.mapping=(extra&&extra.mapping)||ssCurrentImportMapping();
+  }
+  try{
+    const preview=await api('/api/size-sheets/import-preview',payload);
+    if(!ssImportState||ssImportState.previewSeq!==seq)return;
+    ssImportState.headerRow=preview.headerRow;
+    ssImportState.mapping=preview.mapping;
+    ssImportState.native=!!preview.native;
+    ssImportState.sheetIndex=preview.sheetIndex;
+    ssImportState.title=preview.title;
+    ssImportState.customer=preview.customer;
+    ssRenderImportDialog(preview);
+  }catch(e){
+    if(!ssImportState||ssImportState.previewSeq!==seq)return;
+    ssEnsureImportDialog();
+    $('#ssimporterror').textContent=e.message;
+    const dlg=$('#ssimportdialog');
+    if(dlg&&!dlg.open)ssShowDialog(dlg);
+  }
+}
+
+async function ssOnImportFile(e){
+  const file=e.target&&e.target.files&&e.target.files[0];
+  if(!file)return;
+  const name=String(file.name||'');
+  if(!name.toLowerCase().endsWith('.xlsx')){toast('Excelファイル（.xlsx）を選んでください。');return}
+  if(file.size>SS_IMPORT_MAX_BYTES){toast('ファイルが大きすぎます。');return}
+  try{
+    const bytes=await ssReadFileBytes(file);
+    ssImportState={fileB64:ssBytesToB64(bytes),filename:name,title:'',customer:'',headerRow:0,mapping:null,sheetIndex:null,previewSeq:0,saving:false};
+    await ssReloadImportPreview({resetMap:true,headerRow:0});
+  }catch(err){toast(err.message)}
+}
+
+async function ssSaveImportedSheet(){
+  if(!ssImportState||!ssImportState.fileB64||ssImportState.saving)return;
+  if(ssState.dirty&&!confirm('保存していない変更があります。取り込んだ内容を新しいサイズ表として保存しますか？'))return;
+  const title=($('#ssimporttitle').value||'').trim();
+  if(!title){toast('シート名を入力してください。');$('#ssimporttitle').focus();return}
+  const saveBtn=$('#ssimportsave');
+  ssImportState.saving=true;
+  if(saveBtn)saveBtn.disabled=true;
+  try{
+    const saved=await api('/api/size-sheets/import-save',{
+      file:ssImportState.fileB64,
+      filename:ssImportState.filename,
+      sheet:$('#ssimportsheet')&&$('#ssimportsheet').value!==''?Number($('#ssimportsheet').value):ssImportState.sheetIndex,
+      headerRow:Number($('#ssimportheader').value)||ssImportState.headerRow,
+      mapping:ssImportState.native?undefined:ssCurrentImportMapping(),
+      title,
+      customer:($('#ssimportcustomer').value||'').trim()
+    });
+    const dlg=$('#ssimportdialog');
+    if(dlg&&(dlg.open||dlg.hasAttribute('open')))ssHideDialog(dlg);
+    ssImportState=null;
+    ssState.id=saved.id;
+    ssState.title=saved.title||'';
+    ssState.customer=saved.customer||'';
+    ssState.products=saved.products&&saved.products.length?saved.products:['商品1','商品2','商品3'];
+    ssState.rows=Array.isArray(saved.rows)?saved.rows:[];
+    ssState.updatedAt=saved.updatedAt||'';
+    ssState.updatedBy=saved.updatedBy||'';
+    ssEnsureRows(Math.max(DEFAULT_ROWS,ssState.rows.length+20));
+    ssState.dirty=false;
+    ssClearHistory();
+    await ssRefreshList();
+    ssSyncControls();ssRenderTable();ssUpdateStatus();
+    toast('新しいサイズ表として保存しました。');
+  }catch(e){
+    $('#ssimporterror').textContent=e.message;
+    toast(e.message);
+  }finally{
+    if(ssImportState)ssImportState.saving=false;
+    if(saveBtn&&ssImportState)saveBtn.disabled=false;
+  }
 }
 
 ssMount();

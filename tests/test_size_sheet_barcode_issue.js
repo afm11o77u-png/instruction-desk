@@ -179,7 +179,7 @@ async function testSizeSheetSiteAndButton() {
 
 async function testBatchUi() {
   const html = fs.readFileSync(path.join(ROOT, 'rental_management', 'index.html'), 'utf8')
-  assert.ok(html.includes('/size-sheet-barcode-issue.js?v=20270101_ss_barcode'))
+  assert.ok(html.includes('/size-sheet-barcode-issue.js?v=20270101_ss_batch2'))
   assert.ok(html.includes('id="exchange-pending-panel"'))
   const {window, calls} = await bootBatch('owner')
   assert.ok(window.document.getElementById('size-sheet-batch'), '一括発行ブロック')
@@ -195,7 +195,7 @@ async function testBatchUi() {
 
 ;(async () => {
   const index = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
-  assert.ok(index.includes('/size-sheets.js?v=20270101_ss_barcode'))
+  assert.ok(index.includes('/size-sheets.js?v=20270101_ss_batch2'))
   const app = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8')
   assert.ok(app.includes('size_sheet_id'))
   await testSizeSheetSiteAndButton()
