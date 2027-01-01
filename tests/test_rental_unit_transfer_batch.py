@@ -217,6 +217,44 @@ class UnitTransferBatchServiceTest(unittest.TestCase):
                 to_site_id='site-b', to_wearer_id=wearer_b,
             ))
 
+    def test_missing_barcode_saves_none(self):
+        contract_a, wearer_a = self.seed_wearer()
+        _contract_b, wearer_b = self.seed_wearer(name='異動花子', code='T2', site_id='site-b')
+        unit1, loan1 = self.issue(wearer_a, contract_a, 'BC-OK')
+        today = date.today().isoformat()
+        with self.assertRaises(r.UnitTransferBatchError) as raised:
+            self.batch(['BC-OK', 'BC-NONE'], today, 'site-b', wearer_b)
+        message = str(raised.exception)
+        self.assertIn('1枚も保存していません', message)
+        self.assertIn('BC-NONE', message)
+        self.assertIn('見つからない番号です', message)
+        self.assertEqual(self.loan_row(loan1)['wearer_id'], wearer_a)
+        self.assertEqual(int(self.unit_row(unit1)['relabel_needed'] or 0), 0)
+        self.assertEqual(r.wearer_transfer_list(self.path, self.data, dict(kind='applied'))['total'], 0)
+        self.assertEqual(r.wearer_transfer_list(self.path, self.data, dict(kind='scheduled'))['total'], 0)
+
+    def test_batch_records_operator_and_time(self):
+        contract_a, wearer_a = self.seed_wearer()
+        _contract_b, wearer_b = self.seed_wearer(name='異動花子', code='T2', site_id='site-b')
+        unit1, _loan1 = self.issue(wearer_a, contract_a, 'BC-OP1')
+        unit2, _loan2 = self.issue(wearer_a, contract_a, 'BC-OP2')
+        today = date.today().isoformat()
+        self.batch(['BC-OP1', 'BC-OP2'], today, 'site-b', wearer_b)
+        with sqlite3.connect(self.path) as conn:
+            conn.row_factory = sqlite3.Row
+            transfers = [dict(row) for row in conn.execute(
+                'SELECT barcode, created_at, updated_at, applied_at FROM unit_transfers ORDER BY id'
+            )]
+            events = [dict(row) for row in conn.execute(
+                "SELECT entity_id, action, actor, at FROM events WHERE entity='unit' AND action='異動' ORDER BY id"
+            )]
+        self.assertEqual({row['barcode'] for row in transfers}, {'BC-OP1', 'BC-OP2'})
+        self.assertTrue(all(row['created_at'] for row in transfers))
+        self.assertTrue(all(row['applied_at'] for row in transfers))
+        self.assertEqual({row['entity_id'] for row in events}, {unit1, unit2})
+        self.assertTrue(all(row['actor'] == '主管理者' for row in events))
+        self.assertTrue(all(row['at'] for row in events))
+
 
 class UnitTransferBatchHttpTest(unittest.TestCase):
     def setUp(self):

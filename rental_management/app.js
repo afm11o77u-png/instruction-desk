@@ -181,6 +181,9 @@
   let unitTransferRosterCheckMode = false;
   let barcodeTransferQueue = [];
   let checkedUnitTransferQueue = [];
+  let barcodeTransferWearers = [];
+  let barcodeTransferWearerId = null;
+  let barcodeTransferWearerLoans = [];
   let rentalFeesState = null;
   let rentalFeesMonth = '';
   let rentalFeesSiteId = '';
@@ -5328,6 +5331,10 @@
     if (!panel) return;
     const show = isTransferPage() && !!selectedCustomerId && !!catalog.canWrite;
     panel.hidden = !show;
+    if (!show) {
+      closeBarcodeTransferWearerPop();
+      closeBarcodeTransferWearerDialog();
+    }
   }
 
   function resetBarcodeTransferLookup() {
@@ -5376,6 +5383,7 @@
     if (input) input.value = '';
     resetBarcodeTransferLookup();
     renderBarcodeTransferQueue();
+    resetBarcodeTransferWearerPicker();
   }
 
   function focusBarcodeTransferInput() {
@@ -5419,6 +5427,186 @@
     } catch (e) {
       if (errorBox) errorBox.textContent = e.message || '確認できませんでした。';
     }
+  }
+
+  function barcodeTransferLoanStatusLabel(loan) {
+    const kind = loanStatusKind(loan);
+    if (kind === 'unreturned') return '未返却';
+    if (kind === 'returned') return loan && loan.unit_status === '廃棄' ? '廃棄' : '返却済';
+    return '使用中';
+  }
+
+  function barcodeTransferLoanSelectable(loan) {
+    return loanStatusKind(loan) === 'in_use';
+  }
+
+  function resetBarcodeTransferWearerPicker() {
+    barcodeTransferWearerId = null;
+    barcodeTransferWearerLoans = [];
+    const btn = $('#barcode-transfer-wearer-btn');
+    if (btn) {
+      btn.textContent = '着用者 ▾';
+      btn.setAttribute('aria-expanded', 'false');
+    }
+    const search = $('#barcode-transfer-wearer-search');
+    if (search) search.value = '';
+    closeBarcodeTransferWearerPop();
+    closeBarcodeTransferWearerDialog();
+  }
+
+  function closeBarcodeTransferWearerPop() {
+    const pop = $('#barcode-transfer-wearer-pop');
+    const btn = $('#barcode-transfer-wearer-btn');
+    if (pop) pop.hidden = true;
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  }
+
+  function closeBarcodeTransferWearerDialog() {
+    const dlg = $('#barcode-transfer-wearer-dialog');
+    if (dlg && dlg.open) dlg.close();
+    barcodeTransferWearerLoans = [];
+  }
+
+  async function loadBarcodeTransferWearers() {
+    if (transferProcessState && Array.isArray(transferProcessState.wearers)) {
+      barcodeTransferWearers = transferProcessState.wearers.filter((wearer) => wearer.status !== '退職');
+      return barcodeTransferWearers;
+    }
+    const result = await records('wearers', { all: 1 });
+    barcodeTransferWearers = (result.rows || []).filter((wearer) => wearer.status !== '退職');
+    return barcodeTransferWearers;
+  }
+
+  function fillBarcodeTransferWearerOptions(term) {
+    const box = $('#barcode-transfer-wearer-options');
+    if (!box) return;
+    const q = normalize(term || '');
+    const choices = barcodeTransferWearers.filter((wearer) => (
+      !q || normalize((wearer.name || '') + ' ' + (wearer.employee_code || '')).includes(q)
+    ));
+    box.innerHTML = choices.length
+      ? choices.map((wearer) => (
+        '<div role="option" data-barcode-transfer-wearer="' + esc(String(wearer.id)) + '"'
+        + (Number(wearer.id) === Number(barcodeTransferWearerId) ? ' aria-selected="true"' : '')
+        + '>' + esc(wearer.name || '') + '</div>'
+      )).join('')
+      : '<div class="customer-no-match" role="status">一致する候補がありません</div>';
+  }
+
+  async function openBarcodeTransferWearerPop() {
+    const pop = $('#barcode-transfer-wearer-pop');
+    const btn = $('#barcode-transfer-wearer-btn');
+    const search = $('#barcode-transfer-wearer-search');
+    if (!pop || !btn) return;
+    const wasOpen = !pop.hidden;
+    closeBarcodeTransferWearerPop();
+    if (wasOpen) return;
+    await loadBarcodeTransferWearers();
+    pop.hidden = false;
+    btn.setAttribute('aria-expanded', 'true');
+    if (search) search.value = '';
+    fillBarcodeTransferWearerOptions('');
+    search?.focus();
+  }
+
+  async function fetchBarcodeTransferWearerLoans(wearerId) {
+    const rows = [];
+    let page = 1;
+    let total = 0;
+    do {
+      const result = await records('loans', { wearer_id: wearerId, page });
+      const chunk = result.rows || [];
+      rows.push(...chunk);
+      total = Number(result.total || rows.length);
+      if (!chunk.length) break;
+      page += 1;
+    } while (rows.length < total && page < 20);
+    return rows;
+  }
+
+  function renderBarcodeTransferWearerPopup() {
+    const rowsBox = $('#barcode-transfer-wearer-rows');
+    const empty = $('#barcode-transfer-wearer-empty');
+    const allBox = $('#barcode-transfer-wearer-all');
+    const tableWrap = $('#barcode-transfer-wearer-dialog .table-wrap');
+    if (!rowsBox) return;
+    const loans = barcodeTransferWearerLoans;
+    if (empty) empty.hidden = loans.length > 0;
+    if (tableWrap) tableWrap.hidden = loans.length === 0;
+    rowsBox.innerHTML = loans.map((loan) => {
+      const selectable = barcodeTransferLoanSelectable(loan);
+      const product = uniformListProductName(loan.customer_product_id, loan.product_id, loan.contract_display_name, loan.custom_item_name);
+      const size = sizeDisplayText(loan.size, loan.customer_product_id, loan.custom_item_key);
+      return '<tr data-barcode-transfer-wearer-loan="' + esc(String(loan.barcode || '')) + '">'
+        + '<td class="check-cell"><input type="checkbox" data-barcode-transfer-wearer-check value="' + esc(String(loan.barcode || '')) + '"'
+        + (selectable ? '' : ' disabled') + ' aria-label="選択"></td>'
+        + '<td>' + esc(loan.barcode || '') + '</td>'
+        + '<td class="wrap">' + esc(product) + '</td>'
+        + '<td>' + esc(size || '') + '</td>'
+        + '<td>' + esc(barcodeTransferLoanStatusLabel(loan)) + '</td>'
+        + '</tr>';
+    }).join('');
+    if (allBox) {
+      allBox.checked = false;
+      allBox.disabled = !loans.some((loan) => barcodeTransferLoanSelectable(loan));
+    }
+  }
+
+  function syncBarcodeTransferWearerAllBox() {
+    const allBox = $('#barcode-transfer-wearer-all');
+    if (!allBox) return;
+    const boxes = [...document.querySelectorAll('#barcode-transfer-wearer-rows [data-barcode-transfer-wearer-check]:not(:disabled)')];
+    allBox.checked = boxes.length > 0 && boxes.every((box) => box.checked);
+  }
+
+  async function openBarcodeTransferWearerPopup(wearer) {
+    const dlg = $('#barcode-transfer-wearer-dialog');
+    if (!dlg || !wearer) return;
+    barcodeTransferWearerId = wearer.id;
+    const btn = $('#barcode-transfer-wearer-btn');
+    if (btn) btn.textContent = (wearer.name || '着用者') + ' ▾';
+    const nameBox = $('#barcode-transfer-wearer-name');
+    if (nameBox) nameBox.textContent = wearer.name || '';
+    const errorBox = $('#barcode-transfer-wearer-error');
+    if (errorBox) errorBox.textContent = '';
+    barcodeTransferWearerLoans = await fetchBarcodeTransferWearerLoans(wearer.id);
+    renderBarcodeTransferWearerPopup();
+    if (!dlg.open) dlg.showModal();
+  }
+
+  async function confirmBarcodeTransferWearerPopup() {
+    const errorBox = $('#barcode-transfer-wearer-error');
+    const lookupError = $('#barcode-transfer-lookup-error');
+    if (errorBox) errorBox.textContent = '';
+    const codes = [...document.querySelectorAll('#barcode-transfer-wearer-rows [data-barcode-transfer-wearer-check]:checked')]
+      .map((box) => String(box.value || '').trim())
+      .filter(Boolean);
+    if (!codes.length) {
+      if (errorBox) errorBox.textContent = 'バーコードを選んでください。';
+      return;
+    }
+    const failures = [];
+    for (const barcode of codes) {
+      try {
+        const result = await api('/api/rental/unit_transfer_lookup?' + new URLSearchParams({
+          customer_id: String(cid()),
+          barcode,
+        }));
+        const code = String(result.barcode || barcode);
+        if (barcodeTransferQueue.some((item) => String(item.barcode || '') === code)) continue;
+        barcodeTransferQueue.push(result);
+      } catch (e) {
+        failures.push(barcode + ': ' + (e.message || '確認できませんでした。'));
+      }
+    }
+    renderBarcodeTransferQueue();
+    if (failures.length) {
+      if (errorBox) errorBox.textContent = failures.join('\n');
+      if (lookupError) lookupError.textContent = failures.join('\n');
+      return;
+    }
+    closeBarcodeTransferWearerDialog();
+    focusBarcodeTransferInput();
   }
 
   function unitTransferSiteChoices(customerId) {
@@ -7684,6 +7872,49 @@
     const btn = e.target.closest('[data-barcode-transfer-remove]');
     if (!btn) return;
     removeBarcodeTransferQueueItem(btn.dataset.barcodeTransferRemove);
+  });
+  $('#barcode-transfer-wearer-btn')?.addEventListener('click', () => {
+    openBarcodeTransferWearerPop().catch(error);
+  });
+  $('#barcode-transfer-wearer-search')?.addEventListener('input', (e) => {
+    fillBarcodeTransferWearerOptions(e.target.value);
+  });
+  $('#barcode-transfer-wearer-options')?.addEventListener('click', (e) => {
+    const opt = e.target.closest('[data-barcode-transfer-wearer]');
+    if (!opt) return;
+    const wearer = barcodeTransferWearers.find((row) => String(row.id) === String(opt.getAttribute('data-barcode-transfer-wearer')));
+    closeBarcodeTransferWearerPop();
+    if (wearer) openBarcodeTransferWearerPopup(wearer).catch(error);
+  });
+  $('#barcode-transfer-wearer-all')?.addEventListener('change', (e) => {
+    const checked = !!e.target.checked;
+    document.querySelectorAll('#barcode-transfer-wearer-rows [data-barcode-transfer-wearer-check]:not(:disabled)').forEach((box) => {
+      box.checked = checked;
+    });
+  });
+  $('#barcode-transfer-wearer-rows')?.addEventListener('change', (e) => {
+    if (!e.target.closest('[data-barcode-transfer-wearer-check]')) return;
+    syncBarcodeTransferWearerAllBox();
+  });
+  $('#barcode-transfer-wearer-close')?.addEventListener('click', () => closeBarcodeTransferWearerDialog());
+  $('#barcode-transfer-wearer-dismiss')?.addEventListener('click', () => closeBarcodeTransferWearerDialog());
+  $('#barcode-transfer-wearer-dialog')?.addEventListener('cancel', (e) => {
+    e.preventDefault();
+    closeBarcodeTransferWearerDialog();
+  });
+  $('#barcode-transfer-wearer-confirm')?.addEventListener('click', () => {
+    confirmBarcodeTransferWearerPopup().catch(error);
+  });
+  document.addEventListener('click', (e) => {
+    const pop = $('#barcode-transfer-wearer-pop');
+    if (!pop || pop.hidden) return;
+    if (e.target.closest('#barcode-transfer-wearer-wrap')) return;
+    closeBarcodeTransferWearerPop();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const pop = $('#barcode-transfer-wearer-pop');
+    if (pop && !pop.hidden) closeBarcodeTransferWearerPop();
   });
   $('#unit-transfer-close')?.addEventListener('click', () => closeUnitTransferDialog());
   $('#unit-transfer-dismiss')?.addEventListener('click', () => closeUnitTransferDialog());

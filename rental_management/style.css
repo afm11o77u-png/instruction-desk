@@ -91,6 +91,18 @@ body.check-drag-selecting,body.check-drag-selecting *{user-select:none!important
 #unit-transfer-batch-list ul{margin:0;padding-left:1.2em}
 #unit-transfer-batch-list li{margin:0 0 6px}
 #unit-transfer-error{white-space:pre-wrap}
+.barcode-transfer-wearer{margin-top:12px}
+.barcode-transfer-wearer .structure-category-btn{min-width:160px;text-align:left}
+#barcode-transfer-wearer-dialog{max-width:640px}
+.barcode-transfer-wearer-body{padding:14px 18px 8px}
+.barcode-transfer-wearer-body p{margin:0 0 10px}
+.barcode-transfer-wearer-all{flex-direction:row;align-items:center;gap:8px;margin:0 0 10px}
+.barcode-transfer-wearer-all input{width:auto}
+#barcode-transfer-wearer-dialog .table-wrap{margin:0 0 10px;max-height:280px}
+#barcode-transfer-wearer-dialog th,#barcode-transfer-wearer-dialog td{padding:8px 10px}
+#barcode-transfer-wearer-dialog .check-cell{width:36px}
+#barcode-transfer-wearer-dialog input[type=checkbox]{width:auto}
+#barcode-transfer-wearer-error:empty{display:none}
 .wearer-leave-body{padding:18px 26px 8px}
 .wearer-leave-body p{margin:0 0 12px}
 .wearer-leave-body label{margin:0 0 12px}
