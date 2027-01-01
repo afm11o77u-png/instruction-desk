@@ -210,8 +210,10 @@ async function testOffscreenClamp() {
   assert.ok(left + width <= 1200)
   assert.ok(top + height <= 800)
   const saved = savedState(store)
-  assert.strictEqual(saved.left, left)
-  assert.strictEqual(saved.top, top)
+  assert.strictEqual(saved.left, 5000)
+  assert.strictEqual(saved.top, -80)
+  assert.strictEqual(saved.width, 40)
+  assert.strictEqual(saved.height, 40)
 }
 
 async function testDetachedNavClickSwitchesView() {
@@ -224,6 +226,143 @@ async function testDetachedNavClickSwitchesView() {
   await waitFor(() => window.document.getElementById('title').textContent === '現場の作業一覧', '切り離し中もメニューで画面が切り替わること')
   assert.ok(floor.classList.contains('active'))
   assert.strictEqual(window.document.body.classList.contains('sidebar-floating'), true)
+}
+
+async function testFocusMovesToOppositeButton() {
+  const { window } = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=desk')
+  const detach = window.document.getElementById('sidebar-detach')
+  detach.focus()
+  detach.click()
+  const dock = window.document.getElementById('sidebar-float-dock')
+  assert.strictEqual(window.document.activeElement, dock)
+  dock.click()
+  assert.strictEqual(window.document.activeElement, window.document.getElementById('sidebar-detach'))
+}
+
+async function testViewportClampDoesNotOverwriteSavedSize() {
+  const store = new Map()
+  store.set('deskSidebarFloat', JSON.stringify({
+    detached: true,
+    left: 40,
+    top: 30,
+    width: 420,
+    height: 560,
+  }))
+  const { window } = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=desk', store)
+  const aside = window.document.querySelector('body > aside')
+  assert.strictEqual(aside.style.width, '420px')
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 300 })
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 280 })
+  window.dispatchEvent(new window.Event('resize'))
+  assert.ok(parseFloat(aside.style.width) <= 300)
+  assert.ok(parseFloat(aside.style.height) <= 280)
+  const savedSmall = savedState(store)
+  assert.strictEqual(savedSmall.width, 420)
+  assert.strictEqual(savedSmall.height, 560)
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 })
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 })
+  window.dispatchEvent(new window.Event('resize'))
+  assert.strictEqual(aside.style.width, '420px')
+  assert.strictEqual(aside.style.height, '560px')
+}
+
+async function testDragIgnoresSyncReset() {
+  const { window } = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=info')
+  window.document.getElementById('sidebar-detach').click()
+  const aside = window.document.querySelector('body > aside')
+  const bar = aside.querySelector('.sidebar-float-bar')
+  const startLeft = parseFloat(aside.style.left)
+  pointer(window, bar, 'pointerdown', 40, 20)
+  pointer(window, window, 'pointermove', 90, 20)
+  const midLeft = parseFloat(aside.style.left)
+  assert.strictEqual(midLeft, startLeft + 50)
+  window.deskNavSync()
+  window.deskSidebarFloatSync()
+  assert.strictEqual(parseFloat(aside.style.left), midLeft)
+  pointer(window, window, 'pointerup', 90, 20)
+}
+
+async function testResizeHandlesStayOnWindow() {
+  const { window } = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=desk')
+  window.document.getElementById('sidebar-detach').click()
+  const aside = window.document.querySelector('body > aside')
+  const body = aside.querySelector(':scope > .sidebar-float-body')
+  assert.ok(body)
+  assert.ok(body.querySelector('#desknav'))
+  assert.strictEqual(body.querySelector('.sidebar-float-resize'), null)
+  assert.ok(aside.querySelector(':scope > .sidebar-float-resize-se'))
+  assert.ok(aside.querySelector(':scope > .sidebar-float-bar'))
+}
+
+async function testPreviewHidesFloatingWindow() {
+  const { window } = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=desk')
+  window.document.getElementById('sidebar-detach').click()
+  window.document.body.classList.add('previewing')
+  window.document.getElementById('previewbar').hidden = false
+  window.deskSidebarFloatSync()
+  assert.strictEqual(window.document.body.classList.contains('sidebar-float-preview'), true)
+  window.document.body.classList.remove('previewing')
+  window.document.getElementById('previewbar').hidden = true
+  window.deskSidebarFloatSync()
+  assert.strictEqual(window.document.body.classList.contains('sidebar-float-preview'), false)
+}
+
+async function bootStatic(html, store = new Map()) {
+  const stripped = html.replace(/<script[\s\S]*?<\/script>/g, '')
+  const virtualConsole = new VirtualConsole()
+  virtualConsole.on('jsdomError', () => {})
+  const dom = new JSDOM(stripped, {
+    url: 'http://127.0.0.1/',
+    runScripts: 'dangerously',
+    pretendToBeVisual: true,
+    virtualConsole,
+    beforeParse(window) {
+      Object.defineProperty(window, 'localStorage', { value: memoryStorage(store) })
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 })
+    },
+  })
+  const script = dom.window.document.createElement('script')
+  script.textContent = FLOAT_JS
+  dom.window.document.body.appendChild(script)
+  return { window: dom.window, store }
+}
+
+async function testEstimatesAndGeneralAdmin() {
+  const estimates = fs.readFileSync(path.join(ROOT, 'estimates.html'), 'utf8')
+  const admin = fs.readFileSync(path.join(ROOT, 'general-admin.html'), 'utf8')
+  assert.ok(estimates.includes('/desk-sidebar-float.js?v=20270101_sidebar_float2'))
+  assert.ok(admin.includes('/desk-sidebar-float.js?v=20270101_sidebar_float2'))
+
+  const est = await bootStatic(estimates)
+  const estMenu = est.window.document.querySelector('aside.est-sidebar')
+  assert.ok(estMenu)
+  assert.ok(est.window.document.getElementById('sidebar-detach'))
+  assert.strictEqual(estMenu.classList.contains('sidebar-float-window'), false)
+  assert.ok(estMenu.querySelector('#est-new'))
+  est.window.document.getElementById('sidebar-detach').click()
+  assert.strictEqual(est.window.document.body.classList.contains('sidebar-floating'), true)
+  assert.ok(estMenu.classList.contains('sidebar-float-window'))
+  assert.ok(parseFloat(estMenu.style.width) >= 250)
+  est.window.document.getElementById('sidebar-float-dock').click()
+  assert.strictEqual(estMenu.classList.contains('sidebar-float-window'), false)
+  assert.ok(estMenu.querySelector('#est-list'))
+
+  const ga = await bootStatic(admin)
+  const menu = ga.window.document.getElementById('ga-menu')
+  menu.innerHTML = '<a href="/general-admin?page=users" data-page="users">利用者</a>'
+  ga.window.deskSidebarFloatSync()
+  assert.ok(ga.window.document.getElementById('sidebar-detach'))
+  assert.ok(menu.contains(ga.window.document.getElementById('sidebar-detach')))
+  assert.strictEqual(menu.classList.contains('sidebar-float-window'), false)
+  ga.window.document.getElementById('sidebar-detach').click()
+  assert.strictEqual(ga.window.document.body.classList.contains('sidebar-floating'), true)
+  assert.ok(menu.querySelector('[data-page="users"]'))
+  menu.innerHTML = '<a href="/general-admin?page=memo" data-page="memo">メモ</a>'
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.ok(menu.contains(ga.window.document.getElementById('sidebar-detach')) || menu.querySelector('.sidebar-float-body [data-page="memo"]'))
+  ga.window.document.getElementById('sidebar-float-dock').click()
+  assert.ok(menu.querySelector('[data-page="memo"]'))
 }
 
 async function testCollapsedDoesNotHideFloatingMenu() {
@@ -240,8 +379,9 @@ async function testCollapsedDoesNotHideFloatingMenu() {
 }
 
 ;(async () => {
-  assert.ok(INDEX.includes('/desk-sidebar-float.js?v=20261231_sidebar_float'))
-  assert.ok(INDEX.includes('/desk-sidebar-float.css?v=20261231_sidebar_float'))
+  assert.ok(INDEX.includes('/desk-sidebar-float.js?v=20270101_sidebar_float2'))
+  assert.ok(INDEX.includes('/desk-sidebar-float.css?v=20270101_sidebar_float2'))
+  assert.ok(fs.readFileSync(path.join(ROOT, 'desk-sidebar-float.css'), 'utf8').includes('@media print'))
   assert.ok(INDEX.includes('id="sidebar-detach"'))
   assert.ok(SERVER.includes("'/desk-sidebar-float.js'"))
   assert.ok(SERVER.includes("'/desk-sidebar-float.css'"))
@@ -253,6 +393,12 @@ async function testCollapsedDoesNotHideFloatingMenu() {
   await testOffscreenClamp()
   await testDetachedNavClickSwitchesView()
   await testCollapsedDoesNotHideFloatingMenu()
+  await testFocusMovesToOppositeButton()
+  await testViewportClampDoesNotOverwriteSavedSize()
+  await testDragIgnoresSyncReset()
+  await testResizeHandlesStayOnWindow()
+  await testPreviewHidesFloatingWindow()
+  await testEstimatesAndGeneralAdmin()
   console.log('ok')
 })().catch((err) => {
   console.error(err)

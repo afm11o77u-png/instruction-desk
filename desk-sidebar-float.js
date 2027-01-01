@@ -3,15 +3,15 @@
   'use strict';
 
   const KEY = 'deskSidebarFloat';
-  const MIN_W = 200;
-  const MIN_H = 240;
-  const DEFAULT_W = 260;
   const DEFAULT_H = 520;
+  const VERSION = '20270101_sidebar_float2';
 
   let aside = null;
   let detachBtn = null;
   let bar = null;
+  let body = null;
   let drag = null;
+  let watching = false;
 
   function storageGet() {
     try { return localStorage.getItem(KEY); } catch (e) { return null; }
@@ -27,18 +27,26 @@
     };
   }
 
+  function menuLimits() {
+    if (aside && aside.classList.contains('est-sidebar')) return { minW: 250, defaultW: 270 };
+    if (aside && aside.classList.contains('ga-menu')) return { minW: 220, defaultW: 260 };
+    return { minW: 200, defaultW: 260 };
+  }
+
+  function finiteOr(value, fallback) {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : fallback;
+  }
+
   function clampBox(box) {
     const view = viewport();
-    const minW = Math.min(MIN_W, view.w);
-    const minH = Math.min(MIN_H, view.h);
-    let width = Number(box.width);
-    let height = Number(box.height);
-    let left = Number(box.left);
-    let top = Number(box.top);
-    if (!Number.isFinite(width)) width = DEFAULT_W;
-    if (!Number.isFinite(height)) height = DEFAULT_H;
-    if (!Number.isFinite(left)) left = 16;
-    if (!Number.isFinite(top)) top = 16;
+    const limits = menuLimits();
+    const minW = Math.min(limits.minW, view.w);
+    const minH = Math.min(240, view.h);
+    let width = finiteOr(box.width, limits.defaultW);
+    let height = finiteOr(box.height, DEFAULT_H);
+    let left = finiteOr(box.left, 16);
+    let top = finiteOr(box.top, 16);
     width = Math.max(minW, Math.min(width, view.w));
     height = Math.max(minH, Math.min(height, view.h));
     left = Math.max(0, Math.min(left, view.w - width));
@@ -46,36 +54,35 @@
     return { left: Math.round(left), top: Math.round(top), width: Math.round(width), height: Math.round(height) };
   }
 
-  function readState() {
+  function readRaw() {
+    const limits = menuLimits();
     const raw = storageGet();
     let parsed = null;
     if (raw) {
       try { parsed = JSON.parse(raw); } catch (e) { parsed = null; }
     }
-    const box = clampBox(parsed && typeof parsed === 'object' ? parsed : {});
+    const src = parsed && typeof parsed === 'object' ? parsed : {};
     return {
-      detached: !!(parsed && parsed.detached),
-      left: box.left,
-      top: box.top,
-      width: box.width,
-      height: box.height,
+      detached: !!src.detached,
+      left: finiteOr(src.left, 16),
+      top: finiteOr(src.top, 16),
+      width: finiteOr(src.width, limits.defaultW),
+      height: finiteOr(src.height, DEFAULT_H),
     };
   }
 
   function writeState(state) {
-    const box = clampBox(state);
     storageSet(JSON.stringify({
       detached: !!state.detached,
-      left: box.left,
-      top: box.top,
-      width: box.width,
-      height: box.height,
+      left: Math.round(finiteOr(state.left, 16)),
+      top: Math.round(finiteOr(state.top, 16)),
+      width: Math.round(finiteOr(state.width, menuLimits().defaultW)),
+      height: Math.round(finiteOr(state.height, DEFAULT_H)),
     }));
-    return box;
   }
 
   function currentBox() {
-    if (!aside) return clampBox({});
+    if (!aside) return clampBox(readRaw());
     return clampBox({
       left: parseFloat(aside.style.left),
       top: parseFloat(aside.style.top),
@@ -108,8 +115,45 @@
     document.body.classList.toggle('sidebar-float-dragging', blocked);
   }
 
+  function isChrome(node) {
+    return node && node.nodeType === 1 && (
+      node.classList.contains('sidebar-float-bar')
+      || node.classList.contains('sidebar-float-resize')
+      || node.classList.contains('sidebar-float-body')
+    );
+  }
+
+  function wrapBody() {
+    if (!aside) return;
+    body = aside.querySelector(':scope > .sidebar-float-body');
+    if (body) {
+      [...aside.childNodes].forEach((node) => {
+        if (isChrome(node)) return;
+        body.appendChild(node);
+      });
+      return;
+    }
+    body = document.createElement('div');
+    body.className = 'sidebar-float-body';
+    [...aside.childNodes].forEach((node) => {
+      if (isChrome(node)) return;
+      body.appendChild(node);
+    });
+    aside.appendChild(body);
+  }
+
+  function unwrapBody() {
+    if (!aside) return;
+    body = aside.querySelector(':scope > .sidebar-float-body');
+    if (!body) return;
+    while (body.firstChild) aside.insertBefore(body.firstChild, body);
+    body.remove();
+    body = null;
+  }
+
   function ensureChrome() {
     if (!aside) return;
+    bar = aside.querySelector(':scope > .sidebar-float-bar');
     if (!bar) {
       bar = document.createElement('div');
       bar.className = 'sidebar-float-bar';
@@ -129,8 +173,9 @@
       bar.appendChild(back);
       aside.insertBefore(bar, aside.firstChild);
     }
+    wrapBody();
     ['nw', 'ne', 'sw', 'se'].forEach((corner) => {
-      if (aside.querySelector('.sidebar-float-resize-' + corner)) return;
+      if (aside.querySelector(':scope > .sidebar-float-resize-' + corner)) return;
       const handle = document.createElement('div');
       handle.className = 'sidebar-float-resize sidebar-float-resize-' + corner;
       handle.dataset.sidebarFloatResize = corner;
@@ -140,7 +185,8 @@
 
   function removeChrome() {
     if (!aside) return;
-    aside.querySelectorAll('.sidebar-float-bar, .sidebar-float-resize').forEach((node) => node.remove());
+    aside.querySelectorAll(':scope > .sidebar-float-bar, :scope > .sidebar-float-resize').forEach((node) => node.remove());
+    unwrapBody();
     bar = null;
   }
 
@@ -154,20 +200,35 @@
     aside.style.bottom = '';
   }
 
+  function previewOpen() {
+    if (document.body.classList.contains('previewing') || document.body.classList.contains('placementprinting')) return true;
+    const previewBar = document.getElementById('previewbar');
+    if (previewBar && !previewBar.hidden) return true;
+    const placement = document.getElementById('placementprintpreview');
+    if (placement && !placement.hidden) return true;
+    return false;
+  }
+
+  function syncPreviewClass() {
+    document.body.classList.toggle('sidebar-float-preview', previewOpen());
+  }
+
   function applyDetached(state) {
     if (!aside) return;
     ensureChrome();
     document.body.classList.add('sidebar-floating');
     document.body.classList.remove('sidebar-collapsed');
     aside.classList.add('sidebar-float-window');
-    applyBox(state);
+    if (!drag) applyBox(state || readRaw());
     if (detachBtn) detachBtn.hidden = true;
+    syncPreviewClass();
   }
 
   function applyDocked() {
     if (!aside) return;
-    stopDrag();
+    stopDrag(false);
     document.body.classList.remove('sidebar-floating');
+    document.body.classList.remove('sidebar-float-preview');
     aside.classList.remove('sidebar-float-window');
     removeChrome();
     clearInlineBox();
@@ -175,21 +236,28 @@
     if (typeof window.deskNavSync === 'function') window.deskNavSync();
   }
 
-  function persistFromDom(detached) {
-    const box = document.body.classList.contains('sidebar-floating') ? currentBox() : readState();
-    return writeState(Object.assign({}, box, { detached: !!detached }));
+  function persistUserBox(detached) {
+    const box = document.body.classList.contains('sidebar-floating') ? currentBox() : readRaw();
+    writeState(Object.assign({}, box, { detached: !!detached }));
+    return box;
+  }
+
+  function focusSoon(node) {
+    if (!node || typeof node.focus !== 'function') return;
+    node.focus();
   }
 
   function detach() {
-    const state = readState();
-    const box = clampBox(state);
-    applyDetached(box);
-    writeState(Object.assign({}, box, { detached: true }));
+    const raw = readRaw();
+    applyDetached(raw);
+    writeState(Object.assign({}, raw, { detached: true }));
+    focusSoon(document.getElementById('sidebar-float-dock'));
   }
 
   function dock() {
-    persistFromDom(false);
+    persistUserBox(false);
     applyDocked();
+    focusSoon(detachBtn);
   }
 
   function onPointerMove(event) {
@@ -214,8 +282,9 @@
         next.top = drag.box.top + dy;
       }
       const view = viewport();
-      const minW = Math.min(MIN_W, view.w);
-      const minH = Math.min(MIN_H, view.h);
+      const limits = menuLimits();
+      const minW = Math.min(limits.minW, view.w);
+      const minH = Math.min(240, view.h);
       if (next.width < minW) {
         if (corner.indexOf('w') !== -1) next.left = drag.box.left + drag.box.width - minW;
         next.width = minW;
@@ -228,19 +297,23 @@
     applyBox(next);
   }
 
-  function stopDrag() {
+  function stopDrag(save) {
     if (!drag) return;
     const pointerId = drag.pointerId;
     const target = drag.target;
     drag = null;
     setIframesBlocked(false);
     window.removeEventListener('pointermove', onPointerMove, true);
-    window.removeEventListener('pointerup', stopDrag, true);
-    window.removeEventListener('pointercancel', stopDrag, true);
+    window.removeEventListener('pointerup', onPointerUp, true);
+    window.removeEventListener('pointercancel', onPointerUp, true);
     if (target && target.releasePointerCapture && pointerId != null) {
       try { target.releasePointerCapture(pointerId); } catch (e) { /* capture が無くても終了する */ }
     }
-    if (document.body.classList.contains('sidebar-floating')) persistFromDom(true);
+    if (save !== false && document.body.classList.contains('sidebar-floating')) persistUserBox(true);
+  }
+
+  function onPointerUp() {
+    stopDrag(true);
   }
 
   function startDrag(event, mode) {
@@ -260,8 +333,8 @@
       try { event.currentTarget.setPointerCapture(event.pointerId); } catch (e) { /* jsdom など */ }
     }
     window.addEventListener('pointermove', onPointerMove, true);
-    window.addEventListener('pointerup', stopDrag, true);
-    window.addEventListener('pointercancel', stopDrag, true);
+    window.addEventListener('pointerup', onPointerUp, true);
+    window.addEventListener('pointercancel', onPointerUp, true);
   }
 
   function bindChromeEvents() {
@@ -281,29 +354,35 @@
   }
 
   function onResize() {
+    if (drag) return;
     if (!document.body.classList.contains('sidebar-floating') || !aside) return;
-    const box = applyBox(currentBox());
-    writeState(Object.assign({}, box, { detached: true }));
+    applyBox(readRaw());
+  }
+
+  function makeDetachButton() {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'sidebar-detach';
+    btn.id = 'sidebar-detach';
+    btn.title = '切り離す';
+    btn.setAttribute('aria-label', '切り離す');
+    const icon = document.createElement('span');
+    icon.className = 'sidebar-detach-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    btn.appendChild(icon);
+    return btn;
   }
 
   function ensureDetachButton() {
-    const head = aside && aside.querySelector('.brandhead');
-    if (!head) return;
+    if (!aside) return;
     detachBtn = document.getElementById('sidebar-detach');
     if (!detachBtn) {
-      detachBtn = document.createElement('button');
-      detachBtn.type = 'button';
-      detachBtn.className = 'sidebar-detach';
-      detachBtn.id = 'sidebar-detach';
-      detachBtn.title = '切り離す';
-      detachBtn.setAttribute('aria-label', '切り離す');
-      const icon = document.createElement('span');
-      icon.className = 'sidebar-detach-icon';
-      icon.setAttribute('aria-hidden', 'true');
-      detachBtn.appendChild(icon);
+      detachBtn = makeDetachButton();
+      const head = aside.querySelector('.brandhead');
       const collapse = document.getElementById('sidebar-collapse');
-      if (collapse && collapse.parentNode === head) collapse.after(detachBtn);
-      else head.insertBefore(detachBtn, head.firstChild);
+      if (head && collapse && collapse.parentNode === head) collapse.after(detachBtn);
+      else if (head) head.insertBefore(detachBtn, head.firstChild);
+      else aside.insertBefore(detachBtn, aside.firstChild);
     }
     if (!detachBtn.dataset.bound) {
       detachBtn.dataset.bound = '1';
@@ -319,28 +398,66 @@
     const orig = window.deskNavSync;
     function wrapped() {
       orig();
-      if (readState().detached) applyDetached(readState());
+      if (drag) return;
+      if (readRaw().detached) applyDetached(readRaw());
     }
     wrapped.sidebarFloatWrapped = true;
     window.deskNavSync = wrapped;
   }
 
+  function findMenu() {
+    return document.querySelector('body > aside')
+      || document.querySelector('aside.est-sidebar')
+      || document.querySelector('nav.ga-menu');
+  }
+
+  function watchMenu() {
+    const menu = document.querySelector('nav.ga-menu');
+    if (!menu || menu.dataset.sidebarFloatWatch) return;
+    menu.dataset.sidebarFloatWatch = '1';
+    const obs = new MutationObserver(() => {
+      const btn = document.getElementById('sidebar-detach');
+      if (!btn || !menu.contains(btn)) {
+        detachBtn = null;
+        aside = menu;
+        ensureDetachButton();
+        if (readRaw().detached) applyDetached(readRaw());
+      }
+    });
+    obs.observe(menu, { childList: true });
+  }
+
+  function watchPreview() {
+    if (watching) return;
+    watching = true;
+    const obs = new MutationObserver(() => syncPreviewClass());
+    obs.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    ['previewbar', 'placementprintpreview'].forEach((id) => {
+      const node = document.getElementById(id);
+      if (node) obs.observe(node, { attributes: true, attributeFilter: ['hidden'] });
+    });
+    const later = document.body;
+    obs.observe(later, { childList: true, subtree: true });
+  }
+
   function sync() {
-    aside = document.querySelector('body > aside');
-    if (!aside || !aside.querySelector('.brandhead')) return;
+    aside = findMenu();
+    if (!aside) return;
     wrapNavSync();
     ensureDetachButton();
     bindChromeEvents();
-    const state = readState();
-    if (state.detached) {
-      applyDetached(state);
-      writeState(Object.assign({}, currentBox(), { detached: true }));
-    } else if (document.body.classList.contains('sidebar-floating')) applyDocked();
+    watchPreview();
+    watchMenu();
+    const raw = readRaw();
+    if (raw.detached) applyDetached(raw);
+    else if (document.body.classList.contains('sidebar-floating')) applyDocked();
     else if (detachBtn) detachBtn.hidden = false;
+    syncPreviewClass();
   }
 
   window.deskSidebarFloatSync = sync;
-  window.deskSidebarFloatState = readState;
+  window.deskSidebarFloatState = readRaw;
+  window.deskSidebarFloatVersion = VERSION;
   window.addEventListener('resize', onResize);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', sync);
   else sync();
