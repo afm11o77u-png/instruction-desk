@@ -2348,10 +2348,24 @@ def _org_payload(org):
     )
 
 
+def _user_staff_id(user):
+    """ログイン中の利用者ID。dict でも sqlite3.Row でも読む。Row には .get がない。"""
+    if user is None:
+        return None
+    try:
+        value = user['id']
+    except (KeyError, IndexError, TypeError, AttributeError):
+        return None
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return None
+
+
 def _staff_allow(org, user):
     ids = set()
-    if isinstance(user, dict) and isinstance(user.get('id'), int) and not isinstance(user.get('id'), bool):
-        ids.add(user['id'])
+    uid = _user_staff_id(user)
+    if uid is not None:
+        ids.add(uid)
     for scope in org.get('staff_scopes') or []:
         if isinstance(scope, dict) and isinstance(scope.get('user_id'), int) and not isinstance(scope.get('user_id'), bool):
             ids.add(scope['user_id'])
