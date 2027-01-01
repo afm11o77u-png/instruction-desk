@@ -13,7 +13,7 @@ const INDEX = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
 
 assert.ok(INDEX.includes('id="addresspreviewaddrow"'))
 assert.ok(INDEX.includes('>枠を追加</button>'))
-assert.ok(INDEX.includes('src="/sheet.js?v=20261230_address_add"'))
+assert.ok(INDEX.includes('src="/sheet.js?v=20270101_labeldesk_ui"'))
 
 function sliceBetween(src, startMark, endMark) {
   const start = src.indexOf(startMark)

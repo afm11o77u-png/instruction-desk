@@ -159,7 +159,7 @@ function makeDelaySandbox() {
 }
 
 assert.ok(INDEX.includes('/app.js?v=20270101_floor_delay'))
-assert.ok(INDEX.includes('/style.css?v=20270101_floor_delay'))
+assert.ok(INDEX.includes('/style.css?v=20270101_labeldesk_ui'))
 assert.ok(!INDEX.includes('/app.js?v=20270101_fee_invoice'))
 assert.ok(!INDEX.includes('/style.css?v=20270101_placement_width'))
 assert.ok(APP.includes("function canShowRowDuplicate(o){return view!=='floor'&&!editorReadOnly()&&o&&o.status!=='下書き'}"))

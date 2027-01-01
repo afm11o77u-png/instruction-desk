@@ -308,12 +308,13 @@ function renumberLabelCards(){[...$('#labelcards').children].forEach((card,i)=>{
 let appliedLabelCustomer='';
 function resetLabelCustomerBatch(){
  appliedLabelCustomer='';
- $('#labelcustomerbulk').value='';
 }
 let labelBarcodeRevision=0;
 function resetLabelCards(){
  resetLabelCustomerBatch();
  labelBarcodeRevision++;
+ const webBarcode=$('#labelwebbarcode');if(webBarcode)webBarcode.value='';
+ const webStatus=$('#labelwebbarcodestatus');if(webStatus)webStatus.textContent='';
  $('#labelbarcode').value='';
  $('#labelbarcodestatus').textContent='';
  const box=$('#labelcards');
@@ -334,17 +335,19 @@ $('#labeladd').onclick=()=>{
  renumberLabelCards();
  box.lastElementChild.querySelector('input').focus();
 };
-$('#labelcustomerapply').onclick=()=>{
- const input=$('#labelcustomerbulk');
- const customer=input.value.trim();
- if(!customer){toast('一括設定する顧客名を入力してください。');input.focus();return}
- const fields=[...$('#labelcards').querySelectorAll('[data-key="customer"]')];
+function applyLabelCustomerFromFirstRow(){
+ const cards=[...$('#labelcards').querySelectorAll('.labelcard')];
+ const first=cards[0]&&cards[0].querySelector('[data-key="customer"]');
+ const customer=String(first&&first.value||'').trim();
+ if(!customer){toast('一行目の顧客名を入力してください。');if(first)first.focus();return}
+ const fields=cards.map(card=>card.querySelector('[data-key="customer"]')).filter(Boolean);
  if(fields.some(field=>field.value.trim()&&field.value.trim()!==customer)&&
     !confirm('入力済みの顧客名も置き換えますか？'))return;
  fields.forEach(field=>{field.value=customer});
  appliedLabelCustomer=customer;
  toast('全行に顧客名を適用しました。次の用紙にも入力されます。');
-};
+}
+$('#labelcustomerapply').onclick=applyLabelCustomerFromFirstRow;
 $('#labelreset').onclick=()=>{if(labelOrders().length&&!confirm('入力した宛名をすべて消しますか？'))return;resetLabelCards()};
 $('#labelprint').onclick=()=>{const list=labelOrders();if(!list.length){toast('宛名に入れる内容がありません。');return}if(list.length>40){toast('一度に印刷できるのは40件までです。');return}queuePrint(list,true,true,true,false,currentLabelPattern())};
 const labelKeys=typeof LABEL_PASTE_KEYS!=='undefined'?LABEL_PASTE_KEYS:['customer','management','department','employee','request'];
@@ -361,51 +364,105 @@ function firstEmptyAddressCard(box){
   card.querySelector('[data-key="request"]').value===labelRequestDefault);
 }
 let labelBarcodeQueue=Promise.resolve();
-$('#labelbarcodeform').onsubmit=event=>{
- event.preventDefault();
- const input=$('#labelbarcode');
- const status=$('#labelbarcodestatus');
- const code=String(input.value||'').normalize('NFKC').replace(/[\u2010-\u2015\u2212\u30fc\uff0d\uff70]/g,'-').trim();
- if(!code)return;
- const revision=labelBarcodeRevision;
- input.value='';
- input.focus();
- labelBarcodeQueue=labelBarcodeQueue.then(async()=>{
-  if(revision!==labelBarcodeRevision)return;
-  const box=$('#labelcards');
-  const limit=typeof LABEL_PASTE_MAX_ROWS!=='undefined'?LABEL_PASTE_MAX_ROWS:40;
-  if(!firstEmptyAddressCard(box)&&box.children.length>=limit){
-   status.textContent='一度に印刷できるのは40件までです。';
-   return;
-  }
-  status.textContent='宛名を照会しています…';
-  try{
-   const address=await api('/api/address-labels/barcode?code='+encodeURIComponent(code));
+function fillAddressCardFromLookup(address,status,revision){
+ if(revision!==labelBarcodeRevision)return false;
+ if(currentLabelPattern()==='3'&&(address.management||(address.original_customer&&address.customer!==address.original_customer))){
+  setLabelPattern('4');
+ }
+ const threeLines=currentLabelPattern()==='3';
+ const keys=threeLines?['customer','employee']:['customer','management','department','employee'];
+ if(threeLines)address.customer=address.original_customer||address.customer;
+ if(!keys.some(key=>String(address[key]||'').trim())){
+  status.textContent='このバーコードの宛名情報が見つかりません。';
+  return false;
+ }
+ const box=$('#labelcards');
+ const limit=typeof LABEL_PASTE_MAX_ROWS!=='undefined'?LABEL_PASTE_MAX_ROWS:40;
+ let card=firstEmptyAddressCard(box);
+ if(!card&&box.children.length<limit){
+  const first=box.children.length;
+  ensureLabelCardCount(first+1);
+  card=box.children[first];
+ }
+ if(!card){status.textContent='一度に印刷できるのは40件までです。';return false}
+ for(const key of keys)card.querySelector(`[data-key="${key}"]`).value=address[key]||'';
+ status.textContent=`${card.querySelector('.labelposition').textContent}に宛名を入力しました。`;
+ return true;
+}
+function addressFromWebOrder(order){
+ return {
+  customer:String(order&&order.customer||''),
+  original_customer:String(order&&order.customer||''),
+  department:String(order&&order.department||''),
+  management:String(order&&order.management||''),
+  employee:String(order&&order.employee||''),
+ };
+}
+async function lookupLabelAddressWebOrder(code){
+ if(typeof lookupLabelTicketOrderByBarcode==='function'){
+  const hit=await lookupLabelTicketOrderByBarcode(code);
+  if(hit)return hit;
+ }
+ try{
+  const data=await api('/api/address-labels/web-barcode?code='+encodeURIComponent(code));
+  if(data&&(data.customer||data.department||data.management||data.employee||data.found))return data;
+ }catch(err){
+  if(err&&err.status===404)return null;
+  throw err;
+ }
+ return null;
+}
+function bindLabelAddressBarcodeForm(formSel,inputSel,statusSel,lookup){
+ const form=$(formSel);if(!form)return;
+ form.onsubmit=event=>{
+  event.preventDefault();
+  const input=$(inputSel);
+  const status=$(statusSel);
+  if(!input||!status)return;
+  const raw=String(input.value||'');
+  const code=lookup.normalize(raw);
+  if(!code)return;
+  const revision=labelBarcodeRevision;
+  input.value='';
+  input.focus();
+  labelBarcodeQueue=labelBarcodeQueue.then(async()=>{
    if(revision!==labelBarcodeRevision)return;
-   if(currentLabelPattern()==='3'&&(address.management||(address.original_customer&&address.customer!==address.original_customer))){
-    setLabelPattern('4');
-   }
-   const threeLines=currentLabelPattern()==='3';
-   const keys=threeLines?['customer','employee']:['customer','management','department','employee'];
-   if(threeLines)address.customer=address.original_customer||address.customer;
-   if(!keys.some(key=>String(address[key]||'').trim())){
-    status.textContent='このバーコードの宛名情報が見つかりません。';
+   const box=$('#labelcards');
+   const limit=typeof LABEL_PASTE_MAX_ROWS!=='undefined'?LABEL_PASTE_MAX_ROWS:40;
+   if(!firstEmptyAddressCard(box)&&box.children.length>=limit){
+    status.textContent='一度に印刷できるのは40件までです。';
     return;
    }
-   let card=firstEmptyAddressCard(box);
-   if(!card&&box.children.length<limit){
-    const first=box.children.length;
-    ensureLabelCardCount(first+1);
-    card=box.children[first];
+   status.textContent=lookup.pending;
+   try{
+    const address=await lookup.fetch(code);
+    if(revision!==labelBarcodeRevision)return;
+    if(!address){
+     status.textContent=lookup.missing;
+     return;
+    }
+    fillAddressCardFromLookup(address,status,revision);
+   }catch(err){
+    if(revision===labelBarcodeRevision)status.textContent=err.message;
    }
-   if(!card){status.textContent='一度に印刷できるのは40件までです。';return}
-   for(const key of keys)card.querySelector(`[data-key="${key}"]`).value=address[key]||'';
-   status.textContent=`${card.querySelector('.labelposition').textContent}に宛名を入力しました。`;
-  }catch(err){
-   if(revision===labelBarcodeRevision)status.textContent=err.message;
-  }
- });
-};
+  });
+ };
+}
+bindLabelAddressBarcodeForm('#labelwebbarcodeform','#labelwebbarcode','#labelwebbarcodestatus',{
+ pending:'指示書を照会しています…',
+ missing:'このバーコードの指示書が見つかりません。',
+ normalize:raw=>{let code=String(raw||'').normalize('NFKC').replace(/[\u2010-\u2015\u2212\u30fc\uff0d\uff70]/g,'-').trim();return code.replace(/^\*+/,'').replace(/\*+$/,'').trim()},
+ fetch:async code=>{
+  const order=await lookupLabelAddressWebOrder(code);
+  return order?addressFromWebOrder(order):null;
+ },
+});
+bindLabelAddressBarcodeForm('#labelbarcodeform','#labelbarcode','#labelbarcodestatus',{
+ pending:'宛名を照会しています…',
+ missing:'このバーコードの宛名情報が見つかりません。',
+ normalize:raw=>String(raw||'').normalize('NFKC').replace(/[\u2010-\u2015\u2212\u30fc\uff0d\uff70]/g,'-').trim(),
+ fetch:code=>api('/api/address-labels/barcode?code='+encodeURIComponent(code)),
+});
 function applyLabelPasteUpdates(updates){
  const box=$('#labelcards');
  for(const item of updates){
@@ -440,20 +497,25 @@ $('#labelcards').addEventListener('paste',e=>{
  applyLabelPasteUpdates(planned.updates);
  toast(`${planned.rowCount}行を宛名に反映しました。`);
 });
-$('#labelrequestapply').onclick=()=>{
+function applyLabelRequestFromFirstRow(){
  if(typeof planLabelRequestBatch!=='function')return;
- const bulk=$('#labelrequestbulk');
  const cards=[...$('#labelcards').querySelectorAll('.labelcard')];
+ const first=cards[0]&&cards[0].querySelector('[data-key="request"]');
  const slots=cards.map(card=>{const slot={};card.querySelectorAll('[data-key]').forEach(el=>slot[el.dataset.key]=el.value);return slot});
- const planned=planLabelRequestBatch({request:bulk?bulk.value:'',slots});
+ const planned=planLabelRequestBatch({request:first?first.value:'',slots});
  if(!planned.ok){toast(planned.message);return}
- if(!confirm(planned.confirmMessage))return;
+ const overwrite=planned.targets.some(row=>{
+  const current=String(slots[row]&&slots[row].request||'').trim();
+  return current&&current!==planned.value;
+ });
+ if(overwrite&&!confirm(planned.confirmMessage))return;
  for(const row of planned.targets){
   const el=cards[row]&&cards[row].querySelector('[data-key="request"]');
   if(el)el.value=planned.value;
  }
  toast(`${planned.targets.length}件の受付内容を「${planned.value}」に変更しました。`);
-};
+}
+$('#labelrequestapply').onclick=applyLabelRequestFromFirstRow;
 let labelSets=[];
 function labelSlots(){return [...$('#labelcards').querySelectorAll('.labelcard')].map(card=>{const slot={};card.querySelectorAll('[data-key]').forEach(el=>slot[el.dataset.key]=el.value.trim());return slot})}
 function normalizeLabelPayload(payload){if(Array.isArray(payload))return{pattern:'4',slots:payload};if(payload&&typeof payload==='object')return{pattern:payload.pattern==='3'?'3':'4',slots:Array.isArray(payload.slots)?payload.slots:[]};return{pattern:'4',slots:[]}}function fillLabelCards(slots){resetLabelCustomerBatch();const box=$('#labelcards');const list=Array.isArray(slots)&&slots.length?slots.slice(0,40):[null,null,null,null];while(list.length%4)list.push(null);box.replaceChildren();for(const slot of list){const card=labelCard();if(slot)for(const key of labelKeys){const el=card.querySelector(`[data-key="${key}"]`);if(el)el.value=slot[key]||(key==='request'?'消耗・破損交換':'')}box.append(card)}renumberLabelCards()}

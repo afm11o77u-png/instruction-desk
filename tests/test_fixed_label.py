@@ -32,7 +32,8 @@ class FixedLabelWiringTest(unittest.TestCase):
         self.assertIn('id="fixedsheets"', INDEX)
         self.assertIn('id="fixedprint"', INDEX)
         self.assertIn('印刷する用紙枚数', INDEX)
-        self.assertIn('部数は1部', INDEX)
+        self.assertNotIn('部数は1部', INDEX)
+        self.assertNotIn('定型の書式をA4横', INDEX)
         self.assertIn('id="labeladdresspanel"', INDEX)
         self.assertIn('id="labelticketpanel"', INDEX)
 
@@ -101,10 +102,11 @@ class FixedLabelWiringTest(unittest.TestCase):
             self.assertGreater(path.stat().st_size, 1000, rel)
 
     def test_preview_guides(self):
-        self.assertIn('ヘッダーとフッター', INDEX)
-        self.assertIn('部数は1部', INDEX)
-        self.assertIn('アプリから強制解除はできません', INDEX)
+        self.assertNotIn('印刷するとき：Chrome／Edge', INDEX)
+        self.assertNotIn('ヘッダーとフッター', INDEX)
+        self.assertIn('ヘッダーとフッター', SHEET)
         self.assertIn('部数は1部', SHEET)
+        self.assertIn('アプリから強制解除はできません', SHEET)
 
 
 class FixedLabelUnitTest(unittest.TestCase):
