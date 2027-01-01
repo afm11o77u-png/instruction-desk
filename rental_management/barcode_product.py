@@ -283,44 +283,42 @@ def exchange_replace(rental_path, sort_path, stock_path, desk, data, user, barco
     cleaning_sort.ensure_unit_delete_columns(rental_path)
     found = cleaning_sort.lookup_barcode(rental_path, stock_path, desk, barcode)
     issued = None
-    with rental.connection(rental_path) as conn:
-        conn.isolation_level = None
-        attached = {row[1] for row in conn.execute('PRAGMA database_list')}
-        if 'sortdb' not in attached:
-            conn.execute('ATTACH DATABASE ? AS sortdb', (str(Path(sort_path).resolve()),))
+    conn = cleaning_sort._connect_sort_and_rental(sort_path, rental_path)
+    try:
         conn.execute('BEGIN IMMEDIATE')
+        pending = cleaning_sort.accept_exchange_on_conn(
+            conn, rental_path, stock_path, desk, user, barcode, '入荷',
+            found=found, rental_schema='rentaldb', sort_schema='',
+        )
+        issued = rental.save(
+            rental_path,
+            data,
+            user,
+            dict(
+                entity='loan',
+                action='issue_new',
+                customer_id=current['customer_id'],
+                wearer_id=current['wearer_id'],
+                customer_product_id=current['customer_product_id'],
+                size=current['size'],
+                inseam_cm=current['inseam_cm'] if current['inseam_cm'] not in (None,) else '',
+                contract_id=current.get('contract_id'),
+                exchange_id=pending['id'],
+                issued_date=date.today().isoformat(),
+                acquired_date=date.today().isoformat(),
+            ),
+            conn=conn,
+            own_tx=False,
+        )
+        conn.execute('COMMIT')
+    except Exception:
         try:
-            pending = cleaning_sort.accept_exchange_on_conn(
-                conn, rental_path, stock_path, desk, user, barcode, '入荷',
-                found=found, rental_schema='', sort_schema='sortdb',
-            )
-            issued = rental.save(
-                rental_path,
-                data,
-                user,
-                dict(
-                    entity='loan',
-                    action='issue_new',
-                    customer_id=current['customer_id'],
-                    wearer_id=current['wearer_id'],
-                    customer_product_id=current['customer_product_id'],
-                    size=current['size'],
-                    inseam_cm=current['inseam_cm'] if current['inseam_cm'] not in (None,) else '',
-                    contract_id=current.get('contract_id'),
-                    exchange_id=pending['id'],
-                    issued_date=date.today().isoformat(),
-                    acquired_date=date.today().isoformat(),
-                ),
-                conn=conn,
-                own_tx=False,
-            )
-            conn.execute('COMMIT')
-        except Exception:
-            try:
-                conn.execute('ROLLBACK')
-            except sqlite3.Error:
-                pass
-            raise
+            conn.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
     rental._seed_issued_factory_flag(rental_path, issued.get('barcode'))
     new_info = lookup(rental_path, sort_path, stock_path, desk, data, user, issued['barcode'])
     return dict(
