@@ -17,6 +17,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import migration
 import placement
 
 TEMPLATES = ROOT / 'uniform-templates'
@@ -80,6 +81,15 @@ class PlacementTemplateFilesTest(unittest.TestCase):
         self.assertIn('placementcardedit', JS)
         self.assertIn('data-editor-dash="1"', JS)
         self.assertIn("setPlacementEditorDash", JS)
+        self.assertIn('paintPlacementEditorCanvas(canvas, false)', JS)
+        self.assertIn('PLACEMENT_SAMPLE_SCALE=3', JS)
+        self.assertIn('placementEditorFontSize', JS)
+        self.assertIn('openPlacementTextEditor', JS)
+        self.assertIn('保存していない内容を破棄して閉じますか？', JS)
+        self.assertIn('別の画像に差し替えますか？', JS)
+        ga = (ROOT / 'general-admin.html').read_text(encoding='utf-8')
+        self.assertIn('/style.css?v=20270101_placement_edit2', INDEX)
+        self.assertIn('/style.css?v=20270101_placement_edit2', ga)
 
 
 class PlacementSchemaEditTest(unittest.TestCase):
@@ -303,6 +313,59 @@ class PlacementOverlayEditTest(unittest.TestCase):
         self.assertFalse(saved['hasEdit'])
         self.assertEqual(row['overlay_json'], '')
         self.assertEqual(row['original_relative_path'], '')
+
+    def test_float_font_size_rejected_by_server(self):
+        created = self._create()
+        with _connect(self.db) as c:
+            with self.assertRaises(ValueError):
+                placement.save_overlay(
+                    _handler(),
+                    c,
+                    dict(
+                        id=created['id'],
+                        version=created['version'],
+                        filename='placement-edit.png',
+                        data=_png_b64((1, 2, 3)),
+                        overlay={'shapes': [{'id': 't', 'type': 'text', 'dash': False, 'color': '#000000', 'width': 2, 'x1': 1, 'y1': 8, 'x2': 1, 'y2': 8, 'text': '名前', 'font': 'Yu Gothic', 'fontSize': 24.5}]},
+                    ),
+                )
+
+    def test_jpeg_edit_save_accepted(self):
+        created = self._create()
+        with _connect(self.db) as c:
+            status, saved = placement.save_overlay(
+                _handler(),
+                c,
+                dict(
+                    id=created['id'],
+                    version=created['version'],
+                    filename='placement-edit.jpg',
+                    data=_jpeg_b64((12, 34, 56)),
+                    overlay={'shapes': []},
+                ),
+            )
+            c.commit()
+            _, payload, kind = placement.send_file(_handler(), c, created['id'], thumb=False)
+        self.assertEqual(status, 200)
+        self.assertTrue(saved['hasEdit'])
+        self.assertEqual(kind, 'image/jpeg')
+        with Image.open(io.BytesIO(payload)) as im:
+            self.assertEqual(im.format, 'JPEG')
+
+
+class PlacementOriginalPathMigrationTest(unittest.TestCase):
+    def test_restore_check_includes_original_image_paths(self):
+        with tempfile.TemporaryDirectory(prefix='place-mig-') as tmp:
+            db = Path(tmp) / 'instructions.sqlite3'
+            with _connect(db) as c:
+                placement.schema(c)
+                c.execute(
+                    '''INSERT INTO placements(original_name,relative_path,thumb_path,original_relative_path,original_thumb_path,customer,part,created_at,updated_at,version)
+                       VALUES('a.png','images/placement/a.png','images/placement/thumbs/a.jpg','/tmp/evil.png','images/placement/thumbs/a.jpg','会社A','胸','2026-01-01','2026-01-01',1)'''
+                )
+                c.commit()
+            with self.assertRaises(migration.MigrationError):
+                migration._assert_relative_image_paths(db)
 
 
 if __name__ == '__main__':

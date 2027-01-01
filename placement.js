@@ -107,7 +107,7 @@ $('#placementview').addEventListener('cancel',e=>{e.preventDefault();closePlacem
 $('#placementfull').addEventListener('load',()=>resetPlacementView());
 $('#placementzoom').oninput=()=>{applyPlacementZoom();if(Number($('#placementzoom').value)<=100){const stage=document.querySelector('.placementstage');if(stage){stage.scrollTop=0;stage.scrollLeft=0}}};
 $('#placementviewform').addEventListener('input',e=>{if(e.target.id==='placementzoom')return;placementDirty=true});
-$('#placementviewimage').onchange=()=>{placementTurns=0;placementDirty=true;const file=$('#placementviewimage').files[0];if(file&&file.size>10*1024*1024){$('#placementviewerror').textContent='画像は10MBまでです。';$('#placementviewimage').value='';showPlacementImage(placementEditing);return}$('#placementviewerror').textContent='';showPlacementImage(placementEditing)};
+$('#placementviewimage').onchange=()=>{placementTurns=0;const file=$('#placementviewimage').files[0];if(file&&placementEditing?.hasEdit&&!confirm('編集した図形と元の画像は残りません。別の画像に差し替えますか？')){$('#placementviewimage').value='';showPlacementImage(placementEditing);return}placementDirty=true;if(file&&file.size>10*1024*1024){$('#placementviewerror').textContent='画像は10MBまでです。';$('#placementviewimage').value='';showPlacementImage(placementEditing);return}$('#placementviewerror').textContent='';showPlacementImage(placementEditing)};
 $('#placementviewform').onsubmit=async e=>{e.preventDefault();if(!placementEditing||(!(typeof hasOwnerPower==='function'?hasOwnerPower():currentUser?.role==='owner')&&!['floor2','floor3'].includes(currentUser?.role)))return;const customer=$('#placementviewcustomer').value.trim();const part=$('#placementviewpart').value.trim();const file=$('#placementviewimage').files[0];if(!customer||!part){$('#placementviewerror').textContent='顧客と貼付け箇所を入力してください。';return}if(file&&file.size>10*1024*1024){$('#placementviewerror').textContent='画像は10MBまでです。';return}if($('#placementviewsave').disabled)return;$('#placementviewsave').disabled=true;$('#placementviewerror').textContent='';try{const body={id:placementEditing.id,version:placementEditing.version,customer,part};if(file){body.filename=file.name;body.data=await fileToBase64(file)}const saved=await api('/api/placements/save',body);placementDirty=false;openPlacement(saved);const card=document.querySelector('.placementcard[data-id="'+saved.id+'"]');if(card)paintPlacementCard(card,saved);toast('貼付け位置を修正しました。')}catch(err){$('#placementviewerror').textContent=err.message}finally{$('#placementviewsave').disabled=false}};
 $('#placementnew').onclick=()=>openPlacementForm(null);
 $('#placementeditclose').onclick=closePlacementForm;
@@ -248,6 +248,7 @@ function loadPlacementSvgImage(svgText){
     img.src=url;
   });
 }
+const PLACEMENT_SAMPLE_SCALE=3;
 async function fetchPlacementTemplate(name){
   const r=await fetch('/uniform-templates/'+name,{credentials:'same-origin',headers:{'X-Desk-Request':'1'}});
   if(!r.ok) throw Error('見本画像を読み込めませんでした。');
@@ -260,20 +261,21 @@ async function renderPlacementSamplePng(item, side, color){
   if(side==='both'){
     const front=await loadPlacementSvgImage(applyPlacementFabric(await fetchPlacementTemplate(item.front), fabric));
     const back=await loadPlacementSvgImage(applyPlacementFabric(await fetchPlacementTemplate(item.back), fabric));
-    canvas.width=front.naturalWidth+back.naturalWidth;
-    canvas.height=Math.max(front.naturalHeight, back.naturalHeight);
+    const scale=PLACEMENT_SAMPLE_SCALE;
+    canvas.width=Math.round((front.naturalWidth+back.naturalWidth)*scale);
+    canvas.height=Math.round(Math.max(front.naturalHeight, back.naturalHeight)*scale);
     ctx.fillStyle='#ffffff';
     ctx.fillRect(0,0,canvas.width,canvas.height);
-    ctx.drawImage(front,0,0);
-    ctx.drawImage(back,front.naturalWidth,0);
+    ctx.drawImage(front,0,0,Math.round(front.naturalWidth*scale),Math.round(front.naturalHeight*scale));
+    ctx.drawImage(back,Math.round(front.naturalWidth*scale),0,Math.round(back.naturalWidth*scale),Math.round(back.naturalHeight*scale));
   }else{
     const file=side==='back'?item.back:item.front;
     const img=await loadPlacementSvgImage(applyPlacementFabric(await fetchPlacementTemplate(file), fabric));
-    canvas.width=img.naturalWidth||400;
-    canvas.height=img.naturalHeight||480;
+    canvas.width=Math.round((img.naturalWidth||400)*PLACEMENT_SAMPLE_SCALE);
+    canvas.height=Math.round((img.naturalHeight||480)*PLACEMENT_SAMPLE_SCALE);
     ctx.fillStyle='#ffffff';
     ctx.fillRect(0,0,canvas.width,canvas.height);
-    ctx.drawImage(img,0,0);
+    ctx.drawImage(img,0,0,canvas.width,canvas.height);
   }
   const blob=await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('画像を作れませんでした。')),'image/png'));
   const suffix=side==='both'?'両面':side==='back'?'背面':'正面';
@@ -487,17 +489,68 @@ function drawPlacementShape(ctx, shape, selected){
   }
   ctx.restore();
 }
-function drawPlacementEditor(){
-  if(!placementEditor)return;
-  const canvas=$('#placementeditorcanvas');
-  if(!canvas)return;
+function placementEditorFontSize(value){
+  return Math.max(10, Math.min(96, Math.round(Number(value)||24)));
+}
+function placementEditorShapesForSave(shapes){
+  return (shapes||[]).map(shape=>{
+    if(shape.type!=='text') return shape;
+    return {...shape, fontSize:placementEditorFontSize(shape.fontSize)};
+  });
+}
+function paintPlacementEditorCanvas(canvas, withSelection){
+  if(!placementEditor||!canvas)return null;
   let ctx=null;
-  try{ctx=canvas.getContext('2d')}catch(_){return}
-  if(!ctx)return;
+  try{ctx=canvas.getContext('2d')}catch(_){return null}
+  if(!ctx)return null;
   ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle='#ffffff';
+  ctx.fillRect(0,0,canvas.width,canvas.height);
   if(placementEditor.image) ctx.drawImage(placementEditor.image,0,0,canvas.width,canvas.height);
-  for(const shape of placementEditor.shapes) drawPlacementShape(ctx, shape, shape.id===placementEditor.selectedId);
-  if(placementEditor.draft) drawPlacementShape(ctx, placementEditor.draft, false);
+  for(const shape of placementEditor.shapes) drawPlacementShape(ctx, shape, withSelection && shape.id===placementEditor.selectedId);
+  if(withSelection && placementEditor.draft) drawPlacementShape(ctx, placementEditor.draft, false);
+  return ctx;
+}
+function drawPlacementEditor(){
+  paintPlacementEditorCanvas($('#placementeditorcanvas'), true);
+}
+function canvasToBlob(canvas, type, quality){
+  return new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('画像を作れませんでした。')), type, quality));
+}
+async function encodePlacementEditorBlob(){
+  const src=$('#placementeditorcanvas');
+  const canvas=document.createElement('canvas');
+  canvas.width=src.width;
+  canvas.height=src.height;
+  paintPlacementEditorCanvas(canvas, false);
+  const max=10*1024*1024;
+  const preferJpeg=!!placementEditor?.originalJpeg;
+  if(!preferJpeg){
+    const png=await canvasToBlob(canvas, 'image/png');
+    if(png.size<=max) return {blob:png, filename:'placement-edit.png'};
+  }
+  for(const quality of [0.92, 0.84, 0.74, 0.64]){
+    const jpeg=await canvasToBlob(canvas, 'image/jpeg', quality);
+    if(jpeg.size<=max) return {blob:jpeg, filename:'placement-edit.jpg'};
+  }
+  let scale=0.85;
+  while(scale>=0.25){
+    const small=document.createElement('canvas');
+    small.width=Math.max(1, Math.round(canvas.width*scale));
+    small.height=Math.max(1, Math.round(canvas.height*scale));
+    const ctx=small.getContext('2d');
+    ctx.fillStyle='#ffffff';
+    ctx.fillRect(0,0,small.width,small.height);
+    ctx.drawImage(canvas,0,0,small.width,small.height);
+    const jpeg=await canvasToBlob(small, 'image/jpeg', 0.8);
+    if(jpeg.size<=max) return {blob:jpeg, filename:'placement-edit.jpg'};
+    scale-=0.15;
+  }
+  throw Error('画像は10MBまでです。');
+}
+function placementEditorDirty(){
+  if(!placementEditor) return false;
+  return JSON.stringify(placementEditor.shapes)!==JSON.stringify(placementEditor.initialShapes||[]);
 }
 function undoPlacementEditor(){
   if(!placementEditor||!placementEditor.undo.length)return;
@@ -590,7 +643,8 @@ function ensurePlacementEditorDialog(){
   };
   dlg.querySelector('#placementeditorsize').onchange=()=>{
     if(!placementEditor)return;
-    const size=Math.max(10, Math.min(96, Number(dlg.querySelector('#placementeditorsize').value)||24));
+    const size=placementEditorFontSize(dlg.querySelector('#placementeditorsize').value);
+    dlg.querySelector('#placementeditorsize').value=String(size);
     placementEditor.fontSize=size;
     const selected=placementEditor.shapes.find(s=>s.id===placementEditor.selectedId);
     if(selected?.type==='text'){pushPlacementEditorHistory();selected.fontSize=size;drawPlacementEditor()}
@@ -615,7 +669,7 @@ function ensurePlacementEditorDialog(){
       if(!text||!text.trim())return;
       pushPlacementEditorHistory();
       const id='s'+Date.now();
-      placementEditor.shapes.push({id,type:'text',dash:placementEditor.dash,color:placementEditor.color,width:placementEditor.width,x1:p.x,y1:p.y,x2:p.x,y2:p.y,text:text.trim().slice(0,200),font:placementEditor.font,fontSize:placementEditor.fontSize});
+      placementEditor.shapes.push({id,type:'text',dash:placementEditor.dash,color:placementEditor.color,width:placementEditor.width,x1:p.x,y1:p.y,x2:p.x,y2:p.y,text:text.trim().slice(0,200),font:placementEditor.font,fontSize:placementEditorFontSize(placementEditor.fontSize)});
       placementEditor.selectedId=id;
       drawPlacementEditor();
       return;
@@ -666,12 +720,54 @@ function ensurePlacementEditorDialog(){
       drawPlacementEditor();
     }
   });
+  canvas.addEventListener('dblclick',e=>{
+    if(!placementEditor)return;
+    const p=editorPoint(canvas,e);
+    const hit=[...placementEditor.shapes].reverse().find(s=>s.type==='text'&&hitPlacementShape(s,p.x,p.y));
+    if(!hit)return;
+    placementEditor.selectedId=hit.id;
+    paintPlacementEditorTools();
+    drawPlacementEditor();
+    openPlacementTextEditor(hit);
+  });
   dlg.querySelector('#placementeditorsave').onclick=()=>savePlacementEditor();
   dlg.querySelector('#placementeditorrestore').onclick=()=>restorePlacementEditor();
   return dlg;
 }
-function closePlacementEditor(){
+function openPlacementTextEditor(shape){
+  if(!placementEditor||!shape||shape.type!=='text')return;
+  let box=$('#placementtextedit');
+  if(!box){
+    box=document.createElement('dialog');
+    box.id='placementtextedit';
+    box.innerHTML=`<div class="dialoghead"><h2>文字を直す</h2><button type="button" class="quiet" id="placementtexteditclose">閉じる ×</button></div><div class="dialogbody"><label>文字<input id="placementtexteditvalue" maxlength="200"></label><label>フォント<select id="placementtexteditfont">${PLACEMENT_EDITOR_FONTS.map(f=>`<option value="${f}">${PLACEMENT_EDITOR_FONT_LABELS[f]}</option>`).join('')}</select></label><label>大きさ<input id="placementtexteditsize" type="number" min="10" max="96" value="24"></label></div><div class="dialogactions"><button type="button" class="primary" id="placementtexteditsave">反映</button></div>`;
+    document.body.append(box);
+    box.querySelector('#placementtexteditclose').onclick=()=>box.close();
+  }
+  box.querySelector('#placementtexteditvalue').value=shape.text||'';
+  box.querySelector('#placementtexteditfont').value=shape.font||'Yu Gothic';
+  box.querySelector('#placementtexteditsize').value=String(placementEditorFontSize(shape.fontSize));
+  box.querySelector('#placementtexteditsave').onclick=()=>{
+    const text=box.querySelector('#placementtexteditvalue').value.trim();
+    if(!text){return}
+    pushPlacementEditorHistory();
+    shape.text=text.slice(0,200);
+    shape.font=box.querySelector('#placementtexteditfont').value;
+    shape.fontSize=placementEditorFontSize(box.querySelector('#placementtexteditsize').value);
+    placementEditor.font=shape.font;
+    placementEditor.fontSize=shape.fontSize;
+    const fontSel=$('#placementeditorfont');
+    const sizeSel=$('#placementeditorsize');
+    if(fontSel) fontSel.value=shape.font;
+    if(sizeSel) sizeSel.value=String(shape.fontSize);
+    drawPlacementEditor();
+    box.close();
+  };
+  if(!box.open) box.showModal();
+}
+function closePlacementEditor(force){
   const dlg=$('#placementeditor');
+  if(!force && placementEditorDirty() && !confirm('保存していない内容を破棄して閉じますか？')) return;
   if(dlg?.open) dlg.close();
   placementEditor=null;
 }
@@ -682,9 +778,14 @@ async function openPlacementEditor(item){
   dlg.querySelector('#placementeditorerror').textContent='';
   try{
     const fresh=await api('/api/placements/'+item.id);
-    const img=new Image();
     const src=placementUrl(fresh.id,'original')+'?v='+(fresh.version||1);
-    await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=()=>reject(Error('画像を読み込めませんでした。'));img.src=src});
+    const raw=await fetch(src,{credentials:'same-origin',headers:{'X-Desk-Request':'1'}});
+    if(!raw.ok) throw Error('画像を読み込めませんでした。');
+    const blob=await raw.blob();
+    const originalJpeg=(blob.type||'').includes('jpeg') || /\.jpe?g$/i.test(fresh.originalName||'');
+    const img=new Image();
+    const objectUrl=URL.createObjectURL(blob);
+    await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=()=>reject(Error('画像を読み込めませんでした。'));img.src=objectUrl});
     const canvas=dlg.querySelector('#placementeditorcanvas');
     canvas.width=img.naturalWidth||img.width;
     canvas.height=img.naturalHeight||img.height;
@@ -703,6 +804,8 @@ async function openPlacementEditor(item){
       selectedId:null,
       draft:null,
       moving:false,
+      originalJpeg,
+      initialShapes:clonePlacementShapes(fresh.overlay?.shapes||[]),
     };
     paintPlacementEditorTools();
     drawPlacementEditor();
@@ -721,17 +824,16 @@ async function savePlacementEditor(){
   dlg.querySelector('#placementeditorerror').textContent='';
   try{
     drawPlacementEditor();
-    const blob=await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('画像を作れませんでした。')),'image/png'));
-    if(blob.size>10*1024*1024) throw Error('画像は10MBまでです。');
-    const file=new File([blob],'placement-edit.png',{type:'image/png'});
+    const encoded=await encodePlacementEditorBlob();
+    const file=new File([encoded.blob], encoded.filename, {type:encoded.blob.type||'image/png'});
     const saved=await api('/api/placements/edit',{
       id:placementEditor.item.id,
       version:placementEditor.item.version,
       filename:file.name,
       data:await fileToBase64(file),
-      overlay:{shapes:placementEditor.shapes},
+      overlay:{shapes:placementEditorShapesForSave(placementEditor.shapes)},
     });
-    closePlacementEditor();
+    closePlacementEditor(true);
     toast('画像を編集しました。');
     const card=document.querySelector('.placementcard[data-id="'+saved.id+'"]');
     if(card) paintPlacementCard(card, saved);
@@ -747,7 +849,7 @@ async function restorePlacementEditor(){
   const dlg=$('#placementeditor');
   try{
     const saved=await api('/api/placements/restore-image',{id:placementEditor.item.id,version:placementEditor.item.version});
-    closePlacementEditor();
+    closePlacementEditor(true);
     toast('元の画像に戻しました。');
     const card=document.querySelector('.placementcard[data-id="'+saved.id+'"]');
     if(card) paintPlacementCard(card, saved);
@@ -775,6 +877,13 @@ window.openPlacementSamplePicker=openPlacementSamplePicker;
 window.applyPlacementFabric=applyPlacementFabric;
 window.ensurePlacementEditorDialog=ensurePlacementEditorDialog;
 window.bindPlacementEditorForTest=state=>{placementEditor=state;paintPlacementEditorTools()};
+window.closePlacementEditor=closePlacementEditor;
+window.placementEditorDirty=placementEditorDirty;
+window.placementEditorFontSize=placementEditorFontSize;
+window.placementEditorShapesForSave=placementEditorShapesForSave;
+window.encodePlacementEditorBlob=encodePlacementEditorBlob;
+window.openPlacementTextEditor=openPlacementTextEditor;
+window.paintPlacementEditorCanvas=paintPlacementEditorCanvas;
 
 let stockSection='list'
 // 現場３（管理者・閲覧フラグなし）は在庫管理のうち「在庫場所」だけ（サーバー側もほかは断る）

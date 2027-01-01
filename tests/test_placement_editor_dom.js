@@ -82,7 +82,38 @@ function testSampleButtonAndEditorTools() {
   assert.ok(tool('ellipse').classList.contains('primary'))
   window.setPlacementEditorTool('text')
   assert.ok(tool('text').classList.contains('primary'))
+  assert.strictEqual(window.placementEditorFontSize(24.6), 25)
+  const rounded = window.placementEditorShapesForSave([{ type: 'text', fontSize: 18.2, text: 'あ' }])
+  assert.strictEqual(rounded[0].fontSize, 18)
+}
+
+function testCloseConfirmWhenDirty() {
+  const window = setup()
+  window.ensurePlacementEditorDialog()
+  window.bindPlacementEditorForTest({
+    item: { id: 1, hasEdit: false },
+    shapes: [{ id: 's1', type: 'rect' }],
+    initialShapes: [],
+    undo: [],
+    redo: [],
+    tool: 'select',
+    dash: false,
+    color: '#cc0000',
+    width: 4,
+    font: 'Yu Gothic',
+    fontSize: 24,
+    selectedId: 's1',
+  })
+  let asked = ''
+  window.confirm = (msg) => { asked = msg; return false }
+  window.closePlacementEditor()
+  assert.ok(asked.includes('保存していない内容'))
+  assert.ok(window.placementEditorState())
+  window.confirm = () => true
+  window.closePlacementEditor()
+  assert.strictEqual(window.placementEditorState(), null)
 }
 
 testSampleButtonAndEditorTools()
+testCloseConfirmWhenDirty()
 console.log('ok')

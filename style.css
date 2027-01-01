@@ -1349,6 +1349,8 @@ body.sidebar-collapsed>main{margin-left:52px}
 .placement-sample-preview{display:flex;gap:8px;justify-content:center;align-items:center;min-height:180px;background:#f7faf7;border:1px solid #d5ead4;border-radius:8px;padding:8px}
 .placement-sample-preview img{max-width:46%;max-height:220px;object-fit:contain;background:#fff}
 #placementeditor{width:min(1100px,96vw);max-height:94vh}
+#placementtextedit{width:min(420px,94vw)}
+#placementtextedit label{display:grid;gap:4px;margin:0 0 10px}
 .placementeditortools{display:flex;flex-wrap:wrap;gap:6px;padding:10px 16px;border-bottom:1px solid #d5ead4}
 .placementeditortools button{padding:6px 10px;font-size:13px}
 .placementeditorcolor{width:28px;height:28px;padding:0;border-radius:50%}
