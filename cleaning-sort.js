@@ -13,7 +13,6 @@
 
   const scanQueue = [];
   let saving = false;
-  let matchSeq = 0;
   let compareSeq = 0;
   let counts = { unconfirmed_inbound: 0, unconfirmed_outbound: 0 };
   let historyRows = [];
@@ -21,7 +20,6 @@
   let inboundScope = emptyScope();
   let outboundScope = emptyScope();
   let outboundCompare = null;
-  let matchCustomers = [];
   let pendingSeq = 0;
   let pendingInbound = [];
   let pendingCustomerFilter = null;
@@ -480,14 +478,6 @@
     $('#cs-customer-search').focus();
   }
 
-  function markClass(matched) {
-    return matched ? 'cs-match-ok' : 'cs-match-ng';
-  }
-
-  function markText(matched) {
-    return matched ? '◎' : '×';
-  }
-
   function remainingInboundRows(data) {
     if (Array.isArray(data && data.remaining_inbound_barcodes)) {
       return data.remaining_inbound_barcodes;
@@ -594,21 +584,6 @@
       inbound_barcodes: [],
       outbound_barcodes: [],
     };
-    const products = data.products || [];
-    const productBody = $('#cs-outbound-product-rows');
-    const productEmpty = $('#cs-outbound-product-empty');
-    if (productBody) {
-      productBody.innerHTML = products.map((row) => (
-        '<tr data-product-name="' + esc(row.product_name) + '">'
-        + '<td>' + esc(row.product_name || '—') + '</td>'
-        + '<td>' + esc(row.inbound_count) + '</td>'
-        + '<td>' + esc(row.outbound_count) + '</td>'
-        + '<td class="' + markClass(!!row.matched) + '">' + markText(!!row.matched) + '</td>'
-        + '</tr>'
-      )).join('');
-      fillCellTitles(productBody);
-    }
-    if (productEmpty) productEmpty.hidden = !!products.length;
     const remainingRows = remainingInboundRows(data);
     const remainingCount = $('#cs-outbound-remaining-count');
     if (remainingCount) remainingCount.textContent = '未出荷: ' + remainingRows.length + '点';
@@ -714,42 +689,6 @@
     renderHistory(historyRows);
   }
 
-  function renderMatch(customers) {
-    const body = $('#cs-match-rows');
-    const empty = $('#cs-match-empty');
-    if (!body || !empty) return;
-    matchCustomers = customers || [];
-    const selected = outboundCustomerSelected(outboundScope);
-    const list = selected
-      ? matchCustomers.filter((row) => String(row.customer_id) === String(outboundScope.customer_id))
-      : [];
-    empty.textContent = selected ? '突き合わせる未確定の記録はありません。' : '顧客を選んでください。';
-    body.innerHTML = list.map((row) => {
-      const matched = !!row.matched;
-      const products = row.products || [];
-      const productRows = products.map((item) => (
-        '<tr data-product-name="' + esc(item.product_name) + '">'
-        + '<td>' + esc(item.product_name || '—') + '</td>'
-        + '<td>' + esc(item.inbound_count) + '</td>'
-        + '<td>' + esc(item.outbound_count) + '</td>'
-        + '<td class="' + markClass(!!item.matched) + '">' + markText(!!item.matched) + '</td>'
-        + '</tr>'
-      )).join('');
-      return '<div class="cs-match-customer" data-customer-id="' + esc(row.customer_id) + '">'
-        + '<div class="cs-match-head">'
-        + '<strong>' + esc(row.customer_name || '—') + '</strong>'
-        + '<button type="button" class="primary cs-confirm" data-confirm-id="' + esc(row.customer_id) + '"'
-        + (matched ? '' : ' disabled') + '>確定する</button>'
-        + '</div>'
-        + '<div class="cs-table-wrap"><table class="cs-fit-table cs-cols-match"><thead><tr>'
-        + '<th>商品名</th><th>入荷枚数</th><th>出荷枚数</th><th>判定</th>'
-        + '</tr></thead><tbody>' + productRows + '</tbody></table></div>'
-        + '</div>';
-    }).join('');
-    fillCellTitles(body);
-    empty.hidden = !!list.length;
-  }
-
   function renderConfirmations(rows) {
     const body = $('#cs-confirm-rows');
     const empty = $('#cs-confirm-empty');
@@ -794,10 +733,6 @@
     if (!$('#cs-confirm-rows')) return;
     const data = await api('/api/cleaning-sort/confirmations');
     renderConfirmations(data.rows || []);
-  }
-
-  function refreshMatch() {
-    return;
   }
 
   function refreshPendingInbound() {
@@ -853,7 +788,6 @@
         } else {
           showMessage(PAGE_DIRECTION + 'を記録しました。', 'ok');
         }
-        refreshMatch();
         refreshPendingInbound();
         await loadOutboundCompare();
       } catch (error) {
@@ -886,7 +820,6 @@
         })());
       }
       await Promise.all(bootLoads);
-      refreshMatch();
       refreshPendingInbound();
     } catch (error) {
       if (aborted(error)) return;
@@ -1138,7 +1071,6 @@
         try {
           await api('/api/cleaning-sort/exchange-cancel', { id: Number(button.dataset.exchangeCancelId) });
           await loadExchangeList();
-          refreshMatch();
           refreshPendingInbound();
           await loadOutboundCompare();
         } catch (error) {
@@ -1178,7 +1110,6 @@
           site_name: row.site_name,
         });
         showMessage('交換待ち', 'ok');
-        refreshMatch();
         refreshPendingInbound();
         loadOutboundCompare();
       }).catch((error) => {
@@ -1203,7 +1134,6 @@
       applyCounts(result);
       showMessage('記録を取り消しました。', 'ok');
       await loadHistory();
-      refreshMatch();
       refreshPendingInbound();
       await loadOutboundCompare();
     } catch (error) {

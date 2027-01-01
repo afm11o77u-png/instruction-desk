@@ -115,12 +115,9 @@ body.cs-inbound .cs-history-table th:nth-child(9),
 .cs-cols-delivery-detail th:nth-child(6){width:5.5em}
 .cs-cols-flags th:nth-child(8){width:7.5em}
 .cs-cols-flags.cs-cols-action th:nth-child(8){width:11em}
-.cs-cols-match th:nth-child(2),
-.cs-cols-match th:nth-child(3),
 .cs-cols-confirm th:nth-child(6),
 .cs-cols-confirm th:nth-child(7),
 .cs-cols-delivery th:nth-child(4){width:5.5em}
-.cs-cols-match th:nth-child(4),
 .cs-cols-delivery th:nth-child(1){width:4em}
 body.cs-inbound .cs-history-table th:nth-child(10),
 body.cs-outbound .cs-history-table th:nth-child(7){width:6.5em}
@@ -175,15 +172,7 @@ body.cs-outbound .cs-history-table th:nth-child(5),
   #cs-delivery-print{display:block;position:absolute;left:0;top:0;width:210mm}
   .cs-slip-sheet{margin:0}
 }
-.cs-match-ok{color:#2c2a27;font-weight:600}
-.cs-match-ng{color:#943e32;font-weight:700}
-.cs-match-customer{margin:0 0 16px}
-.cs-match-customer:last-child{margin-bottom:0}
-.cs-match-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px}
-.cs-match-head strong{font-size:15px;font-weight:600}
-button.cs-confirm:disabled{background:#ddd8d0;border-color:#ddd8d0;color:#6b655c;opacity:1}
-.cs-match-titlebar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 10px}
-.cs-card .cs-match-titlebar h2{margin:0}
+button.cs-confirm:disabled,#cs-confirm:disabled{background:#ddd8d0;border-color:#ddd8d0;color:#6b655c;opacity:1}
 .cs-cols-barcode th:nth-child(5){width:4.5em}
 .cs-popup-message{margin:0;color:#943e32;font-weight:700}
 .cs-pending-inbound{border-top:1px solid #cfc8bc;margin-top:16px;padding-top:16px}
@@ -191,8 +180,6 @@ button.cs-confirm:disabled{background:#ddd8d0;border-color:#ddd8d0;color:#6b655c
 .cs-pending-inbound-head h2{margin:0}
 .cs-pending-inbound-date,.cs-pending-inbound-search{display:flex;flex-direction:column;gap:6px;margin:0;max-width:220px;font-weight:600}
 .cs-pending-inbound-search input{padding:8px 10px;border:1px solid #cfc8bc;border-radius:3px}
-.cs-outbound-products{margin:12px 0;font-size:12px}
-.cs-outbound-products .cs-fit-table th,.cs-outbound-products .cs-fit-table td{padding:4px 6px}
 .cs-confirm-bar{display:flex;flex-wrap:wrap;align-items:end;gap:8px 12px;margin:16px 0 0}
 .cs-confirm-bar .cs-delivery-date{margin:0}
 .cs-cols-pending th:nth-child(1),
