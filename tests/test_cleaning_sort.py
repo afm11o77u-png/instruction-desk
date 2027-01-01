@@ -370,9 +370,11 @@ class CleaningSortTest(unittest.TestCase):
     def test_confirm_source_locks_before_match_and_updates_matched_ids_only(self):
         source = (ROOT / 'cleaning_sort.py').read_text(encoding='utf-8')
         confirm_fn = source[source.index('def confirm('):source.index('def confirmations(')]
+        locked_fn = source[source.index('def _confirm_batch_locked('):source.index('def _confirm_exchange_only_locked(')]
         self.assertIn('BEGIN IMMEDIATE', confirm_fn)
-        self.assertLess(confirm_fn.index('BEGIN IMMEDIATE'), confirm_fn.index('_match_from_rows'))
-        self.assertIn('WHERE cancelled=0 AND confirmed=0 AND id IN', confirm_fn)
+        self.assertIn('_match_from_rows', locked_fn)
+        self.assertIn('_confirm_batch_locked', confirm_fn)
+        self.assertIn('WHERE cancelled=0 AND confirmed=0 AND id IN', locked_fn)
         self.assertNotIn('WHERE confirmed=0 AND customer_id=?', confirm_fn)
 
     def test_cancel_source_locks_before_read_and_updates_only_unconfirmed(self):
@@ -816,6 +818,35 @@ class CleaningSortTest(unittest.TestCase):
             cancelled = conn.execute('SELECT cancelled, confirmed FROM records WHERE barcode=?', ('UNIT009',)).fetchone()
         self.assertEqual(cancelled[0], 1)
 
+    def test_legacy_confirmations_gain_site_columns_and_still_list(self):
+        legacy = self.root / 'legacy_confirmations.sqlite3'
+        with sqlite3.connect(legacy) as conn:
+            conn.executescript("""
+            CREATE TABLE confirmations(
+              id INTEGER PRIMARY KEY,
+              customer_id INTEGER,
+              customer_name TEXT NOT NULL DEFAULT '',
+              delivery_date TEXT NOT NULL,
+              confirmed_at TEXT NOT NULL,
+              inbound_count INTEGER NOT NULL,
+              outbound_count INTEGER NOT NULL,
+              user_id INTEGER,
+              user_name TEXT NOT NULL DEFAULT ''
+            );
+            INSERT INTO confirmations(customer_id,customer_name,delivery_date,confirmed_at,inbound_count,outbound_count,user_id,user_name)
+            VALUES(1,'顧客A','2026-12-20','2026-12-20 18:00:00',1,1,2,'現場担当');
+            """)
+        cleaning_sort.initialize(legacy, self.rental)
+        saved = cleaning_sort.confirmations(legacy)
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(saved[0]['customer_name'], '顧客A')
+        self.assertEqual(saved[0]['delivery_date'], '2026-12-20')
+        self.assertEqual(saved[0]['site_name'], '')
+        self.assertEqual(saved[0]['department'], '')
+        with sqlite3.connect(legacy) as conn:
+            columns = {row[1] for row in conn.execute('PRAGMA table_info(confirmations)')}
+        self.assertTrue({'site_id', 'site_name', 'department', 'inbound_date', 'category'} <= columns)
+
     def _write_inbound_db(self, records, confirmations=()):
         with sqlite3.connect(self.inbound) as conn:
             conn.executescript(INBOUND_SCHEMA)
@@ -910,10 +941,10 @@ class CleaningSortTest(unittest.TestCase):
         self.assertLess(outbound.index('id="cs-scan-heading"'), outbound.index('cs-scan-card'))
         self.assertLess(outbound.index('id="cs-scan-heading"'), outbound.index('class="cs-scan-top"'))
         self.assertNotIn('出荷処理', html)
-        self.assertIn('/cleaning-sort.css?v=20270101_cs_switch', html)
-        self.assertIn('/cleaning-sort.css?v=20270101_cs_switch', outbound)
-        self.assertIn('/cleaning-sort.js?v=20261231_pending_site', html)
-        self.assertIn('/cleaning-sort.js?v=20261231_pending_site', outbound)
+        self.assertIn('/cleaning-sort.css?v=20270101_outbound_batch', html)
+        self.assertIn('/cleaning-sort.css?v=20270101_outbound_batch', outbound)
+        self.assertIn('/cleaning-sort.js?v=20270101_outbound_batch', html)
+        self.assertIn('/cleaning-sort.js?v=20270101_outbound_batch', outbound)
         self.assertIn('id="cs-barcode"', html)
         self.assertIn('id="cs-barcode"', outbound)
         self.assertIn('<span class="cs-sr-only">バーコード</span>', html)
@@ -955,7 +986,7 @@ class CleaningSortTest(unittest.TestCase):
         self.assertLess(outbound.index('id="cs-inbound-scope"'), outbound.index('id="cs-result"'))
         self.assertLess(outbound.index('id="cs-result"'), outbound.index('id="cs-count"'))
         self.assertLess(outbound.index('id="cs-count"'), outbound.index('id="cs-message"'))
-        self.assertLess(outbound.index('id="cs-message"'), outbound.index('未確定の入荷と出荷'))
+        self.assertLess(outbound.index('id="cs-message"'), outbound.index('未出荷'))
         self.assertNotIn('記録した履歴', outbound)
         self.assertLess(outbound.index('id="cs-record-date"'), outbound.index('id="cs-count"'))
         css = (ROOT / 'cleaning-sort.css').read_text(encoding='utf-8')
@@ -1036,10 +1067,17 @@ class CleaningSortTest(unittest.TestCase):
         self.assertIn('id="cs-customer-clear"', outbound)
         self.assertIn('id="cs-inbound-scope"', outbound)
         self.assertIn('id="cs-outbound-compare"', outbound)
-        self.assertIn('出荷したバーコード', outbound)
+        self.assertIn('未出荷', outbound)
+        self.assertIn('出荷済み', outbound)
+        self.assertIn('id="cs-pending-inbound-search"', outbound)
+        self.assertIn('id="cs-confirm"', outbound)
+        self.assertNotIn('id="cs-match-card"', outbound)
+        self.assertNotIn('同じ顧客の未確定分を突き合わせて確定する', outbound)
         self.assertLess(outbound.index('id="cs-barcode"'), outbound.index('id="cs-customer-clear"'))
         self.assertLess(outbound.index('id="cs-scan-form"'), outbound.index('id="cs-outbound-compare"'))
-        self.assertLess(outbound.index('id="cs-outbound-compare"'), outbound.index('id="cs-match-card"'))
+        self.assertLess(outbound.index('id="cs-outbound-remaining-count"'), outbound.index('id="cs-outbound-shipped-count"'))
+        self.assertLess(outbound.index('id="cs-outbound-shipped-count"'), outbound.index('id="cs-delivery-date"'))
+        self.assertLess(outbound.index('id="cs-delivery-date"'), outbound.index('id="cs-confirm"'))
         self.assertNotIn('id="brandtitle"', html)
         self.assertNotIn('id="brandtitle"', outbound)
         self.assertLess(html.index('data-workspace-switch'), html.index('<nav class="cs-nav"'))
@@ -1051,8 +1089,10 @@ class CleaningSortTest(unittest.TestCase):
         self.assertLess(outbound.index('id="cs-pending-inbound-title"'), outbound.index('id="cs-pending-inbound-date"'))
         self.assertNotIn('id="cs-pending-inbound-date"', html)
         self.assertNotIn('id="cs-group-start"', outbound)
-        self.assertIn('id="cs-match-rows"', outbound)
+        self.assertNotIn('id="cs-match-rows"', outbound)
         self.assertIn('id="cs-confirm-rows"', outbound)
+        self.assertIn('<th>拠点</th>', outbound[outbound.index('id="cs-confirm-title"'):])
+        self.assertIn('<th>部署</th>', outbound[outbound.index('id="cs-confirm-title"'):])
         server_src = (ROOT / 'server.py').read_text(encoding='utf-8')
         self.assertIn('/cleaning-sort', server_src)
         self.assertIn('/cleaning-sort/outbound', server_src)
@@ -1086,7 +1126,7 @@ class CleaningSortTest(unittest.TestCase):
         return cleaning_sort.outbound_customer_state(self.sort, user or self.floor, self.stock)
 
     def select_outbound_customer(self, customer_id, user=None):
-        return cleaning_sort.select_outbound_customer(self.sort, user or self.floor, customer_id, self.stock)
+        return cleaning_sort.select_outbound_customer(self.sort, user or self.floor, customer_id, self.stock, self.rental)
 
     def clear_outbound_customer(self, user=None):
         return cleaning_sort.clear_outbound_customer(self.sort, user or self.floor)
@@ -1344,7 +1384,8 @@ class CleaningSortTest(unittest.TestCase):
         self.assertIn('_assert_inbound_customer', inbound_fn)
         self.assertIn('BEGIN IMMEDIATE', inbound_fn)
         self.assertIn('_decide_outbound_range', outbound_fn)
-        self.assertIn('_assert_outbound_customer', decide_fn)
+        self.assertIn('BATCH_MISMATCH', decide_fn)
+        self.assertIn('RANGE_MISMATCH', decide_fn)
         self.assertIn('BEGIN IMMEDIATE', outbound_fn)
         self.assertIn('NO_INBOUND_SCOPE', decide_fn)
         html = (ROOT / 'cleaning-sort.html').read_text(encoding='utf-8')
@@ -1712,11 +1753,15 @@ class CleaningSortTest(unittest.TestCase):
         self.assertEqual(sorted(matched['inbound_barcodes']), ['UNIT001', 'UNIT002', 'UNIT003'])
         self.assertEqual(matched['inbound_count'], 3)
         self.record('出荷', sapporo['barcode'])
+        self.clear_outbound_customer()
         self.record('出荷', asahikawa['barcode'])
+        self.clear_outbound_customer()
         self.record('出荷', no_site['barcode'])
         confirmed = self.confirm(1, '2026-12-05')
-        self.assertEqual(confirmed['confirmation']['inbound_count'], 3)
-        self.assertEqual(confirmed['confirmation']['outbound_count'], 3)
+        self.assertEqual(len(confirmed['confirmations']), 3)
+        self.assertEqual(sum(row['inbound_count'] for row in confirmed['confirmations']), 3)
+        self.assertEqual(sum(row['outbound_count'] for row in confirmed['confirmations']), 3)
+        self.assertEqual(sorted(row['site_name'] for row in confirmed['confirmations']), ['拠点未設定', '旭川店', '札幌店'])
         self.assertEqual(self.pending_inbound_rows(), [])
         with sqlite3.connect(self.sort) as conn:
             confirmed_barcodes = [
@@ -1739,12 +1784,10 @@ class CleaningSortTest(unittest.TestCase):
             self.record('出荷', first['barcode'])
         self.assertEqual(str(missing.exception), cleaning_sort.NO_INBOUND_SCOPE)
         self.record('出荷', second['barcode'])
-        self.record('出荷', first['barcode'])
         only_out = self.outbound_compare()
         self.assertEqual(only_out['inbound_count'], 1)
-        self.assertEqual(only_out['outbound_count'], 2)
-        self.assertFalse(only_out['matched'])
-        self.assertEqual(only_out['products'][0]['matched'], False)
+        self.assertEqual(only_out['outbound_count'], 1)
+        self.assertTrue(only_out['matched'])
 
     def test_outbound_popup_lists_selected_customer_unconfirmed_outbound(self):
         first = self.setup_in_use(barcode='UNIT001')
@@ -1766,12 +1809,14 @@ class CleaningSortTest(unittest.TestCase):
         self.assertTrue(duplicate['duplicate'])
         again = self.outbound_compare()
         self.assertEqual([row['barcode'] for row in again['outbound_barcodes']], ['UNIT001'])
-        self.record('出荷', second['barcode'])
+        with self.assertRaises(ValueError) as missing_second:
+            self.record('出荷', second['barcode'])
+        self.assertEqual(str(missing_second.exception), cleaning_sort.NO_INBOUND_SCOPE)
         after = self.outbound_compare()
-        self.assertEqual([row['barcode'] for row in after['outbound_barcodes']], ['UNIT001', 'UNIT002'])
+        self.assertEqual([row['barcode'] for row in after['outbound_barcodes']], ['UNIT001'])
         cleaning_sort.cancel(self.sort, self.floor, before['id'])
         cancelled = self.outbound_compare()
-        self.assertEqual([row['barcode'] for row in cancelled['outbound_barcodes']], ['UNIT002'])
+        self.assertEqual(cancelled['outbound_barcodes'], [])
         self.clear_outbound_customer()
         cleared = self.outbound_compare()
         self.assertIsNone(cleared['outbound_customer_id'])
@@ -1779,7 +1824,6 @@ class CleaningSortTest(unittest.TestCase):
         self.assertEqual(cleared['products'], [])
         self.assertEqual(sorted((row['barcode'], row['direction']) for row in self.history_rows()), [
             ('UNIT001', '入荷'),
-            ('UNIT002', '出荷'),
             ('UNITB01', '入荷'),
             ('UNITB01', '出荷'),
         ])
@@ -1979,16 +2023,16 @@ class CleaningSortTest(unittest.TestCase):
         pants = self.setup_in_use(barcode='UNITP01', wearer_name='着用者B', employee_code='EMP02', handle=11)
         self.record('入荷', shirt['barcode'])
         self.record('出荷', shirt['barcode'])
-        self.record('出荷', pants['barcode'])
+        with self.assertRaises(ValueError) as missing_pants:
+            self.record('出荷', pants['barcode'])
+        self.assertEqual(str(missing_pants.exception), cleaning_sort.NO_INBOUND_SCOPE)
         status = next(row for row in self.match()['customers'] if row['customer_id'] == 1)
         products = {row['product_name']: row for row in status['products']}
         self.assertEqual(products['白衣']['inbound_count'], 1)
         self.assertEqual(products['白衣']['outbound_count'], 1)
         self.assertTrue(products['白衣']['matched'])
-        self.assertEqual(products['パンツ']['inbound_count'], 0)
-        self.assertEqual(products['パンツ']['outbound_count'], 1)
-        self.assertFalse(products['パンツ']['matched'])
-        self.assertFalse(status['matched'])
+        self.assertNotIn('パンツ', products)
+        self.assertTrue(status['matched'])
 
     def test_match_products_use_company_display_name_without_rewriting_storage(self):
         self.add_pants()
@@ -2019,9 +2063,11 @@ class CleaningSortTest(unittest.TestCase):
         self.select_customer(1)
         self.record('入荷', first['barcode'])
         self.record('入荷', other_site['barcode'])
-        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        selected = cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock, self.rental)
+        self.assertEqual(selected['matching_batch_count'], 2)
+        self.assertFalse(selected['outbound_batch_selected'])
         scoped = self.outbound_compare()
-        self.assertEqual(scoped['inbound_count'], 2)
+        self.assertEqual(scoped['inbound_count'], 0)
         status = next(row for row in self.match()['customers'] if row['customer_id'] == 1)
         self.assertEqual(status['inbound_count'], 2)
         self.assertEqual(status['products'][0]['inbound_count'], 2)
@@ -2081,7 +2127,6 @@ class CleaningSortTest(unittest.TestCase):
                 self.record('入荷', item['barcode'])
             self.assertEqual(str(err.exception), cleaning_sort.RANGE_MISMATCH)
         outbound = self.record('出荷', first['barcode'])
-        self.assertEqual(outbound['outbound_scope_level'], 'site')
         self.assertEqual(outbound['outbound_site_id'], 'site1')
         cleared = self.clear_customer()
         self.assertIsNone(cleared['inbound_customer_id'])
@@ -2264,9 +2309,8 @@ class CleaningSortTest(unittest.TestCase):
         self.assertEqual(self.outbound_customer()['outbound_scope_level'], 'site')
         self.assertIsNone(self.outbound_customer()['outbound_customer_id'])
         self.record('出荷', first['barcode'])
-        self.assertEqual(self.outbound_customer()['outbound_scope_level'], 'customer')
         self.assertEqual(self.outbound_customer()['outbound_customer_id'], 1)
-        self.assertEqual(self.outbound_customer()['outbound_site_id'], '')
+        self.assertTrue(self.outbound_customer()['outbound_batch_selected'])
         self.assertEqual(self.inbound_customer()['inbound_scope_level'], 'customer')
         self.assertEqual(self.inbound_customer()['inbound_site_id'], '')
 
@@ -2338,23 +2382,24 @@ class CleaningSortTest(unittest.TestCase):
         self.select_customer(1)
         self.record('入荷', first['barcode'])
         self.record('入荷', other_site['barcode'])
-        selected = cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
-        self.assertEqual(selected['outbound_scope_level'], '')
+        selected = cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock, self.rental)
+        self.assertEqual(selected['matching_batch_count'], 2)
+        self.assertFalse(selected['outbound_batch_selected'])
         before = self.outbound_compare()
-        self.assertEqual(sorted(row['barcode'] for row in before['inbound_barcodes']), ['UNIT001', 'UNIT002'])
-        self.assertEqual(before['inbound_count'], 2)
-        self.assertEqual(sorted(row['barcode'] for row in before['remaining_inbound_barcodes']), ['UNIT001', 'UNIT002'])
+        self.assertEqual(before['inbound_barcodes'], [])
         outbound = self.record('出荷', first['barcode'])
-        self.assertEqual(outbound['outbound_scope_level'], 'customer')
+        self.assertEqual(outbound['outbound_site_id'], 'site1')
         compare = self.outbound_compare()
-        self.assertEqual(sorted(row['barcode'] for row in compare['inbound_barcodes']), ['UNIT001', 'UNIT002'])
-        self.assertEqual(compare['inbound_count'], 2)
-        self.assertEqual([row['barcode'] for row in compare['remaining_inbound_barcodes']], ['UNIT002'])
+        self.assertEqual([row['barcode'] for row in compare['inbound_barcodes']], ['UNIT001'])
+        self.assertEqual(compare['remaining_inbound_barcodes'], [])
+        with self.assertRaises(ValueError) as err:
+            self.record('出荷', other_site['barcode'])
+        self.assertEqual(str(err.exception), cleaning_sort.BATCH_MISMATCH)
 
     def blank_record_scope(self, barcode):
         with sqlite3.connect(self.sort) as conn:
             conn.execute(
-                "UPDATE records SET site_id='', department='' WHERE barcode=? AND cancelled=0 AND confirmed=0",
+                "UPDATE records SET site_id='', site_name='', department='' WHERE barcode=? AND cancelled=0 AND confirmed=0",
                 (barcode,),
             )
             conn.commit()
@@ -2371,41 +2416,26 @@ class CleaningSortTest(unittest.TestCase):
         self.blank_record_scope('UNIT001')
         self.blank_record_scope('UNIT002')
         self.blank_record_scope('UNIT003')
-        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        selected = cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock, self.rental)
+        self.assertTrue(selected['outbound_batch_selected'])
         customer_compare = self.outbound_compare()
         self.assertEqual(sorted(row['barcode'] for row in customer_compare['inbound_barcodes']), ['UNIT001', 'UNIT002', 'UNIT003'])
         outbound = self.record('出荷', first['barcode'])
-        self.assertEqual(outbound['outbound_scope_level'], 'customer')
+        self.assertTrue(outbound['outbound_batch_selected'])
         after_customer = self.outbound_compare()
         self.assertEqual(sorted(row['barcode'] for row in after_customer['inbound_barcodes']), ['UNIT001', 'UNIT002', 'UNIT003'])
         cleaning_sort.cancel(self.sort, self.floor, outbound['id'])
         cleaning_sort.clear_outbound_customer(self.sort, self.floor)
-        cleaning_sort.clear_inbound_customer(self.sort, self.floor)
-        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
-        site_before = self.outbound_compare()
-        self.assertEqual(sorted(row['barcode'] for row in site_before['inbound_barcodes']), ['UNIT001', 'UNIT002', 'UNIT003'])
         with sqlite3.connect(self.sort) as conn:
             conn.execute(
-                "UPDATE records SET scope_level='site', site_id='site1', department='営業' WHERE barcode='UNIT001' AND direction='入荷' AND cancelled=0",
+                "UPDATE records SET scope_level='site', site_id='site1', site_name='札幌店', department='営業' WHERE barcode='UNIT001' AND direction='入荷' AND cancelled=0",
             )
             conn.commit()
         site_out = self.record('出荷', first['barcode'])
-        self.assertEqual(site_out['outbound_scope_level'], 'site')
+        self.assertEqual(site_out['outbound_site_id'], 'site1')
         site_compare = self.outbound_compare()
-        self.assertEqual(sorted(row['barcode'] for row in site_compare['inbound_barcodes']), ['UNIT001', 'UNIT003'])
-        self.assertEqual(site_compare['inbound_count'], 2)
-        cleaning_sort.cancel(self.sort, self.floor, site_out['id'])
-        cleaning_sort.clear_outbound_customer(self.sort, self.floor)
-        with sqlite3.connect(self.sort) as conn:
-            conn.execute("UPDATE records SET scope_level='department', site_id='site1', department='営業' WHERE barcode='UNIT001' AND direction='入荷' AND cancelled=0")
-            conn.execute("UPDATE records SET department='製造' WHERE barcode='UNIT003' AND direction='入荷' AND cancelled=0")
-            conn.commit()
-        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
-        department_out = self.record('出荷', first['barcode'])
-        self.assertEqual(department_out['outbound_scope_level'], 'department')
-        department_compare = self.outbound_compare()
-        self.assertEqual([row['barcode'] for row in department_compare['inbound_barcodes']], ['UNIT001'])
-        self.assertEqual(department_compare['inbound_count'], 1)
+        self.assertEqual([row['barcode'] for row in site_compare['inbound_barcodes']], ['UNIT001'])
+        self.assertEqual(site_compare['inbound_count'], 1)
 
     def test_outbound_compare_keeps_stored_site_and_department(self):
         self.add_second_site()
@@ -2413,11 +2443,11 @@ class CleaningSortTest(unittest.TestCase):
         self.select_customer(1)
         cleaning_sort.select_inbound_site(self.sort, self.floor, 'site1', self.stock, self.desk_conn)
         self.record('入荷', first['barcode'])
-        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock, self.rental)
         stored = self.outbound_compare()
         self.assertEqual([row['barcode'] for row in stored['inbound_barcodes']], ['UNIT001'])
         outbound = self.record('出荷', first['barcode'])
-        self.assertEqual(outbound['outbound_scope_level'], 'site')
+        self.assertEqual(outbound['outbound_department'], '営業')
         with sqlite3.connect(self.rental) as conn:
             conn.execute("UPDATE wearers SET site_id='site1b', department='製造' WHERE id=?", (first['wearer'],))
             conn.commit()
@@ -2769,10 +2799,9 @@ class CleaningSortTest(unittest.TestCase):
             conn.commit()
         cleaning_sort.initialize(self.sort)
         self.assertEqual(self.stored_scope_level('UNIT001'), '')
-        with self.assertRaises(ValueError) as err:
-            self.record('出荷', first['barcode'])
-        self.assertEqual(str(err.exception), cleaning_sort.NO_INBOUND_SCOPE)
-        self.assertEqual([row['direction'] for row in self.history_rows()], ['入荷'])
+        shipped = self.record('出荷', first['barcode'])
+        self.assertTrue(shipped['stored'])
+        self.assertEqual(sorted(row['direction'] for row in self.history_rows()), ['入荷', '出荷'])
 
     def test_outbound_uses_unconfirmed_inbound_scope(self):
         self.add_second_site()
@@ -2787,21 +2816,21 @@ class CleaningSortTest(unittest.TestCase):
         self.assertEqual(inbound['scope_level'], 'site')
         outbound = self.record('出荷', first['barcode'])
         self.assertTrue(outbound['stored'])
-        self.assertEqual(outbound['outbound_scope_level'], 'site')
         self.assertEqual(outbound['outbound_customer_id'], 1)
         self.assertEqual(outbound['outbound_site_id'], 'site1')
-        self.assertEqual(outbound['outbound_department'], '')
-        same = self.record('出荷', same_site['barcode'])
-        self.assertTrue(same['stored'])
+        self.assertEqual(outbound['outbound_department'], '営業')
+        with self.assertRaises(ValueError) as dept_err:
+            self.record('出荷', same_site['barcode'])
+        self.assertEqual(str(dept_err.exception), cleaning_sort.NO_INBOUND_SCOPE)
         with self.assertRaises(ValueError) as site_err:
             self.record('出荷', other_site['barcode'])
-        self.assertEqual(str(site_err.exception), cleaning_sort.RANGE_MISMATCH)
+        self.assertEqual(str(site_err.exception), cleaning_sort.NO_INBOUND_SCOPE)
         with self.assertRaises(ValueError) as customer_err:
             self.record('出荷', other_customer['barcode'])
         self.assertEqual(str(customer_err.exception), cleaning_sort.RANGE_MISMATCH)
         compare = self.outbound_compare()
-        self.assertEqual(sorted(row['barcode'] for row in compare['inbound_barcodes']), ['UNIT001'])
-        self.assertEqual(sorted(row['barcode'] for row in compare['outbound_barcodes']), ['UNIT001', 'UNIT002'])
+        self.assertEqual([row['barcode'] for row in compare['inbound_barcodes']], ['UNIT001'])
+        self.assertEqual([row['barcode'] for row in compare['outbound_barcodes']], ['UNIT001'])
         self.assertEqual(compare['remaining_inbound_barcodes'], [])
 
     def test_outbound_without_inbound_scope_is_rejected_until_range_is_decided(self):
@@ -2814,16 +2843,11 @@ class CleaningSortTest(unittest.TestCase):
         with sqlite3.connect(self.sort) as conn:
             conn.execute("UPDATE records SET scope_level='' WHERE id=?", (inbound['id'],))
             conn.commit()
-        with self.assertRaises(ValueError) as blank:
-            self.record('出荷', first['barcode'])
-        self.assertEqual(str(blank.exception), cleaning_sort.NO_INBOUND_SCOPE)
-        with sqlite3.connect(self.sort) as conn:
-            conn.execute("UPDATE records SET scope_level='customer' WHERE id=?", (inbound['id'],))
-            conn.commit()
         decided = self.record('出荷', first['barcode'])
         self.assertTrue(decided['stored'])
-        later = self.record('出荷', second['barcode'])
-        self.assertTrue(later['stored'])
+        with self.assertRaises(ValueError) as missing_second:
+            self.record('出荷', second['barcode'])
+        self.assertEqual(str(missing_second.exception), cleaning_sort.NO_INBOUND_SCOPE)
         self.assertEqual(self.outbound_customer()['outbound_customer_id'], 1)
 
     def test_clear_outbound_range_uses_next_inbound_scope(self):
@@ -2839,7 +2863,7 @@ class CleaningSortTest(unittest.TestCase):
         recorded = self.record('出荷', other['barcode'])
         self.assertTrue(recorded['stored'])
         self.assertEqual(recorded['outbound_customer_id'], 2)
-        self.assertEqual(recorded['outbound_scope_level'], 'site')
+        self.assertEqual(recorded['outbound_department'], '営業')
 
     def test_department_inbound_scope_limits_outbound_compare(self):
         sales = self.setup_in_use(barcode='UNIT001', site_id='site1', department='営業')
@@ -2861,7 +2885,7 @@ class CleaningSortTest(unittest.TestCase):
         self.assertEqual(compare['remaining_inbound_barcodes'], [])
         with self.assertRaises(ValueError) as err:
             self.record('出荷', factory['barcode'])
-        self.assertEqual(str(err.exception), cleaning_sort.RANGE_MISMATCH)
+        self.assertEqual(str(err.exception), cleaning_sort.BATCH_MISMATCH)
         after = self.outbound_compare()
         self.assertEqual(after['remaining_inbound_barcodes'], [])
 
@@ -2877,20 +2901,19 @@ class CleaningSortTest(unittest.TestCase):
         self.select_customer(1)
         cleaning_sort.select_inbound_site(self.sort, self.floor, 'site1b', self.stock, self.desk_conn)
         self.record('入荷', other_site['barcode'])
-        selected = self.select_outbound_customer(1)
+        selected = cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock, self.rental)
         self.assertEqual(selected['outbound_customer_id'], 1)
-        self.assertEqual(selected['outbound_scope_level'], '')
+        self.assertEqual(selected['matching_batch_count'], 2)
         before = self.outbound_compare()
-        self.assertEqual(sorted(row['barcode'] for row in before['remaining_inbound_barcodes']), ['UNIT001', 'UNITS2'])
+        self.assertEqual(before['remaining_inbound_barcodes'], [])
         outbound = self.record('出荷', first['barcode'])
-        self.assertEqual(outbound['outbound_scope_level'], 'site')
         self.assertEqual(outbound['outbound_site_id'], 'site1')
         after = self.outbound_compare()
         self.assertEqual([row['barcode'] for row in after['inbound_barcodes']], ['UNIT001'])
         self.assertEqual(after['remaining_inbound_barcodes'], [])
         with self.assertRaises(ValueError) as err:
             self.record('出荷', other_site['barcode'])
-        self.assertEqual(str(err.exception), cleaning_sort.RANGE_MISMATCH)
+        self.assertEqual(str(err.exception), cleaning_sort.BATCH_MISMATCH)
 
     def test_customer_level_inbound_allows_same_customer_outbound(self):
         self.add_second_site()
@@ -2902,14 +2925,18 @@ class CleaningSortTest(unittest.TestCase):
         self.assertEqual(inbound['scope_level'], 'customer')
         self.record('入荷', other_site['barcode'])
         outbound = self.record('出荷', first['barcode'])
-        self.assertEqual(outbound['outbound_scope_level'], 'customer')
+        self.assertEqual(outbound['outbound_site_id'], 'site1')
+        with self.assertRaises(ValueError) as batch_err:
+            self.record('出荷', other_site['barcode'])
+        self.assertEqual(str(batch_err.exception), cleaning_sort.BATCH_MISMATCH)
+        self.clear_outbound_customer()
         same_customer = self.record('出荷', other_site['barcode'])
         self.assertTrue(same_customer['stored'])
         with self.assertRaises(ValueError) as err:
             self.record('出荷', other_customer['barcode'])
         self.assertEqual(str(err.exception), cleaning_sort.RANGE_MISMATCH)
         compare = self.outbound_compare()
-        self.assertEqual(sorted(row['barcode'] for row in compare['inbound_barcodes']), ['UNIT001', 'UNITS2'])
+        self.assertEqual([row['barcode'] for row in compare['inbound_barcodes']], ['UNITS2'])
         self.assertEqual(compare['remaining_inbound_barcodes'], [])
 
     def test_outbound_remaining_inbound_hides_shipped_and_restores_on_cancel(self):
@@ -3119,8 +3146,9 @@ class CleaningSortHTTPTest(unittest.TestCase):
             self.assertIn('顧客を選ぶ', outbound)
             self.assertIn('出荷処理', outbound)
             self.assertIn('解除', outbound)
-            self.assertIn('出荷したバーコード', outbound)
-            self.assertIn('同じ顧客の未確定分を突き合わせて確定する', outbound)
+            self.assertIn('未出荷', outbound)
+            self.assertIn('出荷済み', outbound)
+            self.assertNotIn('同じ顧客の未確定分を突き合わせて確定する', outbound)
             self.assertIn('確定したまとまり', outbound)
             self.assertNotIn('name="cs-direction"', outbound)
 
@@ -3247,7 +3275,6 @@ class CleaningSortHTTPTest(unittest.TestCase):
         self.assertEqual(cleared_site['inbound_customer_id'], 1)
         self.assertEqual(cleared_site['inbound_site_id'], '')
         outbound = json.loads(self.request('/api/cleaning-sort/outbound-customer', 'floor')[1])
-        self.assertEqual(outbound['outbound_scope_level'], 'customer')
         self.assertIsNone(outbound['outbound_customer_id'])
 
     def test_unconfirmed_inbound_over_http_requires_access(self):

@@ -234,8 +234,10 @@ class SeedCleaningSortDemoTest(unittest.TestCase):
         self.assertEqual((matches[names[1]]['outbound_count'], matches[names[1]]['matched']), (45, False))
         self.assertNotIn(names[2], matches)
         confirmed = [c for c in cleaning_sort.confirmations(self.sort) if c['customer_name'] == names[2]]
-        self.assertEqual([(c['customer_code'], c['outbound_count'], c['delivery_date']) for c in confirmed],
-                         [('DEMO-C03', 90, today.isoformat())])
+        self.assertTrue(confirmed)
+        self.assertEqual({c['customer_code'] for c in confirmed}, {'DEMO-C03'})
+        self.assertEqual({c['delivery_date'] for c in confirmed}, {today.isoformat()})
+        self.assertEqual(sum(c['outbound_count'] for c in confirmed), 90)
         slips = cleaning_sort.delivery_slips(self.sort, demo.USER, today.isoformat(), self.rental)['rows']
         self.assertEqual(sum(r['outbound_count'] for r in slips if r['customer_name'] == names[2]), 90)
         pending = cleaning_sort.unconfirmed_inbound(self.sort, demo.USER, self.rental, self.stock)['rows']

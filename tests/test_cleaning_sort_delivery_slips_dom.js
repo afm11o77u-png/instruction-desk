@@ -120,7 +120,7 @@ function documentFor(html) {
 
 ;(async () => {
   assert.ok(HTML.includes('href="/cleaning-sort/delivery-slips"'))
-  assert.ok(HTML.includes('/cleaning-sort.css?v=20270101_cs_switch'))
+  assert.ok(HTML.includes('/cleaning-sort.css?v=20270101_outbound_batch'))
   assert.ok(!HTML.includes('id="brandtitle"'))
   assert.ok(HTML.indexOf('data-workspace-switch') < HTML.indexOf('<nav class="cs-nav"'))
   assert.ok(HTML.includes('/cleaning-sort-delivery-slips.js?v=20261231_pending_site'))

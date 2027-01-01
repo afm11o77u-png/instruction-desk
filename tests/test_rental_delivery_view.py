@@ -169,6 +169,23 @@ class DeliveryViewCalcTest(unittest.TestCase):
         feb = self.state(month='2026-02')
         self.assertEqual(feb['month_days'], 28)
 
+    def test_same_day_multiple_confirmations_still_count(self):
+        first = self.setup_unit('DV0001', '着用者A', 'A1')
+        second = self.setup_unit('DV0002', '着用者B', 'B2', department='総務部', handle=11)
+        conf_a = self.add_confirmation('2026-12-03')
+        conf_b = self.add_confirmation('2026-12-03')
+        self.add_record(barcode=first['barcode'], delivery_date='2026-12-03', confirmation_id=conf_a)
+        self.add_record(
+            barcode=second['barcode'], delivery_date='2026-12-03', confirmation_id=conf_b,
+            product_name='ズボン', wearer_name='着用者B', department='総務部',
+        )
+        payload = self.state()
+        products = {row['product_name']: row for row in payload['product_rows']}
+        self.assertEqual(products['白衣']['counts'][2], 1)
+        self.assertEqual(products['ズボン']['counts'][2], 1)
+        self.assertEqual(payload['daily_totals'][2], 2)
+        self.assertEqual(payload['grand_total'], 2)
+
     def test_service_type_from_loan_on_delivery_date_and_unknown_only_in_all(self):
         rental = self.setup_unit('DV1001', 'レンタル太郎', 'R1', service_type='レンタル')
         lease = self.setup_unit('DV1002', 'リース花子', 'L1', service_type='リース')

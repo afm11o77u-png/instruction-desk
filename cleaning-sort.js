@@ -24,6 +24,7 @@
   let matchCustomers = [];
   let pendingSeq = 0;
   let pendingInbound = [];
+  let pendingCustomerFilter = null;
   let pickerKind = 'customer';
   let pickerChoices = [];
   let exchangeArmed = false;
@@ -168,7 +169,44 @@
       site_id: data.outbound_site_id || '',
       site_name: data.outbound_site_name || '',
       department: data.outbound_department || '',
+      inbound_date: data.outbound_inbound_date || '',
+      category: data.outbound_category || '',
+      batch_selected: !!data.outbound_batch_selected,
     };
+  }
+
+  function outboundBatchSelected(scope) {
+    return !!(scope && scope.customer_id != null && scope.inbound_date);
+  }
+
+  function batchKey(row) {
+    return [
+      row && row.customer_id,
+      row && (row.inbound_date || ''),
+      (row && (row.site_id || row.site_name)) || '',
+      (row && row.department) || '',
+      (row && row.category) || '',
+    ].join('|');
+  }
+
+  function selectedBatchKey() {
+    if (!outboundBatchSelected(outboundScope)) return '';
+    return batchKey(outboundScope);
+  }
+
+  function pendingSearchQuery() {
+    const input = $('#cs-pending-inbound-search');
+    return input ? String(input.value || '').normalize('NFKC').toLowerCase() : '';
+  }
+
+  function visiblePendingInbound() {
+    const query = pendingSearchQuery();
+    return pendingInbound.filter((row) => {
+      if (pendingCustomerFilter != null && String(row.customer_id) !== String(pendingCustomerFilter)) return false;
+      if (!query) return true;
+      const hay = [row.customer_name, row.site_name, row.department].join(' ').normalize('NFKC').toLowerCase();
+      return hay.includes(query);
+    });
   }
 
   function applyCustomer(data) {
@@ -184,7 +222,6 @@
     if (!data || !('outbound_customer_id' in data || 'outbound_scope_level' in data)) return;
     outboundScope = scopeFromOutbound(data);
     renderCustomer();
-    renderMatch(matchCustomers);
     renderPendingInbound();
   }
 
@@ -242,12 +279,10 @@
         inboundScope.textContent = label;
       }
       if (pick) pick.hidden = selected;
-      const customerName = selected ? (scope.customer_name || '—') : '';
+      const customerName = selected ? (rangeLabel(scope) || scope.customer_name || '—') : '';
       name.hidden = !customerName;
       name.textContent = customerName;
       clear.hidden = !selected;
-      const matchClear = $('#cs-match-customer-clear');
-      if (matchClear) matchClear.hidden = !selected;
       return;
     }
     if (!pick) return;
@@ -274,6 +309,60 @@
   function closeOutboundBarcodesPopup() {
     const popup = $('#cs-outbound-barcodes-popup');
     if (popup) popup.hidden = true;
+  }
+
+  function batchFromPendingRow(row) {
+    return {
+      customer_id: Number(row.dataset.pendingCustomerId),
+      inbound_date: row.dataset.pendingInboundDate || '',
+      site_id: row.dataset.pendingSiteId || '',
+      site_name: row.dataset.pendingSiteName || '',
+      department: row.dataset.pendingDepartment || '',
+      category: row.dataset.pendingCategory || '',
+    };
+  }
+
+  async function selectPendingBatch(row) {
+    pendingCustomerFilter = null;
+    applySession(await api(SCOPE_URL, Object.assign({ action: 'select_batch' }, batchFromPendingRow(row))));
+    await loadOutboundCompare();
+    if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
+  }
+
+  async function afterCustomerSelected() {
+    const customerId = outboundScope.customer_id;
+    const matches = pendingInbound.filter((row) => String(row.customer_id) === String(customerId));
+    if (outboundBatchSelected(outboundScope) || matches.length === 1) {
+      pendingCustomerFilter = matches.length > 1 ? customerId : null;
+      if (!outboundBatchSelected(outboundScope) && matches.length === 1) {
+        const rowEl = [...document.querySelectorAll('#cs-pending-inbound-rows tr')].find((node) => (
+          String(node.dataset.pendingCustomerId) === String(matches[0].customer_id)
+          && (node.dataset.pendingInboundDate || '') === (matches[0].inbound_date || '')
+          && (node.dataset.pendingSiteId || '') === (matches[0].site_id || '')
+          && (node.dataset.pendingDepartment || '') === (matches[0].department || '')
+          && (node.dataset.pendingCategory || '') === (matches[0].category || '')
+        ));
+        if (rowEl) {
+          await selectPendingBatch(rowEl);
+          return;
+        }
+        applySession(await api(SCOPE_URL, {
+          action: 'select_batch',
+          customer_id: matches[0].customer_id,
+          inbound_date: matches[0].inbound_date,
+          site_id: matches[0].site_id,
+          site_name: matches[0].site_name,
+          department: matches[0].department,
+          category: matches[0].category,
+        }));
+      }
+    } else if (matches.length > 1) {
+      pendingCustomerFilter = customerId;
+    } else {
+      pendingCustomerFilter = customerId;
+    }
+    renderPendingInbound();
+    await loadOutboundCompare();
   }
 
   function setExchangeArmed(on) {
@@ -458,9 +547,17 @@
     const body = $('#cs-pending-inbound-rows');
     const empty = $('#cs-pending-inbound-empty');
     if (!body || !empty) return;
-    body.innerHTML = pendingInbound.map((row) => {
-      const current = outboundCustomerSelected(outboundScope) && String(row.customer_id) === String(outboundScope.customer_id);
-      return '<tr class="cs-pending-row' + (current ? ' is-current' : '') + '" data-pending-customer-id="' + esc(row.customer_id) + '"'
+    const rows = visiblePendingInbound();
+    const currentKey = selectedBatchKey();
+    body.innerHTML = rows.map((row) => {
+      const current = currentKey && batchKey(row) === currentKey;
+      return '<tr class="cs-pending-row' + (current ? ' is-current' : '') + '"'
+        + ' data-pending-customer-id="' + esc(row.customer_id) + '"'
+        + ' data-pending-inbound-date="' + esc(row.inbound_date || '') + '"'
+        + ' data-pending-site-id="' + esc(row.site_id || '') + '"'
+        + ' data-pending-site-name="' + esc(row.site_name || '') + '"'
+        + ' data-pending-department="' + esc(row.department || '') + '"'
+        + ' data-pending-category="' + esc(row.category || '') + '"'
         + ' tabindex="0"' + (current ? ' aria-current="true"' : '') + '>'
         + '<td>' + esc(row.customer_name || '—') + '</td>'
         + '<td>' + esc(siteLabel(row.site_name)) + '</td>'
@@ -474,18 +571,19 @@
     empty.textContent = pendingInboundDateValue()
       ? 'この日の未確定の入荷はありません。'
       : '未確定の入荷はありません。';
-    empty.hidden = !!pendingInbound.length;
+    empty.hidden = !!rows.length;
   }
 
   function renderOutboundCompare() {
     if (!OUTBOUND_PAGE) return;
     const card = $('#cs-outbound-compare');
     if (!card) return;
-    const selected = outboundCustomerSelected(outboundScope);
+    const selected = outboundBatchSelected(outboundScope);
     card.hidden = !selected;
+    const confirmButton = $('#cs-confirm');
     if (!selected) {
       outboundCompare = null;
-      closeOutboundBarcodesPopup();
+      if (confirmButton) confirmButton.disabled = true;
       return;
     }
     const data = outboundCompare || {
@@ -499,29 +597,29 @@
     const products = data.products || [];
     const productBody = $('#cs-outbound-product-rows');
     const productEmpty = $('#cs-outbound-product-empty');
-    productBody.innerHTML = products.map((row) => (
-      '<tr data-product-name="' + esc(row.product_name) + '">'
-      + '<td>' + esc(row.product_name || '—') + '</td>'
-      + '<td>' + esc(row.inbound_count) + '</td>'
-      + '<td>' + esc(row.outbound_count) + '</td>'
-      + '<td class="' + markClass(!!row.matched) + '">' + markText(!!row.matched) + '</td>'
-      + '</tr>'
-    )).join('');
-    fillCellTitles(productBody);
-    productEmpty.hidden = !!products.length;
-    $('#cs-outbound-inbound-total').textContent = String(data.inbound_count || 0);
-    $('#cs-outbound-outbound-total').textContent = String(data.outbound_count || 0);
-    const totalMark = $('#cs-outbound-total-mark');
-    totalMark.textContent = markText(!!data.matched);
-    totalMark.className = markClass(!!data.matched);
+    if (productBody) {
+      productBody.innerHTML = products.map((row) => (
+        '<tr data-product-name="' + esc(row.product_name) + '">'
+        + '<td>' + esc(row.product_name || '—') + '</td>'
+        + '<td>' + esc(row.inbound_count) + '</td>'
+        + '<td>' + esc(row.outbound_count) + '</td>'
+        + '<td class="' + markClass(!!row.matched) + '">' + markText(!!row.matched) + '</td>'
+        + '</tr>'
+      )).join('');
+      fillCellTitles(productBody);
+    }
+    if (productEmpty) productEmpty.hidden = !!products.length;
     const remainingRows = remainingInboundRows(data);
     const remainingCount = $('#cs-outbound-remaining-count');
-    if (remainingCount) remainingCount.textContent = '入荷: ' + remainingRows.length + '点';
+    if (remainingCount) remainingCount.textContent = '未出荷: ' + remainingRows.length + '点';
     renderBarcodeRows($('#cs-outbound-inbound-rows'), remainingRows);
     $('#cs-outbound-inbound-empty').hidden = !!remainingRows.length;
     const outboundRows = data.outbound_barcodes || [];
+    const shippedCount = $('#cs-outbound-shipped-count');
+    if (shippedCount) shippedCount.textContent = '出荷済み: ' + outboundRows.length + '点';
     renderOutboundBarcodeRows($('#cs-outbound-barcode-rows'), outboundRows);
     $('#cs-outbound-barcode-empty').hidden = !!outboundRows.length;
+    if (confirmButton) confirmButton.disabled = remainingRows.length !== 0;
   }
 
   function showResult(row) {
@@ -662,6 +760,8 @@
       + '<td>' + esc(row.delivery_date) + '</td>'
       + '<td>' + esc(row.confirmed_at) + '</td>'
       + '<td>' + esc(row.customer_name || '—') + '</td>'
+      + '<td>' + esc(row.site_name || '') + '</td>'
+      + '<td>' + esc(row.department || '') + '</td>'
       + '<td>' + esc(row.inbound_count) + '</td>'
       + '<td>' + esc(row.outbound_count) + '</td>'
       + '<td>' + esc(row.exchange_count || 0) + '</td>'
@@ -697,15 +797,7 @@
   }
 
   function refreshMatch() {
-    if (!$('#cs-match-rows')) return;
-    const seq = ++matchSeq;
-    api('/api/cleaning-sort/match').then((data) => {
-      if (seq !== matchSeq) return;
-      renderMatch(data.customers || []);
-    }).catch((error) => {
-      if (seq !== matchSeq || aborted(error)) return;
-      showMatchMessage(error.message, 'bad');
-    });
+    return;
   }
 
   function refreshPendingInbound() {
@@ -724,7 +816,7 @@
   async function loadOutboundCompare() {
     if (!OUTBOUND_PAGE) return;
     const seq = ++compareSeq;
-    if (!outboundCustomerSelected(outboundScope)) {
+    if (!outboundBatchSelected(outboundScope)) {
       outboundCompare = null;
       renderOutboundCompare();
       return;
@@ -875,7 +967,12 @@
   async function selectScope(body) {
     applySession(await api(SCOPE_URL, body));
     closeCustomerPopup();
-    await loadOutboundCompare();
+    if (OUTBOUND_PAGE && body && body.action === 'select') {
+      await afterCustomerSelected();
+    } else {
+      pendingCustomerFilter = null;
+      await loadOutboundCompare();
+    }
     if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
   }
 
@@ -910,6 +1007,8 @@
   async function clearCustomer() {
     try {
       applySession(await api(SCOPE_URL, { action: 'clear' }));
+      pendingCustomerFilter = null;
+      renderPendingInbound();
       await loadOutboundCompare();
       if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
     } catch (error) {
@@ -942,17 +1041,12 @@
   }
 
   if (OUTBOUND_PAGE) {
-    $('#cs-match-customer-pick').addEventListener('click', () => {
-      openPicker('customer');
-    });
-    $('#cs-match-customer-clear').addEventListener('click', clearCustomer);
-
     const pendingRows = $('#cs-pending-inbound-rows');
     const pickPending = async (event) => {
       const row = event.target.closest('[data-pending-customer-id]');
       if (!row) return;
       try {
-        await selectScope({ action: 'select', customer_id: Number(row.dataset.pendingCustomerId) });
+        await selectPendingBatch(row);
       } catch (error) {
         showMessage(error.message, 'bad');
       }
@@ -968,33 +1062,49 @@
     if (pendingDate) {
       pendingDate.addEventListener('change', () => refreshPendingInbound());
     }
+    const pendingSearch = $('#cs-pending-inbound-search');
+    if (pendingSearch) {
+      pendingSearch.addEventListener('input', () => renderPendingInbound());
+    }
 
     $('#cs-outbound-barcode-rows').addEventListener('click', (event) => {
       const button = event.target.closest('[data-cancel-id]');
       if (button) cancelRecord(button, 'この出荷記録を削除しますか？');
     });
 
-    $('#cs-outbound-barcodes-open').addEventListener('click', async () => {
-      try {
-        showOutboundBarcodeMessage('');
-        await loadOutboundCompare();
-        $('#cs-outbound-barcodes-popup').hidden = false;
-      } catch (error) {
-        showMessage(error.message, 'bad');
-      }
-    });
-
-    $('#cs-outbound-barcodes-close').addEventListener('click', () => {
-      closeOutboundBarcodesPopup();
-      if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
-    });
-
-    $('#cs-outbound-barcodes-popup').addEventListener('click', (event) => {
-      if (event.target === $('#cs-outbound-barcodes-popup')) {
-        closeOutboundBarcodesPopup();
-        if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
-      }
-    });
+    const confirmButton = $('#cs-confirm');
+    if (confirmButton) {
+      confirmButton.addEventListener('click', async () => {
+        if (confirmButton.disabled) return;
+        const deliveryDate = deliveryDateValue();
+        if (!validRecordDate(deliveryDate)) {
+          showMatchMessage('日付を確認してください。', 'bad');
+          return;
+        }
+        try {
+          const result = await api('/api/cleaning-sort/confirm', {
+            batches: [{
+              customer_id: outboundScope.customer_id,
+              inbound_date: outboundScope.inbound_date,
+              site_id: outboundScope.site_id,
+              site_name: outboundScope.site_name,
+              department: outboundScope.department,
+              category: outboundScope.category,
+            }],
+            delivery_date: deliveryDate,
+          });
+          applyCounts(result);
+          renderHistory(result.rows || []);
+          showMatchMessage('確定しました。納品日 ' + (result.confirmation && result.confirmation.delivery_date || ''), 'ok');
+          pendingCustomerFilter = null;
+          await loadConfirmations();
+          refreshPendingInbound();
+          await loadOutboundCompare();
+        } catch (error) {
+          showMatchMessage(error.message, 'bad');
+        }
+      });
+    }
     if ($('#cs-exchange-list-open')) {
       $('#cs-exchange-list-open').addEventListener('click', async () => {
         const popup = $('#cs-exchange-list-popup');
@@ -1106,31 +1216,6 @@
     $('#cs-history-rows').addEventListener('click', (event) => {
       const button = event.target.closest('[data-cancel-id]');
       if (button) cancelRecord(button, 'この記録を取り消しますか？');
-    });
-  }
-
-  if ($('#cs-match-rows')) {
-    $('#cs-match-rows').addEventListener('click', async (event) => {
-      const button = event.target.closest('[data-confirm-id]');
-      if (!button || button.disabled) return;
-      const deliveryDate = deliveryDateValue();
-      if (!validRecordDate(deliveryDate)) {
-        showMatchMessage('日付を確認してください。', 'bad');
-        return;
-      }
-      try {
-        const result = await api('/api/cleaning-sort/confirm', { customer_id: Number(button.dataset.confirmId), delivery_date: deliveryDate });
-        applyCounts(result);
-        renderHistory(result.rows || []);
-        showMatchMessage('確定しました。納品日 ' + (result.confirmation && result.confirmation.delivery_date || ''), 'ok');
-        await loadConfirmations();
-        refreshMatch();
-        refreshPendingInbound();
-        await loadOutboundCompare();
-      } catch (error) {
-        showMatchMessage(error.message, 'bad');
-        refreshMatch();
-      }
     });
   }
 

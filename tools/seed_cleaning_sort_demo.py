@@ -689,6 +689,7 @@ class Seeder:
     def ship_and_confirm(self, items):
         shipped = defaultdict(list)
         for code, cid in items:
+            self.cs.clear_outbound_customer(self.sort, USER)
             if self.record('入荷', code, cid) and self.record('出荷', code, cid):
                 shipped[cid].append(code)
         for cid in shipped:
@@ -765,6 +766,7 @@ class Seeder:
             pending_out = {r['barcode'] for r in rows if r['direction'] == '出荷' and r.get('customer_id') == cid}
             if pending_in <= self.demo_codes and pending_out <= pending_in:
                 for code in sorted(pending_in - pending_out):
+                    self.cs.clear_outbound_customer(self.sort, USER)
                     self.record('出荷', code, cid)
             else:
                 slip = []
@@ -992,10 +994,8 @@ class Seeder:
         shipped = {r['barcode'] for r in open_rows if r['direction'] == '出荷'}
         goal = dict(full=len(inbound), confirmed=len(inbound), half=len(inbound) // 2, none=0)[state]
         pending = [r['barcode'] for r in inbound if r['barcode'] not in shipped]
-        self.cs.clear_outbound_customer(self.sort, USER)
-        self.cs.select_outbound_customer(self.sort, USER, cid, self.stock)
-        self.cs.set_outbound_level(self.sort, USER, 'customer', self.stock)
         for barcode in pending[:max(0, goal - len(shipped))]:
+            self.cs.clear_outbound_customer(self.sort, USER)
             self.record('出荷', barcode, cid, keep_scope=True)
         self.cs.clear_outbound_customer(self.sort, USER)
         if state == 'confirmed' and open_rows:
@@ -1339,10 +1339,8 @@ class Seeder:
             for barcode in todo:
                 self.record('入荷', barcode, cid, day, keep_scope=True)
             self.cs.clear_inbound_customer(self.sort, USER)
-            self.cs.clear_outbound_customer(self.sort, USER)
-            self.cs.select_outbound_customer(self.sort, USER, cid, self.stock)
-            self.cs.set_outbound_level(self.sort, USER, 'customer', self.stock)
             for barcode in todo:
+                self.cs.clear_outbound_customer(self.sort, USER)
                 self.record('出荷', barcode, cid, day, keep_scope=True)
             self.cs.clear_outbound_customer(self.sort, USER)
             try:

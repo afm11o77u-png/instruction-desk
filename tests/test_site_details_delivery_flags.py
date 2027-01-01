@@ -238,6 +238,7 @@ class SiteDetailsDeliveryFlagsTest(unittest.TestCase):
             unit = save(entity='unit', customer_id=cid, barcode='U' + site, customer_product_id=handle, size='M', status='待機')
             rental.save(self.rental, data, owner, dict(entity='loan', action='issue', unit_id=unit, wearer_id=wearer,
                                                        contract_id=contract, issued_date='2026-11-01'))
+            cleaning_sort.clear_outbound_customer(self.sort, owner)
             for direction in ('入荷', '出荷'):
                 cleaning_sort.record(self.sort, self.rental, self.stock, self.c, owner, direction, 'U' + site)
         cleaning_sort.confirm(self.sort, owner, cid, self.rental, self.stock, self.c, '2026-12-30')

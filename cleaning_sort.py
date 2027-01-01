@@ -1,4 +1,4 @@
-"""クリーニング仕分け。ユニフォーム管理のバーコードを参照し、入荷・出荷を記録して同じ顧客の未確定分を突き合わせて確定する。"""
+"""クリーニング仕分け。ユニフォーム管理のバーコードを参照し、入荷・出荷を記録して入荷のまとまり単位で確定する。"""
 from collections import Counter
 from contextlib import closing
 from datetime import datetime
@@ -38,6 +38,9 @@ INVALID_DATE = '日付を確認してください。'
 INVALID_MONTH = '月を確認してください。'
 NO_INBOUND_SCOPE = '入荷時の区分けは残っていません'
 MISMATCH = '点数とバーコードの中身が一致していないため、確定できません。'
+NEED_BATCH = '出荷するまとまりを選んでください。'
+BATCH_MISMATCH = '選択中のまとまりのバーコードではありません。'
+BATCH_MISSING = 'このまとまりの未確定の入荷はありません。'
 EXCHANGE_PENDING = '交換待ち'
 EXCHANGE_ISSUED = '発行済み'
 EXCHANGE_ALREADY_PENDING = 'すでに交換待ちです'
@@ -121,7 +124,12 @@ CREATE TABLE IF NOT EXISTS confirmations(
   outbound_count INTEGER NOT NULL,
   user_id INTEGER,
   user_name TEXT NOT NULL DEFAULT '',
-  customer_code TEXT NOT NULL DEFAULT ''
+  customer_code TEXT NOT NULL DEFAULT '',
+  site_id TEXT NOT NULL DEFAULT '',
+  site_name TEXT NOT NULL DEFAULT '',
+  department TEXT NOT NULL DEFAULT '',
+  inbound_date TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS confirmations_customer ON confirmations(customer_id, id);
 CREATE TABLE IF NOT EXISTS migrations(
@@ -163,6 +171,8 @@ CREATE TABLE IF NOT EXISTS outbound_customer(
   site_id TEXT NOT NULL DEFAULT '',
   site_name TEXT NOT NULL DEFAULT '',
   department TEXT NOT NULL DEFAULT '',
+  inbound_date TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS factory_flags(
@@ -296,6 +306,8 @@ def initialize(path, rental_path=None, inbound_path=None):
         _upgrade_scan_undo(c)
         _upgrade_delivery_flags(c, rental_path)
         _upgrade_exchanges(c)
+        _upgrade_confirmations(c)
+        _upgrade_outbound_batch(c)
         c.execute(
             'CREATE INDEX IF NOT EXISTS records_open ON records(cancelled, confirmed, direction, customer_id, id)'
         )
@@ -453,7 +465,10 @@ def _empty_inbound_customer():
 
 
 def _empty_outbound_customer():
-    return _empty_scope()
+    state = _empty_scope()
+    state['inbound_date'] = ''
+    state['category'] = ''
+    return state
 
 
 def _group_payload(state):
@@ -488,6 +503,9 @@ def _outbound_customer_payload(state):
         outbound_site_id=state.get('site_id') or '',
         outbound_site_name=state.get('site_name') or '',
         outbound_department=state.get('department') or '',
+        outbound_inbound_date=state.get('inbound_date') or '',
+        outbound_category=state.get('category') or '',
+        outbound_batch_selected=_outbound_batch_selected(state),
     )
 
 
@@ -648,21 +666,78 @@ def _inbound_customer_for_user(path, user):
         return _read_inbound_customer(c, user_id)
 
 
+def _outbound_batch_selected(scope):
+    scope = scope or {}
+    return _int_or_none(scope.get('customer_id')) is not None and bool(_text(scope.get('inbound_date')))
+
+
+def _outbound_state_from_row(row):
+    state = _empty_outbound_customer()
+    if not row:
+        return state
+    keys = row.keys()
+    customer_id = _int_or_none(row['customer_id'])
+    if customer_id is None:
+        state['level'] = _text(row['level']) if 'level' in keys and _text(row['level']) in SCOPE_LEVELS else ''
+        return state
+    category = _text(row['category']) if 'category' in keys else ''
+    if category not in GROUP_CATEGORIES:
+        category = ''
+    state.update(
+        level=_text(row['level']) if 'level' in keys and _text(row['level']) in SCOPE_LEVELS else '',
+        customer_id=customer_id,
+        customer_name=_text(row['customer_name']),
+        site_id=_text(row['site_id']) if 'site_id' in keys else '',
+        site_name=_text(row['site_name']) if 'site_name' in keys else '',
+        department=_text(row['department']) if 'department' in keys else '',
+        inbound_date=_text(row['inbound_date']) if 'inbound_date' in keys else '',
+        category=category,
+    )
+    return state
+
+
 def _read_outbound_customer(conn, user_id):
-    return _read_scope(conn, 'outbound_customer', user_id)
+    if user_id is None:
+        return _empty_outbound_customer()
+    row = conn.execute('SELECT * FROM outbound_customer WHERE user_id=?', (user_id,)).fetchone()
+    return _outbound_state_from_row(row)
 
 
 def _write_outbound_customer(conn, user_id, customer_id=None, customer_name='', state=None):
+    if user_id is None:
+        return
     if state is None:
         current = _read_outbound_customer(conn, user_id)
         current['customer_id'] = customer_id
         current['customer_name'] = customer_name if customer_id is not None else ''
         if customer_id is None:
-            current['site_id'] = ''
-            current['site_name'] = ''
-            current['department'] = ''
+            current = _empty_outbound_customer()
         state = current
-    _write_scope(conn, 'outbound_customer', user_id, state)
+    state = state or _empty_outbound_customer()
+    customer_id = _int_or_none(state.get('customer_id'))
+    category = _text(state.get('category'))
+    if category not in GROUP_CATEGORIES:
+        category = ''
+    conn.execute(
+        'INSERT INTO outbound_customer(user_id,customer_id,customer_name,level,site_id,site_name,department,inbound_date,category,updated_at) '
+        'VALUES(?,?,?,?,?,?,?,?,?,?) '
+        'ON CONFLICT(user_id) DO UPDATE SET customer_id=excluded.customer_id, '
+        'customer_name=excluded.customer_name, level=excluded.level, site_id=excluded.site_id, '
+        'site_name=excluded.site_name, department=excluded.department, inbound_date=excluded.inbound_date, '
+        'category=excluded.category, updated_at=excluded.updated_at',
+        (
+            user_id,
+            customer_id,
+            _text(state.get('customer_name')) if customer_id is not None else '',
+            state.get('level') if state.get('level') in SCOPE_LEVELS else '',
+            _text(state.get('site_id')) if customer_id is not None else '',
+            _text(state.get('site_name')) if customer_id is not None else '',
+            _text(state.get('department')) if customer_id is not None else '',
+            _text(state.get('inbound_date')) if customer_id is not None else '',
+            category if customer_id is not None else '',
+            _now(),
+        ),
+    )
 
 
 def _outbound_customer_for_user(path, user):
@@ -820,6 +895,32 @@ def _upgrade_scope_tables(conn):
         )
     if 'category' not in _columns(conn, 'inbound_customer'):
         conn.execute("ALTER TABLE inbound_customer ADD COLUMN category TEXT NOT NULL DEFAULT ''")
+
+
+def _upgrade_confirmations(conn):
+    columns = _columns(conn, 'confirmations')
+    if not columns:
+        return
+    if 'site_id' not in columns:
+        conn.execute("ALTER TABLE confirmations ADD COLUMN site_id TEXT NOT NULL DEFAULT ''")
+    if 'site_name' not in columns:
+        conn.execute("ALTER TABLE confirmations ADD COLUMN site_name TEXT NOT NULL DEFAULT ''")
+    if 'department' not in columns:
+        conn.execute("ALTER TABLE confirmations ADD COLUMN department TEXT NOT NULL DEFAULT ''")
+    if 'inbound_date' not in columns:
+        conn.execute("ALTER TABLE confirmations ADD COLUMN inbound_date TEXT NOT NULL DEFAULT ''")
+    if 'category' not in columns:
+        conn.execute("ALTER TABLE confirmations ADD COLUMN category TEXT NOT NULL DEFAULT ''")
+
+
+def _upgrade_outbound_batch(conn):
+    columns = _columns(conn, 'outbound_customer')
+    if not columns:
+        return
+    if 'inbound_date' not in columns:
+        conn.execute("ALTER TABLE outbound_customer ADD COLUMN inbound_date TEXT NOT NULL DEFAULT ''")
+    if 'category' not in columns:
+        conn.execute("ALTER TABLE outbound_customer ADD COLUMN category TEXT NOT NULL DEFAULT ''")
 
 
 def _upgrade_factory_flags(conn):
@@ -1806,23 +1907,119 @@ def _outbound_range_decided(scope):
     return _scope_complete(scope)
 
 
-def _decide_outbound_range(conn, user_id, found, outbound_customer):
-    if _outbound_range_decided(outbound_customer):
-        _assert_outbound_customer(found, outbound_customer)
-        return outbound_customer
+def _inbound_row_for_outbound_barcode(conn, barcode):
+    inbound = _open_unconfirmed_inbound(conn, barcode)
+    if inbound:
+        return inbound
+    code = _text(barcode)
+    if not code:
+        return None
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if 'exchanges' not in tables:
+        return None
+    exchange = conn.execute(
+        "SELECT old_barcode FROM exchanges WHERE cancelled=0 AND status=? AND new_barcode=? "
+        "AND IFNULL(replacement_shipped,0)=0 ORDER BY id DESC LIMIT 1",
+        (EXCHANGE_ISSUED, code),
+    ).fetchone()
+    if not exchange:
+        return None
+    inbound = _open_unconfirmed_inbound(conn, exchange['old_barcode'])
+    if inbound:
+        return inbound
+    return conn.execute(
+        "SELECT * FROM records WHERE barcode=? AND direction='入荷' AND cancelled=0 ORDER BY id DESC LIMIT 1",
+        (_text(exchange['old_barcode']),),
+    ).fetchone()
+
+
+def _batch_from_inbound_row(row, customer_id, customer_name=''):
+    if not row:
+        return None
+    scope = _pending_inbound_scope(row)
+    ident = _int_or_none(customer_id)
+    if ident is None:
+        ident = _int_or_none(row['customer_id'] if 'customer_id' in row.keys() else None)
+    if ident is None:
+        return None
+    return dict(
+        customer_id=ident,
+        customer_name=_text(customer_name) or _text(row['customer_name']),
+        inbound_date=_date_only(row['recorded_at']),
+        site_id=scope['site_id'],
+        site_name=scope['site_name'],
+        department=scope['department'],
+        category=scope['category'],
+    )
+
+
+def _batch_from_outbound_state(scope):
+    if not _outbound_batch_selected(scope):
+        return None
+    return inbound_batch_from_mapping(dict(
+        customer_id=scope.get('customer_id'),
+        customer_name=scope.get('customer_name'),
+        inbound_date=scope.get('inbound_date'),
+        site_id=scope.get('site_id'),
+        site_name=scope.get('site_name'),
+        department=scope.get('department'),
+        category=scope.get('category'),
+    ))
+
+
+def _batches_match(left, right):
+    if not left or not right:
+        return False
+    return inbound_batch_key_from_mapping(left) == inbound_batch_key_from_mapping(right)
+
+
+def _write_outbound_batch(conn, user_id, batch, customer_name=''):
+    batch = inbound_batch_from_mapping(batch)
+    state = _empty_outbound_customer()
+    state['customer_id'] = batch['customer_id']
+    state['customer_name'] = _text(customer_name) or batch['customer_name']
+    state['site_id'] = batch['site_id']
+    state['site_name'] = batch['site_name']
+    state['department'] = batch['department']
+    state['inbound_date'] = batch['inbound_date']
+    state['category'] = batch['category']
+    if batch['department']:
+        state['level'] = 'department'
+    elif batch['site_id']:
+        state['level'] = 'site'
+    else:
+        state['level'] = 'customer'
+    _write_outbound_customer(conn, user_id, state=state)
+    return _read_outbound_customer(conn, user_id)
+
+
+def _decide_outbound_range(conn, user_id, found, outbound_customer, rental_path=None):
     selected_id = _int_or_none((outbound_customer or {}).get('customer_id'))
     found_id = _int_or_none(found.get('customer_id'))
-    if selected_id is not None and found_id != selected_id:
+    if selected_id is not None and found_id is not None and found_id != selected_id:
         raise ValueError(RANGE_MISMATCH)
-    inbound = _open_unconfirmed_inbound(conn, found.get('barcode'))
-    derived = _scope_from_inbound_record(inbound) or _scope_from_replacement_exchange(conn, found)
-    if not derived:
+    inbound = _inbound_row_for_outbound_barcode(conn, found.get('barcode'))
+    if not inbound:
         raise ValueError(NO_INBOUND_SCOPE)
-    if selected_id is not None and _int_or_none(derived.get('customer_id')) != selected_id:
+    units = _units_for_rows(rental_path, [inbound])
+    customer_id = _resolved_inbound_customer_id(inbound, units)
+    if customer_id is None:
+        customer_id = _int_or_none(found.get('customer_id'))
+    selected_id = _int_or_none((outbound_customer or {}).get('customer_id'))
+    found_id = _int_or_none(found.get('customer_id'))
+    if selected_id is not None and found_id is not None and found_id != selected_id:
         raise ValueError(RANGE_MISMATCH)
-    _assert_scope(found, derived)
-    _write_scope(conn, 'outbound_customer', user_id, derived)
-    return _read_outbound_customer(conn, user_id)
+    derived = _batch_from_inbound_row(inbound, customer_id, found.get('customer_name'))
+    if not derived or not derived.get('inbound_date'):
+        raise ValueError(NO_INBOUND_SCOPE)
+    if selected_id is not None and derived['customer_id'] != selected_id:
+        raise ValueError(RANGE_MISMATCH)
+    selected_batch = _batch_from_outbound_state(outbound_customer)
+    if selected_batch and not _batches_match(selected_batch, derived):
+        raise ValueError(BATCH_MISMATCH)
+    if selected_batch:
+        return outbound_customer
+    return _write_outbound_batch(conn, user_id, derived, found.get('customer_name'))
 
 
 def _normalize_factory_flag(value):
@@ -2155,7 +2352,7 @@ def _record_inbound(path, user, found, now=None, stock_path=None, desk=None):
         conn.close()
 
 
-def _record_outbound(path, user, found, now=None):
+def _record_outbound(path, user, found, now=None, rental_path=None):
     now = now or _now()
     user_id = _user_id(user)
     conn = _connect_immediate(path)
@@ -2164,7 +2361,7 @@ def _record_outbound(path, user, found, now=None):
         group = _read_group_state(conn, user_id)
         inbound_customer = _read_inbound_customer(conn, user_id)
         outbound_customer = _read_outbound_customer(conn, user_id)
-        outbound_customer = _decide_outbound_range(conn, user_id, found, outbound_customer)
+        outbound_customer = _decide_outbound_range(conn, user_id, found, outbound_customer, rental_path)
         existing = _open_duplicate(conn, found['barcode'], '出荷')
         if existing:
             payload = _duplicate_payload(conn, existing, group, inbound_customer, outbound_customer)
@@ -2329,7 +2526,7 @@ def record(path, rental_path, stock_path, desk, user, direction, barcode, record
     if kind == '入荷':
         payload = _record_inbound(path, user, found, now, stock_path, desk)
     else:
-        payload = _record_outbound(path, user, found, now)
+        payload = _record_outbound(path, user, found, now, rental_path)
     return _with_history_fields(
         _payload_with_display_name(payload, rental_path, stock_path, desk),
         rental_path,
@@ -2669,7 +2866,7 @@ def set_outbound_level(path, user, level, stock_path=None):
         conn.close()
 
 
-def select_outbound_customer(path, user, customer_id, stock_path):
+def select_outbound_customer(path, user, customer_id, stock_path, rental_path=None):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
     user_id = _user_id(user)
@@ -2681,17 +2878,19 @@ def select_outbound_customer(path, user, customer_id, stock_path):
     conn = _connect_immediate(path)
     try:
         conn.execute('BEGIN IMMEDIATE')
-        outbound_customer = _read_outbound_customer(conn, user_id)
-        outbound_customer['level'] = ''
-        outbound_customer['customer_id'] = found['id']
-        outbound_customer['customer_name'] = found['name']
-        outbound_customer['site_id'] = ''
-        outbound_customer['site_name'] = ''
-        outbound_customer['department'] = ''
-        _write_scope(conn, 'outbound_customer', user_id, outbound_customer)
-        outbound_customer = _read_outbound_customer(conn, user_id)
+        batches = _unconfirmed_inbound_batches(conn, user, rental_path, stock_path, customer_id=found['id'])
+        if len(batches) == 1:
+            outbound_customer = _write_outbound_batch(conn, user_id, batches[0], found['name'])
+        else:
+            outbound_customer = _empty_outbound_customer()
+            outbound_customer['customer_id'] = found['id']
+            outbound_customer['customer_name'] = found['name']
+            _write_outbound_customer(conn, user_id, state=outbound_customer)
+            outbound_customer = _read_outbound_customer(conn, user_id)
         conn.execute('COMMIT')
-        return _outbound_customer_payload(outbound_customer)
+        payload = _outbound_customer_payload(outbound_customer)
+        payload['matching_batch_count'] = len(batches)
+        return payload
     except Exception:
         try:
             conn.execute('ROLLBACK')
@@ -2776,6 +2975,36 @@ def select_outbound_department(path, user, department, stock_path, desk, rental_
         conn.close()
 
 
+def select_outbound_batch(path, user, batch, stock_path=None, rental_path=None):
+    if not can_open(user):
+        raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+    user_id = _user_id(user)
+    if user_id is None:
+        raise ValueError('利用者を確認してください。')
+    wanted = inbound_batch_from_mapping(batch)
+    if wanted['customer_id'] is None or not wanted['inbound_date']:
+        raise ValueError(NEED_BATCH)
+    found = _stock_customer(stock_path, wanted['customer_id']) if stock_path else None
+    conn = _connect_immediate(path)
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        batches = _unconfirmed_inbound_batches(conn, user, rental_path, stock_path)
+        match = next((item for item in batches if inbound_batch_key_from_mapping(item) == inbound_batch_key_from_mapping(wanted)), None)
+        if not match:
+            raise ValueError(BATCH_MISSING)
+        outbound_customer = _write_outbound_batch(conn, user_id, match, (found or {}).get('name') or match.get('customer_name'))
+        conn.execute('COMMIT')
+        return _outbound_customer_payload(outbound_customer)
+    except Exception:
+        try:
+            conn.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
 def clear_outbound_customer(path, user):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
@@ -2785,8 +3014,8 @@ def clear_outbound_customer(path, user):
     conn = _connect_immediate(path)
     try:
         conn.execute('BEGIN IMMEDIATE')
-        outbound_customer = _empty_scope()
-        _write_scope(conn, 'outbound_customer', user_id, outbound_customer)
+        outbound_customer = _empty_outbound_customer()
+        _write_outbound_customer(conn, user_id, state=outbound_customer)
         outbound_customer = _read_outbound_customer(conn, user_id)
         conn.execute('COMMIT')
         return _outbound_customer_payload(outbound_customer)
@@ -3364,22 +3593,70 @@ def _rows_in_scope(rows, scope, rental_path=None):
     return matched
 
 
+def _open_batch_records(conn, batch, rental_path=None):
+    batch = inbound_batch_from_mapping(batch)
+    wanted = inbound_batch_key_from_mapping(batch)
+    inbound_rows = _open_inbound_rows(conn)
+    units = _units_for_rows(rental_path, inbound_rows)
+    matched_inbound = []
+    inbound_codes = set()
+    for row in inbound_rows:
+        customer_id = _resolved_inbound_customer_id(row, units)
+        if inbound_batch_key_from_row(row, customer_id) != wanted:
+            continue
+        matched_inbound.append(row)
+        inbound_codes.add(_text(row['barcode']))
+    replacement_codes = set()
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if 'exchanges' in tables and inbound_codes:
+        placeholders = ','.join('?' for _ in inbound_codes)
+        for row in conn.execute(
+            f"SELECT old_barcode, new_barcode FROM exchanges WHERE cancelled=0 AND old_barcode IN ({placeholders}) "
+            "AND IFNULL(new_barcode,'')!=''",
+            tuple(sorted(inbound_codes)),
+        ):
+            new_code = _text(row['new_barcode'])
+            if new_code:
+                replacement_codes.add(new_code)
+    outbound_rows = []
+    if inbound_codes or replacement_codes:
+        codes = inbound_codes | replacement_codes
+        placeholders = ','.join('?' for _ in codes)
+        outbound_rows = conn.execute(
+            f"SELECT * FROM records WHERE cancelled=0 AND confirmed=0 AND direction='出荷' "
+            f"AND barcode IN ({placeholders}) ORDER BY id",
+            tuple(sorted(codes)),
+        ).fetchall()
+    return matched_inbound + list(outbound_rows)
+
+
+def _exchanges_for_batch(conn, batch, inbound_codes):
+    customer_id = _int_or_none((batch or {}).get('customer_id'))
+    codes = {_text(code) for code in inbound_codes or [] if _text(code)}
+    related = []
+    for item in _exchange_rows_for_match(conn, customer_id):
+        old = _text(item.get('old_barcode'))
+        new = _text(item.get('new_barcode'))
+        if (old and old in codes) or (new and new in codes):
+            related.append(item)
+    return related
+
+
 def outbound_compare(path, user, rental_path=None, stock_path=None, desk=None):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
     outbound_customer = _refresh_customer_name(stock_path, _outbound_customer_for_user(path, user))
     payload = _outbound_customer_payload(outbound_customer)
-    customer_id = _int_or_none(outbound_customer.get('customer_id'))
-    if customer_id is None or not _outbound_customer_selected(outbound_customer):
+    batch = _batch_from_outbound_state(outbound_customer)
+    if not batch:
         payload.update(_empty_outbound_compare())
         return payload
     with closing(_connect(path)) as c:
-        rows = _open_records(c, customer_id, rental_path)
-        if _outbound_range_decided(outbound_customer):
-            rows = _rows_in_scope(rows, outbound_customer, rental_path)
-        exchanges = _exchange_rows_for_match(c, customer_id)
-        c.commit()
+        rows = _open_batch_records(c, batch, rental_path)
+        inbound_codes = [_text(row['barcode']) for row in rows if row['direction'] == '入荷']
+        exchanges = _exchanges_for_batch(c, batch, inbound_codes)
         payload.update(_compare_from_rows(_rows_with_display_names(rows, rental_path, stock_path, desk), exchanges))
+        payload['batch'] = batch
         return payload
 
 
@@ -3409,38 +3686,90 @@ def _pending_inbound_scope(row):
     )
 
 
-def unconfirmed_inbound(path, user, rental_path=None, stock_path=None, inbound_date=None):
-    """未確定の入荷を会社、保存済みの拠点、部署、区分、入荷日ごとに集計する。顧客は顧客選択と同じ範囲に限る。
-    inbound_date を指定したときは、その入荷日の未確定だけを返す。指定がなければ全件。"""
-    if not can_open(user):
-        raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
-    day_filter = None
-    if inbound_date not in (None, ''):
-        day_filter = _parse_record_date(inbound_date)
-    customers = {item['id']: item['name'] for item in list_customers(stock_path, user)['customers']}
-    with closing(_connect(path)) as c:
-        rows = c.execute(
-            "SELECT * FROM records "
-            "WHERE cancelled=0 AND confirmed=0 AND direction='入荷' ORDER BY id"
-        ).fetchall()
+def inbound_batch_key(customer_id, inbound_date, site_id='', site_name='', department='', category=''):
+    """未確定の入荷一覧の1行と同じまとまりキー。顧客・入荷日・拠点・部署・区分。"""
+    ident = _int_or_none(customer_id)
+    day = _text(inbound_date)
+    site_id = _text(site_id)
+    site_name = _text(site_name)
+    department = _text(department)
+    category = _text(category)
+    if category not in GROUP_CATEGORIES:
+        category = ''
+    return (ident, day, site_id or site_name, department, category)
+
+
+def inbound_batch_key_from_row(row, customer_id):
+    scope = _pending_inbound_scope(row)
+    return inbound_batch_key(
+        customer_id,
+        _date_only(row['recorded_at']),
+        scope['site_id'],
+        scope['site_name'],
+        scope['department'],
+        scope['category'],
+    )
+
+
+def inbound_batch_from_mapping(data):
+    data = data or {}
+    category = _text(data.get('category'))
+    if category not in GROUP_CATEGORIES:
+        category = ''
+    site_id = _text(data.get('site_id'))
+    site_name = _text(data.get('site_name'))
+    if not site_id and not site_name:
+        site_name = UNSET_SITE_NAME
+    return dict(
+        customer_id=_int_or_none(data.get('customer_id')),
+        customer_name=_text(data.get('customer_name')),
+        inbound_date=_text(data.get('inbound_date')),
+        site_id=site_id,
+        site_name=site_name,
+        department=_text(data.get('department')),
+        category=category,
+    )
+
+
+def inbound_batch_key_from_mapping(data):
+    batch = inbound_batch_from_mapping(data)
+    return inbound_batch_key(
+        batch['customer_id'],
+        batch['inbound_date'],
+        batch['site_id'],
+        batch['site_name'],
+        batch['department'],
+        batch['category'],
+    )
+
+
+def _resolved_inbound_customer_id(row, units):
+    unit = (units or {}).get(_text(row['barcode']))
+    customer_id = _int_or_none(unit.get('customer_id')) if unit else None
+    if customer_id is None:
+        customer_id = _int_or_none(row['customer_id'] if 'customer_id' in row.keys() else None)
+    return customer_id
+
+
+def _units_for_rows(rental_path, rows):
     codes = list(dict.fromkeys(_text(row['barcode']) for row in rows))
     units = {}
     for start in range(0, len(codes), 500):
         units.update(_units_by_barcodes(rental_path, codes[start:start + 500]))
+    return units
+
+
+def _group_unconfirmed_inbound_rows(rows, units, customers, day_filter=None):
     grouped = {}
     for row in rows:
-        unit = units.get(_text(row['barcode']))
-        customer_id = _int_or_none(unit.get('customer_id')) if unit else None
-        if customer_id is None:
-            customer_id = _int_or_none(row['customer_id'])
+        customer_id = _resolved_inbound_customer_id(row, units)
         if customer_id not in customers:
             continue
         day = _date_only(row['recorded_at'])
         if day_filter and day != day_filter:
             continue
         scope = _pending_inbound_scope(row)
-        site_group = scope['site_id'] or scope['site_name']
-        key = (customer_id, day, site_group, scope['department'], scope['category'])
+        key = inbound_batch_key_from_row(row, customer_id)
         item = grouped.get(key)
         if item is None:
             grouped[key] = dict(
@@ -3467,7 +3796,39 @@ def unconfirmed_inbound(path, user, rental_path=None, stock_path=None, inbound_d
         item['customer_id'],
         item['site_id'],
     ))
-    return dict(rows=result)
+    return result
+
+
+def _open_inbound_rows(conn):
+    return conn.execute(
+        "SELECT * FROM records "
+        "WHERE cancelled=0 AND confirmed=0 AND direction='入荷' ORDER BY id"
+    ).fetchall()
+
+
+def _unconfirmed_inbound_batches(conn, user, rental_path=None, stock_path=None, inbound_date=None, customer_id=None):
+    day_filter = None
+    if inbound_date not in (None, ''):
+        day_filter = _parse_record_date(inbound_date)
+    customers = {item['id']: item['name'] for item in list_customers(stock_path, user)['customers']}
+    rows = _open_inbound_rows(conn)
+    units = _units_for_rows(rental_path, rows)
+    batches = _group_unconfirmed_inbound_rows(rows, units, customers, day_filter)
+    wanted = _int_or_none(customer_id)
+    if wanted is None:
+        return batches
+    return [item for item in batches if item['customer_id'] == wanted]
+
+
+def unconfirmed_inbound(path, user, rental_path=None, stock_path=None, inbound_date=None):
+    """未確定の入荷を会社、保存済みの拠点、部署、区分、入荷日ごとに集計する。顧客は顧客選択と同じ範囲に限る。
+    inbound_date を指定したときは、その入荷日の未確定だけを返す。指定がなければ全件。"""
+    if not can_open(user):
+        raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+    if inbound_date not in (None, ''):
+        _parse_record_date(inbound_date)
+    with closing(_connect(path)) as c:
+        return dict(rows=_unconfirmed_inbound_batches(c, user, rental_path, stock_path, inbound_date))
 
 
 def _records_by_ids(conn, record_ids):
@@ -3480,99 +3841,217 @@ def _records_by_ids(conn, record_ids):
     ).fetchall()
 
 
-def confirm(path, user, customer_id, rental_path=None, stock_path=None, desk=None, delivery_date=None):
+def _normalize_confirm_batches(batches, customer_id=None):
+    if batches in (None, ''):
+        return None
+    if isinstance(batches, dict):
+        batches = [batches]
+    if not isinstance(batches, (list, tuple)):
+        raise ValueError(NEED_BATCH)
+    normalized = []
+    seen = set()
+    for item in batches:
+        batch = inbound_batch_from_mapping(item)
+        if batch['customer_id'] is None and customer_id is not None:
+            batch['customer_id'] = _int_or_none(customer_id)
+        if batch['customer_id'] is None or not batch['inbound_date']:
+            raise ValueError(NEED_BATCH)
+        key = inbound_batch_key_from_mapping(batch)
+        if key in seen:
+            continue
+        seen.add(key)
+        normalized.append(batch)
+    if not normalized:
+        raise ValueError(NEED_BATCH)
+    return normalized
+
+
+def _confirmation_payload(path, confirmation):
+    keys = confirmation.keys()
+    return dict(
+        id=confirmation['id'],
+        customer_id=confirmation['customer_id'],
+        customer_name=confirmation['customer_name'],
+        delivery_date=confirmation['delivery_date'],
+        confirmed_at=confirmation['confirmed_at'],
+        inbound_count=confirmation['inbound_count'],
+        outbound_count=confirmation['outbound_count'],
+        exchange_count=int(confirmation['exchange_count'] or 0) if 'exchange_count' in keys else 0,
+        exchanges=_confirmation_exchanges_for(path, confirmation['id']),
+        customer_code=_text(confirmation['customer_code']) if 'customer_code' in keys else '',
+        site_id=_text(confirmation['site_id']) if 'site_id' in keys else '',
+        site_name=_text(confirmation['site_name']) if 'site_name' in keys else '',
+        department=_text(confirmation['department']) if 'department' in keys else '',
+        inbound_date=_text(confirmation['inbound_date']) if 'inbound_date' in keys else '',
+        category=_text(confirmation['category']) if 'category' in keys else '',
+    )
+
+
+def _confirm_batch_locked(conn, user, batch, rental_path, delivery_date, now):
+    batch = inbound_batch_from_mapping(batch)
+    ident = batch['customer_id']
+    open_rows = _open_batch_records(conn, batch, rental_path)
+    inbound_codes = [_text(row['barcode']) for row in open_rows if row['direction'] == '入荷']
+    exchanges = _exchanges_for_batch(conn, batch, inbound_codes)
+    pending_for_confirm = [
+        item for item in _exchanges_for_confirmation(conn, ident, open_rows)
+        if _text(item.get('old_barcode')) in set(inbound_codes)
+        or _text(item.get('new_barcode')) in set(inbound_codes)
+    ]
+    if not open_rows and not pending_for_confirm:
+        raise ValueError(BATCH_MISSING)
+    status = _match_from_rows(ident, batch.get('customer_name') or _latest_customer_name(open_rows, ident), open_rows, exchanges)
+    if open_rows and not status['matched']:
+        raise ValueError(MISMATCH)
+    if not open_rows and pending_for_confirm:
+        status = dict(status, matched=True, customer_name=status['customer_name'] or _text(pending_for_confirm[0].get('customer_name')))
+    matched_ids = list(status['record_ids'])
+    rechecked_rows = _records_by_ids(conn, matched_ids) if matched_ids else []
+    if matched_ids and (
+        len(rechecked_rows) != len(matched_ids)
+        or any(int(row['cancelled'] or 0) or int(row['confirmed'] or 0) for row in rechecked_rows)
+    ):
+        raise ValueError(BATCH_MISSING)
+    rechecked = _match_from_rows(ident, status['customer_name'], rechecked_rows, exchanges)
+    if rechecked_rows and not rechecked['matched']:
+        raise ValueError(MISMATCH)
+    customer_code = _customer_code_for_id(rental_path, ident)
+    exchange_payload = _confirmation_exchange_payload(pending_for_confirm)
+    cur = conn.execute(
+        'INSERT INTO confirmations(customer_id,customer_name,delivery_date,confirmed_at,inbound_count,outbound_count,exchange_count,user_id,user_name,customer_code,site_id,site_name,department,inbound_date,category) '
+        'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        (
+            ident,
+            rechecked['customer_name'] or status['customer_name'] or batch.get('customer_name') or '',
+            delivery_date,
+            now,
+            rechecked['inbound_count'],
+            rechecked['outbound_count'],
+            len(exchange_payload),
+            _user_field(user, 'id', None),
+            _text(_user_field(user, 'name')),
+            customer_code,
+            batch['site_id'],
+            batch['site_name'],
+            batch['department'],
+            batch['inbound_date'],
+            batch['category'],
+        ),
+    )
+    confirmation_id = cur.lastrowid
+    if matched_ids:
+        placeholders = ','.join('?' for _ in matched_ids)
+        updated = conn.execute(
+            f'UPDATE records SET confirmed=1, confirmation_id=? WHERE cancelled=0 AND confirmed=0 AND id IN ({placeholders})',
+            (confirmation_id, *matched_ids),
+        )
+        if updated.rowcount != len(matched_ids):
+            raise ValueError(BATCH_MISSING)
+    outbound_barcodes = {row['barcode'] for row in rechecked_rows if row['direction'] == '出荷'}
+    for item in exchange_payload:
+        conn.execute(
+            'INSERT INTO confirmation_exchanges(confirmation_id,exchange_id,old_barcode,new_barcode,status) VALUES(?,?,?,?,?)',
+            (confirmation_id, item['exchange_id'], item['old_barcode'], item['new_barcode'], item['status']),
+        )
+        shipped = 1 if item['new_barcode'] and item['new_barcode'] in outbound_barcodes else 0
+        conn.execute(
+            'UPDATE exchanges SET confirmation_id=?, replacement_shipped=CASE WHEN ?=1 THEN 1 ELSE replacement_shipped END WHERE id=?',
+            (confirmation_id, shipped, item['exchange_id']),
+        )
+    if outbound_barcodes:
+        placeholders = ','.join('?' for _ in outbound_barcodes)
+        conn.execute(
+            f'UPDATE exchanges SET replacement_shipped=1 WHERE cancelled=0 AND customer_id=? '
+            f'AND IFNULL(replacement_shipped,0)=0 AND new_barcode IN ({placeholders})',
+            (ident, *sorted(outbound_barcodes)),
+        )
+    return confirmation_id
+
+
+def _confirm_exchange_only_locked(conn, user, ident, pending_for_confirm, rental_path, delivery_date, now):
+    customer_name = _text(pending_for_confirm[0].get('customer_name'))
+    customer_code = _customer_code_for_id(rental_path, ident)
+    exchange_payload = _confirmation_exchange_payload(pending_for_confirm)
+    cur = conn.execute(
+        'INSERT INTO confirmations(customer_id,customer_name,delivery_date,confirmed_at,inbound_count,outbound_count,exchange_count,user_id,user_name,customer_code,site_id,site_name,department,inbound_date,category) '
+        'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        (
+            ident,
+            customer_name,
+            delivery_date,
+            now,
+            0,
+            0,
+            len(exchange_payload),
+            _user_field(user, 'id', None),
+            _text(_user_field(user, 'name')),
+            customer_code,
+            '',
+            '',
+            '',
+            '',
+            '',
+        ),
+    )
+    confirmation_id = cur.lastrowid
+    for item in exchange_payload:
+        conn.execute(
+            'INSERT INTO confirmation_exchanges(confirmation_id,exchange_id,old_barcode,new_barcode,status) VALUES(?,?,?,?,?)',
+            (confirmation_id, item['exchange_id'], item['old_barcode'], item['new_barcode'], item['status']),
+        )
+        conn.execute(
+            'UPDATE exchanges SET confirmation_id=? WHERE id=?',
+            (confirmation_id, item['exchange_id']),
+        )
+    return confirmation_id
+
+
+def confirm(path, user, customer_id=None, rental_path=None, stock_path=None, desk=None, delivery_date=None, batches=None):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
-    try:
-        ident = int(customer_id)
-    except (TypeError, ValueError):
-        raise ValueError('確定する顧客を確認してください。')
+    ident = None
+    if customer_id not in (None, ''):
+        try:
+            ident = int(customer_id)
+        except (TypeError, ValueError):
+            raise ValueError('確定する顧客を確認してください。')
+    requested = _normalize_confirm_batches(batches, ident)
     now = _now()
     if delivery_date is None:
         delivery_date = _today()
     else:
         delivery_date = _parse_record_date(delivery_date)
     conn = _connect_immediate(path)
+    confirmation_ids = []
     try:
         conn.execute('BEGIN IMMEDIATE')
-        open_rows = _open_records(conn, ident, rental_path)
-        exchanges = _exchange_rows_for_match(conn, ident)
-        pending_for_confirm = _exchanges_for_confirmation(conn, ident, open_rows)
-        if not open_rows and not pending_for_confirm:
-            conn.execute('ROLLBACK')
-            raise ValueError('この顧客の未確定記録はありません。')
-        status = _match_from_rows(ident, _latest_customer_name(open_rows, ident), open_rows, exchanges)
-        if open_rows and not status['matched']:
-            conn.execute('ROLLBACK')
-            raise ValueError(MISMATCH)
-        if not open_rows and pending_for_confirm:
-            status = dict(status, matched=True, customer_name=status['customer_name'] or _text(pending_for_confirm[0].get('customer_name')))
-        matched_ids = list(status['record_ids'])
-        rechecked_rows = _records_by_ids(conn, matched_ids) if matched_ids else []
-        rechecked_customers = _resolved_customer_ids_for_rows(rechecked_rows, rental_path) if rechecked_rows else {}
-        if matched_ids and (
-            len(rechecked_rows) != len(matched_ids)
-            or any(
-                int(row['cancelled'] or 0)
-                or int(row['confirmed'] or 0)
-                or rechecked_customers.get(row['id']) != ident
-                for row in rechecked_rows
-            )
-        ):
-            conn.execute('ROLLBACK')
-            raise ValueError('この顧客の未確定記録はありません。')
-        rechecked = _match_from_rows(ident, status['customer_name'], rechecked_rows, exchanges)
-        if rechecked_rows and not rechecked['matched']:
-            conn.execute('ROLLBACK')
-            raise ValueError(MISMATCH)
-        customer_code = _customer_code_for_id(rental_path, ident)
-        exchange_payload = _confirmation_exchange_payload(pending_for_confirm)
-        cur = conn.execute(
-            'INSERT INTO confirmations(customer_id,customer_name,delivery_date,confirmed_at,inbound_count,outbound_count,exchange_count,user_id,user_name,customer_code) '
-            'VALUES(?,?,?,?,?,?,?,?,?,?)',
-            (
-                ident,
-                rechecked['customer_name'] or status['customer_name'],
-                delivery_date,
-                now,
-                rechecked['inbound_count'],
-                rechecked['outbound_count'],
-                len(exchange_payload),
-                _user_field(user, 'id', None),
-                _text(_user_field(user, 'name')),
-                customer_code,
-            ),
-        )
-        confirmation_id = cur.lastrowid
-        if matched_ids:
-            placeholders = ','.join('?' for _ in matched_ids)
-            updated = conn.execute(
-                f'UPDATE records SET confirmed=1, confirmation_id=? WHERE cancelled=0 AND confirmed=0 AND id IN ({placeholders})',
-                (confirmation_id, *matched_ids),
-            )
-            if updated.rowcount != len(matched_ids):
-                conn.execute('ROLLBACK')
-                raise ValueError('この顧客の未確定記録はありません。')
-        outbound_barcodes = {row['barcode'] for row in rechecked_rows if row['direction'] == '出荷'}
-        for item in exchange_payload:
-            conn.execute(
-                'INSERT INTO confirmation_exchanges(confirmation_id,exchange_id,old_barcode,new_barcode,status) VALUES(?,?,?,?,?)',
-                (confirmation_id, item['exchange_id'], item['old_barcode'], item['new_barcode'], item['status']),
-            )
-            shipped = 1 if item['new_barcode'] and item['new_barcode'] in outbound_barcodes else 0
-            conn.execute(
-                'UPDATE exchanges SET confirmation_id=?, replacement_shipped=CASE WHEN ?=1 THEN 1 ELSE replacement_shipped END WHERE id=?',
-                (confirmation_id, shipped, item['exchange_id']),
-            )
-        if outbound_barcodes:
-            placeholders = ','.join('?' for _ in outbound_barcodes)
-            conn.execute(
-                f'UPDATE exchanges SET replacement_shipped=1 WHERE cancelled=0 AND customer_id=? '
-                f'AND IFNULL(replacement_shipped,0)=0 AND new_barcode IN ({placeholders})',
-                (ident, *sorted(outbound_barcodes)),
-            )
+        if requested is None:
+            if ident is None:
+                raise ValueError(NEED_BATCH)
+            available = _unconfirmed_inbound_batches(conn, user, rental_path, stock_path, customer_id=ident)
+            if not available:
+                pending_for_confirm = _exchanges_for_confirmation(conn, ident, [])
+                if not pending_for_confirm:
+                    raise ValueError('この顧客の未確定記録はありません。')
+                confirmation_ids.append(_confirm_exchange_only_locked(conn, user, ident, pending_for_confirm, rental_path, delivery_date, now))
+                requested = []
+                require_all = True
+            else:
+                requested = available
+                require_all = False
+        else:
+            require_all = True
+        unmatched = False
+        for batch in requested:
+            try:
+                confirmation_ids.append(_confirm_batch_locked(conn, user, batch, rental_path, delivery_date, now))
+            except ValueError as err:
+                if require_all or str(err) not in (MISMATCH, BATCH_MISSING):
+                    raise
+                unmatched = True
+        if not confirmation_ids:
+            raise ValueError(MISMATCH if unmatched else BATCH_MISSING)
         conn.execute('COMMIT')
-        confirmation = conn.execute('SELECT * FROM confirmations WHERE id=?', (confirmation_id,)).fetchone()
         remaining = history_from_conn(conn, rental_path, stock_path, desk)
     except Exception:
         try:
@@ -3582,20 +4061,15 @@ def confirm(path, user, customer_id, rental_path=None, stock_path=None, desk=Non
         raise
     finally:
         conn.close()
+    saved = []
+    with closing(_connect(path)) as c:
+        for confirmation_id in confirmation_ids:
+            row = c.execute('SELECT * FROM confirmations WHERE id=?', (confirmation_id,)).fetchone()
+            saved.append(_confirmation_payload(path, row))
     return dict(
         ok=True,
-        confirmation=dict(
-            id=confirmation['id'],
-            customer_id=confirmation['customer_id'],
-            customer_name=confirmation['customer_name'],
-            delivery_date=confirmation['delivery_date'],
-            confirmed_at=confirmation['confirmed_at'],
-            inbound_count=confirmation['inbound_count'],
-            outbound_count=confirmation['outbound_count'],
-            exchange_count=int(confirmation['exchange_count'] or 0) if 'exchange_count' in confirmation.keys() else 0,
-            exchanges=_confirmation_exchanges_for(path, confirmation['id']),
-            customer_code=_text(confirmation['customer_code']) if 'customer_code' in confirmation.keys() else '',
-        ),
+        confirmation=saved[-1],
+        confirmations=saved,
         **remaining,
     )
 
@@ -3610,6 +4084,11 @@ def confirmations(path):
         for row in rows:
             item = dict(row)
             item['exchange_count'] = int(item.get('exchange_count') or 0)
+            item['site_id'] = _text(item.get('site_id'))
+            item['site_name'] = _text(item.get('site_name'))
+            item['department'] = _text(item.get('department'))
+            item['inbound_date'] = _text(item.get('inbound_date'))
+            item['category'] = _text(item.get('category'))
             item['exchanges'] = [
                 dict(
                     old_barcode=_text(detail['old_barcode']),

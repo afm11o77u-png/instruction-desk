@@ -330,9 +330,11 @@ class CleaningSortExchangeTest(unittest.TestCase):
         self.record('入荷', shirt['barcode'])
         self.record('入荷', pants_in['barcode'])
         self.accept(shirt['barcode'])
-        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
-        cleaning_sort.set_outbound_level(self.sort, self.floor, 'customer', self.stock)
-        self.record('出荷', pants_out['barcode'])
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock, self.rental)
+        with self.assertRaises(ValueError) as missing:
+            self.record('出荷', pants_out['barcode'])
+        self.assertEqual(str(missing.exception), cleaning_sort.NO_INBOUND_SCOPE)
+        self.record('出荷', pants_in['barcode'])
         status = cleaning_sort.match_customers(self.sort, self.rental, self.stock, self.desk_conn)['customers'][0]
         products = {row['product_name']: row for row in status['products']}
         self.assertTrue(products['白衣']['matched'])
