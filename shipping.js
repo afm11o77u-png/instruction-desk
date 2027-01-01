@@ -17,7 +17,7 @@ const SHIP_ORG_COLS=[['customer','顧客名'],['weekday','集配曜日'],['timeB
 const SHIP_CONTRACT_HIDDEN=['method','pack','markPack','weekday','timeBand','car','contractStart','contractEnd'];
 function shipColClass(flags){return flags.split(' ').filter(Boolean).map(f=>f==='x'?'ship-extra':f==='n'?'ship-nc':'ship-ct').join(' ')}
 const SHIP_LIST_HIDDEN=['method','pack','markPack','contractStart','contractEnd','contractType'];
-function syncShipFields(){paintShipSwitch();const org=shipIsOrgList();const tr=$('#shipinfodesk thead tr');if(tr)tr.innerHTML=(org?SHIP_ORG_COLS.map(([key,name])=>`<th>${name}</th>`):SHIP_COLS.map(([key,name,flags])=>`<th class="${shipColClass(flags)}">${name}</th>`)).join('')+(org?'':'<th></th>');const form=$('#shipinfoform');if(form&&!form.elements.contractType){const label=document.createElement('label');label.innerHTML='契約形態<input name="contractType" maxlength="50" autocomplete="off">';form.elements.customer.closest('label').after(label)}document.querySelectorAll('#shipinfoform [name]').forEach(el=>{const label=el.closest('label');if(!label)return;label.classList.toggle('ship-extra',org&&SHIP_LIST_HIDDEN.includes(el.name));label.classList.toggle('ship-nc',false);label.classList.toggle('ship-ct',el.name==='contractType'&&!org)});for(const el of [$('#shipinfodesk'),$('#shipinfoview')]){el?.classList.toggle('ship-list-mode',org);el?.classList.toggle('ship-contract-mode',false);el?.classList.toggle('ship-org-mode',org)}const note=$('#shipinfodesk .list-note');if(note)note.hidden=org;const bar=$('#shipbarcodebar');if(bar)bar.hidden=!org}
+function syncShipFields(){paintShipSwitch();const org=shipIsOrgList();const tr=$('#shipinfodesk thead tr');if(tr)tr.innerHTML=(org?SHIP_ORG_COLS.map(([key,name])=>`<th>${name}</th>`):SHIP_COLS.map(([key,name,flags])=>`<th class="${shipColClass(flags)}">${name}</th>`)).join('')+(org?'':'<th></th>');const form=$('#shipinfoform');if(form&&!form.elements.contractType){const label=document.createElement('label');label.innerHTML='契約形態<input name="contractType" maxlength="50" autocomplete="off">';form.elements.customer.closest('label').after(label)}document.querySelectorAll('#shipinfoform [name]').forEach(el=>{const label=el.closest('label');if(!label)return;label.classList.toggle('ship-extra',org&&SHIP_LIST_HIDDEN.includes(el.name));label.classList.toggle('ship-nc',false);label.classList.toggle('ship-ct',el.name==='contractType'&&!org)});for(const el of [$('#shipinfodesk'),$('#shipinfoview')]){el?.classList.toggle('ship-list-mode',org);el?.classList.toggle('ship-contract-mode',false);el?.classList.toggle('ship-org-mode',org)}const note=$('#shipinfodesk .list-note');if(note)note.hidden=org;const bar=$('#shipbarcodesearch');if(bar)bar.hidden=!org}
 function shipOnPage(){return typeof view!=='undefined'&&(view==='shipinfo'||view==='shiplist')}
 const shipLists={method:['自社便','福山・佐川','地方便(オリコン)','佐川指定','ヤマト指定'],pack:['たたみ包装','ハンガー'],weekday:['月・木','火・金','水・土','月・水・金','火・木・土','月曜日','火曜日','水曜日','木曜日','金曜日','土曜日','毎日','月1回','月2回','TEL'],timeBand:[...'56789'.split(''),10,11,12,13,14,15,16].map(h=>`${h}:00～${Number(h)+1}:00`),car:['1号車','2号車','3号車','4・8号車','5号車','6号車','7号車','9号車(アドバンス)','10号車','11号車(アドバンス)','12号車'],manager:['森末支店長','横内課長','横内次長','山田課長','河口係長','藤浪係長','藤澤代理','田中(本社)','藤本','安藤','田中(発寒支店)','小野寺','大島','大本','菅沼']};
 shipLists.sales=shipLists.manager;shipLists.markPack=shipLists.pack;
@@ -98,8 +98,11 @@ $('#shipinfosearch').append(shipAllButton);
 shipAllButton.onclick=()=>{shipShowAll=!shipShowAll;shipAllButton.textContent=shipShowAll?'通常表示に戻す':'全件表示';shipAllButton.setAttribute('aria-pressed',String(shipShowAll));loadShipments(true);};
 
 function shipBarcodeDaysHtml(days, today, todayOn){
-  const list=(days&&days.length)?days:['月','火','水','木','金','土','日'];
-  return list.map(d=>`<span class="shipbarcodeday${d===today&&todayOn?' is-today':''}">${esc(d)}</span>`).join('');
+  if(!days||!days.length)return '<span class="shipbarcodeday">未登録</span>';
+  return days.map(d=>`<span class="shipbarcodeday${d===today&&todayOn?' is-today':''}">${esc(d)}</span>`).join('');
+}
+function shipBarcodeSitesHtml(sites, today){
+  return (sites||[]).map(s=>`<div class="shipbarcodesite"><b>${esc(s.name||'')}</b><div class="shipbarcodedays">${shipBarcodeDaysHtml(s.collectionDays, today, s.todayIsCollectionDay)}</div></div>`).join('');
 }
 function closeShipBarcode(){const dlg=$('#shipbarcodeview');if(dlg?.open)dlg.close()}
 function openShipBarcode(data){
@@ -113,7 +116,8 @@ function openShipBarcode(data){
     $('#shipbarcodetitle').textContent=data.customer||'バーコード集配確認';
     const time=data.timeBand?`<div><dt>集配時間</dt><dd>${esc(data.timeBand)}</dd></div>`:'';
     const car=data.car?`<div><dt>集配号車</dt><dd>${esc(data.car)}</dd></div>`:'';
-    $('#shipbarcodebody').innerHTML=`<dl class="shipbarcodefacts"><div><dt>顧客・拠点</dt><dd>${esc(data.customer||'')}</dd></div><div><dt>集配曜日</dt><dd class="shipbarcodedays">${shipBarcodeDaysHtml(data.collectionDays,data.today,data.todayIsCollectionDay)}${data.weekday&&!(data.collectionDays||[]).length?' '+esc(data.weekday):''}</dd></div>${time}${car}<div><dt>管理担当</dt><dd>${esc(data.manager)||'—'}</dd></div></dl>`;
+    const days=data.sites&&data.sites.length?shipBarcodeSitesHtml(data.sites, data.today):shipBarcodeDaysHtml(data.collectionDays,data.today,data.todayIsCollectionDay);
+    $('#shipbarcodebody').innerHTML=`<dl class="shipbarcodefacts"><div><dt>顧客・拠点</dt><dd>${esc(data.customer||'')}</dd></div><div><dt>集配曜日</dt><dd class="shipbarcodedays">${days}</dd></div>${time}${car}<div><dt>管理担当</dt><dd>${esc(data.manager)||'—'}</dd></div></dl>`;
   }
   if(!dlg.open)dlg.showModal();
 }

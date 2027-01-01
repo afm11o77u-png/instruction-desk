@@ -741,7 +741,7 @@ class CleaningFeeImportPreviewTest(unittest.TestCase):
         self.assertIn('送信できませんでした。顧客台帳と商品マスタは、それぞれ15MB以下にしてください。', js)
         self.assertNotIn('encodeExcel(ledgerFile)', js)
         self.assertNotIn('encodeExcel(productFile)', js)
-        self.assertIn('20261231_import_contract_changes', server)
+        self.assertIn('20270101_site_staff2', server)
         self.assertIn('def web_request_body_limit()', server)
         self.assertIn('max(45_000_000, rental_idcode.MAX_REQUEST_BYTES)', server)
         settings = server[server.index("if route == '/api/web-request/settings':"):server.index("if route=='/api/name-labels/exe':")]

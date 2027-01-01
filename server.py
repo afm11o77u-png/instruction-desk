@@ -53,7 +53,7 @@ RENTAL_DB = DATA / 'rental.sqlite3'
 CLEANING_SORT_DB = DATA / 'cleaning_sort.sqlite3'
 INBOUND_OUTBOUND_DB = DATA / 'inbound_outbound.sqlite3'
 VIEW_AS_HTML_INJECT = '<link rel="stylesheet" href="/view-as.css"><script src="/view-as-banner.js"></script>'
-REQUEST_WEB_ASSET_VERSION = '20270101_site_staff'
+REQUEST_WEB_ASSET_VERSION = '20270101_site_staff2'
 REQUEST_WEB_VERSIONED_ASSETS = (
     'request-web.css',
     'request-web.js',
@@ -88,7 +88,7 @@ def inject_request_web_asset_versions(html_bytes):
         return html_bytes
     import re
     for name in REQUEST_WEB_VERSIONED_ASSETS:
-        version = '20270101_site_staff' if name in ('request-web.css', 'request-web.js') else REQUEST_WEB_ASSET_VERSION
+        version = '20270101_site_staff2' if name in ('request-web.css', 'request-web.js') else REQUEST_WEB_ASSET_VERSION
         text = re.sub(
             rf'(/{re.escape(name)})(?:\?v=[^"\']*)?',
             rf'\1?v={version}',

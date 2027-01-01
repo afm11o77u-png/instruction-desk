@@ -206,6 +206,8 @@ def validate(payload,customers,staff,accounts):
         elif method and method!='自社集配':
             result[-1]['collection_days']=[]
         # trade_types は送られても無視して落とす（契約の service_type が正）
+        if kind in ('company', 'site') and node.get('staff_explicit') is True:
+            result[-1]['staff_explicit']=True
         if kind=='site' and 'delivery_slip_format' in node and node['delivery_slip_format'] is not None:
             slip=node['delivery_slip_format']
             if not isinstance(slip,str) or slip not in SITE_SLIP_FORMATS:

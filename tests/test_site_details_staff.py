@@ -34,8 +34,10 @@ class SiteDetailsStaffTest(fixtures.SettingsTest):
         saved = org.read(self.c)
         site = next(n for n in saved['nodes'] if n['id'] == 'site')
         self.assertEqual(site['collection_days'], ['水', '土'])
-        self.assertIn(3, details.covering_staff_ids(saved, site))
-        self.assertIn(2, details.covering_staff_ids(saved, site))
+        self.assertEqual(details.covering_staff_ids(saved, site), [3])
+        company = next(n for n in saved['nodes'] if n['id'] == 'company')
+        self.assertEqual(details.covering_staff_ids(saved, company), [2])
+        self.assertTrue(site.get('staff_explicit'))
 
     def test_sales_cannot_edit_site_details(self):
         with self.assertRaises(PermissionError):

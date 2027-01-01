@@ -1159,6 +1159,8 @@ body:not(.authenticated) #workspace-home{display:none!important}
 .shipbarcodedays{display:flex;flex-wrap:wrap;gap:4px}
 .shipbarcodeday{display:inline-block;min-width:1.6em;text-align:center;border:1px solid #d5ead4;border-radius:6px;padding:1px 6px}
 .shipbarcodeday.is-today{background:#236644;color:#fff;border-color:#236644;font-weight:700}
+.shipbarcodesite{margin:0 0 6px}
+.shipbarcodesite b{display:block;font-size:.85rem}
 #shipbarcodemiss{margin:0;color:#a23928}
 
 /* 指示書デスク内の WEB依頼受付 */

@@ -45,11 +45,21 @@ def _staff_names(c):
     return {r['id']: r['name'] for r in rows}
 
 
+def _user_flag(user, key):
+    from auth import _flag
+    return _flag(user, key)
+
+
+def _can_see_legacy_shipments(user):
+    from auth import has_owner_power
+    return bool(user) and has_owner_power(user)
+
+
 def _allowed_customer_ids(c, user, org):
     ids = {n['customer_id'] for n in org['nodes'] if n.get('customer_id') is not None}
     if not user:
         return set()
-    if user['role'] == 'owner' or user.get('manage') or user['role'] in ('floor', 'floor2', 'floor3'):
+    if user['role'] == 'owner' or _user_flag(user, 'manage') or user['role'] in ('floor', 'floor2', 'floor3'):
         return ids
     assigned = organizations.staff_ids(org, user['id'])
     allowed = set()
@@ -74,14 +84,9 @@ def _company_of(org, node):
 
 
 def _staff_label(org, node, names):
-    ancestors = {node['id']}
-    parent = node.get('parent_id')
-    byid = {n['id']: n for n in org['nodes']}
-    while parent:
-        ancestors.add(parent)
-        parent = (byid.get(parent) or {}).get('parent_id')
-    ids = {s['user_id'] for s in org.get('staff_scopes') or [] if s.get('node_id') in ancestors}
-    return '、'.join(names[i] for i in sorted(ids) if i in names)
+    from web_request_site_details import covering_staff_ids
+    ids = covering_staff_ids(org, node)
+    return '、'.join(names[i] for i in ids if i in names)
 
 
 def _weekday_text(node):
@@ -94,11 +99,16 @@ def _weekday_text(node):
     return ''
 
 
-def _legacy_index(c):
-    """既存の出荷情報一覧の保存値。顧客名で参照するだけで書き換えない。"""
+def _legacy_index(c, include_legacy_shipments=False):
+    """既存の出荷情報一覧の保存値。顧客名で参照するだけで書き換えない。
+    旧 shipments は主管理者・管理権限の人だけが参照する。
+    """
     shipping.schema(c)
     found = {}
-    for table in ('shipment_list', 'shipment_contract', 'shipments'):
+    tables = ['shipment_list', 'shipment_contract']
+    if include_legacy_shipments:
+        tables.append('shipments')
+    for table in tables:
         try:
             rows = c.execute(f'SELECT * FROM {table}').fetchall()
         except sqlite3.Error:
@@ -169,7 +179,7 @@ def list_rows(c, user, stock_path=None):
     org = organizations.read(c)
     allowed = _allowed_customer_ids(c, user, org)
     names = _staff_names(c)
-    legacy = _legacy_index(c)
+    legacy = _legacy_index(c, include_legacy_shipments=_can_see_legacy_shipments(user))
     codes = _customer_codes(stock_path)
     rows = []
     companies = [n for n in org['nodes'] if n['kind'] == 'company' and n.get('customer_id') in allowed]
@@ -283,15 +293,15 @@ def _today_mark():
     return WEEKDAY_JA[date.today().weekday()]
 
 
-def _public_hit(row):
+def _public_hit(row, sites=None):
     days = row.get('collectionDays') or []
     today = _today_mark()
-    return {
+    body = {
         'found': True,
         'customer': row['customer'],
         'company': row['company'],
         'site': row['site'],
-        'weekday': row['weekday'],
+        'weekday': row['weekday'] or ('未登録' if not days else ''),
         'collectionDays': days,
         'today': today,
         'todayIsCollectionDay': today in days,
@@ -301,36 +311,81 @@ def _public_hit(row):
         'sales': row.get('sales') or '',
         'deliveryMethod': row.get('deliveryMethod') or '',
     }
+    if sites:
+        body['sites'] = [{
+            'name': s['site'] or s['customer'],
+            'weekday': s['weekday'] or ('未登録' if not (s.get('collectionDays') or []) else ''),
+            'collectionDays': s.get('collectionDays') or [],
+            'todayIsCollectionDay': today in (s.get('collectionDays') or []),
+            'manager': s.get('manager') or '',
+        } for s in sites]
+        body['site'] = ''
+        body['customer'] = row['company'] or row['customer']
+    return body
 
 
 def _miss():
     return 200, {'found': False, 'error': NOT_FOUND, 'message': NOT_FOUND}
 
 
+def _sites_of(rows, customer_id):
+    return [r for r in rows if r['customerId'] == customer_id and r['kind'] == 'site']
+
+
 def _match_row(rows, customer_id=None, site_id='', customer_name=''):
     if site_id:
         hit = next((r for r in rows if r['nodeId'] == site_id), None)
         if hit:
-            return hit
+            return hit, None
     if customer_id is not None:
+        sites = _sites_of(rows, customer_id)
         company = next((r for r in rows if r['customerId'] == customer_id and r['kind'] == 'company'), None)
-        sites = [r for r in rows if r['customerId'] == customer_id and r['kind'] == 'site']
-        if company:
-            return company
+        if len(sites) > 1:
+            head = company or sites[0]
+            return head, sites
         if len(sites) == 1:
-            return sites[0]
-        if sites:
-            return sites[0]
+            return sites[0], None
+        if company:
+            return company, None
+        return None, None
     name = _norm(customer_name)
     if not name:
-        return None
+        return None, None
     exact = [r for r in rows if _norm(r['customer']) == name or _norm(r['site']) == name or _norm(r['company']) == name]
     if len(exact) == 1:
-        return exact[0]
+        hit = exact[0]
+        sites = _sites_of(rows, hit['customerId'])
+        if not hit['site'] and len(sites) > 1:
+            return hit, sites
+        return hit, None
     if exact:
-        return exact[0]
+        customer_ids = {r['customerId'] for r in exact}
+        if len(customer_ids) == 1:
+            cid = next(iter(customer_ids))
+            sites = _sites_of(rows, cid)
+            if len(sites) > 1 and all(not r['site'] or r in sites for r in exact):
+                company = next((r for r in rows if r['customerId'] == cid and r['kind'] == 'company'), exact[0])
+                return company, sites
+        return exact[0], None
     partial = [r for r in rows if name in _norm(r['customer']) or _norm(r['customer']) in name]
-    return partial[0] if len(partial) == 1 else None
+    if len(partial) == 1:
+        return partial[0], None
+    if partial:
+        customer_ids = {r['customerId'] for r in partial}
+        if len(customer_ids) == 1:
+            cid = next(iter(customer_ids))
+            sites = _sites_of(rows, cid)
+            if len(sites) > 1:
+                company = next((r for r in rows if r['customerId'] == cid and r['kind'] == 'company'), partial[0])
+                return company, sites
+    return None, None
+
+
+def _hit_response(matched):
+    row, sites = matched
+    if not row:
+        return _miss()
+    return 200, _public_hit(row, sites)
 
 
 def _unit_hit(rental_path, code):
@@ -410,20 +465,29 @@ def lookup_barcode(handler, c, rental_path, stock_path, code):
     rows = list_rows(c, handler.user, stock_path)
     unit = _unit_hit(rental_path, raw)
     if unit:
-        hit = _match_row(rows, customer_id=unit['customer_id'], site_id=unit['site_id'])
-        return (200, _public_hit(hit)) if hit else _miss()
+        return _hit_response(_match_row(rows, customer_id=unit['customer_id'], site_id=unit['site_id']))
     order_name = _order_customer(c, handler.user, raw)
     if order_name is not None:
-        hit = _match_row(rows, customer_name=order_name) if order_name else None
-        return (200, _public_hit(hit)) if hit else _miss()
+        return _hit_response(_match_row(rows, customer_name=order_name) if order_name else (None, None))
     key = _norm(raw)
     code_hits = [
         r for r in rows
         if key and key in {_norm(r.get('officeCode')), _norm(r.get('customerCode')), _norm(r.get('legacyCustomerCode'))}
     ]
     if len(code_hits) == 1:
-        return 200, _public_hit(code_hits[0])
+        hit = code_hits[0]
+        sites = _sites_of(rows, hit['customerId'])
+        if not hit.get('officeCode') and len(sites) > 1:
+            return 200, _public_hit(hit, sites)
+        return 200, _public_hit(hit)
     if len(code_hits) > 1:
+        customer_ids = {r['customerId'] for r in code_hits}
+        if len(customer_ids) == 1:
+            cid = next(iter(customer_ids))
+            sites = _sites_of(rows, cid)
+            company = next((r for r in code_hits if r['kind'] == 'company'), code_hits[0])
+            if len(sites) > 1:
+                return 200, _public_hit(company, sites)
         company = next((r for r in code_hits if r['kind'] == 'company'), code_hits[0])
         return 200, _public_hit(company)
     return _miss()

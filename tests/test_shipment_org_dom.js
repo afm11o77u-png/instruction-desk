@@ -7,7 +7,7 @@ const { JSDOM } = require('jsdom')
 const ROOT = path.join(__dirname, '..')
 const html = `<!doctype html><html><body>
 <section id="shipinfodesk">
-  <form id="shipbarcodesearch" class="shipbarcodebar"><label>バーコード<input id="shipbarcode"></label><button type="submit">確認</button></form>
+  <form id="shipbarcodesearch" class="shipbarcodebar" hidden><label>バーコード<input id="shipbarcode"></label><button type="submit">確認</button></form>
   <form id="shipinfosearch"><label>顧客<span class="shipinfofind"><input id="shipinfocustomer"><button type="button" class="placementclear" hidden>×</button><div class="placementpicks" hidden></div></span></label><button type="submit">検索</button><button type="button" id="shipinfoexport">Excelで書き出す</button><button type="button" id="shipinfoimport">Excelから取り込む</button></form>
   <details class="list-note"><summary>Excel取込の注意</summary></details>
   <p id="shipinfostatus"></p>
@@ -51,6 +51,8 @@ async function boot(kind) {
     if (String(url).startsWith('/api/shipment-org/options')) return { customers: ['ダミー商事 駅前店'] }
     if (String(url).startsWith('/api/shipment-org/barcode')) {
       if (String(url).includes('NOPE')) return { found: false, message: '見つかりません' }
+      if (String(url).includes('EMPTY')) return { found: true, customer: 'ダミー商事 駅裏店', weekday: '未登録', collectionDays: [], today: '金', todayIsCollectionDay: false, manager: '営業A' }
+      if (String(url).includes('MULTI')) return { found: true, customer: 'ダミー商事', sites: [{ name: '駅前店', collectionDays: ['火', '金'], todayIsCollectionDay: true }, { name: '駅裏店', collectionDays: [], weekday: '未登録' }], today: '金', manager: '営業A' }
       return { found: true, customer: 'ダミー商事 駅前店', weekday: '火・金', collectionDays: ['火', '金'], today: '金', todayIsCollectionDay: true, timeBand: '9:00～10:00', car: '5号車', manager: '営業A' }
     }
     if (String(url).startsWith('/api/shipment-org')) {
@@ -73,6 +75,7 @@ async function boot(kind) {
   assert.strictEqual(window.document.querySelector('#shipinfobody').textContent.includes('営業A'), true)
   assert.strictEqual(window.document.querySelector('#shipinfoimport').hidden, true)
   assert.strictEqual(window.document.querySelector('#shipinfonew').hidden, true)
+  assert.strictEqual(window.document.querySelector('#shipbarcodesearch').hidden, false)
   assert.ok(calls.some((u) => String(u).startsWith('/api/shipment-org')))
   assert.ok(!calls.some((u) => String(u).startsWith('/api/shipment-list')))
   window.document.querySelector('#shipbarcode').value = 'UNIT-1'
@@ -85,5 +88,13 @@ async function boot(kind) {
   window.document.querySelector('#shipbarcode').value = 'NOPE'
   await window.runShipBarcode()
   assert.ok(window.document.querySelector('#shipbarcodebody').textContent.includes('見つかりません'))
+  window.document.querySelector('#shipbarcode').value = 'EMPTY'
+  await window.runShipBarcode()
+  assert.ok(window.document.querySelector('#shipbarcodebody').textContent.includes('未登録'))
+  assert.ok(!window.document.querySelector('#shipbarcodebody').textContent.includes('月火水木金土日'))
+  window.document.querySelector('#shipbarcode').value = 'MULTI'
+  await window.runShipBarcode()
+  assert.ok(window.document.querySelector('#shipbarcodebody').textContent.includes('駅前店'))
+  assert.ok(window.document.querySelector('#shipbarcodebody').textContent.includes('駅裏店'))
   console.log('ok')
 })().catch((err) => { console.error(err); process.exit(1) })
