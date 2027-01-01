@@ -182,7 +182,7 @@ function pressEscape(page) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_transfer_process'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_list_speed'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_ui_fonts'))
   assert.ok(HTML_RAW.includes('id="transfer-process"'))
   assert.ok(HTML_RAW.includes('異動処理'))

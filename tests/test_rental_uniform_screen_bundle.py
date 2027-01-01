@@ -15,7 +15,7 @@ HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 CSS = (ROOT / 'rental_management' / 'style.css').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_uniform_screen_bundle_dom.js'
-APP_VERSION = '20270101_transfer_process'
+APP_VERSION = '20270101_list_speed'
 STYLE_VERSION = '20270101_ui_fonts'
 
 

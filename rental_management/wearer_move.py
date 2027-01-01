@@ -227,6 +227,48 @@ def _query_customer_id(value):
     return value
 
 
+def _wearer_contracts_payloads(c, wearer_ids):
+    """着用者ごとの契約。1人ずつ問い合わせず、一覧と同じ内容をまとめて返す。"""
+    ids = [int(x) for x in wearer_ids or []]
+    result = {wid: [] for wid in ids}
+    if not ids:
+        return result
+    rows = []
+    for i in range(0, len(ids), 400):
+        chunk = ids[i:i + 400]
+        placeholders = ','.join('?' for _ in chunk)
+        rows.extend(dict(row) for row in c.execute(
+            'SELECT w.wearer_id,k.id,k.name,k.service_type,k.barcode_color,k.name_color,k.default_ownership '
+            'FROM wearer_contracts w JOIN contracts k ON k.id=w.contract_id '
+            'WHERE w.wearer_id IN (' + placeholders + ') ORDER BY k.id',
+            chunk,
+        ))
+    rows.sort(key=lambda row: int(row['id']))
+    contract_ids = sorted({int(row['id']) for row in rows})
+    lines_by = {cid: [] for cid in contract_ids}
+    if contract_ids:
+        for i in range(0, len(contract_ids), 400):
+            chunk = contract_ids[i:i + 400]
+            contract_ph = ','.join('?' for _ in chunk)
+            for row in c.execute(
+                'SELECT contract_id, customer_product_id FROM contract_lines WHERE contract_id IN (' + contract_ph + ') ORDER BY id',
+                chunk,
+            ):
+                lines_by.setdefault(int(row['contract_id']), []).append(row['customer_product_id'])
+    for row in rows:
+        payload = dict(
+            id=row['id'],
+            name=row['name'],
+            service_type=row['service_type'],
+            barcode_color=row['barcode_color'],
+            name_color=row['name_color'],
+            default_ownership=row['default_ownership'],
+            customer_product_ids=list(lines_by.get(int(row['id']), [])),
+        )
+        result.setdefault(int(row['wearer_id']), []).append(payload)
+    return result
+
+
 def wearer_transfer_process_state(path, data, user, params, desk=None):
     """異動処理ブロック用。選択中顧客の着用者・拠点・部署・契約と、自分の異動予定。"""
     if not r.can_open(user):
@@ -257,16 +299,24 @@ def wearer_transfer_process_state(path, data, user, params, desk=None):
                 dep['provisional'] = True
                 if not str(dep['name']).endswith('（仮）'):
                     dep['name'] = dep['name'] + '（仮）'
-        for row in c.execute(
+        wearer_rows = [dict(row) for row in c.execute(
             'SELECT id,name,employee_code,site_id,department,status,version FROM wearers '
             'WHERE customer_id=? AND status!=? ORDER BY name,id',
             (cid, '退職'),
-        ):
+        )]
+        contracts_by = _wearer_contracts_payloads(c, [int(row['id']) for row in wearer_rows])
+        site_names = {}
+        for site in data.get('sites') or []:
+            key = r._site_key(site.get('id'))
+            if key and key not in site_names:
+                site_names[key] = str(site.get('name') or '')
+        for row in wearer_rows:
             wearer = dict(row)
             wearer['site_id'] = str(wearer.get('site_id') or '')
-            wearer['site_name'] = r._site_display_name(data, wearer.get('site_id'))
+            site_key = r._site_key(wearer.get('site_id'))
+            wearer['site_name'] = site_names.get(site_key, '') if site_key else ''
             wearer['department'] = str(wearer.get('department') or '')
-            wearer['contracts'] = r.wearer_contracts_payload(c, wearer['id'])
+            wearer['contracts'] = contracts_by.get(int(wearer['id']), [])
             wearer['contract_ids'] = [item['id'] for item in wearer['contracts']]
             wearers.append(wearer)
         for row in c.execute(

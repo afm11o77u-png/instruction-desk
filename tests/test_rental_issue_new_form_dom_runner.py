@@ -32,7 +32,7 @@ def _ensure_jsdom() -> None:
 
 class IssueNewFormDomTest(unittest.TestCase):
     def test_issue_new_form_markup(self):
-        self.assertIn('/rental/app.js?v=20270101_transfer_process', HTML)
+        self.assertIn('/rental/app.js?v=20270101_list_speed', HTML)
         self.assertIn('/rental/style.css?v=20270101_ui_fonts', HTML)
         self.assertIn('id="issue-new-dialog"', HTML)
         self.assertIn('id="issue-new-toggle"', APP)

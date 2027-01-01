@@ -2447,7 +2447,7 @@
     showBootError('');
     syncUrl(historyMode);
     syncWorkspaceChrome();
-    ensureCustomerContractMasters(customer.id);
+    if (!isTransferPage() && !isCustomerSidePage()) ensureCustomerContractMasters(customer.id);
     return refresh().then(() => true);
   }
 
@@ -4728,28 +4728,53 @@
     }
   }
 
+  function transferListRowHtml(row) {
+    const cancelBtn = catalog.canWrite
+      ? `<button type="button" data-cancel-transfer="${row.id}">取消</button>`
+      : '';
+    const unitKind = row.kind === 'unit';
+    return '<tr data-transfer-row="' + esc(String(row.id)) + '" data-transfer-kind="' + esc(row.kind || 'wearer') + '">'
+      + '<td>' + esc(row.customer_name || '') + '</td>'
+      + '<td>' + esc(unitKind ? (row.barcode || '') : '') + '</td>'
+      + '<td>' + esc(row.wearer_name || '') + '</td>'
+      + '<td>' + esc(unitKind ? (row.from_wearer_name || '') : '') + '</td>'
+      + '<td>' + esc(unitKind ? (row.to_wearer_name || '') : '') + '</td>'
+      + '<td>' + esc(row.transfer_date || '') + '</td>'
+      + '<td>' + esc(row.from_site_name || '') + '</td>'
+      + '<td>' + esc(row.to_site_name || '') + '</td>'
+      + '<td>' + cancelBtn + '</td>'
+      + '</tr>';
+  }
+
   function renderTransferList() {
     const body = $('#transfer-list-rows');
     if (!body) return;
-    body.innerHTML = transferListRows.length
-      ? transferListRows.map((row) => {
-        const cancelBtn = catalog.canWrite
-          ? `<button type="button" data-cancel-transfer="${row.id}">取消</button>`
-          : '';
-        const unitKind = row.kind === 'unit';
-        return '<tr data-transfer-row="' + esc(String(row.id)) + '" data-transfer-kind="' + esc(row.kind || 'wearer') + '">'
-          + '<td>' + esc(row.customer_name || '') + '</td>'
-          + '<td>' + esc(unitKind ? (row.barcode || '') : '') + '</td>'
-          + '<td>' + esc(row.wearer_name || '') + '</td>'
-          + '<td>' + esc(unitKind ? (row.from_wearer_name || '') : '') + '</td>'
-          + '<td>' + esc(unitKind ? (row.to_wearer_name || '') : '') + '</td>'
-          + '<td>' + esc(row.transfer_date || '') + '</td>'
-          + '<td>' + esc(row.from_site_name || '') + '</td>'
-          + '<td>' + esc(row.to_site_name || '') + '</td>'
-          + '<td>' + cancelBtn + '</td>'
-          + '</tr>';
-      }).join('')
-      : '<tr><td colspan="9" class="empty">該当する異動はありません。</td></tr>';
+    const rows = transferListRows;
+    if (!rows.length) {
+      body.innerHTML = '<tr><td colspan="9" class="empty">該当する異動はありません。</td></tr>';
+      return;
+    }
+    const chunk = 120;
+    if (rows.length <= chunk) {
+      body.innerHTML = rows.map(transferListRowHtml).join('');
+      return;
+    }
+    const ticketAtStart = ticket;
+    body.innerHTML = rows.slice(0, chunk).map(transferListRowHtml).join('');
+    let offset = chunk;
+    const paintMore = () => {
+      if (ticketAtStart !== ticket || $('#transfer-list-rows') !== body) return;
+      const next = rows.slice(offset, offset + chunk);
+      if (!next.length) return;
+      body.insertAdjacentHTML('beforeend', next.map(transferListRowHtml).join(''));
+      offset += chunk;
+      if (offset < rows.length) {
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(paintMore);
+        else setTimeout(paintMore, 0);
+      }
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(paintMore);
+    else setTimeout(paintMore, 0);
   }
 
   async function cancelWearerTransfer(transferId, kind) {
@@ -8008,7 +8033,8 @@
     const intent = locationIntent();
     applySidePageFiltersFromLocation();
     const bootCustomerId = intent.customerId || readLastCustomerId();
-    const catalogUrl = bootCustomerId
+    const needsHomeSummary = bootCustomerId && !isTransferPage() && !isCustomerSidePage();
+    const catalogUrl = needsHomeSummary
       ? '/api/rental/catalog?customer_id=' + encodeURIComponent(bootCustomerId) + '&include_summary=1'
       : '/api/rental/catalog';
     catalog = await api(catalogUrl);

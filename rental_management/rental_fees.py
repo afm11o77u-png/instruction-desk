@@ -571,7 +571,7 @@ def _fallback_cleaning_prices(data, customer_id, kind):
     return found
 
 
-def _item_cleaning_fee(item, prices_by_ref, fallback):
+def _item_cleaning_fee(item, prices_by_ref, fallback, name_keys=None):
     from rental_management.service import custom_item_key
     ref = str(item.get('source_ref') or '').strip()
     bucket = prices_by_ref.get(ref) if ref else None
@@ -582,7 +582,14 @@ def _item_cleaning_fee(item, prices_by_ref, fallback):
             product_key = int(hid)
         except (TypeError, ValueError):
             product_key = None
-    name_key = custom_item_key(item.get('product_name') or '')
+    product_name = item.get('product_name') or ''
+    if name_keys is not None:
+        name_key = name_keys.get(product_name)
+        if name_key is None:
+            name_key = custom_item_key(product_name)
+            name_keys[product_name] = name_key
+    else:
+        name_key = custom_item_key(product_name)
     if isinstance(bucket, dict):
         if product_key is not None and product_key in bucket:
             return bucket[product_key]
@@ -607,16 +614,19 @@ def _matches_cleaning_site(item_site, wanted):
 
 def cleaning_fee_rows(sort_path, rental_path, data, customer_id, month, kind, site_id):
     from rental_management.delivery_view import collect_delivery_items
-    items, _month_days = collect_delivery_items(sort_path, rental_path, customer_id, month)
+    items, _month_days = collect_delivery_items(
+        sort_path, rental_path, customer_id, month, slim=True,
+    )
     wanted = KIND_LEASE if kind == KIND_LEASE else KIND_CL
     matched = [item for item in items if item.get('service_type') == wanted]
     site_unassigned = sum(1 for item in matched if not str(item.get('site_id') or '').strip())
     filtered = [item for item in matched if _matches_cleaning_site(item.get('site_id'), site_id)]
     prices_by_ref = _cleaning_price_maps(data)
     fallback = _fallback_cleaning_prices(data, customer_id, kind)
+    name_keys = {}
     groups = {}
     for item in filtered:
-        fee = _item_cleaning_fee(item, prices_by_ref, fallback)
+        fee = _item_cleaning_fee(item, prices_by_ref, fallback, name_keys)
         key = (item.get('product_name') or '', fee)
         row = groups.setdefault(key, dict(
             product_name=item.get('product_name') or '',
