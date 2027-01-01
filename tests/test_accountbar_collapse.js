@@ -306,7 +306,7 @@ async function testPipToggleStillWorks() {
 
 ;(async () => {
   assert.ok(INDEX.includes('/account.js?v=20270101_account_fold'))
-  assert.ok(INDEX.includes('/sidebar-cards.css?v=20270102_sidebar_e_mint'))
+  assert.ok(INDEX.includes('/sidebar-cards.css?v=20270102_sidebar_e_white'))
   assert.ok(ADMIN.includes('/account.js?v=20270101_account_fold'))
   await testStartsClosedAndToggles()
   await testRestoresOpenState()

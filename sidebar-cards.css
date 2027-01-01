@@ -92,7 +92,7 @@ body > aside #kintainav .kintai-nav-group {
   min-width: 0;
   margin: 0;
   padding: 0 0 6px;
-  background: linear-gradient(180deg, #f4faf6, #f8fcf9);
+  background: #ffffff;
   border: 1px solid #1c4634;
   border-radius: 11px;
   box-shadow: 0 1px 2px #0b241833, 0 4px 10px #0b241824;
@@ -176,7 +176,7 @@ body > aside #desknav .nav:hover,
 body > aside #markopsnav .nav:hover,
 body > aside #stocknav .nav:hover,
 body > aside #kintainav .nav:hover {
-  background: #e3f1e7;
+  background: #edf3ee;
   color: #1e3a2c;
 }
 
