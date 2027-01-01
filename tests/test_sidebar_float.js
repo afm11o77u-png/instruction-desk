@@ -672,7 +672,7 @@ async function testCollapsedDoesNotHideFloatingMenu() {
 ;(async () => {
   assert.ok(INDEX.includes('/desk-sidebar-float.js?v=20270101_sidebar_pip2'))
   assert.ok(INDEX.includes('/desk-sidebar-float.css?v=20270101_sidebar_pip1'))
-  assert.ok(INDEX.includes('/sidebar-cards.css?v=20270101_sidebar_badge'))
+  assert.ok(INDEX.includes('/sidebar-cards.css?v=20270101_sidebar_white'))
   assert.ok(fs.readFileSync(path.join(ROOT, 'desk-sidebar-float.css'), 'utf8').includes('@media print'))
   assert.ok(INDEX.includes('id="sidebar-detach"'))
   assert.ok(SERVER.includes("'/desk-sidebar-float.js'"))

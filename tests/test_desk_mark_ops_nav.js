@@ -284,7 +284,7 @@ async function testTopCardAndPermissions() {
   assert.ok(!INDEX.includes('data-subgroup="barcode-issue"'))
   assert.ok(INDEX.includes('details class="navsubgroup legacy-nav" data-subgroup="legacy"'))
   assert.ok(INDEX.includes('/app.js?v=20261231_browser_history3'))
-  assert.ok(INDEX.includes('/account.js?v=20261231_browser_history'))
+  assert.ok(INDEX.includes('/account.js?v=20270101_account_fold'))
   assert.ok(INDEX.includes('/placement.js?v=20261231_browser_history'))
   assert.ok(INDEX.includes('data-workspace="info"'))
   await testDeskMenuIsSalesOnly()
