@@ -226,11 +226,11 @@
   };
 
   // document click delegation for modal buttons
-  document.addEventListener('click', async (e) => {
+  async function onPickingSortClick(e) {
     const t = e.target;
     if (!t) return;
 
-    if (t.id === 'nav-picking-sort' || t.closest('#nav-picking-sort')) {
+    if (t.id === 'nav-picking-sort' || (t.closest && t.closest('#nav-picking-sort'))) {
       e.preventDefault();
       e.stopPropagation();
       window.openPickingSortModal(e);
@@ -390,5 +390,15 @@
         if (btnLabelOnly) btnLabelOnly.disabled = !lastAddresses.length;
       }
     }
-  });
+  }
+
+  document.addEventListener('click', onPickingSortClick);
+  function bindPipPickingSort() {
+    const pip = window.deskSidebarPipWindow;
+    if (!pip || !pip.document || pip.document.documentElement.dataset.pickingSortBound === '1') return;
+    pip.document.documentElement.dataset.pickingSortBound = '1';
+    pip.document.addEventListener('click', onPickingSortClick);
+  }
+  window.addEventListener('desk-sidebar-pip', bindPipPickingSort);
+  bindPipPickingSort();
 })();

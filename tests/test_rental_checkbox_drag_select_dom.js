@@ -250,7 +250,7 @@ function checkedValues(boxes) {
   assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_browser_history3'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_sales_desk2'))
   assert.ok(HTML_RAW.includes('/workspace-switcher.css?v=20261228_factory_flags'))
-  assert.ok(HTML_RAW.includes('/workspace-switcher.js?v=20261231_sales_desk'))
+  assert.ok(HTML_RAW.includes('/workspace-switcher.js?v=20270101_sidebar_pip2'))
   assert.ok(CSS.includes('body.check-drag-selecting'))
   assert.ok(APP.includes('data-roster-wearer-check'))
   assert.ok(APP.includes('check-drag-selecting'))

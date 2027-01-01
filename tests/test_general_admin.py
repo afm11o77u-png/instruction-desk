@@ -56,7 +56,7 @@ class GeneralAdminSourceTest(unittest.TestCase):
         self.assertIn("if path=='/general-admin':", server)
         self.assertIn("'/general-admin.js':'general-admin.js'", server)
         self.assertIn('/general-admin.js?v=20261231_sidebar_ui', html)
-        self.assertIn('/workspace-switcher.js?v=20261231_sales_desk', html)
+        self.assertIn('/workspace-switcher.js?v=20270101_sidebar_pip2', html)
         self.assertIn('/general-admin.css?v=20261231_sidebar_ui', html)
         self.assertNotIn('/general-admin.css?v=20261230_ga_accounts_scroll', html)
         self.assertNotIn('/general-admin.css?v=20261230_ga_fullwidth', html)

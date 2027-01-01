@@ -34,7 +34,7 @@ class SidebarUiTweaksTest(unittest.TestCase):
 
     def test_mark_ops_items_moved_into_floor_work(self):
         mark = INDEX[INDEX.index('id="markopsnav"'):INDEX.index('id="infonav"')]
-        floor = mark[mark.index('data-subgroup="floor-work"'):mark.index('data-subgroup="barcode-issue"')]
+        floor = mark[mark.index('data-subgroup="floor-work"'):mark.index('id="nav-barcode-issue"')]
         self.assertIn('data-view="carry-in"', floor)
         self.assertIn('data-view="carry-out"', floor)
         self.assertIn('data-view="labels"', floor)
@@ -51,7 +51,7 @@ class SidebarUiTweaksTest(unittest.TestCase):
         self.assertIn('日常業務', aside)
         self.assertIn('シフト準備', aside)
         self.assertIn('body>aside .workspace-back{margin-bottom:0}', STYLE)
-        self.assertIn('style.css?v=20261231_sales_desk2', INDEX)
+        self.assertIn('style.css?v=20270101_desk_groups', INDEX)
 
     def test_customer_data_uses_page_scroll(self):
         self.assertIn('.data-admin-scroll{max-height:none;overflow:visible;', WEB_CSS)

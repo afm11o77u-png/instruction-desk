@@ -227,7 +227,7 @@ class DeskMenuItemsPreservedTest(unittest.TestCase):
         self.assertNotIn('指南ビデオ', mark)
         self.assertIn('data-subgroup="floor-work"', mark)
         self.assertIn('data-subgroup="legacy"', mark)
-        floor = mark[mark.index('data-subgroup="floor-work"'):mark.index('data-subgroup="barcode-issue"')]
+        floor = mark[mark.index('data-subgroup="floor-work"'):mark.index('id="nav-barcode-issue"')]
         self.assertIn('data-view="carry-in"', floor)
         self.assertIn('data-view="carry-out"', floor)
         self.assertIn('data-view="labels"', floor)

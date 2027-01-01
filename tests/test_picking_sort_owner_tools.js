@@ -6,7 +6,7 @@ const {JSDOM} = require('jsdom')
 
 const htmlPath = path.join(__dirname, '..', 'index.html')
 const page = fs.readFileSync(htmlPath, 'utf8')
-assert.ok(page.includes('picking-sort.js?v=20261218_sort_fallback'))
+assert.ok(page.includes('picking-sort.js?v=20270101_sidebar_pip2'))
 assert.ok(!page.includes('20261217_sort_missing'))
 assert.ok(!page.includes('管理者用'))
 
