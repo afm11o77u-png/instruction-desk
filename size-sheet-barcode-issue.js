@@ -23,7 +23,11 @@
       ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Desk-Request': '1' }, body: JSON.stringify(body) }
       : { cache: 'no-store' });
     const result = await response.json();
-    if (!response.ok) throw Error(result.error || '処理できませんでした。');
+    if (!response.ok) {
+      const err = Error(result.error || '処理できませんでした。');
+      err.status = response.status;
+      throw err;
+    }
     return result;
   }
 
@@ -63,6 +67,7 @@
         <button type="button" class="primary" id="ssb-issue">次のN人を発行</button>
       </div>
       <p class="ssb-status" id="ssb-status"></p>
+      <div id="ssb-pending" class="ssb-pending" hidden></div>
       <div class="table-wrap"><table>
         <thead><tr>
           <th>部署</th><th>管理番号</th><th>着用者</th><th>社員番号</th><th>制服</th><th>状態</th>
@@ -114,16 +119,25 @@
     return Number(preset);
   }
 
+  function isPendingDecision(row) {
+    return Boolean(row && (row.needsPersonChoice || row.duplicateWarning || row.contentChanged) && !row.canIssue);
+  }
+
   function nextTargets(n) {
     const rows = (state.preview?.rows || []).filter((r) => !r.issued || r.contentChanged);
-    const picked = [];
-    let ready = 0;
+    const issuable = [];
+    const pending = [];
     for (const row of rows) {
-      picked.push(row);
-      if (row.canIssue || row.needsPersonChoice || row.duplicateWarning || row.contentChanged) ready += 1;
-      if (ready >= n) break;
+      if (isPendingDecision(row)) {
+        pending.push(row);
+        continue;
+      }
+      if (row.canIssue) {
+        issuable.push(row);
+        if (issuable.length >= n) break;
+      }
     }
-    return picked;
+    return { issuable, pending };
   }
 
   function syncIssueButton() {
@@ -132,7 +146,7 @@
     const n = issueCount();
     btn.textContent = n > 0 ? `次の${n}人を発行` : '次のN人を発行';
     const targets = nextTargets(n);
-    btn.disabled = state.busy || !state.preview?.ready || n < 1 || !targets.length;
+    btn.disabled = state.busy || !state.preview?.ready || n < 1 || (!targets.issuable.length && !targets.pending.length);
   }
 
   function openPicker(kind) {
@@ -248,6 +262,14 @@
     body.querySelectorAll('button[data-person]').forEach((btn) => {
       btn.onclick = () => openPersonChoice(btn.dataset.person);
     });
+    const pendingBox = $('#ssb-pending');
+    if (pendingBox) {
+      const pending = (state.preview?.rows || []).filter(isPendingDecision);
+      pendingBox.hidden = !pending.length;
+      pendingBox.innerHTML = pending.length
+        ? `<strong>判断待ち</strong><ul>${pending.map((row) => `<li>${esc(row.name)} ${esc(row.managementNo)}：${esc(row.skipReason || row.duplicateWarning || '発行後に内容が変わった')}</li>`).join('')}</ul>`
+        : '';
+    }
     syncIssueButton();
   }
 
@@ -328,16 +350,25 @@
     if (state.busy) return;
     const n = issueCount();
     const targets = nextTargets(n);
-    if (!targets.length) return;
+    if (!targets.issuable.length && !targets.pending.length) return;
     openConfirm(targets);
+  }
+
+  function candidateChoiceHtml(row) {
+    if (!row.needsPersonChoice && !(row.candidates || []).length) return '';
+    const options = (row.candidates || []).map((c) =>
+      `<label><input type="radio" name="ssb-person-${esc(row.rowId)}" value="${esc(c.id)}"> 既存にする（${esc(c.name)} / ${esc(c.employeeCode)} / ${esc(c.staffCode)} / ${esc(c.department)} / ${esc(c.siteName || '')}）</label>`
+    ).join('');
+    return `<div class="ssb-candidates">${options}<label><input type="radio" name="ssb-person-${esc(row.rowId)}" value="new"> 新規にする</label></div>`;
   }
 
   function openConfirm(targets) {
     const dlg = $('#ssb-confirm-dialog');
     const list = $('#ssb-confirm-list');
-    const issuable = targets.filter((r) => r.canIssue || r.duplicateWarning || r.contentChanged);
+    const rows = [...(targets.issuable || []), ...(targets.pending || [])];
+    const issuable = targets.issuable || [];
     const sheets = issuable.reduce((sum, r) => sum + (r.barcodeCount || 0), 0);
-    list.innerHTML = targets.map((row) => {
+    list.innerHTML = rows.map((row) => {
       const checks = [];
       if (row.duplicateWarning) {
         checks.push(`<label><input type="checkbox" data-dup="${esc(row.rowId)}"> 発行済みの可能性を確認して発行する</label>`);
@@ -349,6 +380,7 @@
       return `<div class="ssb-confirm-row" data-row="${esc(row.rowId)}">
         <strong>${esc(row.name)}</strong> ${esc(row.managementNo)} ${esc(row.barcodeCount)}枚
         ${reason ? '<div class="ssb-unresolved">' + esc(reason) + '</div>' : ''}
+        ${candidateChoiceHtml(row)}
         ${checks.join('')}
       </div>`;
     }).join('');
@@ -360,11 +392,26 @@
 
   async function runConfirmed(targets) {
     const dlg = $('#ssb-confirm-dialog');
-    const rowIds = targets.map((r) => r.rowId);
-    const fingerprints = {};
-    targets.forEach((r) => { fingerprints[r.rowId] = r.fingerprint; });
+    const rows = [...(targets.issuable || []), ...(targets.pending || [])];
+    document.querySelectorAll('#ssb-confirm-list input[type=radio]:checked').forEach((el) => {
+      const rowId = el.name.replace('ssb-person-', '');
+      state.personChoices[rowId] = el.value === 'new' ? 'new' : Number(el.value);
+    });
     const duplicateOk = [...document.querySelectorAll('#ssb-confirm-list [data-dup]:checked')].map((el) => el.dataset.dup);
     const reissue = [...document.querySelectorAll('#ssb-confirm-list [data-reissue]:checked')].map((el) => el.dataset.reissue);
+    const rowIds = rows.filter((r) => {
+      if ((targets.issuable || []).some((item) => item.rowId === r.rowId)) return true;
+      if (r.needsPersonChoice && state.personChoices[r.rowId] != null) return true;
+      if (r.duplicateWarning && duplicateOk.includes(r.rowId)) return true;
+      if (r.contentChanged && reissue.includes(r.rowId)) return true;
+      return false;
+    }).map((r) => r.rowId);
+    const fingerprints = {};
+    rows.forEach((r) => { fingerprints[r.rowId] = r.fingerprint; });
+    if (!rowIds.length) {
+      $('#ssb-status').textContent = '発行する行がありません。判断待ちの行は選んでから発行できます。';
+      return;
+    }
     state.busy = true;
     syncIssueButton();
     try {
@@ -392,6 +439,13 @@
       await loadPreview();
     } catch (e) {
       $('#ssb-status').textContent = e.message;
+      if (e.status === 409) {
+        if (dlg.open) {
+          if (typeof dlg.close === 'function') dlg.close();
+          else dlg.removeAttribute('open');
+        }
+        await loadPreview();
+      }
     } finally {
       state.busy = false;
       syncIssueButton();

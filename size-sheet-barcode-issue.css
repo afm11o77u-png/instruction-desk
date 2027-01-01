@@ -15,3 +15,10 @@
 #ssb-pick-dialog input[type=search],#ssb-person-dialog input[type=search]{width:100%;margin:0 0 8px}
 #ssb-pick-list,#ssb-person-list{max-height:46vh;overflow:auto}
 #ssb-pick-list button,#ssb-person-list button{display:block;width:100%;text-align:left;margin:0 0 4px}
+#size-sheet-batch .ssb-pending{margin:0 0 8px;padding:8px 10px;border:1px solid #f0d2c0;border-radius:8px;background:#fff8f3;font-size:.84rem}
+#ssb-confirm-dialog{width:min(640px,94vw);padding:0;border:1px solid #c9dcc9;border-radius:10px}
+#ssb-confirm-dialog .dialog-header{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid #dce6dc}
+#ssb-confirm-dialog .ssb-pick-body{padding:10px 14px 14px}
+#ssb-confirm-list .ssb-confirm-row{margin:0 0 10px;padding:8px;border:1px solid #d5e3d6;border-radius:8px}
+#ssb-confirm-list .ssb-candidates{display:flex;flex-direction:column;gap:4px;margin:6px 0}
+#ssb-confirm-list label{display:block;font-size:.84rem}

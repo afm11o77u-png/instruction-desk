@@ -7,6 +7,7 @@ import json
 import posixpath
 import re
 import sqlite3
+import time
 import unicodedata
 import uuid
 import zipfile
@@ -123,11 +124,22 @@ def migrate_row_ids(c):
     if done and str(done[0] if not isinstance(done, sqlite3.Row) else done['value']) == '1':
         return
     started = False
-    try:
-        c.execute('BEGIN IMMEDIATE')
-        started = True
-    except sqlite3.OperationalError:
-        started = False
+    last_error = None
+    if not getattr(c, 'in_transaction', False):
+        for _attempt in range(8):
+            try:
+                c.execute('BEGIN IMMEDIATE')
+                started = True
+                last_error = None
+                break
+            except sqlite3.OperationalError as exc:
+                message = str(exc).lower()
+                if 'locked' not in message and 'busy' not in message:
+                    raise
+                last_error = exc
+                time.sleep(0.05)
+        if not started:
+            raise last_error or sqlite3.OperationalError('database is locked')
     try:
         done = c.execute("SELECT value FROM size_sheet_meta WHERE key='row_ids_migrated'").fetchone()
         if done and str(done[0] if not isinstance(done, sqlite3.Row) else done['value']) == '1':

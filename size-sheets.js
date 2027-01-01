@@ -2270,7 +2270,7 @@ function ssRenderImportDialog(preview){
   const dlg=$('#ssimportdialog');
   $('#ssimporttitle').value=preview.title||ssImportState.title||'';
   $('#ssimportcustomer').value=preview.customer||ssImportState.customer||'';
-  if($('#ssimportsite'))$('#ssimportsite').value=preview.site||ssImportState.site||'';
+  if($('#ssimportsite'))$('#ssimportsite').value=preview.site||'';
   $('#ssimportheader').value=String(preview.headerRow||1);
   $('#ssimportheader').max=String(Math.max(preview.maxRow||1,1));
   const sheetSel=$('#ssimportsheet');
@@ -2322,11 +2322,12 @@ async function ssReloadImportPreview(extra){
     headerRow:(extra&&Object.prototype.hasOwnProperty.call(extra,'headerRow'))?extra.headerRow:((headerEl?Number(headerEl.value):0)||ssImportState.headerRow)
   };
   if(extra&&Object.prototype.hasOwnProperty.call(extra,'sheet'))payload.sheet=extra.sheet;
-  else if(sheetEl&&sheetEl.value!=='')payload.sheet=Number(sheetEl.value);
-  else if(ssImportState.sheetIndex!=null)payload.sheet=ssImportState.sheetIndex;
-  if(titleEl)payload.title=titleEl.value;
-  if(customerEl)payload.customer=customerEl.value;
-  if(siteEl)payload.site=siteEl.value;
+  else if(!(extra&&extra.resetMap)&&sheetEl&&sheetEl.value!=='')payload.sheet=Number(sheetEl.value);
+  if(!(extra&&extra.resetMap)){
+    if(titleEl)payload.title=titleEl.value;
+    if(customerEl)payload.customer=customerEl.value;
+    if(siteEl)payload.site=siteEl.value;
+  }
   if(!(extra&&extra.resetMap)){
     payload.mapping=(extra&&extra.mapping)||ssCurrentImportMapping();
   }
@@ -2359,8 +2360,11 @@ async function ssOnImportFile(e){
     const bytes=await ssReadFileBytes(file);
     ssImportState={fileB64:ssBytesToB64(bytes),filename:name,title:'',customer:'',site:'',headerRow:0,mapping:null,sheetIndex:null,previewSeq:0,saving:false};
     const sheetEl=$('#ssimportsheet');
-    if(sheetEl)sheetEl.innerHTML='';
-    await ssReloadImportPreview({resetMap:true,headerRow:0,sheet:0});
+    if(sheetEl){sheetEl.innerHTML='';sheetEl.value=''}
+    if($('#ssimportsite'))$('#ssimportsite').value='';
+    if($('#ssimporttitle'))$('#ssimporttitle').value='';
+    if($('#ssimportcustomer'))$('#ssimportcustomer').value='';
+    await ssReloadImportPreview({resetMap:true,headerRow:0});
   }catch(err){toast(err.message)}
 }
 

@@ -65,6 +65,43 @@ def ensure_issue_table(rental_conn):
     for name, decl in extras.items():
         if name not in cols:
             rental_conn.execute(f'ALTER TABLE size_sheet_barcode_issues ADD COLUMN {name} {decl}')
+    rental_conn.execute(
+        'CREATE TABLE IF NOT EXISTS size_sheet_barcode_issue_events('
+        'id INTEGER PRIMARY KEY AUTOINCREMENT,'
+        'sheet_id INTEGER NOT NULL,'
+        'row_id TEXT NOT NULL,'
+        'wearer_id INTEGER,'
+        'customer_id INTEGER,'
+        "barcodes_json TEXT NOT NULL DEFAULT '[]',"
+        "items_json TEXT NOT NULL DEFAULT '[]',"
+        "fingerprint TEXT NOT NULL DEFAULT '',"
+        "issued_at TEXT NOT NULL DEFAULT '',"
+        "issued_by TEXT NOT NULL DEFAULT '')"
+    )
+    rental_conn.execute(
+        'CREATE INDEX IF NOT EXISTS size_sheet_barcode_issue_events_row '
+        'ON size_sheet_barcode_issue_events(sheet_id, row_id, id)'
+    )
+    existing = rental_conn.execute('SELECT COUNT(*) FROM size_sheet_barcode_issue_events').fetchone()[0]
+    if not existing:
+        for row in rental_conn.execute('SELECT * FROM size_sheet_barcode_issues'):
+            keys = row.keys()
+            rental_conn.execute(
+                'INSERT INTO size_sheet_barcode_issue_events('
+                'sheet_id, row_id, wearer_id, customer_id, barcodes_json, items_json, fingerprint, issued_at, issued_by'
+                ') VALUES(?,?,?,?,?,?,?,?,?)',
+                (
+                    row['sheet_id'],
+                    row['row_id'],
+                    row['wearer_id'],
+                    row['customer_id'] if 'customer_id' in keys else None,
+                    row['barcodes_json'],
+                    row['items_json'] if 'items_json' in keys else '[]',
+                    row['fingerprint'] if 'fingerprint' in keys else '',
+                    row['issued_at'],
+                    row['issued_by'],
+                ),
+            )
 
 
 def nfkc(value) -> str:
@@ -192,13 +229,36 @@ def person_issue_key(row):
     ))
 
 
+def resolved_item_key(item):
+    customer_product_id = item.get('customerProductId') or item.get('customer_product_id') or ''
+    product_id = item.get('productId') or item.get('product_id') or ''
+    size = norm_text(item.get('size'))
+    return f'{customer_product_id}|{product_id}|{size}'
+
+
 def item_issue_keys(uniforms):
     keys = []
     for item in uniforms or []:
         if item.get('resolved') is False:
             continue
-        keys.append(f"{norm_text(item.get('product'))}|{norm_text(item.get('size'))}")
+        keys.append(resolved_item_key(item))
     return keys
+
+
+def _issued_item_records(items_json):
+    raw = size_sheets._parse_json(items_json, [])
+    records = []
+    if not isinstance(raw, list):
+        return records
+    for item in raw:
+        if isinstance(item, dict):
+            records.append({
+                'key': resolved_item_key(item),
+                'qty': int(item.get('qty') or 1),
+            })
+        elif item:
+            records.append({'key': str(item), 'qty': 1})
+    return records
 
 
 def _attach_duplicate_warnings(rental_path, customer_id, rows_out):
@@ -207,7 +267,7 @@ def _attach_duplicate_warnings(rental_path, customer_id, rows_out):
     with rental.connection(rental_path) as rc:
         ensure_issue_table(rc)
         issued_rows = rc.execute(
-            'SELECT sheet_id, row_id, person_key, items_json FROM size_sheet_barcode_issues WHERE customer_id=?',
+            'SELECT sheet_id, row_id, wearer_id, items_json FROM size_sheet_barcode_issue_events WHERE customer_id=?',
             (int(customer_id),),
         ).fetchall()
     issued_index = []
@@ -215,26 +275,41 @@ def _attach_duplicate_warnings(rental_path, customer_id, rows_out):
         issued_index.append({
             'sheetId': row['sheet_id'],
             'rowId': row['row_id'],
-            'personKey': row['person_key'] or '',
-            'items': set(size_sheets._parse_json(row['items_json'], [])),
+            'wearerId': row['wearer_id'],
+            'items': {rec['key'] for rec in _issued_item_records(row['items_json'])},
         })
+    seen_batch = []
     for row in rows_out:
         if row.get('issued') and not row.get('contentChanged'):
             continue
-        person = person_issue_key(row)
+        wearer_id = row.get('wearerId')
         items = set(item_issue_keys(row.get('uniforms')))
-        if not person.strip('|') or not items:
+        if not items:
             continue
-        hits = [
-            item for item in issued_index
-            if item['personKey'] == person and item['items'] & items
-            and not (item['rowId'] == row.get('rowId'))
+        hits = []
+        if wearer_id:
+            hits = [
+                item for item in issued_index
+                if item['wearerId'] == wearer_id and item['items'] & items
+                and item['rowId'] != row.get('rowId')
+            ]
+        batch_hits = [
+            item for item in seen_batch
+            if item['items'] & items and (
+                (wearer_id and item['wearerId'] == wearer_id)
+                or (not wearer_id and not item['wearerId'] and item['personKey'] == person_issue_key(row))
+            )
         ]
-        if hits:
+        if hits or batch_hits:
             row['duplicateWarning'] = '発行済みの可能性'
             if not row.get('skipReason'):
                 row['canIssue'] = False
                 row['skipReason'] = '発行済みの可能性があるため、確認して選んでください。'
+        seen_batch.append({
+            'wearerId': wearer_id,
+            'personKey': person_issue_key(row),
+            'items': items,
+        })
 
 
 def row_fingerprint(row, products):
@@ -393,7 +468,18 @@ def _load_sheet(desk_conn, sheet_id, persist_ids=False):
     if not row:
         return None
     products = size_sheets._normalize_products(size_sheets._parse_json(row['products_json'], []))
-    rows = size_sheets._normalize_rows(size_sheets._parse_json(row['rows_json'], []), len(products))
+    rows = size_sheets._normalize_rows(
+        size_sheets._parse_json(row['rows_json'], []),
+        len(products),
+        assign_ids=False,
+    )
+    used = set()
+    for index, item in enumerate(rows):
+        rid = size_sheets._clean(item.get('rowId') or item.get('row_id'), 40)
+        if not rid or rid in used:
+            rid = f'legacy-{int(sheet_id)}-{index + 1}'
+        item['rowId'] = rid
+        used.add(rid)
     if persist_ids:
         _persist_missing_row_ids(desk_conn, sheet_id, rows, products)
     site = ''
@@ -414,18 +500,28 @@ def _load_sheet(desk_conn, sheet_id, persist_ids=False):
 def _issued_map(rental_conn, sheet_id):
     ensure_issue_table(rental_conn)
     out = {}
-    for row in rental_conn.execute(
+    events = rental_conn.execute(
+        'SELECT * FROM size_sheet_barcode_issue_events WHERE sheet_id=? ORDER BY id',
+        (int(sheet_id),),
+    ).fetchall()
+    source = events or rental_conn.execute(
         'SELECT * FROM size_sheet_barcode_issues WHERE sheet_id=?',
         (int(sheet_id),),
-    ):
+    ).fetchall()
+    for row in source:
         keys = row.keys()
+        prev = out.get(row['row_id']) or {'barcodes': [], 'items': []}
+        barcodes = list(prev.get('barcodes') or [])
+        barcodes.extend(size_sheets._parse_json(row['barcodes_json'], []))
+        items = list(prev.get('items') or [])
+        items.extend(size_sheets._parse_json(row['items_json'] if 'items_json' in keys else '[]', []))
         out[row['row_id']] = {
             'wearerId': row['wearer_id'],
-            'barcodes': size_sheets._parse_json(row['barcodes_json'], []),
+            'barcodes': barcodes,
             'issuedAt': row['issued_at'] or '',
             'fingerprint': row['fingerprint'] if 'fingerprint' in keys else '',
             'personKey': row['person_key'] if 'person_key' in keys else '',
-            'items': size_sheets._parse_json(row['items_json'] if 'items_json' in keys else '[]', []),
+            'items': items,
         }
     return out
 
@@ -503,17 +599,36 @@ def _allowed_customer_names(catalog):
     return {norm_text(c.get('name')) for c in (catalog.get('customers') or []) if norm_text(c.get('name'))}
 
 
-def _sheet_customer_allowed(sheet, catalog):
+def _restricts_customers(user):
+    if not user:
+        return True
+    if user.get('role') == 'owner' or user.get('manage'):
+        return False
+    return True
+
+
+def _sheet_customer_allowed(sheet, catalog, user=None):
+    if not _restricts_customers(user):
+        return True
     name = _sheet_customer_name(sheet)
     if not name:
         return False
     return name in _allowed_customer_names(catalog)
 
 
-def _deny_sheet_customer(sheet, catalog):
-    if _sheet_customer_allowed(sheet, catalog):
+def _deny_sheet_customer(sheet, catalog, user=None):
+    if _sheet_customer_allowed(sheet, catalog, user):
         return None
     return 403, {'error': 'このサイズ表の顧客を扱う権限がありません。'}
+
+
+def _row_customer_allowed(row, catalog, user):
+    if not _restricts_customers(user):
+        return True
+    name = norm_text(row.get('customer'))
+    if not name:
+        return True
+    return name in _allowed_customer_names(catalog)
 
 
 def list_sheets(handler, desk_conn, catalog=None):
@@ -541,8 +656,9 @@ def list_sheets(handler, desk_conn, catalog=None):
                 if isinstance(item, dict) and item.get('customer'):
                     customer = item.get('customer')
                     break
-        if catalog is not None and norm_text(customer) not in allowed:
-            continue
+        if _restricts_customers(handler.user):
+            if not norm_text(customer) or norm_text(customer) not in allowed:
+                continue
         result.append({
             'id': r['id'],
             'title': r['title'],
@@ -564,10 +680,10 @@ def preview(handler, desk_conn, rental_path, catalog, payload):
         sheet_id = int(payload.get('sheet_id') or payload.get('sheetId'))
     except (TypeError, ValueError):
         return 400, {'error': 'サイズ表を選んでください。'}
-    sheet = _load_sheet(desk_conn, sheet_id, persist_ids=True)
+    sheet = _load_sheet(desk_conn, sheet_id, persist_ids=False)
     if not sheet:
         return 404, {'error': 'サイズ表が見つかりません。'}
-    denied = _deny_sheet_customer(sheet, catalog)
+    denied = _deny_sheet_customer(sheet, catalog, handler.user)
     if denied:
         return denied
 
@@ -612,6 +728,8 @@ def preview(handler, desk_conn, rental_path, catalog, payload):
     for row in sheet['rows']:
         if not size_sheets._is_filled_row(row) or size_sheets._row_has_strike(row):
             continue
+        if not _row_customer_allowed(row, catalog, handler.user):
+            continue
         row_id = row.get('rowId') or ''
         expanded, bad_qty = expand_row_items(sheet['products'], row)
         uniforms = []
@@ -632,6 +750,7 @@ def preview(handler, desk_conn, rental_path, catalog, payload):
                 'qty': item['qty'],
                 'resolved': bool(mapped),
                 'customerProductId': mapped['customer_product_id'] if mapped else None,
+                'productId': mapped['product_id'] if mapped else None,
                 'matchedName': mapped['product_name'] if mapped else '',
                 'reason': err or '',
             })
@@ -793,7 +912,15 @@ def preview(handler, desk_conn, rental_path, catalog, payload):
     }
 
 
-def _claim_row(rental_conn, sheet_id, row_id, actor):
+def _claim_row(rental_conn, sheet_id, row_id, actor, reissue=False):
+    existing = rental_conn.execute(
+        'SELECT row_id FROM size_sheet_barcode_issues WHERE sheet_id=? AND row_id=?',
+        (int(sheet_id), row_id),
+    ).fetchone()
+    if existing and not reissue:
+        raise ValueError('この行はすでに発行済みです。')
+    if existing:
+        return
     try:
         rental_conn.execute(
             'INSERT INTO size_sheet_barcode_issues(sheet_id, row_id, wearer_id, barcodes_json, issued_at, issued_by) '
@@ -804,7 +931,18 @@ def _claim_row(rental_conn, sheet_id, row_id, actor):
         raise ValueError('この行はすでに発行済みです。') from exc
 
 
-def _issue_one_row(rental_path, rental_conn, catalog, user, *, customer_id, site_id, sheet_id, row, product_maps, person_choice):
+def _issued_qty_by_key(rental_conn, sheet_id, row_id):
+    qty = {}
+    for row in rental_conn.execute(
+        'SELECT items_json FROM size_sheet_barcode_issue_events WHERE sheet_id=? AND row_id=?',
+        (int(sheet_id), row_id),
+    ):
+        for rec in _issued_item_records(row['items_json']):
+            qty[rec['key']] = qty.get(rec['key'], 0) + rec['qty']
+    return qty
+
+
+def _issue_one_row(rental_path, rental_conn, catalog, user, *, customer_id, site_id, sheet_id, row, product_maps, person_choice, reissue=False):
     if not (row.get('name') or '').strip():
         raise ValueError('氏名がない行は発行できません。')
     expanded, bad_qty = expand_row_items(row['_products'], row)
@@ -818,6 +956,16 @@ def _issue_one_row(rental_path, rental_conn, catalog, user, *, customer_id, site
         resolved_items.append((mapped, item['qty']))
     if not resolved_items:
         raise ValueError('発行する制服がありません。')
+    if reissue:
+        already = _issued_qty_by_key(rental_conn, sheet_id, row.get('rowId'))
+        delta = []
+        for mapped, qty in resolved_items:
+            remain = int(qty) - int(already.get(resolved_item_key(mapped), 0))
+            if remain > 0:
+                delta.append((mapped, remain))
+        resolved_items = delta
+        if not resolved_items:
+            raise ValueError('追加・変更された品目がありません。')
 
     wearers = _wearers_for_customer(rental_conn, customer_id)
     exact, partial = match_wearers(row, wearers)
@@ -832,13 +980,20 @@ def _issue_one_row(rental_path, rental_conn, catalog, user, *, customer_id, site
         wearer_id = exact[0]['id']
     elif exact or partial:
         raise ValueError('着用者を選んでください。')
+    if reissue and wearer_id is None:
+        prev = rental_conn.execute(
+            'SELECT wearer_id FROM size_sheet_barcode_issues WHERE sheet_id=? AND row_id=?',
+            (int(sheet_id), row.get('rowId')),
+        ).fetchone()
+        if prev and prev['wearer_id']:
+            wearer_id = prev['wearer_id']
 
     actor = ''
     try:
         actor = user['name'] or user['login'] or ''
     except Exception:
         actor = ''
-    _claim_row(rental_conn, sheet_id, row.get('rowId'), actor)
+    _claim_row(rental_conn, sheet_id, row.get('rowId'), actor, reissue=reissue)
 
     if wearer_id is None:
         contracts = _active_contracts(rental_conn, customer_id)
@@ -901,6 +1056,31 @@ def _issue_one_row(rental_path, rental_conn, catalog, user, *, customer_id, site
             units.append({'unitId': result.get('unit_id'), 'barcode': result.get('barcode')})
 
     now = datetime.now().isoformat(timespec='seconds')
+    issued_items = [
+        {
+            'customer_product_id': mapped['customer_product_id'],
+            'product_id': mapped['product_id'],
+            'size': mapped['size'],
+            'qty': qty,
+        }
+        for mapped, qty in resolved_items
+    ]
+    rental_conn.execute(
+        'INSERT INTO size_sheet_barcode_issue_events('
+        'sheet_id, row_id, wearer_id, customer_id, barcodes_json, items_json, fingerprint, issued_at, issued_by'
+        ') VALUES(?,?,?,?,?,?,?,?,?)',
+        (
+            int(sheet_id),
+            row.get('rowId'),
+            wearer_id,
+            int(customer_id),
+            json.dumps(barcodes, ensure_ascii=False),
+            json.dumps(issued_items, ensure_ascii=False),
+            row_fingerprint(row, row.get('_products') or []),
+            now,
+            actor,
+        ),
+    )
     rental_conn.execute(
         'UPDATE size_sheet_barcode_issues SET wearer_id=?, barcodes_json=?, issued_at=?, issued_by=?, '
         'customer_id=?, fingerprint=?, person_key=?, items_json=? '
@@ -913,10 +1093,7 @@ def _issue_one_row(rental_path, rental_conn, catalog, user, *, customer_id, site
             int(customer_id),
             row_fingerprint(row, row.get('_products') or []),
             person_issue_key(row),
-            json.dumps(item_issue_keys([
-                {'product': mapped['product_name'], 'size': mapped['size'], 'resolved': True}
-                for mapped, _qty in resolved_items
-            ]), ensure_ascii=False),
+            json.dumps(issued_items, ensure_ascii=False),
             int(sheet_id),
             row.get('rowId'),
         ),
@@ -951,57 +1128,57 @@ def issue_next(handler, desk_conn, rental_path, catalog, payload):
     dup_ok = set(str(x) for x in (payload.get('duplicate_ok_row_ids') or payload.get('duplicateOkRowIds') or []))
 
     sheet = _load_sheet(desk_conn, preview_body['sheet']['id'], persist_ids=True)
-    denied = _deny_sheet_customer(sheet, catalog)
+    denied = _deny_sheet_customer(sheet, catalog, handler.user)
     if denied:
         return denied
     product_maps = _product_maps(payload.get('product_maps') or payload.get('productMaps'))
     person_choices = _choice_map(payload.get('person_choices') or payload.get('personChoices'))
     preview_by_id = {r.get('rowId'): r for r in preview_body['rows']}
     row_by_id = {r.get('rowId'): r for r in sheet['rows']}
-    succeeded = []
+    planned = []
     skipped = []
+    for raw_id in confirmed:
+        row_id = str(raw_id or '')
+        target = preview_by_id.get(row_id)
+        src = dict(row_by_id.get(row_id) or {})
+        if not target or not src:
+            return 409, {'error': 'サイズ表の行が変わっています。もう一度確認してください。'}
+        if not _row_customer_allowed(src, catalog, handler.user):
+            return 403, {'error': 'このサイズ表の顧客を扱う権限がありません。'}
+        current_fp = row_fingerprint(src, sheet['products'])
+        sent_fp = fingerprints.get(row_id) or fingerprints.get(str(row_id))
+        if sent_fp and sent_fp != current_fp:
+            return 409, {'error': 'サイズ表の行が変わっています。もう一度確認してください。'}
+        if target.get('fingerprint') and target.get('fingerprint') != current_fp:
+            return 409, {'error': 'サイズ表の行が変わっています。もう一度確認してください。'}
+        if target.get('duplicateWarning') and row_id not in dup_ok:
+            skipped.append({'rowId': row_id, 'name': target.get('name') or '', 'reason': target.get('duplicateWarning')})
+            continue
+        if target.get('contentChanged') and row_id not in reissue_ids:
+            skipped.append({'rowId': row_id, 'name': target.get('name') or '', 'reason': '発行済みの後で内容が変わったため、再発行を選んでください。'})
+            continue
+        if target.get('issued') and not target.get('contentChanged'):
+            skipped.append({'rowId': row_id, 'name': target.get('name') or '', 'reason': 'すでに発行済みです。'})
+            continue
+        if not target.get('canIssue') and not (
+            (target.get('duplicateWarning') and row_id in dup_ok)
+            or (target.get('contentChanged') and row_id in reissue_ids)
+        ):
+            skipped.append({
+                'rowId': row_id,
+                'name': target.get('name') or '',
+                'reason': target.get('skipReason') or 'この行はまだ発行できません。',
+            })
+            continue
+        src['_products'] = sheet['products']
+        planned.append((row_id, target, src))
+    succeeded = []
     printed_units = []
     with rental.connection(rental_path) as rc:
         ensure_issue_table(rc)
-        for raw_id in confirmed:
-            row_id = str(raw_id or '')
-            target = preview_by_id.get(row_id)
-            src = dict(row_by_id.get(row_id) or {})
-            if not target or not src:
-                return 409, {'error': 'サイズ表の行が変わっています。もう一度確認してください。'}
-            current_fp = row_fingerprint(src, sheet['products'])
-            sent_fp = fingerprints.get(row_id) or fingerprints.get(str(row_id))
-            if sent_fp and sent_fp != current_fp:
-                return 409, {'error': 'サイズ表の行が変わっています。もう一度確認してください。'}
-            if target.get('fingerprint') and target.get('fingerprint') != current_fp:
-                return 409, {'error': 'サイズ表の行が変わっています。もう一度確認してください。'}
-            if target.get('duplicateWarning') and row_id not in dup_ok:
-                skipped.append({'rowId': row_id, 'name': target.get('name') or '', 'reason': target.get('duplicateWarning')})
-                continue
-            if target.get('contentChanged') and row_id not in reissue_ids:
-                skipped.append({'rowId': row_id, 'name': target.get('name') or '', 'reason': '発行済みの後で内容が変わったため、再発行を選んでください。'})
-                continue
-            if target.get('issued') and not target.get('contentChanged'):
-                skipped.append({'rowId': row_id, 'name': target.get('name') or '', 'reason': 'すでに発行済みです。'})
-                continue
-            if not target.get('canIssue') and not (
-                (target.get('duplicateWarning') and row_id in dup_ok)
-                or (target.get('contentChanged') and row_id in reissue_ids)
-            ):
-                skipped.append({
-                    'rowId': row_id,
-                    'name': target.get('name') or '',
-                    'reason': target.get('skipReason') or 'この行はまだ発行できません。',
-                })
-                continue
-            src['_products'] = sheet['products']
+        for row_id, target, src in planned:
             rc.execute('BEGIN IMMEDIATE')
             try:
-                if target.get('contentChanged') and row_id in reissue_ids:
-                    rc.execute(
-                        'DELETE FROM size_sheet_barcode_issues WHERE sheet_id=? AND row_id=?',
-                        (int(sheet['id']), row_id),
-                    )
                 result = _issue_one_row(
                     rental_path,
                     rc,
@@ -1013,6 +1190,7 @@ def issue_next(handler, desk_conn, rental_path, catalog, payload):
                     row=src,
                     product_maps=product_maps,
                     person_choice=person_choices.get(row_id),
+                    reissue=bool(target.get('contentChanged') and row_id in reissue_ids),
                 )
                 rc.commit()
                 for unit in result.get('units') or []:

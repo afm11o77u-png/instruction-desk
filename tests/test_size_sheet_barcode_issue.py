@@ -360,6 +360,199 @@ class SizeSheetSiteAndBatchIssueTest(unittest.TestCase):
         self.assertEqual(result['succeeded'][0]['rowId'], second['rowId'])
         self.assertTrue(any(item['rowId'] == first['rowId'] for item in result['skipped']))
 
+    def test_owner_sees_blank_and_unmatched_customer_sheets(self):
+        blank = self._save_sheet(title='顧客なし', customer='', rows=[{
+            'customer': '', 'department': '営業', 'managementNo': '010',
+            'name': '空顧客', 'employeeCode': 'E10', 'items': ['M', 'S', 'F'], 'qtys': ['1', '1', '1'],
+        }])
+        unmatched = self._save_sheet(title='未登録顧客', customer='未登録商事', rows=[{
+            'customer': '未登録商事', 'department': '営業', 'managementNo': '011',
+            'name': '未登録', 'employeeCode': 'E11', 'items': ['M', 'S', 'F'], 'qtys': ['1', '1', '1'],
+        }])
+        code, body = batch.list_sheets(self.owner, self.desk, self.catalog)
+        self.assertEqual(code, 200, body)
+        ids = {item['id'] for item in body['sheets']}
+        self.assertIn(blank['id'], ids)
+        self.assertIn(unmatched['id'], ids)
+        code, preview = batch.preview(self.owner, self.desk, self.rental_path, self.catalog, {'sheet_id': blank['id']})
+        self.assertEqual(code, 200, preview)
+        self.assertTrue(preview['customers'])
+
+    def test_sales_excludes_unassigned_row_customer(self):
+        saved = self._save_sheet(rows=[
+            {
+                'customer': 'ダミー商事', 'department': '営業', 'managementNo': '001',
+                'name': '山田 太郎', 'employeeCode': 'E01', 'items': ['M', 'S', 'F'], 'qtys': ['1', '1', '1'],
+            },
+            {
+                'customer': '別会社', 'department': '営業', 'managementNo': '099',
+                'name': '担当外行', 'employeeCode': 'E99', 'items': ['M', 'S', 'F'], 'qtys': ['1', '1', '1'],
+            },
+        ])
+        sales = _handler('sales', 11)
+        limited = dict(self.catalog)
+        limited['customers'] = [dict(id=1, name='ダミー商事')]
+        code, preview = batch.preview(sales, self.desk, self.rental_path, limited, {'sheet_id': saved['id']})
+        self.assertEqual(code, 200, preview)
+        names = [row['name'] for row in preview['rows']]
+        self.assertIn('山田 太郎', names)
+        self.assertNotIn('担当外行', names)
+
+    def test_duplicate_uses_resolved_product_and_wearer_id(self):
+        self._seed_contract()
+        with rental.connection(self.rental_path) as rc:
+            contract_id = rc.execute('SELECT id FROM contracts ORDER BY id').fetchone()[0]
+        rental.save(self.rental_path, self.catalog, self.owner.user, dict(
+            entity='wearer', customer_id=1, employee_code='001', name='山田 太郎',
+            status='在籍', contract_ids=[contract_id], site_id='site-a', department='営業',
+            staff_code='E01',
+        ))
+        first = self._save_sheet(title='一枚目', rows=[{
+            'customer': 'ダミー商事', 'department': '営業', 'managementNo': '001',
+            'name': '山田 太郎', 'employeeCode': 'E01', 'items': ['M', '', ''], 'qtys': ['1', '', ''],
+        }])
+        code, preview = batch.preview(self.owner, self.desk, self.rental_path, self.catalog, {'sheet_id': first['id']})
+        self.assertEqual(code, 200, preview)
+        row = preview['rows'][0]
+        self.assertEqual(row['wearerKind'], 'existing')
+        code, result = batch.issue_next(
+            self.owner, self.desk, self.rental_path, self.catalog,
+            {'sheet_id': first['id'], 'row_ids': [row['rowId']], 'fingerprints': {row['rowId']: row['fingerprint']}},
+        )
+        self.assertEqual(code, 200, result)
+        self.assertEqual(result['issuedPeople'], 1)
+        second = self._save_sheet(title='二枚目', products=['胸当て別名', '白衣', '帽子'], rows=[{
+            'customer': 'ダミー商事', 'department': '', 'managementNo': '001',
+            'name': '山田 太郎', 'employeeCode': 'E01', 'items': ['M', '', ''], 'qtys': ['1', '', ''],
+        }])
+        mapped = dict(self.catalog)
+        mapped['handles'] = [dict(h) for h in self.catalog['handles']]
+        code, preview = batch.preview(
+            self.owner, self.desk, self.rental_path, mapped,
+            {'sheet_id': second['id'], 'product_maps': {'胸当て別名': 10}},
+        )
+        self.assertEqual(code, 200, preview)
+        self.assertTrue(preview['rows'][0]['duplicateWarning'])
+
+    def test_same_batch_duplicate_detected(self):
+        self._seed_contract()
+        rental.save(self.rental_path, self.catalog, self.owner.user, dict(
+            entity='wearer', customer_id=1, employee_code='001', name='山田 太郎',
+            status='在籍', contract_ids=[], site_id='site-a', department='営業',
+            staff_code='E01',
+        ))
+        saved = self._save_sheet(rows=[
+            {
+                'customer': 'ダミー商事', 'department': '営業', 'managementNo': '001',
+                'name': '山田 太郎', 'employeeCode': 'E01', 'items': ['M', '', ''], 'qtys': ['1', '', ''],
+            },
+            {
+                'customer': 'ダミー商事', 'department': '営業', 'managementNo': '001',
+                'name': '山田 太郎', 'employeeCode': 'E01', 'items': ['M', '', ''], 'qtys': ['1', '', ''],
+            },
+        ])
+        code, preview = batch.preview(self.owner, self.desk, self.rental_path, self.catalog, {'sheet_id': saved['id']})
+        self.assertEqual(code, 200, preview)
+        self.assertFalse(preview['rows'][0]['duplicateWarning'])
+        self.assertTrue(preview['rows'][1]['duplicateWarning'])
+
+    def test_reissue_keeps_history_and_only_changed_items(self):
+        self._seed_contract()
+        saved = self._save_sheet(rows=[{
+            'customer': 'ダミー商事', 'department': '営業', 'managementNo': '001',
+            'name': '山田 太郎', 'employeeCode': 'E01', 'items': ['M', '', ''], 'qtys': ['1', '', ''],
+        }])
+        code, preview = batch.preview(self.owner, self.desk, self.rental_path, self.catalog, {'sheet_id': saved['id']})
+        row = preview['rows'][0]
+        code, result = batch.issue_next(
+            self.owner, self.desk, self.rental_path, self.catalog,
+            {'sheet_id': saved['id'], 'row_ids': [row['rowId']], 'fingerprints': {row['rowId']: row['fingerprint']}},
+        )
+        self.assertEqual(result['issuedBarcodes'], 1)
+        changed_rows = [dict(item) for item in saved['rows']]
+        changed_rows[0]['items'] = ['M', 'S', '']
+        changed_rows[0]['qtys'] = ['1', '1', '']
+        code, saved = size_sheets.save_sheet(self.owner, self.desk, {
+            'id': saved['id'], 'title': saved['title'], 'customer': saved['customer'],
+            'site': saved['site'], 'products': saved['products'], 'rows': changed_rows,
+        })
+        self.assertEqual(code, 200, saved)
+        code, preview = batch.preview(self.owner, self.desk, self.rental_path, self.catalog, {'sheet_id': saved['id']})
+        row = preview['rows'][0]
+        self.assertTrue(row['contentChanged'])
+        code, result = batch.issue_next(
+            self.owner, self.desk, self.rental_path, self.catalog,
+            {
+                'sheet_id': saved['id'],
+                'row_ids': [row['rowId']],
+                'fingerprints': {row['rowId']: row['fingerprint']},
+                'reissue_row_ids': [row['rowId']],
+            },
+        )
+        self.assertEqual(code, 200, result)
+        self.assertEqual(result['issuedBarcodes'], 1)
+        with rental.connection(self.rental_path) as rc:
+            events = rc.execute('SELECT COUNT(*) FROM size_sheet_barcode_issue_events').fetchone()[0]
+            units = rc.execute('SELECT COUNT(*) FROM units').fetchone()[0]
+        self.assertEqual(events, 2)
+        self.assertEqual(units, 2)
+
+    def test_issue_validates_all_rows_before_writing(self):
+        self._seed_contract()
+        saved = self._save_sheet()
+        code, preview = batch.preview(self.owner, self.desk, self.rental_path, self.catalog, {'sheet_id': saved['id']})
+        first, second = preview['rows']
+        code, result = batch.issue_next(
+            self.owner, self.desk, self.rental_path, self.catalog,
+            {
+                'sheet_id': saved['id'],
+                'row_ids': [first['rowId'], second['rowId']],
+                'fingerprints': {first['rowId']: first['fingerprint'], second['rowId']: 'changed'},
+            },
+        )
+        self.assertEqual(code, 409, result)
+        with rental.connection(self.rental_path) as rc:
+            units = rc.execute('SELECT COUNT(*) FROM units').fetchone()[0]
+        self.assertEqual(units, 0)
+
+    def test_preview_does_not_write_row_ids(self):
+        saved = self._save_sheet()
+        raw = self.desk.execute('SELECT rows_json FROM size_sheets WHERE id=?', (saved['id'],)).fetchone()[0]
+        rows = size_sheets._parse_json(raw, [])
+        for item in rows:
+            item.pop('rowId', None)
+        self.desk.execute(
+            'UPDATE size_sheets SET rows_json=? WHERE id=?',
+            (__import__('json').dumps(rows, ensure_ascii=False), saved['id']),
+        )
+        before = self.desk.execute('SELECT rows_json FROM size_sheets WHERE id=?', (saved['id'],)).fetchone()[0]
+        code, preview = batch.preview(self.owner, self.desk, self.rental_path, self.catalog, {'sheet_id': saved['id']})
+        self.assertEqual(code, 200, preview)
+        after = self.desk.execute('SELECT rows_json FROM size_sheets WHERE id=?', (saved['id'],)).fetchone()[0]
+        self.assertEqual(before, after)
+        self.assertTrue(preview['rows'][0]['rowId'].startswith('legacy-'))
+
+    def test_row_id_migration_raises_non_lock_errors(self):
+        conn = sqlite3.connect(':memory:')
+        conn.row_factory = sqlite3.Row
+        size_sheets.schema(conn)
+
+        class Boom:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def execute(self, sql, *args, **kwargs):
+                if str(sql).startswith('BEGIN IMMEDIATE'):
+                    raise sqlite3.OperationalError('disk I/O error')
+                return self._inner.execute(sql, *args, **kwargs)
+
+            def __getattr__(self, name):
+                return getattr(self._inner, name)
+
+        with self.assertRaises(sqlite3.OperationalError):
+            size_sheets.migrate_row_ids(Boom(conn))
+        conn.close()
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -102,6 +102,13 @@ async function bootBatch(role) {
     ],
     productChoices: [{id: 10, name: '胸当て', code: 'A01', sizes: ['M']}],
     rows: [{
+      rowId: 'r2', department: '営業', managementNo: '002', name: '佐藤花子', employeeCode: 'E02',
+      wearerKind: 'choice', uniforms: [{product: '胸当て', size: 'L', qty: 1, resolved: true}],
+      barcodeCount: 1, issued: false, status: '未発行', canIssue: false, needsPersonChoice: true,
+      skipReason: '着用者を選んでください。',
+      candidates: [{id: 9, name: '佐藤花子', employeeCode: '002', staffCode: 'E02', department: '', siteName: '本社'}],
+      fingerprint: 'fp2',
+    }, {
       rowId: 'r1', department: '営業', managementNo: '001', name: '山田太郎', employeeCode: 'E01',
       wearerKind: 'new', uniforms: [
         {product: '胸当て', size: 'M', qty: 3, resolved: true},
@@ -110,6 +117,11 @@ async function bootBatch(role) {
       ],
       barcodeCount: 9, issued: false, status: '未発行', canIssue: true, needsPersonChoice: false, candidates: [],
       fingerprint: 'fp1',
+    }, {
+      rowId: 'r3', department: '営業', managementNo: '003', name: '鈴木一郎', employeeCode: 'E03',
+      wearerKind: 'new', uniforms: [{product: '帽子', size: 'F', qty: 1, resolved: true}],
+      barcodeCount: 1, issued: false, status: '未発行', canIssue: true, needsPersonChoice: false, candidates: [],
+      fingerprint: 'fp3',
     }],
     ready: true,
     canWrite: true,
@@ -184,7 +196,7 @@ async function testSizeSheetSiteAndButton() {
 
 async function testBatchUi() {
   const html = fs.readFileSync(path.join(ROOT, 'rental_management', 'index.html'), 'utf8')
-  assert.ok(html.includes('/size-sheet-barcode-issue.js?v=20270101_ss_batch2'))
+  assert.ok(html.includes('/size-sheet-barcode-issue.js?v=20270101_ss_batch3'))
   assert.ok(html.includes('id="exchange-pending-panel"'))
   const {window, calls} = await bootBatch('owner')
   assert.ok(window.document.getElementById('size-sheet-batch'), '一括発行ブロック')
@@ -193,16 +205,29 @@ async function testBatchUi() {
   assert.ok(text.includes('胸当て'))
   assert.ok(text.includes('未発行'))
   assert.ok(calls.some((c) => c.path === '/api/size-sheet-barcode/preview'))
+  assert.ok(window.document.getElementById('ssb-pending').textContent.includes('佐藤花子'))
+  window.document.getElementById('ssb-count-preset').value = 'custom'
+  window.document.getElementById('ssb-count-custom').value = '1'
   window.document.getElementById('ssb-issue').click()
   await new Promise((resolve) => setTimeout(resolve, 50))
+  const confirmText = window.document.getElementById('ssb-confirm-list').textContent
+  assert.ok(confirmText.includes('山田太郎'))
+  assert.ok(confirmText.includes('佐藤花子'))
+  assert.ok(confirmText.includes('既存にする'))
+  assert.ok(confirmText.includes('新規にする'))
+  assert.ok(confirmText.includes('本社'))
+  assert.ok(!confirmText.includes('鈴木一郎'))
   window.document.getElementById('ssb-confirm-run').click()
   await new Promise((resolve) => setTimeout(resolve, 50))
-  assert.ok(calls.some((c) => c.path === '/api/size-sheet-barcode/issue'))
+  const issueCall = calls.find((c) => c.path === '/api/size-sheet-barcode/issue')
+  assert.ok(issueCall)
+  const issueBody = JSON.parse(issueCall.body)
+  assert.deepStrictEqual(issueBody.row_ids, ['r1'])
 }
 
 ;(async () => {
   const index = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
-  assert.ok(index.includes('/size-sheets.js?v=20270101_ss_batch2'))
+  assert.ok(index.includes('/size-sheets.js?v=20270101_ss_batch3'))
   const app = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8')
   assert.ok(app.includes('size_sheet_id'))
   await testSizeSheetSiteAndButton()
