@@ -32,8 +32,8 @@ def _ensure_jsdom() -> None:
 
 class IssueNewFormDomTest(unittest.TestCase):
     def test_issue_new_form_markup(self):
-        self.assertIn('/rental/app.js?v=20270101_barcode_transfer_move', HTML)
-        self.assertIn('/rental/style.css?v=20270101_invoice_page', HTML)
+        self.assertIn('/rental/app.js?v=20270101_barcode_wearer_pick', HTML)
+        self.assertIn('/rental/style.css?v=20270101_barcode_wearer_pick', HTML)
         self.assertIn('id="issue-new-dialog"', HTML)
         self.assertIn('id="issue-new-toggle"', APP)
         self.assertIn('issue-new-dialog', APP)

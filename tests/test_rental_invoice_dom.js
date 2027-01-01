@@ -230,8 +230,8 @@ async function boot(search, options) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_barcode_transfer_move'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_invoice_page'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_barcode_wearer_pick'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_barcode_wearer_pick'))
   assert.ok(HTML_RAW.includes('>料金・請求</a>'))
   assert.ok(!HTML_RAW.includes('>料金</a>'))
   assert.ok(!HTML_RAW.includes('データ閲覧'))

@@ -420,8 +420,8 @@ class RentalInvoiceHttpTest(unittest.TestCase):
         self.assertIn('>料金・請求</a>', html)
         self.assertNotIn('>料金</a>', html)
         self.assertNotIn('データ閲覧', html)
-        self.assertIn('/rental/app.js?v=20270101_barcode_transfer_move', html)
-        self.assertIn('/rental/style.css?v=20270101_invoice_page', html)
+        self.assertIn('/rental/app.js?v=20270101_barcode_wearer_pick', html)
+        self.assertIn('/rental/style.css?v=20270101_barcode_wearer_pick', html)
         code, _ = self.request('/api/rental/rental_invoice', 'warehouse', dict(
             action='confirm', customer_id=1, month='2026-12', kind='レンタル', scope='site',
         ))
