@@ -705,13 +705,80 @@ class SizeSheetSiteAndBatchIssueTest(unittest.TestCase):
     def test_sheets_api_returns_403_on_catalog_permission_error(self):
         source = (ROOT / 'server.py').read_text()
         start = source.index("if path == '/api/size-sheet-barcode/sheets':")
-        chunk = source[start:start + 700]
+        chunk = source[start:start + 900]
         self.assertIn('rental_management.catalog', chunk)
         self.assertIn('except PermissionError', chunk)
         self.assertIn('403', chunk)
         floor2 = _user('floor2', 22)
         with self.assertRaises(PermissionError):
             rental.catalog(self.desk, Path(self.temp.name) / 'missing-stock.sqlite3', floor2)
+
+    def test_list_sheets_accepts_sqlite_row_user(self):
+        conn = sqlite3.connect(':memory:')
+        conn.row_factory = sqlite3.Row
+        conn.execute('CREATE TABLE users(id INTEGER, role TEXT, manage INTEGER, must_change INTEGER, overview INTEGER)')
+        conn.execute("INSERT INTO users VALUES (1, 'owner', 1, 0, 1)")
+        row = conn.execute('SELECT * FROM users').fetchone()
+        handler = SimpleNamespace(user=row, path='/api/size-sheet-barcode')
+        code, body = batch.list_sheets(handler, self.desk, self.catalog)
+        self.assertEqual(code, 200, body)
+        conn.close()
+
+    def test_list_sheets_treats_null_rows_json_as_empty(self):
+        saved = self._save_sheet()
+        self.desk.execute("UPDATE size_sheets SET rows_json='null' WHERE id=?", (saved['id'],))
+        self.desk.commit()
+        stored = self.desk.execute('SELECT rows_json FROM size_sheets WHERE id=?', (saved['id'],)).fetchone()[0]
+        code, body = batch.list_sheets(self.owner, self.desk, self.catalog)
+        self.assertEqual(code, 200, body)
+        found = next(item for item in body['sheets'] if item['id'] == saved['id'])
+        self.assertEqual(found['rowCount'], 0)
+        self.assertEqual(stored, 'null')
+        code, listed = size_sheets.list_sheets(self.owner, self.desk)
+        self.assertEqual(code, 200, listed)
+        found = next(item for item in listed['sheets'] if item['id'] == saved['id'])
+        self.assertEqual(found['rowCount'], 0)
+        self.assertEqual(
+            self.desk.execute('SELECT rows_json FROM size_sheets WHERE id=?', (saved['id'],)).fetchone()[0],
+            'null',
+        )
+
+    def test_is_filled_row_treats_numeric_items_as_empty(self):
+        self.assertFalse(size_sheets._is_filled_row({'items': 3, 'qtys': 1}))
+        self.assertTrue(size_sheets._is_filled_row({'name': '山田', 'items': 3}))
+        saved = self._save_sheet()
+        raw = [{'name': '', 'items': 3, 'qtys': 1}]
+        self.desk.execute(
+            'UPDATE size_sheets SET rows_json=? WHERE id=?',
+            (__import__('json').dumps(raw, ensure_ascii=False), saved['id']),
+        )
+        self.desk.commit()
+        code, body = batch.list_sheets(self.owner, self.desk, self.catalog)
+        self.assertEqual(code, 200, body)
+        found = next(item for item in body['sheets'] if item['id'] == saved['id'])
+        self.assertEqual(found['rowCount'], 0)
+        code, listed = size_sheets.list_sheets(self.owner, self.desk)
+        self.assertEqual(code, 200, listed)
+        found = next(item for item in listed['sheets'] if item['id'] == saved['id'])
+        self.assertEqual(found['rowCount'], 0)
+
+    def test_barcode_handlers_return_json_500_on_unexpected_error(self):
+        source = (ROOT / 'server.py').read_text()
+        sheets = source[source.index("if path == '/api/size-sheet-barcode/sheets':"):]
+        sheets = sheets[:sheets.index("if path == '/api/size-sheets'")]
+        self.assertIn('except Exception:', sheets)
+        self.assertIn('traceback.print_exc()', sheets)
+        self.assertIn('サイズ表の一覧を読み込めませんでした。', sheets)
+        preview = source[source.index('def serve_size_sheet_barcode'):]
+        preview = preview[:preview.index('def serve_rental')]
+        self.assertIn('except Exception:', preview)
+        self.assertIn('traceback.print_exc()', preview)
+        self.assertIn('サイズ表のバーコード処理に失敗しました。', preview)
+        size_list = source[source.index("if path == '/api/size-sheets' or"):]
+        size_list = size_list[:size_list.index("if path == '/api/estimates'")]
+        self.assertIn('except Exception:', size_list)
+        self.assertIn('traceback.print_exc()', size_list)
+        self.assertIn('サイズ表を読み込めませんでした。', size_list)
 
 
 if __name__ == '__main__':

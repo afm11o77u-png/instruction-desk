@@ -14,8 +14,10 @@ assert.ok(HTML.includes('id="cs-exchange"'))
 assert.ok(OUTBOUND_HTML.includes('id="cs-exchange"'))
 assert.ok(OUTBOUND_HTML.includes('id="cs-exchange-list-open"'))
 assert.ok(OUTBOUND_HTML.includes('交換一覧'))
-assert.ok(RENTAL_HTML.includes('id="exchange-pending-panel"'))
-assert.ok(RENTAL_HTML.includes('交換待ち'))
+assert.ok(RENTAL_HTML.includes('id="exchange-pending-open"'))
+assert.ok(RENTAL_HTML.includes('id="exchange-pending-dialog"'))
+assert.ok(RENTAL_HTML.includes('交換待ち（0件）'))
+assert.ok(!RENTAL_HTML.includes('id="exchange-pending-panel"'))
 assert.ok(!RENTAL_HTML.includes('data-exchange-cancel'))
 
 function jsonResponse(status, body) {
@@ -142,6 +144,7 @@ async function checkRentalPendingList() {
   window.alert = () => {}
   window.history.replaceState = () => {}
   window.history.pushState = () => {}
+  let exchangeRows = pending
   window.fetch = async (url, init) => {
     const href = String(url)
     if (href.startsWith('/api/rental/catalog')) {
@@ -155,7 +158,7 @@ async function checkRentalPendingList() {
       })
     }
     if (href.startsWith('/api/rental/exchanges')) {
-      return jsonResponse(200, { rows: pending })
+      return jsonResponse(200, { rows: exchangeRows })
     }
     if (href.includes('/api/rental/records?')) {
       const query = new URL(href, 'http://local').searchParams
@@ -169,6 +172,7 @@ async function checkRentalPendingList() {
     }
     if (href === '/api/rental/save') {
       saves.push(JSON.parse(init.body))
+      exchangeRows = []
       return jsonResponse(200, { ok: true, id: 90, unit_id: 900, barcode: '80000001', asset_code: 'RU-00000900' })
     }
     if (href.startsWith('/api/rental/')) return jsonResponse(200, { rows: [], customers: [] })
@@ -177,10 +181,14 @@ async function checkRentalPendingList() {
   new window.Function(APP).call(window)
   await settle()
   const document = window.document
-  const panel = document.getElementById('exchange-pending-panel')
-  assert.strictEqual(panel.hidden, false)
+  const openBtn = document.getElementById('exchange-pending-open')
+  assert.strictEqual(openBtn.hidden, false)
+  assert.strictEqual(openBtn.textContent, '交換待ち（1件）')
+  openBtn.click()
+  const dialog = document.getElementById('exchange-pending-dialog')
+  assert.ok(dialog.open)
   assert.ok(document.getElementById('exchange-pending-rows').textContent.includes('UNIT001'))
-  assert.ok(!panel.textContent.includes('取り消す'))
+  assert.ok(!dialog.textContent.includes('取り消す'))
   document.querySelector('[data-exchange-id="4"]').click()
   await settle()
   const form = document.getElementById('issue-new-form')
@@ -197,6 +205,8 @@ async function checkRentalPendingList() {
   assert.strictEqual(saves[0].size, 'M')
   assert.strictEqual(saves[0].inseam_cm, '72')
   assert.strictEqual(saves[0].contract_id, 3)
+  await settle()
+  assert.strictEqual(document.getElementById('exchange-pending-open').textContent, '交換待ち（0件）')
 }
 
 main().catch((error) => {

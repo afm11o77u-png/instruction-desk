@@ -256,9 +256,11 @@ def _normalize_rows(raw, product_count: int, assign_ids=True) -> list[dict]:
 def _is_filled_row(row: dict) -> bool:
     if any(row.get(k) for k in ('customer', 'department', 'managementNo', 'name', 'employeeCode', 'note')):
         return True
-    if any(bool(x) for x in (row.get('items') or [])):
+    items = row.get('items')
+    if isinstance(items, list) and any(bool(x) for x in items):
         return True
-    return any(bool(x) for x in (row.get('qtys') or []))
+    qtys = row.get('qtys')
+    return isinstance(qtys, list) and any(bool(x) for x in qtys)
 
 
 def _row_has_strike(row) -> bool:
@@ -660,6 +662,8 @@ def list_sheets(handler, c):
     for r in rows:
         prods = _parse_json(r['products_json'], [])
         data_rows = _parse_json(r['rows_json'], [])
+        if not isinstance(data_rows, list):
+            data_rows = []
         filled = sum(1 for item in data_rows if isinstance(item, dict) and _is_filled_row(item))
         result.append({
             'id': r['id'],
