@@ -33,7 +33,7 @@ class SidebarCardsSourceTest(unittest.TestCase):
         cleaning = (ROOT / 'cleaning-sort.html').read_text(encoding='utf-8')
         rental = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 
-        self.assertIn('/sidebar-cards.css?v=20270101_sidebar_badge', index)
+        self.assertIn('/sidebar-cards.css?v=20270101_sidebar_white', index)
         self.assertIn("'/sidebar-cards.css'", server)
         self.assertNotIn('sidebar-cards.css', estimates)
         self.assertNotIn('sidebar-cards.css', admin)
@@ -46,12 +46,18 @@ class SidebarCardsSourceTest(unittest.TestCase):
         self.assertIn('#163828', css)
         self.assertIn('#cfe6d7', css)
         self.assertIn('#f4faf6', css)
-        self.assertIn('#e5f2ea', css)
+        self.assertIn('#ffffff', css)
+        self.assertIn('#1e3a2c', css)
+        self.assertIn('#456453', css)
+        self.assertIn('#edf3ee', css)
         self.assertIn('#2f6a50', css)
+        self.assertIn('#e5f2ea', css)
         self.assertIn('body > aside .exebadge', css)
         self.assertIn('#c62828', css)
         self.assertIn('body > aside .nav-badge', css)
         self.assertIn('#c2410c', css)
+        self.assertIn('accountbar-collapsible', css)
+        self.assertIn('accountbar-toggle', css)
         self.assertNotIn('#eeefeb', css)
         self.assertNotIn('#315f4a', css)
         self.assertIn('#nav-barcode-issue', css)
@@ -63,15 +69,32 @@ class SidebarCardsSourceTest(unittest.TestCase):
         self.assertNotIn('.est-sidebar', css)
         self.assertNotIn('.ga-menu', css)
 
-    def test_small_text_contrast_on_dark_sidebar(self):
+        card = css.split('body > aside #desknav .navsubgroup,', 1)[1].split('}', 1)[0]
+        self.assertIn('background: #ffffff', card)
+        nav = css.split('body > aside #desknav .nav,', 1)[1].split('}', 1)[0]
+        self.assertIn('color: #1e3a2c', nav)
+        active = css.split('body > aside #desknav .nav.active,', 1)[1].split('}', 1)[0]
+        self.assertIn('background: #1e4a36', active)
+        self.assertIn('color: #ffffff', active)
+        barcode = css.split('body > aside #markopsnav > #nav-barcode-issue {', 1)[1].split('}', 1)[0]
+        self.assertIn('background: #275844', barcode)
+        navrow = css.split('body > aside #desknav .navrow .nav,', 1)[1].split('}', 1)[0]
+        self.assertIn('background: #2f6a50', navrow)
+
+    def test_small_text_contrast_on_sidebar_cards(self):
         pairs = (
             ('#cfe6d7', '#1e4a36'),
             ('#cfe6d7', '#163828'),
             ('#f4faf6', '#1e4a36'),
             ('#f4faf6', '#275844'),
             ('#f4faf6', '#2f6a50'),
+            ('#f4faf6', '#163828'),
             ('#163828', '#e5f2ea'),
             ('#f4faf6', '#123525'),
+            ('#1e3a2c', '#ffffff'),
+            ('#456453', '#ffffff'),
+            ('#1e3a2c', '#edf3ee'),
+            ('#ffffff', '#1e4a36'),
             ('#ffffff', '#c62828'),
             ('#ffffff', '#c2410c'),
         )
