@@ -2870,13 +2870,18 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if self.path == '/api/size-sheets/import-preview':
                     result = size_sheets.import_preview(self, None, d)
                     return self.reply(*result)
+                prepared_import = None
+                if self.path == '/api/size-sheets/import-save':
+                    prepared_import = size_sheets.prepare_import_save(self, d)
+                    if prepared_import[0] != 200:
+                        return self.reply(*prepared_import)
                 with connect() as c:
                     c.execute('BEGIN IMMEDIATE')
                     try:
                         if self.path == '/api/size-sheets/save':
                             result = size_sheets.save_sheet(self, c, d)
                         elif self.path == '/api/size-sheets/import-save':
-                            result = size_sheets.import_save(self, c, d)
+                            result = size_sheets.save_sheet(self, c, prepared_import[1])
                         else:
                             result = size_sheets.delete_sheet(self, c, d)
                     except Exception:

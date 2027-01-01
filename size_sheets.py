@@ -8,6 +8,7 @@ import posixpath
 import re
 import unicodedata
 import zipfile
+import zlib
 from datetime import datetime
 from urllib.parse import quote
 from xml.etree import ElementTree as ET
@@ -17,6 +18,9 @@ MAX_PRODUCTS = 30
 MAX_TEXT = 200
 MAX_IMPORT_BYTES = 8_000_000
 MAX_IMPORT_B64 = 11_000_000
+MAX_IMPORT_ROWS = MAX_ROWS + 50
+MAX_IMPORT_COLS = 200
+MAX_IMPORT_MERGES = 5000
 MAX_TITLE = 120
 MAX_CUSTOMER = 100
 MAX_DEPARTMENT = 100
@@ -894,7 +898,10 @@ def _zip_read(book, name, limit=8_000_000):
         raise ValueError('このExcelの書式は読み取れませんでした。')
     if info.file_size > limit:
         raise ValueError('このExcelの書式は読み取れませんでした。')
-    return book.read(name)
+    try:
+        return book.read(name)
+    except (zipfile.BadZipFile, zlib.error, OSError, RuntimeError):
+        raise ValueError('Excelファイル（.xlsx）を読めませんでした。')
 
 
 def _xlsx_rich(node, phonetic=False):
@@ -908,11 +915,66 @@ def _xlsx_rich(node, phonetic=False):
     return ''.join(parts)
 
 
+def _xlsx_xml(book, name, limit=8_000_000):
+    try:
+        return ET.fromstring(_zip_read(book, name, limit=limit))
+    except ET.ParseError:
+        raise ValueError('Excelファイル（.xlsx）を読めませんでした。')
+
+
 def _xlsx_strings(book):
     if 'xl/sharedStrings.xml' not in book.namelist():
         return []
-    root = ET.fromstring(_zip_read(book, 'xl/sharedStrings.xml'))
+    root = _xlsx_xml(book, 'xl/sharedStrings.xml')
     return [_xlsx_rich(item).strip() for item in root.findall(f'{_XLSX_NS}si')]
+
+
+_BUILTIN_NUM_FMTS = {
+    0: 'General',
+    1: '0',
+    2: '0.00',
+    3: '#,##0',
+    4: '#,##0.00',
+}
+
+
+def _xlsx_style_formats(book):
+    if 'xl/styles.xml' not in book.namelist():
+        return []
+    root = _xlsx_xml(book, 'xl/styles.xml')
+    custom = {}
+    num_fmts = root.find(f'{_XLSX_NS}numFmts')
+    if num_fmts is not None:
+        for item in num_fmts.findall(f'{_XLSX_NS}numFmt'):
+            try:
+                custom[int(item.get('numFmtId'))] = item.get('formatCode') or ''
+            except (TypeError, ValueError):
+                continue
+    formats = []
+    xfs = root.find(f'{_XLSX_NS}cellXfs')
+    if xfs is None:
+        return formats
+    for xf in xfs.findall(f'{_XLSX_NS}xf'):
+        try:
+            fmt_id = int(xf.get('numFmtId') or 0)
+        except (TypeError, ValueError):
+            fmt_id = 0
+        formats.append(custom.get(fmt_id) or _BUILTIN_NUM_FMTS.get(fmt_id) or '')
+    return formats
+
+
+def _zero_pad_format(text, fmt) -> str:
+    if not fmt or not text:
+        return text
+    code = str(fmt).split(';', 1)[0].strip().strip('"')
+    if not re.fullmatch(r'0+', code):
+        return text
+    if not re.fullmatch(r'-?\d+', text):
+        return text
+    negative = text.startswith('-')
+    digits = text[1:] if negative else text
+    padded = digits.zfill(len(code))
+    return f'-{padded}' if negative else padded
 
 
 def _col_index(ref: str) -> int:
@@ -989,8 +1051,8 @@ def _xlsx_cell_value(cell, strings):
 
 
 def _sheet_targets(book):
-    workbook = ET.fromstring(_zip_read(book, 'xl/workbook.xml'))
-    rels = ET.fromstring(_zip_read(book, 'xl/_rels/workbook.xml.rels'))
+    workbook = _xlsx_xml(book, 'xl/workbook.xml')
+    rels = _xlsx_xml(book, 'xl/_rels/workbook.xml.rels')
     targets = {}
     for rel in rels:
         rid = rel.get('Id')
@@ -1015,8 +1077,8 @@ def _drawing_strike_rows(book, sheet_path: str) -> set[int]:
     if rels_path not in book.namelist():
         return set()
     try:
-        rels = ET.fromstring(_zip_read(book, rels_path, limit=1_000_000))
-    except Exception:
+        rels = _xlsx_xml(book, rels_path, limit=1_000_000)
+    except ValueError:
         return set()
     rows = set()
     for rel in rels:
@@ -1027,10 +1089,12 @@ def _drawing_strike_rows(book, sheet_path: str) -> set[int]:
         if draw_path not in book.namelist():
             continue
         try:
-            root = ET.fromstring(_zip_read(book, draw_path, limit=2_000_000))
-        except Exception:
+            root = _xlsx_xml(book, draw_path, limit=2_000_000)
+        except ValueError:
             continue
         for anchor in list(root):
+            if not _drawing_anchor_is_line(anchor):
+                continue
             frm = anchor.find(f'{_XDR_NS}from')
             if frm is None:
                 continue
@@ -1044,9 +1108,51 @@ def _drawing_strike_rows(book, sheet_path: str) -> set[int]:
     return rows
 
 
-def _read_xlsx_sheet(book, sheet_path: str, strings):
-    root = ET.fromstring(_zip_read(book, sheet_path))
+_LINE_PRESETS = {
+    'line', 'straightConnector1', 'bentConnector2', 'bentConnector3',
+    'bentConnector4', 'bentConnector5', 'curvedConnector2', 'curvedConnector3',
+    'curvedConnector4', 'curvedConnector5',
+}
+
+
+def _drawing_anchor_is_line(anchor) -> bool:
+    if anchor.find(f'{_XDR_NS}pic') is not None:
+        return False
+    if anchor.find(f'{_XDR_NS}cxnSp') is not None:
+        return True
+    shape = anchor.find(f'{_XDR_NS}sp')
+    if shape is None:
+        return False
+    nv = shape.find(f'{_XDR_NS}nvSpPr')
+    if nv is not None:
+        cnv = nv.find(f'{_XDR_NS}cNvPr')
+        name = (cnv.get('name') or '') if cnv is not None else ''
+        if name.startswith('横線'):
+            return True
+    prst = shape.find(f'.//{{http://schemas.openxmlformats.org/drawingml/2006/main}}prstGeom')
+    if prst is not None and (prst.get('prst') or '') in _LINE_PRESETS:
+        return True
+    cust = shape.find(f'.//{{http://schemas.openxmlformats.org/drawingml/2006/main}}custGeom')
+    if cust is None:
+        return False
+    path = cust.find(f'.//{{http://schemas.openxmlformats.org/drawingml/2006/main}}path')
+    if path is None:
+        return False
+    kids = [child.tag.rsplit('}', 1)[-1] for child in list(path)]
+    return kids == ['moveTo', 'lnTo']
+
+
+def _check_import_extent(row, col):
+    if row > MAX_IMPORT_ROWS:
+        raise ValueError(f'Excelの行数は{MAX_IMPORT_ROWS}行までです。')
+    if col > MAX_IMPORT_COLS:
+        raise ValueError(f'Excelの列数は{MAX_IMPORT_COLS}列までです。')
+
+
+def _read_xlsx_sheet(book, sheet_path: str, strings, formats):
+    root = _xlsx_xml(book, sheet_path)
     cells = {}
+    cell_formats = {}
     unread = []
     max_row = 0
     max_col = 0
@@ -1057,28 +1163,47 @@ def _read_xlsx_sheet(book, sheet_path: str, strings):
         row, col = _row_index(ref), _col_index(ref)
         if row < 1 or col < 1:
             continue
+        _check_import_extent(row, col)
         text, bad = _xlsx_cell_value(cell, strings)
         cells[(row, col)] = text
+        style_idx = cell.get('s')
+        if style_idx not in (None, ''):
+            try:
+                fmt = formats[int(style_idx)] if int(style_idx) < len(formats) else ''
+            except (TypeError, ValueError):
+                fmt = ''
+            if fmt:
+                cell_formats[(row, col)] = fmt
         if bad:
             unread.append({'row': row, 'col': col, 'value': text})
         max_row = max(max_row, row)
         max_col = max(max_col, col)
     merges = root.find(f'{_XLSX_NS}mergeCells')
-    if merges is not None:
-        for merge in merges.findall(f'{_XLSX_NS}mergeCell'):
-            parsed = _parse_merge_ref(merge.get('ref') or '')
-            if not parsed:
-                continue
-            r1, c1, r2, c2 = parsed
-            origin = cells.get((r1, c1), '')
-            for r in range(r1, r2 + 1):
-                for c in range(c1, c2 + 1):
-                    if (r, c) not in cells or not cells[(r, c)]:
-                        cells[(r, c)] = origin
-            max_row = max(max_row, r2)
-            max_col = max(max_col, c2)
+    merge_nodes = merges.findall(f'{_XLSX_NS}mergeCell') if merges is not None else []
+    if len(merge_nodes) > MAX_IMPORT_MERGES:
+        raise ValueError(f'Excelの結合セルは{MAX_IMPORT_MERGES}件までです。')
+    parsed_merges = []
+    for merge in merge_nodes:
+        parsed = _parse_merge_ref(merge.get('ref') or '')
+        if not parsed:
+            continue
+        r1, c1, r2, c2 = parsed
+        _check_import_extent(r2, c2)
+        parsed_merges.append(parsed)
+    for r1, c1, r2, c2 in parsed_merges:
+        origin = cells.get((r1, c1), '')
+        origin_fmt = cell_formats.get((r1, c1), '')
+        for r in range(r1, r2 + 1):
+            for c in range(c1, c2 + 1):
+                if (r, c) not in cells or not cells[(r, c)]:
+                    cells[(r, c)] = origin
+                if origin_fmt and (r, c) not in cell_formats:
+                    cell_formats[(r, c)] = origin_fmt
+        max_row = max(max_row, r2)
+        max_col = max(max_col, c2)
     return {
         'cells': cells,
+        'formats': cell_formats,
         'unread': unread,
         'maxRow': max_row,
         'maxCol': max_col,
@@ -1086,31 +1211,56 @@ def _read_xlsx_sheet(book, sheet_path: str, strings):
     }
 
 
-def _load_import_workbook(blob):
+def _pick_sheet_meta(sheet_metas, wanted):
+    if wanted not in (None, ''):
+        try:
+            idx = int(wanted)
+        except (TypeError, ValueError):
+            idx = -1
+        if 0 <= idx < len(sheet_metas):
+            return idx, sheet_metas[idx]
+        for i, (name, _path) in enumerate(sheet_metas):
+            if name == str(wanted):
+                return i, sheet_metas[i]
+    for i, (name, _path) in enumerate(sheet_metas):
+        if name == 'サイズ表':
+            return i, sheet_metas[i]
+    return 0, sheet_metas[0]
+
+
+def _load_import_workbook(blob, wanted=None):
     try:
         book = zipfile.ZipFile(io.BytesIO(blob), 'r')
-    except zipfile.BadZipFile:
+    except (zipfile.BadZipFile, zlib.error, OSError):
         raise ValueError('Excelファイル（.xlsx）を選んでください。')
     try:
         if len(book.infolist()) > 5000 or sum(item.file_size for item in book.infolist()) > 40_000_000:
             raise ValueError('ファイルが大きすぎます。')
         strings = _xlsx_strings(book)
-        sheets = []
-        for name, path in _sheet_targets(book):
-            if path not in book.namelist():
-                continue
-            data = _read_xlsx_sheet(book, path, strings)
-            data['name'] = name
-            sheets.append(data)
-        if not sheets:
+        formats = _xlsx_style_formats(book)
+        sheet_metas = [(name, path) for name, path in _sheet_targets(book) if path in book.namelist()]
+        if not sheet_metas:
             raise ValueError('Excelのシートを読み取れませんでした。')
-        return sheets
+        sheet_index, (sheet_name, sheet_path) = _pick_sheet_meta(sheet_metas, wanted)
+        data = _read_xlsx_sheet(book, sheet_path, strings, formats)
+        data['name'] = sheet_name
+        return [name for name, _path in sheet_metas], sheet_index, data
+    except ValueError:
+        raise
+    except (zipfile.BadZipFile, zlib.error, ET.ParseError, OSError, RuntimeError, KeyError):
+        raise ValueError('Excelファイル（.xlsx）を読めませんでした。')
     finally:
         book.close()
 
 
 def _cell(sheet, row, col) -> str:
     return str(sheet['cells'].get((row, col), '') or '')
+
+
+def _cell_code(sheet, row, col) -> str:
+    text = _cell(sheet, row, col)
+    fmt = (sheet.get('formats') or {}).get((row, col), '')
+    return _zero_pad_format(text, fmt)
 
 
 def _row_values(sheet, row) -> list[str]:
@@ -1319,23 +1469,6 @@ def _head_meta(sheet, header_row: int):
     return title, customer, site
 
 
-def _pick_sheet(sheets, wanted):
-    if wanted not in (None, ''):
-        try:
-            idx = int(wanted)
-        except (TypeError, ValueError):
-            idx = -1
-        if 0 <= idx < len(sheets):
-            return idx, sheets[idx]
-        for i, sheet in enumerate(sheets):
-            if sheet['name'] == str(wanted):
-                return i, sheet
-    for i, sheet in enumerate(sheets):
-        if sheet['name'] == 'サイズ表':
-            return i, sheet
-    return 0, sheets[0]
-
-
 def _over_limit_error(products, rows, title, customer) -> str:
     if len(products) > MAX_PRODUCTS:
         return f'商品列は{MAX_PRODUCTS}列までです。'
@@ -1410,14 +1543,16 @@ def _apply_mapping(sheet, header_row: int, mapping: list[dict], native: bool):
     empty_rows = []
     rows = []
     last_data = header_row
-    for row in range(header_row + 1, sheet['maxRow'] + 1):
-        values_present = any(_nfkc(_cell(sheet, row, col)) for col in range(1, sheet['maxCol'] + 1))
+    last_row = min(sheet['maxRow'], MAX_IMPORT_ROWS)
+    last_col = min(sheet['maxCol'], MAX_IMPORT_COLS)
+    for row in range(header_row + 1, last_row + 1):
+        values_present = any(_nfkc(_cell(sheet, row, col)) for col in range(1, last_col + 1))
         mapped = {
             'customer': _clean(_cell(sheet, row, field_cols['customer']), 10_000) if 'customer' in field_cols else '',
             'department': _clean(_cell(sheet, row, field_cols['department']), 10_000) if 'department' in field_cols else '',
-            'managementNo': _clean(_cell(sheet, row, field_cols['managementNo']), 10_000) if 'managementNo' in field_cols else '',
+            'managementNo': _clean(_cell_code(sheet, row, field_cols['managementNo']), 10_000) if 'managementNo' in field_cols else '',
             'name': _clean(_cell(sheet, row, field_cols['name']), 10_000) if 'name' in field_cols else '',
-            'employeeCode': _clean(_cell(sheet, row, field_cols['employeeCode']), 10_000) if 'employeeCode' in field_cols else '',
+            'employeeCode': _clean(_cell_code(sheet, row, field_cols['employeeCode']), 10_000) if 'employeeCode' in field_cols else '',
             'note': _clean(_cell(sheet, row, field_cols['note']), 10_000) if 'note' in field_cols else '',
             'items': [],
             'qtys': [],
@@ -1494,8 +1629,7 @@ def _apply_mapping(sheet, header_row: int, mapping: list[dict], native: bool):
 
 def _build_import_preview(d):
     blob = _decode_import_blob(d)
-    sheets = _load_import_workbook(blob)
-    sheet_index, sheet = _pick_sheet(sheets, d.get('sheet'))
+    sheet_names, sheet_index, sheet = _load_import_workbook(blob, d.get('sheet'))
     header_row = d.get('headerRow')
     try:
         header_row = int(header_row) if header_row not in (None, '') else 0
@@ -1545,7 +1679,7 @@ def _build_import_preview(d):
         'native': native,
         'sheetIndex': sheet_index,
         'sheetName': sheet['name'],
-        'sheets': [s['name'] for s in sheets],
+        'sheets': sheet_names,
         'headerRow': header_row,
         'maxRow': sheet['maxRow'],
         'headers': headers,
@@ -1591,7 +1725,7 @@ def import_preview(handler, c, d):
     return 200, preview
 
 
-def import_save(handler, c, d):
+def prepare_import_save(handler, d):
     blocked = _require(handler.user)
     if blocked:
         return blocked
@@ -1621,4 +1755,11 @@ def import_save(handler, c, d):
     }
     # 既存シートへは上書きしない
     payload.pop('id', None)
-    return save_sheet(handler, c, payload)
+    return 200, payload
+
+
+def import_save(handler, c, d):
+    prepared = prepare_import_save(handler, d)
+    if prepared[0] != 200:
+        return prepared
+    return save_sheet(handler, c, prepared[1])

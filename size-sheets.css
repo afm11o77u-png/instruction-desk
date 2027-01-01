@@ -17,6 +17,7 @@ body:has(#sizesheetdesk:not([hidden])) footer{display:none}
 .ss-import-fields label{display:inline-flex;align-items:center;gap:4px;font-size:.82rem;font-weight:600;color:#23402e}
 .ss-import-fields input[type="text"]{width:200px}
 .ss-import-fields input[type="number"]{width:64px}
+.ss-import-fields select{max-width:180px}
 #ssimportmapwrap{overflow:auto;max-height:180px;margin:0 0 8px;border:1px solid #dce6dc;border-radius:6px}
 #ssimportmap{width:100%;border-collapse:collapse;font-size:.8rem}
 #ssimportmap th,#ssimportmap td{border-bottom:1px solid #e3eee3;padding:4px 6px;text-align:left}

@@ -12,6 +12,8 @@ const ROOT = path.join(__dirname, '..')
 function nativePreview() {
   return {
     native: true,
+    sheetIndex: 1,
+    sheets: ['メモ', 'サイズ表'],
     headerRow: 2,
     maxRow: 4,
     title: '往復サイズ表',
@@ -44,6 +46,8 @@ function nativePreview() {
 function customPreview() {
   return {
     native: false,
+    sheetIndex: 0,
+    sheets: ['一覧'],
     headerRow: 4,
     maxRow: 5,
     title: '別形式サイズ表',
@@ -107,8 +111,14 @@ async function mount() {
   window.api = async (url, data) => {
     calls.push({url: String(url), data})
     if (url === '/api/size-sheets') return {sheets: []}
-    if (url === '/api/size-sheets/import-preview') return hooks.preview
-    if (url === '/api/size-sheets/import-save') return hooks.save
+    if (url === '/api/size-sheets/import-preview') {
+      if (typeof hooks.previewFn === 'function') return hooks.previewFn(data, calls)
+      return hooks.preview
+    }
+    if (url === '/api/size-sheets/import-save') {
+      if (typeof hooks.saveFn === 'function') return hooks.saveFn(data, calls)
+      return hooks.save
+    }
     return {sheets: []}
   }
   window.eval(fs.readFileSync(path.join(ROOT, 'size-sheets.js'), 'utf8'))
@@ -146,6 +156,11 @@ async function testImportButtonAndNativePreview() {
   assert.ok(dlg.open || dlg.hasAttribute('open'))
   assert.strictEqual(doc.getElementById('ssimporttitle').value, '往復サイズ表')
   assert.strictEqual(doc.getElementById('ssimportcustomer').value, 'ダミー商事')
+  const sheetSel = doc.getElementById('ssimportsheet')
+  assert.ok(sheetSel)
+  assert.strictEqual(sheetSel.parentElement.hidden, false)
+  assert.strictEqual(sheetSel.value, '1')
+  assert.ok(sheetSel.textContent.includes('サイズ表'))
   assert.ok(doc.getElementById('ssimportmapwrap').hidden)
   assert.ok(doc.getElementById('ssimportsummary').textContent.includes('1行'))
   assert.ok(doc.getElementById('ssimportsummary').textContent.includes('商品 1列'))
@@ -207,10 +222,49 @@ async function testLimitErrorDisablesSave() {
   assert.strictEqual(doc.getElementById('ssimportsave').disabled, true)
 }
 
+async function testSheetChangeAndStalePreviewAndDoubleSave() {
+  const {window, calls, hooks} = await mount()
+  let previewCount = 0
+  hooks.previewFn = async (data) => {
+    previewCount += 1
+    const current = previewCount
+    if (current === 1) {
+      await new Promise((resolve) => setTimeout(resolve, 40))
+      return Object.assign(nativePreview(), {title: '古いプレビュー', sheetIndex: 0})
+    }
+    return Object.assign(nativePreview(), {
+      title: data && Number(data.sheet) === 0 ? 'メモ側' : '新しいプレビュー',
+      sheetIndex: data && data.sheet != null ? Number(data.sheet) : 1,
+    })
+  }
+  await chooseFile(window, 'multi.xlsx')
+  const doc = window.document
+  const sheetSel = doc.getElementById('ssimportsheet')
+  sheetSel.value = '0'
+  const pending = sheetSel.onchange()
+  await new Promise((resolve) => setTimeout(resolve, 80))
+  await pending
+  assert.strictEqual(doc.getElementById('ssimporttitle').value, 'メモ側')
+  assert.ok(calls.filter((c) => c.url === '/api/size-sheets/import-preview').length >= 2)
+
+  let saveCount = 0
+  hooks.saveFn = async () => {
+    saveCount += 1
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    return hooks.save
+  }
+  const saveBtn = doc.getElementById('ssimportsave')
+  const first = saveBtn.onclick()
+  assert.strictEqual(saveBtn.disabled, true)
+  const second = saveBtn.onclick()
+  await Promise.all([first, second])
+  assert.strictEqual(saveCount, 1)
+}
+
 function testVersion() {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
-  assert.ok(html.includes('/size-sheets.js?v=20270101_ss_import'))
-  assert.ok(html.includes('/size-sheets.css?v=20270101_ss_import'))
+  assert.ok(html.includes('/size-sheets.js?v=20270101_ss_import2'))
+  assert.ok(html.includes('/size-sheets.css?v=20270101_ss_import2'))
 }
 
 ;(async () => {
@@ -218,6 +272,7 @@ function testVersion() {
   await testImportButtonAndNativePreview()
   await testCustomMappingAndSave()
   await testLimitErrorDisablesSave()
+  await testSheetChangeAndStalePreviewAndDoubleSave()
   console.log('ok')
 })().catch((err) => {
   console.error(err)

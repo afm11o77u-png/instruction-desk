@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import sys
 import unittest
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -122,6 +123,104 @@ def _custom_xlsx(*, rows=None, products=None, title='別形式サイズ表', cus
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+def _corrupt_deflate_payload(blob, member):
+    raw = bytearray(blob)
+    with zipfile.ZipFile(io.BytesIO(blob), 'r') as zf:
+        info = zf.getinfo(member)
+    # local header: 30 bytes + filename + extra, then compressed data
+    start = info.header_offset + 30 + len(info.filename.encode('utf-8')) + len(info.extra)
+    if start + 4 < len(raw) and info.compress_size > 4:
+        raw[start + 2] ^= 0xFF
+        raw[start + 3] ^= 0xFF
+    return bytes(raw)
+
+
+def _rewrite_sheet_xml(blob, mutate):
+    src = zipfile.ZipFile(io.BytesIO(blob), 'r')
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, 'w') as dst:
+        for info in src.infolist():
+            data = src.read(info.filename)
+            if info.filename == 'xl/worksheets/sheet1.xml' or info.filename.endswith('sheet2.xml'):
+                text = data.decode('utf-8')
+                data = mutate(text).encode('utf-8')
+            dst.writestr(info, data)
+    src.close()
+    return out.getvalue()
+
+
+def _xlsx_with_drawing(blob, *, kind, excel_row):
+    src = zipfile.ZipFile(io.BytesIO(blob), 'r')
+    names = set(src.namelist())
+    sheet_name = 'xl/worksheets/sheet1.xml'
+    rels_name = 'xl/worksheets/_rels/sheet1.xml.rels'
+    drawing_name = 'xl/drawings/drawing_logo.xml'
+    row_0 = excel_row - 1
+    if kind == 'pic':
+        anchor = (
+            '<xdr:twoCellAnchor>'
+            f'<xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>{row_0}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>'
+            f'<xdr:to><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>{excel_row}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>'
+            '<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="99" name="ロゴ"/><xdr:cNvPicPr/></xdr:nvPicPr>'
+            '<xdr:blipFill/><xdr:spPr/></xdr:pic><xdr:clientData/></xdr:twoCellAnchor>'
+        )
+    else:
+        anchor = ''
+    drawing_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" '
+        'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        + anchor +
+        '</xdr:wsDr>'
+    )
+    sheet_xml = src.read(sheet_name).decode('utf-8')
+    if 'xmlns:r=' not in sheet_xml:
+        sheet_xml = sheet_xml.replace(
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"',
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"',
+            1,
+        )
+    rel_id = 'rIdLogo'
+    if rels_name in names:
+        rels_xml = src.read(rels_name).decode('utf-8')
+        rels_xml = rels_xml.replace(
+            '</Relationships>',
+            f'<Relationship Id="{rel_id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing_logo.xml"/>'
+            '</Relationships>',
+            1,
+        )
+    else:
+        rels_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            f'<Relationship Id="{rel_id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing_logo.xml"/>'
+            '</Relationships>'
+        )
+    if '<drawing ' not in sheet_xml:
+        sheet_xml = sheet_xml.replace('</worksheet>', f'<drawing r:id="{rel_id}"/></worksheet>', 1)
+    ctypes = src.read('[Content_Types].xml').decode('utf-8')
+    override = '<Override PartName="/xl/drawings/drawing_logo.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>'
+    if override not in ctypes:
+        ctypes = ctypes.replace('</Types>', override + '</Types>', 1)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, 'w') as dst:
+        for info in src.infolist():
+            data = src.read(info.filename)
+            if info.filename == sheet_name:
+                data = sheet_xml.encode('utf-8')
+            elif info.filename == rels_name:
+                data = rels_xml.encode('utf-8')
+            elif info.filename == '[Content_Types].xml':
+                data = ctypes.encode('utf-8')
+            dst.writestr(info, data)
+        if rels_name not in names:
+            dst.writestr(rels_name, rels_xml.encode('utf-8'))
+        dst.writestr(drawing_name, drawing_xml.encode('utf-8'))
+    src.close()
+    return out.getvalue()
 
 
 def _filled_rows(rows):
@@ -384,6 +483,110 @@ class SizeSheetImportTest(unittest.TestCase):
         self.assertEqual(code, 200, preview)
         self.assertGreaterEqual(preview['unreadCount'], 1)
         self.assertEqual(preview['unreadCells'][0]['row'], 3)
+
+    def test_sheet_choice_number_format_limits_and_drawings(self):
+        owner = _handler('owner')
+        wb = Workbook()
+        first = wb.active
+        first.title = 'メモ'
+        first['A1'] = '使わないシート'
+        sized = wb.create_sheet('サイズ表')
+        sized['A1'] = '複数シート表'
+        for i, name in enumerate(['部署', '管理番号', '氏名', '社員番号', '上着'], 1):
+            sized.cell(2, i, name)
+        sized.cell(3, 1, '営業')
+        sized.cell(3, 2, 12)
+        sized.cell(3, 2).number_format = '00000'
+        sized.cell(3, 3, '山田')
+        sized.cell(3, 4, 7)
+        sized.cell(3, 4).number_format = '00000'
+        sized.cell(3, 5, 'M')
+        buf = io.BytesIO()
+        wb.save(buf)
+        blob = buf.getvalue()
+
+        code, preview = size_sheets.import_preview(owner, None, {'file': _b64(blob)})
+        self.assertEqual(code, 200, preview)
+        self.assertEqual(preview['sheets'], ['メモ', 'サイズ表'])
+        self.assertEqual(preview['sheetIndex'], 1)
+        self.assertEqual(preview['sheetName'], 'サイズ表')
+        self.assertEqual(preview['rows'][0]['managementNo'], '00012')
+        self.assertEqual(preview['rows'][0]['employeeCode'], '00007')
+        self.assertEqual(preview['rows'][0]['name'], '山田')
+
+        code, other = size_sheets.import_preview(owner, None, {'file': _b64(blob), 'sheet': 0})
+        self.assertEqual(code, 200, other)
+        self.assertEqual(other['sheetIndex'], 0)
+        self.assertEqual(other['sheetName'], 'メモ')
+        self.assertNotEqual(other.get('rows') and other['rows'][0].get('name'), '山田')
+
+        exported = size_sheets.export_xlsx(owner, None, _sample_payload())
+        self.assertEqual(exported[0], 200)
+        code, roundtrip = size_sheets.import_preview(owner, None, {'file': _b64(exported[1])})
+        self.assertEqual(code, 200, roundtrip)
+        self.assertTrue(any(row.get('strike') for row in roundtrip['rows']))
+
+        logo_blob = _xlsx_with_drawing(exported[1], kind='pic', excel_row=3)
+        code, logo = size_sheets.import_preview(owner, None, {'file': _b64(logo_blob)})
+        self.assertEqual(code, 200, logo)
+        # 元の横線行以外は、ロゴだけでは取り消し線にしない
+        strike_rows = [i for i, row in enumerate(logo['rows']) if row.get('strike')]
+        original_strikes = [i for i, row in enumerate(roundtrip['rows']) if row.get('strike')]
+        self.assertEqual(strike_rows, original_strikes)
+
+        huge = _rewrite_sheet_xml(
+            blob,
+            lambda xml: xml.replace(
+                '</worksheet>',
+                '<mergeCells count="1"><mergeCell ref="A1:XFD2"/></mergeCells></worksheet>',
+            ),
+        )
+        code, too_wide = size_sheets.import_preview(owner, None, {'file': _b64(huge)})
+        self.assertEqual(code, 400)
+        self.assertIn('列数', too_wide['error'])
+
+        tall = _rewrite_sheet_xml(
+            blob,
+            lambda xml: xml.replace(
+                '</worksheet>',
+                '<mergeCells count="1"><mergeCell ref="A1:B600"/></mergeCells></worksheet>',
+            ),
+        )
+        code, too_tall = size_sheets.import_preview(owner, None, {'file': _b64(tall)})
+        self.assertEqual(code, 400)
+        self.assertIn('行数', too_tall['error'])
+
+        many = ''.join(f'<mergeCell ref="A{i}:B{i}"/>' for i in range(1, 5002))
+        crowded = _rewrite_sheet_xml(
+            blob,
+            lambda xml: xml.replace(
+                '</worksheet>',
+                f'<mergeCells count="5001">{many}</mergeCells></worksheet>',
+            ),
+        )
+        code, too_many = size_sheets.import_preview(owner, None, {'file': _b64(crowded)})
+        self.assertEqual(code, 400)
+        self.assertIn('結合セル', too_many['error'])
+
+    def test_broken_zip_and_xml_return_400(self):
+        owner = _handler('owner')
+        bad_xml = io.BytesIO()
+        with zipfile.ZipFile(bad_xml, 'w') as zf:
+            zf.writestr('xl/workbook.xml', '<workbook><not-closed>')
+            zf.writestr('xl/_rels/workbook.xml.rels', '<Relationships></Relationships>')
+        code, broken_xml = size_sheets.import_preview(owner, None, {'file': _b64(bad_xml.getvalue())})
+        self.assertEqual(code, 400)
+        self.assertTrue(broken_xml['error'])
+
+        good = _custom_xlsx()
+        corrupted = _corrupt_deflate_payload(good, 'xl/workbook.xml')
+        code, broken_zip = size_sheets.import_preview(owner, None, {'file': _b64(corrupted)})
+        self.assertEqual(code, 400)
+        self.assertTrue(broken_zip['error'])
+
+        prepared = size_sheets.prepare_import_save(owner, {'file': _b64(good), 'title': '準備'})
+        self.assertEqual(prepared[0], 200, prepared)
+        self.assertNotIn('id', prepared[1])
 
     def test_syntax_and_jsdom(self):
         r = subprocess.run(['node', '--check', str(ROOT / 'size-sheets.js')], capture_output=True, text=True)
