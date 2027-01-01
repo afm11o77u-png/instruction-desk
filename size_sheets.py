@@ -6,7 +6,10 @@ import io
 import json
 import posixpath
 import re
+import sqlite3
+import time
 import unicodedata
+import uuid
 import zipfile
 import zlib
 from datetime import datetime
@@ -21,6 +24,7 @@ MAX_IMPORT_B64 = 11_000_000
 MAX_IMPORT_ROWS = MAX_ROWS + 50
 MAX_IMPORT_COLS = 200
 MAX_IMPORT_MERGES = 5000
+MAX_IMPORT_MERGE_AREA = 20000
 MAX_TITLE = 120
 MAX_CUSTOMER = 100
 MAX_DEPARTMENT = 100
@@ -61,6 +65,7 @@ def schema(c):
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             title TEXT NOT NULL,
             customer TEXT NOT NULL DEFAULT '',
+            site TEXT NOT NULL DEFAULT '',
             products_json TEXT NOT NULL DEFAULT '[]',
             rows_json TEXT NOT NULL DEFAULT '[]',
             created_at TEXT NOT NULL DEFAULT '',
@@ -84,6 +89,99 @@ def schema(c):
     c.execute(
         'CREATE INDEX IF NOT EXISTS size_sheet_logs_sheet_id ON size_sheet_logs(sheet_id, id DESC)'
     )
+    _ensure_site_column(c)
+    c.execute(
+        '''CREATE TABLE IF NOT EXISTS size_sheet_meta (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL DEFAULT ''
+        )'''
+    )
+
+
+def _table_columns(c, table):
+    return {row[1] for row in c.execute(f'PRAGMA table_info({table})')}
+
+
+def _ensure_site_column(c):
+    cols = _table_columns(c, 'size_sheets')
+    if 'site' not in cols:
+        c.execute("ALTER TABLE size_sheets ADD COLUMN site TEXT NOT NULL DEFAULT ''")
+
+
+def _new_row_id():
+    return uuid.uuid4().hex
+
+
+def migrate_row_ids(c):
+    """古い行へ安定した rowId を一度だけ付ける。読み取り処理からは呼ばない。"""
+    c.execute(
+        '''CREATE TABLE IF NOT EXISTS size_sheet_meta (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL DEFAULT ''
+        )'''
+    )
+    done = c.execute("SELECT value FROM size_sheet_meta WHERE key='row_ids_migrated'").fetchone()
+    if done and str(done[0] if not isinstance(done, sqlite3.Row) else done['value']) == '1':
+        return
+    started = False
+    last_error = None
+    if not getattr(c, 'in_transaction', False):
+        for _attempt in range(8):
+            try:
+                c.execute('BEGIN IMMEDIATE')
+                started = True
+                last_error = None
+                break
+            except sqlite3.OperationalError as exc:
+                message = str(exc).lower()
+                if 'locked' not in message and 'busy' not in message:
+                    raise
+                last_error = exc
+                time.sleep(0.05)
+        if not started:
+            raise last_error or sqlite3.OperationalError('database is locked')
+    try:
+        done = c.execute("SELECT value FROM size_sheet_meta WHERE key='row_ids_migrated'").fetchone()
+        if done and str(done[0] if not isinstance(done, sqlite3.Row) else done['value']) == '1':
+            if started:
+                c.commit()
+            return
+        _ensure_row_ids(c)
+        c.execute(
+            "INSERT OR REPLACE INTO size_sheet_meta(key, value) VALUES('row_ids_migrated', '1')"
+        )
+        if started:
+            c.commit()
+    except Exception:
+        if started:
+            c.rollback()
+        raise
+
+
+def _ensure_row_ids(c):
+    rows = c.execute('SELECT id, products_json, rows_json FROM size_sheets').fetchall()
+    for row in rows:
+        raw_rows = _parse_json(row['rows_json'], [])
+        if not isinstance(raw_rows, list):
+            continue
+        seen = set()
+        needs = False
+        for item in raw_rows:
+            if not isinstance(item, dict):
+                continue
+            rid = _clean(item.get('rowId') or item.get('row_id'), 40)
+            if not rid or rid in seen:
+                needs = True
+                break
+            seen.add(rid)
+        if not needs:
+            continue
+        products = _normalize_products(_parse_json(row['products_json'], []))
+        normalized = _normalize_rows(raw_rows, len(products), assign_ids=True)
+        c.execute(
+            'UPDATE size_sheets SET rows_json=? WHERE id=?',
+            (json.dumps(normalized, ensure_ascii=False), row['id']),
+        )
 
 
 def _clean(val, limit=MAX_TEXT) -> str:
@@ -111,10 +209,11 @@ def _normalize_products(raw) -> list[str]:
     return out
 
 
-def _normalize_rows(raw, product_count: int) -> list[dict]:
+def _normalize_rows(raw, product_count: int, assign_ids=True) -> list[dict]:
     out = []
     if not isinstance(raw, list):
         return out
+    seen = set()
     for entry in raw[:MAX_ROWS]:
         if not isinstance(entry, dict):
             continue
@@ -132,6 +231,11 @@ def _normalize_rows(raw, product_count: int) -> list[dict]:
                 qtys.append(_clean(qtys_raw[i] if i < len(qtys_raw) else '', 20))
         else:
             qtys = [''] * product_count
+        row_id = _clean(entry.get('rowId') or entry.get('row_id'), 40)
+        if assign_ids:
+            if not row_id or row_id in seen:
+                row_id = _new_row_id()
+            seen.add(row_id)
         row = {
             'customer': _clean(entry.get('customer'), 100),
             'department': _clean(entry.get('department'), 100),
@@ -143,6 +247,8 @@ def _normalize_rows(raw, product_count: int) -> list[dict]:
             'note': _clean(entry.get('note'), 200),
             'strike': _row_has_strike(entry),
         }
+        if row_id:
+            row['rowId'] = row_id
         out.append(row)
     return out
 
@@ -435,6 +541,8 @@ def diff_sheet_snapshots(before, after):
         changes.append(_change('シート名', before.get('title') or '', after.get('title') or ''))
     if (before.get('customer') or '') != (after.get('customer') or ''):
         changes.append(_change('顧客名', before.get('customer') or '', after.get('customer') or ''))
+    if (before.get('site') or '') != (after.get('site') or ''):
+        changes.append(_change('拠点', before.get('site') or '', after.get('site') or ''))
     bp = list(before.get('products') or [])
     ap = list(after.get('products') or [])
     for i in range(max(len(bp), len(ap))):
@@ -464,16 +572,22 @@ def diff_sheet_snapshots(before, after):
 def _snapshot_from_row(row):
     products = _normalize_products(_parse_json(row['products_json'], []))
     rows = _trim_trailing_empty(_normalize_rows(_parse_json(row['rows_json'], []), len(products)))
+    site = ''
+    try:
+        site = row['site'] or ''
+    except (KeyError, IndexError):
+        site = ''
     return {
         'title': row['title'] or '',
         'customer': row['customer'] or '',
+        'site': site,
         'products': products,
         'rows': rows,
     }
 
 
 def _empty_snapshot():
-    return {'title': '', 'customer': '', 'products': [], 'rows': []}
+    return {'title': '', 'customer': '', 'site': '', 'products': [], 'rows': []}
 
 
 def _trim_logs(c):
@@ -539,7 +653,7 @@ def list_sheets(handler, c):
         return blocked
     schema(c)
     rows = c.execute(
-        'SELECT id, title, customer, products_json, rows_json, updated_at, updated_by '
+        'SELECT id, title, customer, site, products_json, rows_json, updated_at, updated_by '
         'FROM size_sheets ORDER BY updated_at DESC, id DESC'
     ).fetchall()
     result = []
@@ -551,6 +665,7 @@ def list_sheets(handler, c):
             'id': r['id'],
             'title': r['title'],
             'customer': r['customer'],
+            'site': r['site'] if 'site' in r.keys() else '',
             'productCount': len(prods) if isinstance(prods, list) else 0,
             'rowCount': filled,
             'updatedAt': r['updated_at'],
@@ -573,6 +688,7 @@ def get_sheet(handler, c, sheet_id: int):
         'id': r['id'],
         'title': r['title'],
         'customer': r['customer'],
+        'site': (r['site'] if 'site' in r.keys() else '') or '',
         'products': products,
         'rows': rows,
         'createdAt': r['created_at'],
@@ -599,11 +715,12 @@ def save_sheet(handler, c, d):
             if row['customer']:
                 customer = row['customer']
                 break
+    site = _clean(d.get('site'), 100)
     now = datetime.now().isoformat(timespec='seconds')
     actor = _clean(handler.user['name'] or handler.user['login'], 80)
     pj = json.dumps(products, ensure_ascii=False)
     rj = json.dumps(rows, ensure_ascii=False)
-    after = {'title': title, 'customer': customer, 'products': products, 'rows': rows}
+    after = {'title': title, 'customer': customer, 'site': site, 'products': products, 'rows': rows}
     sid = d.get('id')
     if sid:
         try:
@@ -616,8 +733,8 @@ def save_sheet(handler, c, d):
         before = _snapshot_from_row(exists)
         changes = diff_sheet_snapshots(before, after)
         c.execute(
-            'UPDATE size_sheets SET title=?, customer=?, products_json=?, rows_json=?, updated_at=?, updated_by=? WHERE id=?',
-            (title, customer, pj, rj, now, actor, sid),
+            'UPDATE size_sheets SET title=?, customer=?, site=?, products_json=?, rows_json=?, updated_at=?, updated_by=? WHERE id=?',
+            (title, customer, site, pj, rj, now, actor, sid),
         )
         if changes:
             _append_log(
@@ -631,9 +748,9 @@ def save_sheet(handler, c, d):
             )
     else:
         cur = c.execute(
-            'INSERT INTO size_sheets(title, customer, products_json, rows_json, created_at, updated_at, updated_by) '
-            'VALUES(?,?,?,?,?,?,?)',
-            (title, customer, pj, rj, now, now, actor),
+            'INSERT INTO size_sheets(title, customer, site, products_json, rows_json, created_at, updated_at, updated_by) '
+            'VALUES(?,?,?,?,?,?,?,?)',
+            (title, customer, site, pj, rj, now, now, actor),
         )
         sid = cur.lastrowid
         _append_log(
@@ -670,6 +787,8 @@ def delete_sheet(handler, c, d):
     ]
     if snap['customer']:
         changes.insert(1, _change('顧客名', snap['customer'], ''))
+    if snap.get('site'):
+        changes.insert(2 if snap['customer'] else 1, _change('拠点', snap['site'], ''))
     c.execute('DELETE FROM size_sheets WHERE id=?', (sid,))
     _append_log(
         c,
@@ -716,6 +835,8 @@ def export_xlsx(handler, c, d):
     from openpyxl.utils import get_column_letter
 
     title = _clean(d.get('title'), 120) or 'サイズ表'
+    customer = _clean(d.get('customer'), 100)
+    site = _clean(d.get('site'), 100)
     products = _normalize_products(d.get('products'))
     rows = _trim_trailing_empty(_normalize_rows(d.get('rows'), len(products)))
 
@@ -732,7 +853,12 @@ def export_xlsx(handler, c, d):
     # タイトル行
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=ncols)
     filled_count = sum(1 for r in rows if _is_filled_row(r))
-    tcell = ws.cell(1, 1, f'{title}（{filled_count}名）')
+    head_bits = [f'{title}（{filled_count}名）']
+    if customer:
+        head_bits.append(f'顧客：{customer}')
+    if site:
+        head_bits.append(f'拠点：{site}')
+    tcell = ws.cell(1, 1, '　'.join(head_bits))
     tcell.font = Font(name='Yu Gothic', size=13, bold=True, color='184E2C')
     tcell.alignment = Alignment(vertical='center', horizontal='left')
     ws.row_dimensions[1].height = 24
@@ -1163,8 +1289,10 @@ def _read_xlsx_sheet(book, sheet_path: str, strings, formats):
         row, col = _row_index(ref), _col_index(ref)
         if row < 1 or col < 1:
             continue
-        _check_import_extent(row, col)
         text, bad = _xlsx_cell_value(cell, strings)
+        if not text and not bad:
+            continue
+        _check_import_extent(row, col)
         cells[(row, col)] = text
         style_idx = cell.get('s')
         if style_idx not in (None, ''):
@@ -1183,12 +1311,17 @@ def _read_xlsx_sheet(book, sheet_path: str, strings, formats):
     if len(merge_nodes) > MAX_IMPORT_MERGES:
         raise ValueError(f'Excelの結合セルは{MAX_IMPORT_MERGES}件までです。')
     parsed_merges = []
+    merge_area = 0
     for merge in merge_nodes:
         parsed = _parse_merge_ref(merge.get('ref') or '')
         if not parsed:
             continue
         r1, c1, r2, c2 = parsed
-        _check_import_extent(r2, c2)
+        merge_area += max(0, r2 - r1 + 1) * max(0, c2 - c1 + 1)
+        if merge_area > MAX_IMPORT_MERGE_AREA:
+            raise ValueError(f'Excelの結合セルの合計は{MAX_IMPORT_MERGE_AREA}マスまでです。')
+        if (r1, c1) in cells:
+            _check_import_extent(r2, c2)
         parsed_merges.append(parsed)
     for r1, c1, r2, c2 in parsed_merges:
         origin = cells.get((r1, c1), '')
@@ -1436,6 +1569,25 @@ def _split_size_qty(raw: str):
     return text, '', False
 
 
+def _split_export_title_cell(text: str):
+    raw = _nfkc(text)
+    customer = ''
+    site = ''
+    m_site = re.search(r'(?:^|[　\s])拠点\s*[:：]\s*(.+)$', raw)
+    if m_site:
+        site = m_site.group(1).strip()
+        raw = raw[:m_site.start()].strip()
+    m_cust = re.search(r'(?:^|[　\s])(?:顧客名|顧客)\s*[:：]\s*(.+)$', raw)
+    if m_cust:
+        customer = m_cust.group(1).strip()
+        raw = raw[:m_cust.start()].strip()
+    title = raw
+    m = _TITLE_COUNT_RE.match(title)
+    if m:
+        title = m.group(1).strip()
+    return title, customer, site
+
+
 def _head_meta(sheet, header_row: int):
     title = ''
     customer = ''
@@ -1445,9 +1597,14 @@ def _head_meta(sheet, header_row: int):
         if not values:
             continue
         first = values[0]
+        split_title, split_customer, split_site = _split_export_title_cell(first)
+        if split_customer and not customer:
+            customer = split_customer
+        if split_site and not site:
+            site = split_site
         m = _TITLE_COUNT_RE.match(first)
-        if m and not title:
-            title = m.group(1).strip()
+        if (m or split_customer or split_site) and not title:
+            title = split_title or (m.group(1).strip() if m else first)
         elif not title and first not in ('サイズ表',):
             labeled = _CUSTOMER_LABEL_RE.match(first)
             if labeled:
@@ -1462,7 +1619,19 @@ def _head_meta(sheet, header_row: int):
                 customer = labeled.group(2).strip()
             if (val.startswith('拠点：') or val.startswith('拠点:')) and not site:
                 site = re.split(r'[:：]', val, 1)[1].strip()
+            split_title, split_customer, split_site = _split_export_title_cell(val)
+            if split_customer and not customer:
+                customer = split_customer
+            if split_site and not site:
+                site = split_site
     if title:
+        split_title, split_customer, split_site = _split_export_title_cell(title)
+        if split_title:
+            title = split_title
+        if split_customer and not customer:
+            customer = split_customer
+        if split_site and not site:
+            site = split_site
         m = _TITLE_COUNT_RE.match(title)
         if m:
             title = m.group(1).strip()
@@ -1659,6 +1828,8 @@ def _build_import_preview(d):
         title = str(d.get('title'))
     if 'customer' in d and d.get('customer') is not None and str(d.get('customer')) != '':
         customer = str(d.get('customer'))
+    if 'site' in d and d.get('site') is not None:
+        site = str(d.get('site'))
     filled = sum(1 for row in rows if _is_filled_row(row))
     limit_error = _over_limit_error(products, rows, title, customer)
     preview_rows = []
@@ -1686,6 +1857,7 @@ def _build_import_preview(d):
         'mapping': mapping,
         'title': title,
         'customer': customer,
+        'site': site,
         'products': products,
         'rows': rows,
         'previewRows': preview_rows,
@@ -1708,8 +1880,6 @@ def _build_import_preview(d):
             {'id': 'qty', 'label': '枚数'},
         ],
     }
-    if site:
-        result['site'] = site
     return result
 
 
@@ -1737,6 +1907,7 @@ def prepare_import_save(handler, d):
         return 400, {'error': str(e)}
     title = _nfkc(d.get('title') if d.get('title') not in (None, '') else preview.get('title'))
     customer = _nfkc(d.get('customer') if 'customer' in d else preview.get('customer'))
+    site = _nfkc(d.get('site') if 'site' in d else preview.get('site'))
     if not title:
         return 400, {'error': 'シート名を入力してください。'}
     limit_error = _over_limit_error(preview.get('products') or [], preview.get('rows') or [], title, customer)
@@ -1750,6 +1921,7 @@ def prepare_import_save(handler, d):
     payload = {
         'title': title,
         'customer': customer,
+        'site': site,
         'products': products,
         'rows': preview.get('rows') or [],
     }

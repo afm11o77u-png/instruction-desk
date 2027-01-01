@@ -135,8 +135,8 @@ async function testListAndStatusAndDialog() {
 
 function testVersion() {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
-  assert.ok(html.includes('/size-sheets.js?v=20270101_ss_import2'))
-  assert.ok(html.includes('/size-sheets.css?v=20270101_ss_import2'))
+  assert.ok(html.includes('/size-sheets.js?v=20270101_ss_batch3'))
+  assert.ok(html.includes('/size-sheets.css?v=20270101_ss_batch2'))
 }
 
 ;(async () => {

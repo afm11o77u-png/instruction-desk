@@ -108,8 +108,8 @@ async function mount() {
 function testVersionAndCss() {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
   const css = fs.readFileSync(path.join(ROOT, 'size-sheets.css'), 'utf8')
-  assert.ok(html.includes('/size-sheets.js?v=20270101_ss_import2'))
-  assert.ok(html.includes('/size-sheets.css?v=20270101_ss_import2'))
+  assert.ok(html.includes('/size-sheets.js?v=20270101_ss_batch3'))
+  assert.ok(html.includes('/size-sheets.css?v=20270101_ss_batch2'))
   assert.ok(css.includes('#sstable tr.ss-leave'))
   assert.ok(css.includes('#sssortedtable tr.ss-leave'))
   assert.ok(css.includes('.ss-print-table tbody tr.ss-leave td'))
