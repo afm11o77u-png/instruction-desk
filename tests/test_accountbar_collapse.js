@@ -305,9 +305,9 @@ async function testPipToggleStillWorks() {
 }
 
 ;(async () => {
-  assert.ok(INDEX.includes('/account.js?v=20270101_account_fold'))
+  assert.ok(INDEX.includes('/account.js?v=20270101_labeldesk_perm'))
   assert.ok(INDEX.includes('/sidebar-cards.css?v=20270102_sidebar_e_white'))
-  assert.ok(ADMIN.includes('/account.js?v=20270101_account_fold'))
+  assert.ok(ADMIN.includes('/account.js?v=20270101_labeldesk_perm'))
   await testStartsClosedAndToggles()
   await testRestoresOpenState()
   await testOtherPageDoesNotCollapse()

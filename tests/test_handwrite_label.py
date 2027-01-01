@@ -16,8 +16,8 @@ STYLE = (ROOT / 'style.css').read_text(encoding='utf-8')
 class HandwriteLabelWiringTest(unittest.TestCase):
     def test_module_loaded_and_served(self):
         self.assertIn('src="/handwrite_label.js"', INDEX)
-        self.assertLess(INDEX.index('src="/handwrite_label.js"'), INDEX.index('src="/app.js"'))
-        self.assertLess(INDEX.index('src="/handwrite_label.js"'), INDEX.index('src="/sheet.js"'))
+        self.assertLess(INDEX.index('src="/handwrite_label.js"'), INDEX.index('src="/app.js'))
+        self.assertLess(INDEX.index('src="/handwrite_label.js"'), INDEX.index('src="/sheet.js'))
         self.assertIn("'/handwrite_label.js':'handwrite_label.js'", SERVER)
 
     def test_label_desk_has_handwrite_mode_beside_fixed(self):
@@ -79,9 +79,11 @@ class HandwriteLabelWiringTest(unittest.TestCase):
         self.assertGreater(path.stat().st_size, 1000)
 
     def test_preview_guides(self):
-        self.assertIn('ヘッダーとフッター', INDEX)
-        self.assertIn('部数は1部', INDEX)
-        self.assertIn('アプリから強制解除はできません', INDEX)
+        self.assertNotIn('印刷するとき：Chrome／Edge', INDEX)
+        self.assertNotIn('ヘッダーとフッター', INDEX)
+        self.assertIn('ヘッダーとフッター', SHEET)
+        self.assertIn('部数は1部', SHEET)
+        self.assertIn('アプリから強制解除はできません', SHEET)
 
 
 class HandwriteLabelUnitTest(unittest.TestCase):

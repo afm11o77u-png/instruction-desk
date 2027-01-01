@@ -2264,6 +2264,40 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if path in ('/api/templates','/api/templates/admin'):
             with connect() as c: result=templates.handle(self,c,path)
             return self.reply(*result)
+        if path == '/api/address-labels/web-barcode':
+            if self.user['role'] not in ('owner', 'floor', 'floor2', 'floor3'):
+                return self.reply(403, {'error': 'バーコードで宛名を作成する権限がありません。'})
+            from urllib.parse import parse_qs, urlparse
+            import unicodedata
+            raw = parse_qs(urlparse(self.path).query).get('code', [''])[0]
+            code = unicodedata.normalize('NFKC', str(raw or ''))
+            for ch in '\u2010\u2011\u2012\u2013\u2014\u2015\u2212\u30fc\uff0d\uff70':
+                code = code.replace(ch, '-')
+            code = code.strip().lstrip('*').rstrip('*').strip()
+            if not code:
+                return self.reply(404, {'error': 'このバーコードの指示書が見つかりません。'})
+            found = None
+            with connect() as c:
+                for r in c.execute('SELECT * FROM orders ORDER BY id DESC'):
+                    payload = json.loads(r['payload'])
+                    number = order_number(r, payload)
+                    if number and number == code:
+                        found = payload
+                        found_number = number
+                        break
+            if not found:
+                return self.reply(404, {'error': 'このバーコードの指示書が見つかりません。'})
+            # 現場2・現場3は指示書一覧を見られないが、宛名バーコードと同じ権限で宛名項目だけ返す。
+            if self.user['role'] not in ('floor2', 'floor3') and not can_access(self.user, found):
+                return self.reply(404, {'error': 'このバーコードの指示書が見つかりません。'})
+            return self.reply(200, {
+                'found': True,
+                'customer': found.get('customer', '') or '',
+                'department': found.get('department', '') or '',
+                'management': found.get('management', '') or '',
+                'employee': found.get('employee', '') or '',
+                'number': found_number,
+            })
         if path == '/api/address-labels/barcode':
             if self.user['role'] not in ('owner', 'floor', 'floor2', 'floor3'):
                 return self.reply(403, {'error': 'バーコードで宛名を作成する権限がありません。'})
