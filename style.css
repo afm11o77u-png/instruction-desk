@@ -1007,15 +1007,15 @@ body > aside .nav {font-weight:600}
 #markopsnav .legacy-nav summary:hover,
 #markopsnav .legacy-nav summary:focus-visible { background: #275844; }
 
-body.personal-formats-page > aside,
 body.personal-formats-page > main > :not(#personalformats) { display: none; }
-body.personal-formats-page > main { width: 100%; max-width: none; margin: 0; padding: 0; }
+body.personal-formats-page > main { max-width: none; padding: 0; min-width: 0; }
 #personalformats[hidden] { display: none; }
-#personalformats { min-height: 100vh; }
+#personalformats { min-height: 100vh; min-width: 0; }
 #personalformats > .formats-heading {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
   padding: 14px clamp(12px, 3vw, 36px);
   border-bottom: 1px solid #cbded3;
@@ -1079,7 +1079,7 @@ body.personal-formats-page > main { width: 100%; max-width: none; margin: 0; pad
 .formatpane[hidden] { display: none; }
 .formatpanes.is-split .formatpane { border: 1px solid #cbded3; border-radius: 8px; padding: 8px; }
 #formatsplit[aria-pressed="true"] { background: #e6f2ea; border-color: #246449; }
-@media (max-width: 640px) {
+@media (max-width: 900px) {
   .formatpanes.is-split { grid-template-columns: minmax(0, 1fr); }
 }
 

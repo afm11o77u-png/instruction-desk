@@ -141,7 +141,7 @@ function pick(document, kind, index, optionId) {
 
 ;(async () => {
   assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_browser_history3'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20261231_sales_desk2'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_rental_embed_bar'))
   assert.ok(HTML_RAW.includes('id="transfer-process"'))
   assert.ok(HTML_RAW.includes('異動処理'))
   const processAt = HTML_RAW.indexOf('id="transfer-process"')

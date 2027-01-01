@@ -900,7 +900,7 @@ class DepartmentImportTest(unittest.TestCase):
         self.assertIn('id="legacy-dept-contract-file"', html)
         self.assertIn('id="legacy-dept-preview"', html)
         self.assertIn('/rental/app.js?v=20261231_browser_history3', html)
-        self.assertIn('/rental/style.css?v=20261231_sales_desk2', html)
+        self.assertIn('/rental/style.css?v=20270101_rental_embed_bar', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertIn('legacy_department_import_preview', app)
         self.assertIn('確認して部署を取り込む', app)

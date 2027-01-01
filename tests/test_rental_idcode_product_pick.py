@@ -10,7 +10,7 @@ HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_idcode_product_pick.js'
 VERSION = '20261212_idcode_pick_target'
-STYLE_VERSION = '20261231_sales_desk2'
+STYLE_VERSION = '20270101_rental_embed_bar'
 APP_VERSION = '20261231_browser_history3'
 
 

@@ -51,7 +51,7 @@ class SidebarUiTweaksTest(unittest.TestCase):
         self.assertIn('日常業務', aside)
         self.assertIn('シフト準備', aside)
         self.assertIn('body>aside .workspace-back{margin-bottom:0}', STYLE)
-        self.assertIn('style.css?v=20270101_desk_groups', INDEX)
+        self.assertIn('style.css?v=20270101_formats_sidebar', INDEX)
 
     def test_customer_data_uses_page_scroll(self):
         self.assertIn('.data-admin-scroll{max-height:none;overflow:visible;', WEB_CSS)
