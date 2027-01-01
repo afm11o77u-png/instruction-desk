@@ -312,11 +312,11 @@ async function boot(search, { canWrite = true, payload } = {}) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_invoice_confirm'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_barcode_transfer_move'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_invoice_page'))
   assert.ok(HTML_RAW.includes('>料金・請求</a>'))
   const menu = HTML_RAW.split('id="customer-nav"')[1].split('</div>')[0]
-  assert.ok(menu.indexOf('異動一覧') < menu.indexOf('>料金・請求</a>'))
+  assert.ok(menu.indexOf('異動処理') < menu.indexOf('>料金・請求</a>'))
   assert.ok(CSS.includes('.rental-fees-toolbar'))
   assert.ok(!HTML_RAW.includes('id="rental-fees-wearer-pick"'))
   assert.ok(!HTML_RAW.includes('data-rental-fee-pick'))

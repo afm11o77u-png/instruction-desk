@@ -247,7 +247,7 @@ async function boot(search, { canWrite = true } = {}) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_invoice_confirm'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_barcode_transfer_move'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_invoice_page'))
   assert.ok(!HTML_RAW.includes('所有区分'))
   assert.ok(!APP.includes('所有区分'))

@@ -182,14 +182,15 @@ function pressEscape(page) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_invoice_confirm'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_barcode_transfer_move'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_invoice_page'))
   assert.ok(HTML_RAW.includes('id="transfer-process"'))
   assert.ok(HTML_RAW.includes('異動処理'))
   const processAt = HTML_RAW.indexOf('id="transfer-process"')
+  const barcodeAt = HTML_RAW.indexOf('id="barcode-transfer-panel"')
   const tabsAt = HTML_RAW.indexOf('id="transfer-kind-tabs"')
   const listAt = HTML_RAW.indexOf('id="transfer-list-rows"')
-  assert.ok(processAt >= 0 && tabsAt > processAt && listAt > tabsAt)
+  assert.ok(processAt >= 0 && barcodeAt > processAt && tabsAt > barcodeAt && listAt > tabsAt)
 
   const noCustomer = await boot('/rental/transfers')
   assert.strictEqual(noCustomer.$('#transfer-process').hidden, false)
