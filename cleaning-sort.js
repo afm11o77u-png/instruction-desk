@@ -518,7 +518,7 @@
       + '<td>' + esc(row.product_name || '—') + '</td>'
       + '<td>' + esc(row.size || '—') + '</td>'
       + '<td class="cs-history-action">'
-      + (outboundDeletable(row) ? '<button type="button" data-cancel-id="' + esc(row.id) + '">削除</button>' : '')
+      + (outboundDeletable(row) ? '<button type="button" data-cancel-id="' + esc(row.id) + '">出荷取消</button>' : '')
       + '</td>'
       + '</tr>'
     )).join('');
@@ -1072,7 +1072,7 @@
           return;
         }
         const button = event.target.closest('[data-cancel-id]');
-        if (button) cancelRecord(button, 'この出荷記録を削除しますか？');
+        if (button) cancelRecord(button, 'この出荷を取り消しますか？');
       });
     }
 
