@@ -16,7 +16,7 @@ APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 CSS = (ROOT / 'rental_management' / 'style.css').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_barcode_return_steps_dom.js'
 APP_VERSION = '20270101_transfer_process'
-STYLE_VERSION = '20270101_transfer_process'
+STYLE_VERSION = '20270101_ui_fonts'
 
 
 def _ensure_jsdom() -> None:

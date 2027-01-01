@@ -1362,3 +1362,5 @@ body.sidebar-collapsed>main{margin-left:52px}
 #placementeditorcanvas{display:block;max-width:100%;height:auto;background:#fff;cursor:crosshair;touch-action:none}
 #placementeditorerror{color:#a23928;padding:0 16px}
 #placementeditorerror:empty{display:none}
+
+@media screen{:root{font-family:var(--font-ui,"Yu Gothic UI",Meiryo,sans-serif)}button{font-weight:500}body > aside{font-family:var(--font-ui,"Yu Gothic UI",Meiryo,sans-serif)}body > aside .nav{font-weight:500}}

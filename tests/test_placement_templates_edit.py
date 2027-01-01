@@ -90,8 +90,8 @@ class PlacementTemplateFilesTest(unittest.TestCase):
         self.assertIn('保存していない内容を破棄して閉じますか？', JS)
         self.assertIn('別の画像に差し替えますか？', JS)
         ga = (ROOT / 'general-admin.html').read_text(encoding='utf-8')
-        self.assertIn('/style.css?v=20270101_placement_edit2', INDEX)
-        self.assertIn('/style.css?v=20270101_placement_edit2', ga)
+        self.assertIn('/style.css?v=20270101_ui_fonts2', INDEX)
+        self.assertIn('/style.css?v=20270101_ui_fonts2', ga)
 
 
 class PlacementSchemaEditTest(unittest.TestCase):

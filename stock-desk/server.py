@@ -1020,6 +1020,41 @@ def make_handler(db_path, mode):
                 else:
                     self.send(result[0], result[1])
                 return
+            if parsed.path == '/fonts.css' or parsed.path.startswith('/fonts/'):
+                desk_root = ROOT.parent
+                if parsed.path == '/fonts.css':
+                    path = (desk_root / 'fonts.css').resolve()
+                    kind = 'text/css; charset=utf-8'
+                    cache = 'no-store'
+                    if 'v=' in (parsed.query or ''):
+                        cache = 'public, max-age=31536000, immutable'
+                else:
+                    rel = parsed.path[len('/fonts/'):]
+                    if not rel or '/' in rel or rel in ('.', '..') or '..' in rel:
+                        self.send(404, {'error': '見つかりません。'})
+                        return
+                    font_root = (desk_root / 'fonts').resolve()
+                    path = (font_root / rel).resolve()
+                    if font_root not in path.parents and path != font_root:
+                        self.send(404, {'error': '見つかりません。'})
+                        return
+                    kinds = {'.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8'}
+                    kind = kinds.get(path.suffix.lower())
+                    if not kind:
+                        self.send(404, {'error': '見つかりません。'})
+                        return
+                    cache = 'public, max-age=31536000, immutable' if path.suffix.lower() == '.woff2' else 'no-store'
+                if not path.is_file():
+                    self.send(404, {'error': '見つかりません。'})
+                    return
+                data = path.read_bytes()
+                self.send_response(200)
+                self.send_header('Content-Type', kind)
+                self.send_header('Content-Length', str(len(data)))
+                self.send_header('Cache-Control', cache)
+                self.end_headers()
+                self.wfile.write(data)
+                return
             name = 'index.html' if parsed.path == '/' else parsed.path.lstrip('/')
             path = (STATIC / name).resolve()
             if STATIC.resolve() not in path.parents and path != STATIC.resolve():

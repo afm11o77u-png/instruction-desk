@@ -220,3 +220,5 @@ button.cs-confirm:disabled,#cs-confirm:disabled{background:#ddd8d0;border-color:
   body.cs-outbound .cs-split{grid-template-columns:1fr}
   .cs-pane-scan{border-right:0;border-bottom:1px solid #cfc8bc}
 }
+
+@media screen{body{font-family:var(--font-ui,"Yu Gothic UI",Meiryo,sans-serif)}}

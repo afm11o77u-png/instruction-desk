@@ -37,7 +37,7 @@ class SidebarFloatSourceTest(unittest.TestCase):
         self.assertIn("'/desk-sidebar-float.css'", server)
         self.assertIn('/desk-sidebar-float.js?v=20270101_sidebar_pip3', index)
         self.assertIn('/desk-sidebar-float.css?v=20270101_sidebar_pip1', index)
-        self.assertIn('/sidebar-cards.css?v=20270101_sidebar_card_mint', index)
+        self.assertIn('/sidebar-cards.css?v=20270101_ui_fonts', index)
         estimates = (ROOT / 'estimates.html').read_text(encoding='utf-8')
         admin = (ROOT / 'general-admin.html').read_text(encoding='utf-8')
         self.assertIn('/desk-sidebar-float.js?v=20270101_sidebar_pip3', estimates)

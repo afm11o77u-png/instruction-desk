@@ -158,3 +158,5 @@ body.hide-cost .cost-col{display:none!important}
   .ep-note-box{border:1px solid #666;padding:7px 10px;min-height:46px;font-size:8.5pt;white-space:pre-wrap;line-height:1.45}
   .ep-note-title{font-weight:700;margin-bottom:3px;font-size:8.5pt}
 }
+
+@media screen{html,body{font-family:var(--font-ui,"Yu Gothic UI",Meiryo,sans-serif)}}

@@ -1427,3 +1427,5 @@ table.customer-reference-table th:nth-child(2),table.customer-reference-table td
 table.customer-reference-table th:nth-child(3),table.customer-reference-table td:nth-child(3){width:16%}
 table.customer-reference-table th:nth-child(4),table.customer-reference-table td:nth-child(4){width:14%}
 table.customer-reference-table th:nth-child(5),table.customer-reference-table td:nth-child(5){width:26%}
+
+@media screen{:root{font-family:var(--font-ui,"Yu Gothic UI",Meiryo,sans-serif)}button{font-weight:500}}

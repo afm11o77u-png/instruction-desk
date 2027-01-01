@@ -16,3 +16,4 @@ div.homecard{cursor:default;background:#fff;border:1px solid #c0ced3;border-radi
 .mergequeue table{border-collapse:collapse;font-size:.9rem}
 .mergequeue th,.mergequeue td{border:1px solid #ddd;padding:3px 8px;text-align:left}
 .mergequeue .num{text-align:right}
+@media screen{:root{font-family:var(--font-ui,"Yu Gothic UI",Meiryo,sans-serif)}pre{font-family:var(--font-ui,"Yu Gothic UI",Meiryo,sans-serif)}}

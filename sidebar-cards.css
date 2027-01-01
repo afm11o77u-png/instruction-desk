@@ -642,3 +642,4 @@ body.sidebar-pip-host > aside {
     display: none !important;
   }
 }
+@media screen{body > aside{font-family:var(--font-ui,"Yu Gothic UI",Meiryo,sans-serif)}}

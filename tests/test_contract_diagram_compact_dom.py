@@ -45,7 +45,7 @@ class ContractDiagramCompactDomTest(unittest.TestCase):
         self.assertIn('#contract-diagram{max-height:800px', css)
         self.assertIn('minmax(110px,1fr)', css)
         html = (ROOT / 'request-web.html').read_text(encoding='utf-8')
-        self.assertIn('request-web.css?v=20261231_sidebar_ui', html)
+        self.assertIn('request-web.css?v=20270101_ui_fonts', html)
         self.assertIn('request-web.js?v=20261231_import_contract_changes', html)
 
 

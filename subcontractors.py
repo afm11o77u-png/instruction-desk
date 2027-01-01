@@ -459,6 +459,7 @@ FACTORY_ASSET_PATHS = {
     '/favicon.png',
     '/workspace-config.js',
     '/local-terms.js',
+    '/fonts.css',
 }
 FACTORY_API_GET = {
     '/api/me',
@@ -495,13 +496,22 @@ FACTORY_AUTH_PATHS = {
 }
 
 
+def factory_font_file(path):
+    if not path.startswith('/fonts/') or not path.endswith('.woff2'):
+        return False
+    name = path[len('/fonts/'):]
+    return bool(name) and '/' not in name and name not in ('.', '..') and '..' not in name
+
+
 def factory_path_allowed(path, method='GET', must_change=False):
     if path in FACTORY_AUTH_PATHS or path in FACTORY_ASSET_PATHS:
+        return True
+    if method == 'GET' and factory_font_file(path):
         return True
     if path in ('/api/me', '/api/logout', '/api/password'):
         return True
     if must_change:
-        return path in ('/', '/account.js', '/account.css', '/style.css', '/api/me', '/api/password', '/api/logout')
+        return path in ('/', '/account.js', '/account.css', '/style.css', '/fonts.css', '/api/me', '/api/password', '/api/logout') or (method == 'GET' and factory_font_file(path))
     if method == 'GET':
         return path in FACTORY_PAGE_PATHS or path in FACTORY_API_GET
     return path in FACTORY_API_POST

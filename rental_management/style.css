@@ -442,3 +442,5 @@ th.sort-head[aria-sort="descending"]::after{content:" ▼";font-size:10px}
 .transfer-process-contract-options label{flex-direction:row;align-items:center;gap:8px}
 #transfer-process-error:empty{display:none}
 @media(max-width:760px){.transfer-process-row{grid-template-columns:1fr}}
+
+@media screen{body{font-family:var(--font-ui,"Yu Gothic UI",Meiryo,sans-serif)}}
