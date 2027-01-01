@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_barcode_factory_status_dom.js'
-APP_VERSION = '20270101_barcode_transfer_move'
+APP_VERSION = '20270101_fees_site_dept'
 ID_HEADERS = list(idcode.REQUIRED_HEADERS)
 STATUS_NAMES = {
     '0': '履歴無し',

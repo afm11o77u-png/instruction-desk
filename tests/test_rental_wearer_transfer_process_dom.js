@@ -182,7 +182,7 @@ function pressEscape(page) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_barcode_transfer_move'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_fees_site_dept'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_invoice_page'))
   assert.ok(HTML_RAW.includes('id="transfer-process"'))
   assert.ok(HTML_RAW.includes('異動処理'))

@@ -161,7 +161,7 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_barcode_transfer_move'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_fees_site_dept'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_invoice_page'))
   const menu = HTML_RAW.split('id="customer-nav"')[1].split('</div>')[0]
   assert.ok(menu.includes('料金・請求'))
@@ -175,7 +175,14 @@ async function boot(search) {
   assert.strictEqual(empty.$('#customer-empty').hidden, false)
   assert.strictEqual(empty.$('#delivery-view').hidden, true)
 
-  const page = await boot('/rental/data-view?customer_id=1&month=2026-12')
+  const waiting = await boot('/rental/data-view?customer_id=1&month=2026-12')
+  assert.strictEqual(waiting.$('#customer-empty').hidden, true)
+  assert.strictEqual(waiting.$('#delivery-view').hidden, false)
+  assert.ok(waiting.$('#rental-fees-need-site').textContent.includes('拠点を選んでください'))
+  assert.ok(!waiting.state.calls.some((u) => String(u).includes('/api/rental/delivery_view?')))
+  assert.ok(!waiting.state.calls.some((u) => String(u).includes('/api/rental/rental_fees?')))
+
+  const page = await boot('/rental/data-view?customer_id=1&month=2026-12&site_id=all')
   assert.strictEqual(page.$('#customer-empty').hidden, true)
   assert.strictEqual(page.$('#delivery-view').hidden, false)
   assert.strictEqual(page.$('#home').hidden, true)
@@ -185,7 +192,7 @@ async function boot(search) {
   assert.ok(page.$('#delivery-view-rows').textContent.includes('白衣'))
   assert.ok(page.$('#delivery-view-rows').textContent.includes('日別合計'))
   assert.ok(!page.$('#delivery-view-rows').textContent.includes('個人合計'))
-  assert.ok(page.state.calls.some((u) => String(u).includes('/api/rental/delivery_view?') && String(u).includes('month=2026-12')))
+  assert.ok(page.state.calls.some((u) => String(u).includes('/api/rental/delivery_view?') && String(u).includes('month=2026-12') && String(u).includes('site_id=all')))
 
   page.$('[data-delivery-view="person"]').click()
   await settle()
@@ -217,7 +224,7 @@ async function boot(search) {
     await settle()
   }
 
-  const fromFees = await boot('/rental/data-view?customer_id=1&month=2026-12&service_type=CL')
+  const fromFees = await boot('/rental/data-view?customer_id=1&month=2026-12&service_type=CL&site_id=all')
   assert.strictEqual(fromFees.$('[data-delivery-service="CL"]').getAttribute('aria-pressed'), 'true')
   assert.ok(fromFees.state.calls.some((u) => String(u).includes('service_type=CL')))
   fromFees.$('[data-delivery-service="all"]').click()
@@ -228,11 +235,11 @@ async function boot(search) {
   await settle()
   assert.strictEqual(fromFees.$('[data-delivery-service="リース"]').getAttribute('aria-pressed'), 'true')
 
-  const fees = await boot('/rental/rental-fees?customer_id=1')
+  const fees = await boot('/rental/rental-fees?customer_id=1&site_id=site-a')
   fees.$('#rental-fees-month').value = '2026-11'
   fees.$('#rental-fees-month').dispatchEvent(new fees.window.Event('change'))
   await settle()
-  assert.ok(fees.state.calls.some((u) => String(u).includes('/api/rental/delivery_view?') && String(u).includes('month=2026-11')))
+  assert.ok(fees.state.calls.some((u) => String(u).includes('/api/rental/delivery_view?') && String(u).includes('month=2026-11') && String(u).includes('site_id=site-a')))
 
   console.log('ok')
 })().catch((err) => {

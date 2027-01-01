@@ -215,6 +215,31 @@
         <div id="rental-fees-customers-bar" class="rental-fees-customers-bar" hidden>
           <button type="button" id="rental-fees-customers-btn">顧客確認</button>
         </div>
+        <section id="rental-fees-customers" hidden>
+          <div class="section-title">
+            <div>
+              <h2>顧客確認</h2>
+            </div>
+          </div>
+          <div class="rental-fees-toolbar">
+            <label>対象月
+              <input id="rental-fees-customers-month" type="month">
+            </label>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>会社名</th>
+                  <th>締め日</th>
+                  <th>請求</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="rental-fees-customers-rows"></tbody>
+            </table>
+          </div>
+        </section>
         <div id="customer-empty" class="customer-empty">
           <h2>顧客を選択してください</h2>
           <p class="muted">左メニューの「選択中の顧客」か、下のボタンから選べます。</p>
@@ -239,18 +264,25 @@
             </div>
           </div>
           <div class="rental-fees-toolbar">
+            <div id="rental-fees-site-wrap" class="structure-category-wrap">
+              <button type="button" id="rental-fees-site-btn" class="structure-category-btn" aria-haspopup="listbox" aria-expanded="false">拠点：選んでください ▾</button>
+              <div id="rental-fees-site-pop" class="structure-category-pop" hidden>
+                <input id="rental-fees-site-search" type="search" placeholder="拠点を検索" autocomplete="off">
+                <div id="rental-fees-site-options" role="listbox" aria-label="拠点一覧"></div>
+              </div>
+            </div>
+            <div id="rental-fees-department-wrap" class="structure-category-wrap">
+              <button type="button" id="rental-fees-department-btn" class="structure-category-btn" aria-haspopup="listbox" aria-expanded="false">部署：すべて ▾</button>
+              <div id="rental-fees-department-pop" class="structure-category-pop" hidden>
+                <input id="rental-fees-department-search" type="search" placeholder="部署を検索" autocomplete="off">
+                <div id="rental-fees-department-options" role="listbox" aria-label="部署一覧"></div>
+              </div>
+            </div>
             <div class="delivery-view-toggle" id="rental-fees-kind" role="group" aria-label="区分">
               <button type="button" data-rental-fee-kind="all" data-delivery-service="all" aria-pressed="false">すべて</button>
               <button type="button" data-rental-fee-kind="レンタル" data-delivery-service="レンタル" aria-pressed="true">レンタル</button>
               <button type="button" data-rental-fee-kind="リース" data-delivery-service="リース" aria-pressed="false">リース</button>
               <button type="button" data-rental-fee-kind="CL" data-delivery-service="CL" aria-pressed="false">CL</button>
-            </div>
-            <div id="rental-fees-site-wrap" class="structure-category-wrap">
-              <button type="button" id="rental-fees-site-btn" class="structure-category-btn" aria-haspopup="listbox" aria-expanded="false">拠点：すべて ▾</button>
-              <div id="rental-fees-site-pop" class="structure-category-pop" hidden>
-                <input id="rental-fees-site-search" type="search" placeholder="拠点を検索" autocomplete="off">
-                <div id="rental-fees-site-options" role="listbox" aria-label="拠点一覧"></div>
-              </div>
             </div>
             <label>対象月
               <input id="rental-fees-month" type="month">
@@ -262,6 +294,7 @@
               </select>
             </label>
           </div>
+          <p id="rental-fees-need-site" class="muted">拠点を選んでください</p>
           <div id="rental-fees-monthly" class="table-wrap">
             <table>
               <thead>
@@ -495,31 +528,6 @@
           </div>
         </section>
         </div>
-        <section id="rental-fees-customers" hidden>
-          <div class="section-title">
-            <div>
-              <h2>顧客確認</h2>
-            </div>
-          </div>
-          <div class="rental-fees-toolbar">
-            <label>対象月
-              <input id="rental-fees-customers-month" type="month">
-            </label>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>会社名</th>
-                  <th>締め日</th>
-                  <th>請求</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody id="rental-fees-customers-rows"></tbody>
-            </table>
-          </div>
-        </section>
       </section>
 
       <section id="exchange-pending-panel" class="uniforms-panel" hidden>
@@ -903,7 +911,7 @@
   <script src="/barcode-label.js?v=20261222_sync_wearer_contracts"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
   <script src="/desk-history.js?v=20261231_browser_history3"></script>
-  <script src="/rental/app.js?v=20270101_barcode_transfer_move"></script>
+  <script src="/rental/app.js?v=20270101_fees_site_dept"></script>
   <script src="/size-sheet-barcode-issue.js?v=20270101_ss_batch4"></script>
   <script src="/workspace-switcher.js?v=20270101_sidebar_pip2"></script>
   <script src="/view-as-banner.js"></script>

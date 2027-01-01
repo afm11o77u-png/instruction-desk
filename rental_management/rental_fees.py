@@ -14,6 +14,8 @@ CLEANING_UNSET_LABEL = '単価未設定'
 EMPTY_DEPARTMENT = '部署未設定'
 SITE_ALL = 'all'
 SITE_UNASSIGNED = '__unassigned__'
+DEPARTMENT_ALL = 'all'
+DEPARTMENT_EMPTY = '__empty__'
 FEE_SERVICE_TYPES = ('レンタル', 'リース')
 KIND_RENTAL = 'レンタル'
 KIND_LEASE = 'リース'
@@ -409,6 +411,61 @@ def wearer_matches_site(wearer, site_id):
     return current == site_id
 
 
+def parse_department(value):
+    raw = '' if value is None else str(value).strip()
+    if not raw or raw in (DEPARTMENT_ALL, 'すべて'):
+        return ''
+    if len(raw) > 200:
+        raise ValueError('部署を確認してください。')
+    return raw
+
+
+def _department_key(name):
+    text_name = str(name or '').strip()
+    if not text_name or text_name == EMPTY_DEPARTMENT:
+        return ''
+    return text_name
+
+
+def matches_department(name, wanted):
+    if not wanted:
+        return True
+    current = _department_key(name)
+    if wanted in (DEPARTMENT_EMPTY, EMPTY_DEPARTMENT, '未設定'):
+        return not current
+    return current == wanted
+
+
+def department_choices(names):
+    found = []
+    seen = set()
+    unassigned = 0
+    for name in names:
+        key = _department_key(name)
+        if not key:
+            unassigned += 1
+            continue
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append(key)
+    found.sort()
+    return found, unassigned
+
+
+def _merge_department_names(parts):
+    names = []
+    seen = set()
+    for part in parts:
+        for name in part.get('departments') or []:
+            if name in seen:
+                continue
+            seen.add(name)
+            names.append(name)
+    names.sort()
+    return names
+
+
 def _site_unassigned_count(wearers):
     return sum(1 for wearer in wearers if not str(wearer.get('site_id') or '').strip())
 
@@ -629,7 +686,7 @@ def _matches_cleaning_site(item_site, wanted):
     return current == wanted
 
 
-def cleaning_fee_rows(sort_path, rental_path, data, customer_id, month, kind, site_id):
+def cleaning_fee_rows(sort_path, rental_path, data, customer_id, month, kind, site_id, department=''):
     from rental_management.delivery_view import collect_delivery_items
     items, _month_days = collect_delivery_items(
         sort_path, rental_path, customer_id, month, slim=True,
@@ -637,7 +694,9 @@ def cleaning_fee_rows(sort_path, rental_path, data, customer_id, month, kind, si
     wanted = KIND_LEASE if kind == KIND_LEASE else KIND_CL
     matched = [item for item in items if item.get('service_type') == wanted]
     site_unassigned = sum(1 for item in matched if not str(item.get('site_id') or '').strip())
-    filtered = [item for item in matched if _matches_cleaning_site(item.get('site_id'), site_id)]
+    site_filtered = [item for item in matched if _matches_cleaning_site(item.get('site_id'), site_id)]
+    departments, department_unassigned = department_choices(item.get('department') for item in site_filtered)
+    filtered = [item for item in site_filtered if matches_department(item.get('department'), department)]
     prices_by_ref = _cleaning_price_maps(data)
     fallback = _fallback_cleaning_prices(data, customer_id, kind)
     name_keys = {}
@@ -665,10 +724,12 @@ def cleaning_fee_rows(sort_path, rental_path, data, customer_id, month, kind, si
         unset_count=unset_count,
         subtotal=subtotal,
         site_unassigned=site_unassigned,
+        departments=departments,
+        department_unassigned=department_unassigned,
     )
 
 
-def _monthly_fees_payload(path, data, customer_id, month, site_id, kind):
+def _monthly_fees_payload(path, data, customer_id, month, site_id, kind, department=''):
     month_start, month_end, month_day_count = month_bounds(month)
     service_types = monthly_service_types(kind)
     with connection(path) as c:
@@ -682,13 +743,13 @@ def _monthly_fees_payload(path, data, customer_id, month, site_id, kind):
         contract_departments = _contract_departments(c, data, customer_id)
         wearers = _load_wearers(c, customer_id)
         site_unassigned = _site_unassigned_count(wearers)
-        people = []
+        site_people = []
         for wearer in wearers:
             if not is_eligible_wearer(wearer, month_start, month_end, kind):
                 continue
             if not wearer_matches_site(wearer, site_id):
                 continue
-            people.append(_person_payload(
+            site_people.append(_person_payload(
                 wearer,
                 month_start=month_start,
                 month_end=month_end,
@@ -698,22 +759,38 @@ def _monthly_fees_payload(path, data, customer_id, month, site_id, kind):
                 period_map=period_map,
                 kind=kind,
             ))
+        departments, department_unassigned = department_choices(person.get('department') for person in site_people)
+        people = [person for person in site_people if matches_department(person.get('department'), department)]
 
     groups = {}
     for person in people:
-        department = person['department']
+        dept_name = person['department']
         for contract_id in person['rental_contract_ids']:
-            key = (department, contract_id)
+            key = (dept_name, contract_id)
             groups.setdefault(key, []).append(person)
 
-    used_contracts = {contract_id for _, contract_id in groups}
+    used_contracts = {
+        contract_id
+        for person in site_people
+        for contract_id in person['rental_contract_ids']
+    }
     if not site_id:
+        unused_departments = []
         for contract in contracts:
             cid = int(contract['id'])
             if cid in used_contracts:
                 continue
-            department = _department_label(contract_departments.get(cid))
-            groups.setdefault((department, cid), [])
+            dept_name = _department_label(contract_departments.get(cid))
+            unused_departments.append(dept_name)
+            if not matches_department(dept_name, department):
+                continue
+            groups.setdefault((dept_name, cid), [])
+        extra, extra_unassigned = department_choices(unused_departments)
+        for name in extra:
+            if name not in departments:
+                departments.append(name)
+        departments.sort()
+        department_unassigned += extra_unassigned
 
     rows = []
     billed_ids = set()
@@ -754,6 +831,8 @@ def _monthly_fees_payload(path, data, customer_id, month, site_id, kind):
         divisor=divisor_key,
         divisor_days=divisor,
         site_unassigned=site_unassigned,
+        departments=departments,
+        department_unassigned=department_unassigned,
         rows=rows,
         people=people,
         subtotal=tax_base,
@@ -764,6 +843,7 @@ def rental_fees_state(path, data, params, sort_path=None):
     customer_id = scope(data, int(params.get('customer_id')))
     month = parse_month(params.get('month'))
     site_id = parse_site_id(params.get('site_id'))
+    department = parse_department(params.get('department'))
     kind = parse_kind(params.get('kind') or params.get('service_type'))
     if kind == KIND_ALL:
         return rental_fees_all_state(path, data, params, sort_path=sort_path)
@@ -773,17 +853,31 @@ def rental_fees_state(path, data, params, sort_path=None):
         divisor=DIVISOR_MONTH_DAYS,
         divisor_days=month_bounds(month)[2],
         site_unassigned=0,
+        departments=[],
+        department_unassigned=0,
         rows=[],
         people=[],
         subtotal=0,
     )
     if kind in (KIND_RENTAL, KIND_LEASE):
-        monthly = _monthly_fees_payload(path, data, customer_id, month, site_id, kind)
-    cleaning = dict(rows=[], quantity=0, unset_count=0, subtotal=0, site_unassigned=0)
+        monthly = _monthly_fees_payload(path, data, customer_id, month, site_id, kind, department)
+    cleaning = dict(
+        rows=[], quantity=0, unset_count=0, subtotal=0, site_unassigned=0,
+        departments=[], department_unassigned=0,
+    )
     if kind in (KIND_LEASE, KIND_CL):
         cleaning = cleaning_fee_rows(
-            _sort_db_path(path, sort_path), path, data, customer_id, month, kind, site_id,
+            _sort_db_path(path, sort_path), path, data, customer_id, month, kind, site_id, department,
         )
+    departments = list(monthly.get('departments') or [])
+    for name in cleaning.get('departments') or []:
+        if name not in departments:
+            departments.append(name)
+    departments.sort()
+    department_unassigned = max(
+        int(monthly.get('department_unassigned') or 0),
+        int(cleaning.get('department_unassigned') or 0),
+    )
     monthly_subtotal = int(monthly['subtotal'] or 0)
     cleaning_subtotal = int(cleaning['subtotal'] or 0)
     tax_base = monthly_subtotal + cleaning_subtotal
@@ -802,6 +896,9 @@ def rental_fees_state(path, data, params, sort_path=None):
         divisor_days=monthly['divisor_days'],
         site_id=site_id or SITE_ALL,
         site_unassigned=site_unassigned,
+        department=department or DEPARTMENT_ALL,
+        departments=departments,
+        department_unassigned=department_unassigned,
         rows=monthly['rows'],
         people=monthly['people'],
         monthly_subtotal=monthly_subtotal,
@@ -836,6 +933,9 @@ def rental_fees_all_state(path, data, params, sort_path=None):
         divisor_days=first['divisor_days'],
         site_id=first['site_id'],
         site_unassigned=max(int(part.get('site_unassigned') or 0) for part in parts),
+        department=first.get('department') or DEPARTMENT_ALL,
+        departments=_merge_department_names(parts),
+        department_unassigned=max(int(part.get('department_unassigned') or 0) for part in parts),
         rows=[row for part in parts for row in (part.get('rows') or [])],
         people=[person for part in parts for person in (part.get('people') or [])],
         monthly_subtotal=monthly_subtotal,
@@ -1034,6 +1134,7 @@ def save_rental_fees(path, data, user, body, sort_path=None):
     month = parse_month(body.get('month'))
     state = rental_fees_state(path, data, dict(
         customer_id=customer_id, month=month, site_id=body.get('site_id'),
+        department=body.get('department'),
         kind=body.get('kind') or body.get('service_type'),
     ), sort_path=sort_path)
     state['saved_at'] = now

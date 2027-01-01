@@ -119,7 +119,7 @@ function makeFetch(state) {
       return {
         ok: true,
         json: async () => ({
-          customers, products: [], handles: [], sites: [], presets: [],
+          customers, products: [], handles: [], sites: [{ id: 'site-a', customer_id: 1, name: '本店' }], presets: [],
           common_contracts: [], sharedContracts: true, canWrite: true,
           canImport: false, user: { name: 'テスト' },
         }),
@@ -166,7 +166,7 @@ async function boot(search) {
 ;(async () => {
   assert.ok(HTML_RAW.includes('>料金・請求</a>'))
   assert.ok(HTML_RAW.includes('data-rental-fee-kind="レンタル"'))
-  const page = await boot('/rental/rental-fees?customer_id=1')
+  const page = await boot('/rental/rental-fees?customer_id=1&site_id=all')
   assert.strictEqual(page.document.title, '料金・請求 | 指示書デスク')
   assert.ok(page.$('#rental-fees-rows').textContent.includes('夏レンタル'))
   assert.strictEqual(page.$('#rental-fees-cleaning').hidden, true)
@@ -205,7 +205,7 @@ async function boot(search) {
   assert.strictEqual(page.document.querySelector('[data-rental-fee-kind="リース"]').getAttribute('aria-pressed'), 'true')
   assert.ok(page.$('#rental-fees-rows').textContent.includes('春リース'))
 
-  const opened = await boot('/rental/rental-fees?customer_id=1&kind=CL')
+  const opened = await boot('/rental/rental-fees?customer_id=1&kind=CL&site_id=all')
   assert.strictEqual(opened.document.querySelector('[data-rental-fee-kind="CL"]').getAttribute('aria-pressed'), 'true')
   assert.ok(opened.state.calls.some((u) => String(u).includes('kind=CL')))
   opened.document.querySelector('[data-rental-fee-kind="レンタル"]').click()

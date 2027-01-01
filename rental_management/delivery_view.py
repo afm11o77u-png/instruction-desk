@@ -12,6 +12,8 @@ SERVICE_UNKNOWN = '区分不明'
 SERVICES = ('レンタル', 'リース', 'CL')
 SITE_ALL = 'all'
 SITE_UNASSIGNED = '__unassigned__'
+DEPARTMENT_ALL = 'all'
+DEPARTMENT_EMPTY = '__empty__'
 EMPTY_DEPARTMENT = '部署未設定'
 EMPTY_PRODUCT = '商品未設定'
 EMPTY_WEARER = '着用者なし'
@@ -72,6 +74,15 @@ def parse_site_id(value):
         return ''
     if len(raw) > 200:
         raise ValueError('拠点を確認してください。')
+    return raw
+
+
+def parse_department(value):
+    raw = '' if value is None else str(value).strip()
+    if not raw or raw in (DEPARTMENT_ALL, 'すべて'):
+        return ''
+    if len(raw) > 200:
+        raise ValueError('部署を確認してください。')
     return raw
 
 
@@ -257,6 +268,39 @@ def _matches_site(site_id, wanted):
     return current == wanted
 
 
+def _department_key(name):
+    text_name = _text(name)
+    if not text_name or text_name == EMPTY_DEPARTMENT:
+        return ''
+    return text_name
+
+
+def _matches_department(name, wanted):
+    if not wanted:
+        return True
+    current = _department_key(name)
+    if wanted in (DEPARTMENT_EMPTY, EMPTY_DEPARTMENT, '未設定'):
+        return not current
+    return current == wanted
+
+
+def _department_choices(items):
+    found = []
+    seen = set()
+    unassigned = 0
+    for item in items:
+        key = _department_key(item.get('department'))
+        if not key:
+            unassigned += 1
+            continue
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append(key)
+    found.sort()
+    return found, unassigned
+
+
 def _matches_service(category, wanted):
     if wanted == SERVICE_ALL:
         return True
@@ -282,7 +326,7 @@ def _confirmed_outbound_slim_rows(sort_conn, customer_id, month_start, month_end
     end = month_end.isoformat()
     try:
         rows = sort_conn.execute(
-            'SELECT r.id, r.barcode, r.product_name, r.site_id, c.delivery_date '
+            'SELECT r.id, r.barcode, r.product_name, r.site_id, r.department, c.delivery_date '
             'FROM records r '
             'JOIN confirmations c ON c.id=r.confirmation_id '
             'WHERE r.direction=? AND r.cancelled=0 AND r.confirmed=1 '
@@ -305,7 +349,7 @@ def _load_loans_for_cleaning(rental_conn, unit_ids):
         chunk = ids[i:i + 400]
         placeholders = ','.join('?' for _ in chunk)
         rows = rental_conn.execute(
-            'SELECT l.id, l.unit_id, l.issued_date, l.returned_date, k.service_type, k.source_ref, w.site_id '
+            'SELECT l.id, l.unit_id, l.issued_date, l.returned_date, k.service_type, k.source_ref, w.site_id, w.department '
             'FROM loans l '
             'LEFT JOIN contracts k ON k.id=l.contract_id '
             'LEFT JOIN wearers w ON w.id=l.wearer_id '
@@ -378,10 +422,16 @@ def collect_delivery_items(sort_path, rental_path, customer_id, month, *, slim=F
                 except (TypeError, ValueError):
                     customer_product_id = None
             source_ref = _text(loan.get('source_ref')) if loan else ''
+            department = _text(_row_get(row, 'department'))
+            if not department and loan:
+                department = _text(loan.get('department'))
+            if not department:
+                department = EMPTY_DEPARTMENT
             if slim:
                 items.append(dict(
                     product_name=product_name,
                     site_id=site_id,
+                    department=department,
                     service_type=category,
                     customer_product_id=customer_product_id,
                     source_ref=source_ref,
@@ -391,11 +441,6 @@ def collect_delivery_items(sort_path, rental_path, customer_id, month, *, slim=F
             wearer_name = _text(loan.get('wearer_name')) if loan else ''
             if not wearer_name:
                 wearer_name = _text(_row_get(row, 'wearer_name')) or EMPTY_WEARER
-            department = _text(_row_get(row, 'department'))
-            if not department and loan:
-                department = _text(loan.get('department'))
-            if not department:
-                department = EMPTY_DEPARTMENT
             items.append(dict(
                 record_id=int(_row_get(row, 'id')),
                 barcode=barcode,
@@ -480,13 +525,16 @@ def delivery_view_state(sort_path, rental_path, data, params):
     customer_id = scope(data, int(params.get('customer_id')))
     month = parse_month(params.get('month'))
     site_id = parse_site_id(params.get('site_id'))
+    department = parse_department(params.get('department'))
     service_type = parse_service_type(params.get('service_type'))
     items, month_days = collect_delivery_items(
         sort_path, rental_path, customer_id, month,
     )
     service_filtered = [item for item in items if _matches_service(item['service_type'], service_type)]
     site_unassigned = sum(1 for item in service_filtered if not _text(item.get('site_id')))
-    filtered = [item for item in service_filtered if _matches_site(item['site_id'], site_id)]
+    site_filtered = [item for item in service_filtered if _matches_site(item['site_id'], site_id)]
+    departments, department_unassigned = _department_choices(site_filtered)
+    filtered = [item for item in site_filtered if _matches_department(item.get('department'), department)]
     product_rows, person_groups, daily, grand_total = _build_views(filtered, month_days)
     month_start, month_end, _ = month_bounds(month)
     payload = dict(
@@ -503,6 +551,9 @@ def delivery_view_state(sort_path, rental_path, data, params):
         ),
         service_type=service_type,
         site_unassigned=site_unassigned,
+        department=department or DEPARTMENT_ALL,
+        departments=departments,
+        department_unassigned=department_unassigned,
         product_rows=product_rows,
         person_groups=person_groups,
         daily_totals=daily,
@@ -633,6 +684,8 @@ def delivery_view_xlsx(sort_path, rental_path, data, params):
         bits.append(payload['service_type'])
     if payload['site_id'] != SITE_ALL:
         bits.append(payload['site_name'])
+    if payload.get('department') and payload.get('department') != DEPARTMENT_ALL:
+        bits.append('部署未設定' if payload['department'] == DEPARTMENT_EMPTY else payload['department'])
     if bits:
         ws.cell(2, 2, ' / '.join(bits)).font = name_font
 

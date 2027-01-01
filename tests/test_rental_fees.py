@@ -429,6 +429,35 @@ class RentalFeesServiceTest(unittest.TestCase):
         self.assertEqual(saved['rows'][0]['monthly_fee'], 12000)
         self.assertEqual(saved['subtotal'], 12000)
 
+    def test_department_filter_limits_people_and_lists_site_departments(self):
+        self.data['sites'] = [
+            dict(id='site-a', customer_id=1, name='本店'),
+            dict(id='site-b', customer_id=1, name='札幌店'),
+        ]
+        rental = self.contract('夏レンタル')
+        self.wearer('本店営業', 'A1', [rental], site_id='site-a', department='営業部', service_start_date='2026-01-01')
+        self.wearer('本店総務', 'A2', [rental], site_id='site-a', department='総務部', service_start_date='2026-01-01')
+        self.wearer('札幌経理', 'B1', [rental], site_id='site-b', department='経理部', service_start_date='2026-01-01')
+        fees.save_rental_fees(self.path, self.data, self.owner, dict(
+            action='save_contract_fee', customer_id=1, contract_id=rental, monthly_fee=10000, month='2026-12',
+        ))
+
+        home = fees.rental_fees_state(self.path, self.data, dict(
+            customer_id=1, month='2026-12', site_id='site-a',
+        ))
+        self.assertEqual(set(home['departments']), {'営業部', '総務部'})
+        self.assertNotIn('経理部', home['departments'])
+        self.assertEqual({row['name'] for row in home['people']}, {'本店営業', '本店総務'})
+
+        sales = fees.rental_fees_state(self.path, self.data, dict(
+            customer_id=1, month='2026-12', site_id='site-a', department='営業部',
+        ))
+        self.assertEqual(sales['department'], '営業部')
+        self.assertEqual({row['name'] for row in sales['people']}, {'本店営業'})
+        self.assertEqual({row['department'] for row in sales['rows']}, {'営業部'})
+        self.assertEqual(sales['subtotal'], 10000)
+        self.assertEqual(set(sales['departments']), {'営業部', '総務部'})
+
     def test_lease_fee_save_prorate_and_cl_rejected(self):
         rental = self.contract('夏レンタル')
         lease = self.contract('リース契約', 'リース')

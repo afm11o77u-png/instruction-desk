@@ -234,6 +234,29 @@ class DeliveryViewCalcTest(unittest.TestCase):
         with self.assertRaises(PermissionError):
             view.delivery_view_state(self.sort, self.path, self.data, dict(customer_id=99, month='2026-12'))
 
+    def test_department_filter_is_applied_on_server(self):
+        home = self.setup_unit('DV2101', '本店営業', 'H1', site_id='site-a', department='営業部')
+        office = self.setup_unit('DV2102', '本店総務', 'H2', site_id='site-a', department='総務部')
+        branch = self.setup_unit('DV2103', '支店経理', 'H3', site_id='site-b', department='経理部')
+        conf = self.add_confirmation('2026-12-05')
+        self.add_record(barcode=home['barcode'], delivery_date='2026-12-05', confirmation_id=conf, site_id='site-a', department='営業部')
+        self.add_record(
+            barcode=office['barcode'], delivery_date='2026-12-05', confirmation_id=conf,
+            site_id='site-a', wearer_name='本店総務', department='総務部',
+        )
+        self.add_record(
+            barcode=branch['barcode'], delivery_date='2026-12-05', confirmation_id=conf,
+            site_id='site-b', wearer_name='支店経理', department='経理部',
+        )
+        home_all = self.state(site_id='site-a')
+        self.assertEqual(home_all['grand_total'], 2)
+        self.assertEqual(set(home_all['departments']), {'営業部', '総務部'})
+        sales = self.state(site_id='site-a', department='営業部')
+        self.assertEqual(sales['department'], '営業部')
+        self.assertEqual(sales['grand_total'], 1)
+        self.assertEqual(sales['person_groups'][0]['department'], '営業部')
+        self.assertEqual(set(sales['departments']), {'営業部', '総務部'})
+
     def test_excel_export_uses_openpyxl_layout(self):
         item = self.setup_unit('DV3001', '着用者A', 'A1')
         conf = self.add_confirmation('2026-12-08')
