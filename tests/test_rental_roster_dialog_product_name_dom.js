@@ -228,7 +228,7 @@ function assertNameOnly(text, expected) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20261231_browser_history3'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_transfer_process'))
   assert.ok(APP.includes('function uniformListProductName'))
   assert.ok(APP.includes('loanProductSortName'))
 

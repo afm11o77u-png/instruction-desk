@@ -226,6 +226,40 @@ class WearerTransferProcessTest(unittest.TestCase):
                      to_department='総務部', contract_mode='carry'),
             ], user=self.warehouse)
 
+    def test_process_state_includes_current_site_and_department(self):
+        placed = self.seed('本店太郎', 'S1', site_id='site-a', department='営業部')
+        other = self.seed('札幌花子', 'S2', site_id='site-b', department='総務部')
+        unset = self.save(dict(
+            entity='wearer', customer_id=1, employee_code='S3', name='未設定次郎',
+            status='在籍', contract_ids=[placed['contract']], site_id='', department='',
+        ))['id']
+        state = move.wearer_transfer_process_state(
+            self.path, self.data, self.owner, dict(customer_id='1'), desk=self.f.c,
+        )
+        by_id = {row['id']: row for row in state['wearers']}
+        self.assertEqual(by_id[placed['wearer']]['site_id'], 'site-a')
+        self.assertEqual(by_id[placed['wearer']]['site_name'], '本店')
+        self.assertEqual(by_id[placed['wearer']]['department'], '営業部')
+        self.assertEqual(by_id[other['wearer']]['site_id'], 'site-b')
+        self.assertEqual(by_id[other['wearer']]['site_name'], '札幌店')
+        self.assertEqual(by_id[other['wearer']]['department'], '総務部')
+        self.assertEqual(by_id[unset]['site_id'], '')
+        self.assertEqual(by_id[unset]['site_name'], '')
+        self.assertEqual(by_id[unset]['department'], '')
+        warehouse_state = move.wearer_transfer_process_state(
+            self.path, self.data, self.warehouse, dict(customer_id='1'), desk=self.f.c,
+        )
+        self.assertTrue(warehouse_state['ok'])
+        self.assertEqual(
+            {row['id'] for row in warehouse_state['wearers']},
+            {row['id'] for row in state['wearers']},
+        )
+        floor = dict(id=10, name='現場', role='floor', manage=0, must_change=0)
+        with self.assertRaises(PermissionError):
+            move.wearer_transfer_process_state(
+                self.path, self.data, floor, dict(customer_id='1'), desk=self.f.c,
+            )
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -170,6 +170,9 @@
   let transferProcessPick = null;
   let transferProcessPending = [];
   let transferProcessContractIndex = 0;
+  const TRANSFER_PROCESS_ALL = '__all__';
+  const TRANSFER_PROCESS_NO_SITE = '__no_site__';
+  const TRANSFER_PROCESS_NO_DEPARTMENT = '__no_department__';
   let unitTransferTarget = null;
   let unitTransferWearers = [];
   let unitTransferBatchMode = false;
@@ -4231,6 +4234,10 @@
       wearer_id: '',
       wearer_name: '',
       version: 0,
+      from_site_id: '',
+      from_site_name: 'すべて',
+      from_department: '',
+      from_department_name: 'すべて',
       to_site_id: '',
       to_site_name: '',
       site_provisional: false,
@@ -4240,6 +4247,137 @@
       contract_mode: '',
       contract_ids: [],
       contract_names: '',
+    };
+  }
+
+  function transferProcessWearerSiteId(wearer) {
+    return String(wearer?.site_id || '');
+  }
+
+  function transferProcessWearerSiteName(wearer) {
+    if (!wearer) return '';
+    const named = String(wearer.site_name || '').replace('（仮）', '').trim();
+    if (named) return named;
+    const siteId = transferProcessWearerSiteId(wearer);
+    if (!siteId) return '';
+    const site = (transferProcessState?.sites || []).find((item) => String(item.id) === siteId);
+    return site ? String(site.name || '').replace('（仮）', '') : siteId;
+  }
+
+  function transferProcessWearerDepartment(wearer) {
+    return String(wearer?.department || '').trim();
+  }
+
+  function transferProcessCurrentSiteKey(row) {
+    const key = String(row?.from_site_id || '');
+    return !key || key === TRANSFER_PROCESS_ALL ? '' : key;
+  }
+
+  function transferProcessCurrentDepartmentKey(row) {
+    const key = String(row?.from_department || '');
+    return !key || key === TRANSFER_PROCESS_ALL ? '' : key;
+  }
+
+  function transferProcessWearerMatchesSite(wearer, siteKey) {
+    if (!siteKey) return true;
+    const siteId = transferProcessWearerSiteId(wearer);
+    if (siteKey === TRANSFER_PROCESS_NO_SITE) return !siteId;
+    return siteId === siteKey;
+  }
+
+  function transferProcessWearerMatchesDepartment(wearer, departmentKey) {
+    if (!departmentKey) return true;
+    const department = transferProcessWearerDepartment(wearer);
+    if (departmentKey === TRANSFER_PROCESS_NO_DEPARTMENT) return !department;
+    return department === departmentKey;
+  }
+
+  function transferProcessWearerMatches(row, wearer) {
+    return transferProcessWearerMatchesSite(wearer, transferProcessCurrentSiteKey(row))
+      && transferProcessWearerMatchesDepartment(wearer, transferProcessCurrentDepartmentKey(row));
+  }
+
+  function fillTransferProcessCurrentFromWearer(row, wearer) {
+    if (!row) return;
+    if (!wearer) {
+      row.from_site_id = '';
+      row.from_site_name = 'すべて';
+      row.from_department = '';
+      row.from_department_name = 'すべて';
+      return;
+    }
+    const siteId = transferProcessWearerSiteId(wearer);
+    if (!siteId) {
+      row.from_site_id = TRANSFER_PROCESS_NO_SITE;
+      row.from_site_name = '拠点未設定';
+    } else {
+      row.from_site_id = siteId;
+      row.from_site_name = transferProcessWearerSiteName(wearer) || siteId;
+    }
+    const department = transferProcessWearerDepartment(wearer);
+    if (!department) {
+      row.from_department = TRANSFER_PROCESS_NO_DEPARTMENT;
+      row.from_department_name = '部署なし';
+    } else {
+      row.from_department = department;
+      row.from_department_name = department;
+    }
+  }
+
+  function clearTransferProcessWearer(row) {
+    if (!row) return;
+    row.wearer_id = '';
+    row.wearer_name = '';
+    row.version = 0;
+    row.contract_mode = '';
+    row.contract_ids = [];
+    row.contract_names = '';
+  }
+
+  function transferProcessDepartmentKeysForSite(siteKey) {
+    const keys = new Set();
+    (transferProcessState?.wearers || []).forEach((wearer) => {
+      if (!transferProcessWearerMatchesSite(wearer, siteKey)) return;
+      const department = transferProcessWearerDepartment(wearer);
+      keys.add(department || TRANSFER_PROCESS_NO_DEPARTMENT);
+    });
+    return keys;
+  }
+
+  function syncTransferProcessFilters(row) {
+    if (!row) return;
+    const siteKey = transferProcessCurrentSiteKey(row);
+    const departmentKey = transferProcessCurrentDepartmentKey(row);
+    if (departmentKey && !transferProcessDepartmentKeysForSite(siteKey).has(departmentKey)) {
+      row.from_department = '';
+      row.from_department_name = 'すべて';
+    }
+    if (row.wearer_id) {
+      const wearer = transferProcessWearer(row.wearer_id);
+      if (!wearer || !transferProcessWearerMatches(row, wearer)) clearTransferProcessWearer(row);
+    }
+  }
+
+  function hydrateTransferProcessRow(row) {
+    const next = Object.assign(emptyTransferProcessRow(), row || {});
+    if (next.wearer_id) fillTransferProcessCurrentFromWearer(next, transferProcessWearer(next.wearer_id));
+    return next;
+  }
+
+  function transferProcessPlanRow(row) {
+    return {
+      wearer_id: row.wearer_id || '',
+      wearer_name: row.wearer_name || '',
+      version: row.version || 0,
+      to_site_id: row.to_site_id || '',
+      to_site_name: row.to_site_name || '',
+      site_provisional: !!row.site_provisional,
+      to_department: row.to_department || '',
+      to_department_id: row.to_department_id || '',
+      department_provisional: !!row.department_provisional,
+      contract_mode: row.contract_mode || '',
+      contract_ids: Array.isArray(row.contract_ids) ? row.contract_ids.slice() : [],
+      contract_names: row.contract_names || '',
     };
   }
 
@@ -4271,7 +4409,7 @@
     if (current !== ticket) return;
     transferProcessState = result;
     if (result.plan && Array.isArray(result.plan.rows) && result.plan.rows.length) {
-      transferProcessRows = result.plan.rows.map((row) => Object.assign(emptyTransferProcessRow(), row));
+      transferProcessRows = result.plan.rows.map((row) => hydrateTransferProcessRow(row));
     } else if (!transferProcessRows.length) {
       transferProcessRows = [emptyTransferProcessRow()];
     }
@@ -4294,11 +4432,17 @@
     }
     if (!transferProcessRows.length) transferProcessRows = [emptyTransferProcessRow()];
     box.innerHTML = transferProcessRows.map((row, index) => {
+      const fromSiteLabel = row.from_site_name || 'すべて';
+      const fromDepLabel = row.from_department_name || 'すべて';
       const wearerLabel = row.wearer_name || '着用者';
       const siteLabel = row.to_site_name || '異動先拠点';
       const depLabel = row.to_department || '部署';
       const contractLabel = row.contract_names || '契約';
       return '<div class="transfer-process-row" data-transfer-process-row="' + index + '">'
+        + '<div class="structure-category-wrap"><span class="transfer-process-filter-label">今の拠点</span><button type="button" class="structure-category-btn" data-transfer-process-pick="from_site" data-index="' + index + '">' + esc(fromSiteLabel) + ' ▾</button>'
+        + '<div class="structure-category-pop" data-transfer-process-pop="from_site" data-index="' + index + '" hidden><input type="search" data-transfer-process-search="from_site" placeholder="拠点を検索" autocomplete="off"><div role="listbox" data-transfer-process-options="from_site"></div></div></div>'
+        + '<div class="structure-category-wrap"><span class="transfer-process-filter-label">今の部署</span><button type="button" class="structure-category-btn" data-transfer-process-pick="from_department" data-index="' + index + '">' + esc(fromDepLabel) + ' ▾</button>'
+        + '<div class="structure-category-pop" data-transfer-process-pop="from_department" data-index="' + index + '" hidden><input type="search" data-transfer-process-search="from_department" placeholder="部署を検索" autocomplete="off"><div role="listbox" data-transfer-process-options="from_department"></div></div></div>'
         + '<div class="structure-category-wrap"><button type="button" class="structure-category-btn" data-transfer-process-pick="wearer" data-index="' + index + '">' + esc(wearerLabel) + ' ▾</button>'
         + '<div class="structure-category-pop" data-transfer-process-pop="wearer" data-index="' + index + '" hidden><input type="search" data-transfer-process-search="wearer" placeholder="着用者を検索" autocomplete="off"><div role="listbox" data-transfer-process-options="wearer"></div></div></div>'
         + '<div class="structure-category-wrap"><button type="button" class="structure-category-btn" data-transfer-process-pick="site" data-index="' + index + '">' + esc(siteLabel) + ' ▾</button>'
@@ -4311,26 +4455,69 @@
     }).join('');
   }
 
-  function transferProcessChoices(kind, term) {
+  function transferProcessFilterChoices(choices, term) {
     const q = normalize(term || '');
+    return choices.filter((choice) => !q || normalize(choice.name || '').includes(q));
+  }
+
+  function transferProcessChoices(kind, term, index) {
+    const q = normalize(term || '');
+    const row = transferProcessRows[Number(index)] || emptyTransferProcessRow();
+    if (kind === 'from_site') {
+      const choices = [{ id: TRANSFER_PROCESS_ALL, name: 'すべて' }];
+      const seen = new Set();
+      let hasNoSite = false;
+      (transferProcessState?.wearers || []).forEach((wearer) => {
+        const siteId = transferProcessWearerSiteId(wearer);
+        if (!siteId) {
+          hasNoSite = true;
+          return;
+        }
+        if (seen.has(siteId)) return;
+        seen.add(siteId);
+        choices.push({ id: siteId, name: transferProcessWearerSiteName(wearer) || siteId });
+      });
+      if (hasNoSite) choices.push({ id: TRANSFER_PROCESS_NO_SITE, name: '拠点未設定' });
+      return transferProcessFilterChoices(choices, term);
+    }
+    if (kind === 'from_department') {
+      const choices = [{ id: TRANSFER_PROCESS_ALL, name: 'すべて' }];
+      const seen = new Set();
+      let hasNoDepartment = false;
+      const siteKey = transferProcessCurrentSiteKey(row);
+      (transferProcessState?.wearers || []).forEach((wearer) => {
+        if (!transferProcessWearerMatchesSite(wearer, siteKey)) return;
+        const department = transferProcessWearerDepartment(wearer);
+        if (!department) {
+          hasNoDepartment = true;
+          return;
+        }
+        if (seen.has(department)) return;
+        seen.add(department);
+        choices.push({ id: department, name: department });
+      });
+      if (hasNoDepartment) choices.push({ id: TRANSFER_PROCESS_NO_DEPARTMENT, name: '部署なし' });
+      return transferProcessFilterChoices(choices, term);
+    }
     if (kind === 'wearer') {
       return (transferProcessState?.wearers || [])
-        .filter((row) => !q || normalize((row.name || '') + ' ' + (row.employee_code || '')).includes(q))
-        .map((row) => ({ id: String(row.id), name: row.name || '' }));
+        .filter((wearer) => transferProcessWearerMatches(row, wearer))
+        .filter((wearer) => !q || normalize((wearer.name || '') + ' ' + (wearer.employee_code || '')).includes(q))
+        .map((wearer) => ({ id: String(wearer.id), name: wearer.name || '' }));
     }
     if (kind === 'site') {
       const sites = (transferProcessState?.sites || [])
-        .filter((row) => !q || normalize(row.name || '').includes(q))
-        .map((row) => ({ id: String(row.id), name: row.name || '' }));
-      if (term && !sites.some((row) => normalize(row.name) === normalize(term))) {
+        .filter((item) => !q || normalize(item.name || '').includes(q))
+        .map((item) => ({ id: String(item.id), name: item.name || '' }));
+      if (term && !sites.some((item) => normalize(item.name) === normalize(term))) {
         sites.push({ id: '__new__', name: '「' + term + '」を仮登録' });
       }
       return sites;
     }
     const deps = (transferProcessState?.departments || [])
-      .filter((row) => !q || normalize(row.name || '').includes(q))
-      .map((row) => ({ id: String(row.id || row.name), name: row.name || '' }));
-    if (term && !deps.some((row) => normalize(String(row.name).replace('（仮）', '')) === normalize(term))) {
+      .filter((item) => !q || normalize(item.name || '').includes(q))
+      .map((item) => ({ id: String(item.id || item.name), name: item.name || '' }));
+    if (term && !deps.some((item) => normalize(String(item.name).replace('（仮）', '')) === normalize(term))) {
       deps.push({ id: '__new__', name: '「' + term + '」を仮登録' });
     }
     return deps;
@@ -4340,7 +4527,7 @@
     const pop = document.querySelector('[data-transfer-process-pop="' + kind + '"][data-index="' + index + '"]');
     const box = pop?.querySelector('[data-transfer-process-options="' + kind + '"]');
     if (!box) return;
-    const choices = transferProcessChoices(kind, term);
+    const choices = transferProcessChoices(kind, term, index);
     box.innerHTML = choices.length
       ? choices.map((choice) => '<div role="option" data-transfer-process-option="' + esc(choice.id) + '" data-name="' + esc(choice.name) + '">' + esc(choice.name) + '</div>').join('')
       : '<div class="customer-no-match" role="status">一致する候補がありません</div>';
@@ -4353,7 +4540,31 @@
   function applyTransferProcessChoice(kind, index, id, name) {
     const row = transferProcessRows[index];
     if (!row) return;
-    if (kind === 'wearer') {
+    if (kind === 'from_site') {
+      if (!id || id === TRANSFER_PROCESS_ALL) {
+        row.from_site_id = '';
+        row.from_site_name = 'すべて';
+      } else if (id === TRANSFER_PROCESS_NO_SITE) {
+        row.from_site_id = TRANSFER_PROCESS_NO_SITE;
+        row.from_site_name = '拠点未設定';
+      } else {
+        row.from_site_id = String(id);
+        row.from_site_name = String(name || '').replace('（仮）', '') || String(id);
+      }
+      syncTransferProcessFilters(row);
+    } else if (kind === 'from_department') {
+      if (!id || id === TRANSFER_PROCESS_ALL) {
+        row.from_department = '';
+        row.from_department_name = 'すべて';
+      } else if (id === TRANSFER_PROCESS_NO_DEPARTMENT) {
+        row.from_department = TRANSFER_PROCESS_NO_DEPARTMENT;
+        row.from_department_name = '部署なし';
+      } else {
+        row.from_department = String(name || id);
+        row.from_department_name = String(name || id);
+      }
+      syncTransferProcessFilters(row);
+    } else if (kind === 'wearer') {
       const wearer = transferProcessWearer(id);
       row.wearer_id = wearer ? wearer.id : '';
       row.wearer_name = wearer ? (wearer.name || '') : '';
@@ -4361,6 +4572,7 @@
       row.contract_mode = '';
       row.contract_ids = wearer ? (wearer.contract_ids || []).slice() : [];
       row.contract_names = wearer ? (wearer.contracts || []).map((item) => item.name).join('、') : '';
+      if (wearer) fillTransferProcessCurrentFromWearer(row, wearer);
     } else if (kind === 'site') {
       if (id === '__new__') {
         const typed = String(name || '').replace(/^「/, '').replace(/」を仮登録$/, '');
@@ -4395,7 +4607,9 @@
   function transferProcessPlanPayload() {
     return {
       customer_id: selectedCustomerId,
-      rows: transferProcessRows.filter((row) => row.wearer_id || row.to_site_name || row.to_department),
+      rows: transferProcessRows
+        .filter((row) => row.wearer_id || row.to_site_name || row.to_department)
+        .map((row) => transferProcessPlanRow(row)),
     };
   }
 
@@ -6789,9 +7003,10 @@
     if (pick) {
       const kind = pick.getAttribute('data-transfer-process-pick');
       const index = pick.getAttribute('data-index');
-      closeTransferProcessPops();
       const pop = document.querySelector('[data-transfer-process-pop="' + kind + '"][data-index="' + index + '"]');
-      if (pop) {
+      const wasOpen = !!(pop && !pop.hidden);
+      closeTransferProcessPops();
+      if (pop && !wasOpen) {
         pop.hidden = false;
         const search = pop.querySelector('[data-transfer-process-search]');
         if (search) search.value = '';
@@ -6820,6 +7035,17 @@
       pop.getAttribute('data-index'),
       search.value,
     );
+  });
+  document.addEventListener('click', (e) => {
+    const openPop = document.querySelector('[data-transfer-process-pop]:not([hidden])');
+    if (!openPop) return;
+    if (e.target.closest('[data-transfer-process-pop]') || e.target.closest('[data-transfer-process-pick]')) return;
+    closeTransferProcessPops();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const openPop = document.querySelector('[data-transfer-process-pop]:not([hidden])');
+    if (openPop) closeTransferProcessPops();
   });
   $('#transfer-process-contract-close')?.addEventListener('click', () => {
     $('#transfer-process-contract-dialog')?.close();
