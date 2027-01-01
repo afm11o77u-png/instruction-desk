@@ -161,15 +161,15 @@ async function boot(search, { canWrite = true, payload } = {}) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_barcode_transfer_move'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_fees_site_dept'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_invoice_page'))
   assert.ok(HTML_RAW.includes('id="rental-fees-customers-btn"'))
   assert.ok(HTML_RAW.includes('id="rental-fees-customers"'))
   const workspace = HTML_RAW.split('id="customer-workspace"')[1]
-  const selected = workspace.split('id="customer-selected"')[1]
-  assert.ok(workspace.indexOf('id="rental-fees-customers-btn"') < workspace.indexOf('id="customer-selected"'))
-  assert.ok(selected.indexOf('id="rental-fees"') < selected.indexOf('id="rental-fees-customers"') || HTML_RAW.indexOf('id="customer-selected"') < HTML_RAW.indexOf('id="rental-fees-customers"'))
-  assert.ok(HTML_RAW.indexOf('id="customer-selected"') < HTML_RAW.indexOf('id="rental-fees-customers"'))
+  assert.ok(workspace.indexOf('id="rental-fees-customers-bar"') < workspace.indexOf('id="rental-fees-customers"'))
+  assert.ok(workspace.indexOf('id="rental-fees-customers"') < workspace.indexOf('id="customer-empty"'))
+  assert.ok(workspace.indexOf('id="rental-fees-customers"') < workspace.indexOf('id="customer-selected"'))
+  assert.ok(HTML_RAW.indexOf('id="rental-fees-customers"') < HTML_RAW.indexOf('id="rental-fees"'))
   assert.ok(CSS.includes('.rental-fees-unbilled'))
 
   const empty = await boot('/rental/rental-fees')
@@ -177,9 +177,13 @@ async function boot(search, { canWrite = true, payload } = {}) {
   assert.strictEqual(empty.$('#rental-fees').hidden, true)
   assert.strictEqual(empty.$('#rental-fees-customers-bar').hidden, false)
   assert.strictEqual(empty.$('#rental-fees-customers').hidden, true)
+  assert.strictEqual(empty.$('#rental-fees-customers-bar').nextElementSibling.id, 'rental-fees-customers')
+  let scrolled = 0
+  empty.$('#rental-fees-customers').scrollIntoView = () => { scrolled += 1 }
   empty.$('#rental-fees-customers-btn').click()
   await settle()
   assert.strictEqual(empty.$('#rental-fees-customers').hidden, false)
+  assert.ok(scrolled >= 1)
   assert.strictEqual(empty.$('#rental-fees-customers-month').value, currentMonth())
   const listText = empty.$('#rental-fees-customers-rows').textContent
   assert.ok(listText.includes('甲会社'))
@@ -209,6 +213,16 @@ async function boot(search, { canWrite = true, payload } = {}) {
   empty.$('#rental-fees-customers-btn').click()
   await settle()
   assert.strictEqual(empty.$('#rental-fees-customers').hidden, true)
+
+  const withCustomer = await boot('/rental/rental-fees?customer_id=1')
+  assert.strictEqual(withCustomer.$('#rental-fees').hidden, false)
+  assert.ok(withCustomer.$('#rental-fees-need-site').textContent.includes('拠点を選んでください'))
+  assert.ok(!withCustomer.state.calls.some((c) => String(c.url).startsWith('/api/rental/rental_fees')))
+  withCustomer.$('#rental-fees-customers-btn').click()
+  await settle()
+  assert.strictEqual(withCustomer.$('#rental-fees-customers').hidden, false)
+  assert.ok(withCustomer.$('#rental-fees-customers-rows').textContent.includes('甲会社'))
+  assert.ok(withCustomer.state.calls.some((c) => String(c.url).startsWith('/api/rental/rental_fee_customers')))
 
   const overview = await boot('/rental')
   assert.strictEqual(overview.$('#rental-fees-customers-bar').hidden, true)
