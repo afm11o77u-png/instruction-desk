@@ -1410,7 +1410,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             except ValueError as e:
                 return self.reply(400, {'error': str(e)})
 
-    def serve_rental(self, path, save=False, legacy=False, reset=False, leave=False, transfer=False, unit_transfer=False, unit_transfer_batch=False, rental_fees=False, rental_fee_customers=False, unit_return_batch=False, leave_batch=False, transfer_batch=False, transfer_process=False, transfer_plan=False):
+    def serve_rental(self, path, save=False, legacy=False, reset=False, leave=False, transfer=False, unit_transfer=False, unit_transfer_batch=False, rental_fees=False, rental_fee_customers=False, rental_invoice=False, unit_return_batch=False, leave_batch=False, transfer_batch=False, transfer_process=False, transfer_plan=False):
         with closing(connect()) as c:
             user=self.session_user(c)
             if not user:return self.reply(401, {'error':'ログインしてからレンタル管理を開いてください。'})
@@ -1429,7 +1429,22 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 _embed=(_embed_qs(_embed_url(self.path).query).get('embed') or [''])[0]
                 if _embed != '1':
                     return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': '/?module=info&view=barcode-issue'})
-            _desk_views={'/rental':'rental-home','/rental/wearers':'rental-wearers','/rental/transfers':'rental-transfers','/rental/transfer-schedules':'rental-transfers','/rental/rental-fees':'rental-fees','/rental/data-view':'rental-data'}
+            if path=='/rental/data-view' and not save and not legacy and not reset:
+                from urllib.parse import parse_qs as _dv_qs, urlparse as _dv_url, urlencode as _dv_enc
+                _dq=_dv_qs(_dv_url(self.path).query, keep_blank_values=True)
+                _pairs=[]
+                if (_dq.get('embed') or [''])[0] == '1':
+                    _pairs.append(('embed','1'))
+                else:
+                    _pairs.extend([('module','desk'),('view','rental-fees')])
+                for _k,_vals in _dq.items():
+                    if _k=='embed':
+                        continue
+                    for _v in _vals:
+                        _pairs.append((_k,_v))
+                _loc=('/rental/rental-fees?' if (_dq.get('embed') or [''])[0]=='1' else '/?')+_dv_enc(_pairs)+'#delivery-view'
+                return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': _loc})
+            _desk_views={'/rental':'rental-home','/rental/wearers':'rental-wearers','/rental/transfers':'rental-transfers','/rental/transfer-schedules':'rental-transfers','/rental/rental-fees':'rental-fees','/rental/data-view':'rental-fees'}
             if path in _desk_views and not save and not legacy and not reset:
                 from urllib.parse import parse_qs as _desk_qs, urlparse as _desk_url, urlencode as _desk_enc
                 _dq=_desk_qs(_desk_url(self.path).query, keep_blank_values=True)
@@ -1650,6 +1665,17 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if path=='/api/rental/delivery_view.xlsx':
                     code,blob,ctype,headers=rental_management.delivery_view_xlsx(CLEANING_SORT_DB,RENTAL_DB,data,params)
                     return self.reply(code,blob,ctype,headers)
+                if path=='/api/rental/rental_invoice' and not rental_invoice:
+                    data['canWrite']=bool(rental_management.can_write(user))
+                    return self.reply(200,rental_management.rental_invoice_state(RENTAL_DB,data,params,CLEANING_SORT_DB),headers={'Cache-Control':'no-store'})
+                if rental_invoice:
+                    if not rental_management.can_write(user):return self.reply(403, {'error':'登録・貸与を行う権限がありません。'})
+                    length=int(self.headers.get('Content-Length') or 0)
+                    if not 0<length<=200000:raise ValueError('送信する内容を確認してください。')
+                    body=json.loads(self.rfile.read(length))
+                    if not isinstance(body,dict):raise ValueError('送信する内容を確認してください。')
+                    data['canWrite']=True
+                    return self.reply(200,rental_management.save_rental_invoice(RENTAL_DB,data,user,body,CLEANING_SORT_DB),headers={'Cache-Control':'no-store'})
                 if rental_fees:
                     if not rental_management.can_write(user):return self.reply(403, {'error':'登録・貸与を行う権限がありません。'})
                     length=int(self.headers.get('Content-Length') or 0)
@@ -2034,7 +2060,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             return self.reply(200, certificate.read_bytes(), 'application/x-x509-ca-cert', {
                 'Content-Disposition': 'attachment; filename="instruction-desk-root.cer"',
             })
-        if path in ('/rental','/rental/uniforms','/rental/wearers','/rental/transfers','/rental/transfer-schedules','/rental/rental-fees','/rental/data-view','/rental/app.js','/rental/style.css','/api/rental/catalog','/api/rental/records','/api/rental/organization','/api/rental/wearer_roster','/api/rental/wearer_roster.xlsx','/api/rental/wearer_transfers','/api/rental/wearer_transfer_process','/api/rental/wearer_transfer_plan','/api/rental/unit_transfer_lookup','/api/rental/rental_fees','/api/rental/rental_fee_customers','/api/rental/delivery_view','/api/rental/delivery_view.xlsx','/api/rental/exchanges'):return self.serve_rental(path)
+        if path in ('/rental','/rental/uniforms','/rental/wearers','/rental/transfers','/rental/transfer-schedules','/rental/rental-fees','/rental/data-view','/rental/app.js','/rental/style.css','/api/rental/catalog','/api/rental/records','/api/rental/organization','/api/rental/wearer_roster','/api/rental/wearer_roster.xlsx','/api/rental/wearer_transfers','/api/rental/wearer_transfer_process','/api/rental/wearer_transfer_plan','/api/rental/unit_transfer_lookup','/api/rental/rental_fees','/api/rental/rental_fee_customers','/api/rental/rental_invoice','/api/rental/delivery_view','/api/rental/delivery_view.xlsx','/api/rental/exchanges'):return self.serve_rental(path)
         if path=='/inbound-outbound':
             return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': '/cleaning-sort'})
         if path in ('/cleaning-sort','/cleaning-sort/outbound','/factory-flags','/cleaning-sort/returns','/cleaning-sort/barcode-delete','/cleaning-sort/deleted-data','/cleaning-sort/delivery-slips','/api/cleaning-sort/history','/api/cleaning-sort/match','/api/cleaning-sort/confirmations','/api/cleaning-sort/group-inbound','/api/cleaning-sort/inbound-customer','/api/cleaning-sort/outbound-customer','/api/cleaning-sort/outbound-compare','/api/cleaning-sort/unconfirmed-inbound','/api/cleaning-sort/customers','/api/cleaning-sort/sites','/api/cleaning-sort/departments','/api/cleaning-sort/returns','/api/cleaning-sort/barcode-delete','/api/cleaning-sort/delivery-slips','/api/cleaning-sort/delivery-slip','/api/cleaning-sort/customer-delivery-flags','/api/cleaning-sort/exchanges','/api/factory-flags','/api/factory-flags/lookup','/api/factory-flags/history'):return self.serve_cleaning_sort(path)
@@ -2541,6 +2567,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if route == '/api/rental/unit_return_batch':return self.serve_rental(route,unit_return_batch=True)
         if route == '/api/rental/rental_fees':return self.serve_rental(route,rental_fees=True)
         if route == '/api/rental/rental_fee_customers':return self.serve_rental(route,rental_fee_customers=True)
+        if route == '/api/rental/rental_invoice':return self.serve_rental(route,rental_invoice=True)
         if route in ('/api/rental/legacy_import_preview','/api/rental/legacy_import','/api/rental/legacy_department_import_preview','/api/rental/legacy_department_import','/api/rental/idcode_import_preview','/api/rental/idcode_import'):return self.serve_rental(route,legacy=True)
         if route == '/api/rental/idcode-import/ignored-kids':return self.serve_rental(route)
         if route == '/api/rental/reset_wearers_units':return self.serve_rental(route, reset=True)

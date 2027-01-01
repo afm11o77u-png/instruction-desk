@@ -6,7 +6,7 @@
   <title>ユニフォーム管理 | 指示書デスク</title>
   <script>if(new URLSearchParams(location.search).get('embed')==='1')document.documentElement.dataset.rentalEmbed='1'</script>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/fonts.css?v=20270101_ui_fonts"><link rel="stylesheet" href="/rental/style.css?v=20270101_summary_alerts">
+  <link rel="stylesheet" href="/fonts.css?v=20270101_ui_fonts"><link rel="stylesheet" href="/rental/style.css?v=20270101_fee_invoice">
   <link rel="stylesheet" href="/size-sheet-barcode-issue.css?v=20270101_ss_batch3">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20270101_ui_fonts">
   <link rel="stylesheet" href="/view-as.css">
@@ -42,8 +42,7 @@
           <!-- 未完成のため非表示。再表示するときは hidden を外す -->
           <a data-tab="uniforms" href="/rental/uniforms" hidden>バーコード発行</a>
           <a data-tab="transfers" href="/rental/transfer-schedules">異動一覧</a>
-          <a data-tab="rental_fees" href="/rental/rental-fees">料金</a>
-          <a data-tab="delivery_view" href="/rental/data-view">データ閲覧</a>
+          <a data-tab="rental_fees" href="/rental/rental-fees">料金・請求</a>
         </div>
       </nav>
     </aside>
@@ -202,14 +201,15 @@
         <section id="rental-fees" hidden>
           <div class="section-title">
             <div>
-              <h2>料金</h2>
+              <h2>料金・請求</h2>
             </div>
           </div>
           <div class="rental-fees-toolbar">
             <div class="delivery-view-toggle" id="rental-fees-kind" role="group" aria-label="区分">
-              <button type="button" data-rental-fee-kind="レンタル" aria-pressed="true">レンタル</button>
-              <button type="button" data-rental-fee-kind="リース" aria-pressed="false">リース</button>
-              <button type="button" data-rental-fee-kind="CL" aria-pressed="false">CL</button>
+              <button type="button" data-rental-fee-kind="all" data-delivery-service="all" aria-pressed="false">すべて</button>
+              <button type="button" data-rental-fee-kind="レンタル" data-delivery-service="レンタル" aria-pressed="true">レンタル</button>
+              <button type="button" data-rental-fee-kind="リース" data-delivery-service="リース" aria-pressed="false">リース</button>
+              <button type="button" data-rental-fee-kind="CL" data-delivery-service="CL" aria-pressed="false">CL</button>
             </div>
             <div id="rental-fees-site-wrap" class="structure-category-wrap">
               <button type="button" id="rental-fees-site-btn" class="structure-category-btn" aria-haspopup="listbox" aria-expanded="false">拠点：すべて ▾</button>
@@ -260,38 +260,36 @@
             </div>
             <p id="rental-fees-cleaning-unset" class="muted" hidden></p>
           </div>
+          <div id="rental-fees-people-wrap" class="table-wrap rental-fees-people-wrap">
+            <table class="rental-fees-roster" id="rental-fees-people">
+              <thead>
+                <tr>
+                  <th>部署</th>
+                  <th>着用者</th>
+                  <th>管理番号</th>
+                  <th>日数</th>
+                  <th>金額</th>
+                </tr>
+              </thead>
+              <tbody id="rental-fees-people-rows"></tbody>
+            </table>
+          </div>
           <div id="rental-fees-totals" class="rental-fees-totals"></div>
-          <p class="rental-fees-data-view"><a id="rental-fees-data-view" href="/rental/data-view">同じ顧客・同じ月のデータ閲覧</a></p>
         </section>
 
         <section id="delivery-view" hidden>
           <div class="section-title">
             <div>
-              <h2>データ閲覧</h2>
+              <h2>納品データ</h2>
             </div>
           </div>
           <div class="delivery-view-toolbar">
-            <div class="delivery-view-toggle" role="group" aria-label="区分">
-              <button type="button" data-delivery-service="all" aria-pressed="true">すべて</button>
-              <button type="button" data-delivery-service="レンタル" aria-pressed="false">レンタル</button>
-              <button type="button" data-delivery-service="リース" aria-pressed="false">リース</button>
-              <button type="button" data-delivery-service="CL" aria-pressed="false">CL</button>
-            </div>
-            <div id="delivery-view-site-wrap" class="structure-category-wrap">
-              <button type="button" id="delivery-view-site-btn" class="structure-category-btn" aria-haspopup="listbox" aria-expanded="false">拠点：すべて ▾</button>
-              <div id="delivery-view-site-pop" class="structure-category-pop" hidden>
-                <input id="delivery-view-site-search" type="search" placeholder="拠点を検索" autocomplete="off">
-                <div id="delivery-view-site-options" role="listbox" aria-label="拠点一覧"></div>
-              </div>
-            </div>
-            <label>対象月
-              <input id="delivery-view-month" type="month">
-            </label>
             <div class="delivery-view-toggle" role="group" aria-label="表示">
               <button type="button" data-delivery-view="product" aria-pressed="true">商品別</button>
               <button type="button" data-delivery-view="person" aria-pressed="false">個人別</button>
             </div>
             <button type="button" id="delivery-view-excel">Excel出力</button>
+            <button type="button" id="delivery-view-excel-bill">個人請求Excel</button>
           </div>
           <div class="table-wrap delivery-view-wrap">
             <table class="delivery-view-table" id="delivery-view-table">
@@ -299,6 +297,27 @@
               <tbody id="delivery-view-rows"></tbody>
             </table>
           </div>
+        </section>
+
+        <section id="rental-invoice" hidden>
+          <div class="section-title">
+            <div>
+              <h2>請求書</h2>
+            </div>
+          </div>
+          <div class="rental-fees-toolbar">
+            <div class="delivery-view-toggle" id="rental-invoice-scope" role="group" aria-label="請求のまとめ方">
+              <button type="button" data-rental-invoice-scope="site" aria-pressed="true">拠点ごと</button>
+              <button type="button" data-rental-invoice-scope="company" aria-pressed="false">会社でまとめる</button>
+            </div>
+            <label>発行元
+              <input id="rental-invoice-issuer" type="text" maxlength="200" value="">
+            </label>
+            <button type="button" id="rental-invoice-print">印刷</button>
+            <button type="button" id="rental-invoice-confirm" hidden>確定</button>
+            <button type="button" id="rental-invoice-cancel" hidden>確定取り消し</button>
+          </div>
+          <div id="rental-invoice-sheet" class="rental-invoice-sheet"></div>
         </section>
 
         <section id="home">
@@ -884,7 +903,7 @@
   <script src="/barcode-label.js?v=20261222_sync_wearer_contracts"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
   <script src="/desk-history.js?v=20261231_browser_history3"></script>
-  <script src="/rental/app.js?v=20270101_summary_alerts"></script>
+  <script src="/rental/app.js?v=20270101_fee_invoice"></script>
   <script src="/size-sheet-barcode-issue.js?v=20270101_ss_batch4"></script>
   <script src="/workspace-switcher.js?v=20270101_sidebar_pip2"></script>
   <script src="/view-as-banner.js"></script>

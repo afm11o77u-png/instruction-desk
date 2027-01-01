@@ -190,8 +190,8 @@ async function boot(search, { canWrite = true, rosterPayload, transferLists } = 
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_summary_alerts'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_summary_alerts'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_fee_invoice'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_fee_invoice'))
   assert.ok(!HTML_RAW.includes('>異動予定</a>'))
   assert.ok(HTML_RAW.includes('>異動一覧</a>'))
   assert.ok(HTML_RAW.includes('id="wearer-transfer-dialog"'))
@@ -204,7 +204,7 @@ async function boot(search, { canWrite = true, rosterPayload, transferLists } = 
   assert.strictEqual((menu.match(/異動一覧/g) || []).length, 1)
   assert.ok(menu.includes('href="/rental/transfer-schedules">異動一覧</a>'))
   assert.ok(menu.indexOf('バーコード発行') < menu.indexOf('異動一覧'))
-  assert.ok(menu.indexOf('異動一覧') < menu.indexOf('>料金</a>'))
+  assert.ok(menu.indexOf('異動一覧') < menu.indexOf('>料金・請求</a>'))
   assert.ok(CSS.includes('#wearer-transfer-dialog'))
   assert.ok(CSS.includes('.uniforms-status-tabs'))
 

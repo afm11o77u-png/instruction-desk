@@ -125,6 +125,12 @@ function makeFetch(state) {
       }
       return { ok: true, json: async () => state.payload }
     }
+    if (u.startsWith('/api/rental/delivery_view')) {
+      return { ok: true, json: async () => ({ month: currentMonth(), days: [], product_rows: [], person_groups: [], daily_totals: [], grand_total: 0 }) }
+    }
+    if (u.startsWith('/api/rental/rental_invoice')) {
+      return { ok: true, json: async () => ({ status: 'draft', scope: 'site', sites: [], people: [], cleaning_rows: [], subtotal: 0, tax: 0, total: 0, can_write: true }) }
+    }
     if (u.startsWith('/api/rental/records?')) {
       return { ok: true, json: async () => ({ rows: [], total: 0, page: 1, pageSize: 50 }) }
     }
@@ -155,8 +161,8 @@ async function boot(search, { canWrite = true, payload } = {}) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_summary_alerts'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_summary_alerts'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_fee_invoice'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_fee_invoice'))
   assert.ok(HTML_RAW.includes('id="rental-fees-customers-btn"'))
   assert.ok(HTML_RAW.includes('id="rental-fees-customers"'))
   const workspace = HTML_RAW.split('id="customer-workspace"')[1]
