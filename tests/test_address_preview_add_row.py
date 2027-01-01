@@ -33,7 +33,7 @@ class AddressPreviewAddRowTest(unittest.TestCase):
     def test_markup_and_cache(self):
         self.assertIn('id="addresspreviewaddrow"', INDEX)
         self.assertIn('>枠を追加</button>', INDEX)
-        self.assertIn('src="/sheet.js?v=20261230_address_add"', INDEX)
+        self.assertIn('src="/sheet.js?v=20270101_labeldesk_ui"', INDEX)
         self.assertIn('空の宛名枠があります。入力するかチェックを外してください。', SHEET)
         self.assertIn('addresspreviewdelete', SHEET)
 

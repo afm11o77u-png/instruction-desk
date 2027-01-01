@@ -120,11 +120,8 @@ body:has(#nameinfodesk:not([hidden])){overflow:hidden}body:has(#nameinfodesk:not
 #labelnoticeerror:empty{display:none}#labelnoticeerror{margin:0 0 12px;color:#a23928}
 #labeldesk .labeltablehint{margin:0 0 10px;max-width:46em;font-size:.85rem;color:#3d5344}
 #labeldesk .labeltoolbar{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:center;margin:0 0 8px}
-#labeldesk .labelrequestbatch{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:flex-end;margin:0;padding:8px 10px;border:1px solid #d5ead4;border-radius:8px;background:#fff;width:fit-content;max-width:100%;flex:0 1 auto}
-#labeldesk .labelrequestbatch label{display:grid;gap:2px;font-size:.8rem;font-weight:700;min-width:0;width:auto}
-#labeldesk #labelcustomerbulk{font-weight:400;width:14em;max-width:100%;min-height:36px;padding:6px 10px}
-#labeldesk .labelrequestbatch select{font-weight:400;width:auto;min-width:10em;min-height:36px;padding:6px 10px}
-#labeldesk .labelrequestbatch button,#labeldesk .labeltoolbar-actions button,#labeldesk .labeladdrow button{min-height:36px;padding:8px 14px;box-sizing:border-box}
+#labeldesk .labeltoolbar-actions button,#labeldesk .labeladdrow button{min-height:36px;padding:8px 14px;box-sizing:border-box}
+#labeldesk .labelheadapply{margin-left:6px;min-height:0;padding:2px 8px;font-size:12px;font-weight:700;border-radius:6px;vertical-align:middle}
 #labeldesk .labeltoolbar-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-left:auto}
 #labeldesk .labeltoolbar-actions .primary{font-weight:700}
 #labeldesk .labeltablewrap{overflow-x:auto;max-width:100%}

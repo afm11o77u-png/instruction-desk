@@ -44,9 +44,9 @@ class FloorDupDelayPopupDomTest(unittest.TestCase):
     def test_asset_versions_bumped(self):
         index = (ROOT / 'index.html').read_text(encoding='utf-8')
         self.assertIn('/app.js?v=20270101_floor_delay', index)
-        self.assertIn('/style.css?v=20270101_floor_delay', index)
+        self.assertIn('/style.css?v=20270101_labeldesk_ui', index)
         ga = (ROOT / 'general-admin.html').read_text(encoding='utf-8')
-        self.assertIn('/style.css?v=20270101_floor_delay', ga)
+        self.assertIn('/style.css?v=20270101_labeldesk_ui', ga)
 
 
 if __name__ == '__main__':
