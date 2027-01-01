@@ -5,7 +5,9 @@ import sqlite3
 import tempfile
 import time
 import unittest
+from datetime import date
 from pathlib import Path
+from unittest.mock import patch
 
 import cleaning_sort
 from rental_management import delivery_view as view
@@ -14,6 +16,29 @@ from rental_management import service as r
 from rental_management import wearer_move
 
 ROOT = Path(__file__).resolve().parents[1]
+_ORIG_TODAY_ISO = r._today_iso
+
+
+class _TodayClock:
+    """テスト内の今日。r._today_iso() が実日付を見ないようにする。"""
+
+    def __init__(self, today):
+        self.today = today
+
+    def __call__(self, today=None):
+        if today is None:
+            return self.today
+        if isinstance(today, date):
+            return today.isoformat()
+        return _ORIG_TODAY_ISO(today)
+
+
+def _install_today_clock(test, today):
+    clock = _TodayClock(today)
+    patcher = patch.object(r, '_today_iso', side_effect=clock)
+    patcher.start()
+    test.addCleanup(patcher.stop)
+    return clock
 
 
 def _legacy_customer_name(data, cid):
@@ -117,6 +142,7 @@ class TransferFeesSpeedTest(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.path = self.root / 'rental.sqlite3'
         self.sort = self.root / 'cleaning_sort.sqlite3'
+        self.clock = _install_today_clock(self, '2026-12-15')
         r.initialize(self.path)
         cleaning_sort.initialize(self.sort)
         self.owner = dict(id=1, name='主管理者', role='owner', manage=0, must_change=0)
@@ -187,6 +213,7 @@ class TransferFeesSpeedTest(unittest.TestCase):
         self.assertIn('confirmations_customer_date', sort_names)
 
     def test_due_apply_skips_same_day_but_runs_when_date_changes(self):
+        self.clock.today = '2027-01-01'
         rental = self.save(dict(
             entity='contract', customer_id=1, name='レンタル契約', kind='個人レンタル',
             service_type='レンタル', start_date='2026-01-01', end_date='', active=True,
@@ -200,30 +227,33 @@ class TransferFeesSpeedTest(unittest.TestCase):
             wearer_id=wearer, customer_id=1, to_site_id='site-b',
             transfer_date='2027-01-02', version=1,
         ))
-        first = r.apply_due_transfers(self.path, today='2027-01-01')
+        first = r.apply_due_transfers(self.path)
         self.assertEqual(first['applied'], 0)
-        skipped = r.apply_due_transfers(self.path, today='2027-01-01')
+        skipped = r.apply_due_transfers(self.path)
         self.assertEqual(skipped['applied'], 0)
         listed = r.wearer_transfer_list(self.path, self.data, dict(kind='scheduled'))
         self.assertEqual(listed['total'], 1)
-        applied = r.apply_due_transfers(self.path, today='2027-01-02')
+        self.clock.today = '2027-01-02'
+        applied = r.apply_due_transfers(self.path)
         self.assertEqual(applied['applied'], 1)
         self.assertEqual(r.wearer_transfer_list(self.path, self.data, dict(kind='applied'))['total'], 1)
         self.assertEqual(r.wearer_transfer_list(self.path, self.data, dict(kind='scheduled'))['total'], 0)
 
         with sqlite3.connect(self.path) as c:
             c.execute(
-                "UPDATE wearers SET leave_scheduled_date='2027-01-02' WHERE id=?",
+                "UPDATE wearers SET leave_scheduled_date='2027-01-03' WHERE id=?",
                 (wearer,),
             )
             c.commit()
-        self.assertEqual(r.apply_due_wearer_leaves(self.path, today='2027-01-01')['applied'], 0)
-        self.assertEqual(r.apply_due_wearer_leaves(self.path, today='2027-01-01')['applied'], 0)
-        self.assertEqual(r.apply_due_wearer_leaves(self.path, today='2027-01-02')['applied'], 1)
+        self.clock.today = '2027-01-02'
+        self.assertEqual(r.apply_due_wearer_leaves(self.path)['applied'], 0)
+        self.assertEqual(r.apply_due_wearer_leaves(self.path)['applied'], 0)
+        self.clock.today = '2027-01-03'
+        self.assertEqual(r.apply_due_wearer_leaves(self.path)['applied'], 1)
         with sqlite3.connect(self.path) as c:
             status = c.execute('SELECT status, left_date FROM wearers WHERE id=?', (wearer,)).fetchone()
         self.assertEqual(status[0], '退職')
-        self.assertEqual(status[1], '2027-01-02')
+        self.assertEqual(status[1], '2027-01-03')
 
     def test_transfer_list_names_scope_and_order_match_legacy_lookup(self):
         rental1 = self.save(dict(
@@ -434,6 +464,46 @@ class TransferFeesSpeedTest(unittest.TestCase):
         self.assertEqual(rental['people'], [])
         self.assertEqual(rental['cleaning_rows'], [])
 
+    def test_fee_cleaning_counts_month_boundary_delivery_dates(self):
+        ids = self._seed_fee_case()
+        with sqlite3.connect(self.sort) as conn:
+            for delivery_date, barcode in (
+                ('2026-11-30', 'FEE001'),
+                ('2026-12-01', 'FEE001'),
+                ('2026-12-31', 'FEE001'),
+                ('2027-01-01', 'FEE001'),
+            ):
+                cur = conn.execute(
+                    'INSERT INTO confirmations(customer_id,customer_name,delivery_date,confirmed_at,inbound_count,outbound_count,user_id,user_name) '
+                    'VALUES(?,?,?,?,?,?,?,?)',
+                    (1, 'ダミー顧客甲', delivery_date, delivery_date + ' 18:00:00', 0, 1, 1, '検証者'),
+                )
+                conn.execute(
+                    'INSERT INTO records(barcode,direction,recorded_at,user_id,user_name,customer_id,customer_name,'
+                    'wearer_name,product_name,size,site_name,site_id,department,cancelled,confirmed,confirmation_id) '
+                    'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                    (
+                        barcode, '出荷', delivery_date + ' 10:00:00', 1, '検証者', 1, 'ダミー顧客甲',
+                        '着用者', '白衣', 'M', '本店', 'site-a', '営業部', 0, 1, cur.lastrowid,
+                    ),
+                )
+            conn.commit()
+        december = fees.rental_fees_state(
+            self.path, self.data, dict(customer_id=1, month='2026-12', kind='リース'), self.sort,
+        )
+        products = {row['product_name']: row for row in december['cleaning_rows']}
+        self.assertEqual(products['白衣']['quantity'], 4)
+        self.assertEqual(december['cleaning_quantity'], 6)
+        november = fees.rental_fees_state(
+            self.path, self.data, dict(customer_id=1, month='2026-11', kind='リース'), self.sort,
+        )
+        self.assertEqual(november['cleaning_quantity'], 1)
+        january = fees.rental_fees_state(
+            self.path, self.data, dict(customer_id=1, month='2027-01', kind='リース'), self.sort,
+        )
+        self.assertEqual(january['cleaning_quantity'], 1)
+        self.assertGreater(ids['lease'], 0)
+
     def test_prepared_loan_pick_matches_legacy(self):
         loans = [
             dict(id=1, issued_date='2026-12-01', returned_date='2026-12-10', service_type='レンタル'),
@@ -460,6 +530,7 @@ class TransferFeesSpeedTest(unittest.TestCase):
 
 class DummyScaleTimingTest(unittest.TestCase):
     def test_dummy_scale_list_and_fees_stay_correct(self):
+        _install_today_clock(self, '2026-12-15')
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
