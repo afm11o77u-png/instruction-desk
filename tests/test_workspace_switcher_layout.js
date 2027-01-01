@@ -7,7 +7,9 @@ const fs = require('fs')
 const path = require('path')
 const { JSDOM } = require('jsdom')
 
-const SRC = fs.readFileSync(path.join(__dirname, '..', 'workspace-switcher.js'), 'utf8')
+const ROOT = path.join(__dirname, '..')
+const SRC = fs.readFileSync(path.join(ROOT, 'workspace-switcher.js'), 'utf8')
+const CLEANING_HTML = fs.readFileSync(path.join(ROOT, 'cleaning-sort.html'), 'utf8')
 
 function user(extra) {
   return Object.assign({
@@ -251,6 +253,40 @@ function assertRegistry(panel, present, adminPresent) {
   assertCleaningCurrent(slipsPage)
   const deskLink = slipsPage.panel.querySelector('[data-workspace-option="desk"]')
   assert.strictEqual(clickPrevented(slipsPage.window, deskLink), false)
+
+  const cleaningDom = new JSDOM(CLEANING_HTML, {
+    url: 'http://127.0.0.1/cleaning-sort',
+    runScripts: 'dangerously',
+    pretendToBeVisual: true,
+  })
+  const cleaningWindow = cleaningDom.window
+  cleaningWindow.fetch = async (url) => {
+    assert.strictEqual(url, '/api/me')
+    return {
+      ok: true,
+      json: async () => ({ user: user({ role: 'floor' }), show_top_menu: true }),
+    }
+  }
+  cleaningWindow.eval(SRC)
+  const cleaningTopbar = cleaningWindow.document.querySelector('.cs-topbar')
+  const cleaningTrigger = cleaningTopbar.querySelector('[data-workspace-switch]')
+  assert.strictEqual(cleaningWindow.document.getElementById('brandtitle'), null)
+  assert.strictEqual(cleaningTopbar.firstElementChild, cleaningTrigger)
+  assert.strictEqual(cleaningTrigger.textContent, 'クリーニング仕分け')
+  assert.strictEqual(cleaningTrigger.getAttribute('title'), '業務を切り替える')
+  assert.strictEqual(cleaningTrigger.getAttribute('aria-label'), '業務を切り替える')
+  cleaningTrigger.click()
+  await new Promise((resolve) => setImmediate(resolve))
+  await new Promise((resolve) => setImmediate(resolve))
+  const cleaningPanel = cleaningWindow.document.getElementById('workspace-switcher')
+  assert.ok(cleaningPanel, 'cleaning panel')
+  assert.strictEqual(cleaningPanel.hidden, false)
+  assert.strictEqual(cleaningTrigger.getAttribute('aria-expanded'), 'true')
+  assert.strictEqual(cleaningPanel.querySelector('[aria-current="page"]').dataset.workspaceOption, 'cleaning')
+  const triggerBox = cleaningTrigger.getBoundingClientRect()
+  assert.ok(Number.parseFloat(cleaningPanel.style.left) >= 0)
+  assert.ok(cleaningPanel.style.top !== '' || cleaningPanel.style.bottom !== '')
+  assert.ok(triggerBox.left <= Number.parseFloat(cleaningPanel.style.left) + 1)
 
   const hiddenTop = await openPanel(user({ role: 'owner', manage: 1 }), { showTop: false })
   assert.strictEqual(hiddenTop.panel.querySelector('.ws-top').hidden, true)

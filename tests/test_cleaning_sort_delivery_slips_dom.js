@@ -120,7 +120,9 @@ function documentFor(html) {
 
 ;(async () => {
   assert.ok(HTML.includes('href="/cleaning-sort/delivery-slips"'))
-  assert.ok(HTML.includes('/cleaning-sort.css?v=20261231_exchange'))
+  assert.ok(HTML.includes('/cleaning-sort.css?v=20270101_cs_switch'))
+  assert.ok(!HTML.includes('id="brandtitle"'))
+  assert.ok(HTML.indexOf('data-workspace-switch') < HTML.indexOf('<nav class="cs-nav"'))
   assert.ok(HTML.includes('/cleaning-sort-delivery-slips.js?v=20261231_pending_site'))
   assert.ok(CSS.includes('@page{size:A4 portrait;margin:0}'))
   assert.ok(CSS.includes('.cs-slip-vertical{'))
@@ -132,6 +134,8 @@ function documentFor(html) {
   const { document } = page
   assert.strictEqual(document.querySelector('h1').textContent, '納品書発行')
   assert.ok(document.querySelector('.cs-topbar'))
+  assert.strictEqual(document.getElementById('brandtitle'), null)
+  assert.strictEqual(document.querySelector('.cs-topbar').firstElementChild, document.querySelector('[data-workspace-switch]'))
   assert.strictEqual(document.querySelector('.cs-sidebar'), null)
   assert.strictEqual(document.querySelector('[data-workspace-switch]').textContent, '業務を切り替える')
   assert.deepStrictEqual([...document.querySelectorAll('a.cs-nav-link')].map((link) => link.textContent), NAV)
