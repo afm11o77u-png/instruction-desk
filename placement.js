@@ -1164,7 +1164,7 @@ function stockFrameUrl(){
   if(code)q.set('code',code);
   return '/inventory/?'+q.toString();
 }
-const MARK_OPS_VIEWS=['floor','work-batches','picking','ship','barcode-issue','sizesheet','placement','shiplist','shipinfo','nameinfo','namesource','carry-in','carry-out','labels','barcode-delivery','legacy-picking'];
+const MARK_OPS_VIEWS=['floor','work-batches','picking','ship','barcode-issue','sizesheet','placement','shiplist','shipinfo','nameinfo','namesource','carry-in','labels','barcode-delivery','legacy-picking'];
 function isMarkOpsView(name){return MARK_OPS_VIEWS.includes(name)}
 window.isMarkOpsView=isMarkOpsView;
 window.MARK_OPS_VIEWS=MARK_OPS_VIEWS;

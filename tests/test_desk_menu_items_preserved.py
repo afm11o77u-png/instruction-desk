@@ -33,6 +33,7 @@ DESK_SALES_ITEMS = [
     ('WEB依頼受付', 'id="nav-web-requests"'),
     ('自分の書式', 'id="personalformatsopen"'),
     ('指南ビデオ', 'href="/desk-guide"'),
+    ('管理担当持込（一覧・出庫）', 'data-view="carry-out"'),
 ]
 
 MARK_OPS_ITEMS = [
@@ -46,8 +47,7 @@ MARK_OPS_ITEMS = [
     ('出荷情報一覧', 'data-view="shiplist"'),
     ('ネーム情報', 'data-view="nameinfo"'),
     ('ネーム情報（ソース）', 'data-view="namesource"'),
-    ('入力', 'data-view="carry-in"'),
-    ('出力', 'data-view="carry-out"'),
+    ('管理担当持込（入力）', 'data-view="carry-in"'),
     ('宛名書き・管理票印刷', 'data-view="labels"'),
     ('バーコード集配確認', 'data-view="barcode-delivery"'),
     ('バーコードでピッキングリスト作成', 'data-view="legacy-picking"'),
@@ -202,8 +202,7 @@ class DeskMenuItemsPreservedTest(unittest.TestCase):
             '作業のまとめ',
             'ピッキングリスト',
             '出荷仕分け',
-            '入力',
-            '出力',
+            '管理担当持込（入力）',
             '宛名書き・管理票印刷',
             'バーコード発行',
             '顧客・商品情報',
@@ -228,7 +227,8 @@ class DeskMenuItemsPreservedTest(unittest.TestCase):
         self.assertIn('data-subgroup="legacy"', mark)
         floor = mark[mark.index('data-subgroup="floor-work"'):mark.index('id="nav-barcode-issue"')]
         self.assertIn('data-view="carry-in"', floor)
-        self.assertIn('data-view="carry-out"', floor)
+        self.assertNotIn('data-view="carry-out"', floor)
+        self.assertIn('data-view="carry-out"', _desknav())
         self.assertIn('data-view="labels"', floor)
         self.assertNotIn('data-subgroup="carry"', mark)
         self.assertNotIn('data-subgroup="print"', mark)

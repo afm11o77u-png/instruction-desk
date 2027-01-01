@@ -158,7 +158,7 @@ function makeDelaySandbox() {
   return { sandbox, document, order }
 }
 
-assert.ok(INDEX.includes('/app.js?v=20270101_floor_delay'))
+assert.ok(INDEX.includes('/app.js?v=20270101_carry_stock'))
 assert.ok(INDEX.includes('/style.css?v=20270101_floor_delay'))
 assert.ok(!INDEX.includes('/app.js?v=20270101_fee_invoice'))
 assert.ok(!INDEX.includes('/style.css?v=20270101_placement_width'))

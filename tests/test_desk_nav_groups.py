@@ -34,6 +34,8 @@ class DeskNavGroupsTest(unittest.TestCase):
             ('ユニフォーム管理', ['概要', '着用者一覧', '異動一覧', '料金・請求']),
             ('操作ガイド', ['指南ビデオ']),
         ]
+        self.assertIn('管理担当持込（一覧・出庫）', nav)
+        self.assertGreater(nav.index('管理担当持込（一覧・出庫）'), nav.index('指南ビデオ'))
         pos = 0
         for caption, items in expected:
             i = nav.index(caption, pos)
@@ -44,7 +46,7 @@ class DeskNavGroupsTest(unittest.TestCase):
                 self.assertGreater(j, pos)
                 pos = j
         mark = _markopsnav()
-        mark_expected = ['現場の作業・出荷', '現場の作業一覧', 'ピッキングリスト', '出荷仕分け', '入力', '出力', '宛名書き・管理票印刷', 'バーコード発行', '顧客・商品情報', 'サイズ表作成', '貼付け位置', '出荷情報一覧', 'ネーム情報', '旧システム']
+        mark_expected = ['現場の作業・出荷', '現場の作業一覧', 'ピッキングリスト', '出荷仕分け', '管理担当持込（入力）', '宛名書き・管理票印刷', 'バーコード発行', '顧客・商品情報', 'サイズ表作成', '貼付け位置', '出荷情報一覧', 'ネーム情報', '旧システム']
         pos = 0
         for item in mark_expected:
             j = mark.index(item, pos)
@@ -60,16 +62,19 @@ class DeskNavGroupsTest(unittest.TestCase):
         self.assertNotIn('id="repair-open"', nav)
         self.assertNotIn('設定・管理', nav)
         self.assertNotIn('管理担当者の処理', nav)
-        self.assertNotIn('管理担当持込(入力)', mark)
-        self.assertNotIn('管理担当持込(出力)', mark)
+        self.assertIn('管理担当持込（入力）', mark)
+        self.assertNotIn('管理担当持込（一覧・出庫）', mark)
+        self.assertNotIn('data-view="carry-out"', mark)
+        self.assertIn('data-view="carry-out"', nav)
         self.assertNotIn('data-subgroup="carry"', mark)
         self.assertNotIn('data-subgroup="print"', mark)
-        self.assertNotIn('>管理担当持込<', mark)
+        self.assertNotIn('>入力<', mark)
+        self.assertNotIn('>出力<', mark)
         self.assertNotIn('>印刷<', mark)
-        # 2ボタンは横並び1行
+        # 指示書一覧は横並び1行。持込は他項目と同じ行スタイル
         self.assertIn('class="navrow"', nav)
         self.assertEqual(nav.count('class="navrow"'), 1)
-        self.assertEqual(mark.count('class="navrow"'), 1)
+        self.assertEqual(mark.count('class="navrow"'), 0)
 
     def test_sizesheet_stays_and_settings_menu_removed(self):
         nav = _desknav()
@@ -90,7 +95,8 @@ class DeskNavGroupsTest(unittest.TestCase):
         mark = _markopsnav()
         for view in ('all', 'web-requests'):
             self.assertIn(f'data-view="{view}"', nav)
-        for view in ('floor', 'picking', 'ship', 'carry-in', 'carry-out', 'labels', 'placement', 'shiplist', 'nameinfo', 'namesource', 'sizesheet', 'barcode-issue'):
+        self.assertIn('data-view="carry-out"', nav)
+        for view in ('floor', 'picking', 'ship', 'carry-in', 'labels', 'placement', 'shiplist', 'nameinfo', 'namesource', 'sizesheet', 'barcode-issue'):
             self.assertIn(f'data-view="{view}"', mark)
 
     def test_info_and_stock_nav_untouched(self):

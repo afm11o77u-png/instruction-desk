@@ -92,7 +92,7 @@ class PlacementTemplateFilesTest(unittest.TestCase):
         ga = (ROOT / 'general-admin.html').read_text(encoding='utf-8')
         self.assertIn('/style.css?v=20270101_floor_delay', INDEX)
         self.assertIn('/style.css?v=20270101_floor_delay', ga)
-        self.assertIn('/placement.js?v=20270101_placement_width', INDEX)
+        self.assertIn('/placement.js?v=20270101_carry_stock', INDEX)
         self.assertIn('id="placementeditorwidth"', JS)
         self.assertIn('id="placementeditorwidthrange"', JS)
 
