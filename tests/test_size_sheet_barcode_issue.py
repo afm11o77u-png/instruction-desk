@@ -553,6 +553,119 @@ class SizeSheetSiteAndBatchIssueTest(unittest.TestCase):
             size_sheets.migrate_row_ids(Boom(conn))
         conn.close()
 
+    def test_reissue_rewritten_person_creates_new_wearer(self):
+        self._seed_contract()
+        saved = self._save_sheet(rows=[{
+            'customer': 'ダミー商事', 'department': '営業', 'managementNo': '001',
+            'name': '山田 太郎', 'employeeCode': 'E01', 'items': ['M', '', ''], 'qtys': ['1', '', ''],
+        }])
+        code, preview = batch.preview(self.owner, self.desk, self.rental_path, self.catalog, {'sheet_id': saved['id']})
+        row = preview['rows'][0]
+        code, result = batch.issue_next(
+            self.owner, self.desk, self.rental_path, self.catalog,
+            {'sheet_id': saved['id'], 'row_ids': [row['rowId']], 'fingerprints': {row['rowId']: row['fingerprint']}},
+        )
+        self.assertEqual(result['issuedPeople'], 1)
+        changed_rows = [dict(item) for item in saved['rows']]
+        changed_rows[0]['name'] = '佐藤花子'
+        changed_rows[0]['managementNo'] = '099'
+        changed_rows[0]['employeeCode'] = 'E99'
+        code, saved = size_sheets.save_sheet(self.owner, self.desk, {
+            'id': saved['id'], 'title': saved['title'], 'customer': saved['customer'],
+            'site': saved['site'], 'products': saved['products'], 'rows': changed_rows,
+        })
+        self.assertEqual(code, 200, saved)
+        code, preview = batch.preview(self.owner, self.desk, self.rental_path, self.catalog, {'sheet_id': saved['id']})
+        row = preview['rows'][0]
+        self.assertEqual(row['wearerKind'], 'new')
+        self.assertTrue(row['contentChanged'])
+        code, result = batch.issue_next(
+            self.owner, self.desk, self.rental_path, self.catalog,
+            {
+                'sheet_id': saved['id'],
+                'row_ids': [row['rowId']],
+                'fingerprints': {row['rowId']: row['fingerprint']},
+                'reissue_row_ids': [row['rowId']],
+            },
+        )
+        self.assertEqual(code, 200, result)
+        self.assertEqual(result['issuedPeople'], 1)
+        with rental.connection(self.rental_path) as rc:
+            names = [r[0] for r in rc.execute('SELECT name FROM wearers ORDER BY id')]
+            wearer_ids = [r[0] for r in rc.execute('SELECT DISTINCT wearer_id FROM loans ORDER BY wearer_id')]
+        self.assertEqual(names, ['山田 太郎', '佐藤花子'])
+        self.assertEqual(len(wearer_ids), 2)
+        self.assertEqual(row['reissueBarcodeCount'], 1)
+
+    def test_same_batch_department_blank_rechecks_after_bind(self):
+        self._seed_contract()
+        saved = self._save_sheet(rows=[
+            {
+                'customer': 'ダミー商事', 'department': '営業', 'managementNo': '001',
+                'name': '山田 太郎', 'employeeCode': 'E01', 'items': ['M', '', ''], 'qtys': ['1', '', ''],
+            },
+            {
+                'customer': 'ダミー商事', 'department': '', 'managementNo': '001',
+                'name': '山田 太郎', 'employeeCode': 'E01', 'items': ['M', '', ''], 'qtys': ['1', '', ''],
+            },
+        ])
+        code, preview = batch.preview(self.owner, self.desk, self.rental_path, self.catalog, {'sheet_id': saved['id']})
+        self.assertEqual(code, 200, preview)
+        first, second = preview['rows']
+        self.assertEqual(first['wearerKind'], 'new')
+        self.assertEqual(second['wearerKind'], 'new')
+        code, result = batch.issue_next(
+            self.owner, self.desk, self.rental_path, self.catalog,
+            {
+                'sheet_id': saved['id'],
+                'row_ids': [first['rowId'], second['rowId']],
+                'fingerprints': {first['rowId']: first['fingerprint'], second['rowId']: second['fingerprint']},
+            },
+        )
+        self.assertEqual(code, 200, result)
+        self.assertEqual(result['issuedPeople'], 1)
+        self.assertTrue(result['skipped'])
+        with rental.connection(self.rental_path) as rc:
+            wearers = rc.execute('SELECT COUNT(*) FROM wearers').fetchone()[0]
+            units = rc.execute('SELECT COUNT(*) FROM units').fetchone()[0]
+        self.assertEqual(wearers, 1)
+        self.assertEqual(units, 1)
+
+    def test_reissue_preview_reports_added_barcode_count(self):
+        self._seed_contract()
+        saved = self._save_sheet(rows=[{
+            'customer': 'ダミー商事', 'department': '営業', 'managementNo': '001',
+            'name': '山田 太郎', 'employeeCode': 'E01', 'items': ['M', '', ''], 'qtys': ['1', '', ''],
+        }])
+        code, preview = batch.preview(self.owner, self.desk, self.rental_path, self.catalog, {'sheet_id': saved['id']})
+        row = preview['rows'][0]
+        batch.issue_next(
+            self.owner, self.desk, self.rental_path, self.catalog,
+            {'sheet_id': saved['id'], 'row_ids': [row['rowId']], 'fingerprints': {row['rowId']: row['fingerprint']}},
+        )
+        changed_rows = [dict(item) for item in saved['rows']]
+        changed_rows[0]['items'] = ['M', 'S', '']
+        changed_rows[0]['qtys'] = ['1', '1', '']
+        size_sheets.save_sheet(self.owner, self.desk, {
+            'id': saved['id'], 'title': saved['title'], 'customer': saved['customer'],
+            'site': saved['site'], 'products': saved['products'], 'rows': changed_rows,
+        })
+        code, preview = batch.preview(self.owner, self.desk, self.rental_path, self.catalog, {'sheet_id': saved['id']})
+        row = preview['rows'][0]
+        self.assertEqual(row['barcodeCount'], 2)
+        self.assertEqual(row['reissueBarcodeCount'], 1)
+
+    def test_sheets_api_returns_403_on_catalog_permission_error(self):
+        source = (ROOT / 'server.py').read_text()
+        start = source.index("if path == '/api/size-sheet-barcode/sheets':")
+        chunk = source[start:start + 700]
+        self.assertIn('rental_management.catalog', chunk)
+        self.assertIn('except PermissionError', chunk)
+        self.assertIn('403', chunk)
+        floor2 = _user('floor2', 22)
+        with self.assertRaises(PermissionError):
+            rental.catalog(self.desk, Path(self.temp.name) / 'missing-stock.sqlite3', floor2)
+
 
 if __name__ == '__main__':
     unittest.main()

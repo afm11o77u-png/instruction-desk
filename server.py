@@ -2344,8 +2344,11 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if not user:
                     return self.reply(401, {'error': 'ログインしてから操作してください。'})
                 self.user = user
-                catalog = rental_management.catalog(c, STOCK_DB, user)
-                result = size_sheet_barcode_issue.list_sheets(self, c, catalog)
+                try:
+                    catalog = rental_management.catalog(c, STOCK_DB, user)
+                    result = size_sheet_barcode_issue.list_sheets(self, c, catalog)
+                except PermissionError as e:
+                    return self.reply(403, {'error': str(e)})
             return self.reply(*result)
         if path == '/api/size-sheets' or re.fullmatch(r'/api/size-sheets/\d+', path):
             with connect() as c:

@@ -122,6 +122,14 @@ async function bootBatch(role) {
       wearerKind: 'new', uniforms: [{product: '帽子', size: 'F', qty: 1, resolved: true}],
       barcodeCount: 1, issued: false, status: '未発行', canIssue: true, needsPersonChoice: false, candidates: [],
       fingerprint: 'fp3',
+    }, {
+      rowId: 'r4', department: '営業', managementNo: '004', name: '再発行太郎', employeeCode: 'E04',
+      wearerKind: 'issued', uniforms: [
+        {product: '胸当て', size: 'M', qty: 2, resolved: true, customerProductId: 10, productId: 1},
+        {product: '白衣', size: 'S', qty: 1, resolved: true, customerProductId: 11, productId: 2},
+      ],
+      barcodeCount: 3, reissueBarcodeCount: 1, issued: false, contentChanged: true, status: '発行済みの後で内容が変わった',
+      canIssue: true, needsPersonChoice: false, candidates: [], fingerprint: 'fp4',
     }],
     ready: true,
     canWrite: true,
@@ -196,7 +204,7 @@ async function testSizeSheetSiteAndButton() {
 
 async function testBatchUi() {
   const html = fs.readFileSync(path.join(ROOT, 'rental_management', 'index.html'), 'utf8')
-  assert.ok(html.includes('/size-sheet-barcode-issue.js?v=20270101_ss_batch3'))
+  assert.ok(html.includes('/size-sheet-barcode-issue.js?v=20270101_ss_batch4'))
   assert.ok(html.includes('id="exchange-pending-panel"'))
   const {window, calls} = await bootBatch('owner')
   assert.ok(window.document.getElementById('size-sheet-batch'), '一括発行ブロック')
@@ -225,6 +233,19 @@ async function testBatchUi() {
   assert.deepStrictEqual(issueBody.row_ids, ['r1'])
 }
 
+async function testReissueConfirmShowsAddedCount() {
+  const {window} = await bootBatch('owner')
+  window.document.getElementById('ssb-count-preset').value = 'custom'
+  window.document.getElementById('ssb-count-custom').value = '10'
+  window.document.getElementById('ssb-issue').click()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  const row = window.document.querySelector('#ssb-confirm-list [data-row="r4"]')
+  assert.ok(row, '再発行行')
+  assert.ok(row.textContent.includes('1枚'))
+  assert.ok(!row.textContent.includes('3枚'))
+  assert.ok(window.document.getElementById('ssb-confirm-summary').textContent.includes('合計11枚'))
+}
+
 ;(async () => {
   const index = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
   assert.ok(index.includes('/size-sheets.js?v=20270101_ss_batch3'))
@@ -232,6 +253,7 @@ async function testBatchUi() {
   assert.ok(app.includes('size_sheet_id'))
   await testSizeSheetSiteAndButton()
   await testBatchUi()
+  await testReissueConfirmShowsAddedCount()
   console.log('ok')
 })().catch((err) => {
   console.error(err)

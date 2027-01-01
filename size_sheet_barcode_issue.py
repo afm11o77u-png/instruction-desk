@@ -777,6 +777,7 @@ def preview(handler, desk_conn, rental_path, catalog, payload):
         if (not issued_info or content_changed) and choice not in (None, ''):
             if str(choice) == 'new':
                 wearer_kind = 'new'
+                wearer_id = None
             else:
                 try:
                     wearer_id = int(choice)
@@ -801,9 +802,16 @@ def preview(handler, desk_conn, rental_path, catalog, payload):
                 candidates = [_wearer_brief(w) for w in matches]
             else:
                 wearer_kind = 'new'
+                wearer_id = None
 
         department = resolve_department(catalog, customer_id, site_id, row.get('department')) if customer_id else (row.get('department') or '')
         barcode_count = sum(u['qty'] for u in uniforms)
+        reissue_barcode_count = barcode_count
+        if issued_info and content_changed:
+            prev_wearer_id = issued_info.get('wearerId')
+            same_person = wearer_id and prev_wearer_id and int(wearer_id) == int(prev_wearer_id)
+            if same_person or (not wearer_id and not prev_wearer_id):
+                reissue_barcode_count = _remaining_issue_count(uniforms, issued_info.get('items'))
         skip_reason = ''
         if not (row.get('name') or '').strip():
             skip_reason = '氏名がありません。'
@@ -835,6 +843,7 @@ def preview(handler, desk_conn, rental_path, catalog, payload):
             'matchKind': match_kind,
             'uniforms': uniforms,
             'barcodeCount': barcode_count,
+            'reissueBarcodeCount': reissue_barcode_count,
             'unresolved': unresolved,
             'issued': bool(issued_info) and not content_changed,
             'contentChanged': content_changed,
@@ -942,7 +951,40 @@ def _issued_qty_by_key(rental_conn, sheet_id, row_id):
     return qty
 
 
-def _issue_one_row(rental_path, rental_conn, catalog, user, *, customer_id, site_id, sheet_id, row, product_maps, person_choice, reissue=False):
+def _remaining_issue_count(uniforms, issued_items):
+    already = {}
+    for rec in _issued_item_records(json.dumps(issued_items or [], ensure_ascii=False)):
+        already[rec['key']] = already.get(rec['key'], 0) + rec['qty']
+    remain = 0
+    for item in uniforms or []:
+        if item.get('resolved') is False:
+            continue
+        key = resolved_item_key(item)
+        qty = int(item.get('qty') or 0)
+        remain += max(0, qty - int(already.get(key, 0)))
+    return remain
+
+
+def _wearer_has_issued_items(rental_conn, customer_id, wearer_id, items, sheet_id, row_id):
+    if not wearer_id:
+        return False
+    keys = {resolved_item_key(mapped) for mapped, _qty in items}
+    if not keys:
+        return False
+    for row in rental_conn.execute(
+        'SELECT sheet_id, row_id, items_json FROM size_sheet_barcode_issue_events '
+        'WHERE customer_id=? AND wearer_id=?',
+        (int(customer_id), int(wearer_id)),
+    ):
+        if int(row['sheet_id']) == int(sheet_id) and row['row_id'] == row_id:
+            continue
+        issued = {rec['key'] for rec in _issued_item_records(row['items_json'])}
+        if issued & keys:
+            return True
+    return False
+
+
+def _issue_one_row(rental_path, rental_conn, catalog, user, *, customer_id, site_id, sheet_id, row, product_maps, person_choice, reissue=False, allow_duplicate=False):
     if not (row.get('name') or '').strip():
         raise ValueError('氏名がない行は発行できません。')
     expanded, bad_qty = expand_row_items(row['_products'], row)
@@ -956,16 +998,6 @@ def _issue_one_row(rental_path, rental_conn, catalog, user, *, customer_id, site
         resolved_items.append((mapped, item['qty']))
     if not resolved_items:
         raise ValueError('発行する制服がありません。')
-    if reissue:
-        already = _issued_qty_by_key(rental_conn, sheet_id, row.get('rowId'))
-        delta = []
-        for mapped, qty in resolved_items:
-            remain = int(qty) - int(already.get(resolved_item_key(mapped), 0))
-            if remain > 0:
-                delta.append((mapped, remain))
-        resolved_items = delta
-        if not resolved_items:
-            raise ValueError('追加・変更された品目がありません。')
 
     wearers = _wearers_for_customer(rental_conn, customer_id)
     exact, partial = match_wearers(row, wearers)
@@ -980,13 +1012,29 @@ def _issue_one_row(rental_path, rental_conn, catalog, user, *, customer_id, site
         wearer_id = exact[0]['id']
     elif exact or partial:
         raise ValueError('着用者を選んでください。')
-    if reissue and wearer_id is None:
+    prev_wearer_id = None
+    if reissue:
         prev = rental_conn.execute(
             'SELECT wearer_id FROM size_sheet_barcode_issues WHERE sheet_id=? AND row_id=?',
             (int(sheet_id), row.get('rowId')),
         ).fetchone()
         if prev and prev['wearer_id']:
-            wearer_id = prev['wearer_id']
+            prev_wearer_id = prev['wearer_id']
+            if wearer_id is None:
+                prev_wearer = next((w for w in wearers if w['id'] == prev['wearer_id']), None)
+                if prev_wearer and classify_wearer_match(row, prev_wearer) != 'none':
+                    wearer_id = prev['wearer_id']
+        same_person = wearer_id is not None and prev_wearer_id is not None and int(wearer_id) == int(prev_wearer_id)
+        if same_person or (wearer_id is None and prev_wearer_id is None):
+            already = _issued_qty_by_key(rental_conn, sheet_id, row.get('rowId'))
+            delta = []
+            for mapped, qty in resolved_items:
+                remain = int(qty) - int(already.get(resolved_item_key(mapped), 0))
+                if remain > 0:
+                    delta.append((mapped, remain))
+            resolved_items = delta
+            if not resolved_items:
+                raise ValueError('追加・変更された品目がありません。')
 
     actor = ''
     try:
@@ -1029,6 +1077,11 @@ def _issue_one_row(rental_path, rental_conn, catalog, user, *, customer_id, site
             own_tx=False,
         )
         wearer_id = created['id']
+
+    if not allow_duplicate and _wearer_has_issued_items(
+        rental_conn, customer_id, wearer_id, resolved_items, sheet_id, row.get('rowId')
+    ):
+        raise ValueError('発行済みの可能性があるため、確認して選んでください。')
 
     issued_date = date.today().isoformat()
     barcodes = []
@@ -1191,6 +1244,7 @@ def issue_next(handler, desk_conn, rental_path, catalog, payload):
                     product_maps=product_maps,
                     person_choice=person_choices.get(row_id),
                     reissue=bool(target.get('contentChanged') and row_id in reissue_ids),
+                    allow_duplicate=row_id in dup_ok,
                 )
                 rc.commit()
                 for unit in result.get('units') or []:

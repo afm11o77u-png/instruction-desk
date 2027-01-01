@@ -367,7 +367,8 @@
     const list = $('#ssb-confirm-list');
     const rows = [...(targets.issuable || []), ...(targets.pending || [])];
     const issuable = targets.issuable || [];
-    const sheets = issuable.reduce((sum, r) => sum + (r.barcodeCount || 0), 0);
+    const issueQty = (row) => row.contentChanged ? (row.reissueBarcodeCount ?? row.barcodeCount ?? 0) : (row.barcodeCount || 0);
+    const sheets = issuable.reduce((sum, r) => sum + issueQty(r), 0);
     list.innerHTML = rows.map((row) => {
       const checks = [];
       if (row.duplicateWarning) {
@@ -378,7 +379,7 @@
       }
       const reason = row.skipReason || row.duplicateWarning || (row.contentChanged ? '発行済みの後で内容が変わった' : '');
       return `<div class="ssb-confirm-row" data-row="${esc(row.rowId)}">
-        <strong>${esc(row.name)}</strong> ${esc(row.managementNo)} ${esc(row.barcodeCount)}枚
+        <strong>${esc(row.name)}</strong> ${esc(row.managementNo)} ${esc(issueQty(row))}枚
         ${reason ? '<div class="ssb-unresolved">' + esc(reason) + '</div>' : ''}
         ${candidateChoiceHtml(row)}
         ${checks.join('')}
