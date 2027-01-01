@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS wearer_transfers(id INTEGER PRIMARY KEY,wearer_id INT
 CREATE UNIQUE INDEX IF NOT EXISTS wearer_transfers_one_scheduled ON wearer_transfers(wearer_id) WHERE status='scheduled';
 CREATE INDEX IF NOT EXISTS wearer_transfers_status ON wearer_transfers(status,transfer_date,id);
 CREATE INDEX IF NOT EXISTS wearer_transfers_wearer ON wearer_transfers(wearer_id,status,id);
+CREATE INDEX IF NOT EXISTS wearer_transfers_customer_status ON wearer_transfers(status,customer_id,transfer_date,id);
 CREATE TABLE IF NOT EXISTS wearer_transfer_plans(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL,customer_id INTEGER NOT NULL,payload TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS wearer_transfer_plans_user ON wearer_transfer_plans(user_id);
 CREATE TABLE IF NOT EXISTS rental_provisional_places(customer_id INTEGER NOT NULL,kind TEXT NOT NULL,ref_id TEXT NOT NULL,name TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(customer_id,kind,ref_id));
@@ -46,6 +47,7 @@ CREATE TABLE IF NOT EXISTS unit_transfers(id INTEGER PRIMARY KEY,unit_id INTEGER
 CREATE UNIQUE INDEX IF NOT EXISTS unit_transfers_one_scheduled ON unit_transfers(unit_id) WHERE status='scheduled';
 CREATE INDEX IF NOT EXISTS unit_transfers_status ON unit_transfers(status,transfer_date,id);
 CREATE INDEX IF NOT EXISTS unit_transfers_unit ON unit_transfers(unit_id,status,id);
+CREATE INDEX IF NOT EXISTS unit_transfers_customer_status ON unit_transfers(status,customer_id,transfer_date,id);
 CREATE TABLE IF NOT EXISTS size_sheet_barcode_issues(sheet_id INTEGER NOT NULL,row_id TEXT NOT NULL,wearer_id INTEGER,barcodes_json TEXT NOT NULL DEFAULT '[]',issued_at TEXT NOT NULL DEFAULT '',issued_by TEXT NOT NULL DEFAULT '',PRIMARY KEY(sheet_id,row_id));
 """
 
@@ -128,6 +130,25 @@ def _today_iso(today=None):
     return day(today,'日付',True)
 
 
+_DUE_CHECKED={}
+
+
+def _due_cache_key(kind,path,today):
+    return (kind,str(Path(path).resolve()),today)
+
+
+def _due_checked(kind,path,today):
+    return bool(_DUE_CHECKED.get(_due_cache_key(kind,path,today)))
+
+
+def _mark_due_checked(kind,path,today):
+    _DUE_CHECKED[_due_cache_key(kind,path,today)]=True
+
+
+def _table_exists(c,name):
+    return c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(name,)).fetchone() is not None
+
+
 def _wearers_have_leave_scheduled_date(c):
     cols={r[1] for r in c.execute('PRAGMA table_info(wearers)')}
     return 'leave_scheduled_date' in cols
@@ -138,19 +159,24 @@ def _ensure_leave_scheduled_date(path):
     with closing(sqlite3.connect(path,timeout=15)) as probe:
         tables={r[0] for r in probe.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if 'wearers' not in tables:return
-        if _wearers_have_leave_scheduled_date(probe):return
+        has_column=_wearers_have_leave_scheduled_date(probe)
+        if has_column:
+            probe.execute('CREATE INDEX IF NOT EXISTS wearers_leave_scheduled ON wearers(leave_scheduled_date)')
+            probe.commit()
+            return
     _backup_rental(path,'rental-before-leave-scheduled-date')
     with closing(sqlite3.connect(path,timeout=15)) as c:
         c.execute('PRAGMA foreign_keys=ON')
         if not _wearers_have_leave_scheduled_date(c):
             c.execute("ALTER TABLE wearers ADD COLUMN leave_scheduled_date TEXT NOT NULL DEFAULT ''")
-            c.commit()
+        c.execute('CREATE INDEX IF NOT EXISTS wearers_leave_scheduled ON wearers(leave_scheduled_date)')
+        c.commit()
 
 
 def _due_leave_wearer_ids(c,today):
     if not _wearers_have_leave_scheduled_date(c):return []
     return [int(r[0]) for r in c.execute(
-        "SELECT id FROM wearers WHERE IFNULL(leave_scheduled_date,'')!='' AND leave_scheduled_date<=?",
+        "SELECT id FROM wearers WHERE leave_scheduled_date!='' AND leave_scheduled_date<=?",
         (today,),
     )]
 
@@ -195,10 +221,17 @@ def apply_due_wearer_leaves(path,today=None):
     today=_today_iso(today)
     with closing(sqlite3.connect(path,timeout=15)) as probe:
         probe.row_factory=sqlite3.Row
-        tables={r[0] for r in probe.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if 'wearers' not in tables:return dict(ok=True,applied=0)
-        due=_due_leave_wearer_ids(probe,today)
-    if not due:return dict(ok=True,applied=0)
+        if not _table_exists(probe,'wearers'):
+            _mark_due_checked('leave',path,today)
+            return dict(ok=True,applied=0)
+        if _due_checked('leave',path,today):
+            due=_due_leave_wearer_ids(probe,today)
+            if not due:return dict(ok=True,applied=0)
+        else:
+            due=_due_leave_wearer_ids(probe,today)
+    if not due:
+        _mark_due_checked('leave',path,today)
+        return dict(ok=True,applied=0)
     _backup_rental(path,'rental-before-scheduled-leave')
     now=datetime.now().isoformat(timespec='seconds')
     applied=0
@@ -223,6 +256,7 @@ def apply_due_wearer_leaves(path,today=None):
         except Exception:
             c.rollback()
             raise
+    _mark_due_checked('leave',path,today)
     return dict(ok=True,applied=applied)
 
 
@@ -447,8 +481,7 @@ def loan_transfer_history(c,loan,data):
 
 
 def _wearer_transfers_ready(c):
-    tables={r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    return 'wearer_transfers' in tables
+    return _table_exists(c,'wearer_transfers')
 
 
 def _ensure_wearer_transfers(path):
@@ -456,7 +489,10 @@ def _ensure_wearer_transfers(path):
     with closing(sqlite3.connect(path,timeout=15)) as probe:
         tables={r[0] for r in probe.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if 'wearers' not in tables:return
-        if 'wearer_transfers' in tables:return
+        if 'wearer_transfers' in tables:
+            probe.execute('CREATE INDEX IF NOT EXISTS wearer_transfers_customer_status ON wearer_transfers(status,customer_id,transfer_date,id)')
+            probe.commit()
+            return
     _backup_rental(path,'rental-before-wearer-transfers')
     with closing(sqlite3.connect(path,timeout=15)) as c:
         c.execute('PRAGMA foreign_keys=ON')
@@ -465,6 +501,7 @@ CREATE TABLE IF NOT EXISTS wearer_transfers(id INTEGER PRIMARY KEY,wearer_id INT
 CREATE UNIQUE INDEX IF NOT EXISTS wearer_transfers_one_scheduled ON wearer_transfers(wearer_id) WHERE status='scheduled';
 CREATE INDEX IF NOT EXISTS wearer_transfers_status ON wearer_transfers(status,transfer_date,id);
 CREATE INDEX IF NOT EXISTS wearer_transfers_wearer ON wearer_transfers(wearer_id,status,id);
+CREATE INDEX IF NOT EXISTS wearer_transfers_customer_status ON wearer_transfers(status,customer_id,transfer_date,id);
 """)
         c.commit()
 
@@ -509,6 +546,34 @@ def _site_name(data,site_id):
 def _customer_name(data,cid):
     customer=next((x for x in (data.get('customers') or []) if x.get('id')==cid),None)
     return (customer or {}).get('name') or ''
+
+
+def _customer_name_map(data):
+    names={}
+    for item in data.get('customers') or []:
+        cid=item.get('id')
+        if cid not in names:
+            names[cid]=item.get('name') or ''
+    return names
+
+
+def _site_name_map(data):
+    names={}
+    for item in data.get('sites') or []:
+        key=_site_key(item.get('id'))
+        if key and key not in names:
+            names[key]=item.get('name') or key
+    return names
+
+
+def _lookup_customer_name(names,cid):
+    return names.get(cid) or ''
+
+
+def _lookup_site_name(names,site_id):
+    key=_site_key(site_id)
+    if not key:return ''
+    return names.get(key) or key
 
 
 def _in_use_units_for_transfer(c,wearer_id):
@@ -581,10 +646,15 @@ def apply_due_wearer_transfers(path,today=None):
     today=_today_iso(today)
     with closing(sqlite3.connect(path,timeout=15)) as probe:
         probe.row_factory=sqlite3.Row
-        tables={r[0] for r in probe.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if 'wearer_transfers' not in tables:return dict(ok=True,applied=0)
+        if not _table_exists(probe,'wearer_transfers'):
+            _mark_due_checked('wearer_transfer',path,today)
+            return dict(ok=True,applied=0)
         due=_due_transfer_ids(probe,today)
-    if not due:return dict(ok=True,applied=0)
+        if _due_checked('wearer_transfer',path,today) and not due:
+            return dict(ok=True,applied=0)
+    if not due:
+        _mark_due_checked('wearer_transfer',path,today)
+        return dict(ok=True,applied=0)
     _backup_rental(path,'rental-before-scheduled-transfer')
     now=datetime.now().isoformat(timespec='seconds')
     applied=0
@@ -613,6 +683,7 @@ def apply_due_wearer_transfers(path,today=None):
         except Exception:
             c.rollback()
             raise
+    _mark_due_checked('wearer_transfer',path,today)
     return dict(ok=True,applied=applied)
 
 
@@ -871,6 +942,8 @@ def wearer_transfer_list(path,data,params):
     if kind not in ('scheduled','applied'):raise ValueError('一覧の種類を確認してください。')
     allowed=[x['id'] for x in (data.get('customers') or [])]
     placeholder=','.join('?' for _ in allowed) or 'NULL'
+    customer_names=_customer_name_map(data)
+    site_names=_site_name_map(data)
     with connection(path) as c:
         rows=[]
         if _wearer_transfers_ready(c):
@@ -887,7 +960,7 @@ def wearer_transfer_list(path,data,params):
                     kind='wearer',
                     wearer_id=item['wearer_id'],
                     customer_id=item['customer_id'],
-                    customer_name=_customer_name(data,item['customer_id']),
+                    customer_name=_lookup_customer_name(customer_names,item['customer_id']),
                     wearer_name=item.get('wearer_name') or '',
                     barcode='',
                     from_wearer_id=item['wearer_id'],
@@ -896,9 +969,9 @@ def wearer_transfer_list(path,data,params):
                     to_wearer_name='',
                     transfer_date=item.get('transfer_date') or '',
                     from_site_id=item.get('from_site_id'),
-                    from_site_name=_site_name(data,item.get('from_site_id')),
+                    from_site_name=_lookup_site_name(site_names,item.get('from_site_id')),
                     to_site_id=item.get('to_site_id'),
-                    to_site_name=_site_name(data,item.get('to_site_id')),
+                    to_site_name=_lookup_site_name(site_names,item.get('to_site_id')),
                     status=item.get('status') or '',
                     version=item.get('version'),
                 ))
@@ -919,7 +992,7 @@ def wearer_transfer_list(path,data,params):
                     wearer_id=item['from_wearer_id'],
                     unit_id=item['unit_id'],
                     customer_id=item['customer_id'],
-                    customer_name=_customer_name(data,item['customer_id']),
+                    customer_name=_lookup_customer_name(customer_names,item['customer_id']),
                     wearer_name=item.get('from_wearer_name') or '',
                     barcode=item.get('barcode') or '',
                     from_wearer_id=item['from_wearer_id'],
@@ -928,9 +1001,9 @@ def wearer_transfer_list(path,data,params):
                     to_wearer_name=item.get('to_wearer_name') or '',
                     transfer_date=item.get('transfer_date') or '',
                     from_site_id=item.get('from_site_id'),
-                    from_site_name=_site_name(data,item.get('from_site_id')),
+                    from_site_name=_lookup_site_name(site_names,item.get('from_site_id')),
                     to_site_id=item.get('to_site_id'),
-                    to_site_name=_site_name(data,item.get('to_site_id')),
+                    to_site_name=_lookup_site_name(site_names,item.get('to_site_id')),
                     status=item.get('status') or '',
                     version=item.get('version'),
                 ))
@@ -939,8 +1012,7 @@ def wearer_transfer_list(path,data,params):
 
 
 def _unit_transfers_ready(c):
-    tables={r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    return 'unit_transfers' in tables
+    return _table_exists(c,'unit_transfers')
 
 
 def _ensure_unit_transfers(path):
@@ -948,7 +1020,10 @@ def _ensure_unit_transfers(path):
     with closing(sqlite3.connect(path,timeout=15)) as probe:
         tables={r[0] for r in probe.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if 'units' not in tables:return
-        if 'unit_transfers' in tables:return
+        if 'unit_transfers' in tables:
+            probe.execute('CREATE INDEX IF NOT EXISTS unit_transfers_customer_status ON unit_transfers(status,customer_id,transfer_date,id)')
+            probe.commit()
+            return
     _backup_rental(path,'rental-before-unit-transfers')
     with closing(sqlite3.connect(path,timeout=15)) as c:
         c.execute('PRAGMA foreign_keys=ON')
@@ -957,6 +1032,7 @@ CREATE TABLE IF NOT EXISTS unit_transfers(id INTEGER PRIMARY KEY,unit_id INTEGER
 CREATE UNIQUE INDEX IF NOT EXISTS unit_transfers_one_scheduled ON unit_transfers(unit_id) WHERE status='scheduled';
 CREATE INDEX IF NOT EXISTS unit_transfers_status ON unit_transfers(status,transfer_date,id);
 CREATE INDEX IF NOT EXISTS unit_transfers_unit ON unit_transfers(unit_id,status,id);
+CREATE INDEX IF NOT EXISTS unit_transfers_customer_status ON unit_transfers(status,customer_id,transfer_date,id);
 """)
         c.commit()
 
@@ -1137,10 +1213,15 @@ def apply_due_unit_transfers(path,today=None):
     today=_today_iso(today)
     with closing(sqlite3.connect(path,timeout=15)) as probe:
         probe.row_factory=sqlite3.Row
-        tables={r[0] for r in probe.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if 'unit_transfers' not in tables:return dict(ok=True,applied=0)
+        if not _table_exists(probe,'unit_transfers'):
+            _mark_due_checked('unit_transfer',path,today)
+            return dict(ok=True,applied=0)
         due=_due_unit_transfer_ids(probe,today)
-    if not due:return dict(ok=True,applied=0)
+        if _due_checked('unit_transfer',path,today) and not due:
+            return dict(ok=True,applied=0)
+    if not due:
+        _mark_due_checked('unit_transfer',path,today)
+        return dict(ok=True,applied=0)
     _backup_rental(path,'rental-before-scheduled-unit-transfer')
     now=datetime.now().isoformat(timespec='seconds')
     applied=0
@@ -1186,6 +1267,7 @@ def apply_due_unit_transfers(path,today=None):
         except Exception:
             c.rollback()
             raise
+    _mark_due_checked('unit_transfer',path,today)
     return dict(ok=True,applied=applied)
 
 
@@ -1873,8 +1955,24 @@ def initialize(path):
     _ensure_unit_transfers(path)
     from rental_management.rental_fees import ensure_tables as ensure_rental_fee_tables
     ensure_rental_fee_tables(path)
+    _ensure_list_speed_indexes(path)
     apply_due_wearer_leaves(path)
     apply_due_transfers(path)
+
+
+def _ensure_list_speed_indexes(path):
+    """異動一覧・料金の検索用インデックスを既存DBへ足す。追加のみ。"""
+    with closing(sqlite3.connect(path,timeout=15)) as c:
+        tables={r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if 'wearer_transfers' in tables:
+            c.execute('CREATE INDEX IF NOT EXISTS wearer_transfers_customer_status ON wearer_transfers(status,customer_id,transfer_date,id)')
+        if 'unit_transfers' in tables:
+            c.execute('CREATE INDEX IF NOT EXISTS unit_transfers_customer_status ON unit_transfers(status,customer_id,transfer_date,id)')
+        if 'wearers' in tables and _wearers_have_leave_scheduled_date(c):
+            c.execute('CREATE INDEX IF NOT EXISTS wearers_leave_scheduled ON wearers(leave_scheduled_date)')
+        if 'wearer_contracts' in tables:
+            c.execute('CREATE INDEX IF NOT EXISTS wearer_contracts_contract ON wearer_contracts(contract_id,wearer_id)')
+        c.commit()
 
 
 @contextmanager

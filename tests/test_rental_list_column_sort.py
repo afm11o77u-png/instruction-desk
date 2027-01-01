@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 CSS = (ROOT / 'rental_management' / 'style.css').read_text(encoding='utf-8')
-APP_VERSION = '20270101_transfer_process'
+APP_VERSION = '20270101_list_speed'
 STYLE_VERSION = '20270101_ui_fonts'
 
 

@@ -314,6 +314,12 @@ def initialize(path, rental_path=None, inbound_path=None):
         c.execute(
             'CREATE INDEX IF NOT EXISTS records_barcode_open ON records(barcode, direction, cancelled, confirmed, id)'
         )
+        c.execute(
+            'CREATE INDEX IF NOT EXISTS records_confirmation ON records(confirmation_id, cancelled, confirmed, direction, id)'
+        )
+        c.execute(
+            'CREATE INDEX IF NOT EXISTS confirmations_customer_date ON confirmations(customer_id, delivery_date, id)'
+        )
         _ensure_open_unique_index(c)
         c.commit()
     if rental_path:

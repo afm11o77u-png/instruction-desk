@@ -33,7 +33,7 @@ class SidebarCardsSourceTest(unittest.TestCase):
         cleaning = (ROOT / 'cleaning-sort.html').read_text(encoding='utf-8')
         rental = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 
-        self.assertIn('/sidebar-cards.css?v=20270101_ui_fonts', index)
+        self.assertIn('/sidebar-cards.css?v=20270101_sidebar_mint', index)
         self.assertIn("'/sidebar-cards.css'", server)
         self.assertNotIn('sidebar-cards.css', estimates)
         self.assertNotIn('sidebar-cards.css', admin)
@@ -49,9 +49,12 @@ class SidebarCardsSourceTest(unittest.TestCase):
         self.assertIn('#ffffff', css)
         self.assertIn('#1e3a2c', css)
         self.assertIn('#456453', css)
-        self.assertIn('#d5e9dc', css)
-        self.assertIn('#e6f2ea', css)
-        self.assertIn('#edf5ef', css)
+        self.assertIn('#e3f1e7', css)
+        self.assertIn('#f4faf6', css)
+        self.assertIn('#f8fcf9', css)
+        self.assertNotIn('#d5e9dc', css)
+        self.assertNotIn('#e6f2ea', css)
+        self.assertNotIn('#edf5ef', css)
         self.assertIn('#2f6a50', css)
         self.assertIn('#e5f2ea', css)
         self.assertIn('body > aside .exebadge', css)
@@ -82,7 +85,7 @@ class SidebarCardsSourceTest(unittest.TestCase):
         aside = css.split('body > aside {', 1)[1].split('}', 1)[0]
         self.assertIn('background: #1e4a36', aside)
         card = css.split('body > aside #desknav .navsubgroup,', 1)[1].split('}', 1)[0]
-        self.assertIn('linear-gradient(180deg, #e6f2ea, #edf5ef)', card)
+        self.assertIn('linear-gradient(180deg, #f4faf6, #f8fcf9)', card)
         self.assertIn('border: 1px solid #1c4634', card)
         self.assertIn('border-radius: 11px', card)
         self.assertIn('box-shadow: 0 1px 2px #0b241833, 0 4px 10px #0b241824', card)
@@ -94,7 +97,7 @@ class SidebarCardsSourceTest(unittest.TestCase):
         self.assertIn('color: #1e3a2c', nav)
         self.assertIn('justify-content: space-between', nav)
         hover = css.split('body > aside #desknav .nav:hover,', 1)[1].split('}', 1)[0]
-        self.assertIn('background: #d5e9dc', hover)
+        self.assertIn('background: #e3f1e7', hover)
         self.assertIn('color: #1e3a2c', hover)
         active = css.split('body > aside #desknav .nav.active,', 1)[1].split('}', 1)[0]
         self.assertIn('background: #1e4a36', active)
@@ -119,12 +122,12 @@ class SidebarCardsSourceTest(unittest.TestCase):
             ('#f4faf6', '#163828'),
             ('#163828', '#e5f2ea'),
             ('#f4faf6', '#123525'),
-            ('#1e3a2c', '#e6f2ea'),
-            ('#1e3a2c', '#edf5ef'),
-            ('#1e3a2c', '#d5e9dc'),
-            ('#456453', '#e6f2ea'),
-            ('#456453', '#edf5ef'),
-            ('#456453', '#d5e9dc'),
+            ('#1e3a2c', '#f4faf6'),
+            ('#1e3a2c', '#f8fcf9'),
+            ('#1e3a2c', '#e3f1e7'),
+            ('#456453', '#f4faf6'),
+            ('#456453', '#f8fcf9'),
+            ('#456453', '#e3f1e7'),
             ('#ffffff', '#1e4a36'),
             ('#ffffff', '#c62828'),
             ('#ffffff', '#c2410c'),

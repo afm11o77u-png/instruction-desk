@@ -151,6 +151,29 @@ def pick_loan_as_of(loans, day):
     return covering[-1]
 
 
+def _prepare_loans_for_pick(loans):
+    prepared = []
+    for loan in loans or []:
+        issued = parse_iso_day(loan.get('issued_date') if isinstance(loan, dict) else loan['issued_date'])
+        returned_raw = loan.get('returned_date') if isinstance(loan, dict) else loan['returned_date']
+        returned = parse_iso_day(returned_raw)
+        ident = int(loan['id'] if not isinstance(loan, dict) else loan.get('id') or 0)
+        prepared.append((issued or date.min, ident, issued, returned, loan))
+    prepared.sort(key=lambda item: (item[0], item[1]))
+    return prepared
+
+
+def _pick_prepared_loan(prepared, day):
+    chosen = None
+    for _issued_key, _ident, issued, returned, loan in prepared:
+        if issued and issued > day:
+            continue
+        if returned and returned < day:
+            continue
+        chosen = loan
+    return chosen
+
+
 def _load_units_by_barcode(rental_conn, barcodes):
     if not rental_conn or not barcodes:
         return {}
@@ -203,13 +226,14 @@ def _confirmed_outbound_rows(sort_conn, customer_id, month_start, month_end):
             'FROM records r '
             'JOIN confirmations c ON c.id=r.confirmation_id '
             'WHERE r.direction=? AND r.cancelled=0 AND r.confirmed=1 '
-            'AND r.customer_id=? AND c.delivery_date>=? AND c.delivery_date<=? '
-            'ORDER BY c.delivery_date, r.id',
+            'AND r.customer_id=? AND c.delivery_date>=? AND c.delivery_date<=?',
             ('出荷', customer_id, start, end),
         ).fetchall()
     except sqlite3.Error:
         return []
-    return [dict(row) for row in rows]
+    rows = list(rows)
+    rows.sort(key=lambda row: (row['delivery_date'] or '', int(row['id'] or 0)))
+    return rows
 
 
 def _empty_counts(month_days):
@@ -245,50 +269,137 @@ def _wearer_label(employee_code, wearer_name):
     return (code + ' ' + name).strip() if code else name
 
 
-def collect_delivery_items(sort_path, rental_path, customer_id, month):
+def _row_get(row, key):
+    if isinstance(row, dict):
+        return row.get(key)
+    return row[key]
+
+
+def _confirmed_outbound_slim_rows(sort_conn, customer_id, month_start, month_end):
+    if not sort_conn:
+        return []
+    start = month_start.isoformat()
+    end = month_end.isoformat()
+    try:
+        rows = sort_conn.execute(
+            'SELECT r.id, r.barcode, r.product_name, r.site_id, c.delivery_date '
+            'FROM records r '
+            'JOIN confirmations c ON c.id=r.confirmation_id '
+            'WHERE r.direction=? AND r.cancelled=0 AND r.confirmed=1 '
+            'AND r.customer_id=? AND c.delivery_date>=? AND c.delivery_date<=?',
+            ('出荷', customer_id, start, end),
+        ).fetchall()
+    except sqlite3.Error:
+        return []
+    rows = list(rows)
+    rows.sort(key=lambda row: (row['delivery_date'] or '', int(row['id'] or 0)))
+    return rows
+
+
+def _load_loans_for_cleaning(rental_conn, unit_ids):
+    if not rental_conn or not unit_ids:
+        return {}
+    found = {int(uid): [] for uid in unit_ids}
+    ids = list(found)
+    for i in range(0, len(ids), 400):
+        chunk = ids[i:i + 400]
+        placeholders = ','.join('?' for _ in chunk)
+        rows = rental_conn.execute(
+            'SELECT l.id, l.unit_id, l.issued_date, l.returned_date, k.service_type, k.source_ref, w.site_id '
+            'FROM loans l '
+            'LEFT JOIN contracts k ON k.id=l.contract_id '
+            'LEFT JOIN wearers w ON w.id=l.wearer_id '
+            f'WHERE l.unit_id IN ({placeholders}) ORDER BY l.id',
+            chunk,
+        ).fetchall()
+        for row in rows:
+            found.setdefault(int(row['unit_id']), []).append(dict(row))
+    return found
+
+
+def collect_delivery_items(sort_path, rental_path, customer_id, month, *, slim=False):
     month = parse_month(month, required=True)
     month_start, month_end, month_days = month_bounds(month)
     sort_conn = _connect(sort_path)
     rental_conn = _connect(rental_path)
     try:
-        records = _confirmed_outbound_rows(sort_conn, customer_id, month_start, month_end)
-        barcodes = {_text(row.get('barcode')) for row in records if _text(row.get('barcode'))}
+        records = (
+            _confirmed_outbound_slim_rows(sort_conn, customer_id, month_start, month_end)
+            if slim else
+            _confirmed_outbound_rows(sort_conn, customer_id, month_start, month_end)
+        )
+        barcodes = {_text(_row_get(row, 'barcode')) for row in records if _text(_row_get(row, 'barcode'))}
         units = _load_units_by_barcode(rental_conn, barcodes)
-        loans_by_unit = _load_loans_by_unit(rental_conn, {int(unit['id']) for unit in units.values()})
+        unit_ids = {int(unit['id']) for unit in units.values()}
+        loans_by_unit = (
+            _load_loans_for_cleaning(rental_conn, unit_ids)
+            if slim else
+            _load_loans_by_unit(rental_conn, unit_ids)
+        )
+        prepared_loans = {
+            unit_id: _prepare_loans_for_pick(loans)
+            for unit_id, loans in loans_by_unit.items()
+        }
         items = []
+        month_start_iso = month_start.isoformat()
+        month_end_iso = month_end.isoformat()
+        day_cache = {}
+        loan_cache = {}
         for row in records:
-            day = parse_iso_day(row.get('delivery_date'))
-            if not day or day < month_start or day > month_end:
+            delivery_raw = _row_get(row, 'delivery_date') or ''
+            day = day_cache.get(delivery_raw)
+            if delivery_raw not in day_cache:
+                day = parse_iso_day(delivery_raw)
+                day_cache[delivery_raw] = day
+            if not day:
                 continue
-            barcode = _text(row.get('barcode'))
+            day_iso = day.isoformat()
+            if day_iso < month_start_iso or day_iso > month_end_iso:
+                continue
+            barcode = _text(_row_get(row, 'barcode'))
             unit = units.get(barcode)
             loan = None
             if unit:
-                loan = pick_loan_as_of(loans_by_unit.get(int(unit['id']), []), day)
+                cache_key = (int(unit['id']), day_iso)
+                if cache_key in loan_cache:
+                    loan = loan_cache[cache_key]
+                else:
+                    loan = _pick_prepared_loan(prepared_loans.get(int(unit['id']), []), day)
+                    loan_cache[cache_key] = loan
             category = group_category(loan.get('service_type') if loan else '')
-            employee_code = _text(loan.get('employee_code')) if loan else ''
-            wearer_name = _text(loan.get('wearer_name')) if loan else ''
-            if not wearer_name:
-                wearer_name = _text(row.get('wearer_name')) or EMPTY_WEARER
-            department = _text(row.get('department'))
-            if not department and loan:
-                department = _text(loan.get('department'))
-            if not department:
-                department = EMPTY_DEPARTMENT
-            site_id = _text(row.get('site_id'))
+            site_id = _text(_row_get(row, 'site_id'))
             if not site_id and loan:
                 site_id = _text(loan.get('site_id'))
-            product_name = _text(row.get('product_name')) or EMPTY_PRODUCT
+            product_name = _text(_row_get(row, 'product_name')) or EMPTY_PRODUCT
             customer_product_id = None
             if unit and unit.get('customer_product_id') not in (None, ''):
                 try:
                     customer_product_id = int(unit['customer_product_id'])
                 except (TypeError, ValueError):
                     customer_product_id = None
+            source_ref = _text(loan.get('source_ref')) if loan else ''
+            if slim:
+                items.append(dict(
+                    product_name=product_name,
+                    site_id=site_id,
+                    service_type=category,
+                    customer_product_id=customer_product_id,
+                    source_ref=source_ref,
+                ))
+                continue
+            employee_code = _text(loan.get('employee_code')) if loan else ''
+            wearer_name = _text(loan.get('wearer_name')) if loan else ''
+            if not wearer_name:
+                wearer_name = _text(_row_get(row, 'wearer_name')) or EMPTY_WEARER
+            department = _text(_row_get(row, 'department'))
+            if not department and loan:
+                department = _text(loan.get('department'))
+            if not department:
+                department = EMPTY_DEPARTMENT
             items.append(dict(
-                record_id=int(row['id']),
+                record_id=int(_row_get(row, 'id')),
                 barcode=barcode,
-                delivery_date=day.isoformat(),
+                delivery_date=day_iso,
                 day=day.day,
                 product_name=product_name,
                 department=department,
@@ -296,11 +407,11 @@ def collect_delivery_items(sort_path, rental_path, customer_id, month):
                 wearer_name=wearer_name,
                 wearer_label=_wearer_label(employee_code, wearer_name),
                 site_id=site_id,
-                site_name=_text(row.get('site_name')),
+                site_name=_text(_row_get(row, 'site_name')),
                 service_type=category,
                 customer_product_id=customer_product_id,
                 contract_id=int(loan['contract_id']) if loan and loan.get('contract_id') not in (None, '') else None,
-                source_ref=_text(loan.get('source_ref')) if loan else '',
+                source_ref=source_ref,
             ))
         return items, month_days
     finally:
