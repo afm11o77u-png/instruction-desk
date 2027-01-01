@@ -10,7 +10,7 @@
   update_time  -> updated_at
 画像本体は data/images/placement/ に置き、DBには data からの相対パスだけを入れる。
 """
-import json, re, secrets, shutil
+import json, math, re, secrets, shutil
 from datetime import datetime
 from pathlib import Path
 from PIL import Image, UnidentifiedImageError
@@ -359,6 +359,10 @@ OVERLAY_FONTS=('Yu Gothic','Meiryo','MS Gothic','MS Mincho','BIZ UDGothic')
 OVERLAY_MAX=200
 OVERLAY_REF=400
 
+def _js_round(value):
+    """JavaScript の Math.round と同じく、.5 は切り上げる。"""
+    return int(math.floor(float(value) + 0.5))
+
 def _overlay_scale(width, height):
     side=min(int(width or OVERLAY_REF), int(height or 480))
     return max(1.0, side / float(OVERLAY_REF))
@@ -366,9 +370,9 @@ def _overlay_scale(width, height):
 def _overlay_limits(image_size=None):
     width, height = image_size or (OVERLAY_REF, 480)
     scale=_overlay_scale(width, height)
-    widths=tuple(sorted(set(OVERLAY_WIDTHS + tuple(max(1, int(round(w*scale))) for w in OVERLAY_WIDTHS))))
-    min_font=max(1, int(round(10*scale)))
-    max_font=max(min_font, int(round(96*scale)))
+    widths=tuple(sorted(set(OVERLAY_WIDTHS + tuple(max(1, _js_round(w*scale)) for w in OVERLAY_WIDTHS))))
+    min_font=max(1, _js_round(10*scale))
+    max_font=max(min_font, _js_round(96*scale))
     # 画面上の論理サイズ（10〜96）も受け付ける
     min_font=min(min_font, 10)
     max_font=max(max_font, 96)

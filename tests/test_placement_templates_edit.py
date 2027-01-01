@@ -376,6 +376,42 @@ class PlacementOverlayEditTest(unittest.TestCase):
                     ),
                 )
 
+    def test_half_pixel_rounding_matches_javascript(self):
+        self.assertEqual(placement._js_round(8.5), 9)
+        self.assertEqual(placement._js_round(10.5), 11)
+        widths, min_font, max_font = placement._overlay_limits((425, 425))
+        self.assertIn(9, widths)
+        self.assertEqual(max_font, 102)
+        widths420, min420, _ = placement._overlay_limits((420, 420))
+        self.assertEqual(min420, 10)
+        self.assertIn(placement._js_round(8 * 1.05), widths420)
+        with _connect(self.db) as c:
+            status, created = placement.create(
+                _handler(),
+                c,
+                dict(customer='会社A', part='胸', filename='half.png', data=_png_b64((20, 30, 40), (425, 425))),
+            )
+            c.commit()
+        self.assertEqual(status, 200)
+        with _connect(self.db) as c:
+            status, saved = placement.save_overlay(
+                _handler(),
+                c,
+                dict(
+                    id=created['id'],
+                    version=created['version'],
+                    filename='placement-edit.png',
+                    data=_png_b64((50, 60, 70), (425, 425)),
+                    overlay={'shapes': [
+                        {'id': 'r', 'type': 'rect', 'dash': False, 'color': '#cc0000', 'width': 9, 'x1': 10, 'y1': 10, 'x2': 80, 'y2': 80},
+                        {'id': 't', 'type': 'text', 'dash': False, 'color': '#000000', 'width': 9, 'x1': 20, 'y1': 40, 'x2': 20, 'y2': 40, 'text': '名前', 'font': 'Yu Gothic', 'fontSize': 102},
+                    ]},
+                ),
+            )
+            c.commit()
+        self.assertEqual(status, 200)
+        self.assertTrue(saved['hasEdit'])
+
     def test_jpeg_edit_save_accepted(self):
         created = self._create()
         with _connect(self.db) as c:
