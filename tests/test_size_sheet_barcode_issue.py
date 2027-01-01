@@ -597,6 +597,53 @@ class SizeSheetSiteAndBatchIssueTest(unittest.TestCase):
         self.assertEqual(len(wearer_ids), 2)
         self.assertEqual(row['reissueBarcodeCount'], 1)
 
+    def test_reissue_new_choice_does_not_reuse_previous_wearer(self):
+        self._seed_contract()
+        saved = self._save_sheet(rows=[{
+            'customer': 'ダミー商事', 'department': '', 'managementNo': '',
+            'name': '山田 太郎', 'employeeCode': 'E01', 'items': ['M', '', ''], 'qtys': ['1', '', ''],
+        }])
+        code, preview = batch.preview(self.owner, self.desk, self.rental_path, self.catalog, {'sheet_id': saved['id']})
+        row = preview['rows'][0]
+        code, result = batch.issue_next(
+            self.owner, self.desk, self.rental_path, self.catalog,
+            {'sheet_id': saved['id'], 'row_ids': [row['rowId']], 'fingerprints': {row['rowId']: row['fingerprint']}},
+        )
+        self.assertEqual(result['issuedPeople'], 1)
+        changed_rows = [dict(item) for item in saved['rows']]
+        changed_rows[0]['department'] = '営業'
+        changed_rows[0]['qtys'] = ['2', '', '']
+        code, saved = size_sheets.save_sheet(self.owner, self.desk, {
+            'id': saved['id'], 'title': saved['title'], 'customer': saved['customer'],
+            'site': saved['site'], 'products': saved['products'], 'rows': changed_rows,
+        })
+        self.assertEqual(code, 200, saved)
+        code, preview = batch.preview(self.owner, self.desk, self.rental_path, self.catalog, {'sheet_id': saved['id']})
+        row = preview['rows'][0]
+        self.assertTrue(row['needsPersonChoice'])
+        self.assertTrue(row['contentChanged'])
+        code, result = batch.issue_next(
+            self.owner, self.desk, self.rental_path, self.catalog,
+            {
+                'sheet_id': saved['id'],
+                'row_ids': [row['rowId']],
+                'fingerprints': {row['rowId']: row['fingerprint']},
+                'reissue_row_ids': [row['rowId']],
+                'person_choices': {row['rowId']: 'new'},
+            },
+        )
+        self.assertEqual(code, 200, result)
+        self.assertEqual(result['issuedPeople'], 1)
+        with rental.connection(self.rental_path) as rc:
+            wearers = list(rc.execute('SELECT id, department FROM wearers ORDER BY id'))
+            loans = list(rc.execute('SELECT wearer_id FROM loans ORDER BY id'))
+        self.assertEqual(len(wearers), 2)
+        self.assertEqual(wearers[1]['department'], '営業')
+        self.assertEqual(loans[0]['wearer_id'], wearers[0]['id'])
+        self.assertTrue(all(loan['wearer_id'] == wearers[1]['id'] for loan in loans[1:]))
+        self.assertEqual(sum(1 for loan in loans if loan['wearer_id'] == wearers[0]['id']), 1)
+        self.assertGreater(len(loans), 1)
+
     def test_same_batch_department_blank_rechecks_after_bind(self):
         self._seed_contract()
         saved = self._save_sheet(rows=[

@@ -1020,7 +1020,7 @@ def _issue_one_row(rental_path, rental_conn, catalog, user, *, customer_id, site
         ).fetchone()
         if prev and prev['wearer_id']:
             prev_wearer_id = prev['wearer_id']
-            if wearer_id is None:
+            if wearer_id is None and str(person_choice) != 'new':
                 prev_wearer = next((w for w in wearers if w['id'] == prev['wearer_id']), None)
                 if prev_wearer and classify_wearer_match(row, prev_wearer) != 'none':
                     wearer_id = prev['wearer_id']
