@@ -33,7 +33,7 @@ class SidebarCardsSourceTest(unittest.TestCase):
         cleaning = (ROOT / 'cleaning-sort.html').read_text(encoding='utf-8')
         rental = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 
-        self.assertIn('/sidebar-cards.css?v=20270101_sidebar_mint', index)
+        self.assertIn('/sidebar-cards.css?v=20270102_sidebar_e_white', index)
         self.assertIn("'/sidebar-cards.css'", server)
         self.assertNotIn('sidebar-cards.css', estimates)
         self.assertNotIn('sidebar-cards.css', admin)
@@ -49,9 +49,10 @@ class SidebarCardsSourceTest(unittest.TestCase):
         self.assertIn('#ffffff', css)
         self.assertIn('#1e3a2c', css)
         self.assertIn('#456453', css)
-        self.assertIn('#e3f1e7', css)
+        self.assertIn('#edf3ee', css)
         self.assertIn('#f4faf6', css)
-        self.assertIn('#f8fcf9', css)
+        self.assertNotIn('#e3f1e7', css)
+        self.assertNotIn('#f8fcf9', css)
         self.assertNotIn('#d5e9dc', css)
         self.assertNotIn('#e6f2ea', css)
         self.assertNotIn('#edf5ef', css)
@@ -65,7 +66,6 @@ class SidebarCardsSourceTest(unittest.TestCase):
         self.assertIn('accountbar-toggle', css)
         self.assertNotIn('#eeefeb', css)
         self.assertNotIn('#315f4a', css)
-        self.assertNotIn('#edf3ee', css)
         self.assertNotIn('#e9f3ec', css)
         self.assertNotIn('#f1f8f3', css)
         self.assertNotIn('#285944', css)
@@ -85,11 +85,11 @@ class SidebarCardsSourceTest(unittest.TestCase):
         aside = css.split('body > aside {', 1)[1].split('}', 1)[0]
         self.assertIn('background: #1e4a36', aside)
         card = css.split('body > aside #desknav .navsubgroup,', 1)[1].split('}', 1)[0]
-        self.assertIn('linear-gradient(180deg, #f4faf6, #f8fcf9)', card)
+        self.assertIn('background: #ffffff', card)
         self.assertIn('border: 1px solid #1c4634', card)
         self.assertIn('border-radius: 11px', card)
         self.assertIn('box-shadow: 0 1px 2px #0b241833, 0 4px 10px #0b241824', card)
-        self.assertNotIn('background: #ffffff', card)
+        self.assertNotIn('linear-gradient(180deg, #f4faf6, #f8fcf9)', card)
         heading = css.split('body > aside #desknav .navsubgroup-heading,', 1)[1].split('}', 1)[0]
         self.assertIn('background: #163828', heading)
         self.assertIn('color: #cfe6d7', heading)
@@ -97,7 +97,7 @@ class SidebarCardsSourceTest(unittest.TestCase):
         self.assertIn('color: #1e3a2c', nav)
         self.assertIn('justify-content: space-between', nav)
         hover = css.split('body > aside #desknav .nav:hover,', 1)[1].split('}', 1)[0]
-        self.assertIn('background: #e3f1e7', hover)
+        self.assertIn('background: #edf3ee', hover)
         self.assertIn('color: #1e3a2c', hover)
         active = css.split('body > aside #desknav .nav.active,', 1)[1].split('}', 1)[0]
         self.assertIn('background: #1e4a36', active)
@@ -122,12 +122,10 @@ class SidebarCardsSourceTest(unittest.TestCase):
             ('#f4faf6', '#163828'),
             ('#163828', '#e5f2ea'),
             ('#f4faf6', '#123525'),
-            ('#1e3a2c', '#f4faf6'),
-            ('#1e3a2c', '#f8fcf9'),
-            ('#1e3a2c', '#e3f1e7'),
-            ('#456453', '#f4faf6'),
-            ('#456453', '#f8fcf9'),
-            ('#456453', '#e3f1e7'),
+            ('#1e3a2c', '#ffffff'),
+            ('#1e3a2c', '#edf3ee'),
+            ('#456453', '#ffffff'),
+            ('#456453', '#edf3ee'),
             ('#ffffff', '#1e4a36'),
             ('#ffffff', '#c62828'),
             ('#ffffff', '#c2410c'),
