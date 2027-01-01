@@ -173,7 +173,7 @@ function historyDialogMark(window) {
 }
 
 ;(async () => {
-  assert.ok(INDEX.includes('/style.css?v=20270101_labeldesk_ui'))
+  assert.ok(INDEX.includes('/style.css?v=20270101_delay_shortage_rows'))
   assert.ok(INDEX.includes('/personal-formats.js?v=20270101_formats_dialog'))
   assert.ok(!STYLE.includes('body.personal-formats-page > aside'))
   assert.ok(STYLE.includes('body.personal-formats-page > main > :not(#personalformats)'))

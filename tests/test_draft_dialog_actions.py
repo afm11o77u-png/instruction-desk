@@ -83,9 +83,9 @@ class DraftDialogWiringTest(unittest.TestCase):
         self.assertNotIn('#d9480f', STYLE[STYLE.find('#editor .dialogactions #largepreview') : STYLE.find('#editor .dialogactions #largepreview') + 200])
 
     def test_asset_versions_bumped(self):
-        self.assertIn('style.css?v=20270101_labeldesk_ui', INDEX)
+        self.assertIn('style.css?v=20270101_delay_shortage_rows', INDEX)
         self.assertIn('sheet.css?v=20261205_draftui', INDEX)
-        self.assertIn('app.js?v=20270101_carry_stock', INDEX)
+        self.assertIn('app.js?v=20270101_delay_shortage_rows', INDEX)
         self.assertIn('personal-formats.js?v=20270101_formats_dialog', INDEX)
 
     def test_server_preserves_ready_and_posts_any_draft(self):
