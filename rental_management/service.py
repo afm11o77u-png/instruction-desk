@@ -3220,6 +3220,95 @@ def _category_summary(c, data, cid, allowed, where, args, category_id):
     return counts
 
 
+def _summary_alert_kind(params):
+    kind=str((params or {}).get('kind') or '').strip()
+    if kind not in ('return_pending','off_master_size'):
+        raise ValueError('内訳の種類を確認してください。')
+    return kind
+
+
+def _summary_alert_site_ids(data, cid, params):
+    site_id=_summary_site_id(params)
+    category_id=_summary_category_id(params)
+    if site_id and category_id:
+        raise ValueError('拠点とカテゴリは同時に指定できません。')
+    if category_id:
+        if cid in (None, ''):
+            raise ValueError('顧客を確認してください。')
+        try:
+            cid_int=scope(data, int(cid))
+        except (TypeError, ValueError) as error:
+            raise ValueError('顧客を確認してください。') from error
+        return _category_site_ids(data, cid_int, category_id)
+    if site_id:
+        return [site_id]
+    return None
+
+
+def _summary_alert_row(row):
+    item=dict(row)
+    wearer_id=item.get('wearer_id')
+    item['wearer_id']=int(wearer_id) if wearer_id not in (None, '') else None
+    item['unit_id']=int(item.get('unit_id') or item.get('id') or 0)
+    item.pop('id', None)
+    return item
+
+
+def _summary_alert_units(c, data, cid, allowed, where, args, params):
+    """概要カードと同じ条件で、退職者の返却待ち／在庫にないサイズの個体一覧を返す。"""
+    kind=_summary_alert_kind(params)
+    site_ids=_summary_alert_site_ids(data, cid, params)
+    unit_cols=(
+        'u.id AS unit_id,u.barcode,u.size,u.customer_product_id,u.product_id,'
+        'u.custom_item_key,u.custom_item_name,'
+        'w.id AS wearer_id,w.name AS wearer_name,w.staff_code,w.employee_code,'
+        'w.department,w.site_id,w.left_date'
+    )
+    if kind=='return_pending':
+        loan_clause=''
+        loan_args=list(args)
+        if site_ids is not None:
+            ids=[str(site_id) for site_id in site_ids if str(site_id or '').strip()]
+            if not ids:
+                return dict(kind=kind, rows=[], total=0)
+            loan_clause, loan_ids=_site_id_filter('w.site_id', ids)
+            loan_args=list(args)+loan_ids
+        rows=[_summary_alert_row(r) for r in c.execute(
+            'SELECT '+unit_cols+' FROM loans t JOIN wearers w ON w.id=t.wearer_id '
+            'JOIN units u ON u.id=t.unit_id WHERE '+where
+            +" AND t.returned_date IS NULL AND t.relation_type='貸与' AND w.status='退職'"
+            +loan_clause+' ORDER BY w.left_date, w.name, u.barcode, u.id',
+            loan_args,
+        )]
+        return dict(kind=kind, rows=rows, total=len(rows))
+    if site_ids is not None:
+        ids=[str(site_id) for site_id in site_ids if str(site_id or '').strip()]
+        if not ids:
+            return dict(kind=kind, rows=[], total=0)
+        loan_clause, loan_ids=_site_id_filter('w.site_id', ids)
+        loan_args=list(args)+loan_ids
+        unit_rows=c.execute(
+            'SELECT DISTINCT '+unit_cols+' FROM loans t JOIN wearers w ON w.id=t.wearer_id '
+            'JOIN units u ON u.id=t.unit_id WHERE '+where
+            +' AND t.returned_date IS NULL'+loan_clause
+            +' ORDER BY w.name, u.barcode, u.id',
+            loan_args,
+        ).fetchall()
+    else:
+        unit_rows=c.execute(
+            'SELECT t.id AS unit_id,t.barcode,t.size,t.customer_product_id,t.product_id,'
+            't.custom_item_key,t.custom_item_name,'
+            'w.id AS wearer_id,w.name AS wearer_name,w.staff_code,w.employee_code,'
+            'w.department,w.site_id,w.left_date '
+            'FROM units t LEFT JOIN loans l ON l.unit_id=t.id AND l.returned_date IS NULL '
+            'LEFT JOIN wearers w ON w.id=l.wearer_id WHERE '+where
+            +' ORDER BY w.name, t.barcode, t.id',
+            args,
+        ).fetchall()
+    rows=[_summary_alert_row(u) for u in unit_rows if counts_as_off_master_size(data, u)]
+    return dict(kind=kind, rows=rows, total=len(rows))
+
+
 def get(path,data,params):
     entity=params.get('entity','summary');cid=params.get('customer_id');allowed=[x['id'] for x in data['customers']]
     if entity in ('wearers','loans'):
@@ -3232,6 +3321,8 @@ def get(path,data,params):
     where='t.customer_id IN ('+placeholder+')';args=list(allowed)
     scope_where,scope_args=where,list(args)
     with connection(path) as c:
+        if entity=='summary_units':
+            return _summary_alert_units(c, data, cid, allowed, where, args, params)
         if entity=='summary':
             site_id=_summary_site_id(params)
             category_id=_summary_category_id(params)

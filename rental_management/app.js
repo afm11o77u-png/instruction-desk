@@ -103,6 +103,7 @@
   let structureContractRef = null;
   let structureSiteId = null;
   let companySummaryCache = null;
+  let summaryAlertScope = { siteId: '', categoryId: '' };
   let siteSummaryCache = { customerId: null, bySite: {} };
   let siteSummaryEpoch = 0;
   let summaryViewSeq = 0;
@@ -1647,15 +1648,105 @@
       ];
     const captionName = siteName || categoryName;
     const caption = captionName ? `<p class="summary-site-caption">${esc(captionName)}の内訳</p>` : '';
+    summaryAlertScope = {
+      siteId: opts.siteId ? String(opts.siteId) : '',
+      categoryId: opts.categoryId ? String(opts.categoryId) : '',
+    };
     target.innerHTML = caption + items.map(([name, n, unit, lines]) => {
-      const alert = (name === '退職者の返却待ち' || name === '在庫にないサイズ') && n ? ' alert' : '';
+      const count = Number(n || 0);
+      const alertKind = name === '退職者の返却待ち' ? 'return_pending' : name === '在庫にないサイズ' ? 'off_master_size' : '';
+      const alert = alertKind && count ? ' alert' : '';
+      const clickable = alertKind && count ? ' is-clickable' : '';
+      const clickAttrs = alertKind && count
+        ? ` role="button" tabindex="0" data-summary-alert="${alertKind}"`
+        : '';
       const detail = Array.isArray(lines) && lines.length
         ? `<ul class="stat-breakdown">${lines.map((x) =>
             `<li>${esc(x.service_type)} ${Number(x.count || 0).toLocaleString()}</li>`
           ).join('')}</ul>`
         : '';
-      return `<div class="stat${alert}"><span>${name}</span><div class="stat-main"><strong>${Number(n || 0).toLocaleString()} <small>${unit}</small></strong>${detail}</div></div>`;
+      return `<div class="stat${alert}${clickable}"${clickAttrs}><span>${name}</span><div class="stat-main"><strong>${count.toLocaleString()} <small>${unit}</small></strong>${detail}</div></div>`;
     }).join('');
+  }
+
+  function summaryAlertTitle(kind) {
+    return kind === 'off_master_size' ? '在庫にないサイズ' : '退職者の返却待ち';
+  }
+
+  function summaryAlertWearerText(row) {
+    const code = String(row.staff_code || '').trim();
+    const name = String(row.wearer_name || '').trim();
+    if (!code && !name) return '—';
+    return [code, name].filter(Boolean).join(' ');
+  }
+
+  function summaryAlertPlaceText(row) {
+    const siteName = catalog.sites.find((s) => String(s.id) === String(row.site_id || ''))?.name || '';
+    return [siteName, row.department].filter((x) => String(x || '').trim()).join(' / ') || '—';
+  }
+
+  function summaryAlertRowsHtml(kind, rows) {
+    const withLeft = kind === 'return_pending';
+    const head = '<th>着用者</th><th>拠点・部署</th><th>商品</th><th>サイズ</th><th>バーコード</th>'
+      + (withLeft ? '<th>退職日</th>' : '');
+    const body = (rows || []).map((row) => {
+      const wearerId = Number(row.wearer_id || 0);
+      const attrs = wearerId ? ` data-summary-alert-wearer="${wearerId}" tabindex="0"` : '';
+      return `<tr${attrs}>`
+        + `<td>${esc(summaryAlertWearerText(row))}</td>`
+        + `<td>${esc(summaryAlertPlaceText(row))}</td>`
+        + `<td class="wrap">${esc(uniformListProductName(row.customer_product_id, row.product_id, '', row.custom_item_name))}</td>`
+        + `<td>${esc(sizeDisplayText(row.size, row.customer_product_id, row.custom_item_key) || '—')}</td>`
+        + `<td>${esc(row.barcode || '—')}</td>`
+        + (withLeft ? `<td>${esc(row.left_date || '—')}</td>` : '')
+        + '</tr>';
+    }).join('');
+    return `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+  }
+
+  function closeSummaryAlertDialog() {
+    const dlg = $('#summary-alert-dialog');
+    if (dlg?.open) dlg.close();
+  }
+
+  async function openSummaryAlertDialog(kind) {
+    const dlg = $('#summary-alert-dialog');
+    const title = $('#summary-alert-title');
+    const body = $('#summary-alert-body');
+    if (!dlg || !body || !kind) return;
+    if (title) title.textContent = summaryAlertTitle(kind);
+    body.innerHTML = '<p class="empty muted">読み込み中...</p>';
+    if (!dlg.open) dlg.showModal();
+    const extra = { kind };
+    if (summaryAlertScope.siteId) extra.site_id = summaryAlertScope.siteId;
+    else if (summaryAlertScope.categoryId) extra.category_id = summaryAlertScope.categoryId;
+    const result = await records('summary_units', extra);
+    const rows = result.rows || [];
+    body.innerHTML = rows.length
+      ? summaryAlertRowsHtml(kind, rows)
+      : '<p class="empty muted">該当する制服はありません。</p>';
+  }
+
+  function bindSummaryAlertCards() {
+    const summary = $('#summary');
+    if (!summary || summary.dataset.alertBound === '1') return;
+    summary.dataset.alertBound = '1';
+    const openFromCard = (card) => {
+      if (!card || !card.dataset.summaryAlert) return;
+      openSummaryAlertDialog(card.dataset.summaryAlert).catch(error);
+    };
+    summary.addEventListener('click', (e) => {
+      const card = e.target.closest?.('[data-summary-alert]');
+      if (!card || !summary.contains(card)) return;
+      openFromCard(card);
+    });
+    summary.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+      const card = e.target.closest?.('[data-summary-alert]');
+      if (!card || e.target !== card) return;
+      e.preventDefault();
+      openFromCard(card);
+    });
   }
 
   function displayedStructureCategory() {
@@ -1679,6 +1770,7 @@
     if (!summaryViewCurrent(seq, current, customerId)) return;
     companySummaryCache = s;
     renderSummary($('#summary'), s);
+    bindSummaryAlertCards();
   }
 
   async function showCategorySummary(categoryKey) {
@@ -1720,7 +1812,8 @@
     } else if (String(structureCategoryKey) !== String(key)) {
       return;
     }
-    renderSummary($('#summary'), s, { categoryName: name });
+    renderSummary($('#summary'), s, { categoryName: name, categoryId: key });
+    bindSummaryAlertCards();
   }
 
   async function activateAllViewCategory(categoryKey) {
@@ -1748,12 +1841,14 @@
     const cached = cachedSiteSummary(siteId);
     if (cached) {
       if (!summaryViewCurrent(seq, current, customerId) || String(structureSiteId) !== String(siteId)) return;
-      renderSummary($('#summary'), cached, { siteName: structureSiteName(siteId) || cached.site_name || '' });
+      renderSummary($('#summary'), cached, { siteName: structureSiteName(siteId) || cached.site_name || '', siteId });
+      bindSummaryAlertCards();
       return;
     }
     const s = await records('summary', { site_id: structureSiteId });
     if (!summaryViewCurrent(seq, current, customerId) || String(structureSiteId) !== String(siteId)) return;
-    renderSummary($('#summary'), s, { siteName: structureSiteName(siteId) || s.site_name || '' });
+    renderSummary($('#summary'), s, { siteName: structureSiteName(siteId) || s.site_name || '', siteId });
+    bindSummaryAlertCards();
   }
 
   function bindStructureHeight() {
@@ -2282,7 +2377,10 @@
         if (!keepCategory) {
           const s = takeBootHomeSummary(selectedCustomerId) || await records('summary');
           companySummaryCache = s;
-          if (current === ticket) renderSummary($('#summary'), s);
+          if (current === ticket) {
+            renderSummary($('#summary'), s);
+            bindSummaryAlertCards();
+          }
         } else {
           takeBootHomeSummary(null);
         }
@@ -6967,6 +7065,21 @@
       if (target.closest('#roster-ops-menu') || target.closest('[data-roster-ops]')) return;
     }
     closeRosterOpsMenu();
+  });
+  $('#summary-alert-close')?.addEventListener('click', () => closeSummaryAlertDialog());
+  $('#summary-alert-dialog')?.addEventListener('click', (e) => {
+    const row = e.target.closest?.('tr[data-summary-alert-wearer]');
+    if (!row) return;
+    closeSummaryAlertDialog();
+    openWearerRosterDialog(row.dataset.summaryAlertWearer).catch(error);
+  });
+  $('#summary-alert-dialog')?.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+    const row = e.target.closest?.('tr[data-summary-alert-wearer]');
+    if (!row || e.target !== row) return;
+    e.preventDefault();
+    closeSummaryAlertDialog();
+    openWearerRosterDialog(row.dataset.summaryAlertWearer).catch(error);
   });
   $('#wearer-roster-detail-close')?.addEventListener('click', () => {
     $('#wearer-roster-detail-dialog')?.close();
