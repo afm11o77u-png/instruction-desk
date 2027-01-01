@@ -36,7 +36,8 @@ class SidebarUiTweaksTest(unittest.TestCase):
         mark = INDEX[INDEX.index('id="markopsnav"'):INDEX.index('id="infonav"')]
         floor = mark[mark.index('data-subgroup="floor-work"'):mark.index('id="nav-barcode-issue"')]
         self.assertIn('data-view="carry-in"', floor)
-        self.assertIn('data-view="carry-out"', floor)
+        self.assertNotIn('data-view="carry-out"', floor)
+        self.assertIn('管理担当持込（入力）', floor)
         self.assertIn('data-view="labels"', floor)
         self.assertNotIn('data-subgroup="carry"', mark)
         self.assertNotIn('data-subgroup="print"', mark)

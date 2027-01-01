@@ -26,6 +26,16 @@ def initialize(c):
     c.execute('CREATE TABLE IF NOT EXISTS carry_inputs (day TEXT PRIMARY KEY, version INTEGER NOT NULL, payload TEXT NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS carry_checks (day TEXT NOT NULL, row_key TEXT NOT NULL, checked INTEGER NOT NULL, PRIMARY KEY(day, row_key))')
     c.execute('CREATE TABLE IF NOT EXISTS carry_prints (day TEXT PRIMARY KEY, at TEXT NOT NULL, by_name TEXT NOT NULL)')
+    c.execute('CREATE TABLE IF NOT EXISTS carry_outbounds (day TEXT NOT NULL, row_key TEXT NOT NULL, batch_id INTEGER NOT NULL, location_id INTEGER, at TEXT NOT NULL, by_name TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0, undo_by TEXT NOT NULL DEFAULT \'\', undo_at TEXT NOT NULL DEFAULT \'\', attempt INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(day, row_key))')
+    cols={r[1] for r in c.execute('PRAGMA table_info(carry_outbounds)')}
+    if 'undone' not in cols:
+        c.execute('ALTER TABLE carry_outbounds ADD COLUMN undone INTEGER NOT NULL DEFAULT 0')
+    if 'undo_by' not in cols:
+        c.execute("ALTER TABLE carry_outbounds ADD COLUMN undo_by TEXT NOT NULL DEFAULT ''")
+    if 'undo_at' not in cols:
+        c.execute("ALTER TABLE carry_outbounds ADD COLUMN undo_at TEXT NOT NULL DEFAULT ''")
+    if 'attempt' not in cols:
+        c.execute('ALTER TABLE carry_outbounds ADD COLUMN attempt INTEGER NOT NULL DEFAULT 0')
 
 def _owner_like(u):
     from auth import has_owner_power
@@ -185,15 +195,27 @@ def carry_manual(c, day, linked=False):
     for item in json.loads(row['payload']).get('rows',[]):
         if item.get('fromWorkBatch'): continue
         if item.get('listId') and not linked: continue
-        manual.append({k:item.get(k,'') for k in FIELDS}|{'key':item['key'],'origin':item.get('origin') or '交換依頼(他)','requester':item.get('requester') or 'マーク','stock':'carry','sourceNumber':'直接依頼'})
+        extra={k:item.get(k) for k in ('customerProductId','customerId','productId','barcode','listId') if k in item}
+        manual.append({k:item.get(k,'') for k in FIELDS}|{'key':item['key'],'origin':item.get('origin') or '交換依頼(他)','requester':item.get('requester') or 'マーク','stock':'carry','sourceNumber':'直接依頼'}|extra)
     return manual
 
+def _carry_outbound_keys(c, day):
+    return {r['row_key'] for r in c.execute('SELECT row_key FROM carry_outbounds WHERE day=? AND IFNULL(undone,0)=0', (day,))}
+
+def _annotate_carry_rows(c, day, rows):
+    import carry_stock
+    records=carry_stock.outbound_history(c, day)
+    return [carry_stock.annotate_row(dict(r), records) for r in rows or []]
+
 def carry_input(c,u,path,d):
+    import carry_stock
+    lookup=carry_stock.handle_input_lookup(path, d or {})
+    if lookup: return lookup
     if path.endswith('/list'):
         days=[]
         for row in c.execute('SELECT day,version,payload FROM carry_inputs ORDER BY day DESC'):
             payload=json.loads(row['payload'])
-            rows=payload.get('rows') or []
+            rows=_annotate_carry_rows(c, row['day'], payload.get('rows') or [])
             if rows: days.append({'day':row['day'],'version':row['version'],'updatedAt':payload.get('updatedAt',''),'updatedBy':payload.get('updatedBy',''),'rows':rows})
         return 200,{'days':days}
     day=text(d.get('day',''),10)
@@ -202,7 +224,7 @@ def carry_input(c,u,path,d):
     if path.endswith('/load'):
         row=c.execute('SELECT version,payload FROM carry_inputs WHERE day=?',(day,)).fetchone()
         if not row: return 200,{'day':day,'version':0,'rows':[]}
-        return 200,{'day':day,'version':row['version'],'rows':json.loads(row['payload']).get('rows',[])}
+        return 200,{'day':day,'version':row['version'],'rows':_annotate_carry_rows(c, day, json.loads(row['payload']).get('rows',[]))}
     if not path.endswith('/save'): return 404,{'error':'見つかりません。'}
     version=d.get('version')
     rows_in=d.get('rows')
@@ -211,6 +233,7 @@ def carry_input(c,u,path,d):
     if (existing['version'] if existing else 0)!=version: return 409,{'error':'別の画面で更新されています。日付を選び直してください。'}
     old_rows=json.loads(existing['payload']).get('rows',[]) if existing else []
     old_by={r.get('key'):r for r in old_rows}
+    outbound_keys=_carry_outbound_keys(c, day)
     new_rows=[]; seen=set()
     for raw in rows_in:
         if not isinstance(raw,dict): raise ValueError('明細を確認してください。')
@@ -218,18 +241,20 @@ def carry_input(c,u,path,d):
         if not CARRY_KEY.fullmatch(key) or not key.startswith('carry:'+day+':') or key in seen: key='carry:'+day+':'+uuid.uuid4().hex[:12]
         seen.add(key)
         prev=old_by.get(key)
-        if prev and prev.get('listId'):
+        if prev and (prev.get('listId') or key in outbound_keys or prev.get('outboundBatchId')):
             new_rows.append(prev); continue
         item={k:text(raw.get(k,''),1000 if k in ('note','note2') else 300) for k in ('requester','origin','customer','name','maker','sku','size','condition','note','note2')}
         q=raw.get('quantity',1)
         if isinstance(q,bool) or not re.fullmatch(r'[1-9][0-9]{0,4}',str(q or '')): raise ValueError('数量は1～99999の整数で入力してください。')
+        if raw.get('customerProductId') not in (None, '', 0, '0'):
+            item=carry_stock.fill_linked_row(item, raw)
         if not item['customer'] and not item['name']: continue
         if not item['customer'] or not item['name']: raise ValueError('顧客名と商品名を入力してください。')
         item.update(key=key,quantity=int(q),stock='carry',requester=item['requester'] or 'マーク',origin=item['origin'] or '交換依頼(他)',listId=None)
         if item['condition'] not in ('','未指定','新品','中古'): item['condition']='未指定'
         new_rows.append(item)
     for key,prev in old_by.items():
-        if prev.get('listId') and key not in seen: new_rows.append(prev)
+        if (prev.get('listId') or key in outbound_keys) and key not in seen: new_rows.append(prev)
     now=datetime.now().isoformat(timespec='seconds')
     payload=json.dumps({'rows':new_rows,'updatedAt':now,'updatedBy':u['name']},ensure_ascii=False)
     if existing: c.execute('UPDATE carry_inputs SET version=version+1,payload=? WHERE day=?',(payload,day)); version=existing['version']+1
@@ -1032,6 +1057,13 @@ def handle(h,c,path,d,can_access):
     if path.startswith('/api/carry-input'):
         if u['role'] not in ('owner','floor') and not _owner_like(u): return 403,{'error':'管理担当持込の入力は現場と主管理者・管理者が使用します。'}
         return carry_input(c,u,path,d or {})
+    if path in ('/api/picking/carry-outbound/preview','/api/picking/carry-outbound','/api/picking/carry-outbound/undo'):
+        if u['role'] not in ('owner','sales') and not _owner_like(u): return 403,{'error':'管理担当持込の一覧・出庫は営業と主管理者・管理者が使用します。'}
+        import carry_stock
+        if d is None: return 404,{'error':'見つかりません。'}
+        if path.endswith('/preview'): return carry_stock.preview_outbound(c,u,d)
+        if path.endswith('/undo'): return carry_stock.undo_outbound(c,u,d)
+        return carry_stock.register_outbound_rows(c,u,d)
     if path in ('/api/picking/route','/api/picking/route-alias'):
         # 石狩倉庫2Fのルート順と、顧客名→棚の覚えさせ（ピッキングを使う人なら誰でも）
         if u['role'] not in ('owner','floor','sales','floor3') and not _owner_like(u): return 403,{'error':'この操作はできません。'}
@@ -1058,9 +1090,9 @@ def handle(h,c,path,d,can_access):
         raise ValueError('操作を確認してください。')
     scan_export = path == '/api/picking/scan-xlsx' and d is not None
     if u['role'] not in ('owner','floor','sales') and not _owner_like(u) and not (scan_export and u['role']=='floor3'): return 403,{'error':'この操作はできません。'}
-    if path in ('/api/picking/carry-day','/api/picking/carry-check','/api/picking/carry-print','/api/picking/carry-month') and u['role'] not in ('owner','sales') and not _owner_like(u): return 403,{'error':'管理担当持込の出力は営業と主管理者・管理者が使用します。'}
-    if u['role']=='sales' and not _owner_like(u) and path not in ('/api/picking/carry-day','/api/picking/carry-check','/api/picking/carry-print','/api/picking/carry-month','/api/picking/save','/api/picking/cancel','/api/picking/mail','/api/picking/sent','/api/picking/arrange','/api/picking/reopen','/api/picking') and not re.fullmatch(r'/api/picking/\d+/(history|xlsx)',path):
-        return 403,{'error':'管理担当持込の出力は営業と主管理者・管理者が使用します。'}
+    if path in ('/api/picking/carry-day','/api/picking/carry-check','/api/picking/carry-print','/api/picking/carry-month','/api/picking/carry-outbound/preview','/api/picking/carry-outbound','/api/picking/carry-outbound/undo') and u['role'] not in ('owner','sales') and not _owner_like(u): return 403,{'error':'管理担当持込の一覧・出庫は営業と主管理者・管理者が使用します。'}
+    if u['role']=='sales' and not _owner_like(u) and path not in ('/api/picking/carry-day','/api/picking/carry-check','/api/picking/carry-print','/api/picking/carry-month','/api/picking/carry-outbound/preview','/api/picking/carry-outbound','/api/picking/carry-outbound/undo','/api/picking/save','/api/picking/cancel','/api/picking/mail','/api/picking/sent','/api/picking/arrange','/api/picking/reopen','/api/picking') and not re.fullmatch(r'/api/picking/\d+/(history|xlsx)',path):
+        return 403,{'error':'管理担当持込の一覧・出庫は営業と主管理者・管理者が使用します。'}
     if d is None:
         if path=='/api/picking/work-batches':
             return 200,[record(r,u) for r in c.execute(
@@ -1117,12 +1149,19 @@ def handle(h,c,path,d,can_access):
                 item={k:x.get(k,'') for k in FIELDS}
                 key=f"order:{r['id']}:{i}"
                 item.update(key=key,customer=v.get('customer',''),stock='carry',sourceNumber=instruction_number(r['id'], v),checked=key in marks)
+                if x.get('customerProductId') or x.get('customer_product_id'):
+                    item['customerProductId']=x.get('customerProductId') or x.get('customer_product_id')
                 rows.append(item)
             if rows: sources.append({'id':r['id'],'number':instruction_number(r['id'], v),'customer':v.get('customer',''),'rows':rows})
         manual=carry_manual(c,day,True)
         for item in manual: item['checked']=item.get('key') in marks
+        import carry_stock
+        records=carry_stock.outbound_history(c, day)
+        for source in sources:
+            source['rows']=[carry_stock.annotate_row(row, records) for row in source.get('rows') or []]
+        manual=[carry_stock.annotate_row(item, records) for item in manual]
         printed=c.execute('SELECT at,by_name FROM carry_prints WHERE day=?',(day,)).fetchone()
-        return 200,{'sources':sources,'manual':manual,'printedAt':printed['at'] if printed else '','printedBy':printed['by_name'] if printed else ''}
+        return 200,{'sources':sources,'manual':manual,'printedAt':printed['at'] if printed else '','printedBy':printed['by_name'] if printed else '','canOutbound':carry_stock.can_outbound(u)}
     if path=='/api/picking/carry-print':
         day=text(d.get('date',''),10)
         try: date.fromisoformat(day)
