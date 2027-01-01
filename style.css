@@ -1351,10 +1351,13 @@ body.sidebar-collapsed>main{margin-left:52px}
 #placementeditor{width:min(1100px,96vw);max-height:94vh}
 #placementtextedit{width:min(420px,94vw)}
 #placementtextedit label{display:grid;gap:4px;margin:0 0 10px}
-.placementeditortools{display:flex;flex-wrap:wrap;gap:6px;padding:10px 16px;border-bottom:1px solid #d5ead4}
+.placementeditortools{display:flex;flex-wrap:wrap;gap:6px;padding:10px 16px;border-bottom:1px solid #d5ead4;align-items:center}
 .placementeditortools button{padding:6px 10px;font-size:13px}
 .placementeditorcolor{width:28px;height:28px;padding:0;border-radius:50%}
 .placementeditorcolor.is-on{outline:3px solid #186438;outline-offset:1px}
+.placementeditorwidth{display:flex;flex-direction:row;align-items:center;gap:6px;margin:0}
+.placementeditorwidth input[type=number]{width:3.4em;min-height:32px}
+.placementeditorwidth input[type=range]{width:88px}
 .placementeditortext{display:flex;gap:12px;padding:8px 16px;flex-wrap:wrap}
 .placementeditortext label{flex-direction:row;align-items:center;gap:8px}
 .placementeditortext input,.placementeditortext select{width:auto;min-height:36px}
