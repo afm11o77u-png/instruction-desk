@@ -145,7 +145,7 @@ async function testOtherRoles() {
 
 ;(async () => {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
-  assert.ok(html.includes('/size-sheets.js?v=20270101_ss_batch3'))
+  assert.ok(html.includes('/size-sheets.js?v=20270101_ss_batch5'))
   assert.ok(html.includes('/account.js?v=20270101_labeldesk_perm'))
   assert.ok(!html.includes('desksettings'))
   assert.ok(!html.includes('管理メニュー'))

@@ -6380,9 +6380,14 @@
   let exchangePendingRows = [];
 
   function syncExchangePendingPanel() {
-    const panel = $('#exchange-pending-panel');
-    if (!panel) return;
-    panel.hidden = pageMode !== 'uniforms';
+    const btn = $('#exchange-pending-open');
+    const dlg = $('#exchange-pending-dialog');
+    const show = pageMode === 'uniforms';
+    if (btn) {
+      btn.hidden = !show;
+      btn.textContent = '交換待ち（' + exchangePendingRows.length + '件）';
+    }
+    if (!show && dlg?.open) dlg.close();
   }
 
   function exchangePlaceText(row) {
@@ -6406,6 +6411,7 @@
       + '</tr>'
     )).join('');
     empty.hidden = !!exchangePendingRows.length;
+    syncExchangePendingPanel();
   }
 
   async function loadExchangePending() {
@@ -10897,6 +10903,16 @@
     markIdcodePreviewDirty();
   });
 
+  $('#exchange-pending-open')?.addEventListener('click', () => {
+    const dlg = $('#exchange-pending-dialog');
+    if (!dlg) return;
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    else dlg.setAttribute('open', '');
+  });
+  $('#exchange-pending-close')?.addEventListener('click', () => {
+    const dlg = $('#exchange-pending-dialog');
+    if (dlg?.open) dlg.close();
+  });
   $('#exchange-pending-rows')?.addEventListener('click', (event) => {
     const tr = event.target.closest('[data-exchange-id]');
     if (!tr) return;

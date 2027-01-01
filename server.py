@@ -1409,6 +1409,10 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 return self.reply(403, {'error': str(e)})
             except ValueError as e:
                 return self.reply(400, {'error': str(e)})
+            except Exception:
+                import traceback
+                traceback.print_exc()
+                return self.reply(500, {'error': 'サイズ表のバーコード処理に失敗しました。'})
 
     def serve_rental(self, path, save=False, legacy=False, reset=False, leave=False, transfer=False, unit_transfer=False, unit_transfer_batch=False, rental_fees=False, rental_fee_customers=False, rental_invoice=False, unit_return_batch=False, leave_batch=False, transfer_batch=False, transfer_process=False, transfer_plan=False, barcode_product=False):
         with closing(connect()) as c:
@@ -2438,14 +2442,23 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     result = size_sheet_barcode_issue.list_sheets(self, c, catalog)
                 except PermissionError as e:
                     return self.reply(403, {'error': str(e)})
+                except Exception:
+                    import traceback
+                    traceback.print_exc()
+                    return self.reply(500, {'error': 'サイズ表の一覧を読み込めませんでした。'})
             return self.reply(*result)
         if path == '/api/size-sheets' or re.fullmatch(r'/api/size-sheets/\d+', path):
-            with connect() as c:
-                if path == '/api/size-sheets':
-                    result = size_sheets.list_sheets(self, c)
-                else:
-                    result = size_sheets.get_sheet(self, c, int(path.rsplit('/', 1)[1]))
-            return self.reply(*result)
+            try:
+                with connect() as c:
+                    if path == '/api/size-sheets':
+                        result = size_sheets.list_sheets(self, c)
+                    else:
+                        result = size_sheets.get_sheet(self, c, int(path.rsplit('/', 1)[1]))
+                return self.reply(*result)
+            except Exception:
+                import traceback
+                traceback.print_exc()
+                return self.reply(500, {'error': 'サイズ表を読み込めませんでした。'})
         if path == '/api/estimates' or re.fullmatch(r'/api/estimates/\d+', path):
             with connect() as c:
                 if path == '/api/estimates':
