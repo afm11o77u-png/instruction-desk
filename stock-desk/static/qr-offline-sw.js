@@ -1,5 +1,6 @@
-const CACHE='instruction-qr-shell-20270101-ui-fonts';
-const ASSETS=['qr_text.js?v=20261119_text1','qr-mobile.html','qr-mobile.css?v=20270101_ui_fonts','qr_work.css?v=20270101_ui_fonts','qr_local.js?v=20261119_resume1','qr_work.js?v=20261119_resume1','qr_read.js?v=20261119_match1','qr-mobile.js?v=20261119_offline1','vendor/jsqr/jsQR.js'].map(p=>'/inventory/'+p).concat(['/fonts.css?v=20270101_ui_fonts']);
+const CACHE='instruction-qr-shell-20270101-ui-fonts2';
+const FONT_FILES=['inter-latin.woff2','inter-latin-ext.woff2','noto-sans-jp-112.woff2','noto-sans-jp-113.woff2','noto-sans-jp-114.woff2','noto-sans-jp-115.woff2','noto-sans-jp-116.woff2','noto-sans-jp-117.woff2','noto-sans-jp-118.woff2','noto-sans-jp-119.woff2','noto-sans-jp-120.woff2','noto-sans-jp-123.woff2','noto-sans-jp-124.woff2'];
+const ASSETS=['qr_text.js?v=20261119_text1','qr-mobile.html','qr-mobile.css?v=20270101_ui_fonts','qr_work.css?v=20270101_ui_fonts','qr_local.js?v=20261119_resume1','qr_work.js?v=20261119_resume1','qr_read.js?v=20261119_match1','qr-mobile.js?v=20261119_offline1','vendor/jsqr/jsQR.js'].map(p=>'/inventory/'+p).concat(['/fonts.css?v=20270101_ui_fonts'], FONT_FILES.map(name=>'/fonts/'+name+'?v=20270101_ui_fonts'));
 async function prepare(){
  const cache=await caches.open(CACHE);
  await Promise.all(ASSETS.map(async url=>{if(await cache.match(url))return;const r=await fetch(url,{cache:'reload'});if(!r.ok||r.redirected)throw Error('Cannot cache authenticated QR shell');await cache.put(url,r)}));

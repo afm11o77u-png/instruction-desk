@@ -134,7 +134,7 @@
   --font-ui-weight-bold:700;
 }
 @media screen{
-  html{font-family:var(--font-ui);font-weight:var(--font-ui-weight)}
+  html{font-family:var(--font-ui,"Yu Gothic UI",Meiryo,sans-serif);font-weight:var(--font-ui-weight)}
   body,button,input,select,textarea{font-family:inherit}
   button,input,select,textarea{font-weight:inherit}
   h1,h2,h3,.navcaption,.navsubgroup-heading,.workspace-card h2,#brandtitle,.brandtitle{font-weight:var(--font-ui-weight-bold)}
@@ -144,7 +144,4 @@
   }
   body>aside .nav,.nav-badge{letter-spacing:0}
   body>aside .nav{font-weight:var(--font-ui-weight-medium)}
-}
-@media print{
-  :root,html,body{font-family:"BIZ UDPGothic","Yu Gothic UI","Yu Gothic",Meiryo,sans-serif!important}
 }

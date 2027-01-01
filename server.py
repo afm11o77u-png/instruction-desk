@@ -1130,6 +1130,22 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         }
         return self.serve_guide_file(*files[path])
 
+    def serve_uniform_template(self, path):
+        """貼付け位置の制服見本（uniform-templates/ の SVG と manifest.json）。"""
+        name=path[len('/uniform-templates/'):]
+        if not re.fullmatch(r'[a-z0-9_]+\.(svg|json)', name):
+            return self.reply(404, {'error':'見つかりません。'})
+        with closing(connect()) as c:
+            u=self.session_user(c)
+            if not u: return self.reply(401, {'error':'ログインしてください。'})
+            if u['must_change']: return self.reply(403, {'error':'最初に仮パスワードを変更してください。'})
+            if u['role'] not in ('owner','sales','floor','floor2','floor3'):
+                return self.reply(403, {'error':'貼付け位置は閲覧できません。'})
+        f=ROOT/'uniform-templates'/name
+        if not f.is_file(): return self.reply(404, {'error':'見つかりません。'})
+        mime='image/svg+xml' if name.endswith('.svg') else 'application/json; charset=utf-8'
+        return self.reply(200, f.read_bytes(), mime)
+
     def serve_uniform_sample(self, path):
         """制服の見本画像（uniform-samples/ の jpg と manifest.json）。WEB依頼を開ける人だけ。"""
         name=path[len('/uniform-samples/'):]
@@ -2280,14 +2296,14 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             with connect() as c:
                 result=shipping.search(self, c) if path in ('/api/shipments','/api/shipment-list','/api/shipment-contract') else shipping.customers(self, c)
             return self.reply(*result)
-        if path=='/api/placements' or path=='/api/placements/options' or re.fullmatch(r'/api/placements/\d+', path) or re.fullmatch(r'/api/placements/\d+/(thumb|image)', path) or re.fullmatch(r'/api/placements/\d+/history', path):
+        if path=='/api/placements' or path=='/api/placements/options' or re.fullmatch(r'/api/placements/\d+', path) or re.fullmatch(r'/api/placements/\d+/(thumb|image|original)', path) or re.fullmatch(r'/api/placements/\d+/history', path):
             with connect() as c:
                 if path=='/api/placements': result=placement.search(self, c)
                 elif path=='/api/placements/options': result=placement.customers(self, c)
                 elif path.endswith('/history'): result=placement.history(self, c, int(path.split('/')[3]))
                 elif re.fullmatch(r'/api/placements/\d+', path): result=placement.get(self, c, int(path.rsplit('/',1)[1]))
                 else:
-                    result=placement.send_file(self, c, int(path.split('/')[3]), path.endswith('/thumb'))
+                    result=placement.send_file(self, c, int(path.split('/')[3]), path.endswith('/thumb'), path.endswith('/original'))
             if len(result)==3: return self.reply(result[0], result[1], result[2])
             return self.reply(*result)
         if path=='/api/placement-corrections':
@@ -2410,6 +2426,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     return self.reply(401, 'ログインしてからWEB依頼を開いてください。', 'text/plain; charset=utf-8')
                 if not web_requests.can_open(request_user):
                     return self.reply(403, 'WEB依頼は主管理者・管理者・担当者だけが利用できます。', 'text/plain; charset=utf-8')
+        if path.startswith('/uniform-templates/'):
+            return self.serve_uniform_template(path)
         if path.startswith('/uniform-samples/'):
             return self.serve_uniform_sample(path)
         if path == '/desk-guide' or path.startswith('/desk-guide/'):
@@ -2703,7 +2721,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             return self.reply(200, {'ok': True, 'notes': notes, 'history': target.history(DATA)})
         try:
             n=int(self.headers.get('Content-Length','0'))
-            limit=400000000 if route in ('/api/migration/split-restore','/api/migration/split-inspect') else 80000000 if route in ('/api/migration/inspect','/api/migration/restore') else 14000000 if route in ('/api/placements','/api/placements/save','/api/name-labels','/api/name-labels/save','/api/name-source/import','/api/name-source/import-json','/api/size-sheets/save','/api/size-sheets/xlsx','/api/size-sheets/import-preview','/api/size-sheets/import-save') else 12000000 if route in ('/api/shipments/import','/api/shipment-list/import','/api/shipment-contract/import') else 9000000 if route in ('/api/templates/import',) else 1000000
+            limit=400000000 if route in ('/api/migration/split-restore','/api/migration/split-inspect') else 80000000 if route in ('/api/migration/inspect','/api/migration/restore') else 14000000 if route in ('/api/placements','/api/placements/save','/api/placements/edit','/api/placements/restore-image','/api/name-labels','/api/name-labels/save','/api/name-source/import','/api/name-source/import-json','/api/size-sheets/save','/api/size-sheets/xlsx','/api/size-sheets/import-preview','/api/size-sheets/import-save') else 12000000 if route in ('/api/shipments/import','/api/shipment-list/import','/api/shipment-contract/import') else 9000000 if route in ('/api/templates/import',) else 1000000
             if route == '/api/kintai/leave-balance': limit=15000000
             if n>limit: raise ValueError('データが大きすぎます。')
             d=json.loads(self.rfile.read(n))
@@ -2890,10 +2908,16 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     except ValueError as e:
                         return self.reply(400, {'error':str(e)})
                 return self.reply(*result)
-            if self.path in ('/api/placements','/api/placements/save'):
+            if self.path in ('/api/placements','/api/placements/save','/api/placements/edit','/api/placements/restore-image'):
                 with connect() as c:
                     c.execute('BEGIN IMMEDIATE')
-                    result=placement.create(self, c, d) if self.path=='/api/placements' else placement.update(self, c, d)
+                    try:
+                        if self.path=='/api/placements': result=placement.create(self, c, d)
+                        elif self.path=='/api/placements/save': result=placement.update(self, c, d)
+                        elif self.path=='/api/placements/edit': result=placement.save_overlay(self, c, d)
+                        else: result=placement.restore_image(self, c, d)
+                    except ValueError as e:
+                        return self.reply(400, {'error':str(e)})
                 return self.reply(*result)
             if self.path in ('/api/placement-corrections','/api/placement-corrections/status'):
                 with connect() as c:

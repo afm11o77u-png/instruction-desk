@@ -277,7 +277,7 @@ async function testTopCardAndPermissions() {
 
 ;(async () => {
   assert.ok(INDEX.includes('/desk-nav.js?v=20270101_desk_groups'))
-  assert.ok(INDEX.includes('/style.css?v=20270101_ui_fonts'))
+  assert.ok(INDEX.includes('/style.css?v=20270101_ui_fonts2'))
   assert.ok(!INDEX.includes('<details class="navsubgroup" data-subgroup="desk-orders"'))
   assert.ok(INDEX.includes('<div class="navsubgroup navsubgroup-static" data-subgroup="desk-orders"'))
   assert.ok(INDEX.includes('<div class="navsubgroup navsubgroup-static" data-subgroup="floor-work"'))
@@ -285,7 +285,7 @@ async function testTopCardAndPermissions() {
   assert.ok(INDEX.includes('details class="navsubgroup legacy-nav" data-subgroup="legacy"'))
   assert.ok(INDEX.includes('/app.js?v=20270101_ss_batch2'))
   assert.ok(INDEX.includes('/account.js?v=20270101_account_fold'))
-  assert.ok(INDEX.includes('/placement.js?v=20261231_browser_history'))
+  assert.ok(INDEX.includes('/placement.js?v=20270101_placement_edit3'))
   assert.ok(INDEX.includes('data-workspace="info"'))
   await testDeskMenuIsSalesOnly()
   await testDeskGroupsStayOpen()

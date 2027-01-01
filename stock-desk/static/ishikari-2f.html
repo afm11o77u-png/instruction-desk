@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>石狩倉庫2F 棚番号</title>
-<style>
+<link rel="stylesheet" href="/fonts.css?v=20270101_ui_fonts"><style>
 *{box-sizing:border-box}
-body{margin:0;padding:20px;font:15px/1.55 var(--font-ui);background:#f4f7f4;color:#203b30}
+body{margin:0;padding:20px;font:15px/1.55 "Meiryo",sans-serif;background:#f4f7f4;color:#203b30}
 header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
 h1{font-size:24px;margin:0}h2{font-size:19px;margin:20px 0 10px}
 .title-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
@@ -101,9 +101,9 @@ body.route-input .map .cell{cursor:crosshair}
 #list-preview-page .list-col-x,#list-preview-page .list-row-x{width:14px;height:14px;padding:0;border:1px solid #c7d9cd;border-radius:50%;background:#fff;color:#6a5348;cursor:pointer;font-size:10px;line-height:12px}
 #list-preview-page .list-col-x{position:absolute;top:1px;right:1px}
 #list-preview-page .list-row-x{position:absolute;top:1px;right:1px}
-@media print{body{font-family:"Meiryo",sans-serif!important}}@media print{#customer-list-frame,#customer-list-preview{display:none!important}}
-</style>
-<link rel="stylesheet" href="/fonts.css?v=20270101_ui_fonts"><link rel="stylesheet" href="/view-as.css"></head>
+@media print{#customer-list-frame,#customer-list-preview{display:none!important}}
+@media screen{body{font-family:var(--font-ui,"Yu Gothic UI",Meiryo,sans-serif)}}</style>
+<link rel="stylesheet" href="/view-as.css"></head>
 <body>
 <header><div class="title-row"><h1 id="page-title">石狩倉庫2F 棚番号</h1><label class="warehouse-pick">倉庫<select id="warehouse" aria-label="倉庫"><option value="ishikari-2f" selected>石狩倉庫2F</option><option value="warehouse2">倉庫2</option></select></label><button type="button" id="warehouse-add" hidden>＋ 新しい倉庫</button></div><nav class="actions" aria-label="棚番号メニュー"><a href="#directory">棚番号一覧へ</a><a id="xlsx-link" href="ishikari-2f.xlsx" download="石狩倉庫2F_棚番号.xlsx">Excelをダウンロード</a><button type="button" id="edit-toggle" hidden>編集モード</button><button type="button" id="customer-list-print">顧客一覧を印刷</button></nav></header>
 <form id="warehouse-create" hidden><label>名前<input id="warehouse-new-name" maxlength="40" aria-label="新しい倉庫の名前"></label><label>コピー元<select id="warehouse-copy-from" aria-label="コピー元"></select></label><button type="submit">作成</button><button type="button" id="warehouse-create-cancel">キャンセル</button></form>

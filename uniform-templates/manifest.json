@@ -1,0 +1,386 @@
+[
+  {
+    "key": "hakui_long",
+    "nameJa": "白衣（長袖）",
+    "colorable": true,
+    "front": "hakui_long_front.svg",
+    "back": "hakui_long_back.svg",
+    "defaultColor": "#ffffff"
+  },
+  {
+    "key": "hakui_short",
+    "nameJa": "白衣（半袖）",
+    "colorable": true,
+    "front": "hakui_short_front.svg",
+    "back": "hakui_short_back.svg",
+    "defaultColor": "#ffffff"
+  },
+  {
+    "key": "pants_plain",
+    "nameJa": "パンツ（無地）",
+    "colorable": true,
+    "front": "pants_plain_front.svg",
+    "back": "pants_plain_back.svg",
+    "defaultColor": "#ffffff"
+  },
+  {
+    "key": "pants_houndstooth",
+    "nameJa": "パンツ（千鳥）",
+    "colorable": true,
+    "front": "pants_houndstooth_front.svg",
+    "back": "pants_houndstooth_back.svg",
+    "defaultColor": "#ffffff"
+  },
+  {
+    "key": "bib_apron",
+    "nameJa": "胸当てエプロン（無地）",
+    "colorable": true,
+    "front": "bib_apron_front.svg",
+    "back": "bib_apron_back.svg",
+    "defaultColor": "#ffffff"
+  },
+  {
+    "key": "waist_apron",
+    "nameJa": "腰下エプロン（無地）",
+    "colorable": true,
+    "front": "waist_apron_front.svg",
+    "back": "waist_apron_back.svg",
+    "defaultColor": "#ffffff"
+  },
+  {
+    "key": "hat",
+    "nameJa": "帽子（無地）",
+    "colorable": true,
+    "front": "hat_front.svg",
+    "back": "hat_back.svg",
+    "defaultColor": "#ffffff"
+  },
+  {
+    "key": "vest",
+    "nameJa": "ベスト",
+    "colorable": false,
+    "front": "vest_front.svg",
+    "back": "vest_back.svg",
+    "defaultColor": "#4a4f5c"
+  },
+  {
+    "key": "jacket",
+    "nameJa": "ジャケット",
+    "colorable": false,
+    "front": "jacket_front.svg",
+    "back": "jacket_back.svg",
+    "defaultColor": "#343c4f"
+  },
+  {
+    "key": "dress_shirt",
+    "nameJa": "Yシャツ",
+    "colorable": false,
+    "front": "dress_shirt_front.svg",
+    "back": "dress_shirt_back.svg",
+    "defaultColor": "#ffffff"
+  },
+  {
+    "key": "blouse",
+    "nameJa": "ブラウス",
+    "colorable": false,
+    "front": "blouse_front.svg",
+    "back": "blouse_back.svg",
+    "defaultColor": "#f6eef2"
+  },
+  {
+    "key": "slacks",
+    "nameJa": "スラックスパンツ",
+    "colorable": false,
+    "front": "slacks_front.svg",
+    "back": "slacks_back.svg",
+    "defaultColor": "#3a3f4b"
+  },
+  {
+    "key": "necktie",
+    "nameJa": "ネクタイ",
+    "colorable": false,
+    "front": "necktie_front.svg",
+    "back": "necktie_back.svg",
+    "defaultColor": "#8e2f3c"
+  },
+  {
+    "key": "scrub_top",
+    "nameJa": "医療スクラブ",
+    "colorable": false,
+    "front": "scrub_top_front.svg",
+    "back": "scrub_top_back.svg",
+    "defaultColor": "#5aa6b8"
+  },
+  {
+    "key": "scrub_pants",
+    "nameJa": "医療パンツ（ジャージ風）",
+    "colorable": false,
+    "front": "scrub_pants_front.svg",
+    "back": "scrub_pants_back.svg",
+    "defaultColor": "#5aa6b8"
+  },
+  {
+    "key": "polo",
+    "nameJa": "ポロシャツ",
+    "colorable": false,
+    "front": "polo_front.svg",
+    "back": "polo_back.svg",
+    "defaultColor": "#ffffff"
+  },
+  {
+    "key": "winter_jacket",
+    "nameJa": "防寒上",
+    "colorable": false,
+    "front": "winter_jacket_front.svg",
+    "back": "winter_jacket_back.svg",
+    "defaultColor": "#34445e"
+  },
+  {
+    "key": "winter_pants",
+    "nameJa": "防寒下",
+    "colorable": false,
+    "front": "winter_pants_front.svg",
+    "back": "winter_pants_back.svg",
+    "defaultColor": "#2f3a4f"
+  },
+  {
+    "key": "jumper",
+    "nameJa": "ジャンパー",
+    "colorable": false,
+    "front": "jumper_front.svg",
+    "back": "jumper_back.svg",
+    "defaultColor": "#3d5a45"
+  },
+  {
+    "key": "cap",
+    "nameJa": "キャップ",
+    "colorable": false,
+    "front": "cap_front.svg",
+    "back": "cap_back.svg",
+    "defaultColor": "#2c3e66"
+  },
+  {
+    "key": "doctor_coat",
+    "nameJa": "長白衣・ドクターコート",
+    "colorable": true,
+    "front": "doctor_coat_front.svg",
+    "back": "doctor_coat_back.svg",
+    "defaultColor": "#ffffff"
+  },
+  {
+    "key": "chef_coat",
+    "nameJa": "コックコート",
+    "colorable": false,
+    "front": "chef_coat_front.svg",
+    "back": "chef_coat_back.svg",
+    "defaultColor": "#ffffff"
+  },
+  {
+    "key": "chef_shirt",
+    "nameJa": "コックシャツ",
+    "colorable": false,
+    "front": "chef_shirt_front.svg",
+    "back": "chef_shirt_back.svg",
+    "defaultColor": "#ffffff"
+  },
+  {
+    "key": "chef_hat",
+    "nameJa": "コック帽",
+    "colorable": false,
+    "front": "chef_hat_front.svg",
+    "back": "chef_hat_back.svg",
+    "defaultColor": "#ffffff"
+  },
+  {
+    "key": "wa_boushi",
+    "nameJa": "和帽子",
+    "colorable": true,
+    "front": "wa_boushi_front.svg",
+    "back": "wa_boushi_back.svg",
+    "defaultColor": "#ffffff"
+  },
+  {
+    "key": "hood_cap",
+    "nameJa": "頭巾・清浄帽",
+    "colorable": true,
+    "front": "hood_cap_front.svg",
+    "back": "hood_cap_back.svg",
+    "defaultColor": "#ffffff"
+  },
+  {
+    "key": "sankakukin",
+    "nameJa": "三角巾",
+    "colorable": false,
+    "front": "sankakukin_front.svg",
+    "back": "sankakukin_back.svg",
+    "defaultColor": "#ffffff"
+  },
+  {
+    "key": "bandana",
+    "nameJa": "バンダナ",
+    "colorable": false,
+    "front": "bandana_front.svg",
+    "back": "bandana_back.svg",
+    "defaultColor": "#b5433a"
+  },
+  {
+    "key": "beret",
+    "nameJa": "ベレー帽",
+    "colorable": false,
+    "front": "beret_front.svg",
+    "back": "beret_back.svg",
+    "defaultColor": "#3a3a3a"
+  },
+  {
+    "key": "hunting_cap",
+    "nameJa": "ハンチング",
+    "colorable": false,
+    "front": "hunting_cap_front.svg",
+    "back": "hunting_cap_back.svg",
+    "defaultColor": "#6b5a45"
+  },
+  {
+    "key": "skirt",
+    "nameJa": "スカート",
+    "colorable": false,
+    "front": "skirt_front.svg",
+    "back": "skirt_back.svg",
+    "defaultColor": "#3a3f4b"
+  },
+  {
+    "key": "one_piece",
+    "nameJa": "ワンピース",
+    "colorable": false,
+    "front": "one_piece_front.svg",
+    "back": "one_piece_back.svg",
+    "defaultColor": "#4b5d7a"
+  },
+  {
+    "key": "tunic",
+    "nameJa": "チュニック",
+    "colorable": false,
+    "front": "tunic_front.svg",
+    "back": "tunic_back.svg",
+    "defaultColor": "#7a8fa8"
+  },
+  {
+    "key": "coverall",
+    "nameJa": "つなぎ",
+    "colorable": true,
+    "front": "coverall_front.svg",
+    "back": "coverall_back.svg",
+    "defaultColor": "#ffffff"
+  },
+  {
+    "key": "tshirt",
+    "nameJa": "Tシャツ",
+    "colorable": false,
+    "front": "tshirt_front.svg",
+    "back": "tshirt_back.svg",
+    "defaultColor": "#ffffff"
+  },
+  {
+    "key": "cutsew",
+    "nameJa": "カットソー",
+    "colorable": false,
+    "front": "cutsew_front.svg",
+    "back": "cutsew_back.svg",
+    "defaultColor": "#d9cfc2"
+  },
+  {
+    "key": "cardigan",
+    "nameJa": "カーディガン",
+    "colorable": false,
+    "front": "cardigan_front.svg",
+    "back": "cardigan_back.svg",
+    "defaultColor": "#8a7f72"
+  },
+  {
+    "key": "casey",
+    "nameJa": "ケーシー",
+    "colorable": false,
+    "front": "casey_front.svg",
+    "back": "casey_back.svg",
+    "defaultColor": "#ffffff"
+  },
+  {
+    "key": "samue_top",
+    "nameJa": "作務衣（上）",
+    "colorable": false,
+    "front": "samue_top_front.svg",
+    "back": "samue_top_back.svg",
+    "defaultColor": "#3b4a6b"
+  },
+  {
+    "key": "samue_pants",
+    "nameJa": "作務衣（下）",
+    "colorable": false,
+    "front": "samue_pants_front.svg",
+    "back": "samue_pants_back.svg",
+    "defaultColor": "#3b4a6b"
+  },
+  {
+    "key": "happi",
+    "nameJa": "はっぴ",
+    "colorable": false,
+    "front": "happi_front.svg",
+    "back": "happi_back.svg",
+    "defaultColor": "#2a3d6b"
+  },
+  {
+    "key": "jersey_top",
+    "nameJa": "ジャージ上",
+    "colorable": false,
+    "front": "jersey_top_front.svg",
+    "back": "jersey_top_back.svg",
+    "defaultColor": "#2f4f8f"
+  },
+  {
+    "key": "jersey_pants",
+    "nameJa": "ジャージ下",
+    "colorable": false,
+    "front": "jersey_pants_front.svg",
+    "back": "jersey_pants_back.svg",
+    "defaultColor": "#2f4f8f"
+  },
+  {
+    "key": "rain_jacket",
+    "nameJa": "レインウェア上",
+    "colorable": false,
+    "front": "rain_jacket_front.svg",
+    "back": "rain_jacket_back.svg",
+    "defaultColor": "#e0b83a"
+  },
+  {
+    "key": "rain_pants",
+    "nameJa": "レインウェア下",
+    "colorable": false,
+    "front": "rain_pants_front.svg",
+    "back": "rain_pants_back.svg",
+    "defaultColor": "#e0b83a"
+  },
+  {
+    "key": "salon_apron",
+    "nameJa": "サロンエプロン",
+    "colorable": true,
+    "front": "salon_apron_front.svg",
+    "back": "salon_apron_back.svg",
+    "defaultColor": "#ffffff"
+  },
+  {
+    "key": "sommelier_apron",
+    "nameJa": "ソムリエエプロン",
+    "colorable": false,
+    "front": "sommelier_apron_front.svg",
+    "back": "sommelier_apron_back.svg",
+    "defaultColor": "#2b2b2b"
+  },
+  {
+    "key": "overalls",
+    "nameJa": "オーバーオール・サロペット",
+    "colorable": false,
+    "front": "overalls_front.svg",
+    "back": "overalls_back.svg",
+    "defaultColor": "#3f5a80"
+  }
+]

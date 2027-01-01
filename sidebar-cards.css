@@ -3,7 +3,7 @@ body > aside {
   background: #1e4a36;
   color: #f4faf6;
   border-right: 1px solid #163828;
-  font-family: var(--font-ui);
+  font-family: "Yu Gothic UI", "Yu Gothic", Meiryo, sans-serif;
 }
 
 body > aside .brand {
@@ -642,3 +642,4 @@ body.sidebar-pip-host > aside {
     display: none !important;
   }
 }
+@media screen{body > aside{font-family:var(--font-ui,"Yu Gothic UI",Meiryo,sans-serif)}}

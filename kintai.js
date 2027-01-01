@@ -824,7 +824,7 @@
     });
 
     return `
-      <svg viewBox="0 0 ${width} ${height}" style="width:100%;max-width:${width}px;height:auto;display:block;margin:0 auto;background:#fafafa;border:1px solid #e0e0e0;border-radius:4px;font-family:var(--font-ui);">
+      <svg viewBox="0 0 ${width} ${height}" style="width:100%;max-width:${width}px;height:auto;display:block;margin:0 auto;background:#fafafa;border:1px solid #e0e0e0;border-radius:4px;font-family:sans-serif;">
         <defs>
           <linearGradient id="orderGrad" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="#4caf50" stop-opacity="0.35"/>

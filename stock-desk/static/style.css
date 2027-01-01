@@ -1,4 +1,4 @@
-:root{font-family:var(--font-ui);color:#17211b;background:#f4f7f4;font-size:16px;line-height:1.5;--green:#186438;--line:#d5ead4}
+:root{font-family:"BIZ UDPGothic","Yu Gothic UI","Yu Gothic",Meiryo,sans-serif;color:#17211b;background:#f4f7f4;font-size:16px;line-height:1.5;--green:#186438;--line:#d5ead4}
 *{box-sizing:border-box}body{margin:0}[hidden]{display:none!important}
 button,input,select,textarea{font:inherit}button{cursor:pointer;border:1px solid #c5dcc4;background:#fff;border-radius:8px;padding:10px 14px;font-weight:700}
 button:hover{background:#eef8ef}button:disabled{opacity:.55;cursor:not-allowed}
@@ -1428,4 +1428,4 @@ table.customer-reference-table th:nth-child(3),table.customer-reference-table td
 table.customer-reference-table th:nth-child(4),table.customer-reference-table td:nth-child(4){width:14%}
 table.customer-reference-table th:nth-child(5),table.customer-reference-table td:nth-child(5){width:26%}
 
-@media print{:root,html,body{font-family:"BIZ UDPGothic","Yu Gothic UI","Yu Gothic",Meiryo,sans-serif!important}}
+@media screen{:root{font-family:var(--font-ui,"Yu Gothic UI",Meiryo,sans-serif)}button{font-weight:500}}

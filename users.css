@@ -1,4 +1,4 @@
-body{font:13px/1.3 var(--font-ui);margin:12px;color:#222}
+body{font:13px/1.3 system-ui,sans-serif;margin:12px;color:#222}
 h1{font-size:16px;margin:0 0 8px}h1 small{font-weight:normal;color:#666}
 #usermessage{color:#b00020;margin:0}#usermessage:empty{display:none}
 table{border-collapse:collapse;width:100%}
@@ -7,4 +7,4 @@ th{background:#f2f2f2;cursor:pointer;user-select:none;position:sticky;top:0}
 th[aria-sort=ascending]::after{content:' ▲'}th[aria-sort=descending]::after{content:' ▼'}
 tbody tr:nth-child(even){background:#fafafa}tr.inactive{color:#999}
 
-@media print{body{font-family:system-ui,sans-serif!important}}
+@media screen{body{font-family:var(--font-ui,"Yu Gothic UI",Meiryo,sans-serif)}}

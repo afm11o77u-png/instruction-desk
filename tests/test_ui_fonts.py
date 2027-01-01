@@ -74,6 +74,27 @@ class UiFontsTest(unittest.TestCase):
         for name, needle in PRINT_FONTS.items():
             text = (ROOT / name).read_text(encoding='utf-8')
             self.assertIn(needle, text, name)
+        fonts = (ROOT / 'fonts.css').read_text(encoding='utf-8')
+        self.assertNotIn('@media print', fonts)
+        self.assertIn('font:16px/1.5 "Yu Gothic UI",Meiryo,sans-serif', (ROOT / 'mark-guide.html').read_text(encoding='utf-8'))
+        self.assertIn('font: 16px/1.6 "Yu Gothic UI", Meiryo, sans-serif;', (ROOT / 'desk-guide.html').read_text(encoding='utf-8'))
+        ishikari = (ROOT / 'stock-desk/static/ishikari-2f.html').read_text(encoding='utf-8')
+        self.assertIn('font:15px/1.55 "Meiryo",sans-serif', ishikari)
+        self.assertLess(ishikari.find('/fonts.css?v=20270101_ui_fonts'), ishikari.find('<style>'))
+        self.assertIn('font-family:sans-serif;', (ROOT / 'kintai.js').read_text(encoding='utf-8'))
+        self.assertNotIn('font-family:var(--font-ui', (ROOT / 'kintai.js').read_text(encoding='utf-8'))
+        placement = (ROOT / 'placement.js').read_text(encoding='utf-8')
+        self.assertIn("PLACEMENT_EDITOR_FONTS=['Yu Gothic','Meiryo','MS Gothic','MS Mincho','BIZ UDGothic']", placement)
+
+    def test_subcontractor_can_load_fonts(self):
+        import subcontractors
+        self.assertTrue(subcontractors.factory_path_allowed('/fonts.css', 'GET'))
+        self.assertTrue(subcontractors.factory_path_allowed('/fonts/inter-latin.woff2', 'GET'))
+        self.assertTrue(subcontractors.factory_path_allowed('/fonts/noto-sans-jp-120.woff2', 'GET'))
+        self.assertFalse(subcontractors.factory_path_allowed('/fonts/inter-latin.woff2', 'POST'))
+        self.assertFalse(subcontractors.factory_path_allowed('/fonts/../server.py', 'GET'))
+        css = (ROOT / 'cleaning-sort.css').read_text(encoding='utf-8')
+        self.assertIn('var(--font-ui,"Yu Gothic UI",Meiryo,sans-serif)', css)
 
     def test_server_serves_fonts_with_long_cache(self):
         class Handler(server.Handler):
