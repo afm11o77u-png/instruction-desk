@@ -26,7 +26,10 @@ def initialize(c):
     c.execute('CREATE TABLE IF NOT EXISTS carry_inputs (day TEXT PRIMARY KEY, version INTEGER NOT NULL, payload TEXT NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS carry_checks (day TEXT NOT NULL, row_key TEXT NOT NULL, checked INTEGER NOT NULL, PRIMARY KEY(day, row_key))')
     c.execute('CREATE TABLE IF NOT EXISTS carry_prints (day TEXT PRIMARY KEY, at TEXT NOT NULL, by_name TEXT NOT NULL)')
-    c.execute('CREATE TABLE IF NOT EXISTS carry_outbounds (day TEXT NOT NULL, row_key TEXT NOT NULL, batch_id INTEGER NOT NULL, location_id INTEGER, at TEXT NOT NULL, by_name TEXT NOT NULL, PRIMARY KEY(day, row_key))')
+    c.execute('CREATE TABLE IF NOT EXISTS carry_outbounds (day TEXT NOT NULL, row_key TEXT NOT NULL, batch_id INTEGER NOT NULL, location_id INTEGER, at TEXT NOT NULL, by_name TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(day, row_key))')
+    cols={r[1] for r in c.execute('PRAGMA table_info(carry_outbounds)')}
+    if 'undone' not in cols:
+        c.execute('ALTER TABLE carry_outbounds ADD COLUMN undone INTEGER NOT NULL DEFAULT 0')
 
 def _owner_like(u):
     from auth import has_owner_power
@@ -191,7 +194,7 @@ def carry_manual(c, day, linked=False):
     return manual
 
 def _carry_outbound_keys(c, day):
-    return {r['row_key'] for r in c.execute('SELECT row_key FROM carry_outbounds WHERE day=?', (day,))}
+    return {r['row_key'] for r in c.execute('SELECT row_key FROM carry_outbounds WHERE day=? AND IFNULL(undone,0)=0', (day,))}
 
 def _annotate_carry_rows(c, day, rows):
     import carry_stock
@@ -1048,11 +1051,12 @@ def handle(h,c,path,d,can_access):
     if path.startswith('/api/carry-input'):
         if u['role'] not in ('owner','floor') and not _owner_like(u): return 403,{'error':'管理担当持込の入力は現場と主管理者・管理者が使用します。'}
         return carry_input(c,u,path,d or {})
-    if path in ('/api/picking/carry-outbound/preview','/api/picking/carry-outbound'):
+    if path in ('/api/picking/carry-outbound/preview','/api/picking/carry-outbound','/api/picking/carry-outbound/undo'):
         if u['role'] not in ('owner','sales') and not _owner_like(u): return 403,{'error':'管理担当持込の一覧・出庫は営業と主管理者・管理者が使用します。'}
         import carry_stock
         if d is None: return 404,{'error':'見つかりません。'}
         if path.endswith('/preview'): return carry_stock.preview_outbound(c,u,d)
+        if path.endswith('/undo'): return carry_stock.undo_outbound(c,u,d)
         return carry_stock.register_outbound_rows(c,u,d)
     if path in ('/api/picking/route','/api/picking/route-alias'):
         # 石狩倉庫2Fのルート順と、顧客名→棚の覚えさせ（ピッキングを使う人なら誰でも）
@@ -1080,8 +1084,8 @@ def handle(h,c,path,d,can_access):
         raise ValueError('操作を確認してください。')
     scan_export = path == '/api/picking/scan-xlsx' and d is not None
     if u['role'] not in ('owner','floor','sales') and not _owner_like(u) and not (scan_export and u['role']=='floor3'): return 403,{'error':'この操作はできません。'}
-    if path in ('/api/picking/carry-day','/api/picking/carry-check','/api/picking/carry-print','/api/picking/carry-month','/api/picking/carry-outbound/preview','/api/picking/carry-outbound') and u['role'] not in ('owner','sales') and not _owner_like(u): return 403,{'error':'管理担当持込の一覧・出庫は営業と主管理者・管理者が使用します。'}
-    if u['role']=='sales' and not _owner_like(u) and path not in ('/api/picking/carry-day','/api/picking/carry-check','/api/picking/carry-print','/api/picking/carry-month','/api/picking/carry-outbound/preview','/api/picking/carry-outbound','/api/picking/save','/api/picking/cancel','/api/picking/mail','/api/picking/sent','/api/picking/arrange','/api/picking/reopen','/api/picking') and not re.fullmatch(r'/api/picking/\d+/(history|xlsx)',path):
+    if path in ('/api/picking/carry-day','/api/picking/carry-check','/api/picking/carry-print','/api/picking/carry-month','/api/picking/carry-outbound/preview','/api/picking/carry-outbound','/api/picking/carry-outbound/undo') and u['role'] not in ('owner','sales') and not _owner_like(u): return 403,{'error':'管理担当持込の一覧・出庫は営業と主管理者・管理者が使用します。'}
+    if u['role']=='sales' and not _owner_like(u) and path not in ('/api/picking/carry-day','/api/picking/carry-check','/api/picking/carry-print','/api/picking/carry-month','/api/picking/carry-outbound/preview','/api/picking/carry-outbound','/api/picking/carry-outbound/undo','/api/picking/save','/api/picking/cancel','/api/picking/mail','/api/picking/sent','/api/picking/arrange','/api/picking/reopen','/api/picking') and not re.fullmatch(r'/api/picking/\d+/(history|xlsx)',path):
         return 403,{'error':'管理担当持込の一覧・出庫は営業と主管理者・管理者が使用します。'}
     if d is None:
         if path=='/api/picking/work-batches':

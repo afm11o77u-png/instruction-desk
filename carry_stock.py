@@ -25,8 +25,9 @@ def rental_db():
 
 
 def _stock():
+    # 先頭へ入れると、同じプロセスの後続 import server が stock-desk/server.py を拾う。
     if str(STOCK_ROOT) not in sys.path:
-        sys.path.insert(0, str(STOCK_ROOT))
+        sys.path.append(str(STOCK_ROOT))
     import stock
     return stock
 
@@ -224,7 +225,10 @@ def catalog_products(customer_id):
 def outbound_records(c, day):
     return {
         r['row_key']: dict(r)
-        for r in c.execute('SELECT * FROM carry_outbounds WHERE day=?', (day,))
+        for r in c.execute(
+            'SELECT * FROM carry_outbounds WHERE day=? AND IFNULL(undone,0)=0',
+            (day,),
+        )
     }
 
 
@@ -401,6 +405,7 @@ def preview_outbound(c, user, body):
             if not row:
                 raise ValueError('明細が見つかりません。')
             lines.append(_plan_line(stock_c, row, locations.get(key)))
+        _apply_group_plans(stock_c, lines)
     needs_location = any(x['needsLocation'] for x in lines)
     needs_shortage = any(x['needsShortageConfirm'] for x in lines)
     return 200, {
@@ -412,14 +417,51 @@ def preview_outbound(c, user, body):
     }
 
 
-def _token_for(day, key):
-    token = f'carryout:{day}:{key}'
-    if len(token) > 80:
-        import hashlib
-        token = 'carryout:' + hashlib.sha256(f'{day}:{key}'.encode()).hexdigest()[:32]
-    if len(token) < 8:
-        token = (token + '00000000')[:8]
-    return token
+def _group_key(line):
+    return (line['customerProductId'], line['size'], line['locationId'], line['condition'])
+
+
+def _apply_group_plans(stock_c, lines):
+    """同じ顧客商品・サイズ・場所・状態の行は、合算数量で1回分の計画にする。"""
+    stock = _stock()
+    groups = {}
+    for line in lines:
+        if line.get('needsLocation') or not line.get('locationId'):
+            continue
+        groups.setdefault(_group_key(line), []).append(line)
+    for members in groups.values():
+        qty = sum(int(m['quantity'] or 0) for m in members)
+        plan = stock.plan_outbound(stock_c, {
+            'customerProductId': members[0]['customerProductId'],
+            'size': members[0]['size'],
+            'locationId': members[0]['locationId'],
+            'qty': qty,
+            'condition': members[0]['condition'],
+        })
+        for member in members:
+            member['groupQuantity'] = qty
+            member['currentQty'] = plan['currentQty']
+            member['shortfall'] = plan['shortfall']
+            member['afterQty'] = plan['afterQty']
+            member['fingerprint'] = plan['fingerprint']
+            member['needsShortageConfirm'] = plan['shortfall'] > 0
+            member['shortageMessage'] = plan['shortageMessage']
+            member['plan'] = plan
+
+
+def _token_for(day, keys, nonce):
+    import hashlib
+    raw = f'{day}|{"|".join(sorted(keys))}|{nonce}'
+    return 'carryout:' + hashlib.sha256(raw.encode()).hexdigest()[:40]
+
+
+def _nonce_for(c, day, keys):
+    marks = ','.join('?' for _ in keys)
+    row = c.execute(
+        f'SELECT COUNT(*) AS n FROM carry_outbounds WHERE day=? AND row_key IN ({marks})',
+        (day, *keys),
+    ).fetchone()
+    return int(row['n'] if row else 0)
 
 
 def register_outbound_rows(c, user, body):
@@ -452,6 +494,9 @@ def register_outbound_rows(c, user, body):
                 line = _plan_line(stock_c, row, raw.get('locationId'))
                 if line['needsLocation'] or not line['locationId']:
                     raise ValueError('保管場所を選んでください。')
+                planned.append((key, line, raw))
+            _apply_group_plans(stock_c, [line for _key, line, _raw in planned])
+            for key, line, raw in planned:
                 expected = str(raw.get('fingerprint') or '')
                 if expected and expected != line['fingerprint'] and raw.get('confirmChanged') not in (True, 1, '1'):
                     stock_c.rollback()
@@ -462,18 +507,21 @@ def register_outbound_rows(c, user, body):
                     }
                 if line['needsShortageConfirm'] and not confirm_shortage and raw.get('confirmShortage') not in (True, 1, '1'):
                     raise ValueError(line['shortageMessage'] or '不足があります。確認してから出庫してください。')
-                planned.append((key, line, raw))
-            results = []
-            now = datetime.now().isoformat(timespec='seconds')
+            groups = {}
             for key, line, raw in planned:
+                groups.setdefault(_group_key(line), []).append((key, line, raw))
+            registered = []
+            for members in groups.values():
+                keys = [key for key, _line, _raw in members]
+                line = members[0][1]
                 payload = {
                     '_canWrite': True,
                     '_actor': {'id': _user_dict(user).get('id'), 'name': _user_dict(user).get('name')},
-                    'token': _token_for(day, key),
+                    'token': _token_for(day, keys, _nonce_for(c, day, keys)),
                     'customerProductId': line['customerProductId'],
                     'size': line['size'],
                     'locationId': line['locationId'],
-                    'qty': line['quantity'],
+                    'qty': sum(int(item[1]['quantity'] or 0) for item in members),
                     'condition': line['condition'],
                     'fingerprint': line['fingerprint'],
                     'confirmShortage': True if line['needsShortageConfirm'] else False,
@@ -485,19 +533,29 @@ def register_outbound_rows(c, user, body):
                 except stock.StockConflict as e:
                     stock_c.rollback()
                     return 409, e.payload
+                registered.append((members, result))
+            now = datetime.now().isoformat(timespec='seconds')
+            results = []
+            for members, result in registered:
                 batch_id = result.get('batchId')
-                c.execute(
-                    '''INSERT INTO carry_outbounds(day,row_key,batch_id,location_id,at,by_name)
-                       VALUES(?,?,?,?,?,?)
-                       ON CONFLICT(day,row_key) DO NOTHING''',
-                    (day, key, batch_id, line['locationId'], now, _user_dict(user).get('name') or ''),
-                )
-                results.append({
-                    'key': key,
-                    'batchId': batch_id,
-                    'already': bool(result.get('already')),
-                    'currentQtyAfter': result.get('currentQtyAfter'),
-                })
+                for key, line, _raw in members:
+                    c.execute(
+                        '''INSERT INTO carry_outbounds(day,row_key,batch_id,location_id,at,by_name,undone)
+                           VALUES(?,?,?,?,?,?,0)
+                           ON CONFLICT(day,row_key) DO UPDATE SET
+                             batch_id=excluded.batch_id,
+                             location_id=excluded.location_id,
+                             at=excluded.at,
+                             by_name=excluded.by_name,
+                             undone=0''',
+                        (day, key, batch_id, line['locationId'], now, _user_dict(user).get('name') or ''),
+                    )
+                    results.append({
+                        'key': key,
+                        'batchId': batch_id,
+                        'already': bool(result.get('already')),
+                        'currentQtyAfter': result.get('currentQtyAfter'),
+                    })
             stock_c.commit()
         except Exception:
             stock_c.rollback()
@@ -505,6 +563,63 @@ def register_outbound_rows(c, user, body):
     from auth import log
     log(c, user, '管理担当持込：出庫', day)
     return 200, {'date': day, 'rows': results}
+
+
+def undo_outbound(c, user, body):
+    if not can_outbound(user):
+        return 403, {'error': '出庫取り消しは、出庫と同じ権限が必要です。'}
+    day = str((body or {}).get('date') or '').strip()
+    try:
+        date.fromisoformat(day)
+    except ValueError:
+        raise ValueError('日付を確認してください。')
+    key = str((body or {}).get('key') or '')
+    if not key:
+        raise ValueError('取り消す行を選んでください。')
+    rec = outbound_records(c, day).get(key)
+    if not rec:
+        raise ValueError('出庫済みの行ではありません。')
+    batch_id = rec['batch_id']
+    keys = [
+        r['row_key'] for r in c.execute(
+            'SELECT row_key FROM carry_outbounds WHERE day=? AND batch_id=? AND IFNULL(undone,0)=0',
+            (day, batch_id),
+        )
+    ]
+    stock = _stock()
+    with stock_connect() as stock_c:
+        stock_c.execute('BEGIN IMMEDIATE')
+        try:
+            moves = stock_c.execute(
+                "SELECT id FROM moves WHERE move_batch_id=? AND kind IN ('outbound','outbound_shortage') ORDER BY id DESC",
+                (batch_id,),
+            ).fetchall()
+            if not moves:
+                raise ValueError('取り消す出庫の記録が見つかりません。')
+            for move in moves:
+                already = stock_c.execute('SELECT id FROM moves WHERE corrects_move_id=?', (move['id'],)).fetchone()
+                if already:
+                    continue
+                stock.correct_history_move(stock_c, {
+                    '_canWrite': True,
+                    '_actor': {'id': _user_dict(user).get('id'), 'name': _user_dict(user).get('name')},
+                    'moveId': move['id'],
+                    'reason': f'管理担当持込の出庫取り消し {day}',
+                    'businessOn': day,
+                })
+            stock_c.commit()
+        except Exception:
+            stock_c.rollback()
+            raise
+    now = datetime.now().isoformat(timespec='seconds')
+    for row_key in keys:
+        c.execute(
+            'UPDATE carry_outbounds SET undone=1, at=?, by_name=? WHERE day=? AND row_key=?',
+            (now, _user_dict(user).get('name') or '', day, row_key),
+        )
+    from auth import log
+    log(c, user, '管理担当持込：出庫取り消し', day)
+    return 200, {'date': day, 'keys': keys, 'batchId': batch_id}
 
 
 def handle_input_lookup(path, body):

@@ -13,8 +13,11 @@ from pathlib import Path
 sys.modules.setdefault('winreg', types.ModuleType('winreg'))
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / 'stock-desk'))
+if str(ROOT) not in sys.path:
+    sys.path.append(str(ROOT))
+stock_root = str(ROOT / 'stock-desk')
+if stock_root not in sys.path:
+    sys.path.append(stock_root)
 
 import picking
 import carry_stock
@@ -278,6 +281,137 @@ class CarryStockTest(unittest.TestCase):
         self.assertEqual(products[0]['sizes'], ['M', 'L'])
         other = carry_stock.catalog_products(self.other_customer_id)['products']
         self.assertEqual(other[0]['customerProductId'], self.other_cp_id)
+
+    def test_same_product_rows_outbound_together(self):
+        day = '2026-12-17'
+        key_a = 'carry:2026-12-17:aaaaaaaaaaaa'
+        key_b = 'carry:2026-12-17:bbbbbbbbbbbb'
+        self.handle(FLOOR, '/api/carry-input/save', {
+            'day': day, 'version': 0,
+            'rows': [
+                {'key': key_a, 'customerProductId': self.cp_id, 'size': 'M', 'condition': '新品', 'quantity': 2},
+                {'key': key_b, 'customerProductId': self.cp_id, 'size': 'M', 'condition': '新品', 'quantity': 1},
+            ],
+        })
+        self.desk.commit()
+        before = stock.current_qty_for_target(self.stock, self.cp_id, 'M', self.loc_a, '新品')
+        code, preview = self.handle(OWNER, '/api/picking/carry-outbound/preview', {'date': day, 'keys': [key_a, key_b]})
+        self.assertEqual(code, 200)
+        self.assertEqual(preview['lines'][0]['fingerprint'], preview['lines'][1]['fingerprint'])
+        self.assertEqual(preview['lines'][0]['shortfall'], 0)
+        lines = [{
+            'key': line['key'],
+            'locationId': line['locationId'],
+            'fingerprint': line['fingerprint'],
+        } for line in preview['lines']]
+        code, result = self.handle(OWNER, '/api/picking/carry-outbound', {'date': day, 'lines': lines})
+        self.assertEqual(code, 200)
+        self.desk.commit()
+        after = stock.current_qty_for_target(self.stock, self.cp_id, 'M', self.loc_a, '新品')
+        self.assertEqual(after, before - 3)
+        batches = {
+            r['batch_id']
+            for r in self.desk.execute(
+                'SELECT batch_id FROM carry_outbounds WHERE day=? AND IFNULL(undone,0)=0',
+                (day,),
+            )
+        }
+        self.assertEqual(len(batches), 1)
+        self.assertEqual(
+            self.desk.execute(
+                'SELECT COUNT(*) AS n FROM carry_outbounds WHERE day=? AND IFNULL(undone,0)=0',
+                (day,),
+            ).fetchone()['n'],
+            2,
+        )
+
+    def test_failed_outbound_leaves_no_row_records(self):
+        day = '2026-12-18'
+        key_a = 'carry:2026-12-18:cccccccccccc'
+        key_b = 'carry:2026-12-18:dddddddddddd'
+        stock.register_inbound(self.stock, {
+            'token': 'in-carry-l-01', 'customerProductId': self.cp_id, 'size': 'L',
+            'locationId': self.loc_a, 'qty': 4, 'unitCost': 1000, 'receivedOn': '2026-12-03',
+        })
+        self.stock.commit()
+        self.handle(FLOOR, '/api/carry-input/save', {
+            'day': day, 'version': 0,
+            'rows': [
+                {'key': key_a, 'customerProductId': self.cp_id, 'size': 'M', 'condition': '新品', 'quantity': 1},
+                {'key': key_b, 'customerProductId': self.cp_id, 'size': 'L', 'condition': '新品', 'quantity': 1},
+            ],
+        })
+        self.desk.commit()
+        before_m = stock.current_qty_for_target(self.stock, self.cp_id, 'M', self.loc_a, '新品')
+        before_l = stock.current_qty_for_target(self.stock, self.cp_id, 'L', self.loc_a, '新品')
+        code, preview = self.handle(OWNER, '/api/picking/carry-outbound/preview', {'date': day, 'keys': [key_a, key_b]})
+        self.assertEqual(code, 200)
+        lines = []
+        for line in preview['lines']:
+            fingerprint = line['fingerprint'] if line['key'] == key_a else 'changed-fingerprint'
+            lines.append({'key': line['key'], 'locationId': line['locationId'], 'fingerprint': fingerprint})
+        code, result = self.handle(OWNER, '/api/picking/carry-outbound', {'date': day, 'lines': lines})
+        self.assertEqual(code, 409)
+        self.desk.rollback()
+        from unittest import mock
+        real = stock.register_outbound
+        calls = {'n': 0}
+
+        def flaky(conn, payload):
+            calls['n'] += 1
+            if calls['n'] > 1:
+                raise ValueError('途中で出庫を止めました。')
+            return real(conn, payload)
+
+        lines = [{
+            'key': line['key'],
+            'locationId': line['locationId'],
+            'fingerprint': line['fingerprint'],
+        } for line in preview['lines']]
+        with mock.patch.object(stock, 'register_outbound', side_effect=flaky):
+            with self.assertRaises(ValueError):
+                self.handle(OWNER, '/api/picking/carry-outbound', {'date': day, 'lines': lines})
+        self.desk.rollback()
+        self.assertEqual(stock.current_qty_for_target(self.stock, self.cp_id, 'M', self.loc_a, '新品'), before_m)
+        self.assertEqual(stock.current_qty_for_target(self.stock, self.cp_id, 'L', self.loc_a, '新品'), before_l)
+        self.assertIsNone(self.desk.execute('SELECT 1 FROM carry_outbounds WHERE day=?', (day,)).fetchone())
+
+    def test_undo_outbound_restores_stock_and_row(self):
+        day = '2026-12-19'
+        key = 'carry:2026-12-19:eeeeeeeeeeee'
+        saved = self._save_linked(day, key, 2)
+        before = stock.current_qty_for_target(self.stock, self.cp_id, 'M', self.loc_a, '新品')
+        code, preview = self.handle(OWNER, '/api/picking/carry-outbound/preview', {'date': day, 'keys': [key]})
+        line = preview['lines'][0]
+        self.handle(OWNER, '/api/picking/carry-outbound', {
+            'date': day,
+            'lines': [{'key': key, 'locationId': line['locationId'], 'fingerprint': line['fingerprint']}],
+        })
+        self.desk.commit()
+        code, denied = self.handle(SALES, '/api/picking/carry-outbound/undo', {'date': day, 'key': key})
+        self.assertEqual(code, 403)
+        code, undone = self.handle(OWNER, '/api/picking/carry-outbound/undo', {'date': day, 'key': key})
+        self.assertEqual(code, 200)
+        self.desk.commit()
+        self.assertEqual(stock.current_qty_for_target(self.stock, self.cp_id, 'M', self.loc_a, '新品'), before)
+        code, loaded = self.handle(FLOOR, '/api/carry-input/load', {'day': day})
+        self.assertFalse(loaded['rows'][0]['outbound'])
+        code, edited = self.handle(FLOOR, '/api/carry-input/save', {
+            'day': day, 'version': saved['version'],
+            'rows': [{'key': key, 'customerProductId': self.cp_id, 'size': 'M', 'condition': '新品', 'quantity': 1}],
+        })
+        self.assertEqual(code, 200)
+        self.assertEqual(edited['rows'][0]['quantity'], 1)
+        self.desk.commit()
+        code, preview = self.handle(OWNER, '/api/picking/carry-outbound/preview', {'date': day, 'keys': [key]})
+        line = preview['lines'][0]
+        code, again = self.handle(OWNER, '/api/picking/carry-outbound', {
+            'date': day,
+            'lines': [{'key': key, 'locationId': line['locationId'], 'fingerprint': line['fingerprint']}],
+        })
+        self.assertEqual(code, 200)
+        self.desk.commit()
+        self.assertEqual(stock.current_qty_for_target(self.stock, self.cp_id, 'M', self.loc_a, '新品'), before - 1)
 
 
 if __name__ == '__main__':

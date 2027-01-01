@@ -65,7 +65,7 @@ async function bootIndex(user, url) {
       window.confirm = () => true
       Object.defineProperty(window, 'localStorage', { value: localStorage })
       if (window.HTMLDialogElement) {
-        window.HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); this.open = true }
+        window.HTMLDialogElement.prototype.showModal = function () { if (this.open) throw new Error('InvalidStateError: dialog already open'); this.setAttribute('open', ''); this.open = true }
         window.HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); this.open = false }
       }
       window.fetch = async (req) => {
@@ -90,14 +90,14 @@ async function bootIndex(user, url) {
   return { window, errors }
 }
 
-async function bootPicking(user) {
+async function bootPicking(user, carry = 'in') {
   const html = PICKING.replace(/<script[\s\S]*?<\/script>/g, '')
   const errors = []
   const virtualConsole = new VirtualConsole()
   virtualConsole.on('jsdomError', (err) => errors.push(String(err && err.message ? err.message : err)))
   const calls = []
   const dom = new JSDOM(html, {
-    url: 'http://127.0.0.1/picking?embed=1&carry=in',
+    url: 'http://127.0.0.1/picking?embed=1&carry=' + carry,
     runScripts: 'dangerously',
     pretendToBeVisual: true,
     virtualConsole,
@@ -105,7 +105,7 @@ async function bootPicking(user) {
       window.confirm = () => true
       window.crypto = { randomUUID: () => 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' }
       if (window.HTMLDialogElement) {
-        window.HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); this.open = true }
+        window.HTMLDialogElement.prototype.showModal = function () { if (this.open) throw new Error('InvalidStateError: dialog already open'); this.setAttribute('open', ''); this.open = true }
         window.HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); this.open = false }
       }
       window.fetch = async (req, opt) => {
@@ -124,6 +124,36 @@ async function bootPicking(user) {
           }
           return jsonResponse(window, { products: [{ customerProductId: 22, productId: 3, name: '別商品', maker: 'ダミー仕入先', sku: 'MK-01', sizes: ['S'] }] })
         }
+        if (pathName === '/api/picking/carry-month') return jsonResponse(window, { month: '2026-12', days: [], missing: 0 })
+        if (pathName === '/api/picking/carry-day') {
+          return jsonResponse(window, {
+            canOutbound: true,
+            printedAt: '',
+            sources: [],
+            manual: [{ key: 'carry:2026-12-20:aaaaaaaaaaaa', customer: 'ダミー商事', name: 'ダミー上着', maker: '仕入先', sku: 'MK-01', size: 'M', condition: '新品', quantity: 1, note: '', stockLinked: true, canSelectOutbound: true, outbound: false }],
+          })
+        }
+        if (pathName === '/api/picking/carry-outbound/preview') {
+          const chosen = body.locations && body.locations['carry:2026-12-20:aaaaaaaaaaaa']
+          return jsonResponse(window, {
+            needsLocation: !chosen,
+            needsShortageConfirm: false,
+            lines: [{
+              key: 'carry:2026-12-20:aaaaaaaaaaaa',
+              customer: 'ダミー商事',
+              name: 'ダミー上着',
+              size: 'M',
+              quantity: 1,
+              locationId: chosen || null,
+              locationLabel: chosen ? '発寒支店ダミー' : '',
+              needsLocation: !chosen,
+              locations: [{ id: 1, label: '石狩倉庫ダミー', qty: 2 }, { id: 2, label: '発寒支店ダミー', qty: 1 }],
+              currentQty: chosen ? 1 : null,
+              shortfall: chosen ? 0 : null,
+              fingerprint: 'fp-1',
+            }],
+          })
+        }
         if (pathName === '/api/carry-input/barcode') {
           if (body.barcode === 'BC-CARRY-001') {
             return jsonResponse(window, { found: true, customerProductId: 21, customerId: 7, productId: 3, customer: 'ダミー商事', name: 'ダミー上着 紺', maker: 'ダミー仕入先', sku: 'MK-01', size: 'M', sizes: ['M', 'L'], barcode: 'BC-CARRY-001', condition: '中古' })
@@ -140,7 +170,8 @@ async function bootPicking(user) {
     script.textContent = fs.readFileSync(path.join(ROOT, file), 'utf8')
     window.document.body.appendChild(script)
   }
-  await waitFor(() => window.document.querySelector('#carryinrows .carrypickbtn'), `入力画面が開くこと: ${errors.join(' / ')}`)
+  if (carry === 'in') await waitFor(() => window.document.querySelector('#carryinrows .carrypickbtn'), `入力画面が開くこと: ${errors.join(' / ')}`)
+  else await waitFor(() => window.document.querySelector('#carryoutlist [data-carry-out]'), `一覧画面が開くこと: ${errors.join(' / ')}`)
   return { window, calls, errors }
 }
 
@@ -183,6 +214,21 @@ async function testPickerCascade() {
   assert.strictEqual(window.document.querySelector('#carryinrows').textContent.includes('ダミー仕入先'), true)
 }
 
+async function testLocationChangeDoesNotReopenDialog() {
+  const { window, errors } = await bootPicking(dummyUser('owner', { manage: 1 }), 'out')
+  window.document.querySelector('#carryoutlist [data-carry-out]').checked = true
+  window.document.querySelector('#carryoutlist [data-carry-out]').dispatchEvent(new window.Event('change'))
+  window.document.getElementById('carryoutbound').click()
+  await waitFor(() => window.document.getElementById('carryoutdialog').open, '確認画面が開くこと')
+  const select = window.document.querySelector('[data-out-loc]')
+  assert.ok(select)
+  select.value = '2'
+  select.dispatchEvent(new window.Event('change'))
+  await waitFor(() => window.document.getElementById('carryoutconfirm').textContent.includes('発寒支店ダミー') || window.document.querySelector('[data-out-loc]')?.value === '2', '場所を選び直せること')
+  assert.strictEqual(window.document.getElementById('carryoutdialog').open, true)
+  assert.ok(!errors.some((text) => text.includes('already open')))
+}
+
 async function testUnknownBarcodeDoesNotAddRow() {
   const { window } = await bootPicking(dummyUser('floor'))
   const before = window.document.querySelectorAll('#carryinrows .carryline').length
@@ -193,12 +239,14 @@ async function testUnknownBarcodeDoesNotAddRow() {
 }
 
 ;(async () => {
-  assert.ok(PICKING.includes('/picking.js?v=20270101_carry_stock'))
+  assert.ok(PICKING.includes('/picking.js?v=20270101_carry_undo'))
+  assert.ok(!PICKING.includes('/picking.js?v=20270101_carry_stock'))
   assert.ok(PICKING.includes('/picking.css?v=20270101_carry_stock'))
   assert.ok(!PICKING.includes('/picking.js?v=20261126_route'))
   await testMenuSplit()
   await testPickerCascade()
   await testUnknownBarcodeDoesNotAddRow()
+  await testLocationChangeDoesNotReopenDialog()
   console.log('ok')
 })().catch((err) => {
   console.error(err)
