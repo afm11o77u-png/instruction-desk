@@ -174,6 +174,14 @@ body.cs-outbound .cs-history-table th:nth-child(5),
 }
 button.cs-confirm:disabled,#cs-confirm:disabled{background:#ddd8d0;border-color:#ddd8d0;color:#6b655c;opacity:1}
 .cs-cols-barcode th:nth-child(5){width:4.5em}
+.cs-cols-product th:nth-child(1){width:auto}
+.cs-cols-product th:nth-child(2),
+.cs-cols-product th:nth-child(3),
+.cs-cols-product th:nth-child(4){width:5.5em}
+.cs-cols-product td:nth-child(2),
+.cs-cols-product td:nth-child(3),
+.cs-cols-product td:nth-child(4){text-align:center}
+.cs-outbound-barcodes-open{margin:12px 0 0;padding:4px 10px;font-size:13px}
 .cs-popup-message{margin:0;color:#943e32;font-weight:700}
 .cs-pending-inbound{border-top:1px solid #cfc8bc;margin-top:16px;padding-top:16px}
 .cs-pending-inbound-head{display:flex;flex-wrap:wrap;align-items:end;gap:8px 12px;margin:0 0 10px}

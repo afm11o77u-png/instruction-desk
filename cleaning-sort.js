@@ -564,6 +564,53 @@
     empty.hidden = !!rows.length;
   }
 
+  function outboundProductRows(data) {
+    if (Array.isArray(data && data.products) && data.products.length) return data.products;
+    const products = {};
+    (data && data.inbound_barcodes || []).forEach((row) => {
+      const key = row.product_name || '—';
+      products[key] = products[key] || { product_name: key, inbound_count: 0, outbound_count: 0, matched: false };
+      products[key].inbound_count += 1;
+    });
+    (data && data.outbound_barcodes || []).forEach((row) => {
+      const key = row.product_name || '—';
+      products[key] = products[key] || { product_name: key, inbound_count: 0, outbound_count: 0, matched: false };
+      products[key].outbound_count += 1;
+    });
+    return Object.keys(products).sort().map((name) => {
+      const row = products[name];
+      row.matched = row.inbound_count === row.outbound_count;
+      return row;
+    });
+  }
+
+  function productJudgeOk(row) {
+    return Number(row.inbound_count) === Number(row.outbound_count) || !!row.matched;
+  }
+
+  function renderOutboundProductRows(rows) {
+    const body = $('#cs-outbound-product-rows');
+    if (!body) return;
+    body.innerHTML = (rows || []).map((row) => (
+      '<tr>'
+      + '<td>' + esc(row.product_name || '—') + '</td>'
+      + '<td>' + esc(row.inbound_count) + '</td>'
+      + '<td>' + esc(row.outbound_count) + '</td>'
+      + '<td>' + (productJudgeOk(row) ? '◎' : '×') + '</td>'
+      + '</tr>'
+    )).join('');
+    fillCellTitles(body);
+  }
+
+  function renderOutboundBarcodesPopup() {
+    const body = $('#cs-outbound-barcode-rows');
+    const empty = $('#cs-outbound-barcode-empty');
+    if (!body || !empty) return;
+    const outboundRows = (outboundCompare && outboundCompare.outbound_barcodes) || [];
+    renderOutboundBarcodeRows(body, outboundRows);
+    empty.hidden = !!outboundRows.length;
+  }
+
   function renderOutboundCompare() {
     if (!OUTBOUND_PAGE) return;
     const card = $('#cs-outbound-compare');
@@ -573,6 +620,7 @@
     const confirmButton = $('#cs-confirm');
     if (!selected) {
       outboundCompare = null;
+      closeOutboundBarcodesPopup();
       if (confirmButton) confirmButton.disabled = true;
       return;
     }
@@ -584,22 +632,23 @@
       inbound_barcodes: [],
       outbound_barcodes: [],
     };
+    const productRows = outboundProductRows(data);
+    renderOutboundProductRows(productRows);
     const remainingRows = remainingInboundRows(data);
     const remainingCount = $('#cs-outbound-remaining-count');
     if (remainingCount) remainingCount.textContent = '未出荷: ' + remainingRows.length + '点';
     renderBarcodeRows($('#cs-outbound-inbound-rows'), remainingRows);
     $('#cs-outbound-inbound-empty').hidden = !!remainingRows.length;
-    const outboundRows = data.outbound_barcodes || [];
-    const shippedCount = $('#cs-outbound-shipped-count');
-    if (shippedCount) shippedCount.textContent = '出荷済み: ' + outboundRows.length + '点';
-    renderOutboundBarcodeRows($('#cs-outbound-barcode-rows'), outboundRows);
-    $('#cs-outbound-barcode-empty').hidden = !!outboundRows.length;
-    if (confirmButton) confirmButton.disabled = remainingRows.length !== 0;
+    renderOutboundBarcodesPopup();
+    if (confirmButton) {
+      confirmButton.disabled = !productRows.length || productRows.some((row) => !productJudgeOk(row));
+    }
   }
 
   function showResult(row) {
     const box = $('#cs-result');
-    if (!row) {
+    if (!box) return;
+    if (OUTBOUND_PAGE || !row) {
       box.hidden = true;
       box.innerHTML = '';
       return;
@@ -1000,10 +1049,32 @@
       pendingSearch.addEventListener('input', () => renderPendingInbound());
     }
 
-    $('#cs-outbound-barcode-rows').addEventListener('click', (event) => {
-      const button = event.target.closest('[data-cancel-id]');
-      if (button) cancelRecord(button, 'この出荷記録を削除しますか？');
-    });
+    if ($('#cs-outbound-barcodes-open')) {
+      $('#cs-outbound-barcodes-open').addEventListener('click', () => {
+        const popup = $('#cs-outbound-barcodes-popup');
+        if (!popup) return;
+        showOutboundBarcodeMessage('');
+        renderOutboundBarcodesPopup();
+        popup.hidden = false;
+      });
+    }
+    if ($('#cs-outbound-barcodes-close')) {
+      $('#cs-outbound-barcodes-close').addEventListener('click', () => {
+        closeOutboundBarcodesPopup();
+        if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
+      });
+    }
+    if ($('#cs-outbound-barcodes-popup')) {
+      $('#cs-outbound-barcodes-popup').addEventListener('click', (event) => {
+        if (event.target === $('#cs-outbound-barcodes-popup')) {
+          closeOutboundBarcodesPopup();
+          if (!$('#cs-barcode').disabled) $('#cs-barcode').focus();
+          return;
+        }
+        const button = event.target.closest('[data-cancel-id]');
+        if (button) cancelRecord(button, 'この出荷記録を削除しますか？');
+      });
+    }
 
     const confirmButton = $('#cs-confirm');
     if (confirmButton) {
