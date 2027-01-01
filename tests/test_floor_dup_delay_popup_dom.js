@@ -162,7 +162,7 @@ function makeDelaySandbox() {
 }
 
 assert.ok(INDEX.includes('/app.js?v=20270101_delay_shortage_rows'))
-assert.ok(INDEX.includes('/style.css?v=20270101_delay_shortage_rows'))
+assert.ok(INDEX.includes('/style.css?v=20270101_ship_org2'))
 assert.ok(!INDEX.includes('/app.js?v=20270101_carry_stock'))
 assert.ok(!INDEX.includes('/style.css?v=20270101_labeldesk_ui'))
 assert.ok(!INDEX.includes('/app.js?v=20270101_fee_invoice'))

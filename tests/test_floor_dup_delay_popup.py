@@ -44,7 +44,7 @@ class FloorDupDelayPopupDomTest(unittest.TestCase):
     def test_asset_versions_bumped(self):
         index = (ROOT / 'index.html').read_text(encoding='utf-8')
         self.assertIn('/app.js?v=20270101_delay_shortage_rows', index)
-        self.assertIn('/style.css?v=20270101_delay_shortage_rows', index)
+        self.assertIn('/style.css?v=20270101_ship_org2', index)
         ga = (ROOT / 'general-admin.html').read_text(encoding='utf-8')
         self.assertIn('/style.css?v=20270101_delay_shortage_rows', ga)
 
