@@ -120,6 +120,7 @@ async function boot(user, url, store = new Map(), extras = {}) {
         if (pathName.startsWith('/api/placements')) return jsonResponse(window, [])
         if (pathName.startsWith('/api/shipments')) return jsonResponse(window, [])
         if (pathName.startsWith('/api/name-labels')) return jsonResponse(window, { rows: [] })
+        if (pathName === '/api/picking-sort/preview') return jsonResponse(window, { exists: true, count: 0, files: [], addresses: [], barcode_pending: { rows: 0, lists: 0 } })
         return jsonResponse(window, { error: 'unmocked ' + pathName }, 404)
       }
     },
@@ -128,6 +129,11 @@ async function boot(user, url, store = new Map(), extras = {}) {
   for (const file of ['desk-history.js', 'app.js', 'placement.js', 'desk-nav.js', 'desk-sidebar-float.js', 'account.js']) {
     const script = window.document.createElement('script')
     script.textContent = fs.readFileSync(path.join(ROOT, file), 'utf8')
+    window.document.body.appendChild(script)
+  }
+  if (extras.pickingSort) {
+    const script = window.document.createElement('script')
+    script.textContent = fs.readFileSync(path.join(ROOT, 'picking-sort.js'), 'utf8')
     window.document.body.appendChild(script)
   }
   if (extras.switcher) {
@@ -522,7 +528,9 @@ async function testPipMoveClickCloseAndSize() {
   assert.ok(subgroup)
   assert.strictEqual(subgroup.tagName, 'DIV')
   pip.document.querySelector('.workspace-back').click()
-  await waitFor(() => first.window.document.getElementById('workspace-switcher') && !first.window.document.getElementById('workspace-switcher').hidden, '小窓から業務切り替えが開くこと')
+  await waitFor(() => pip.document.getElementById('workspace-switcher') && !pip.document.getElementById('workspace-switcher').hidden, '小窓から業務切り替えが小窓内に開くこと')
+  assert.strictEqual(pip.document.getElementById('workspace-switcher').ownerDocument, pip.document)
+  assert.notStrictEqual(first.window.document.body.contains(pip.document.getElementById('workspace-switcher')), true)
 
   pip.innerWidth = 312
   pip.innerHeight = 444
@@ -552,6 +560,36 @@ async function testPipMoveClickCloseAndSize() {
     return node && node.ownerDocument === first.window.document
   }, '小窓を閉じるとメニューが戻ること')
   assert.strictEqual(first.window.document.body.classList.contains('sidebar-floating'), true)
+}
+
+async function testPipSwitcherNavigatesMainWindow() {
+  const { window, errors } = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=desk', new Map(), { pip: true, switcher: true })
+  window.document.getElementById('sidebar-detach').click()
+  window.document.getElementById('sidebar-float-pip').click()
+  await waitFor(() => window.__pipWindow && window.__pipWindow.document.querySelector('.workspace-back'), '切替ボタンが小窓へ移ること')
+  const pip = window.__pipWindow
+  pip.document.querySelector('.workspace-back').click()
+  await waitFor(() => pip.document.querySelector('#workspace-switcher [data-workspace-option="info"]'), '小窓内に業務一覧が出ること')
+  assert.strictEqual(pip.document.getElementById('workspace-switcher').ownerDocument, pip.document)
+  assert.strictEqual(window.document.body.contains(pip.document.getElementById('workspace-switcher')), false)
+  const before = errors.length
+  pip.document.querySelector('#workspace-switcher [data-workspace-option="info"]').click()
+  await waitFor(() => errors.slice(before).some((msg) => String(msg).includes('navigation')), '小窓の選択でメイン画面が移動すること')
+}
+
+async function testPipPickingSortOpensModal() {
+  const { window } = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=info', new Map(), { pip: true, pickingSort: true })
+  window.document.getElementById('sidebar-detach').click()
+  window.document.getElementById('sidebar-float-pip').click()
+  await waitFor(() => window.__pipWindow && window.__pipWindow.document.getElementById('nav-picking-sort'), '仕分け取込が小窓へ移ること')
+  const pip = window.__pipWindow
+  const legacy = pip.document.querySelector('#markopsnav details[data-subgroup="legacy"]')
+  if (legacy) legacy.open = true
+  const btn = pip.document.getElementById('nav-picking-sort')
+  btn.hidden = false
+  btn.click()
+  await waitFor(() => window.document.getElementById('picking-sort-modal') && window.document.getElementById('picking-sort-modal').open, '小窓から指示書仕分け取込が開くこと')
+  assert.strictEqual(window.document.getElementById('picking-sort-modal').ownerDocument, window.document)
 }
 
 async function testPipEstimatesAndReloadStaysFloating() {
@@ -613,8 +651,11 @@ async function testCollapsedDoesNotHideFloatingMenu() {
   await testEstimatesAndGeneralAdmin()
   await testPipHiddenWithoutApi()
   await testPipMoveClickCloseAndSize()
+  await testPipSwitcherNavigatesMainWindow()
+  await testPipPickingSortOpensModal()
   await testPipEstimatesAndReloadStaysFloating()
   console.log('ok')
+  process.exit(0)
 })().catch((err) => {
   console.error(err)
   process.exit(1)

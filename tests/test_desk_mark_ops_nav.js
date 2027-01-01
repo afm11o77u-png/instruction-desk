@@ -214,6 +214,18 @@ async function testDirectViewUrlOpensMarkOps() {
   assert.strictEqual(window.document.getElementById('title').textContent, '貼付け位置')
 }
 
+async function testHomeKeepsSwitchLabel() {
+  const home = await boot(dummyUser('owner'), 'http://127.0.0.1/')
+  const script = home.window.document.createElement('script')
+  script.textContent = fs.readFileSync(path.join(ROOT, 'workspace-switcher.js'), 'utf8')
+  home.window.document.body.appendChild(script)
+  const btn = home.window.document.querySelector('.workspace-back')
+  assert.ok(btn)
+  assert.strictEqual(home.window.document.documentElement.dataset.workspaceEntry, 'home')
+  assert.strictEqual(btn.textContent, '業務を切り替える')
+  assert.strictEqual(btn.getAttribute('title'), '業務を切り替える')
+}
+
 async function testWorkspaceSwitchLabelFollowsCatalog() {
   const desk = await boot(dummyUser('owner'), 'http://127.0.0.1/?module=desk')
   const deskScript = desk.window.document.createElement('script')
@@ -283,6 +295,7 @@ async function testTopCardAndPermissions() {
   await testModuleInfoOpensMarkOps()
   await testLegacyDeskFloorUrlOpensMarkOps()
   await testDirectViewUrlOpensMarkOps()
+  await testHomeKeepsSwitchLabel()
   await testWorkspaceSwitchLabelFollowsCatalog()
   await testTopCardAndPermissions()
   console.log('ok')
