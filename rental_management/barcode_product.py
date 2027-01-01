@@ -1,6 +1,7 @@
 """バーコード発行の商品情報。既存の照会・工場フラグ・返却・削除・交換を再利用する。"""
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import date
 from pathlib import Path
 import sqlite3
@@ -237,6 +238,35 @@ def apply_action(rental_path, sort_path, stock_path, desk, data, user, body):
     raise ValueError('操作を確認してください。')
 
 
+def _validate_exchange_issue(rental_path, data, current):
+    """issue_new が必要とする着用者・契約・商品・サイズを、書き込み前に確認する。"""
+    today = date.today().isoformat()
+    with closing(sqlite3.connect(Path(rental_path).resolve().as_uri() + '?mode=ro', uri=True, timeout=15)) as conn:
+        conn.row_factory = sqlite3.Row
+        wearer = rental.existing(conn, 'wearers', current['wearer_id'], data)
+        if wearer['status'] != '在籍':
+            raise ValueError('着用者・個体の状態と、契約の有効期間を確認してください。')
+        size = rental.text(current.get('size') or '', 'サイズ', 40, True)
+        handle, _product = rental.handle(data, current['customer_id'], current.get('customer_product_id'), size)
+        if current.get('contract_id'):
+            contract = rental.existing(conn, 'contracts', current['contract_id'], data)
+            if contract['customer_id'] != wearer['customer_id']:
+                raise ValueError('顧客の異なる制服・着用者・契約を組み合わせることはできません。')
+            if not conn.execute(
+                'SELECT 1 FROM contract_lines WHERE contract_id=? AND customer_product_id=?',
+                (contract['id'], handle['id']),
+            ).fetchone():
+                raise ValueError('この制服は選択した契約の対象商品にありません。')
+        else:
+            contract = rental.resolve_issue_new_contract(conn, data, wearer, handle['id'])
+        if not contract['active'] or today < contract['start_date'] or (contract['end_date'] and today > contract['end_date']):
+            raise ValueError('着用者・個体の状態と、契約の有効期間を確認してください。')
+        links = [row[0] for row in conn.execute('SELECT contract_id FROM wearer_contracts WHERE wearer_id=?', (wearer['id'],))]
+        if contract['id'] not in links:
+            raise ValueError('着用者の利用契約に、この契約を登録してください。')
+        return dict(wearer=wearer, contract=contract, size=size, handle=handle)
+
+
 def exchange_replace(rental_path, sort_path, stock_path, desk, data, user, barcode):
     _require_sort(user)
     if not rental.can_write(user):
@@ -248,36 +278,50 @@ def exchange_replace(rental_path, sort_path, stock_path, desk, data, user, barco
         raise ValueError('着用者がいないため交換できません。')
     if current['return_flag'] == RETURN_FLAG_RETURNED:
         raise ValueError(cleaning_sort.ALREADY_RETURNED)
-    pending = None
-    try:
-        pending = cleaning_sort.accept_exchange(
-            sort_path, rental_path, stock_path, desk, user, barcode, '入荷',
-        )
-        issued = rental.save(
-            rental_path,
-            data,
-            user,
-            dict(
-                entity='loan',
-                action='issue_new',
-                customer_id=current['customer_id'],
-                wearer_id=current['wearer_id'],
-                customer_product_id=current['customer_product_id'],
-                size=current['size'],
-                inseam_cm=current['inseam_cm'] if current['inseam_cm'] not in (None,) else '',
-                contract_id=current.get('contract_id'),
-                exchange_id=pending['id'],
-                issued_date=date.today().isoformat(),
-                acquired_date=date.today().isoformat(),
-            ),
-        )
-    except Exception:
-        if pending and pending.get('id'):
+    _validate_exchange_issue(rental_path, data, current)
+    cleaning_sort.initialize(sort_path)
+    cleaning_sort.ensure_unit_delete_columns(rental_path)
+    found = cleaning_sort.lookup_barcode(rental_path, stock_path, desk, barcode)
+    issued = None
+    with rental.connection(rental_path) as conn:
+        conn.isolation_level = None
+        attached = {row[1] for row in conn.execute('PRAGMA database_list')}
+        if 'sortdb' not in attached:
+            conn.execute('ATTACH DATABASE ? AS sortdb', (str(Path(sort_path).resolve()),))
+        conn.execute('BEGIN IMMEDIATE')
+        try:
+            pending = cleaning_sort.accept_exchange_on_conn(
+                conn, rental_path, stock_path, desk, user, barcode, '入荷',
+                found=found, rental_schema='', sort_schema='sortdb',
+            )
+            issued = rental.save(
+                rental_path,
+                data,
+                user,
+                dict(
+                    entity='loan',
+                    action='issue_new',
+                    customer_id=current['customer_id'],
+                    wearer_id=current['wearer_id'],
+                    customer_product_id=current['customer_product_id'],
+                    size=current['size'],
+                    inseam_cm=current['inseam_cm'] if current['inseam_cm'] not in (None,) else '',
+                    contract_id=current.get('contract_id'),
+                    exchange_id=pending['id'],
+                    issued_date=date.today().isoformat(),
+                    acquired_date=date.today().isoformat(),
+                ),
+                conn=conn,
+                own_tx=False,
+            )
+            conn.execute('COMMIT')
+        except Exception:
             try:
-                cleaning_sort.cancel_exchange(sort_path, rental_path, user, pending['id'])
-            except Exception:
+                conn.execute('ROLLBACK')
+            except sqlite3.Error:
                 pass
-        raise
+            raise
+    rental._seed_issued_factory_flag(rental_path, issued.get('barcode'))
     new_info = lookup(rental_path, sort_path, stock_path, desk, data, user, issued['barcode'])
     return dict(
         ok=True,

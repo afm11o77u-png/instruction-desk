@@ -108,6 +108,27 @@ class BarcodeProductInfoTest(unittest.TestCase):
         with sqlite3.connect(self.rental) as conn:
             return conn.execute('SELECT COUNT(*) FROM units').fetchone()[0]
 
+    def loan_row(self, loan_id):
+        with sqlite3.connect(self.rental) as conn:
+            conn.row_factory = sqlite3.Row
+            return dict(conn.execute('SELECT * FROM loans WHERE id=?', (loan_id,)).fetchone())
+
+    def exchange_rows(self, barcode):
+        with sqlite3.connect(self.sort) as conn:
+            conn.row_factory = sqlite3.Row
+            tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if 'exchanges' not in tables:
+                return []
+            return [dict(row) for row in conn.execute('SELECT * FROM exchanges WHERE old_barcode=? ORDER BY id', (barcode,))]
+
+    def assert_exchange_unchanged(self, item, before_units):
+        self.assertEqual(self.unit_count(), before_units)
+        unit = self.unit_row(item['barcode'])
+        self.assertEqual(int(unit['deleted'] or 0), 0)
+        self.assertIsNone(self.loan_row(item['loan'])['returned_date'])
+        pending = [row for row in self.exchange_rows(item['barcode']) if not int(row.get('cancelled') or 0)]
+        self.assertEqual(pending, [])
+
     def test_lookup_fields_and_dates(self):
         item = self.setup_in_use()
         cleaning_sort.factory_flag_set(self.sort, self.rental, self.stock, self.desk_conn, self.owner, item['barcode'], '工場入荷')
@@ -165,17 +186,26 @@ class BarcodeProductInfoTest(unittest.TestCase):
         self.assertEqual(self.unit_count(), before)
         self.assertEqual(saved['print_unit']['barcode'], item['barcode'])
 
-    def test_exchange_all_or_nothing(self):
+    def test_exchange_issue_new_failure_changes_nothing(self):
         item = self.setup_in_use()
         before = self.unit_count()
         with patch.object(rental, 'save', side_effect=ValueError('発行できません')):
             with self.assertRaises(ValueError):
                 self.act(dict(action='exchange', barcode=item['barcode']))
-        self.assertEqual(self.unit_count(), before)
-        unit = self.unit_row(item['barcode'])
-        self.assertEqual(int(unit['deleted'] or 0), 0)
-        loans = rental.get(self.rental, self.data, dict(entity='loans', id=item['loan']))['rows'][0]
-        self.assertIsNone(loans['returned_date'])
+        self.assert_exchange_unchanged(item, before)
+
+    def test_exchange_cancel_failure_leaves_no_partial_state(self):
+        item = self.setup_in_use()
+        before = self.unit_count()
+        with patch.object(rental, 'save', side_effect=ValueError('発行できません')):
+            with patch.object(cleaning_sort, 'cancel_exchange', side_effect=RuntimeError('取消できません')):
+                with self.assertRaises(ValueError):
+                    self.act(dict(action='exchange', barcode=item['barcode']))
+        self.assert_exchange_unchanged(item, before)
+
+    def test_exchange_success(self):
+        item = self.setup_in_use()
+        before = self.unit_count()
         saved = self.act(dict(action='exchange', barcode=item['barcode']))
         self.assertNotEqual(saved['barcode'], item['barcode'])
         self.assertEqual(self.unit_count(), before + 1)
@@ -186,6 +216,9 @@ class BarcodeProductInfoTest(unittest.TestCase):
         self.assertEqual(new_info['size'], 'M')
         self.assertEqual(float(new_info['inseam_cm']), 78)
         self.assertEqual(new_info['customer_product_id'], 10)
+        issued = [row for row in self.exchange_rows(item['barcode']) if row.get('new_barcode') == saved['barcode']]
+        self.assertEqual(len(issued), 1)
+        self.assertEqual(issued[0]['status'], cleaning_sort.EXCHANGE_ISSUED)
 
     def test_soft_delete_keeps_row_and_can_restore(self):
         item = self.setup_in_use()

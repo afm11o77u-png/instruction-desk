@@ -2467,8 +2467,14 @@ def save(path,data,user,d,*,conn=None,own_tx=True):
         if entity=='loan' and action=='issue_new' and d.get('exchange_id') not in (None,''):
             import cleaning_sort
             sort_path=_cleaning_sort_path(path)
-            cleaning_sort.initialize(sort_path)
-            exchange_target=cleaning_sort.exchange_issue_target(sort_path, d.get('exchange_id'))
+            attached={row[1] for row in c.execute('PRAGMA database_list')}
+            if 'sortdb' not in attached:
+                cleaning_sort.initialize(sort_path)
+                c.execute('ATTACH DATABASE ? AS sortdb', (sort_path,))
+            if owned:
+                exchange_target=cleaning_sort.exchange_issue_target(sort_path, d.get('exchange_id'))
+            else:
+                exchange_target=cleaning_sort.exchange_issue_target(sort_path, d.get('exchange_id'), conn=c, schema='sortdb')
             d=dict(
                 d,
                 customer_id=exchange_target.get('customer_id') or d.get('customer_id'),
@@ -2478,7 +2484,6 @@ def save(path,data,user,d,*,conn=None,own_tx=True):
                 inseam_cm=exchange_target.get('inseam_cm') if exchange_target.get('inseam_cm') not in (None,'') else d.get('inseam_cm',''),
                 contract_id=exchange_target.get('contract_id'),
             )
-            c.execute('ATTACH DATABASE ? AS sortdb', (sort_path,))
         if own_tx:
             c.execute('BEGIN IMMEDIATE')
         try:

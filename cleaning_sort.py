@@ -5769,6 +5769,121 @@ def pending_exchanges(path, customer_id=None):
         return dict(rows=[_exchange_list_row(row) for row in conn.execute(sql, args)])
 
 
+def _schema_table(schema, name):
+    return (schema + '.' + name) if schema else name
+
+
+def accept_exchange_on_conn(conn, rental_path, stock_path, desk, user, barcode, page, found=None, rental_schema='', sort_schema=''):
+    """同一接続・同一トランザクション内で交換受付する。呼び出し側が BEGIN/COMMIT する。"""
+    code = _text(barcode)
+    kind = _text(page)
+    if kind not in EXCHANGE_PAGES:
+        raise ValueError('入荷か出荷を選んでください。')
+    if found is None:
+        found = lookup_barcode(rental_path, stock_path, desk, code)
+    if not found:
+        raise ValueError(NOT_FOUND)
+    if found.get('deleted'):
+        raise ValueError(RETURN_DELETED)
+    now = _now()
+    today = _today()
+    units = _schema_table(rental_schema, 'units')
+    loans = _schema_table(rental_schema, 'loans')
+    wearers = _schema_table(rental_schema, 'wearers')
+    contracts = _schema_table(rental_schema, 'contracts')
+    exchanges = _schema_table(sort_schema, 'exchanges')
+    existing = conn.execute(
+        'SELECT * FROM ' + exchanges + ' WHERE old_barcode=? AND cancelled=0 ORDER BY id DESC LIMIT 1',
+        (code,),
+    ).fetchone()
+    if existing and _text(existing['status']) == EXCHANGE_PENDING:
+        raise ValueError(EXCHANGE_ALREADY_PENDING)
+    if existing and _text(existing['status']) == EXCHANGE_ISSUED:
+        raise ValueError(EXCHANGE_ALREADY_ISSUED)
+    unit = conn.execute('SELECT * FROM ' + units + ' WHERE barcode=?', (code,)).fetchone()
+    if not unit:
+        raise ValueError(NOT_FOUND)
+    if int(unit['deleted'] or 0) == 1:
+        raise ValueError(RETURN_DELETED)
+    loan = conn.execute(
+        'SELECT * FROM ' + loans + ' WHERE unit_id=? AND returned_date IS NULL ORDER BY id DESC LIMIT 1',
+        (unit['id'],),
+    ).fetchone()
+    unreturned = int(unit['unreturned'] or 0)
+    if not loan and unreturned == 0:
+        raise ValueError(ALREADY_RETURNED)
+    wearer = None
+    contract = None
+    if loan:
+        wearer = conn.execute('SELECT * FROM ' + wearers + ' WHERE id=?', (loan['wearer_id'],)).fetchone()
+        try:
+            contract = conn.execute('SELECT * FROM ' + contracts + ' WHERE id=?', (loan['contract_id'],)).fetchone()
+        except sqlite3.Error:
+            contract = None
+    returned_before = loan['returned_date'] if loan else None
+    stamp = datetime.now().isoformat(timespec='seconds')
+    if loan:
+        conn.execute(
+            'UPDATE ' + loans + ' SET returned_date=?, version=version+1, updated_at=? WHERE id=? AND returned_date IS NULL',
+            (today, stamp, loan['id']),
+        )
+    conn.execute(
+        'UPDATE ' + units + ' SET unreturned=0, version=version+1, updated_at=? WHERE id=?',
+        (stamp, unit['id']),
+    )
+    after_unit = conn.execute('SELECT * FROM ' + units + ' WHERE id=?', (unit['id'],)).fetchone()
+    after_loan = conn.execute('SELECT * FROM ' + loans + ' WHERE id=?', (loan['id'],)).fetchone() if loan else None
+    if int(after_unit['unreturned'] or 0) != 0 or (loan and not _text(after_loan['returned_date'])):
+        raise ValueError(RETURN_FAILED)
+    site_id = _text(wearer['site_id']) if wearer else _text(found.get('site_id'))
+    department = _text(wearer['department']) if wearer else _text(found.get('department'))
+    category = ''
+    if contract:
+        category = group_category(contract['service_type']) or ''
+    elif found.get('category'):
+        category = _text(found.get('category'))
+    wearer_name = _text(wearer['name']) if wearer else (_text(found.get('wearer_name')) or NO_WEARER)
+    cur = conn.execute(
+        'INSERT INTO ' + exchanges + '(old_barcode,new_barcode,customer_id,customer_name,site_id,site_name,department,category,'
+        'wearer_id,wearer_name,customer_product_id,product_name,size,inseam_cm,contract_id,accepted_at,user_id,user_name,page,status,'
+        'loan_id,returned_date_before,unreturned_before,returned_date_after,unit_version_after,loan_version_after) '
+        'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        (
+            code,
+            '',
+            _int_or_none(unit['customer_id']),
+            _text(found.get('customer_name')),
+            site_id,
+            _site_name(desk, site_id),
+            department,
+            category,
+            loan['wearer_id'] if loan else None,
+            wearer_name or NO_WEARER,
+            _int_or_none(unit['customer_product_id']),
+            _text(found.get('product_name')),
+            _text(unit['size']),
+            _inseam_text(unit['inseam_cm'] if 'inseam_cm' in unit.keys() else None),
+            loan['contract_id'] if loan else None,
+            now,
+            _user_field(user, 'id', None),
+            _text(_user_field(user, 'name')),
+            kind,
+            EXCHANGE_PENDING,
+            loan['id'] if loan else None,
+            returned_before,
+            unreturned,
+            today,
+            int(after_unit['version'] or 0),
+            int(after_loan['version'] or 0) if after_loan else None,
+        ),
+    )
+    saved = conn.execute('SELECT * FROM ' + exchanges + ' WHERE id=?', (cur.lastrowid,)).fetchone()
+    payload = _exchange_list_row(saved)
+    payload['ok'] = True
+    payload['message'] = EXCHANGE_PENDING
+    return payload
+
+
 def accept_exchange(path, rental_path, stock_path, desk, user, barcode, page):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
@@ -5784,94 +5899,15 @@ def accept_exchange(path, rental_path, stock_path, desk, user, barcode, page):
         raise ValueError(NOT_FOUND)
     if found.get('deleted'):
         raise ValueError(RETURN_DELETED)
-    now = _now()
-    today = _today()
     conn = _connect_sort_and_rental(path, rental_path)
     try:
         conn.execute('BEGIN IMMEDIATE')
-        existing = _active_exchange_for_barcode(conn, code)
-        if existing and _text(existing['status']) == EXCHANGE_PENDING:
-            raise ValueError(EXCHANGE_ALREADY_PENDING)
-        if existing and _text(existing['status']) == EXCHANGE_ISSUED:
-            raise ValueError(EXCHANGE_ALREADY_ISSUED)
-        unit = conn.execute('SELECT * FROM rentaldb.units WHERE barcode=?', (code,)).fetchone()
-        if not unit:
-            raise ValueError(NOT_FOUND)
-        if int(unit['deleted'] or 0) == 1:
-            raise ValueError(RETURN_DELETED)
-        loan = conn.execute(
-            'SELECT * FROM rentaldb.loans WHERE unit_id=? AND returned_date IS NULL ORDER BY id DESC LIMIT 1',
-            (unit['id'],),
-        ).fetchone()
-        unreturned = int(unit['unreturned'] or 0)
-        if not loan and unreturned == 0:
-            raise ValueError(ALREADY_RETURNED)
-        wearer = None
-        contract = None
-        if loan:
-            wearer = conn.execute('SELECT * FROM rentaldb.wearers WHERE id=?', (loan['wearer_id'],)).fetchone()
-            try:
-                contract = conn.execute('SELECT * FROM rentaldb.contracts WHERE id=?', (loan['contract_id'],)).fetchone()
-            except sqlite3.Error:
-                contract = None
-        returned_before = loan['returned_date'] if loan else None
-        if loan:
-            conn.execute(
-                'UPDATE rentaldb.loans SET returned_date=?, version=version+1, updated_at=? WHERE id=? AND returned_date IS NULL',
-                (today, datetime.now().isoformat(timespec='seconds'), loan['id']),
-            )
-        conn.execute(
-            'UPDATE rentaldb.units SET unreturned=0, version=version+1, updated_at=? WHERE id=?',
-            (datetime.now().isoformat(timespec='seconds'), unit['id']),
-        )
-        after_unit = conn.execute('SELECT * FROM rentaldb.units WHERE id=?', (unit['id'],)).fetchone()
-        after_loan = conn.execute('SELECT * FROM rentaldb.loans WHERE id=?', (loan['id'],)).fetchone() if loan else None
-        if int(after_unit['unreturned'] or 0) != 0 or (loan and not _text(after_loan['returned_date'])):
-            raise ValueError(RETURN_FAILED)
-        site_id = _text(wearer['site_id']) if wearer else _text(found.get('site_id'))
-        department = _text(wearer['department']) if wearer else _text(found.get('department'))
-        category = ''
-        if contract:
-            category = group_category(contract['service_type']) or ''
-        elif found.get('category'):
-            category = _text(found.get('category'))
-        wearer_name = _text(wearer['name']) if wearer else (_text(found.get('wearer_name')) or NO_WEARER)
-        cur = conn.execute(
-            'INSERT INTO exchanges(old_barcode,new_barcode,customer_id,customer_name,site_id,site_name,department,category,'
-            'wearer_id,wearer_name,customer_product_id,product_name,size,inseam_cm,contract_id,accepted_at,user_id,user_name,page,status,'
-            'loan_id,returned_date_before,unreturned_before,returned_date_after,unit_version_after,loan_version_after) '
-            'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-            (
-                code,
-                '',
-                _int_or_none(unit['customer_id']),
-                _text(found.get('customer_name')),
-                site_id,
-                _site_name(desk, site_id),
-                department,
-                category,
-                loan['wearer_id'] if loan else None,
-                wearer_name or NO_WEARER,
-                _int_or_none(unit['customer_product_id']),
-                _text(found.get('product_name')),
-                _text(unit['size']),
-                _inseam_text(unit['inseam_cm'] if 'inseam_cm' in unit.keys() else None),
-                loan['contract_id'] if loan else None,
-                now,
-                _user_field(user, 'id', None),
-                _text(_user_field(user, 'name')),
-                kind,
-                EXCHANGE_PENDING,
-                loan['id'] if loan else None,
-                returned_before,
-                unreturned,
-                today,
-                int(after_unit['version'] or 0),
-                int(after_loan['version'] or 0) if after_loan else None,
-            ),
+        payload = accept_exchange_on_conn(
+            conn, rental_path, stock_path, desk, user, code, kind,
+            found=found, rental_schema='rentaldb', sort_schema='',
         )
         conn.execute('COMMIT')
-        saved = conn.execute('SELECT * FROM exchanges WHERE id=?', (cur.lastrowid,)).fetchone()
+        return payload
     except Exception:
         try:
             conn.execute('ROLLBACK')
@@ -5880,10 +5916,6 @@ def accept_exchange(path, rental_path, stock_path, desk, user, barcode, page):
         raise
     finally:
         conn.close()
-    payload = _exchange_list_row(saved)
-    payload['ok'] = True
-    payload['message'] = EXCHANGE_PENDING
-    return payload
 
 
 def cancel_exchange(path, rental_path, user, exchange_id):
@@ -5950,16 +5982,22 @@ def cancel_exchange(path, rental_path, user, exchange_id):
     return dict(ok=True, id=ident)
 
 
-def exchange_issue_target(path, exchange_id):
+def exchange_issue_target(path, exchange_id, conn=None, schema=''):
     try:
         ident = int(exchange_id)
     except (TypeError, ValueError):
         raise ValueError(EXCHANGE_NOT_PENDING)
+    table = _schema_table(schema, 'exchanges')
+    if conn is not None:
+        row = conn.execute('SELECT * FROM ' + table + ' WHERE id=?', (ident,)).fetchone()
+        if not row or int(row['cancelled'] or 0) or _text(row['status']) != EXCHANGE_PENDING or _text(row['new_barcode']):
+            raise ValueError(EXCHANGE_NOT_PENDING)
+        return _exchange_list_row(row)
     target = Path(path)
     if not target.exists():
         raise ValueError(EXCHANGE_NOT_PENDING)
-    with closing(_connect(path)) as conn:
-        row = conn.execute('SELECT * FROM exchanges WHERE id=?', (ident,)).fetchone()
+    with closing(_connect(path)) as own:
+        row = own.execute('SELECT * FROM exchanges WHERE id=?', (ident,)).fetchone()
         if not row or int(row['cancelled'] or 0) or _text(row['status']) != EXCHANGE_PENDING or _text(row['new_barcode']):
             raise ValueError(EXCHANGE_NOT_PENDING)
         return _exchange_list_row(row)
