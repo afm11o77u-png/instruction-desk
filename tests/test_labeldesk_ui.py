@@ -80,7 +80,7 @@ class LabelDeskUiWiringTest(unittest.TestCase):
 
     def test_cache_busted(self):
         self.assertIn('src="/sheet.js?v=20270101_labeldesk_ui"', INDEX)
-        self.assertIn('href="/style.css?v=20270101_labeldesk_ui"', INDEX)
+        self.assertIn('href="/style.css?v=20270101_delay_shortage_rows"', INDEX)
         self.assertIn('src="/account.js?v=20270101_labeldesk_perm"', INDEX)
 
     def test_syntax(self):

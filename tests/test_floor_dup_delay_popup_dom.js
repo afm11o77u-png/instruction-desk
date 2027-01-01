@@ -107,7 +107,10 @@ function makeDelaySandbox() {
     floorNote: '',
     shipEstimateDate: '',
     shipEstimateUnknown: false,
-    items: [{ name: '作業服', sku: 'A1', size: 'M', quantity: 4, lineId: 'L1' }],
+    items: [
+      { name: '作業服', sku: 'A1', size: 'M', quantity: 4, lineId: 'L1' },
+      { name: 'とても長い商品名の防寒ブルゾン作業着', sku: 'B22', size: 'LL', quantity: 7, lineId: 'L2' },
+    ],
     shortages: [],
   }
   const sandbox = {
@@ -158,8 +161,10 @@ function makeDelaySandbox() {
   return { sandbox, document, order }
 }
 
-assert.ok(INDEX.includes('/app.js?v=20270101_carry_stock'))
-assert.ok(INDEX.includes('/style.css?v=20270101_labeldesk_ui'))
+assert.ok(INDEX.includes('/app.js?v=20270101_delay_shortage_rows'))
+assert.ok(INDEX.includes('/style.css?v=20270101_delay_shortage_rows'))
+assert.ok(!INDEX.includes('/app.js?v=20270101_carry_stock'))
+assert.ok(!INDEX.includes('/style.css?v=20270101_labeldesk_ui'))
 assert.ok(!INDEX.includes('/app.js?v=20270101_fee_invoice'))
 assert.ok(!INDEX.includes('/style.css?v=20270101_placement_width'))
 assert.ok(APP.includes("function canShowRowDuplicate(o){return view!=='floor'&&!editorReadOnly()&&o&&o.status!=='下書き'}"))
@@ -168,6 +173,10 @@ assert.ok(STYLE.includes('width:1em;height:1em'))
 assert.ok(STYLE.includes('flex-flow:row wrap'))
 assert.ok(STYLE.includes('white-space:nowrap'))
 assert.ok(STYLE.includes('writing-mode:horizontal-tb'))
+assert.ok(STYLE.includes('#delayshortagerows .shortageqtyhead'))
+assert.ok(STYLE.includes('#delayshortagerows .shortageqtyname'))
+assert.ok(STYLE.includes('text-overflow:ellipsis'))
+assert.ok(STYLE.includes('white-space:nowrap'))
 assert.ok(!INDEX.includes('遅延の種類を選び、必要な項目だけ入力してください'))
 
 {
@@ -214,6 +223,25 @@ assert.ok(!INDEX.includes('遅延の種類を選び、必要な項目だけ入�
   sandbox.openDelay(order)
   document.querySelector('input[name="delaykind"][value="shortage"]').checked = true
   sandbox.syncDelayKind()
+  const shortageBox = document.querySelector('#delayshortagerows')
+  const head = shortageBox.querySelector('.shortageqtyhead')
+  assert.ok(head, 'shortage table should have a header row')
+  assert.deepStrictEqual([...head.children].map((el) => el.textContent), ['商品名', '出荷枚数', '不足枚数'])
+  assert.strictEqual(head.children.length, 3)
+  const shortageRows = [...shortageBox.querySelectorAll('.shortageqtyrow')]
+  assert.strictEqual(shortageRows.length, 2)
+  for (const row of shortageRows) {
+    assert.strictEqual(row.children.length, 3, row.innerHTML)
+    assert.ok(row.children[0].classList.contains('shortageqtyname'))
+    assert.ok(row.children[1].classList.contains('shipqty'))
+    assert.strictEqual(row.children[2].getAttribute('data-k'), 'qty')
+    assert.ok(row.children[0].getAttribute('title'))
+    assert.strictEqual(row.children[0].getAttribute('title'), row.children[0].textContent)
+  }
+  assert.strictEqual(shortageRows[0].querySelector('.shortageqtyname').textContent, '作業服 / A1 / M')
+  assert.strictEqual(shortageRows[0].querySelector('.shipqty').textContent, '4')
+  assert.strictEqual(shortageRows[1].querySelector('.shortageqtyname').textContent, 'とても長い商品名の防寒ブルゾン作業着 / B22 / LL')
+  assert.strictEqual(shortageRows[1].querySelector('.shipqty').textContent, '7')
   const qty = document.querySelector('#delayshortagerows [data-k="qty"]')
   qty.value = ''
   await document.querySelector('#delayform').onsubmit({ preventDefault() {} })
