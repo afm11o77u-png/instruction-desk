@@ -33,7 +33,7 @@ class SidebarCardsSourceTest(unittest.TestCase):
         cleaning = (ROOT / 'cleaning-sort.html').read_text(encoding='utf-8')
         rental = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 
-        self.assertIn('/sidebar-cards.css?v=20270101_sidebar_mint', index)
+        self.assertIn('/sidebar-cards.css?v=20270101_sidebar_card_mint', index)
         self.assertIn("'/sidebar-cards.css'", server)
         self.assertNotIn('sidebar-cards.css', estimates)
         self.assertNotIn('sidebar-cards.css', admin)
@@ -42,18 +42,18 @@ class SidebarCardsSourceTest(unittest.TestCase):
 
         self.assertIn('body > aside {', css)
         self.assertIn('#1e4a36', css)
+        self.assertIn('#275844', css)
+        self.assertIn('#163828', css)
+        self.assertIn('#cfe6d7', css)
+        self.assertIn('#f4faf6', css)
+        self.assertIn('#ffffff', css)
+        self.assertIn('#1e3a2c', css)
+        self.assertIn('#456453', css)
+        self.assertIn('#d5e9dc', css)
         self.assertIn('#e6f2ea', css)
         self.assertIn('#edf5ef', css)
-        self.assertIn('#285944', css)
-        self.assertIn('#c5ddce', css)
-        self.assertIn('#203c2e', css)
-        self.assertIn('#d5e9dc', css)
-        self.assertIn('#163828', css)
-        self.assertIn('#f1f8f3', css)
-        self.assertIn('#b9d4c3', css)
-        self.assertIn('#e9f3ec', css)
-        self.assertIn('#ffffff', css)
-        self.assertIn('#f4faf6', css)
+        self.assertIn('#2f6a50', css)
+        self.assertIn('#e5f2ea', css)
         self.assertIn('body > aside .exebadge', css)
         self.assertIn('#c62828', css)
         self.assertIn('body > aside .nav-badge', css)
@@ -62,6 +62,10 @@ class SidebarCardsSourceTest(unittest.TestCase):
         self.assertIn('accountbar-toggle', css)
         self.assertNotIn('#eeefeb', css)
         self.assertNotIn('#315f4a', css)
+        self.assertNotIn('#edf3ee', css)
+        self.assertNotIn('#e9f3ec', css)
+        self.assertNotIn('#f1f8f3', css)
+        self.assertNotIn('#285944', css)
         self.assertIn('#nav-barcode-issue', css)
         self.assertIn('legacy-nav', css)
         self.assertIn('body.sidebar-pip-host', css)
@@ -70,49 +74,57 @@ class SidebarCardsSourceTest(unittest.TestCase):
         self.assertNotIn('cleaning-sort', css)
         self.assertNotIn('.est-sidebar', css)
         self.assertNotIn('.ga-menu', css)
-        self.assertIn('padding-left: 25px', css)
-        self.assertIn('padding-right: 25px', css)
-        self.assertIn('gap: 20px', css)
-        self.assertIn('content: none', css)
-        self.assertIn('Yu Gothic UI', css)
+        self.assertNotIn('padding-left: 25px', css)
+        self.assertNotIn('gap: 20px', css)
+        self.assertIn('gap: 11px', css)
+        self.assertIn("content: '›'", css)
 
+        aside = css.split('body > aside {', 1)[1].split('}', 1)[0]
+        self.assertIn('background: #1e4a36', aside)
         card = css.split('body > aside #desknav .navsubgroup,', 1)[1].split('}', 1)[0]
         self.assertIn('linear-gradient(180deg, #e6f2ea, #edf5ef)', card)
-        self.assertIn('border: 0', card)
-        self.assertIn('box-shadow: none', card)
-        self.assertIn('border-radius: 12px', card)
+        self.assertIn('border: 1px solid #1c4634', card)
+        self.assertIn('border-radius: 11px', card)
+        self.assertIn('box-shadow: 0 1px 2px #0b241833, 0 4px 10px #0b241824', card)
+        self.assertNotIn('background: #ffffff', card)
         heading = css.split('body > aside #desknav .navsubgroup-heading,', 1)[1].split('}', 1)[0]
-        self.assertIn('background: transparent', heading)
-        self.assertIn('color: #285944', heading)
-        self.assertIn('border-bottom: 1px solid #c5ddce', heading)
+        self.assertIn('background: #163828', heading)
+        self.assertIn('color: #cfe6d7', heading)
         nav = css.split('body > aside #desknav .nav,', 1)[1].split('}', 1)[0]
-        self.assertIn('color: #203c2e', nav)
-        self.assertIn('justify-content: flex-start', nav)
+        self.assertIn('color: #1e3a2c', nav)
+        self.assertIn('justify-content: space-between', nav)
+        hover = css.split('body > aside #desknav .nav:hover,', 1)[1].split('}', 1)[0]
+        self.assertIn('background: #d5e9dc', hover)
+        self.assertIn('color: #1e3a2c', hover)
         active = css.split('body > aside #desknav .nav.active,', 1)[1].split('}', 1)[0]
         self.assertIn('background: #1e4a36', active)
         self.assertIn('color: #ffffff', active)
         barcode = css.split('body > aside #markopsnav > #nav-barcode-issue {', 1)[1].split('}', 1)[0]
-        self.assertIn('linear-gradient(180deg, #e6f2ea, #edf5ef)', barcode)
+        self.assertIn('background: #275844', barcode)
         navrow = css.split('body > aside #desknav .navrow .nav,', 1)[1].split('}', 1)[0]
-        self.assertIn('background: #f1f8f3', navrow)
-        self.assertIn('border: 1px solid #b9d4c3', navrow)
+        self.assertIn('background: #2f6a50', navrow)
         account = css.split('body > aside #accountbar.accountbar-collapsible {', 1)[1].split('}', 1)[0]
-        self.assertIn('background: #e9f3ec', account)
-        self.assertIn('color: #1e4a36', account)
+        self.assertIn('background: #163828', account)
+        collapse = css.split('body > aside #sidebar-collapse,', 1)[1].split('}', 1)[0]
+        self.assertIn('color: #f4faf6', collapse)
+        self.assertIn('background: transparent', collapse)
 
     def test_small_text_contrast_on_sidebar_cards(self):
         pairs = (
             ('#cfe6d7', '#1e4a36'),
+            ('#cfe6d7', '#163828'),
             ('#f4faf6', '#1e4a36'),
-            ('#285944', '#e6f2ea'),
-            ('#285944', '#edf5ef'),
-            ('#203c2e', '#e6f2ea'),
-            ('#203c2e', '#edf5ef'),
-            ('#163828', '#d5e9dc'),
-            ('#1e4a36', '#f1f8f3'),
-            ('#1e4a36', '#e6f2ea'),
-            ('#1e4a36', '#e9f3ec'),
-            ('#3f5d4c', '#e9f3ec'),
+            ('#f4faf6', '#275844'),
+            ('#f4faf6', '#2f6a50'),
+            ('#f4faf6', '#163828'),
+            ('#163828', '#e5f2ea'),
+            ('#f4faf6', '#123525'),
+            ('#1e3a2c', '#e6f2ea'),
+            ('#1e3a2c', '#edf5ef'),
+            ('#1e3a2c', '#d5e9dc'),
+            ('#456453', '#e6f2ea'),
+            ('#456453', '#edf5ef'),
+            ('#456453', '#d5e9dc'),
             ('#ffffff', '#1e4a36'),
             ('#ffffff', '#c62828'),
             ('#ffffff', '#c2410c'),

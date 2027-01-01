@@ -4,8 +4,6 @@ body > aside {
   color: #f4faf6;
   border-right: 1px solid #163828;
   font-family: "Yu Gothic UI", "Yu Gothic", Meiryo, sans-serif;
-  padding-left: 25px;
-  padding-right: 25px;
 }
 
 body > aside .brand {
@@ -14,26 +12,26 @@ body > aside .brand {
 
 body > aside #sidebar-collapse,
 body > aside #sidebar-detach {
-  color: #1e4a36;
-  background: #e6f2ea;
-  border: 1px solid #e6f2ea;
+  color: #f4faf6;
+  background: transparent;
+  border: 1px solid #7eaa90;
 }
 
 body > aside #sidebar-collapse:hover,
 body > aside #sidebar-detach:hover {
-  background: #edf5ef;
-  color: #1e4a36;
+  background: #275844;
+  color: #fff;
 }
 
 body > aside .sidebar-collapse-icon,
 body > aside .sidebar-collapse-icon:before,
 body > aside .sidebar-collapse-icon:after {
-  background: #1e4a36;
+  background: #f4faf6;
 }
 
 body > aside .sidebar-detach-icon {
-  border-color: #1e4a36;
-  box-shadow: 3px -3px 0 -1px #e6f2ea, 3px -3px 0 1px #1e4a36;
+  border-color: #f4faf6;
+  box-shadow: 3px -3px 0 -1px #1e4a36, 3px -3px 0 1px #f4faf6;
 }
 
 body > aside .workspace-back {
@@ -45,9 +43,9 @@ body > aside .workspace-back {
   box-sizing: border-box;
   margin: 10px 0 12px;
   padding: 9px 12px;
-  color: #1e4a36;
-  background: #e6f2ea;
-  border: 1px solid #e6f2ea;
+  color: #f4faf6;
+  background: #275844;
+  border: 1px solid #7eaa90;
   border-radius: 10px;
   font-size: 13px;
   font-weight: 600;
@@ -62,14 +60,14 @@ body > aside .brand .workspace-back {
 body > aside .workspace-back::after {
   content: '↕';
   flex: 0 0 auto;
-  color: #1e4a36;
+  color: #cfe6d7;
   font-weight: 700;
   line-height: 1;
 }
 
 body > aside .workspace-back:hover {
-  background: #edf5ef;
-  color: #1e4a36;
+  background: #2f6a50;
+  color: #fff;
 }
 
 body > aside #desknav,
@@ -78,9 +76,8 @@ body > aside #stocknav,
 body > aside #kintainav {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 11px;
   min-width: 0;
-  padding-bottom: 16px;
 }
 
 body > aside #desknav .navsubgroup,
@@ -94,11 +91,11 @@ body > aside #kintainav .kintai-nav-group {
   gap: 0;
   min-width: 0;
   margin: 0;
-  padding: 2px 3px 6px;
+  padding: 0 0 6px;
   background: linear-gradient(180deg, #e6f2ea, #edf5ef);
-  border: 0;
-  border-radius: 12px;
-  box-shadow: none;
+  border: 1px solid #1c4634;
+  border-radius: 11px;
+  box-shadow: 0 1px 2px #0b241833, 0 4px 10px #0b241824;
   overflow: hidden;
 }
 
@@ -115,15 +112,15 @@ body > aside #markopsnav .navsubgroup-heading,
 body > aside #markopsnav .navcaption,
 body > aside #stocknav .navcaption,
 body > aside #kintainav .navcaption {
-  margin: 0 7px 4px;
-  padding: 9px 9px 6px;
-  color: #285944;
-  background: transparent;
-  border-bottom: 1px solid #c5ddce;
+  margin: 0 0 5px;
+  padding: 7px 13px;
+  color: #cfe6d7;
+  background: #163828;
+  border-bottom: 1px solid #1a4332;
   border-radius: 0;
   font-size: 12px;
   font-weight: 700;
-  letter-spacing: .06em;
+  letter-spacing: .08em;
   line-height: 1.45;
   cursor: default;
 }
@@ -134,7 +131,7 @@ body > aside #stocknav .nav,
 body > aside #kintainav .nav {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: space-between;
   gap: 8px;
   width: auto;
   max-width: none;
@@ -143,12 +140,12 @@ body > aside #kintainav .nav {
   margin: 0 5px 2px;
   padding: 6px 10px;
   box-sizing: border-box;
-  color: #203c2e;
+  color: #1e3a2c;
   background: transparent;
   border: 0;
   border-radius: 6px;
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 450;
   letter-spacing: .01em;
   line-height: 1.55;
@@ -167,8 +164,12 @@ body > aside #desknav .nav::after,
 body > aside #markopsnav .nav::after,
 body > aside #stocknav .nav::after,
 body > aside #kintainav .nav::after {
-  content: none;
-  display: none;
+  content: '›';
+  flex: 0 0 auto;
+  color: #456453;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1;
 }
 
 body > aside #desknav .nav:hover,
@@ -176,21 +177,36 @@ body > aside #markopsnav .nav:hover,
 body > aside #stocknav .nav:hover,
 body > aside #kintainav .nav:hover {
   background: #d5e9dc;
-  color: #163828;
+  color: #1e3a2c;
 }
 
 body > aside #desknav .nav.active,
 body > aside #markopsnav .nav.active,
 body > aside #stocknav .nav.active,
-body > aside #kintainav .nav.active,
+body > aside #kintainav .nav.active {
+  background: #1e4a36;
+  color: #ffffff;
+  font-weight: 700;
+  box-shadow: none;
+}
+
 body > aside #desknav .nav.active:hover,
 body > aside #markopsnav .nav.active:hover,
 body > aside #stocknav .nav.active:hover,
 body > aside #kintainav .nav.active:hover {
   background: #1e4a36;
   color: #ffffff;
-  font-weight: 700;
-  box-shadow: none;
+}
+
+body > aside #desknav .nav.active::after,
+body > aside #markopsnav .nav.active::after,
+body > aside #stocknav .nav.active::after,
+body > aside #kintainav .nav.active::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ffffff;
 }
 
 body > aside .exebadge,
@@ -238,9 +254,9 @@ body > aside #stocknav .navrow .nav {
   padding: 5px 8px;
   justify-content: center;
   text-align: center;
-  color: #1e4a36;
-  background: #f1f8f3;
-  border: 1px solid #b9d4c3;
+  color: #f4faf6;
+  background: #2f6a50;
+  border: 1px solid #7eaa90;
   border-radius: 6px;
   font-size: 13px;
   font-weight: 500;
@@ -255,8 +271,8 @@ body > aside #stocknav .navrow .nav::after {
 body > aside #desknav .navrow .nav:hover,
 body > aside #markopsnav .navrow .nav:hover,
 body > aside #stocknav .navrow .nav:hover {
-  background: #d5e9dc;
-  color: #1e4a36;
+  background: #38785c;
+  color: #f4faf6;
 }
 
 body > aside #desknav .navrow .nav.active,
@@ -274,39 +290,39 @@ body > aside #stocknav .navrow .nav.active:hover {
 body > aside #markopsnav > #nav-barcode-issue {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: space-between;
   width: auto;
   min-height: 42px;
   height: 42px;
   margin: 0;
   padding: 0 12px;
-  color: #203c2e;
-  background: linear-gradient(180deg, #e6f2ea, #edf5ef);
-  border: 0;
-  border-radius: 12px;
-  box-shadow: none;
-  font-size: 13.5px;
+  color: #f4faf6;
+  background: #275844;
+  border: 1px solid #1c4634;
+  border-radius: 10px;
+  box-shadow: 0 1px 2px #0b241833, 0 4px 10px #0b241824;
+  font-size: 14px;
   font-weight: 450;
 }
 
 body > aside #markopsnav > #nav-barcode-issue:hover {
-  background: #d5e9dc;
-  color: #163828;
+  background: #2f6a50;
+  color: #f4faf6;
 }
 
 body > aside #markopsnav > #nav-barcode-issue.active,
 body > aside #markopsnav > #nav-barcode-issue.active:hover {
-  background: #1e4a36;
-  border-color: #1e4a36;
-  color: #ffffff;
+  background: #e5f2ea;
+  border-color: #e5f2ea;
+  color: #163828;
   font-weight: 700;
 }
 
 body > aside #markopsnav details.legacy-nav {
   margin: 0;
-  padding: 2px 3px 6px;
+  padding: 0 0 6px;
   border-left: 0;
-  color: #203c2e;
+  color: #1e3a2c;
   font-size: inherit;
 }
 
@@ -315,15 +331,15 @@ body > aside #markopsnav details.legacy-nav:not(:has(> .nav:not([hidden]))) {
 }
 
 body > aside #markopsnav details.legacy-nav > summary {
-  margin: 2px 7px 4px;
-  padding: 9px 9px 6px;
-  color: #285944;
-  background: transparent;
-  border-bottom: 1px solid #c5ddce;
+  margin: 0 0 5px;
+  padding: 7px 13px;
+  color: #cfe6d7;
+  background: #163828;
+  border-bottom: 1px solid #1a4332;
   border-radius: 0;
   font-size: 12px;
   font-weight: 700;
-  letter-spacing: .06em;
+  letter-spacing: .08em;
   line-height: 1.45;
   cursor: pointer;
   list-style: none;
@@ -337,7 +353,7 @@ body > aside #markopsnav details.legacy-nav > summary::before {
   content: '▸';
   display: inline-block;
   width: 1em;
-  color: #285944;
+  color: #cfe6d7;
 }
 
 body > aside #markopsnav details.legacy-nav[open] > summary::before {
@@ -346,33 +362,21 @@ body > aside #markopsnav details.legacy-nav[open] > summary::before {
 
 body > aside #markopsnav details.legacy-nav > summary:hover,
 body > aside #markopsnav details.legacy-nav > summary:focus-visible {
-  background: #d5e9dc;
-  color: #163828;
-}
-
-body > aside #markopsnav details.legacy-nav > summary:hover::before,
-body > aside #markopsnav details.legacy-nav > summary:focus-visible::before {
-  color: #163828;
-}
-
-body > aside #markopsnav details.legacy-nav:not([open]) {
-  padding-bottom: 0;
-}
-
-body > aside #markopsnav details.legacy-nav:not([open]) > summary {
-  border-bottom-color: transparent;
-  margin-bottom: 0;
-  padding-bottom: 7px;
+  background: #1c4634;
 }
 
 body > aside #kintainav #markguide-open {
   margin: 0 0 2px;
-  color: #203c2e;
+  color: #f4faf6;
+}
+
+body > aside #kintainav #markguide-open::after {
+  color: #cfe6d7;
 }
 
 body > aside #kintainav #markguide-open:hover {
-  background: #d5e9dc;
-  color: #163828;
+  background: #2f6a50;
+  color: #f4faf6;
 }
 
 body > aside #kintainav #markguide-open.active,
@@ -381,36 +385,38 @@ body > aside #kintainav #markguide-open.active:hover {
   color: #ffffff;
 }
 
+body > aside #kintainav #markguide-open.active::after {
+  background: #ffffff;
+}
+
 body > aside #kintainav .kintai-nav-group + .kintai-nav-group {
   margin-top: 0;
 }
 
 body > aside #sidebarfooter {
-  margin-top: auto;
-  padding-top: 12px;
-  border-top: 1px solid #4c7760;
+  border-top: 1px solid #6d9a80;
   color: #cfe6d7;
 }
 
 body > aside #accountbar {
-  color: #1e4a36;
+  color: #cfe6d7;
   font-size: 12px;
 }
 
 body > aside #accountbar b {
-  color: #1e4a36;
+  color: #f4faf6;
   font-size: 12px;
   font-weight: 600;
 }
 
 body > aside #accountbar small {
-  color: #3f5d4c;
+  color: #cfe6d7;
   font-size: 12px;
 }
 
 body > aside #accountbar button,
 body > aside #accountbar .quiet {
-  color: #1e4a36;
+  color: #f4faf6;
   font-size: 12px;
   font-weight: 400;
   background: transparent;
@@ -419,33 +425,33 @@ body > aside #accountbar .quiet {
 
 body > aside #accountbar button:hover,
 body > aside #accountbar .quiet:hover {
-  background: #d5e9dc;
-  color: #1e4a36;
+  background: #275844;
+  color: #fff;
 }
 
 body > aside #accountbar .account-catalog-actions > button,
 body > aside #accountbar .account-catalog-actions > a {
-  color: #1e4a36;
-  background: #f1f8f3;
-  border: 1px solid #b9d4c3;
+  color: #f4faf6;
+  background: #163828;
+  border: 1px solid #7eaa90;
 }
 
 body > aside #accountbar .account-catalog-actions > :hover,
 body > aside #accountbar .account-catalog-actions > :focus-visible,
 body > aside #accountbar #markmanage.on {
-  background: #d5e9dc;
-  color: #1e4a36;
+  background: #2f6a50;
+  color: #fff;
 }
 
 body > aside #viewas-controls .viewas-label {
-  color: #3f5d4c;
+  color: #cfe6d7;
   font-size: 12px;
 }
 
 body > aside #viewas-controls select {
-  border: 1px solid #b9d4c3;
-  background: #f1f8f3;
-  color: #1e4a36;
+  border: 1px solid #7eaa90;
+  background: #123525;
+  color: #f4faf6;
 }
 
 body > aside #accountbar.accountbar-collapsible {
@@ -453,12 +459,10 @@ body > aside #accountbar.accountbar-collapsible {
   flex-direction: column;
   flex-wrap: nowrap;
   gap: 0;
-  padding: 4px;
-  background: #e9f3ec;
-  border: 1px solid #e9f3ec;
+  padding: 0;
+  background: #163828;
   border-radius: 10px;
   overflow: hidden;
-  color: #1e4a36;
 }
 
 body > aside #accountbar.accountbar-collapsible .accountbar-toggle {
@@ -469,21 +473,20 @@ body > aside #accountbar.accountbar-collapsible .accountbar-toggle {
   width: 100%;
   box-sizing: border-box;
   margin: 0;
-  padding: 6px 9px;
-  min-height: 40px;
-  color: #1e4a36;
-  background: transparent;
+  padding: 9px 12px;
+  color: #f4faf6;
+  background: #163828;
   border: 0;
-  border-radius: 7px;
-  font-size: 13px;
+  border-radius: 10px;
+  font-size: 12px;
   font-weight: 600;
   text-align: left;
 }
 
 body > aside #accountbar.accountbar-collapsible .accountbar-toggle:hover,
 body > aside #accountbar.accountbar-collapsible .accountbar-toggle:focus-visible {
-  background: #dcefe3;
-  color: #163828;
+  background: #275844;
+  color: #f4faf6;
 }
 
 body > aside #accountbar.accountbar-collapsible .accountbar-toggle-name {
@@ -495,42 +498,20 @@ body > aside #accountbar.accountbar-collapsible .accountbar-toggle-name {
 
 body > aside #accountbar.accountbar-collapsible .accountbar-toggle-icon {
   flex: 0 0 auto;
-  color: inherit;
-  font-size: 11px;
+  color: #f4faf6;
   font-weight: 700;
   line-height: 1;
 }
 
 body > aside #accountbar.accountbar-collapsible .accountbar-panel {
   display: grid;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
-  padding: 8px 5px 5px;
+  padding: 8px 10px 10px;
 }
 
 body > aside #accountbar.accountbar-collapsible .accountbar-panel[hidden] {
   display: none !important;
-}
-
-body > aside #accountbar.accountbar-collapsible .accountbar-panel button {
-  width: 100%;
-  margin: 0;
-  padding: 6px 10px;
-  border: 1px solid #b9d4c3;
-  border-radius: 6px;
-  color: #1e4a36;
-  background: #f1f8f3;
-  font-size: 12px;
-  text-align: left;
-}
-
-body > aside #accountbar.accountbar-collapsible .accountbar-panel button:hover {
-  background: #d5e9dc;
-  color: #1e4a36;
-}
-
-body > aside #accountbar #viewas-controls {
-  margin-top: 3px;
 }
 
 body.sidebar-floating > aside.sidebar-float-window {
@@ -572,11 +553,6 @@ body.sidebar-pip-host > aside {
   border-right: 0;
 }
 
-body.sidebar-pip-host .sidebar-float-body {
-  padding-left: 25px;
-  padding-right: 25px;
-}
-
 @media (max-width: 1100px) {
   body > aside #desknav .nav,
   body > aside #markopsnav .nav,
@@ -592,8 +568,6 @@ body.sidebar-pip-host .sidebar-float-body {
     color: #f4faf6;
     border-right: 0;
     border-bottom: 1px solid #163828;
-    padding-left: 25px;
-    padding-right: 25px;
   }
 
   body > aside #desknav .navcaption,
@@ -602,7 +576,7 @@ body.sidebar-pip-host .sidebar-float-body {
   body > aside #kintainav .navcaption {
     display: block;
     width: auto;
-    padding: 9px 9px 6px;
+    padding: 7px 13px;
   }
 
   body > aside #desknav .navgroup,
@@ -623,7 +597,7 @@ body.sidebar-pip-host .sidebar-float-body {
     width: auto;
     margin: 0 5px 2px;
     padding: 6px 10px;
-    font-size: 13.5px;
+    font-size: 14px;
   }
 
   body > aside #desknav .navrow,
@@ -654,7 +628,7 @@ body.sidebar-pip-host .sidebar-float-body {
     flex-direction: column;
     flex-wrap: nowrap;
     gap: 0;
-    padding: 4px;
+    padding: 0;
   }
 
   body > aside #accountbar.accountbar-collapsible .accountbar-panel {
