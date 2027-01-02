@@ -6841,7 +6841,7 @@ def accept_exchange_on_conn(conn, rental_path, stock_path, desk, user, barcode, 
     except Exception:
         pass
     after_unit = conn.execute('SELECT * FROM ' + units + ' WHERE id=?', (unit['id'],)).fetchone()
-    after_loan = conn.execute('SELECT * FROM ' + loans + ' WHERE id=?', (loan['id'],)).fetchone() if loan else None
+    after_loan = conn.execute('SELECT * FROM ' + loans + ' WHERE id=?', (info_loan['id'],)).fetchone() if info_loan else None
     if int(after_unit['unreturned'] or 0) != 0 or (loan and not _text(after_loan['returned_date'])):
         raise ValueError(RETURN_FAILED)
     site_id = _text(wearer['site_id']) if wearer else _text(found.get('site_id'))

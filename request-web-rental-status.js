@@ -124,6 +124,12 @@
     q.delete('site_id');
     const info = await bridge.api(null, '/api/web-request/rental-status?' + q.toString());
     if (bridge.tab) bridge.tab('order');
+    const scopeSel = document.querySelector('#scope-select');
+    const wearerSite = info.site_id || '';
+    if (scopeSel && [...scopeSel.options].some((o) => o.value === wearerSite)) {
+      scopeSel.value = wearerSite;
+      scopeSel.dispatchEvent(new Event('change'));
+    }
     const typeSel = document.querySelector('#request-type');
     if (typeSel && [...typeSel.options].some((o) => o.value === 'サイズ交換')) {
       typeSel.value = 'サイズ交換';
