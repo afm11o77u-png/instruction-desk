@@ -17,7 +17,7 @@
   const RECEIPT_ISSUER_POSTAL = '〒 063-0836';
   const RECEIPT_ISSUER_ADDRESS = '札幌市西区発寒１６条２丁目３-３０';
   const RECEIPT_ISSUER_TEL = 'TEL：011-215-5703';
-  const RECEIPT_PAGE_ITEMS = 26;
+  const RECEIPT_PAGE_ITEMS = 25;
   const RECEIPT_ROW_MM = 5.7;
   const RECEIPT_TABLE_TOP_MM = 49.4;
   const RECEIPT_STAMP_TOP_MM = 207.6;
@@ -465,13 +465,10 @@
           outbound_count: row.querySelector('[data-field="outbound_count"]').value,
         };
       }
-      const quantity = Number(row.querySelector('[data-field="quantity"]').value || 0);
-      const unitPrice = Number(row.querySelector('[data-field="unit_price"]').value || 0);
       return {
         product_name: row.querySelector('[data-field="product_name"]').value,
-        quantity: quantity,
-        unit_price: unitPrice,
-        amount: quantity * unitPrice,
+        quantity: row.querySelector('[data-field="quantity"]').value,
+        unit_price: row.querySelector('[data-field="unit_price"]').value,
       };
     });
   }
@@ -523,6 +520,8 @@
     if (!validDate(date)) {
       listRows = [];
       copyRows = [];
+      dateListRows = [];
+      dateCopyRows = [];
       renderList();
       showMessage('日付を確認してください。', 'bad');
       return;
@@ -565,9 +564,25 @@
     showMessage('');
   }
 
+  async function refreshDatePrintRows() {
+    const date = String($('#cs-delivery-slip-date').value || '').trim();
+    if (!validDate(date)) {
+      dateListRows = [];
+      dateCopyRows = [];
+      return;
+    }
+    const data = await api('/api/cleaning-sort/delivery-slips?delivery_date=' + encodeURIComponent(date));
+    dateListRows = data.rows || [];
+    dateCopyRows = data.copy_rows || dateListRows.filter(copySlipAllowed);
+  }
+
   async function reloadCurrentList() {
-    if (listMode === 'search') await loadPeriodSearch();
-    else await loadList();
+    if (listMode === 'search') {
+      await loadPeriodSearch();
+      await refreshDatePrintRows();
+    } else {
+      await loadList();
+    }
   }
 
   async function loadDetail(row) {

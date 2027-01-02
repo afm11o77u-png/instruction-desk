@@ -113,9 +113,8 @@ body.cs-outbound .cs-history-table th:nth-child(6),
 .cs-cols-flags th:nth-child(7),
 .cs-cols-deleted th:nth-child(4),
 .cs-cols-deleted th:nth-child(5),
-.cs-cols-delivery-detail th:nth-child(5){width:4.5em}
-body.cs-inbound .cs-history-table th:nth-child(9),
-.cs-cols-delivery-detail th:nth-child(6){width:5.5em}
+.cs-cols-delivery-detail th:nth-child(6){width:4.5em}
+body.cs-inbound .cs-history-table th:nth-child(9){width:5.5em}
 .cs-cols-flags th:nth-child(8){width:7.5em}
 .cs-cols-flags.cs-cols-action th:nth-child(8){width:11em}
 .cs-cols-confirm th:nth-child(6),
@@ -130,7 +129,7 @@ body.cs-outbound .cs-history-table th:nth-child(5),
 .cs-cols-barcode th:nth-child(3),
 .cs-cols-flags th:nth-child(6),
 .cs-cols-deleted th:nth-child(3),
-.cs-cols-delivery-detail th:nth-child(4){width:30%}
+.cs-cols-delivery-detail th:nth-child(5){width:30%}
 .cs-empty{color:#6b655c}
 .cs-history-filters{display:flex;flex-direction:column;gap:8px;margin:0 0 10px}
 .cs-history-dates,.cs-history-customer{display:flex;flex-wrap:wrap;align-items:end;gap:8px}
@@ -199,7 +198,7 @@ body.cs-outbound .cs-history-table th:nth-child(5),
 .cs-receipt-party{margin:13.5mm 0 0;font-size:16pt;font-weight:700;line-height:1.25}
 .cs-receipt-issuer{position:absolute;right:0;top:20mm;width:62mm;font-size:9pt;line-height:1.45;text-align:left}
 .cs-receipt-table{width:100%;border-collapse:collapse;margin:0;font-size:11pt}
-.cs-receipt-table th,.cs-receipt-table td{border:0;border-bottom:1px solid #222;padding:0 1mm;height:5.7mm;line-height:5.7mm;font-weight:400;background:transparent;color:#111;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cs-receipt-table th,.cs-receipt-table td{box-sizing:border-box;border:0;border-bottom:1px solid #222;padding:0 1mm;height:5.7mm;line-height:5.7mm;font-weight:400;background:transparent;color:#111;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cs-receipt-table td:first-child{max-width:0}
 .cs-receipt-table th{font-size:10.5pt}
 .cs-receipt-table th:nth-child(2),.cs-receipt-table td:nth-child(2),

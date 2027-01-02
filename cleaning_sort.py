@@ -5284,11 +5284,14 @@ def _strict_nonneg_price(value):
     if isinstance(value, bool) or value is None or value == '':
         raise ValueError('単価を確認してください。')
     if isinstance(value, (int, float)):
-        number = float(value)
+        try:
+            number = float(value)
+        except OverflowError:
+            raise ValueError('単価を確認してください。')
     elif isinstance(value, str):
         try:
             number = float(value.strip())
-        except ValueError:
+        except (OverflowError, ValueError):
             raise ValueError('単価を確認してください。')
     else:
         raise ValueError('単価を確認してください。')

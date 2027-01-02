@@ -777,6 +777,18 @@ class CleaningSortDeliverySlipPrintDataTest(CleaningSortDeliverySlipsTest):
         with self.assertRaises(ValueError):
             cleaning_sort.save_delivery_slip_override(
                 self.sort, self.floor,
+                dict(action='save', format='copy', delivery_date=row['delivery_date'], customer_id=row['customer_id'], scope_level=row['scope_level'], site_id=row['site_id'], department=row['department'], lines=[dict(product_name='作業着', quantity=1, unit_price=10 ** 400)], note=''),
+                self.rental, self.desk_conn, self.stock,
+            )
+        with self.assertRaises(ValueError):
+            cleaning_sort.save_delivery_slip_override(
+                self.sort, self.floor,
+                dict(action='save', format='copy', delivery_date=row['delivery_date'], customer_id=row['customer_id'], scope_level=row['scope_level'], site_id=row['site_id'], department=row['department'], lines=[dict(product_name='作業着', quantity='', unit_price=50)], note=''),
+                self.rental, self.desk_conn, self.stock,
+            )
+        with self.assertRaises(ValueError):
+            cleaning_sort.save_delivery_slip_override(
+                self.sort, self.floor,
                 dict(action='save', format='receipt', delivery_date=row['delivery_date'], customer_id=row['customer_id'], scope_level=row['scope_level'], site_id=row['site_id'], department=row['department'], note=''),
                 self.rental, self.desk_conn, self.stock,
             )

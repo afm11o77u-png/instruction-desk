@@ -185,10 +185,10 @@ function documentFor(html) {
 
 ;(async () => {
   assert.ok(HTML.includes('href="/cleaning-sort/delivery-slips"'))
-  assert.ok(HTML.includes('/cleaning-sort.css?v=20270102_slip_fix'))
+  assert.ok(HTML.includes('/cleaning-sort.css?v=20270102_slip_review'))
   assert.ok(!HTML.includes('id="brandtitle"'))
   assert.ok(HTML.indexOf('data-workspace-switch') < HTML.indexOf('<nav class="cs-nav"'))
-  assert.ok(HTML.includes('/cleaning-sort-delivery-slips.js?v=20270102_slip_fix'))
+  assert.ok(HTML.includes('/cleaning-sort-delivery-slips.js?v=20270102_slip_review'))
   assert.ok(CSS.includes('@page{size:A4 portrait;margin:0}'))
   assert.ok(CSS.includes('.cs-slip-vertical{'))
   assert.ok(CSS.includes('.cs-cols-delivery th:nth-child(5){width:5.5em}'))
@@ -359,15 +359,19 @@ function documentFor(html) {
   assert.ok(receiptAll[1].textContent.includes('顧客A　札幌店　製造　御中'))
   assert.strictEqual(receiptAll[2].dataset.page, '1')
   assert.strictEqual(receiptAll[3].dataset.page, '2')
-  assert.strictEqual(receiptAll[2].querySelectorAll('tbody tr').length, 26)
-  assert.strictEqual(receiptAll[3].querySelectorAll('tbody tr').length, 1)
+  assert.strictEqual(receiptAll[2].querySelectorAll('tbody tr').length, 25)
+  assert.strictEqual(receiptAll[3].querySelectorAll('tbody tr').length, 2)
   const pageItems = Number((SRC.match(/RECEIPT_PAGE_ITEMS = (\d+)/) || [])[1])
-  assert.strictEqual(pageItems, 26)
+  assert.strictEqual(pageItems, 25)
   assert.ok(CSS.includes('height:5.7mm'))
+  assert.ok(CSS.includes('box-sizing:border-box'))
   assert.ok(CSS.includes('top:207.6mm'))
   assert.ok(CSS.includes('text-overflow:ellipsis'))
+  assert.ok(CSS.includes('.cs-cols-delivery-detail th:nth-child(5){width:30%}'))
+  assert.ok(!CSS.includes('.cs-cols-delivery-detail th:nth-child(5){width:4.5em}'))
+  const borderMm = 1 / 96 * 25.4
   assert.ok(49.4 + 5.7 * (pageItems + 1) <= 207.6)
-  assert.ok(49.4 + 5.7 * (pageItems + 2) > 207.6)
+  assert.ok(49.4 + (5.7 + borderMm) * (pageItems + 1) <= 207.6)
   assert.ok(receiptAll[2].textContent.includes('納品日: 2026/12/30'))
   assert.ok(receiptAll[3].querySelector('.cs-receipt-stamp'))
   assert.strictEqual(receiptAll[3].querySelector('.cs-receipt-page').textContent, '2')
@@ -398,6 +402,23 @@ function documentFor(html) {
   document.getElementById('cs-delivery-edit-close').click()
   assert.strictEqual(document.getElementById('cs-delivery-edit').hidden, true)
 
+  document.querySelector('#cs-delivery-rows button[data-edit-format="copy"][data-row-key="2026-12-30:a11"]').click()
+  await waitForPage()
+  document.querySelector('#cs-delivery-edit-rows input[data-field="quantity"]').value = ''
+  document.getElementById('cs-delivery-edit-save').click()
+  assert.strictEqual(document.getElementById('cs-message').textContent, '数量を確認してください。')
+  document.getElementById('cs-delivery-edit-close').click()
+
+  document.getElementById('cs-delivery-slip-date').value = ''
+  document.getElementById('cs-delivery-slip-date').dispatchEvent(new document.defaultView.Event('change', { bubbles: true }))
+  await waitForPage()
+  const beforeEmptyBulk = page.printCalls.length
+  document.getElementById('cs-delivery-print-all-receipt').click()
+  assert.strictEqual(page.printCalls.length, beforeEmptyBulk)
+  document.getElementById('cs-delivery-slip-date').value = '2026-12-30'
+  document.getElementById('cs-delivery-slip-date').dispatchEvent(new document.defaultView.Event('change', { bubbles: true }))
+  await waitForPage()
+
   const to = document.getElementById('cs-delivery-to').value
   const from = document.getElementById('cs-delivery-from').value
   const toDate = new Date(to + 'T00:00:00')
@@ -410,6 +431,12 @@ function documentFor(html) {
   document.getElementById('cs-delivery-period-customer').value = '顧客A'
   document.getElementById('cs-delivery-period-search').click()
   await waitForPage()
+  const dateLoadsBeforeSave = page.listCalls.filter((value) => value === '2026-12-30').length
+  document.querySelector('#cs-delivery-rows button[data-edit-format="receipt"][data-row-key="2026-12-30:a11"]').click()
+  await waitForPage()
+  document.getElementById('cs-delivery-edit-save').click()
+  await waitForPage()
+  assert.ok(page.listCalls.filter((value) => value === '2026-12-30').length > dateLoadsBeforeSave)
   document.querySelector('#cs-delivery-rows button[data-print-format="copy"][data-row-key="2026-12-30:a11"]').click()
   const datedCopy = printSheets(page.printCalls[page.printCalls.length - 1])
   assert.deepStrictEqual(datedCopy.map((sheet) => sheet.dataset.confirmationId), ['11'])
