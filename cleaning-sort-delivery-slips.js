@@ -13,8 +13,14 @@
   const LEFT_ROWS = 5;
   const RIGHT_ITEM_ROWS = 4;
   const PAGE_ITEMS = LEFT_ROWS + RIGHT_ITEM_ROWS;
+  const RECEIPT_ISSUER_NAME = '㈱エンパイアー札幌発寒支店';
+  const RECEIPT_ISSUER_POSTAL = '〒 063-0836';
+  const RECEIPT_ISSUER_ADDRESS = '札幌市西区発寒１６条２丁目３-３０';
+  const RECEIPT_ISSUER_TEL = 'TEL：011-215-5703';
+  const RECEIPT_PAGE_ITEMS = 22;
 
   let listRows = [];
+  let copyRows = [];
   let selectedKey = null;
   let detail = null;
 
@@ -95,6 +101,32 @@
     return row.site_name || '拠点未設定';
   }
 
+  function copySlipAllowed(row) {
+    return Number(row && row.copy_flag) === 1;
+  }
+
+  function slipGroupKey(row) {
+    const scope = String(row && row.scope_level || '');
+    return [
+      String(row && row.customer_id || ''),
+      scope,
+      scope === 'customer' ? '' : String(row && row.site_id || ''),
+      scope === 'department' ? String(row && row.department || '') : '',
+    ].join(':');
+  }
+
+  function copyRowsFor(rows) {
+    const keys = new Set((rows || []).map(slipGroupKey));
+    return copyRows.filter((row) => keys.has(slipGroupKey(row)));
+  }
+
+  function printedAt(now) {
+    const date = now || new Date();
+    const pad = (value) => String(value).padStart(2, '0');
+    return date.getFullYear() + '/' + pad(date.getMonth() + 1) + '/' + pad(date.getDate())
+      + ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds());
+  }
+
   function renderList() {
     const body = $('#cs-delivery-rows');
     const empty = $('#cs-delivery-empty');
@@ -106,6 +138,12 @@
       + '<td>' + esc(siteLabel(row)) + '</td>'
       + '<td>' + esc(row.department || '') + '</td>'
       + '<td>' + esc(row.outbound_count) + '</td>'
+      + '<td class="cs-delivery-row-print">'
+      + '<button type="button" data-print-format="receipt" data-row-key="' + esc(rowKey(row)) + '">納品書</button>'
+      + (copySlipAllowed(row)
+        ? '<button type="button" data-print-format="copy" data-row-key="' + esc(rowKey(row)) + '">納品書(三枚複写)</button>'
+        : '')
+      + '</td>'
       + '</tr>'
     )).join('');
     fillCellTitles(body);
@@ -119,9 +157,13 @@
     if (!detail) {
       section.hidden = true;
       body.innerHTML = '';
+      const copyButton = $('#cs-delivery-print-one');
+      if (copyButton) copyButton.hidden = false;
       return;
     }
     section.hidden = false;
+    const copyButton = $('#cs-delivery-print-one');
+    if (copyButton) copyButton.hidden = !copySlipAllowed(detail);
     const rows = detail.rows || [];
     body.innerHTML = rows.map((row) => (
       '<tr>'
@@ -239,14 +281,68 @@
     )).join('');
   }
 
-  function printRows(rows) {
+  function receiptPages(lines) {
+    const items = Array.isArray(lines) ? lines : [];
+    if (!items.length) return [[]];
+    const pages = [];
+    for (let i = 0; i < items.length; i += RECEIPT_PAGE_ITEMS) {
+      pages.push(items.slice(i, i + RECEIPT_PAGE_ITEMS));
+    }
+    return pages;
+  }
+
+  function receiptSheet(row, pageLines, pageNo, printed) {
+    const party = String(row.party_name || row.customer_name || '');
+    const body = pageLines.map((line) => (
+      '<tr>'
+      + '<td>' + esc(line.product_name || '') + '</td>'
+      + '<td>' + esc(formatNumber(line.inbound_count)) + '</td>'
+      + '<td>⇒</td>'
+      + '<td>' + esc(formatNumber(line.outbound_count)) + '</td>'
+      + '</tr>'
+    )).join('');
+    return '<article class="cs-receipt-sheet" data-confirmation-id="' + esc(row.confirmation_id) + '" data-site-id="' + esc(row.site_id || '') + '" data-department="' + esc(row.department || '') + '" data-page="' + esc(pageNo) + '">'
+      + '<div class="cs-receipt-head">'
+      + '<h2 class="cs-receipt-title">納 品 書</h2>'
+      + '<div class="cs-receipt-date">納品日: ' + esc(slashDate(row.delivery_date)) + '</div>'
+      + '<div class="cs-receipt-party">' + esc(party) + '　御中</div>'
+      + '<div class="cs-receipt-issuer">'
+      + '<div>' + RECEIPT_ISSUER_NAME + '</div>'
+      + '<div>' + RECEIPT_ISSUER_POSTAL + '</div>'
+      + '<div>' + RECEIPT_ISSUER_ADDRESS + '</div>'
+      + '<div>' + RECEIPT_ISSUER_TEL + '</div>'
+      + '</div></div>'
+      + '<table class="cs-receipt-table"><thead><tr><th>品名</th><th>預り数</th><th></th><th>納品数</th></tr></thead><tbody>'
+      + body
+      + '</tbody></table>'
+      + '<div class="cs-receipt-foot">'
+      + '<div class="cs-receipt-stamp">印</div>'
+      + '<div class="cs-receipt-printed">' + esc(printed) + '</div>'
+      + '<div class="cs-receipt-note"></div>'
+      + '<div class="cs-receipt-page">' + esc(pageNo) + '</div>'
+      + '</div></article>';
+  }
+
+  function receiptSheetsForRow(row, printed) {
+    const pages = receiptPages(row.receipt_lines || []);
+    return pages.map((pageLines, index) => receiptSheet(row, pageLines, index + 1, printed)).join('');
+  }
+
+  function printRows(rows, format) {
     const root = $('#cs-delivery-print');
-    if (!rows.length) {
+    const kind = format === 'receipt' ? 'receipt' : 'copy';
+    const printable = rows.slice();
+    if (!printable.length) {
       showMessage('印刷する確定がありません。', 'bad');
       return;
     }
     root.hidden = false;
-    root.innerHTML = rows.map(sheetsForRow).join('');
+    if (kind === 'receipt') {
+      const printed = printedAt();
+      root.innerHTML = printable.map((row) => receiptSheetsForRow(row, printed)).join('');
+    } else {
+      root.innerHTML = printable.map(sheetsForRow).join('');
+    }
     window.print();
   }
 
@@ -278,6 +374,7 @@
     renderDetail();
     if (!validDate(date)) {
       listRows = [];
+      copyRows = [];
       renderList();
       showMessage('日付を確認してください。', 'bad');
       return;
@@ -285,6 +382,7 @@
     const data = await api('/api/cleaning-sort/delivery-slips?delivery_date=' + encodeURIComponent(date));
     if (data.delivery_date) $('#cs-delivery-slip-date').value = data.delivery_date;
     listRows = data.rows || [];
+    copyRows = data.copy_rows || listRows.filter(copySlipAllowed);
     renderList();
     showMessage('');
   }
@@ -309,6 +407,17 @@
   });
   $('#cs-delivery-rows').addEventListener('click', (event) => {
     if (event.target.closest('input[type="checkbox"]')) return;
+    const printButton = event.target.closest('button[data-print-format]');
+    if (printButton) {
+      const row = listRows.find((item) => rowKey(item) === printButton.dataset.rowKey);
+      if (!row) return;
+      if (printButton.dataset.printFormat === 'copy') {
+        printRows(copyRowsFor([row]), 'copy');
+      } else {
+        printRows([row], 'receipt');
+      }
+      return;
+    }
     const node = event.target.closest('[data-row-key]');
     if (!node) return;
     const row = listRows.find((item) => rowKey(item) === node.dataset.rowKey);
@@ -316,15 +425,26 @@
     loadDetail(row).catch((error) => showMessage(error.message, 'bad'));
   });
   $('#cs-delivery-print-all').addEventListener('click', () => {
-    printRows(listRows);
+    printRows(copyRows, 'copy');
   });
   $('#cs-delivery-print-checked').addEventListener('click', () => {
     const keys = new Set(checkedKeys());
-    printRows(listRows.filter((row) => keys.has(rowKey(row))));
+    printRows(copyRowsFor(listRows.filter((row) => keys.has(rowKey(row)))), 'copy');
   });
   $('#cs-delivery-print-one').addEventListener('click', () => {
     if (!detail) return;
-    printRows([detail]);
+    printRows(detail.copy_slip ? [detail.copy_slip] : copyRowsFor([detail]), 'copy');
+  });
+  $('#cs-delivery-print-all-receipt').addEventListener('click', () => {
+    printRows(listRows, 'receipt');
+  });
+  $('#cs-delivery-print-checked-receipt').addEventListener('click', () => {
+    const keys = new Set(checkedKeys());
+    printRows(listRows.filter((row) => keys.has(rowKey(row))), 'receipt');
+  });
+  $('#cs-delivery-print-one-receipt').addEventListener('click', () => {
+    if (!detail) return;
+    printRows([detail], 'receipt');
   });
 
   document.querySelectorAll('table.cs-fit-table').forEach(fillCellTitles);

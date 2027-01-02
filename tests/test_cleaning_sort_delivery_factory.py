@@ -192,13 +192,20 @@ class CleaningSortDeliveryFactoryTest(unittest.TestCase):
         factory = self.confirm_customer(2, 'UNITB01', 20, 'site2', '着用者B', 'EMP02', '製造')
         no_copy = self.confirm_customer(3, 'UNITC01', 30, 'site3', '着用者C', 'EMP03', '総務')
         other_day = self.confirm_customer(1, 'UNIT002', 10, 'site1', '着用者D', 'EMP04', '営業', '2026-12-29')
-        branch_rows = cleaning_sort.delivery_slips(self.sort, self.branch, '2026-12-30', self.rental)['rows']
-        self.assertEqual([row['confirmation_id'] for row in branch_rows], [own['confirmation']['id']])
+        branch_listed = cleaning_sort.delivery_slips(self.sort, self.branch, '2026-12-30', self.rental)
+        branch_rows = branch_listed['rows']
+        self.assertEqual(
+            sorted(row['confirmation_id'] for row in branch_rows),
+            sorted([own['confirmation']['id'], no_copy['confirmation']['id']]),
+        )
+        copy_flags = {row['confirmation_id']: row['copy_flag'] for row in branch_rows}
+        self.assertEqual(copy_flags[own['confirmation']['id']], 1)
+        self.assertEqual(copy_flags[no_copy['confirmation']['id']], 0)
+        self.assertEqual([row['confirmation_id'] for row in branch_listed['copy_rows']], [own['confirmation']['id']])
         factory_rows = cleaning_sort.delivery_slips(self.sort, self.factory_a, '2026-12-30', self.rental)['rows']
         self.assertEqual([row['confirmation_id'] for row in factory_rows], [factory['confirmation']['id']])
         other_factory = cleaning_sort.delivery_slips(self.sort, self.factory_b, '2026-12-30', self.rental)['rows']
         self.assertEqual(other_factory, [])
-        self.assertNotIn(no_copy['confirmation']['id'], [row['confirmation_id'] for row in branch_rows + factory_rows])
         self.assertEqual(cleaning_sort.delivery_slips(self.sort, self.branch, '2026-12-29', self.rental)['rows'][0]['confirmation_id'], other_day['confirmation']['id'])
 
     def test_subcontractor_does_not_see_other_factory_customers(self):
@@ -221,14 +228,20 @@ class CleaningSortDeliveryFactoryTest(unittest.TestCase):
         blocked = self.confirm_customer(2, 'UNITB01', 20, 'site2', '着用者B', 'EMP02', '製造')
         detail = cleaning_sort.delivery_slip_detail(self.sort, self.branch, allowed['confirmation']['id'], self.rental)
         self.assertEqual(detail['confirmation_id'], allowed['confirmation']['id'])
+        self.assertEqual(detail['copy_flag'], 1)
+        factory_detail = cleaning_sort.delivery_slip_detail(self.sort, self.factory_a, blocked['confirmation']['id'], self.rental)
+        self.assertEqual(factory_detail['confirmation_id'], blocked['confirmation']['id'])
+        self.assertEqual(factory_detail['copy_flag'], 0)
         with self.assertRaises(ValueError) as err:
             cleaning_sort.delivery_slip_detail(self.sort, self.branch, blocked['confirmation']['id'], self.rental)
         self.assertEqual(str(err.exception), cleaning_sort.SLIP_NOT_ALLOWED)
         with self.assertRaises(ValueError):
             cleaning_sort.delivery_slip_detail(self.sort, self.factory_a, allowed['confirmation']['id'], self.rental)
         js = (ROOT / 'cleaning-sort-delivery-slips.js').read_text(encoding='utf-8')
-        self.assertIn('printRows(listRows)', js)
-        self.assertIn('printRows(listRows.filter((row) => keys.has(rowKey(row))))', js)
+        self.assertIn("printRows(copyRows, 'copy')", js)
+        self.assertIn("printRows(listRows, 'receipt')", js)
+        self.assertIn("printRows(copyRowsFor(listRows.filter((row) => keys.has(rowKey(row)))), 'copy')", js)
+        self.assertIn("printRows(listRows.filter((row) => keys.has(rowKey(row))), 'receipt')", js)
 
     def test_user_management_can_set_factory_assignment(self):
         handler = _AuthHandler(self.owner)
@@ -276,6 +289,10 @@ class CleaningSortDeliveryFactoryTest(unittest.TestCase):
         self.assertIn('id="cs-delivery-print-all"', html)
         self.assertIn('id="cs-delivery-print-checked"', html)
         self.assertIn('id="cs-delivery-print-one"', html)
+        self.assertIn('id="cs-delivery-print-all-receipt"', html)
+        self.assertIn('id="cs-delivery-print-checked-receipt"', html)
+        self.assertIn('id="cs-delivery-print-one-receipt"', html)
+        self.assertIn('納品書(三枚複写)', html)
         self.assertIn('内訳', html)
         self.assertIn('売上伝票', js)
         self.assertIn('受領書', js)

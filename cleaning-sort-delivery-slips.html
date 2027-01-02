@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>納品書発行 | クリーニング仕分け</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/fonts.css?v=20270101_ui_fonts"><link rel="stylesheet" href="/cleaning-sort.css?v=20270102_delivery_slip2">
+  <link rel="stylesheet" href="/fonts.css?v=20270101_ui_fonts"><link rel="stylesheet" href="/cleaning-sort.css?v=20270102_receipt_slip">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20270101_ui_fonts">
   <link rel="stylesheet" href="/view-as.css?v=20261230_nav_cache">
 </head>
@@ -41,8 +41,12 @@
               </label>
             </div>
             <div class="cs-delivery-actions">
-              <button type="button" class="primary" id="cs-delivery-print-all">一括印刷</button>
-              <button type="button" id="cs-delivery-print-checked">チェックした顧客を印刷</button>
+              <button type="button" class="primary" id="cs-delivery-print-all">納品書(三枚複写)を一括印刷</button>
+              <button type="button" id="cs-delivery-print-checked">チェックした顧客の納品書(三枚複写)を印刷</button>
+            </div>
+            <div class="cs-delivery-actions">
+              <button type="button" class="primary" id="cs-delivery-print-all-receipt">納品書を一括印刷</button>
+              <button type="button" id="cs-delivery-print-checked-receipt">チェックした顧客の納品書を印刷</button>
             </div>
             <p id="cs-message" role="status"></p>
           </section>
@@ -59,6 +63,7 @@
                     <th>拠点名</th>
                     <th>部署名</th>
                     <th>納品数</th>
+                    <th>印刷</th>
                   </tr>
                 </thead>
                 <tbody id="cs-delivery-rows"></tbody>
@@ -69,7 +74,8 @@
           <section class="cs-card" id="cs-delivery-detail" hidden aria-labelledby="cs-delivery-detail-title">
             <h2 id="cs-delivery-detail-title">内訳</h2>
             <p>
-              <button type="button" id="cs-delivery-print-one">印刷</button>
+              <button type="button" id="cs-delivery-print-one">納品書(三枚複写)</button>
+              <button type="button" id="cs-delivery-print-one-receipt">納品書</button>
             </p>
             <div class="cs-table-wrap">
               <table class="cs-fit-table cs-cols-delivery-detail">
@@ -95,7 +101,7 @@
   <div id="cs-delivery-print" hidden></div>
   <script src="/desk-history.js?v=20261231_browser_history3"></script>
   <script src="/workspace-switcher.js?v=20270101_sidebar_pip2"></script>
-  <script src="/cleaning-sort-delivery-slips.js?v=20270102_delivery_slip"></script>
+  <script src="/cleaning-sort-delivery-slips.js?v=20270102_receipt_slip"></script>
   <script src="/view-as-banner.js?v=20261230_nav_cache"></script>
 </body>
 </html>

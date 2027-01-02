@@ -237,6 +237,12 @@ class CleaningSortDeliverySlipsTest(unittest.TestCase):
         self.assertIn('@page{size:A4 portrait;margin:0}', (ROOT / 'cleaning-sort.css').read_text(encoding='utf-8'))
         self.assertIn('id="cs-delivery-print-all"', html)
         self.assertIn('id="cs-delivery-print-checked"', html)
+        self.assertIn('id="cs-delivery-print-all-receipt"', html)
+        self.assertIn('納品書(三枚複写)', html)
+        self.assertIn('㈱エンパイアー札幌発寒支店', js)
+        self.assertIn('〒 063-0836', js)
+        self.assertIn('札幌市西区発寒１６条２丁目３-３０', js)
+        self.assertIn('TEL：011-215-5703', js)
         outbound = (ROOT / 'cleaning-sort-outbound.html').read_text(encoding='utf-8')
         self.assertIn('id="cs-delivery-date"', outbound)
         self.assertLess(outbound.index('id="cs-outbound-compare-title"'), outbound.index('id="cs-delivery-date"'))
@@ -671,6 +677,55 @@ class CleaningSortDeliverySlipPrintDataTest(CleaningSortDeliverySlipsTest):
             [('白衣', 1, 100, 100), ('白衣', 1, 250, 250)],
         )
         self.assertEqual(self.listed()['rows'][0]['amount_total'], 350)
+
+    def test_receipt_lines_count_inbound_and_outbound_by_product(self):
+        first = self.setup_in_use(barcode='UNIT001', handle=10)
+        second = self.setup_in_use(barcode='UNIT002', wearer_name='着用者B', employee_code='EMP02', handle=11)
+        cleaning_sort.select_inbound_customer(self.sort, self.floor, 1, self.stock)
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        self.record('入荷', first['barcode'])
+        self.record('入荷', second['barcode'])
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        self.record('出荷', first['barcode'])
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        self.record('出荷', second['barcode'])
+        self.confirm(1, '2026-12-30')
+        row = self.listed()['rows'][0]
+        lines = {item['product_name']: item for item in row['receipt_lines']}
+        self.assertEqual(lines['白衣'], dict(product_name='白衣', inbound_count=1, outbound_count=1))
+        self.assertEqual(lines['帽子'], dict(product_name='帽子', inbound_count=1, outbound_count=1))
+        self.assertEqual(row['copy_flag'], 1)
+        self.assertEqual(
+            cleaning_sort._receipt_lines(
+                [
+                    dict(product_name='白衣', direction='入荷', barcode='UNIT001'),
+                    dict(product_name='帽子', direction='入荷', barcode='UNIT002'),
+                    dict(product_name='白衣', direction='出荷', barcode='UNIT001'),
+                ],
+                None,
+                None,
+                None,
+            ),
+            [
+                dict(product_name='白衣', inbound_count=1, outbound_count=1),
+                dict(product_name='帽子', inbound_count=1, outbound_count=0),
+            ],
+        )
+        self.assertEqual(
+            sorted((item['product_name'], item['quantity']) for item in row['lines']),
+            [('帽子', 1), ('白衣', 1)],
+        )
+
+    def test_copy_flag_zero_still_lists_receipt_and_site_flag_wins(self):
+        cleaning_sort.save_customer_delivery_flag(self.sort, 'C001', '', 1, 1, self.rental)
+        cleaning_sort.save_site_delivery_setting(self.sort, self.owner, 1, 'site1', '', 0)
+        self.confirm_pair('UNIT001', delivery_date='2026-12-30')
+        row = self.listed()['rows'][0]
+        self.assertEqual(row['copy_flag'], 0)
+        self.assertEqual(row['receipt_lines'][0]['inbound_count'], 1)
+        self.assertEqual(row['receipt_lines'][0]['outbound_count'], 1)
+        cleaning_sort.save_site_delivery_setting(self.sort, self.owner, 1, 'site1', '', 1)
+        self.assertEqual(self.listed()['rows'][0]['copy_flag'], 1)
 
 
 if __name__ == '__main__':

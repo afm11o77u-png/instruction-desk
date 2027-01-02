@@ -301,8 +301,10 @@ class SiteDeliverySlipTest(unittest.TestCase):
         self.setup_in_use('UNITB01', 2, 20, 'site2', '着用者C', 'EMP03')
         self.record_pair(2, 'UNITB01')
         self.confirm_customer(2)
-        branch = cleaning_sort.delivery_slips(self.sort, self.branch, '2026-12-30', self.rental)['rows']
-        self.assertEqual([(row['customer_name'], row['site_name']) for row in branch], [('顧客A', '札幌店')])
+        listed = cleaning_sort.delivery_slips(self.sort, self.branch, '2026-12-30', self.rental)
+        branch = listed['rows']
+        self.assertEqual([(row['customer_name'], row['copy_flag']) for row in branch], [('顧客A', 1)])
+        self.assertEqual([(row['customer_name'], row['site_name']) for row in listed['copy_rows']], [('顧客A', '札幌店')])
         factory = cleaning_sort.delivery_slips(self.sort, self.factory_a, '2026-12-30', self.rental)['rows']
         self.assertEqual([(row['customer_name'], row['site_name']) for row in factory], [('顧客B', '旭川店')])
 

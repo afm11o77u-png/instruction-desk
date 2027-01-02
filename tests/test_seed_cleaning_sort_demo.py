@@ -167,9 +167,11 @@ class SeedCleaningSortDemoTest(unittest.TestCase):
         for c in deletes:
             self.assertTrue(cleaning_sort.lookup_barcode(self.rental, self.stock, None, c)['deleted'])
         today = date.today().isoformat()
-        slips = cleaning_sort.delivery_slips(self.sort, demo.USER, today, self.rental)['rows']
+        listed = cleaning_sort.delivery_slips(self.sort, demo.USER, today, self.rental)
+        slips = listed['copy_rows']
         self.assertTrue(slips)
         self.assertEqual({row['customer_name'] for row in slips}, {'テスト顧客'})
+        self.assertTrue(listed['rows'])
         confirmations = cleaning_sort.confirmations(self.sort)
         real = [row for row in confirmations if row['customer_id'] == self.cid]
         self.assertEqual([(row['outbound_count'], row['delivery_date']) for row in real], [(2, today)])
@@ -518,12 +520,16 @@ class SeedCleaningSortDemoTest(unittest.TestCase):
         self.assertTrue({'レンタル', 'リース', 'CL'} <= services)
 
         owner_rows = []
+        owner_copy_rows = []
         for day in days:
-            owner_rows.extend(cleaning_sort.delivery_slips(self.sort, demo.USER, day, self.rental)['rows'])
+            listed = cleaning_sort.delivery_slips(self.sort, demo.USER, day, self.rental)
+            owner_rows.extend(listed['rows'])
+            owner_copy_rows.extend(listed['copy_rows'])
         self.assertTrue(any(row['customer_name'] == 'デモ納品A' and row['outbound_count'] >= demo.DELIVERY_PAGE_ITEMS
                             for row in owner_rows))
         self.assertTrue(any(row['customer_name'] == 'デモ納品C' and not row['site_id'] for row in owner_rows))
-        self.assertFalse(any(row['customer_name'] == 'デモ納品D' for row in owner_rows))
+        self.assertTrue(any(row['customer_name'] == 'デモ納品D' for row in owner_rows))
+        self.assertFalse(any(row['customer_name'] == 'デモ納品D' for row in owner_copy_rows))
         factory_user = dict(demo.USER, factory_auth_code='DEMOF1')
         factory_rows = []
         for day in days:

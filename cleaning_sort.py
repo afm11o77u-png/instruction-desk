@@ -4709,12 +4709,26 @@ def _flag_for_confirmation(conn, confirmation, rental_path=None, site_id=''):
     return _flag_for_site(conn, ident, site_id, rental_path, code)
 
 
-def _slip_allowed_for_user(user, flag_row):
+def _slip_factory_of(flag_row):
     if not flag_row:
+        return OWN_BRANCH_FACTORY
+    return responsible_factory(flag_row['factory_auth_code'])
+
+
+def _slip_copy_flag_of(flag_row):
+    if not flag_row:
+        return 0
+    return 1 if int(flag_row['copy_flag'] or 0) == 1 else 0
+
+
+def _slip_visible_for_user(user, flag_row):
+    return _slip_factory_of(flag_row) == factory_auth_of(user)
+
+
+def _slip_allowed_for_user(user, flag_row):
+    if not _slip_visible_for_user(user, flag_row):
         return False
-    if int(flag_row['copy_flag'] or 0) != 1:
-        return False
-    return responsible_factory(flag_row['factory_auth_code']) == factory_auth_of(user)
+    return _slip_copy_flag_of(flag_row) == 1
 
 
 def _confirmation_sites(conn, confirmation_id):
@@ -4955,6 +4969,23 @@ def _unit_price_for_slip_item(catalog, customer_id, item):
     return int(fee)
 
 
+def _receipt_lines(records, rental_path, stock_path, desk):
+    named = _rows_with_display_names(records, rental_path, stock_path, desk) if records else []
+    grouped = []
+    seen = {}
+    for row in named:
+        name = _text(row.get('product_name'))
+        if name not in seen:
+            seen[name] = dict(product_name=name, inbound_count=0, outbound_count=0)
+            grouped.append(seen[name])
+        direction = _text(row.get('direction'))
+        if direction == '入荷':
+            seen[name]['inbound_count'] += 1
+        elif direction == '出荷':
+            seen[name]['outbound_count'] += 1
+    return grouped
+
+
 def _slip_lines(records, rental_path, stock_path, desk, customer_id):
     outbound = [row for row in records if _record_text(row, 'direction') == '出荷']
     named = _rows_with_display_names(outbound, rental_path, stock_path, desk) if outbound else []
@@ -5092,6 +5123,7 @@ def _slip_payload(unit, rental_path, stock_path, desk, include_rows=False):
         records, rental_path, stock_path, desk, unit['customer_id']
     )
     outbound_count = sum(1 for row in records if _record_text(row, 'direction') == '出荷')
+    inbound_count = sum(1 for row in records if _record_text(row, 'direction') == '入荷')
     payload = dict(
         confirmation_id=unit['confirmation_id'],
         confirmation_ids=list(unit['confirmation_ids']),
@@ -5110,12 +5142,15 @@ def _slip_payload(unit, rental_path, stock_path, desk, include_rows=False):
         scope_level=unit['scope_level'],
         delivery_date=unit['delivery_date'],
         outbound_count=outbound_count,
+        inbound_count=inbound_count,
         address=_slip_address(desk, stock_path, unit['customer_id'], unit['site_id'], unit['scope_level']),
         customer_code=_slip_code(stock_path, unit['customer_id']),
         vehicle_no=_slip_vehicle(desk, unit['customer_id'], unit['site_id'], unit['scope_level']),
         lines=lines,
+        receipt_lines=_receipt_lines(records, rental_path, stock_path, desk),
         quantity_total=quantity_total,
         amount_total=amount_total,
+        copy_flag=1 if int(unit.get('copy_flag') or 0) == 1 else 0,
         slip_key=':'.join((
             str(unit['customer_id'] or ''),
             unit['scope_level'],
@@ -5129,7 +5164,17 @@ def _slip_payload(unit, rental_path, stock_path, desk, include_rows=False):
     return payload
 
 
-def _visible_slip_units(conn, user, day, rental_path):
+def _slip_group_id(unit):
+    return _slip_unit_key(
+        unit['customer_id'],
+        unit['scope_level'],
+        unit['site_id'],
+        unit['department'],
+        unit['mixed_sites'],
+    )
+
+
+def _visible_slip_units(conn, user, day, rental_path, copy_only=False):
     rows = conn.execute(
         'SELECT id, customer_id, customer_name, delivery_date, outbound_count, customer_code '
         'FROM confirmations WHERE delivery_date=? ORDER BY id',
@@ -5140,8 +5185,10 @@ def _visible_slip_units(conn, user, day, rental_path):
         records = _confirmation_records(conn, row['id'])
         for unit in _units_from_confirmation(row, records):
             flag_row = _flag_for_confirmation(conn, row, rental_path, unit['site_id'])
-            if not _slip_allowed_for_user(user, flag_row):
+            allowed = _slip_allowed_for_user(user, flag_row) if copy_only else _slip_visible_for_user(user, flag_row)
+            if not allowed:
                 continue
+            unit['copy_flag'] = _slip_copy_flag_of(flag_row)
             units.append(unit)
     return _merge_slip_units(units)
 
@@ -5154,14 +5201,22 @@ def delivery_slips(path, user, delivery_date=None, rental_path=None, desk=None, 
         _upgrade_delivery_flags(conn, rental_path)
         _attach_flag_customer_ids(conn, rental_path)
         conn.commit()
-        visible = [
-            _slip_payload(unit, rental_path, stock_path, desk)
-            for unit in _visible_slip_units(conn, user, day, rental_path)
-        ]
+        visible_units = _visible_slip_units(conn, user, day, rental_path)
+        copy_units = _visible_slip_units(conn, user, day, rental_path, copy_only=True)
+        copy_keys = {_slip_group_id(unit) for unit in copy_units}
+        visible = []
+        for unit in visible_units:
+            payload = _slip_payload(unit, rental_path, stock_path, desk)
+            payload['copy_flag'] = 1 if _slip_group_id(unit) in copy_keys else 0
+            visible.append(payload)
         return dict(
             delivery_date=day,
             today=_today(),
             rows=visible,
+            copy_rows=[
+                _slip_payload(unit, rental_path, stock_path, desk)
+                for unit in copy_units
+            ],
         )
 
 
@@ -5180,6 +5235,7 @@ def delivery_slip_detail(path, user, confirmation_id, rental_path=None, site_id=
             raise ValueError('確定を確認してください。')
         day = _text(confirmation['delivery_date'])
         units = _visible_slip_units(conn, user, day, rental_path)
+        copy_units = _visible_slip_units(conn, user, day, rental_path, copy_only=True)
         matched = [
             unit for unit in units
             if ident in unit['confirmation_ids']
@@ -5195,13 +5251,23 @@ def delivery_slip_detail(path, user, confirmation_id, rental_path=None, site_id=
             if site is None:
                 raise ValueError('拠点を確認してください。')
             flag_row = _flag_for_confirmation(conn, confirmation, rental_path, site)
-            if not _slip_allowed_for_user(user, flag_row):
+            if not _slip_visible_for_user(user, flag_row):
                 raise ValueError(SLIP_NOT_ALLOWED)
             raise ValueError(SLIP_NOT_ALLOWED)
         chosen = matched[0]
         if site is not None and chosen['site_id'] != site and chosen['scope_level'] != 'customer':
             raise ValueError(SLIP_NOT_ALLOWED)
-        return _slip_payload(chosen, rental_path, stock_path, desk, include_rows=True)
+        payload = _slip_payload(chosen, rental_path, stock_path, desk, include_rows=True)
+        copy_match = [
+            unit for unit in copy_units
+            if _slip_group_id(unit) == _slip_group_id(chosen)
+        ]
+        payload['copy_flag'] = 1 if copy_match else 0
+        payload['copy_slip'] = (
+            _slip_payload(copy_match[0], rental_path, stock_path, desk, include_rows=True)
+            if copy_match else None
+        )
+        return payload
 
 
 def save_site_delivery_setting(path, user, customer_id, site_id, factory_auth_code='', copy_flag=0):

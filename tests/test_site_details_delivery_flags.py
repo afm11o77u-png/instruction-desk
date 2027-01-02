@@ -212,7 +212,7 @@ class SiteDetailsDeliveryFlagsTest(unittest.TestCase):
         self.assertEqual(status, 200)
         for text in ('担当工場', 'cs-delivery-import', 'cs-delivery-customer', 'cs-delivery-factory', 'cs-delivery-copy-flag'):
             self.assertNotIn(text, html)
-        self.assertIn('cleaning-sort-delivery-slips.js?v=20270102_delivery_slip', html)
+        self.assertIn('cleaning-sort-delivery-slips.js?v=20270102_receipt_slip', html)
 
     def confirm(self, cid, handle, sites):
         data = dict(
@@ -244,7 +244,7 @@ class SiteDetailsDeliveryFlagsTest(unittest.TestCase):
         cleaning_sort.confirm(self.sort, owner, cid, self.rental, self.stock, self.c, '2026-12-30')
 
     def slips(self, who):
-        rows = cleaning_sort.delivery_slips(self.sort, USERS[who], '2026-12-30', self.rental)['rows']
+        rows = cleaning_sort.delivery_slips(self.sort, USERS[who], '2026-12-30', self.rental)['copy_rows']
         return sorted(r['site_id'] for r in rows)
 
     def test_slip_split_uses_site_then_company_then_customer(self):
@@ -260,7 +260,10 @@ class SiteDetailsDeliveryFlagsTest(unittest.TestCase):
         self.assertEqual(self.slips('fb'), ['site1', 'site3'])
         self.assertEqual(self.slips('owner'), [])
         self.assertEqual(self.save_flag('co1', {'factory_auth_code': 'FA', 'copy_flag': 0})[0], 200)
-        self.assertEqual(self.slips('fa'), [])
+        fa_listed = cleaning_sort.delivery_slips(self.sort, USERS['fa'], '2026-12-30', self.rental)
+        self.assertEqual(sorted(row['site_id'] for row in fa_listed['rows']), ['site2'])
+        self.assertEqual(fa_listed['rows'][0]['copy_flag'], 0)
+        self.assertEqual(fa_listed['copy_rows'], [])
         self.assertEqual(self.save_flag('co1', None)[0], 200)
         self.assertEqual(self.slips('owner'), ['site2'])
 
