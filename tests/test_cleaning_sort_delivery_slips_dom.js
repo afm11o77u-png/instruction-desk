@@ -131,12 +131,14 @@ function documentFor(html) {
 
 ;(async () => {
   assert.ok(HTML.includes('href="/cleaning-sort/delivery-slips"'))
-  assert.ok(HTML.includes('/cleaning-sort.css?v=20270102_delivery_slip'))
+  assert.ok(HTML.includes('/cleaning-sort.css?v=20270102_delivery_slip2'))
   assert.ok(!HTML.includes('id="brandtitle"'))
   assert.ok(HTML.indexOf('data-workspace-switch') < HTML.indexOf('<nav class="cs-nav"'))
   assert.ok(HTML.includes('/cleaning-sort-delivery-slips.js?v=20270102_delivery_slip'))
   assert.ok(CSS.includes('@page{size:A4 portrait;margin:0}'))
   assert.ok(CSS.includes('.cs-slip-vertical{'))
+  assert.ok(CSS.includes('.cs-cols-delivery th:nth-child(5){width:5.5em}'))
+  assert.ok(!CSS.includes('.cs-cols-delivery th:nth-child(4){width:5.5em}'))
   const nav = HTML.slice(HTML.indexOf('<nav class="cs-nav"'), HTML.indexOf('</nav>'))
   assert.ok(nav.indexOf('バーコード削除') < nav.indexOf('納品書発行'))
   assert.ok(!nav.includes('削除したデータ'))

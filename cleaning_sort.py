@@ -4649,7 +4649,7 @@ def _slip_unit_key(customer_id, scope, site_id, department, mixed_sites):
     dept = _text(department)
     if scope == 'department':
         return (ident, 'department', site, dept)
-    if scope == 'site' or mixed_sites:
+    if scope == 'site':
         return (ident, 'site', site, '')
     return (ident, 'customer', '', '')
 
@@ -4659,7 +4659,7 @@ def _slip_party_name(customer_name, site_name, department, scope, mixed_sites):
     site = _text(site_name)
     if site == UNSET_SITE_NAME:
         site = ''
-    if site and (scope in ('site', 'department') or mixed_sites):
+    if site and scope in ('site', 'department'):
         parts.append(site)
     if scope == 'department' and _text(department):
         parts.append(_text(department))
@@ -4710,23 +4710,29 @@ def _stock_customer_slip_fields(stock_path, customer_id):
         conn.close()
 
 
-def _slip_address(desk, stock_path, customer_id, site_id):
-    site = _org_node_for_customer(desk, customer_id, 'site', site_id) if site_id else None
-    site_address = _text((site or {}).get('address'))
-    if site_address:
-        return site_address
+def _company_form_address(desk, stock_path, customer_id):
+    master = _stock_customer_slip_fields(stock_path, customer_id)['address']
+    if master:
+        return master
     company = _org_node_for_customer(desk, customer_id, 'company')
-    company_address = _text((company or {}).get('address'))
-    if company_address:
-        return company_address
-    return _stock_customer_slip_fields(stock_path, customer_id)['address']
+    return _text((company or {}).get('address'))
 
 
-def _slip_vehicle(desk, customer_id, site_id):
-    site = _org_node_for_customer(desk, customer_id, 'site', site_id) if site_id else None
-    site_car = _text((site or {}).get('delivery_car'))
-    if site_car:
-        return site_car
+def _slip_address(desk, stock_path, customer_id, site_id, scope_level=''):
+    if scope_level != 'customer' and site_id:
+        site = _org_node_for_customer(desk, customer_id, 'site', site_id)
+        site_address = _text((site or {}).get('address'))
+        if site_address:
+            return site_address
+    return _company_form_address(desk, stock_path, customer_id)
+
+
+def _slip_vehicle(desk, customer_id, site_id, scope_level=''):
+    if scope_level != 'customer' and site_id:
+        site = _org_node_for_customer(desk, customer_id, 'site', site_id)
+        site_car = _text((site or {}).get('delivery_car'))
+        if site_car:
+            return site_car
     company = _org_node_for_customer(desk, customer_id, 'company')
     return _text((company or {}).get('delivery_car'))
 
@@ -4735,107 +4741,96 @@ def _slip_code(stock_path, customer_id):
     return _stock_customer_slip_fields(stock_path, customer_id)['counterparty_code']
 
 
-def _remember_cleaning_fee(found, conflicts, key, fee):
-    if key in (None, ''):
-        return
-    if key in conflicts:
-        return
-    if key in found and found[key] != fee:
-        conflicts.add(key)
-        found.pop(key, None)
-        return
-    found[key] = fee
-
-
-def _walk_cleaning_fees(cfg, found, conflicts):
-    if not isinstance(cfg, dict):
-        return
-    from rental_management.service import custom_item_key
-    contracts = []
-    if isinstance(cfg.get('company_contracts'), list):
-        contracts.extend(item for item in cfg.get('company_contracts') or [] if isinstance(item, dict))
-    for dep in cfg.get('departments') or []:
-        if not isinstance(dep, dict):
-            continue
-        contracts.extend(item for item in dep.get('contracts') or [] if isinstance(item, dict))
-    for contract in contracts:
-        for uniform in contract.get('uniforms') or []:
-            if not isinstance(uniform, dict) or 'cleaning_fee' not in uniform:
-                continue
-            fee = uniform.get('cleaning_fee')
-            if isinstance(fee, bool) or not isinstance(fee, int):
-                continue
-            hid = uniform.get('customer_product_id')
-            if hid not in (None, ''):
-                try:
-                    _remember_cleaning_fee(found, conflicts, int(hid), fee)
-                except (TypeError, ValueError):
-                    pass
-            name = _text(uniform.get('display_name'))
-            if name:
-                _remember_cleaning_fee(found, conflicts, custom_item_key(name), fee)
-                _remember_cleaning_fee(found, conflicts, name, fee)
-
-
-def _cleaning_fee_lookup(desk, customer_id):
-    found = {}
-    conflicts = set()
+def _slip_fee_catalog(desk, customer_id):
     ident = _int_or_none(customer_id)
     if desk is None or ident is None:
-        return found
-    try:
-        import web_requests
-        profile = web_requests.read_config(desk, ident)
-        publication = profile.get('publication') if isinstance(profile, dict) else None
-        cfg = None
-        if isinstance(publication, dict) and isinstance(publication.get('config'), dict):
-            cfg = publication.get('config')
-        elif isinstance(profile, dict):
-            cfg = profile.get('draft')
-        _walk_cleaning_fees(cfg, found, conflicts)
-    except Exception:
-        pass
+        return None
     try:
         from common_contracts import records
-        for entry in records(desk, {ident}) or []:
-            contract = entry.get('contract') if isinstance(entry, dict) else None
-            _walk_cleaning_fees(dict(company_contracts=[contract] if isinstance(contract, dict) else []), found, conflicts)
+        return dict(customers=[dict(id=ident)], common_contracts=records(desk, {ident}) or [])
     except Exception:
-        pass
-    return found
+        return None
 
 
-def _unit_price_for_item(fees, customer_product_id, product_name):
-    from rental_management.service import custom_item_key
-    hid = _int_or_none(customer_product_id)
-    if hid is not None and hid in fees:
-        return int(fees[hid])
-    name = _text(product_name)
-    key = custom_item_key(name) if name else ''
-    if key and key in fees:
-        return int(fees[key])
-    if name and name in fees:
-        return int(fees[name])
-    return 0
+def _source_refs_by_barcodes(rental_path, barcodes):
+    units = _units_by_barcodes(rental_path, barcodes)
+    found = {}
+    if not units or not rental_path:
+        return found
+    conn = _readonly(rental_path)
+    if conn is None:
+        return found
+    try:
+        for barcode, unit in units.items():
+            unit_id = _int_or_none(unit.get('id'))
+            source_ref = ''
+            if unit_id is not None:
+                loan = conn.execute(
+                    'SELECT k.source_ref AS source_ref FROM loans l '
+                    'LEFT JOIN contracts k ON k.id=l.contract_id '
+                    'WHERE l.unit_id=? ORDER BY l.id DESC LIMIT 1',
+                    (unit_id,),
+                ).fetchone()
+                if loan:
+                    source_ref = _text(loan['source_ref'])
+            found[barcode] = dict(
+                customer_product_id=unit.get('customer_product_id'),
+                source_ref=source_ref,
+                product_id=unit.get('product_id'),
+            )
+        return found
+    except sqlite3.Error:
+        return found
+    finally:
+        conn.close()
+
+
+def _unit_price_for_slip_item(catalog, customer_id, item):
+    from rental_management.rental_fees import (
+        KIND_CL,
+        KIND_LEASE,
+        _cleaning_price_maps,
+        _fallback_cleaning_prices,
+        _item_cleaning_fee,
+    )
+    if not catalog:
+        return 0
+    prices_by_ref = _cleaning_price_maps(catalog)
+    fallback = {}
+    fallback.update(_fallback_cleaning_prices(catalog, customer_id, KIND_LEASE))
+    fallback.update(_fallback_cleaning_prices(catalog, customer_id, KIND_CL))
+    fee = _item_cleaning_fee(item, prices_by_ref, fallback)
+    if fee is None:
+        return 0
+    return int(fee)
 
 
 def _slip_lines(records, rental_path, stock_path, desk, customer_id):
     outbound = [row for row in records if _record_text(row, 'direction') == '出荷']
     named = _rows_with_display_names(outbound, rental_path, stock_path, desk) if outbound else []
-    units = _units_by_barcodes(rental_path, [_record_text(row, 'barcode') for row in named]) if named else {}
-    fees = _cleaning_fee_lookup(desk, customer_id)
+    barcodes = [_record_text(row, 'barcode') for row in named]
+    units = _source_refs_by_barcodes(rental_path, barcodes) if named else {}
+    catalog = _slip_fee_catalog(desk, customer_id)
     grouped = []
     seen = {}
     for row in named:
         name = _text(row.get('product_name'))
-        if name not in seen:
-            seen[name] = dict(product_name=name, quantity=0, unit_price=0, amount=0)
-            grouped.append(seen[name])
-        item = seen[name]
-        item['quantity'] += 1
         unit = units.get(_text(row.get('barcode'))) or {}
-        price = _unit_price_for_item(fees, unit.get('customer_product_id'), name)
-        item['unit_price'] = price
+        price = _unit_price_for_slip_item(
+            catalog,
+            customer_id,
+            dict(
+                product_name=name,
+                customer_product_id=unit.get('customer_product_id'),
+                source_ref=unit.get('source_ref') or '',
+            ),
+        )
+        key = (name, price)
+        if key not in seen:
+            seen[key] = dict(product_name=name, quantity=0, unit_price=price, amount=0)
+            grouped.append(seen[key])
+        item = seen[key]
+        item['quantity'] += 1
         item['amount'] = int(item['unit_price']) * int(item['quantity'])
     quantity_total = sum(int(item['quantity']) for item in grouped)
     amount_total = sum(int(item['amount']) for item in grouped)
@@ -4965,9 +4960,9 @@ def _slip_payload(unit, rental_path, stock_path, desk, include_rows=False):
         scope_level=unit['scope_level'],
         delivery_date=unit['delivery_date'],
         outbound_count=outbound_count,
-        address=_slip_address(desk, stock_path, unit['customer_id'], unit['site_id']),
+        address=_slip_address(desk, stock_path, unit['customer_id'], unit['site_id'], unit['scope_level']),
         customer_code=_slip_code(stock_path, unit['customer_id']),
-        vehicle_no=_slip_vehicle(desk, unit['customer_id'], unit['site_id']),
+        vehicle_no=_slip_vehicle(desk, unit['customer_id'], unit['site_id'], unit['scope_level']),
         lines=lines,
         quantity_total=quantity_total,
         amount_total=amount_total,
@@ -4984,22 +4979,6 @@ def _slip_payload(unit, rental_path, stock_path, desk, include_rows=False):
     return payload
 
 
-def _mark_customer_mixed_sites(units):
-    sites_by_customer = {}
-    for unit in units:
-        if unit['scope_level'] != 'customer':
-            continue
-        key = unit['site_id'] or unit['site_name']
-        if not key:
-            continue
-        sites_by_customer.setdefault(unit['customer_id'], set()).add(key)
-    mixed = {customer_id for customer_id, sites in sites_by_customer.items() if len(sites) > 1}
-    for unit in units:
-        if unit['scope_level'] == 'customer' and unit['customer_id'] in mixed:
-            unit['mixed_sites'] = True
-    return units
-
-
 def _visible_slip_units(conn, user, day, rental_path):
     rows = conn.execute(
         'SELECT id, customer_id, customer_name, delivery_date, outbound_count, customer_code '
@@ -5014,7 +4993,7 @@ def _visible_slip_units(conn, user, day, rental_path):
             if not _slip_allowed_for_user(user, flag_row):
                 continue
             units.append(unit)
-    return _merge_slip_units(_mark_customer_mixed_sites(units))
+    return _merge_slip_units(units)
 
 
 def delivery_slips(path, user, delivery_date=None, rental_path=None, desk=None, stock_path=None):

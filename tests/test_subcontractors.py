@@ -315,10 +315,10 @@ class SiteDeliverySlipTest(unittest.TestCase):
         self.record_pair(1, 'UNIT002')
         confirmed = self.confirm_customer(1)
         rows = cleaning_sort.delivery_slips(self.sort, self.branch, '2026-12-30', self.rental)['rows']
-        self.assertEqual(len(rows), 2)
-        self.assertEqual({row['confirmation_id'] for row in rows}, {item['id'] for item in confirmed['confirmations']})
-        self.assertEqual(sorted(row['site_name'] for row in rows), ['函館店', '札幌店'])
-        self.assertEqual(sorted(row['outbound_count'] for row in rows), [1, 1])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['scope_level'], 'customer')
+        self.assertEqual(rows[0]['outbound_count'], 2)
+        self.assertEqual({item['id'] for item in confirmed['confirmations']}, set(rows[0]['confirmation_ids']))
 
     def test_old_customer_flags_migrate_to_sites_or_remain_fallback(self):
         self.map_code('C001', 1, 'site1')
