@@ -286,8 +286,8 @@ async function boot(search, { canWrite = true } = {}) {
   assert.ok(HTML_RAW.includes('id="wearer-roster-fees-excel"'))
   assert.ok(HTML_RAW.includes('料金付きExcel出力'))
   assert.ok(/id="wearer-roster-fees-excel"[^>]*hidden/.test(HTML_RAW))
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_ui'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_barcode_issue_ui'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_ops2'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_barcode_issue_ops2'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(CSS.includes('position:sticky'))
   assert.ok(CSS.includes('right:0'))
@@ -319,9 +319,8 @@ async function boot(search, { canWrite = true } = {}) {
   assert.ok(!activeText.includes('洗濯 4'), activeText)
   assert.ok(activeText.includes('ラベル替え'), activeText)
   assert.ok(activeText.includes('枝番 B1'), activeText)
-  uniforms.$('#uniforms-active [data-detail-loan="70"]').click()
-  await settle()
-  assert.ok(uniforms.$('#detail-body').textContent.includes('洗濯回数'))
+  assert.ok(!uniforms.$('#uniforms-active [data-detail-loan]'))
+  assert.ok(uniforms.$('#uniforms-active [data-print-unit="700"]'))
 
   const roster = await boot('/rental/wearers?customer_id=1')
   const { $, document, state } = roster

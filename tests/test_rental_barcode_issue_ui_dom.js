@@ -72,7 +72,7 @@ async function boot() {
           ok: true,
           json: async () => ({
             rows,
-            total: rows.length,
+            total: skipped.length,
             customers: [
               { customer_id: 1, customer_name: 'ダミー顧客甲', count: 1 },
               { customer_id: 2, customer_name: 'ダミー顧客乙', count: 1 },

@@ -247,8 +247,8 @@ async function boot(search, { canWrite = true } = {}) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_ui'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_barcode_issue_ui'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_ops2'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_barcode_issue_ops2'))
   assert.ok(!HTML_RAW.includes('所有区分'))
   assert.ok(!APP.includes('所有区分'))
   assert.ok(CSS.includes('.roster-ops-menu{position:fixed'))
@@ -321,21 +321,13 @@ async function boot(search, { canWrite = true } = {}) {
   const uniforms = await boot('/rental/uniforms?customer_id=1')
   uniforms.document.querySelector('[data-select-wearer="7"]').click()
   await settle()
-  uniforms.$('#uniforms-active [data-detail-loan="70"]').click()
-  await settle()
-  const detail = uniforms.$('#detail-body').textContent
+  const detail = uniforms.$('#uniforms-active').textContent
   assert.ok(!detail.includes('所有区分'), detail)
   assert.ok(!detail.includes('自社所有'), detail)
   assert.ok(!detail.includes('登録時の情報'), detail)
   assert.ok(!detail.includes('返却メモ'), detail)
   assert.ok(!detail.includes('返却メモは出さない'), detail)
-  assert.ok(detail.includes('備考'), detail)
-  assert.ok(detail.includes('着用者メモ甲'), detail)
-  assert.ok(detail.includes('異動の記録'), detail)
-  assert.ok(detail.includes('2021/12/1 本店 → 札幌店'), detail)
-  assert.ok(detail.includes('ダミー太郎（札幌店） → ダミー花子（旭川店）'), detail)
-  uniforms.$('#detail-close').click()
-  await settle()
+  assert.ok(uniforms.$('#uniforms-active [data-wearer-detail="7"]'))
 
   console.log('ok')
 })().catch((err) => {

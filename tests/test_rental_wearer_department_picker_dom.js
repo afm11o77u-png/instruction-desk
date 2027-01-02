@@ -312,7 +312,7 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_ui'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_ops2'))
   assert.ok(HTML_RAW.includes('id="wearer-department-wrap"'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
 
@@ -350,12 +350,8 @@ async function boot(search) {
   assert.ok(productCell)
   assert.ok(productCell.childNodes[0].textContent === '作業ズボン', productCell.textContent)
 
-  $('#uniforms-active [data-detail-loan="70"]').click()
-  await settle()
-  const detail = $('#detail-body').textContent
-  assert.ok(detail.includes('P1 / 作業ズボン / 紺 / 加工なし'), detail)
-  $('#detail-close').click()
-  await settle()
+  assert.ok(!$('#uniforms-active [data-detail-loan]'))
+  assert.ok($('#uniforms-active').textContent.includes('作業ズボン'))
 
   $('#search').value = 'ダミー'
   $('#search').dispatchEvent(new window.Event('input', { bubbles: true }))

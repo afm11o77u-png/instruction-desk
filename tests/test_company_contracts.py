@@ -348,6 +348,9 @@ class CompanyContractsRentalSyncTest(unittest.TestCase):
             )]
         self.assertEqual(sales, sales_ids)
         self.assertEqual(office, office_ids)
+        data['org'] = None
+        page = rental.get(self.path, data, dict(entity='department_contracts', customer_id=1, department='営業部'))
+        self.assertEqual(page['contract_ids'], sales_ids)
 
 
 if __name__ == '__main__':

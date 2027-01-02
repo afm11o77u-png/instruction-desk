@@ -203,8 +203,8 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_ui'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_barcode_issue_ui'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_ops2'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_barcode_issue_ops2'))
   assert.ok(HTML_RAW.includes('id="issue-new-dialog"'))
 
   const ctx = await boot()
@@ -233,7 +233,9 @@ async function boot() {
   assert.ok(!$('#issue-new-dialog').textContent.includes('適用する契約'))
   assert.ok(!$('#issue-new-dialog').textContent.includes('所有区分'))
   assert.ok(!$('#issue-new-dialog').textContent.includes('バーコード（空欄なら自動発行）'))
-  assert.ok(form.querySelector('[name=issued_date]'))
+  assert.strictEqual(form.querySelector('[name=issued_date]'), null)
+  assert.ok(form.querySelector('[name=quantity]'))
+  assert.strictEqual(form.querySelector('[name=quantity]').value, '1')
   assert.ok(form.querySelector('[name=customer_product_id]'))
   assert.ok(form.querySelector('[name=size]'))
   assert.ok(form.querySelector('[name=notes]'))
@@ -278,7 +280,7 @@ async function boot() {
 
   state.failSave = true
   sizeSelect.value = 'F'
-  formAfterReopen.querySelector('[name=issued_date]').value = '2026-11-01'
+  formAfterReopen.querySelector('[name=quantity]').value = '1'
   formAfterReopen.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }))
   await settle()
   assert.strictEqual($('#issue-new-dialog').open, true)

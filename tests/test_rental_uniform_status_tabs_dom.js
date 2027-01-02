@@ -200,8 +200,8 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_ui'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_barcode_issue_ui'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_ops2'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_barcode_issue_ops2'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(HTML_RAW.includes('id="uniforms-status-tabs"'))
 
@@ -231,7 +231,8 @@ async function boot() {
   assert.ok(!inUseText.includes('BC-UNRET'), inUseText)
   assert.ok(!inUseText.includes('BC-RET'), inUseText)
   assert.ok(!inUseText.includes('BC-DISC'), inUseText)
-  assert.ok($('#uniforms-active [data-return-loan="70"]'))
+  assert.ok(!$('#uniforms-active [data-return-loan]'))
+  assert.ok($('#uniforms-active [data-print-unit="700"]'))
 
   tabs.querySelector('[data-uniform-status="unreturned"]').click()
   await settle()
@@ -241,17 +242,9 @@ async function boot() {
   assert.ok(!unretText.includes('BC-IN'), unretText)
   assert.ok($('#uniforms-active tr.uniform-row-muted'))
   assert.ok($('#uniforms-active .unreturned-badge'))
-  assert.ok($('#uniforms-active [data-detail-loan="71"]'))
-  assert.ok($('#uniforms-active [data-return-loan="71"]'))
+  assert.ok(!$('#uniforms-active [data-detail-loan]'))
+  assert.ok(!$('#uniforms-active [data-return-loan]'))
   assert.ok($('#uniforms-active [data-print-unit="701"]'))
-
-  $('#uniforms-active [data-detail-loan="71"]').click()
-  await settle()
-  const unretDetail = $('#detail-body').textContent
-  assert.ok(unretDetail.includes('未返却'), unretDetail)
-  assert.ok(unretDetail.includes('あり'), unretDetail)
-  $('#detail-close').click()
-  await settle()
 
   tabs.querySelector('[data-uniform-status="returned"]').click()
   await settle()
@@ -264,9 +257,8 @@ async function boot() {
   assert.ok($('#uniforms-active tr.uniform-row-muted'))
   assert.ok($('#uniforms-active .returned-badge'))
   assert.ok($('#uniforms-active .discarded-badge'))
-  assert.ok($('#uniforms-active [data-detail-loan="72"]'))
-  assert.ok(!$('#uniforms-active [data-return-loan="72"]'))
-  assert.ok(!$('#uniforms-active [data-return-loan="73"]'))
+  assert.ok(!$('#uniforms-active [data-detail-loan]'))
+  assert.ok(!$('#uniforms-active [data-return-loan]'))
   assert.ok($('#uniforms-active [data-print-unit="702"]'))
 
   document.querySelector('[data-select-wearer="8"]').click()

@@ -23,8 +23,8 @@ from rental_management import service as r
 ROOT = Path(__file__).resolve().parents[1]
 HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
-APP_VERSION = '20270102_barcode_issue_ui'
-STYLE_VERSION = '20270102_barcode_issue_ui'
+APP_VERSION = '20270102_barcode_issue_ops2'
+STYLE_VERSION = '20270102_barcode_issue_ops2'
 
 
 class UnitReturnBatchServiceTest(unittest.TestCase):
@@ -198,8 +198,8 @@ class UnitReturnBatchServiceTest(unittest.TestCase):
     def test_cache_and_batch_markup(self):
         self.assertIn(f'/rental/app.js?v={APP_VERSION}', HTML)
         self.assertIn(f'/rental/style.css?v={STYLE_VERSION}', HTML)
-        self.assertIn('id="units-batch-transfer"', HTML)
-        self.assertIn('id="units-batch-return"', HTML)
+        self.assertNotIn('id="units-batch-transfer"', HTML)
+        self.assertNotIn('id="units-batch-return"', HTML)
         self.assertIn('/api/rental/unit_return_batch', APP)
         self.assertIn('対象のバーコードを選んでください。', APP)
 

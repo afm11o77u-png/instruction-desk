@@ -13,8 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_uniform_list_columns_dom.js'
-APP_VERSION = '20270102_barcode_issue_ui'
-STYLE_VERSION = '20270102_barcode_issue_ui'
+APP_VERSION = '20270102_barcode_issue_ops2'
+STYLE_VERSION = '20270102_barcode_issue_ops2'
 
 
 def _ensure_jsdom() -> None:
@@ -110,7 +110,8 @@ class UniformListColumnsTest(unittest.TestCase):
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', HTML)
         self.assertNotIn('20261220_idcode_empty_size_v2', HTML)
         self.assertIn('k.service_type AS contract_service_type', (ROOT / 'rental_management' / 'service.py').read_text(encoding='utf-8'))
-        self.assertIn('data-detail-loan="${l.id}"', APP)
+        self.assertIn('data-print-unit="${l.unit_id}"', APP)
+        self.assertNotIn('data-detail-loan="${l.id}"', APP)
         self.assertIn('data-detail-unit="${u.id}"', APP)
         self.assertIn("l.contract_service_type || l.issued_snapshot?.contract?.service_type || ''", APP)
         self.assertIn("r.contract_service_type || r.issued_snapshot?.contract?.service_type || ''", APP)

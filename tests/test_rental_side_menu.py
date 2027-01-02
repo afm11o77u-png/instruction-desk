@@ -101,7 +101,7 @@ class RentalSideMenuTest(unittest.TestCase):
         self.assertNotIn('.start-cards', css)
         self.assertRegex(css, r'#menu-customer-name\{[^}]*cursor:pointer')
         self.assertIn('#menu-customer-name:hover,#menu-customer-name:focus', css)
-        self.assertIn('/rental/style.css?v=20270102_barcode_issue_ui', html)
+        self.assertIn('/rental/style.css?v=20270102_barcode_issue_ops2', html)
         self.assertIn('.rental-side-nav a[hidden]{display:none!important}', css)
         self.assertIn('.rental-layout{display:flex;flex-direction:column', css)
         self.assertIn('.rental-menu{position:sticky;top:0;z-index:40', css)

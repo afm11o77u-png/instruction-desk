@@ -149,7 +149,7 @@ async function boot(customerId) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_ui'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_ops2'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(HTML.includes('id="idcode-skipped-open"'))
   assert.ok(HTML.includes('id="idcode-skipped-dialog"'))
@@ -180,10 +180,11 @@ async function boot(customerId) {
   withRows.$('#idcode-skipped-close').click()
   assert.strictEqual(dlg.open, false)
 
-  const empty = await boot(2)
-  const hiddenBtn = empty.$('#idcode-skipped-open')
-  assert.ok(hiddenBtn)
-  assert.strictEqual(hiddenBtn.hidden, true)
+  const other = await boot(2)
+  const otherBtn = other.$('#idcode-skipped-open')
+  assert.ok(otherBtn)
+  assert.strictEqual(otherBtn.hidden, false)
+  assert.strictEqual(otherBtn.textContent, '旧データ未取込（1件）')
 
   console.log('ok')
 })().catch((err) => {

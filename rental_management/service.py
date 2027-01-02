@@ -2228,6 +2228,30 @@ def optional_wash_count(value):
     raise ValueError('洗濯回数を確認してください。')
 
 
+def attach_product_inseams(path, data):
+    """商品ごとの登録済み総丈。新規発行の選択肢に使う。"""
+    by_product={}
+    try:
+        with connection(path) as c:
+            if not _table_exists(c, 'units'):
+                return data
+            for row in c.execute(
+                'SELECT product_id, inseam_cm FROM units WHERE inseam_cm IS NOT NULL AND IFNULL(deleted,0)=0'
+            ):
+                value=row['inseam_cm']
+                if value in (None, ''):
+                    continue
+                label=str(int(value)) if float(value)==int(float(value)) else str(value)
+                bucket=by_product.setdefault(int(row['product_id']), [])
+                if label not in bucket:
+                    bucket.append(label)
+    except sqlite3.Error:
+        return data
+    for product in data.get('products') or []:
+        product['inseams']=list(by_product.get(int(product['id']), []))
+    return data
+
+
 def unit_extra_fields(d,row=None):
     inseam=optional_inseam(d['inseam_cm'] if 'inseam_cm' in d else (row.get('inseam_cm') if row else None))
     wash=optional_wash_count(d['wash_count'] if 'wash_count' in d else (row.get('wash_count') if row else 0))
@@ -2584,8 +2608,10 @@ def save(path,data,user,d,*,conn=None,own_tx=True):
                     cleaning_sort.mark_exchange_issued(c, exchange_target['id'], result.get('barcode'), schema=sort_schema)
                 if own_tx:
                     c.commit()
-                    if action=='issue_new' and result.get('barcode'):
-                        _seed_issued_factory_flag(path, result.get('barcode'))
+                    if action=='issue_new':
+                        barcodes=[item.get('barcode') for item in (result.get('rows') or [result]) if item.get('barcode')]
+                        for barcode in barcodes:
+                            _seed_issued_factory_flag(path, barcode)
                 return result
             if action!='save':raise ValueError('操作を確認してください。')
             cid=scope(data,d.get('customer_id'))
@@ -2689,6 +2715,18 @@ def save(path,data,user,d,*,conn=None,own_tx=True):
 def loan_action(c,data,user,d,row,action):
     today=date.today().isoformat()
     if action=='issue_new' and row is None:
+        quantity=d.get('quantity',1)
+        if quantity in (None,''):quantity=1
+        try:quantity=int(quantity)
+        except (TypeError,ValueError):raise ValueError('枚数を確認してください。')
+        if quantity<1 or quantity>999:raise ValueError('枚数を確認してください。')
+        if quantity>1:
+            if d.get('exchange_id') not in (None,''):raise ValueError('交換の発行は1枚ずつ行ってください。')
+            issued=[]
+            for _ in range(quantity):
+                issued.append(loan_action(c,data,user,dict(d,quantity=1),None,'issue_new'))
+            first=issued[0]
+            return dict(ok=True,id=first['id'],unit_id=first['unit_id'],asset_code=first['asset_code'],barcode=first['barcode'],rows=issued)
         cid=scope(data,d.get('customer_id'))
         wearer=existing(c,'wearers',d.get('wearer_id'),data)
         if wearer['customer_id']!=cid:raise ValueError('顧客の異なる制服・着用者・契約を組み合わせることはできません。')
@@ -3483,6 +3521,15 @@ def get(path,data,params):
             return dict(rows=rows)
         if entity=='idcode_skipped':
             return _idcode_skipped_page(c,where,args,params,data)
+        if entity=='department_contracts':
+            from rental_management.legacy_import import match_department_contracts
+            customer_id=scope(data, int(params.get('customer_id')))
+            ids=match_department_contracts(
+                c, data, customer_id, params.get('department') or '',
+                site_id=params.get('site_id') or None,
+                org=data.get('org'),
+            )
+            return dict(contract_ids=ids)
         table={'contracts':'contracts','wearers':'wearers','units':'units','loans':'loans','events':'events'}.get(entity)
         if not table:raise ValueError('表示する台帳を確認してください。')
         ident=params.get('id');search=str(params.get('q','')).strip()[:200];status=params.get('status','')

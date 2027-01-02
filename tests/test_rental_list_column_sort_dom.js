@@ -266,8 +266,8 @@ async function chooseDepartmentAll(ctx) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_ui'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_barcode_issue_ui'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_ops2'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_barcode_issue_ops2'))
   assert.ok(CSS.includes('th.sort-head[aria-sort="ascending"]::after'))
   assert.ok(CSS.includes('content:" ▲"'))
   assert.ok(CSS.includes('content:" ▼"'))
@@ -323,7 +323,7 @@ async function chooseDepartmentAll(ctx) {
 
   uniforms.document.querySelector('#rows [data-select-wearer]').click()
   await settle()
-  const loanBarcodes = () => [...uniforms.document.querySelectorAll('#uniforms-active tbody tr')].map((tr) => tr.children[1].textContent.replace('未返却', '').replace('返却済', '').trim())
+  const loanBarcodes = () => [...uniforms.document.querySelectorAll('#uniforms-active tbody tr')].map((tr) => tr.children[2].textContent.replace('未返却', '').replace('返却済', '').trim())
   assert.deepStrictEqual(loanBarcodes(), ['BC-10', 'BC-9', 'BC-M', 'BC-EMPTY'])
   assert.ok(!uniforms.document.querySelector('#uniforms-active th:first-child').hasAttribute('data-sort-key'))
   assert.ok(!uniforms.document.querySelector('#uniforms-active th:last-child').hasAttribute('data-sort-key'))
@@ -342,7 +342,7 @@ async function chooseDepartmentAll(ctx) {
   await settle()
   clickSort(uniforms.document, 'uniforms-loan', 'kind')
   await settle()
-  const kinds = [...uniforms.document.querySelectorAll('#uniforms-active tbody tr')].map((tr) => tr.children[4].textContent.trim())
+  const kinds = [...uniforms.document.querySelectorAll('#uniforms-active tbody tr')].map((tr) => tr.children[5].textContent.trim())
   assert.strictEqual(kinds[kinds.length - 1], '—')
 
   uniforms.document.querySelector('[data-uniform-status="unreturned"]').click()

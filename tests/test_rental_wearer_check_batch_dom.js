@@ -400,8 +400,8 @@ async function fillUnitTransferDialog(ctx) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_ui'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_barcode_issue_ui'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_ops2'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_barcode_issue_ops2'))
   assert.ok(HTML_RAW.includes('id="wearers-batch-leave"'))
   assert.ok(HTML_RAW.includes('id="wearers-batch-transfer"'))
   assert.ok(!HTML_RAW.includes('id="wearers-check-all"'))
@@ -602,8 +602,8 @@ async function fillUnitTransferDialog(ctx) {
   uniforms.document.querySelector('[data-select-wearer="7"]').click()
   await settle()
   assert.ok(uniforms.document.querySelector('#uniforms-active [data-unit-check]'))
-  assert.strictEqual(uniforms.$('#units-batch-transfer').hidden, false)
-  assert.strictEqual(uniforms.$('#units-batch-return').hidden, false)
+  assert.ok(!uniforms.$('#units-batch-transfer'))
+  assert.ok(!uniforms.$('#units-batch-return'))
 
   const readonly = await boot('/rental/wearers?customer_id=1', { canWrite: false })
   assert.ok(!readonly.document.querySelector('[data-roster-wearer-check]'))

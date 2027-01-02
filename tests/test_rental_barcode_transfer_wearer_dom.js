@@ -193,8 +193,8 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_ui'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_barcode_issue_ui'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_ops2'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_barcode_issue_ops2'))
   assert.ok(HTML_RAW.includes('id="barcode-transfer-wearer-btn"'))
   assert.ok(HTML_RAW.includes('id="barcode-transfer-wearer-dialog"'))
   assert.ok(HTML_RAW.includes('id="barcode-transfer-wearer-all"'))

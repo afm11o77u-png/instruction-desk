@@ -405,6 +405,26 @@
       + `<label class="off-master-size checklabel" hidden><input type="checkbox" name="allow_off_master_size" value="1">在庫にないサイズで登録する</label>`;
   }
 
+  function fillIssueInseamOptions(form, product, current = '') {
+    const wrap = form && form.querySelector('#issue-inseam-wrap');
+    const select = form && form.querySelector('[name=inseam_cm]');
+    if (!wrap || !select) return;
+    const values = [...(product?.inseams || [])];
+    const now = String(current || '').trim();
+    if (now && !values.includes(now)) values.unshift(now);
+    if (!values.length) {
+      wrap.hidden = true;
+      select.innerHTML = '';
+      select.required = false;
+      return;
+    }
+    wrap.hidden = false;
+    select.required = true;
+    select.innerHTML = '<option value="">選択してください</option>'
+      + values.map((value) => `<option value="${esc(value)}">${esc(value)}</option>`).join('');
+    select.value = now && values.includes(now) ? now : '';
+  }
+
   function fillSizeOptions(select, product, currentSize = '') {
     if (!select) return;
     const sizes = product?.sizes || [];
@@ -515,13 +535,7 @@
       hint.hidden = !showPrint;
       hint.textContent = showPrint ? (n + ' 件選択中') : '';
     }
-    const wearerReady = !!selectedWearerId && !!catalog.canWrite;
-    const transferBtn = $('#units-batch-transfer');
-    const returnBtn = $('#units-batch-return');
-    if (transferBtn) transferBtn.hidden = !show || !wearerReady || uniformStatusTab !== 'in_use';
-    if (returnBtn) returnBtn.hidden = !show || !wearerReady || (uniformStatusTab !== 'in_use' && uniformStatusTab !== 'unreturned');
-    const barEmpty = !showPrint && (!transferBtn || transferBtn.hidden) && (!returnBtn || returnBtn.hidden);
-    bar.hidden = !show || barEmpty;
+    bar.hidden = !showPrint;
   }
 
   function syncUniformsChrome() {
@@ -550,7 +564,7 @@
   function syncIdcodeSkippedButton() {
     const btn = $('#idcode-skipped-open');
     if (!btn) return;
-    const show = tab === 'uniforms' && !!selectedCustomerId && idcodeSkippedTotal > 0;
+    const show = tab === 'uniforms' && idcodeSkippedTotal > 0;
     btn.hidden = !show;
     btn.textContent = '旧データ未取込（' + idcodeSkippedTotal + '件）';
   }
@@ -614,13 +628,11 @@
       : '<tr><td colspan="8" class="empty">該当する記録はありません。</td></tr>';
   }
 
-  async function loadIdcodeSkipped(query = '') {
-    if (!selectedCustomerId) {
-      idcodeSkippedTotal = 0;
-      syncIdcodeSkippedButton();
-      return { rows: [], total: 0 };
-    }
-    const result = await records('idcode_skipped', query ? { q: query } : {});
+  async function loadIdcodeSkipped(query = '', expectedTicket = null) {
+    const params = new URLSearchParams({ entity: 'idcode_skipped' });
+    if (query) params.set('q', query);
+    const result = await api('/api/rental/records?' + params);
+    if (expectedTicket != null && expectedTicket !== ticket) return result;
     if (!query) idcodeSkippedTotal = Number(result.total || 0);
     syncIdcodeSkippedButton();
     return result;
@@ -639,7 +651,7 @@
 
   async function openIdcodeSkippedDialog() {
     const dlg = $('#idcode-skipped-dialog');
-    if (!dlg || !selectedCustomerId) return;
+    if (!dlg) return;
     const search = $('#idcode-skipped-search');
     if (search) search.value = '';
     const filter = $('#idcode-skipped-customer');
@@ -2446,6 +2458,10 @@
       if (!selectedCustomerId) {
         takeBootHomeSummary(null);
         await loadExchangePending();
+        try { await loadIdcodeSkipped(''); } catch (e) {
+          idcodeSkippedTotal = 0;
+          syncIdcodeSkippedButton();
+        }
         await structureJob;
         return;
       }
@@ -2517,8 +2533,9 @@
       }
       const uniformsSide = tab === 'uniforms'
         ? Promise.all([
-          loadExchangePending(),
-          loadIdcodeSkipped('').catch(() => {
+          loadExchangePending(current),
+          loadIdcodeSkipped('', current).catch(() => {
+            if (current !== ticket) return;
             idcodeSkippedTotal = 0;
             syncIdcodeSkippedButton();
           }),
@@ -3283,6 +3300,8 @@
       actions.innerHTML = '';
       if (tabs) tabs.hidden = true;
       active.innerHTML = '<p class="empty muted">左の一覧から着用者をクリックしてください。</p>';
+      selectedUniformLoanId = null;
+      syncUniformReturnFlags();
       if (issue) { issue.hidden = true; issue.innerHTML = ''; }
       closeIssueNewDialog();
       syncIssueNewButton();
@@ -3335,7 +3354,8 @@
         ? '返却済の制服はありません。'
         : 'いま使っている制服はありません。';
     active.innerHTML = visibleLoans.length
-      ? `<table><thead><tr><th></th>`
+      ? `<table class="barcode-fit-table"><thead><tr><th></th>`
+        + `<th>着用者</th>`
         + sortHeadHtml('uniforms-loan', 'barcode', 'バーコード')
         + sortHeadHtml('uniforms-loan', 'product', '商品')
         + sortHeadHtml('uniforms-loan', 'size', 'サイズ')
@@ -3344,7 +3364,6 @@
         + `<th></th></tr></thead><tbody>`
         + visibleLoans.map((l) => {
           const kind = loanStatusKind(l);
-          const retLabel = l.relation_type === '着用登録' ? '着用解除' : '返却';
           const serviceType = l.contract_service_type || l.issued_snapshot?.contract?.service_type || '';
           const muted = kind === 'unreturned' || kind === 'returned';
           const statusBadge = kind === 'unreturned'
@@ -3352,24 +3371,43 @@
             : kind === 'returned'
               ? (l.unit_status === '廃棄' ? '<span class="badge discarded-badge">廃棄</span>' : '<span class="badge returned-badge">返却済</span>')
               : '';
-          const transferBtn = catalog.canWrite && kind === 'in_use'
-            ? `<button type="button" data-transfer-unit="${l.unit_id}" data-transfer-barcode="${esc(l.barcode)}">異動</button>`
-            : '';
-          return `<tr class="${muted ? 'uniform-row-muted' : ''}">
+          const selected = Number(selectedUniformLoanId) === Number(l.id);
+          return `<tr class="${muted ? 'uniform-row-muted' : ''}${selected ? ' is-selected' : ''}" data-loan-row="${l.id}" tabindex="0">
             <td class="check-cell"><label class="unit-check"><input type="checkbox" data-unit-check value="${l.unit_id}" aria-label="選択"></label></td>
+            <td class="barcode-wearer-name"><button type="button" class="wearer-name-link" data-wearer-detail="${esc(w.id)}">${esc(w.name)}</button></td>
             <td>${esc(l.barcode)}${statusBadge}</td>
             <td class="wrap">${esc(uniformListProductName(l.customer_product_id, l.product_id, l.contract_display_name, l.custom_item_name))}${l.relabel_needed ? '<small>ラベル替え</small>' : ''}${l.branch_no ? '<small>枝番 ' + esc(l.branch_no) + '</small>' : ''}</td>
             <td>${sizeWithBadge(l.size, l.customer_product_id, l.custom_item_key)}${inseamUnderSizeHtml(l.inseam_cm)}</td>
             <td><span class="badge">${esc(serviceType || '—')}</span></td>
             <td>${esc(loanFactoryFlagLabel(l))}</td>
-            <td><button type="button" data-detail-loan="${l.id}">詳細</button>
-              ${catalog.canWrite && kind !== 'returned' ? `<button type="button" data-return-loan="${l.id}">${loanReturnLabel(l)}</button>` : ''}
-              ${transferBtn}
-              <button type="button" data-print-unit="${l.unit_id}">ラベル印刷</button></td>
+            <td><button type="button" data-print-unit="${l.unit_id}">ラベル印刷</button></td>
           </tr>`;
         }).join('') + '</tbody></table>'
       : `<p class="empty muted">${emptyText}</p>`;
+    syncUniformReturnFlags();
     if (issue) { issue.hidden = true; issue.innerHTML = ''; }
+  }
+
+  let selectedUniformLoanId = null;
+
+  function syncUniformReturnFlags() {
+    const box = $('#uniform-return-flags');
+    if (!box) return;
+    const loan = (activeLoans || []).find((item) => Number(item.id) === Number(selectedUniformLoanId));
+    const show = tab === 'uniforms' && !!loan && !!catalog.canWrite;
+    box.hidden = !show;
+    if (!show) return;
+    const kind = loanStatusKind(loan);
+    const unreturnedBtn = $('#uniform-flag-unreturned');
+    const returnedBtn = $('#uniform-flag-returned');
+    if (unreturnedBtn) {
+      unreturnedBtn.disabled = kind !== 'in_use';
+      unreturnedBtn.setAttribute('aria-pressed', kind === 'unreturned' ? 'true' : 'false');
+    }
+    if (returnedBtn) {
+      returnedBtn.disabled = kind !== 'unreturned';
+      returnedBtn.setAttribute('aria-pressed', kind === 'returned' ? 'true' : 'false');
+    }
   }
 
   function rosterContractLines(row) {
@@ -6582,14 +6620,16 @@
     syncExchangePendingPanel();
   }
 
-  async function loadExchangePending() {
+  async function loadExchangePending(expectedTicket = null) {
     syncExchangePendingPanel();
     if (pageMode !== 'uniforms') return;
     const query = selectedCustomerId ? ('?customer_id=' + encodeURIComponent(selectedCustomerId)) : '';
     try {
       const data = await api('/api/rental/exchanges' + query);
+      if (expectedTicket != null && expectedTicket !== ticket) return;
       renderExchangePending(data.rows || []);
     } catch (_) {
+      if (expectedTicket != null && expectedTicket !== ticket) return;
       renderExchangePending([]);
     }
   }
@@ -6628,11 +6668,11 @@
         return;
       }
       body.innerHTML = `<form id="issue-new-form" class="fields">
-          <label>開始日<input name="issued_date" type="date" value="${today()}" required></label>
           <label class="wide">商品・加工<select name="customer_product_id" required>${wearerIssueProductOptions(wearer)}</select></label>
           <p class="wide muted" id="issue-product-service" hidden></p>
           <label>サイズ<select name="size" required></select></label>
-          ${exchangeIssueRow ? `<label>総丈<input name="inseam_cm" value="${esc(exchangeIssueRow.inseam_cm || '')}"></label>` : ''}
+          <label id="issue-inseam-wrap" hidden>総丈<select name="inseam_cm"></select></label>
+          ${exchangeIssueRow ? '' : '<label>枚数<input name="quantity" type="number" min="1" max="999" value="1" required></label>'}
           ${offMasterSizeFieldsHtml()}
           <label class="wide">備考<textarea name="notes" rows="2" maxlength="2000"></textarea></label>
           <div class="wide"><button class="primary" type="submit">登録して渡す</button> <button type="button" id="issue-cancel">閉じる</button></div>
@@ -6648,6 +6688,7 @@
         const h = catalog.handles.find((x) => x.id === hid);
         const p = catalog.products.find((x) => x.id === h?.product_id);
         fillSizeOptions(sizeSelect, p);
+        fillIssueInseamOptions(form, p, exchangeIssueRow && exchangeIssueRow.inseam_cm);
         syncOffMasterSizeFields(form);
         const choice = choices.find((item) => item.id === hid);
         if (choice && choice.serviceText) {
@@ -6675,27 +6716,35 @@
         busy = true;
         $('#issue-form-error').textContent = '';
         try {
+          const quantity = exchangeIssueRow ? 1 : Math.max(1, Number(values.quantity || 1));
           const payload = {
             entity: 'loan', action: 'issue_new', customer_id: cid(),
             wearer_id: selectedWearerId,
             customer_product_id: Number(values.customer_product_id), size: sizePayload.size,
             allow_off_master_size: sizePayload.allow_off_master_size,
-            issued_date: values.issued_date,
+            issued_date: today(),
+            quantity,
             notes: values.notes || ''
           };
+          if (values.inseam_cm) payload.inseam_cm = values.inseam_cm;
           if (exchangeIssueRow) {
             payload.exchange_id = exchangeIssueRow.id;
             payload.inseam_cm = values.inseam_cm || exchangeIssueRow.inseam_cm || '';
             payload.contract_id = exchangeIssueRow.contract_id;
           }
           const result = await api('/api/rental/save', payload);
+          const issued = result.rows && result.rows.length ? result.rows : [result];
           exchangeIssueRow = null;
           closeIssueNewDialog();
-          notice('制服を登録し、渡しました。バーコード：' + result.barcode);
+          notice('制服を登録し、渡しました。バーコード：' + issued.map((item) => item.barcode).join('、'));
           await refresh();
           try {
-            const unit = (await records('units', { id: result.unit_id })).rows[0];
-            if (unit) printUnitLabels([unit]);
+            const units = [];
+            for (const item of issued) {
+              const unit = (await records('units', { id: item.unit_id })).rows[0];
+              if (unit) units.push(unit);
+            }
+            if (units.length) printUnitLabels(units);
           } catch (_) { /* print optional */ }
         } catch (err) {
           $('#issue-form-error').textContent = err.message;
@@ -6814,6 +6863,84 @@
     }
     return candidates;
   }
+  function localDepartmentContractIds(department, siteId) {
+    const customer = editorCustomer();
+    const key = wearerDepartmentNameKey(department);
+    if (!customer || !key) return [];
+    const lib = wearerCompanyLibrary(customer);
+    const draft = lib?.draft;
+    const companyMode = Array.isArray(draft?.company_contracts)
+      || (catalog.common_contracts || []).some((entry) => Number(entry.customer_id) === Number(customer) && String(entry.ref || '').includes(':company:'));
+    const choices = editor.contractChoices || [];
+    if (companyMode) {
+      const dep = (draft?.departments || []).find((d) => wearerDepartmentNameKey(d.name) === key);
+      const wanted = new Set((dep && Array.isArray(dep.contract_ids) ? dep.contract_ids : []).map(String));
+      return choices
+        .filter((k) => wanted.has(wearerCompanyContractKey(k)))
+        .map((k) => Number(k.id))
+        .sort((a, b) => a - b);
+    }
+    const scored = [];
+    for (const entry of catalog.common_contracts || []) {
+      if (Number(entry.customer_id) !== Number(customer)) continue;
+      if (!entry.contract || !entry.contract.active) continue;
+      if (wearerDepartmentNameKey(entry.department) !== key) continue;
+      const nodeId = entry.node_id;
+      let priority = null;
+      if (nodeId == null || nodeId === '') priority = 2;
+      else if (siteId && String(nodeId) === String(siteId)) priority = 0;
+      if (priority == null) continue;
+      const row = choices.find((k) => String(k.source_ref || '') === String(entry.ref) && k.active !== 0 && k.active !== false);
+      if (!row) continue;
+      scored.push({
+        service: entry.contract.service_type || 'レンタル',
+        priority,
+        id: Number(row.id),
+      });
+    }
+    const best = {};
+    scored.forEach((item) => {
+      if (best[item.service] == null || item.priority < best[item.service]) best[item.service] = item.priority;
+    });
+    const ids = [];
+    scored.forEach((item) => {
+      if (item.priority !== best[item.service] || ids.includes(item.id)) return;
+      ids.push(item.id);
+    });
+    return ids.sort((a, b) => a - b);
+  }
+
+  async function lookupDepartmentContractIds(department, siteId) {
+    const customer = editorCustomer();
+    if (!customer || !String(department || '').trim()) return [];
+    try {
+      const result = await records('department_contracts', {
+        customer_id: customer,
+        department,
+        site_id: siteId || '',
+      });
+      if (Array.isArray(result.contract_ids)) return result.contract_ids.map(Number);
+    } catch (_) { /* 画面側の同じ規則で補う */ }
+    return localDepartmentContractIds(department, siteId);
+  }
+
+  async function applyDepartmentContractChecks() {
+    if (!editor || editor.entity !== 'wearer' || editor.row?.id) return;
+    const department = $('[name=department]')?.value || '';
+    const siteId = $('[name=site_id]')?.value || '';
+    const request = (editor.departmentContractTicket || 0) + 1;
+    editor.departmentContractTicket = request;
+    const ids = await lookupDepartmentContractIds(department, siteId);
+    if (!editor || editor.departmentContractTicket !== request) return;
+    const previousAuto = new Set((editor.autoContractIds || []).map(Number));
+    const next = new Set((editor.selectedContracts || []).map(Number));
+    previousAuto.forEach((id) => next.delete(id));
+    ids.forEach((id) => next.add(Number(id)));
+    editor.autoContractIds = ids.map(Number);
+    editor.selectedContracts = [...next];
+    renderWearerContractPicker(editor.contractChoices || []);
+  }
+
   function renderWearerContractPicker(rows, search = '') {
     const box = $('#wearer-contracts');
     if (!box) return;
@@ -6923,6 +7050,7 @@
     if (editor.entity === 'wearer') {
       const siteField = $('[name=site_id]');
       editor.selectedContracts = editor.row?.customer_id === customer ? (editor.row.contract_ids || []) : [];
+      if (!editor.row?.id) editor.autoContractIds = [];
       if (siteField && siteField.tagName === 'SELECT') {
         siteField.innerHTML = '<option value="">拠点未指定</option>' + options(catalog.sites.filter((s) => s.customer_id === customer));
         await loadWearerContracts();
@@ -6930,6 +7058,7 @@
           ? (editor.row.site_id || '')
           : (wearerSiteId && wearerSiteId !== WEARER_UNASSIGNED_SITE ? wearerSiteId : '');
         siteField.value = keptSite;
+        if (!editor.row?.id) await applyDepartmentContractChecks();
       }
     }
     if (editor.entity === 'unit') {
@@ -7110,6 +7239,9 @@
       if (e.target.name === 'service_type') {
         syncContractService();
       }
+      if (e.target.name === 'site_id' && editor.entity === 'wearer' && !editor.row?.id) {
+        applyDepartmentContractChecks().catch(error);
+      }
       if (e.target.name === 'contract_ids') {
         editor.selectedContracts = [...new Set([
           ...(editor.selectedContracts || editor.row?.contract_ids || []).filter((k) => k !== Number(e.target.value)),
@@ -7160,7 +7292,7 @@
       $('#wearer-contract-search')?.focus();
     }
     if (e.target.name === 'department') {
-      loadWearerContracts().catch(error);
+      loadWearerContracts().then(() => applyDepartmentContractChecks()).catch(error);
     }
   });
   $('#edit-form').addEventListener('input', (e) => {
@@ -7377,7 +7509,7 @@
           + (entity === 'units' && !r.loan_id && r.status === '待機'
             ? '<button type="button" id="detail-issue" class="primary">この個体を貸与・着用登録</button>'
             : '')
-          + (entity === 'loans' && !r.returned_date
+          + (entity === 'loans' && !r.returned_date && pageMode !== 'uniforms'
             ? `<button type="button" id="detail-return" class="primary">${r.relation_type === '着用登録' ? '着用登録を解除' : '返却を記録'}</button>`
             : '')
         : '';
@@ -7854,6 +7986,30 @@
     $('#wearer-roster-dialog')?.close();
   });
   $('#loan-return-confirm-no')?.addEventListener('click', () => closeLoanReturnConfirm());
+  $('#uniforms-active')?.addEventListener('click', (event) => {
+    const wearerBtn = event.target.closest('[data-wearer-detail]');
+    if (wearerBtn) {
+      event.preventDefault();
+      openDetail(Number(wearerBtn.getAttribute('data-wearer-detail')), 'wearers').catch(error);
+      return;
+    }
+    if (event.target.closest('[data-unit-check], [data-print-unit], button, input, label, a')) return;
+    const row = event.target.closest('tr[data-loan-row]');
+    if (!row) return;
+    selectedUniformLoanId = Number(row.getAttribute('data-loan-row'));
+    document.querySelectorAll('#uniforms-active tr[data-loan-row]').forEach((tr) => {
+      tr.classList.toggle('is-selected', Number(tr.getAttribute('data-loan-row')) === selectedUniformLoanId);
+    });
+    syncUniformReturnFlags();
+  });
+  $('#uniform-flag-unreturned')?.addEventListener('click', () => {
+    const loan = (activeLoans || []).find((item) => Number(item.id) === Number(selectedUniformLoanId));
+    if (loan && loanStatusKind(loan) === 'in_use') openLoanReturnConfirm(loan);
+  });
+  $('#uniform-flag-returned')?.addEventListener('click', () => {
+    const loan = (activeLoans || []).find((item) => Number(item.id) === Number(selectedUniformLoanId));
+    if (loan && loanStatusKind(loan) === 'unreturned') openLoanReturnConfirm(loan);
+  });
   $('#loan-return-confirm-yes')?.addEventListener('click', () => {
     applyLoanReturnConfirm().catch(error);
   });
