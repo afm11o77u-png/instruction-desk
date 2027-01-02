@@ -669,7 +669,7 @@
     if (search) search.value = '';
     const filter = $('#idcode-skipped-customer');
     if (filter) filter.value = '';
-    await loadIdcodeSkipped('');
+    await loadIdcodeSkipped('', ticket);
     await loadIdcodeSkippedDialog('');
     if (!dlg.open) dlg.showModal();
   }
@@ -6925,7 +6925,7 @@
           <label class="wide">商品・加工<select name="customer_product_id" required>${wearerIssueProductOptions(wearer)}</select></label>
           <p class="wide muted" id="issue-product-service" hidden></p>
           <label>サイズ<select name="size" required></select></label>
-          <label id="issue-inseam-wrap" hidden>総丈<input name="inseam_cm" type="text" inputmode="decimal" list="issue-inseam-options" maxlength="40"><datalist id="issue-inseam-options"></datalist></label>
+          <label id="issue-inseam-wrap" hidden>総丈<input name="inseam_cm" type="text" list="issue-inseam-options" maxlength="40"><datalist id="issue-inseam-options"></datalist></label>
           ${exchangeIssueRow ? '' : '<label>枚数<input name="quantity" type="number" min="1" max="999" value="1" required></label>'}
           ${offMasterSizeFieldsHtml()}
           <label class="wide">備考<textarea name="notes" rows="2" maxlength="2000"></textarea></label>
