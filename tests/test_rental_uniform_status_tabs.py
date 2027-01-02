@@ -20,7 +20,7 @@ HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 CSS = (ROOT / 'rental_management' / 'style.css').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_uniform_status_tabs_dom.js'
-APP_VERSION = '20270101_exchange_pending_btn'
+APP_VERSION = '20270102_tab_load_speed'
 STYLE_VERSION = '20270101_exchange_pending_btn'
 ID_HEADERS = list(idcode.REQUIRED_HEADERS)
 

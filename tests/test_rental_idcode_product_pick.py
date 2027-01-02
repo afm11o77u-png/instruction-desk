@@ -11,7 +11,7 @@ APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_idcode_product_pick.js'
 VERSION = '20261212_idcode_pick_target'
 STYLE_VERSION = '20270101_exchange_pending_btn'
-APP_VERSION = '20270101_exchange_pending_btn'
+APP_VERSION = '20270102_tab_load_speed'
 
 
 def _ensure_jsdom() -> None:
