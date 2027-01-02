@@ -184,6 +184,8 @@
   let barcodeTransferWearers = [];
   let barcodeTransferWearerId = null;
   let barcodeTransferWearerLoans = [];
+  let barcodeTransferWearerSiteId = '';
+  let barcodeTransferWearerDepartment = '';
   let rentalFeesState = null;
   let rentalFeesMonth = '';
   let rentalFeesSiteId = '';
@@ -4922,6 +4924,7 @@
       const rows = $('#transfer-process-rows');
       if (rows && !selectedCustomerId) rows.innerHTML = '';
     }
+    syncTransferKindFrames();
   }
 
   async function refreshTransferProcess(current) {
@@ -5326,6 +5329,15 @@
     }
   }
 
+  function syncTransferKindFrames() {
+    const personnel = $('#personnel-transfer-frame');
+    const product = $('#product-transfer-frame');
+    const process = $('#transfer-process');
+    const panel = $('#barcode-transfer-panel');
+    if (personnel) personnel.hidden = !process || process.hidden;
+    if (product) product.hidden = !panel || panel.hidden;
+  }
+
   function syncBarcodeTransferPanel() {
     const panel = $('#barcode-transfer-panel');
     if (!panel) return;
@@ -5335,6 +5347,7 @@
       closeBarcodeTransferWearerPop();
       closeBarcodeTransferWearerDialog();
     }
+    syncTransferKindFrames();
   }
 
   function resetBarcodeTransferLookup() {
@@ -5440,6 +5453,15 @@
     return loanStatusKind(loan) === 'in_use';
   }
 
+  function resetBarcodeTransferWearerFilters() {
+    barcodeTransferWearerSiteId = '';
+    barcodeTransferWearerDepartment = '';
+    const siteSelect = $('#barcode-transfer-wearer-site');
+    const departmentSelect = $('#barcode-transfer-wearer-department');
+    if (siteSelect) siteSelect.value = '';
+    if (departmentSelect) departmentSelect.value = '';
+  }
+
   function resetBarcodeTransferWearerPicker() {
     barcodeTransferWearerId = null;
     barcodeTransferWearerLoans = [];
@@ -5450,6 +5472,7 @@
     }
     const search = $('#barcode-transfer-wearer-search');
     if (search) search.value = '';
+    resetBarcodeTransferWearerFilters();
     closeBarcodeTransferWearerPop();
     closeBarcodeTransferWearerDialog();
   }
@@ -5477,20 +5500,100 @@
     return barcodeTransferWearers;
   }
 
+  function barcodeTransferWearerSiteKey(wearer) {
+    return String(wearer?.site_id || '');
+  }
+
+  function barcodeTransferWearerSiteName(wearer) {
+    if (!wearer) return '';
+    const named = String(wearer.site_name || '').replace('（仮）', '').trim();
+    if (named) return named;
+    const siteId = barcodeTransferWearerSiteKey(wearer);
+    if (!siteId) return '';
+    const fromProcess = (transferProcessState?.sites || []).find((item) => String(item.id) === siteId);
+    if (fromProcess) return String(fromProcess.name || '').replace('（仮）', '');
+    const fromCatalog = (catalog.sites || []).find((item) => String(item.id) === siteId);
+    return fromCatalog ? String(fromCatalog.name || '').replace('（仮）', '') : siteId;
+  }
+
+  function barcodeTransferWearerDepartmentName(wearer) {
+    return String(wearer?.department || '').trim();
+  }
+
+  function barcodeTransferWearerMatchesSite(wearer, siteId) {
+    if (!siteId) return true;
+    return barcodeTransferWearerSiteKey(wearer) === String(siteId);
+  }
+
+  function barcodeTransferWearerMatchesDepartment(wearer, department) {
+    if (!department) return true;
+    return barcodeTransferWearerDepartmentName(wearer) === String(department);
+  }
+
+  function fillBarcodeTransferWearerSiteOptions() {
+    const select = $('#barcode-transfer-wearer-site');
+    if (!select) return;
+    const seen = new Set();
+    const choices = [];
+    barcodeTransferWearers.forEach((wearer) => {
+      const siteId = barcodeTransferWearerSiteKey(wearer);
+      if (!siteId || seen.has(siteId)) return;
+      seen.add(siteId);
+      choices.push({ id: siteId, name: barcodeTransferWearerSiteName(wearer) || siteId });
+    });
+    const current = barcodeTransferWearerSiteId;
+    select.innerHTML = '<option value="">すべて</option>'
+      + choices.map((choice) => '<option value="' + esc(choice.id) + '">' + esc(choice.name) + '</option>').join('');
+    select.value = current && seen.has(current) ? current : '';
+    barcodeTransferWearerSiteId = select.value;
+  }
+
+  function fillBarcodeTransferWearerDepartmentOptions() {
+    const select = $('#barcode-transfer-wearer-department');
+    if (!select) return;
+    const seen = new Set();
+    const choices = [];
+    barcodeTransferWearers.forEach((wearer) => {
+      if (!barcodeTransferWearerMatchesSite(wearer, barcodeTransferWearerSiteId)) return;
+      const department = barcodeTransferWearerDepartmentName(wearer);
+      if (!department || seen.has(department)) return;
+      seen.add(department);
+      choices.push(department);
+    });
+    const current = barcodeTransferWearerDepartment;
+    select.innerHTML = '<option value="">すべて</option>'
+      + choices.map((name) => '<option value="' + esc(name) + '">' + esc(name) + '</option>').join('');
+    select.value = current && seen.has(current) ? current : '';
+    barcodeTransferWearerDepartment = select.value;
+  }
+
   function fillBarcodeTransferWearerOptions(term) {
     const box = $('#barcode-transfer-wearer-options');
     if (!box) return;
     const q = normalize(term || '');
     const choices = barcodeTransferWearers.filter((wearer) => (
-      !q || normalize((wearer.name || '') + ' ' + (wearer.employee_code || '')).includes(q)
+      barcodeTransferWearerMatchesSite(wearer, barcodeTransferWearerSiteId)
+      && barcodeTransferWearerMatchesDepartment(wearer, barcodeTransferWearerDepartment)
+      && (!q || normalize((wearer.name || '') + ' ' + (wearer.employee_code || '')).includes(q))
     ));
     box.innerHTML = choices.length
-      ? choices.map((wearer) => (
-        '<div role="option" data-barcode-transfer-wearer="' + esc(String(wearer.id)) + '"'
-        + (Number(wearer.id) === Number(barcodeTransferWearerId) ? ' aria-selected="true"' : '')
-        + '>' + esc(wearer.name || '') + '</div>'
-      )).join('')
+      ? choices.map((wearer) => {
+        const meta = [barcodeTransferWearerSiteName(wearer), barcodeTransferWearerDepartmentName(wearer)]
+          .filter(Boolean)
+          .join(' ・ ');
+        return '<div role="option" data-barcode-transfer-wearer="' + esc(String(wearer.id)) + '"'
+          + (Number(wearer.id) === Number(barcodeTransferWearerId) ? ' aria-selected="true"' : '')
+          + '><span class="barcode-transfer-wearer-name">' + esc(wearer.name || '') + '</span>'
+          + (meta ? '<small>' + esc(meta) + '</small>' : '')
+          + '</div>';
+      }).join('')
       : '<div class="customer-no-match" role="status">一致する候補がありません</div>';
+  }
+
+  function refreshBarcodeTransferWearerChoices() {
+    fillBarcodeTransferWearerSiteOptions();
+    fillBarcodeTransferWearerDepartmentOptions();
+    fillBarcodeTransferWearerOptions($('#barcode-transfer-wearer-search')?.value || '');
   }
 
   async function openBarcodeTransferWearerPop() {
@@ -5505,7 +5608,8 @@
     pop.hidden = false;
     btn.setAttribute('aria-expanded', 'true');
     if (search) search.value = '';
-    fillBarcodeTransferWearerOptions('');
+    resetBarcodeTransferWearerFilters();
+    refreshBarcodeTransferWearerChoices();
     search?.focus();
   }
 
@@ -7884,6 +7988,16 @@
   });
   $('#barcode-transfer-wearer-search')?.addEventListener('input', (e) => {
     fillBarcodeTransferWearerOptions(e.target.value);
+  });
+  $('#barcode-transfer-wearer-site')?.addEventListener('change', (e) => {
+    barcodeTransferWearerSiteId = String(e.target.value || '');
+    barcodeTransferWearerDepartment = '';
+    fillBarcodeTransferWearerDepartmentOptions();
+    fillBarcodeTransferWearerOptions($('#barcode-transfer-wearer-search')?.value || '');
+  });
+  $('#barcode-transfer-wearer-department')?.addEventListener('change', (e) => {
+    barcodeTransferWearerDepartment = String(e.target.value || '');
+    fillBarcodeTransferWearerOptions($('#barcode-transfer-wearer-search')?.value || '');
   });
   $('#barcode-transfer-wearer-options')?.addEventListener('click', (e) => {
     const opt = e.target.closest('[data-barcode-transfer-wearer]');

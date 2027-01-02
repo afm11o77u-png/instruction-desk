@@ -182,8 +182,8 @@ function pressEscape(page) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_exchange_pending_btn'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_exchange_pending_btn'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_transfer_frames'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_transfer_frames'))
   assert.ok(HTML_RAW.includes('id="transfer-process"'))
   assert.ok(HTML_RAW.includes('異動処理'))
   const processAt = HTML_RAW.indexOf('id="transfer-process"')
