@@ -78,15 +78,15 @@ class InboundScopeSettingTest(unittest.TestCase):
         self.desk_conn.close()
         self.temp.cleanup()
 
-    def save_unit(self, barcode='UNIT001', department='営業'):
+    def save_unit(self, barcode='UNIT001', department='営業', site_id='site1', employee_code='EMP01'):
         contract = rental.save(self.rental, self.data, self.owner, dict(
             entity='contract', customer_id=1, name='通常契約', kind='個人レンタル',
             start_date='2026-01-01', end_date='', active=True, service_type='レンタル',
             lines=[dict(customer_product_id=10, quantity=3)],
         ))['id']
         wearer = rental.save(self.rental, self.data, self.owner, dict(
-            entity='wearer', customer_id=1, employee_code='EMP01', name='着用者A',
-            status='在籍', contract_id=contract, site_id='site1', department=department,
+            entity='wearer', customer_id=1, employee_code=employee_code, name='着用者A',
+            status='在籍', contract_id=contract, site_id=site_id, department=department,
         ))['id']
         unit = rental.save(self.rental, self.data, self.owner, dict(
             entity='unit', customer_id=1, barcode=barcode, customer_product_id=10, size='M', status='待機',
@@ -174,12 +174,10 @@ class InboundScopeSettingTest(unittest.TestCase):
         selected = cleaning_sort.select_inbound_customer(self.sort, self.floor, 1, self.stock, self.desk_conn)
         self.assertEqual(selected['inbound_scope_level'], 'site')
         self.assertEqual(selected['inbound_scope_locked'], 'site')
-        with self.assertRaises(ValueError) as missing_site:
-            self.record(barcode)
-        self.assertEqual(str(missing_site.exception), cleaning_sort.NEED_INBOUND_SITE)
-        with self.assertRaises(ValueError) as locked:
-            cleaning_sort.clear_inbound_site(self.sort, self.floor, self.stock, self.desk_conn)
-        self.assertIn('拠点が選ばれていません', str(locked.exception))
+        recorded_without_pick = self.record(barcode)
+        self.assertEqual(recorded_without_pick['scope_level'], 'site')
+        cleaning_sort.cancel(self.sort, self.floor, recorded_without_pick['id'])
+        cleaning_sort.select_inbound_customer(self.sort, self.floor, 1, self.stock, self.desk_conn)
         cleaning_sort.select_inbound_site(self.sort, self.floor, 'site1', self.stock, self.desk_conn)
         with self.assertRaises(ValueError) as clear_site:
             cleaning_sort.clear_inbound_site(self.sort, self.floor, self.stock, self.desk_conn)
@@ -199,9 +197,11 @@ class InboundScopeSettingTest(unittest.TestCase):
         cleaning_sort.select_inbound_site(self.sort, self.floor, 'site1', self.stock, self.desk_conn)
         state = cleaning_sort.inbound_customer_state(self.sort, self.floor, self.stock, self.desk_conn)
         self.assertEqual(state['inbound_scope_level'], 'department')
-        with self.assertRaises(ValueError) as missing:
-            self.record(barcode)
-        self.assertEqual(str(missing.exception), cleaning_sort.NEED_INBOUND_DEPARTMENT)
+        recorded_without_department = self.record(barcode)
+        self.assertEqual(recorded_without_department['scope_level'], 'department')
+        cleaning_sort.cancel(self.sort, self.floor, recorded_without_department['id'])
+        cleaning_sort.select_inbound_customer(self.sort, self.floor, 1, self.stock, self.desk_conn)
+        cleaning_sort.select_inbound_site(self.sort, self.floor, 'site1', self.stock, self.desk_conn)
         cleaning_sort.select_inbound_department(self.sort, self.floor, '営業', self.stock, self.desk_conn, self.rental)
         with self.assertRaises(ValueError) as clear_department:
             cleaning_sort.clear_inbound_department(self.sort, self.floor, self.stock, self.desk_conn)
@@ -229,8 +229,41 @@ class InboundScopeSettingTest(unittest.TestCase):
                 (barcode,),
             ).fetchone()
         self.assertEqual(row[0], 'customer')
-        with self.assertRaises(ValueError):
-            self.record(barcode)
+        duplicate = self.record(barcode)
+        self.assertTrue(duplicate['duplicate'])
+        with sqlite3.connect(self.sort) as conn:
+            again = conn.execute(
+                "SELECT scope_level FROM records WHERE barcode=? AND direction='入荷' AND cancelled=0",
+                (barcode,),
+            ).fetchone()
+        self.assertEqual(again[0], 'customer')
+
+    def test_department_setting_falls_back_when_item_has_no_department(self):
+        barcode = self.save_unit(department='')
+        self.set_scope(1, 'department')
+        cleaning_sort.select_inbound_customer(self.sort, self.floor, 1, self.stock, self.desk_conn)
+        recorded = self.record(barcode)
+        self.assertEqual(recorded['scope_level'], 'site')
+        self.assertEqual(recorded['inbound_scope_locked'], 'department')
+
+    def test_site_or_department_setting_falls_back_when_item_has_no_site(self):
+        no_site = self.save_unit(barcode='UNITNOSITE', site_id='', department='', employee_code='EMP02')
+        self.set_scope(1, 'site')
+        cleaning_sort.select_inbound_customer(self.sort, self.floor, 1, self.stock, self.desk_conn)
+        recorded = self.record(no_site)
+        self.assertEqual(recorded['scope_level'], 'customer')
+        cleaning_sort.cancel(self.sort, self.floor, recorded['id'])
+        cleaning_sort.clear_inbound_customer(self.sort, self.floor)
+        self.set_scope(1, 'department')
+        recorded = self.record(no_site)
+        self.assertEqual(recorded['scope_level'], 'customer')
+        cleaning_sort.select_inbound_site(self.sort, self.floor, 'site1', self.stock, self.desk_conn)
+        with_site = self.save_unit(barcode='UNITWITHSITE', employee_code='EMP03')
+        with self.assertRaises(ValueError) as mismatch:
+            self.record(no_site)
+        self.assertEqual(str(mismatch.exception), cleaning_sort.RANGE_MISMATCH)
+        site_recorded = self.record(with_site)
+        self.assertEqual(site_recorded['scope_level'], 'department')
 
 
 if __name__ == '__main__':

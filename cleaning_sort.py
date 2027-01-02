@@ -54,8 +54,6 @@ EXCHANGE_PAGES = ('入荷', '出荷')
 SCOPE_LEVELS = ('customer', 'site', 'department')
 INBOUND_SCOPE_SETTINGS = ('site', 'department')
 LOCKED_INBOUND_SCOPE = 'この顧客の入荷の仕分けは変更できません。'
-NEED_INBOUND_SITE = '拠点を選んでください。'
-NEED_INBOUND_DEPARTMENT = '部署を選んでください。'
 CONFIRMED_CANCEL = '確定済みの記録は取り消せません。'
 FACTORY_FLAG_STATES = (
     '工場入荷',
@@ -857,12 +855,13 @@ def _fill_scope_from_found(scope, found, site=None, setting=''):
     if customer_id is None:
         return scope
     if setting in INBOUND_SCOPE_SETTINGS:
+        level = _effective_inbound_level(setting, found, site)
         scope['level'] = setting
         scope['customer_id'] = customer_id
         scope['customer_name'] = _text(found.get('customer_name'))
-        scope['site_id'] = site['id'] if site else ''
-        scope['site_name'] = site['name'] if site else ''
-        scope['department'] = _text(found.get('department')) if setting == 'department' else ''
+        scope['site_id'] = site['id'] if site and level in ('site', 'department') else ''
+        scope['site_name'] = site['name'] if site and level in ('site', 'department') else ''
+        scope['department'] = _text(found.get('department')) if level == 'department' else ''
         scope['locked'] = setting
         return scope
     scope['level'] = 'site' if site else 'customer'
@@ -1195,15 +1194,44 @@ def _with_inbound_lock(state, desk):
     return next_state
 
 
+def _effective_inbound_level(setting, found, site=None):
+    site_id = _text((site or {}).get('id')) or _text((found or {}).get('site_id'))
+    department = _text((found or {}).get('department'))
+    if setting == 'department':
+        if site_id and department:
+            return 'department'
+        if site_id:
+            return 'site'
+        return 'customer'
+    if setting == 'site':
+        return 'site' if site_id else 'customer'
+    return ''
+
+
+def _assert_locked_inbound_item(found, scope, setting):
+    if not setting:
+        return
+    customer_id = _int_or_none((found or {}).get('customer_id'))
+    if customer_id is None:
+        raise ValueError(NEED_CUSTOMER)
+    baseline_id = _int_or_none((scope or {}).get('customer_id'))
+    if baseline_id is not None and customer_id != baseline_id:
+        raise ValueError(RANGE_MISMATCH)
+    selected_site = _text((scope or {}).get('site_id'))
+    selected_department = _text((scope or {}).get('department'))
+    site_id = _text((found or {}).get('site_id'))
+    department = _text((found or {}).get('department'))
+    if selected_site and site_id != selected_site:
+        raise ValueError(RANGE_MISMATCH)
+    if selected_department and (site_id != selected_site or department != selected_department):
+        raise ValueError(RANGE_MISMATCH)
+
+
 def _assert_locked_inbound_ready(scope, setting):
     if not setting:
         return
     if (scope or {}).get('level') != setting:
         raise ValueError(LOCKED_INBOUND_SCOPE)
-    if not _text((scope or {}).get('site_id')):
-        raise ValueError(NEED_INBOUND_SITE)
-    if setting == 'department' and not _text((scope or {}).get('department')):
-        raise ValueError(NEED_INBOUND_DEPARTMENT)
 
 
 def _reject_locked_inbound_change(desk, customer_id, allowed=''):
@@ -2393,20 +2421,29 @@ def _record_inbound(path, user, found, now=None, stock_path=None, desk=None):
                 inbound_customer = _read_inbound_customer(conn, user_id)
                 inbound_customer['locked'] = setting
                 _assert_locked_inbound_ready(inbound_customer, setting)
-            _assert_inbound_customer(found, inbound_customer)
+                _assert_locked_inbound_item(found, inbound_customer, setting)
+            else:
+                _assert_inbound_customer(found, inbound_customer)
         _assert_inbound_category(found, inbound_customer)
         existing = _open_duplicate(conn, found['barcode'], '入荷')
         if existing:
             payload = _duplicate_payload(conn, existing, group, _with_inbound_lock(inbound_customer, desk))
             conn.execute('COMMIT')
             return payload
-        site = _selectable_site(desk, user, found.get('customer_id'), found.get('site_id')) if undecided else None
-        if undecided and setting:
-            if not site:
-                raise ValueError(NEED_INBOUND_SITE)
-            if setting == 'department' and not _text(found.get('department')):
-                raise ValueError(NEED_INBOUND_DEPARTMENT)
-        record_level = setting if setting else _inbound_record_level(inbound_customer, site)
+        site = None
+        if undecided:
+            site = _selectable_site(desk, user, found.get('customer_id'), found.get('site_id'))
+        elif _text(inbound_customer.get('site_id')):
+            site = dict(
+                id=_text(inbound_customer.get('site_id')),
+                name=_text(inbound_customer.get('site_name')),
+            )
+        elif setting:
+            site = _selectable_site(desk, user, found.get('customer_id'), found.get('site_id'))
+        if setting:
+            record_level = _effective_inbound_level(setting, found, site)
+        else:
+            record_level = _inbound_record_level(inbound_customer, site)
         try:
             row = _insert_record(
                 conn,
