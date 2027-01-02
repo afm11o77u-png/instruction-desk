@@ -126,7 +126,7 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/barcode-product-info.js?v=20270101_product_info'))
+  assert.ok(HTML_RAW.includes('/barcode-product-info.js?v=20270102_product_info_cache'))
   assert.ok(HTML_RAW.includes('/barcode-product-info.css?v=20270101_product_info'))
   const page = await boot()
   const open = page.$('#barcode-product-open')
