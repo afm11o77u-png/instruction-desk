@@ -7,6 +7,8 @@ import base64
 import csv
 import io
 import json
+import math
+import re
 import sqlite3
 
 DIRECTIONS = ('入荷', '出荷')
@@ -307,6 +309,7 @@ def initialize(path, rental_path=None, inbound_path=None):
         _upgrade_deleted_records(c)
         _upgrade_scan_undo(c)
         _upgrade_delivery_flags(c, rental_path)
+        _upgrade_slip_overrides(c)
         _upgrade_exchanges(c)
         _upgrade_confirmations(c)
         _upgrade_outbound_batch(c)
@@ -1062,6 +1065,25 @@ def _scan_undo_ready(conn):
         'deleted_records_action_customer',
     }
     return needed <= indexes
+
+
+def _upgrade_slip_overrides(conn):
+    conn.execute(
+        '''CREATE TABLE IF NOT EXISTS delivery_slip_overrides(
+          delivery_date TEXT NOT NULL,
+          customer_id INTEGER NOT NULL,
+          scope_level TEXT NOT NULL,
+          site_id TEXT NOT NULL DEFAULT '',
+          department TEXT NOT NULL DEFAULT '',
+          format TEXT NOT NULL,
+          lines_json TEXT NOT NULL DEFAULT '[]',
+          note TEXT NOT NULL DEFAULT '',
+          updated_at TEXT NOT NULL,
+          user_id INTEGER,
+          user_name TEXT NOT NULL DEFAULT '',
+          PRIMARY KEY(delivery_date, customer_id, scope_level, site_id, department, format)
+        )'''
+    )
 
 
 def _upgrade_delivery_flags(conn, rental_path=None):
@@ -4709,12 +4731,26 @@ def _flag_for_confirmation(conn, confirmation, rental_path=None, site_id=''):
     return _flag_for_site(conn, ident, site_id, rental_path, code)
 
 
-def _slip_allowed_for_user(user, flag_row):
+def _slip_factory_of(flag_row):
     if not flag_row:
+        return OWN_BRANCH_FACTORY
+    return responsible_factory(flag_row['factory_auth_code'])
+
+
+def _slip_copy_flag_of(flag_row):
+    if not flag_row:
+        return 0
+    return 1 if int(flag_row['copy_flag'] or 0) == 1 else 0
+
+
+def _slip_visible_for_user(user, flag_row):
+    return _slip_factory_of(flag_row) == factory_auth_of(user)
+
+
+def _slip_allowed_for_user(user, flag_row):
+    if not _slip_visible_for_user(user, flag_row):
         return False
-    if int(flag_row['copy_flag'] or 0) != 1:
-        return False
-    return responsible_factory(flag_row['factory_auth_code']) == factory_auth_of(user)
+    return _slip_copy_flag_of(flag_row) == 1
 
 
 def _confirmation_sites(conn, confirmation_id):
@@ -4955,6 +4991,23 @@ def _unit_price_for_slip_item(catalog, customer_id, item):
     return int(fee)
 
 
+def _receipt_lines(records, rental_path, stock_path, desk):
+    named = _rows_with_display_names(records, rental_path, stock_path, desk) if records else []
+    grouped = []
+    seen = {}
+    for row in named:
+        name = _text(row.get('product_name'))
+        if name not in seen:
+            seen[name] = dict(product_name=name, inbound_count=0, outbound_count=0)
+            grouped.append(seen[name])
+        direction = _text(row.get('direction'))
+        if direction == '入荷':
+            seen[name]['inbound_count'] += 1
+        elif direction == '出荷':
+            seen[name]['outbound_count'] += 1
+    return grouped
+
+
 def _slip_lines(records, rental_path, stock_path, desk, customer_id):
     outbound = [row for row in records if _record_text(row, 'direction') == '出荷']
     named = _rows_with_display_names(outbound, rental_path, stock_path, desk) if outbound else []
@@ -4988,17 +5041,18 @@ def _slip_lines(records, rental_path, stock_path, desk, customer_id):
 
 
 def _detail_rows_from_records(records, rental_path, stock_path, desk):
-    named = _rows_with_display_names(records, rental_path, stock_path, desk)
+    outbound = [row for row in records if _record_text(row, 'direction') == '出荷']
+    named = _rows_with_display_names(outbound, rental_path, stock_path, desk) if outbound else []
     rows = []
     for row in named:
         rows.append(
             dict(
                 barcode=_text(row.get('barcode')),
+                site_name=_text(row.get('site_name')),
                 department=_text(row.get('department')),
                 wearer_name=_text(row.get('wearer_name')),
                 product_name=_text(row.get('product_name')),
                 size=_text(row.get('size')),
-                direction=_text(row.get('direction')),
             )
         )
     return rows
@@ -5092,6 +5146,7 @@ def _slip_payload(unit, rental_path, stock_path, desk, include_rows=False):
         records, rental_path, stock_path, desk, unit['customer_id']
     )
     outbound_count = sum(1 for row in records if _record_text(row, 'direction') == '出荷')
+    inbound_count = sum(1 for row in records if _record_text(row, 'direction') == '入荷')
     payload = dict(
         confirmation_id=unit['confirmation_id'],
         confirmation_ids=list(unit['confirmation_ids']),
@@ -5110,12 +5165,15 @@ def _slip_payload(unit, rental_path, stock_path, desk, include_rows=False):
         scope_level=unit['scope_level'],
         delivery_date=unit['delivery_date'],
         outbound_count=outbound_count,
+        inbound_count=inbound_count,
         address=_slip_address(desk, stock_path, unit['customer_id'], unit['site_id'], unit['scope_level']),
         customer_code=_slip_code(stock_path, unit['customer_id']),
         vehicle_no=_slip_vehicle(desk, unit['customer_id'], unit['site_id'], unit['scope_level']),
         lines=lines,
+        receipt_lines=_receipt_lines(records, rental_path, stock_path, desk),
         quantity_total=quantity_total,
         amount_total=amount_total,
+        copy_flag=1 if int(unit.get('copy_flag') or 0) == 1 else 0,
         slip_key=':'.join((
             str(unit['customer_id'] or ''),
             unit['scope_level'],
@@ -5129,7 +5187,17 @@ def _slip_payload(unit, rental_path, stock_path, desk, include_rows=False):
     return payload
 
 
-def _visible_slip_units(conn, user, day, rental_path):
+def _slip_group_id(unit):
+    return _slip_unit_key(
+        unit['customer_id'],
+        unit['scope_level'],
+        unit['site_id'],
+        unit['department'],
+        unit['mixed_sites'],
+    )
+
+
+def _visible_slip_units(conn, user, day, rental_path, copy_only=False):
     rows = conn.execute(
         'SELECT id, customer_id, customer_name, delivery_date, outbound_count, customer_code '
         'FROM confirmations WHERE delivery_date=? ORDER BY id',
@@ -5140,28 +5208,237 @@ def _visible_slip_units(conn, user, day, rental_path):
         records = _confirmation_records(conn, row['id'])
         for unit in _units_from_confirmation(row, records):
             flag_row = _flag_for_confirmation(conn, row, rental_path, unit['site_id'])
-            if not _slip_allowed_for_user(user, flag_row):
+            allowed = _slip_allowed_for_user(user, flag_row) if copy_only else _slip_visible_for_user(user, flag_row)
+            if not allowed:
                 continue
+            unit['copy_flag'] = _slip_copy_flag_of(flag_row)
             units.append(unit)
     return _merge_slip_units(units)
 
 
-def delivery_slips(path, user, delivery_date=None, rental_path=None, desk=None, stock_path=None):
+SLIP_OVERRIDE_FORMATS = ('receipt', 'copy')
+SLIP_NOTE_LIMIT = 200
+SLIP_LINE_LIMIT = 200
+SLIP_COUNT_LIMIT = 999999
+SLIP_PRICE_LIMIT = 9999999
+SLIP_NAME_LIMIT = 80
+
+
+def _slip_override_parts(unit_or_payload):
+    scope = _text(unit_or_payload.get('scope_level') if isinstance(unit_or_payload, dict) else unit_or_payload['scope_level'])
+    if scope not in SCOPE_LEVELS:
+        scope = 'customer'
+    customer_id = _int_or_none(unit_or_payload.get('customer_id') if isinstance(unit_or_payload, dict) else unit_or_payload['customer_id'])
+    site_id = _text(unit_or_payload.get('site_id') if isinstance(unit_or_payload, dict) else unit_or_payload['site_id'])
+    department = _text(unit_or_payload.get('department') if isinstance(unit_or_payload, dict) else unit_or_payload['department'])
+    if scope == 'customer':
+        site_id = ''
+        department = ''
+    elif scope == 'site':
+        department = ''
+    return dict(
+        delivery_date=_text(unit_or_payload.get('delivery_date') if isinstance(unit_or_payload, dict) else unit_or_payload['delivery_date']),
+        customer_id=customer_id,
+        scope_level=scope,
+        site_id=site_id,
+        department=department,
+    )
+
+
+def _slip_override_row(conn, parts, format_name):
+    if parts['customer_id'] is None:
+        return None
+    return conn.execute(
+        'SELECT lines_json, note FROM delivery_slip_overrides '
+        'WHERE delivery_date=? AND customer_id=? AND scope_level=? AND site_id=? AND department=? AND format=?',
+        (
+            parts['delivery_date'],
+            parts['customer_id'],
+            parts['scope_level'],
+            parts['site_id'],
+            parts['department'],
+            format_name,
+        ),
+    ).fetchone()
+
+
+def _strict_nonneg_int(value, label):
+    if isinstance(value, bool) or value is None or value == '':
+        raise ValueError(label + 'を確認してください。')
+    if isinstance(value, int):
+        number = value
+    elif isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            raise ValueError(label + 'を確認してください。')
+        number = int(value)
+    elif isinstance(value, str) and re.fullmatch(r'0|[1-9]\d*', value.strip()):
+        number = int(value.strip())
+    else:
+        raise ValueError(label + 'を確認してください。')
+    if number < 0 or number > SLIP_COUNT_LIMIT:
+        raise ValueError(label + 'を確認してください。')
+    return number
+
+
+def _strict_nonneg_price(value):
+    if isinstance(value, bool) or value is None or value == '':
+        raise ValueError('単価を確認してください。')
+    if isinstance(value, (int, float)):
+        try:
+            number = float(value)
+        except OverflowError:
+            raise ValueError('単価を確認してください。')
+    elif isinstance(value, str):
+        try:
+            number = float(value.strip())
+        except (OverflowError, ValueError):
+            raise ValueError('単価を確認してください。')
+    else:
+        raise ValueError('単価を確認してください。')
+    if not math.isfinite(number) or number < 0 or number > SLIP_PRICE_LIMIT:
+        raise ValueError('単価を確認してください。')
+    if number.is_integer():
+        return int(number)
+    return number
+
+
+def _parse_override_lines(items, format_name):
+    if not isinstance(items, list):
+        raise ValueError('明細を確認してください。')
+    if len(items) > SLIP_LINE_LIMIT:
+        raise ValueError('明細の行数を確認してください。')
+    lines = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError('明細を確認してください。')
+        name = _text(item.get('product_name'))
+        if not name or len(name) > SLIP_NAME_LIMIT:
+            raise ValueError('品名を確認してください。')
+        if format_name == 'receipt':
+            lines.append(dict(
+                product_name=name,
+                inbound_count=_strict_nonneg_int(item.get('inbound_count'), '預り数'),
+                outbound_count=_strict_nonneg_int(item.get('outbound_count'), '納品数'),
+            ))
+        else:
+            quantity = _strict_nonneg_int(item.get('quantity'), '数量')
+            price = _strict_nonneg_price(item.get('unit_price'))
+            lines.append(dict(
+                product_name=name,
+                quantity=quantity,
+                unit_price=price,
+                amount=quantity * price,
+            ))
+    return lines
+
+
+def _load_override_lines(raw, format_name):
+    try:
+        items = json.loads(raw or '[]')
+        return _parse_override_lines(items, format_name)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return None
+
+
+def _apply_slip_override(conn, payload, format_name):
+    parts = _slip_override_parts(payload)
+    row = _slip_override_row(conn, parts, format_name)
+    payload['edited'] = bool(row)
+    payload['note'] = _text(row['note']) if row else ''
+    if not row:
+        return payload
+    lines = _load_override_lines(row['lines_json'], format_name)
+    if lines is None:
+        payload['edited'] = False
+        payload['note'] = ''
+        return payload
+    if format_name == 'receipt':
+        payload['receipt_lines'] = lines
+    else:
+        payload['lines'] = lines
+        payload['quantity_total'] = sum(item['quantity'] for item in lines)
+        payload['amount_total'] = sum(item['amount'] for item in lines)
+    return payload
+
+
+def _day_slip_lists(conn, user, day, rental_path, stock_path, desk):
+    visible_units = _visible_slip_units(conn, user, day, rental_path)
+    copy_units = _visible_slip_units(conn, user, day, rental_path, copy_only=True)
+    copy_keys = {_slip_group_id(unit) for unit in copy_units}
+    visible = []
+    for unit in visible_units:
+        payload = _slip_payload(unit, rental_path, stock_path, desk)
+        payload['copy_flag'] = 1 if _slip_group_id(unit) in copy_keys else 0
+        _apply_slip_override(conn, payload, 'receipt')
+        copy_override = _slip_override_row(conn, _slip_override_parts(payload), 'copy')
+        payload['copy_edited'] = bool(copy_override)
+        payload['receipt_edited'] = bool(payload.get('edited'))
+        visible.append(payload)
+    copy_rows = []
+    for unit in copy_units:
+        payload = _slip_payload(unit, rental_path, stock_path, desk)
+        payload['copy_flag'] = 1
+        _apply_slip_override(conn, payload, 'copy')
+        payload['copy_edited'] = bool(payload.get('edited'))
+        copy_rows.append(payload)
+    return visible, copy_rows
+
+
+def _slip_matches_search(payload, customer_name, site_name, department):
+    if customer_name and customer_name not in _text(payload.get('customer_name')) and customer_name not in _text(payload.get('party_name')):
+        return False
+    if site_name and site_name not in _text(payload.get('site_name')):
+        return False
+    if department and department not in _text(payload.get('department')):
+        return False
+    return True
+
+
+def delivery_slips(path, user, delivery_date=None, rental_path=None, desk=None, stock_path=None, date_from=None, date_to=None, customer_name='', site_name='', department=''):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
-    day = _today() if delivery_date in (None, '') else _parse_record_date(delivery_date)
+    search = date_from not in (None, '') or date_to not in (None, '')
     with closing(_connect(path)) as conn:
         _upgrade_delivery_flags(conn, rental_path)
+        _upgrade_slip_overrides(conn)
         _attach_flag_customer_ids(conn, rental_path)
         conn.commit()
-        visible = [
-            _slip_payload(unit, rental_path, stock_path, desk)
-            for unit in _visible_slip_units(conn, user, day, rental_path)
-        ]
+        if search:
+            start = _parse_record_date(date_from or date_to)
+            end = _parse_record_date(date_to or date_from)
+            if start > end:
+                raise ValueError(INVALID_DATE)
+            days = [
+                _text(row['delivery_date'])
+                for row in conn.execute(
+                    'SELECT DISTINCT delivery_date FROM confirmations WHERE delivery_date>=? AND delivery_date<=? ORDER BY delivery_date',
+                    (start, end),
+                )
+            ]
+            customer_q = _text(customer_name)
+            site_q = _text(site_name)
+            dept_q = _text(department)
+            rows = []
+            copy_rows = []
+            for day in days:
+                visible, copies = _day_slip_lists(conn, user, day, rental_path, stock_path, desk)
+                rows.extend(item for item in visible if _slip_matches_search(item, customer_q, site_q, dept_q))
+                copy_rows.extend(item for item in copies if _slip_matches_search(item, customer_q, site_q, dept_q))
+            return dict(
+                delivery_date='',
+                date_from=start,
+                date_to=end,
+                today=_today(),
+                rows=rows,
+                copy_rows=copy_rows,
+            )
+        day = _today() if delivery_date in (None, '') else _parse_record_date(delivery_date)
+        visible, copy_rows = _day_slip_lists(conn, user, day, rental_path, stock_path, desk)
         return dict(
             delivery_date=day,
             today=_today(),
             rows=visible,
+            copy_rows=copy_rows,
         )
 
 
@@ -5175,11 +5452,13 @@ def delivery_slip_detail(path, user, confirmation_id, rental_path=None, site_id=
     dept = None if department is None else _text(department)
     with closing(_connect(path)) as conn:
         _upgrade_delivery_flags(conn, rental_path)
+        _upgrade_slip_overrides(conn)
         confirmation = conn.execute('SELECT * FROM confirmations WHERE id=?', (ident,)).fetchone()
         if not confirmation:
             raise ValueError('確定を確認してください。')
         day = _text(confirmation['delivery_date'])
         units = _visible_slip_units(conn, user, day, rental_path)
+        copy_units = _visible_slip_units(conn, user, day, rental_path, copy_only=True)
         matched = [
             unit for unit in units
             if ident in unit['confirmation_ids']
@@ -5195,13 +5474,101 @@ def delivery_slip_detail(path, user, confirmation_id, rental_path=None, site_id=
             if site is None:
                 raise ValueError('拠点を確認してください。')
             flag_row = _flag_for_confirmation(conn, confirmation, rental_path, site)
-            if not _slip_allowed_for_user(user, flag_row):
+            if not _slip_visible_for_user(user, flag_row):
                 raise ValueError(SLIP_NOT_ALLOWED)
             raise ValueError(SLIP_NOT_ALLOWED)
         chosen = matched[0]
         if site is not None and chosen['site_id'] != site and chosen['scope_level'] != 'customer':
             raise ValueError(SLIP_NOT_ALLOWED)
-        return _slip_payload(chosen, rental_path, stock_path, desk, include_rows=True)
+        payload = _slip_payload(chosen, rental_path, stock_path, desk, include_rows=True)
+        copy_match = [
+            unit for unit in copy_units
+            if _slip_group_id(unit) == _slip_group_id(chosen)
+        ]
+        payload['copy_flag'] = 1 if copy_match else 0
+        _apply_slip_override(conn, payload, 'receipt')
+        payload['receipt_edited'] = bool(payload.get('edited'))
+        if copy_match:
+            copy_payload = _slip_payload(copy_match[0], rental_path, stock_path, desk, include_rows=True)
+            copy_payload['copy_flag'] = 1
+            _apply_slip_override(conn, copy_payload, 'copy')
+            copy_payload['copy_edited'] = bool(copy_payload.get('edited'))
+            payload['copy_slip'] = copy_payload
+            payload['copy_edited'] = copy_payload['copy_edited']
+        else:
+            payload['copy_slip'] = None
+            payload['copy_edited'] = False
+        return payload
+
+
+def save_delivery_slip_override(path, user, body, rental_path=None, desk=None, stock_path=None):
+    if not can_open(user):
+        raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
+    data = body if isinstance(body, dict) else {}
+    action = _text(data.get('action') or 'save')
+    format_name = _text(data.get('format'))
+    if format_name not in SLIP_OVERRIDE_FORMATS:
+        raise ValueError('伝票の形式を確認してください。')
+    day = _parse_record_date(data.get('delivery_date'))
+    parts = _slip_override_parts(dict(
+        delivery_date=day,
+        customer_id=data.get('customer_id'),
+        scope_level=data.get('scope_level'),
+        site_id=data.get('site_id'),
+        department=data.get('department'),
+    ))
+    if parts['customer_id'] is None:
+        raise ValueError('顧客を確認してください。')
+    with closing(_connect(path)) as conn:
+        _upgrade_delivery_flags(conn, rental_path)
+        _upgrade_slip_overrides(conn)
+        visible, copy_rows = _day_slip_lists(conn, user, day, rental_path, stock_path, desk)
+        pool = copy_rows if format_name == 'copy' else visible
+        matched = [
+            row for row in pool
+            if _slip_override_parts(row) == parts
+        ]
+        if not matched:
+            raise ValueError(SLIP_NOT_ALLOWED)
+        if action == 'reset':
+            conn.execute(
+                'DELETE FROM delivery_slip_overrides '
+                'WHERE delivery_date=? AND customer_id=? AND scope_level=? AND site_id=? AND department=? AND format=?',
+                (parts['delivery_date'], parts['customer_id'], parts['scope_level'], parts['site_id'], parts['department'], format_name),
+            )
+            conn.commit()
+            return dict(ok=True, reset=True)
+        if action != 'save':
+            raise ValueError('修正の操作を確認してください。')
+        if 'lines' not in data:
+            raise ValueError('明細を確認してください。')
+        lines = _parse_override_lines(data.get('lines'), format_name)
+        note = _text(data.get('note'))
+        if len(note) > SLIP_NOTE_LIMIT:
+            raise ValueError('備考を確認してください。')
+        conn.execute(
+            'INSERT INTO delivery_slip_overrides('
+            'delivery_date, customer_id, scope_level, site_id, department, format, lines_json, note, updated_at, user_id, user_name'
+            ') VALUES(?,?,?,?,?,?,?,?,?,?,?) '
+            'ON CONFLICT(delivery_date, customer_id, scope_level, site_id, department, format) DO UPDATE SET '
+            'lines_json=excluded.lines_json, note=excluded.note, updated_at=excluded.updated_at, '
+            'user_id=excluded.user_id, user_name=excluded.user_name',
+            (
+                parts['delivery_date'],
+                parts['customer_id'],
+                parts['scope_level'],
+                parts['site_id'],
+                parts['department'],
+                format_name,
+                json.dumps(lines, ensure_ascii=False),
+                note,
+                _now(),
+                _user_id(user),
+                _text(_user_field(user, 'name')),
+            ),
+        )
+        conn.commit()
+        return dict(ok=True, lines=lines, note=note)
 
 
 def save_site_delivery_setting(path, user, customer_id, site_id, factory_auth_code='', copy_flag=0):
