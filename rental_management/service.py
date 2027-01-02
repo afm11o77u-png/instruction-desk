@@ -1966,18 +1966,8 @@ def _ensure_web_exchange_holds(path):
     with closing(sqlite3.connect(path,timeout=15)) as c:
         tables={r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if 'units' not in tables:return
-        c.execute('''CREATE TABLE IF NOT EXISTS web_exchange_holds(
-          unit_id INTEGER PRIMARY KEY,
-          barcode TEXT NOT NULL,
-          request_id TEXT NOT NULL,
-          customer_id INTEGER NOT NULL,
-          loan_id INTEGER,
-          accepted_at TEXT NOT NULL,
-          accepted_by TEXT NOT NULL DEFAULT '',
-          accepted_by_id INTEGER
-        )''')
-        c.execute('CREATE INDEX IF NOT EXISTS web_exchange_holds_request ON web_exchange_holds(request_id)')
-        c.execute('CREATE INDEX IF NOT EXISTS web_exchange_holds_barcode ON web_exchange_holds(barcode)')
+        import web_request_rental_status as rental_status
+        rental_status._ensure_hold_table(c)
         c.commit()
 
 

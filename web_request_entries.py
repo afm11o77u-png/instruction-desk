@@ -142,7 +142,16 @@ def set_status(c, path, user, d, rental_path=None):
                   (st, json.dumps(payload, ensure_ascii=False), now, user['id'] if user else None, r['id']))
         if rental_path:
             import web_request_rental_status as rental_status
-            rental_status.sync_holds_on_status(c, rental_path, r, st, user)
+            result = rental_status.sync_holds_on_status(c, rental_path, r, st, user) or {}
+            warnings = result.get('warnings') or []
+            if warnings:
+                payload['exchangeHoldWarnings'] = warnings
+                c.execute('UPDATE web_request_entries SET payload=? WHERE id=?',
+                          (json.dumps(payload, ensure_ascii=False), r['id']))
+            elif st == '受付済み' and payload.get('exchangeHoldWarnings'):
+                payload.pop('exchangeHoldWarnings', None)
+                c.execute('UPDATE web_request_entries SET payload=? WHERE id=?',
+                          (json.dumps(payload, ensure_ascii=False), r['id']))
         c.commit()
     except Exception:
         c.rollback()
@@ -185,8 +194,13 @@ def link(c, request_id, order_id, user, rental_path=None):
         if rental_path:
             import web_request_rental_status as rental_status
             payload = json.loads(row['payload'])
-            rental_status.sync_holds_on_status(
+            result = rental_status.sync_holds_on_status(
                 c, rental_path,
-                dict(id=row['id'], status='受付待ち', customer_id=row['customer_id'], payload=payload),
+                dict(id=row['id'], status='受付待ち', customer_id=row['customer_id'], node_id=row['node_id'], payload=payload),
                 '受付済み', user,
-            )
+            ) or {}
+            warnings = result.get('warnings') or []
+            if warnings:
+                payload['exchangeHoldWarnings'] = warnings
+                c.execute('UPDATE web_request_entries SET payload=? WHERE id=?',
+                          (json.dumps(payload, ensure_ascii=False), row['id']))

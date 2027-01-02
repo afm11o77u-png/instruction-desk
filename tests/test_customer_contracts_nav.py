@@ -55,7 +55,7 @@ class CustomerContractsNavTest(unittest.TestCase):
         )
         # 顧客・契約管理から order/history だけ /request-web へ（web-settings は残す）
         self.assertIn(
-            "sharedPage&&!isCustomerFacingPreview()&&['order','history'].includes(id)",
+            "sharedPage&&!isCustomerFacingPreview()&&['order','history','rental-status'].includes(id)",
             self.js,
         )
         self.assertNotIn(

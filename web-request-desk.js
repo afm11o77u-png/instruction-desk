@@ -96,6 +96,7 @@
         <ul class="web-req-items">${(r.items || []).map((x) => `<li>${itemLine(x)}</li>`).join('')}</ul>
         ${r.returnOld ? `<p class="web-req-notes">旧品回収：${esc(r.returnOld)}</p>` : ''}
         ${r.notes ? `<p class="web-req-notes">ご連絡：${esc(r.notes)}</p>` : ''}
+        ${(r.exchangeHoldWarnings || []).map((w) => `<p class="web-req-notes">${esc(w)}</p>`).join('')}
         ${returnReason}
         ${sheetLinks(r)}
         ${actionsHtml}

@@ -64,21 +64,42 @@ def ensure_holds(path):
     target = Path(path)
     rental.initialize(target)
     with closing(sqlite3.connect(target, timeout=15)) as c:
-        c.execute(
-            '''CREATE TABLE IF NOT EXISTS web_exchange_holds(
-              unit_id INTEGER PRIMARY KEY,
-              barcode TEXT NOT NULL,
-              request_id TEXT NOT NULL,
-              customer_id INTEGER NOT NULL,
-              loan_id INTEGER,
-              accepted_at TEXT NOT NULL,
-              accepted_by TEXT NOT NULL DEFAULT '',
-              accepted_by_id INTEGER
-            )'''
-        )
-        c.execute('CREATE INDEX IF NOT EXISTS web_exchange_holds_request ON web_exchange_holds(request_id)')
-        c.execute('CREATE INDEX IF NOT EXISTS web_exchange_holds_barcode ON web_exchange_holds(barcode)')
+        _ensure_hold_table(c)
         c.commit()
+
+
+def _hold_pk_columns(c):
+    return [r[1] for r in c.execute('PRAGMA table_info(' + HOLD_TABLE + ')') if r[5]]
+
+
+def _ensure_hold_table(c):
+    tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    create_sql = '''CREATE TABLE IF NOT EXISTS web_exchange_holds(
+          request_id TEXT NOT NULL,
+          unit_id INTEGER NOT NULL,
+          barcode TEXT NOT NULL,
+          customer_id INTEGER NOT NULL,
+          loan_id INTEGER,
+          accepted_at TEXT NOT NULL,
+          accepted_by TEXT NOT NULL DEFAULT '',
+          accepted_by_id INTEGER,
+          PRIMARY KEY(request_id, unit_id)
+        )'''
+    if HOLD_TABLE not in tables:
+        c.execute(create_sql)
+    elif _hold_pk_columns(c) == ['unit_id']:
+        c.execute(create_sql.replace(HOLD_TABLE, 'web_exchange_holds_v2', 1))
+        c.execute(
+            'INSERT OR IGNORE INTO web_exchange_holds_v2'
+            '(request_id,unit_id,barcode,customer_id,loan_id,accepted_at,accepted_by,accepted_by_id) '
+            'SELECT request_id,unit_id,barcode,customer_id,loan_id,accepted_at,accepted_by,accepted_by_id '
+            'FROM web_exchange_holds'
+        )
+        c.execute('DROP TABLE web_exchange_holds')
+        c.execute('ALTER TABLE web_exchange_holds_v2 RENAME TO web_exchange_holds')
+    c.execute('CREATE INDEX IF NOT EXISTS web_exchange_holds_request ON web_exchange_holds(request_id)')
+    c.execute('CREATE INDEX IF NOT EXISTS web_exchange_holds_barcode ON web_exchange_holds(barcode)')
+    c.execute('CREATE INDEX IF NOT EXISTS web_exchange_holds_unit ON web_exchange_holds(unit_id)')
 
 
 def _holds_ready(c, schema=''):
@@ -180,7 +201,7 @@ def _site_allowed(scope, customer_id, site_id):
         return any(
             n.get('customer_id') == cid and n.get('kind') == 'company' and n['id'] in scope['allowed_nodes']
             for n in scope['nodes'].values()
-        ) or any(s['customer_id'] == cid for s in scope['sites'])
+        )
     return key in scope['allowed_nodes']
 
 
@@ -417,12 +438,22 @@ def _request_barcodes(payload):
     return codes
 
 
-def apply_holds_for_request(rental_conn, payload, request_id, customer_id, user, schema=''):
+def _wearer_site(rental_conn, wearer_id, schema=''):
+    if not wearer_id:
+        return ''
+    row = rental_conn.execute(
+        'SELECT site_id FROM ' + _rel(schema, 'wearers') + ' WHERE id=?',
+        (wearer_id,),
+    ).fetchone()
+    return '' if not row else str(row['site_id'] or '')
+
+
+def apply_holds_for_request(rental_conn, payload, request_id, customer_id, user, schema='', node_id=None):
     if (payload or {}).get('requestType') not in EXCHANGE_TYPES:
-        return []
+        return dict(applied=[], warnings=[])
     codes = _request_barcodes(payload or {})
     if not codes:
-        return []
+        return dict(applied=[], warnings=[])
     units = _rel(schema, 'units')
     loans = _rel(schema, 'loans')
     holds = _rel(schema, HOLD_TABLE)
@@ -431,6 +462,8 @@ def apply_holds_for_request(rental_conn, payload, request_id, customer_id, user,
     actor = _actor_name(user)
     actor_id = _actor_id(user)
     applied = []
+    warnings = []
+    request_site = '' if node_id in (None, '') else str(node_id)
     for code in codes:
         unit = rental_conn.execute('SELECT * FROM ' + units + ' WHERE barcode=?', (code,)).fetchone()
         if not unit:
@@ -445,11 +478,15 @@ def apply_holds_for_request(rental_conn, payload, request_id, customer_id, user,
         ).fetchone()
         if not loan:
             raise ValueError('貸与中でないバーコードは交換できません。')
+        wearer_site = _wearer_site(rental_conn, loan['wearer_id'], schema)
+        if request_site and wearer_site != request_site:
+            warnings.append('バーコード ' + code + ' は依頼の拠点と一致しないため、未返却（交換）にしていません。')
+            continue
         rental_conn.execute(
             'INSERT OR REPLACE INTO ' + holds +
-            '(unit_id,barcode,request_id,customer_id,loan_id,accepted_at,accepted_by,accepted_by_id) '
+            '(request_id,unit_id,barcode,customer_id,loan_id,accepted_at,accepted_by,accepted_by_id) '
             'VALUES(?,?,?,?,?,?,?,?)',
-            (unit['id'], code, request_id, int(customer_id), loan['id'], now, actor, actor_id),
+            (request_id, unit['id'], code, int(customer_id), loan['id'], now, actor, actor_id),
         )
         rental_conn.execute(
             'INSERT INTO ' + events +
@@ -460,7 +497,7 @@ def apply_holds_for_request(rental_conn, payload, request_id, customer_id, user,
             ),
         )
         applied.append(code)
-    return applied
+    return dict(applied=applied, warnings=warnings)
 
 
 def revert_holds_for_request(rental_conn, request_id, user, schema=''):
@@ -470,7 +507,10 @@ def revert_holds_for_request(rental_conn, request_id, user, schema=''):
     now = _now()
     actor = _actor_name(user) or 'WEB依頼受付'
     for row in rows:
-        rental_conn.execute('DELETE FROM ' + holds + ' WHERE unit_id=?', (row['unit_id'],))
+        rental_conn.execute(
+            'DELETE FROM ' + holds + ' WHERE request_id=? AND unit_id=?',
+            (request_id, row['unit_id']),
+        )
         rental_conn.execute(
             'INSERT INTO ' + events +
             '(customer_id,entity,entity_id,action,actor,at,payload) VALUES(?,?,?,?,?,?,?)',
@@ -493,10 +533,12 @@ def sync_holds_on_status(desk, rental_path, request_row, new_status, user):
     prev = request_row.get('status')
     rid = request_row.get('id')
     cid = request_row.get('customerId') or request_row.get('customer_id')
+    node_id = request_row.get('nodeId') or request_row.get('node_id')
     if new_status == '受付済み' and prev != '受付済み':
-        apply_holds_for_request(desk, payload or {}, rid, cid, user, schema=schema)
-    elif prev == '受付済み' and new_status != '受付済み':
+        return apply_holds_for_request(desk, payload or {}, rid, cid, user, schema=schema, node_id=node_id)
+    if prev == '受付済み' and new_status != '受付済み':
         revert_holds_for_request(desk, rid, user, schema=schema)
+    return dict(applied=[], warnings=[])
 
 
 def public_payload_ok(payload):
