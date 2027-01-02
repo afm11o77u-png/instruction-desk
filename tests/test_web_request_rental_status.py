@@ -317,6 +317,83 @@ class RentalStatusTest(unittest.TestCase):
         item = next(i for w in listed['wearers'] for i in w['items'] if i['barcode'] == 'BC-A-002')
         self.assertEqual(item['status'], '貸与中')
 
+    def test_company_request_warns_when_wearer_has_site(self):
+        entries.ensure(self.desk)
+        created = entries.create(self.desk, self.stock, self.owner, dict(
+            customerId=1, department='製造', requestType='サイズ交換',
+            wearer='山田太郎', items=[dict(
+                name='白衣', size='M', old_size='M', qty=1, barcode='BC-A-001',
+                customer_product_id=10, product_id=1,
+            )],
+        ))
+        accepted = entries.set_status(
+            self.desk, self.stock, self.owner,
+            dict(id=created['id'], status='受付済み'),
+            rental_path=self.rental,
+        )
+        self.assertEqual(accepted['status'], '受付済み')
+        self.assertTrue(accepted.get('exchangeHoldWarnings'))
+        with sqlite3.connect(self.rental) as conn:
+            self.assertEqual(conn.execute('SELECT count(*) FROM web_exchange_holds').fetchone()[0], 0)
+
+        save = lambda body: rental.save(self.rental, self.data, self.owner, body)['id']
+        wearer = save(dict(
+            entity='wearer', customer_id=1, employee_code='NOSITE2', name='拠点なし2',
+            status='在籍', contract_id=self.a['contract'], department='製造',
+        ))
+        unit = save(dict(
+            entity='unit', customer_id=1, barcode='BC-A-NOSITE2', customer_product_id=10,
+            size='M', status='待機',
+        ))
+        save(dict(
+            entity='loan', action='issue', unit_id=unit, wearer_id=wearer,
+            contract_id=self.a['contract'], issued_date='2026-11-01',
+        ))
+        company_ok = entries.create(self.desk, self.stock, self.owner, dict(
+            customerId=1, department='製造', requestType='サイズ交換',
+            wearer='拠点なし2', items=[dict(
+                name='白衣', size='M', old_size='M', qty=1, barcode='BC-A-NOSITE2',
+                customer_product_id=10, product_id=1,
+            )],
+        ))
+        ok = entries.set_status(
+            self.desk, self.stock, self.owner,
+            dict(id=company_ok['id'], status='受付済み'),
+            rental_path=self.rental,
+        )
+        self.assertFalse(ok.get('exchangeHoldWarnings'))
+        with sqlite3.connect(self.rental) as conn:
+            hold = conn.execute('SELECT request_id FROM web_exchange_holds WHERE barcode=?', ('BC-A-NOSITE2',)).fetchone()
+        self.assertEqual(hold[0], company_ok['id'])
+
+    def test_exchange_after_inbound_can_be_cancelled(self):
+        entries.ensure(self.desk)
+        created = entries.create(self.desk, self.stock, self.owner, dict(
+            customerId=1, nodeId='site1', department='製造', requestType='サイズ交換',
+            wearer='山田太郎', items=[dict(
+                name='白衣', size='M', old_size='M', qty=1, barcode='BC-A-001',
+                customer_product_id=10, product_id=1,
+            )],
+        ))
+        entries.set_status(
+            self.desk, self.stock, self.owner,
+            dict(id=created['id'], status='受付済み'),
+            rental_path=self.rental,
+        )
+        floor = dict(id=2, name='現場担当', role='floor', manage=0, must_change=0)
+        cleaning_sort.record(self.sort, self.rental, self.stock, self.desk, floor, '入荷', 'BC-A-001')
+        pending = cleaning_sort.accept_exchange(
+            self.sort, self.rental, self.stock, self.desk, floor, 'BC-A-001', '入荷',
+        )
+        with sqlite3.connect(self.sort) as conn:
+            conn.row_factory = sqlite3.Row
+            row = dict(conn.execute('SELECT loan_version_after FROM exchanges WHERE id=?', (pending['id'],)).fetchone())
+        self.assertIsNotNone(row['loan_version_after'])
+        cleaning_sort.cancel_exchange(self.sort, self.rental, floor, pending['id'])
+        with sqlite3.connect(self.sort) as conn:
+            cancelled = conn.execute('SELECT cancelled FROM exchanges WHERE id=?', (pending['id'],)).fetchone()[0]
+        self.assertEqual(int(cancelled), 1)
+
 
 class RentalStatusWiringTest(unittest.TestCase):
     def test_assets_and_approval_timing(self):
@@ -328,7 +405,7 @@ class RentalStatusWiringTest(unittest.TestCase):
         entries_py = (root / 'web_request_entries.py').read_text(encoding='utf-8')
         self.assertIn('data-tab="rental-status"', html)
         self.assertIn('id="rental-status"', html)
-        self.assertIn('request-web-rental-status.js?v=20270102_rental_hold2', html)
+        self.assertIn('request-web-rental-status.js?v=20270102_rental_site3', html)
         self.assertIn('/api/web-request/rental-status', server)
         self.assertIn('rental_path', entries_py)
         self.assertNotIn('apply_holds_for_request', entries_py.split('def create')[1].split('def set_status')[0])

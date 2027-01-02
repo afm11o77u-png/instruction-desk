@@ -89,7 +89,7 @@ def inject_request_web_asset_versions(html_bytes):
         return html_bytes
     import re
     for name in REQUEST_WEB_VERSIONED_ASSETS:
-        version = '20270102_rental_hold2' if name in ('request-web.css', 'request-web.js', 'request-web-rental-status.js') else REQUEST_WEB_ASSET_VERSION
+        version = '20270102_rental_site3' if name == 'request-web-rental-status.js' else ('20270102_rental_hold2' if name in ('request-web.css', 'request-web.js') else REQUEST_WEB_ASSET_VERSION)
         text = re.sub(
             rf'(/{re.escape(name)})(?:\?v=[^"\']*)?',
             rf'\1?v={version}',

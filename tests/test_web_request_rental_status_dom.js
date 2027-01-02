@@ -19,6 +19,7 @@ function setup() {
       <div id="rental-status-wearer-list"></div>
       <div id="rental-status-item-list"></div>
     </section>
+    <select id="scope-select"><option value="site2">支店</option><option value="site1">本店</option></select>
     <select id="request-type"><option>新規</option><option>サイズ交換</option></select>
     <select id="department"><option value="d1">製造</option></select>
     <input id="wearer">
@@ -48,7 +49,7 @@ function setup() {
     }],
   }
   const lookup = {
-    barcode: 'BC-A-001', customer_id: 1, department: '製造', wearer_name: '山田太郎',
+    barcode: 'BC-A-001', customer_id: 1, site_id: 'site1', department: '製造', wearer_name: '山田太郎',
     product_name: '白衣', product_id: 1, customer_product_id: 10, size: 'M', can_request: true,
   }
   const dom = new JSDOM(html, { url: 'http://desk.example/request-web?page=rental-status', runScripts: 'dangerously' })
@@ -103,8 +104,10 @@ async function settle() {
   window.document.querySelector('#rental-status-search').value = ''
   window.document.querySelector('#rental-status-search').dispatchEvent(new window.Event('input'))
   window.document.querySelector('[data-rental-wearer="11"]').click()
+  window.document.querySelector('#scope-select').value = 'site2'
   await window.WebRequestRentalStatus.startExchange('BC-A-001')
   assert.strictEqual(window.__tab, 'order')
+  assert.strictEqual(window.document.querySelector('#scope-select').value, 'site1')
   assert.strictEqual(window.document.querySelector('#request-type').value, 'サイズ交換')
   assert.strictEqual(window.document.querySelector('#barcode-pick-input').value, 'BC-A-001')
   assert.strictEqual(window.document.querySelector('#wearer').value, '山田太郎')

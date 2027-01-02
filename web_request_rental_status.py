@@ -479,7 +479,7 @@ def apply_holds_for_request(rental_conn, payload, request_id, customer_id, user,
         if not loan:
             raise ValueError('貸与中でないバーコードは交換できません。')
         wearer_site = _wearer_site(rental_conn, loan['wearer_id'], schema)
-        if request_site and wearer_site != request_site:
+        if wearer_site != request_site:
             warnings.append('バーコード ' + code + ' は依頼の拠点と一致しないため、未返却（交換）にしていません。')
             continue
         rental_conn.execute(
