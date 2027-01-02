@@ -797,7 +797,7 @@ function ensurePlacementEditorDialog(){
       pushPlacementEditorHistory();
       const id='s'+Date.now();
       const placed={id,type:'text',dash:placementEditor.dash,color:placementEditor.color,width:placementEditor.width,x1:p.x,y1:p.y,x2:p.x,y2:p.y,text:text.trim().slice(0,200),font:placementEditor.font,fontSize:placementEditorFontSize(placementEditor.fontSize)};
-      if(placementEditor.bold) placed.bold=true;
+      if(placementEditorShownBold()) placed.bold=true;
       placementEditor.shapes.push(placed);
       placementEditor.selectedId=id;
       paintPlacementEditorTools();

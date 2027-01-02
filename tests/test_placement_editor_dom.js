@@ -313,10 +313,31 @@ function testBoldAppliesToNewText() {
   assert.strictEqual(placed.bold, true)
 }
 
+function testBoldFollowsShownButtonAfterTextDialog() {
+  const window = setup()
+  const doc = window.document
+  bindEditor(window, [dummyText({ bold: true })], null)
+  const canvas = doc.getElementById('placementeditorcanvas')
+  canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 480, right: 400, bottom: 480 })
+  canvas.dispatchEvent(new window.MouseEvent('dblclick', { clientX: 22, clientY: 40, bubbles: true }))
+  const boldBtn = doc.getElementById('placementeditorbold')
+  assert.strictEqual(boldBtn.getAttribute('aria-pressed'), 'true')
+  doc.getElementById('placementtexteditclose').click()
+  window.setPlacementEditorTool('text')
+  window.placementEditorState().bold = false
+  window.prompt = () => '追加'
+  canvas.dispatchEvent(new window.MouseEvent('pointerdown', { clientX: 80, clientY: 80, bubbles: true }))
+  const placed = window.placementEditorState().shapes.find((s) => s.text === '追加')
+  assert.ok(placed)
+  assert.strictEqual(placed.bold, true)
+  assert.strictEqual(boldBtn.getAttribute('aria-pressed'), 'true')
+}
+
 testSampleButtonAndEditorTools()
 testCloseConfirmWhenDirty()
 testSelectedShapeWidth()
 testBoldToggleSaveReloadUndo()
 testBoldSelectDrawHitAndDialog()
 testBoldAppliesToNewText()
+testBoldFollowsShownButtonAfterTextDialog()
 console.log('ok')
