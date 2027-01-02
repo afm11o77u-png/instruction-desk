@@ -212,6 +212,7 @@
   const wearerViewCache = new Map();
   const tabViewCache = new Map();
   let tabViewStale = false;
+  let tabViewCacheGen = 0;
 
   const titles = {
     contracts: '契約台帳',
@@ -681,13 +682,19 @@
   }
 
   async function api(url, body) {
-    const response = await fetch(url, body
-      ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Desk-Request': '1' }, body: JSON.stringify(body) }
-      : { cache: 'no-store' });
-    const result = await response.json();
-    if (!response.ok) throw Error(result.error || '処理できませんでした。');
     if (body) clearTabViewCache();
-    return result;
+    try {
+      const response = await fetch(url, body
+        ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Desk-Request': '1' }, body: JSON.stringify(body) }
+        : { cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok) throw Error(result.error || '処理できませんでした。');
+      if (body) clearTabViewCache();
+      return result;
+    } catch (error) {
+      if (body) clearTabViewCache();
+      throw error;
+    }
   }
   async function records(entity, extra = {}) {
     const q = new URLSearchParams({ entity, ...(cid() ? { customer_id: cid() } : {}), ...extra });
@@ -705,7 +712,10 @@
   }
   function clearTabViewCache() {
     tabViewCache.clear();
-    tabViewStale = false;
+    tabViewCacheGen += 1;
+    if (isRentalFeesPage() && (tabViewStale || rentalInvoiceState)) {
+      tabViewStale = true;
+    }
     syncInvoiceActionLock();
   }
   function tabViewCacheKey() {
@@ -733,14 +743,14 @@
       btn.disabled = locked;
     });
   }
-  function rememberTabView(key) {
+  function rememberTabView(key, gen) {
     if (!key) return;
+    if (gen != null && gen !== tabViewCacheGen) return;
     if (isTransferPage()) {
       tabViewCache.set(key, cloneTabView({
         kind: 'transfer',
         transferListRows,
         transferProcessState,
-        transferProcessRows,
       }));
       return;
     }
@@ -791,9 +801,6 @@
     if (cached.kind === 'transfer' && isTransferPage()) {
       transferListRows = cached.transferListRows || [];
       transferProcessState = cached.transferProcessState || null;
-      if (Array.isArray(cached.transferProcessRows) && cached.transferProcessRows.length) {
-        transferProcessRows = cached.transferProcessRows;
-      }
       const kind = pageMode === 'transfers' ? 'applied' : 'scheduled';
       const title = $('#transfer-list-title');
       const lead = $('#transfer-list-lead');
@@ -2515,13 +2522,18 @@
   async function refresh() {
     clearWearerViewCache();
     const current = ++ticket;
+    const cacheGen = tabViewCacheGen;
     const cacheKey = tabViewCacheKey();
     const cached = cacheKey ? tabViewCache.get(cacheKey) : null;
     if (cached && restoreTabView(cached)) {
       tabViewStale = true;
       syncInvoiceActionLock();
     } else {
-      tabViewStale = false;
+      if (isRentalFeesPage() && rentalInvoiceState) {
+        tabViewStale = true;
+      } else {
+        tabViewStale = false;
+      }
       syncInvoiceActionLock();
       if (tab === 'wearers_roster') {
         rosterRows = [];
@@ -2551,7 +2563,7 @@
         if (current === ticket) {
           tabViewStale = false;
           syncInvoiceActionLock();
-          rememberTabView(tabViewCacheKey());
+          rememberTabView(tabViewCacheKey(), cacheGen);
         }
         return;
       }
@@ -2567,10 +2579,10 @@
         }
         if (rentalFeeCustomersOpen) await refreshRentalFeeCustomers(current);
         await structureJob;
-        if (current === ticket) {
+        if (current === ticket && cacheGen === tabViewCacheGen) {
           tabViewStale = false;
           syncInvoiceActionLock();
-          rememberTabView(tabViewCacheKey());
+          rememberTabView(tabViewCacheKey(), cacheGen);
         }
         if (location.hash === '#delivery-view') {
           const box = $('#delivery-view');
@@ -2594,8 +2606,8 @@
         }
         if (!keepCategory) {
           const s = takeBootHomeSummary(selectedCustomerId) || await records('summary');
-          companySummaryCache = s;
           if (current === ticket) {
+            companySummaryCache = s;
             renderSummary($('#summary'), s);
             bindSummaryAlertCards();
           }
@@ -2619,7 +2631,7 @@
         if (current === ticket) prefetchSiteSummaries(current, selectedCustomerId);
         if (current === ticket) {
           tabViewStale = false;
-          rememberTabView(tabViewCacheKey());
+          rememberTabView(tabViewCacheKey(), cacheGen);
         }
         return;
       }
@@ -2648,7 +2660,7 @@
         await structureJob;
         if (current === ticket) {
           tabViewStale = false;
-          rememberTabView(tabViewCacheKey());
+          rememberTabView(tabViewCacheKey(), cacheGen);
         }
         return;
       }
@@ -2828,6 +2840,7 @@
         if ($('#editor').open) $('#editor').close();
       }
       selectedCustomerId = null;
+      clearTabViewCache();
       clearBarcodeTransferQueue();
       importOpen = nextImport;
       tab = defaultTab();
@@ -2842,6 +2855,7 @@
     }
     if (!catalog.customers.some((c) => c.id === customerId)) {
       selectedCustomerId = null;
+      clearTabViewCache();
       clearBarcodeTransferQueue();
       importOpen = nextImport;
       tab = defaultTab();
@@ -2861,6 +2875,7 @@
       if ($('#editor').open) $('#editor').close();
     }
     const customerChanged = selectedCustomerId !== customerId;
+    if (customerChanged) clearTabViewCache();
     selectedCustomerId = customerId;
     importOpen = nextImport;
     tab = nextTab;
@@ -4864,11 +4879,13 @@
     if (rentalInvoiceScope !== 'company' && rentalFeesSiteId && rentalFeesSiteId !== 'all') {
       query.set('site_id', rentalFeesSiteId);
     }
+    const cacheGen = tabViewCacheGen;
     const result = await api('/api/rental/rental_invoice?' + query);
     if (current != null && current !== ticket) return;
     rentalInvoiceState = result;
+    if (cacheGen === tabViewCacheGen) tabViewStale = false;
     renderRentalInvoice();
-    if (!tabViewStale) rememberTabView(tabViewCacheKey());
+    rememberTabView(tabViewCacheKey(), cacheGen);
   }
 
   async function saveRentalInvoice(action, siteId) {
@@ -9234,6 +9251,11 @@
 
   window.deskEmbedCanLeave = () => confirmLeaveDirty();
   window.deskDialogIsDirty = (dlg) => !!(dirty && dlg && dlg.id === 'editor');
+  window.addEventListener('rental-data-changed', () => {
+    clearTabViewCache();
+    clearWearerViewCache();
+    refresh().catch(error);
+  });
   window.addEventListener('popstate', () => {
     const stayCustomer = selectedCustomerId;
     const stayTab = tab;

@@ -138,6 +138,7 @@ function makeFetch(state) {
     state.calls.push(u)
     if (options && options.method === 'POST') {
       state.posts.push(u)
+      if (state.failPost) return { ok: false, json: async () => ({ error: '保存できませんでした' }) }
       if (u.startsWith('/api/rental/rental_invoice')) {
         return { ok: true, json: async () => invoicePayload(state.invoiceTotal) }
       }
@@ -179,7 +180,19 @@ function makeFetch(state) {
       return { ok: true, json: async () => ({ rows: [], total: 0 }) }
     }
     if (u.startsWith('/api/rental/wearer_transfer_process')) {
-      return { ok: true, json: async () => ({ wearers: [], sites: [], departments: [], contracts: [], plan: null }) }
+      if (state.delayTransfer) {
+        await new Promise((resolve) => state.transferWaiters.push(resolve))
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          wearers: [{ id: 1, name: '着用者甲', status: '在籍', site_id: 'site-a', department: '営業部', version: 1 }],
+          sites: [{ id: 'site-a', name: '本店' }],
+          departments: [{ id: '営業部', name: '営業部' }],
+          contracts: [],
+          plan: null,
+        }),
+      }
     }
     if (u.startsWith('/api/rental/organization')) {
       return { ok: true, json: async () => ({ customer_id: 1, nodes: [] }) }
@@ -208,6 +221,9 @@ async function boot(search) {
     delayInvoice: false,
     invoiceWaiters: [],
     invoiceTotal: 10000,
+    failPost: false,
+    delayTransfer: false,
+    transferWaiters: [],
   }
   const dom = new JSDOM(HTML, { url: 'http://local' + search, runScripts: 'outside-only' })
   const { window } = dom
@@ -230,7 +246,7 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_tab_speed_frames'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_tab_speed_review'))
   assert.ok(APP.includes('Promise.all'))
   assert.ok(APP.includes('tabViewCache'))
   assert.ok(APP.includes('clearTabViewCache'))
@@ -296,6 +312,85 @@ async function boot(search) {
   await settle()
   assert.ok(wrote.$('#wearers-roster-rows').textContent.includes('保存後着用者'))
   assert.ok(APP.includes('if (body) clearTabViewCache()'))
+  assert.ok(APP.includes('tabViewCacheGen'))
+  assert.ok(!APP.includes('transferProcessRows = cached.transferProcessRows'))
+
+  const failed = await boot('/rental/wearers?customer_id=1')
+  assert.ok(failed.$('#wearers-roster-rows').textContent.includes('着用者甲'))
+  failed.state.failPost = true
+  try {
+    await failed.window.fetch('/api/rental/save', { method: 'POST', body: '{}' })
+  } catch (_) { /* fetch mock itself does not throw */ }
+  failed.state.failPost = false
+  // app.js の api() を通すため、画面上の書き込み失敗を再現する
+  failed.state.failPost = true
+  failed.document.querySelector('.rental-menu a[data-tab="rental_fees"]').click()
+  await settle()
+  failed.$('#rental-fees-site-btn').click()
+  failed.document.querySelector('[data-rental-fees-site="all"]').click()
+  await settle()
+  const failConfirm = failed.document.querySelector('[data-rental-invoice-confirm-site="site-a"]')
+  if (failConfirm) failConfirm.click()
+  await settle()
+  failed.state.failPost = false
+  failed.state.rosterName = '失敗後着用者'
+  failed.state.delayRoster = true
+  failed.document.querySelector('.rental-menu a[data-tab="wearers_roster"]').click()
+  await settle(4)
+  assert.ok(!failed.$('#wearers-roster-rows').textContent.includes('着用者甲'))
+  failed.state.delayRoster = false
+  failed.state.rosterWaiters.splice(0).forEach((resolve) => resolve())
+  await settle()
+  assert.ok(failed.$('#wearers-roster-rows').textContent.includes('失敗後着用者'))
+
+  const history = await boot('/rental/wearers?customer_id=1')
+  history.window.history.pushState({}, '', '/rental/wearers?customer_id=2')
+  history.window.dispatchEvent(new history.window.Event('popstate'))
+  await settle()
+  history.state.rosterName = '履歴後着用者'
+  history.state.delayRoster = true
+  history.window.history.pushState({}, '', '/rental/wearers?customer_id=1')
+  history.window.dispatchEvent(new history.window.Event('popstate'))
+  await settle(4)
+  assert.ok(!history.$('#wearers-roster-rows').textContent.includes('着用者甲'))
+  history.state.delayRoster = false
+  history.state.rosterWaiters.splice(0).forEach((resolve) => resolve())
+  await settle()
+  assert.ok(history.$('#wearers-roster-rows').textContent.includes('履歴後着用者'))
+
+  const transfer = await boot('/rental/transfers?customer_id=1')
+  transfer.$('#transfer-process-add').click()
+  await settle()
+  assert.ok(transfer.$('#transfer-process-rows [data-transfer-process-row="1"]'))
+  transfer.document.querySelector('.rental-menu a[data-tab="home"]').click()
+  await settle()
+  transfer.state.delayTransfer = true
+  transfer.document.querySelector('.rental-menu a[data-tab="transfers"]').click()
+  await settle(4)
+  assert.ok(transfer.$('#transfer-process-rows [data-transfer-process-row="1"]'))
+  transfer.state.delayTransfer = false
+  transfer.state.transferWaiters.splice(0).forEach((resolve) => resolve())
+  await settle()
+  assert.ok(transfer.$('#transfer-process-rows [data-transfer-process-row="1"]'))
+
+  const locked = await boot('/rental/rental-fees?customer_id=1&site_id=all')
+  locked.state.delayInvoice = true
+  const postsBefore = locked.state.posts.length
+  locked.window.dispatchEvent(new locked.window.CustomEvent('rental-data-changed'))
+  await settle(4)
+  const lockedBtn = locked.document.querySelector('[data-rental-invoice-confirm-site="site-a"]')
+  if (lockedBtn) {
+    assert.strictEqual(lockedBtn.disabled, true)
+    lockedBtn.click()
+    await settle(2)
+  }
+  assert.strictEqual(locked.state.posts.length, postsBefore)
+  locked.state.delayInvoice = false
+  locked.state.invoiceWaiters.splice(0).forEach((resolve) => resolve())
+  await settle()
+  const unlockedBtn = locked.document.querySelector('[data-rental-invoice-confirm-site="site-a"]')
+  assert.ok(unlockedBtn)
+  assert.strictEqual(unlockedBtn.disabled, false)
 
   const fees = await boot('/rental/rental-fees?customer_id=1&site_id=all')
   const confirmBtn = fees.document.querySelector('[data-rental-invoice-confirm-site="site-a"]')

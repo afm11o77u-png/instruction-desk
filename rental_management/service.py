@@ -3145,7 +3145,7 @@ def _customer_site_summaries(c, data, cid, allowed, where, args):
         "t.unit_id AS unit_id,u.customer_product_id AS customer_product_id,u.size AS size,"
         "u.custom_item_key AS custom_item_key,COALESCE(ct.service_type,'') AS service_type "
         "FROM loans t JOIN wearers w ON w.id=t.wearer_id "
-        "JOIN units u ON u.id=t.unit_id "
+        "LEFT JOIN units u ON u.id=t.unit_id "
         "LEFT JOIN contracts ct ON ct.id=t.contract_id "
         "WHERE "+where+" AND t.returned_date IS NULL",
         args,
@@ -3162,6 +3162,8 @@ def _customer_site_summaries(c, data, cid, allowed, where, args):
         service_key=row['service_type'] or ''
         bucket=service_by_site.setdefault(sid,{})
         bucket[service_key]=bucket.get(service_key,0)+1
+        if row['customer_product_id'] is None and row['size'] is None and row['custom_item_key'] is None:
+            continue
         units_by_site.setdefault(sid,{})[int(row['unit_id'])]=row
     result={}
     for site in sites:

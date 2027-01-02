@@ -74,6 +74,22 @@ class TabLoadSpeedCorrectnessTest(unittest.TestCase):
         self.assertEqual(fees_a['people'], fees_b['people'])
         self.assertGreater(fees_a['subtotal'], 0)
 
+    def test_site_summary_counts_loans_without_units_like_legacy(self):
+        with sqlite3.connect(self.rental) as c:
+            c.execute('PRAGMA foreign_keys=OFF')
+            wearer = c.execute('SELECT id, site_id FROM wearers WHERE customer_id=1 ORDER BY id LIMIT 1').fetchone()
+            contract = c.execute('SELECT id FROM contracts WHERE customer_id=1 ORDER BY id LIMIT 1').fetchone()
+            c.execute(
+                'INSERT INTO loans(customer_id,unit_id,wearer_id,contract_id,issued_date,returned_date,issued_snapshot,return_notes,version,created_at,updated_at,relation_type) '
+                'VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+                (1, 999999, wearer[0], contract[0], '2026-01-01', None, '{}', '', 1, '2026-01-01T00:00:00', '2026-01-01T00:00:00', '貸与'),
+            )
+            c.commit()
+        bundled = r.get(self.rental, self.data, dict(entity='summary', customer_id=1, include_sites=1))
+        individual = r.get(self.rental, self.data, dict(entity='summary', customer_id=1, site_id=wearer[1]))
+        self.assertEqual(bundled['site_summaries'][wearer[1]], individual)
+        self.assertGreaterEqual(individual['loaned'], 1)
+
     def test_speed_indexes_are_additive(self):
         with sqlite3.connect(self.rental) as c:
             names = {row[0] for row in c.execute("SELECT name FROM sqlite_master WHERE type='index'")}
