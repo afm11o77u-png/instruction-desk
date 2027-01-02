@@ -88,7 +88,7 @@ def inject_request_web_asset_versions(html_bytes):
         return html_bytes
     import re
     for name in REQUEST_WEB_VERSIONED_ASSETS:
-        version = '20270102_slip_fields' if name in ('request-web.css', 'request-web.js') else REQUEST_WEB_ASSET_VERSION
+        version = '20270102_slip_fields' if name == 'request-web.css' else ('20270102_inbound_scope' if name == 'request-web.js' else REQUEST_WEB_ASSET_VERSION)
         text = re.sub(
             rf'(/{re.escape(name)})(?:\?v=[^"\']*)?',
             rf'\1?v={version}',
@@ -1246,7 +1246,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if path=='/api/cleaning-sort/group-inbound' and not mutating:
                     return self.reply(200, cleaning_sort.group_inbound_state(CLEANING_SORT_DB, user, STOCK_DB), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/inbound-customer' and not mutating:
-                    return self.reply(200, cleaning_sort.inbound_customer_state(CLEANING_SORT_DB, user, STOCK_DB), headers={'Cache-Control':'no-store'})
+                    return self.reply(200, cleaning_sort.inbound_customer_state(CLEANING_SORT_DB, user, STOCK_DB, c), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/outbound-customer' and not mutating:
                     return self.reply(200, cleaning_sort.outbound_customer_state(CLEANING_SORT_DB, user, STOCK_DB), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/outbound-compare' and not mutating:
@@ -1295,21 +1295,21 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if customer:
                     action=body.get('action')
                     if action=='level':
-                        return self.reply(200, cleaning_sort.set_inbound_level(CLEANING_SORT_DB, user, body.get('level'), STOCK_DB))
+                        return self.reply(200, cleaning_sort.set_inbound_level(CLEANING_SORT_DB, user, body.get('level'), STOCK_DB, c))
                     if action=='select':
-                        return self.reply(200, cleaning_sort.select_inbound_customer(CLEANING_SORT_DB, user, body.get('customer_id'), STOCK_DB))
+                        return self.reply(200, cleaning_sort.select_inbound_customer(CLEANING_SORT_DB, user, body.get('customer_id'), STOCK_DB, c))
                     if action=='select_site':
                         return self.reply(200, cleaning_sort.select_inbound_site(CLEANING_SORT_DB, user, body.get('site_id'), STOCK_DB, c))
                     if action=='select_department':
                         return self.reply(200, cleaning_sort.select_inbound_department(CLEANING_SORT_DB, user, body.get('department'), STOCK_DB, c, RENTAL_DB))
                     if action=='select_category':
-                        return self.reply(200, cleaning_sort.select_inbound_category(CLEANING_SORT_DB, user, body.get('category'), STOCK_DB))
+                        return self.reply(200, cleaning_sort.select_inbound_category(CLEANING_SORT_DB, user, body.get('category'), STOCK_DB, c))
                     if action=='clear':
                         return self.reply(200, cleaning_sort.clear_inbound_customer(CLEANING_SORT_DB, user))
                     if action=='clear_department':
-                        return self.reply(200, cleaning_sort.clear_inbound_department(CLEANING_SORT_DB, user, STOCK_DB))
+                        return self.reply(200, cleaning_sort.clear_inbound_department(CLEANING_SORT_DB, user, STOCK_DB, c))
                     if action=='clear_site':
-                        return self.reply(200, cleaning_sort.clear_inbound_site(CLEANING_SORT_DB, user, STOCK_DB))
+                        return self.reply(200, cleaning_sort.clear_inbound_site(CLEANING_SORT_DB, user, STOCK_DB, c))
                     raise ValueError('顧客の操作を確認してください。')
                 if outbound_customer:
                     action=body.get('action')

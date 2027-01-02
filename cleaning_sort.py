@@ -52,6 +52,8 @@ EXCHANGE_CONFIRMED_LOCKED = '確定済みの交換は取り消せません。'
 EXCHANGE_CANCEL_CONFIRM = 'この交換を取り消しますか？'
 EXCHANGE_PAGES = ('入荷', '出荷')
 SCOPE_LEVELS = ('customer', 'site', 'department')
+INBOUND_SCOPE_SETTINGS = ('site', 'department')
+LOCKED_INBOUND_SCOPE = 'この顧客の入荷の仕分けは変更できません。'
 CONFIRMED_CANCEL = '確定済みの記録は取り消せません。'
 FACTORY_FLAG_STATES = (
     '工場入荷',
@@ -497,6 +499,7 @@ def _inbound_customer_payload(state):
         inbound_site_name=state.get('site_name') or '',
         inbound_department=state.get('department') or '',
         inbound_category=state.get('category') or '',
+        inbound_scope_locked=state.get('locked') or '',
     )
 
 
@@ -844,12 +847,22 @@ def _outbound_customer_selected(scope):
     return _int_or_none((scope or {}).get('customer_id')) is not None
 
 
-def _fill_scope_from_found(scope, found, site=None):
+def _fill_scope_from_found(scope, found, site=None, setting=''):
     scope = dict(scope or _empty_scope())
     if not _inbound_range_undecided(scope):
         return scope
     customer_id = _int_or_none(found.get('customer_id'))
     if customer_id is None:
+        return scope
+    if setting in INBOUND_SCOPE_SETTINGS:
+        level = _effective_inbound_level(setting, found, site)
+        scope['level'] = setting
+        scope['customer_id'] = customer_id
+        scope['customer_name'] = _text(found.get('customer_name'))
+        scope['site_id'] = site['id'] if site and level in ('site', 'department') else ''
+        scope['site_name'] = site['name'] if site and level in ('site', 'department') else ''
+        scope['department'] = _text(found.get('department')) if level == 'department' else ''
+        scope['locked'] = setting
         return scope
     scope['level'] = 'site' if site else 'customer'
     scope['customer_id'] = customer_id
@@ -1145,6 +1158,87 @@ def _customer_site(desk, customer_id, site_id):
             continue
         return dict(id=key, name=_text(node.get('name')), customer_id=ident)
     return None
+
+
+def _customer_has_sites(desk, customer_id):
+    ident = _int_or_none(customer_id)
+    if ident is None or desk is None:
+        return False
+    return any(
+        node.get('kind') == 'site' and _int_or_none(node.get('customer_id')) == ident
+        for node in _org_nodes(desk)
+    )
+
+
+def _customer_inbound_scope_setting(desk, customer_id):
+    if desk is None or not _customer_has_sites(desk, customer_id):
+        return ''
+    for node in _org_nodes(desk):
+        if node.get('kind') != 'company':
+            continue
+        if _int_or_none(node.get('customer_id')) != _int_or_none(customer_id):
+            continue
+        level = _text(node.get('inbound_scope_level'))
+        return level if level in INBOUND_SCOPE_SETTINGS else ''
+    return ''
+
+
+def _with_inbound_lock(state, desk):
+    next_state = dict(state or _empty_inbound_customer())
+    setting = _customer_inbound_scope_setting(desk, next_state.get('customer_id'))
+    next_state['locked'] = setting
+    if setting and _int_or_none(next_state.get('customer_id')) is not None:
+        next_state['level'] = setting
+        if setting == 'site':
+            next_state['department'] = ''
+    return next_state
+
+
+def _effective_inbound_level(setting, found, site=None):
+    site_id = _text((site or {}).get('id')) or _text((found or {}).get('site_id'))
+    department = _text((found or {}).get('department'))
+    if setting == 'department':
+        if site_id and department:
+            return 'department'
+        if site_id:
+            return 'site'
+        return 'customer'
+    if setting == 'site':
+        return 'site' if site_id else 'customer'
+    return ''
+
+
+def _assert_locked_inbound_item(found, scope, setting):
+    if not setting:
+        return
+    customer_id = _int_or_none((found or {}).get('customer_id'))
+    if customer_id is None:
+        raise ValueError(NEED_CUSTOMER)
+    baseline_id = _int_or_none((scope or {}).get('customer_id'))
+    if baseline_id is not None and customer_id != baseline_id:
+        raise ValueError(RANGE_MISMATCH)
+    selected_site = _text((scope or {}).get('site_id'))
+    selected_department = _text((scope or {}).get('department'))
+    site_id = _text((found or {}).get('site_id'))
+    department = _text((found or {}).get('department'))
+    if selected_site and site_id != selected_site:
+        raise ValueError(RANGE_MISMATCH)
+    if selected_department and (site_id != selected_site or department != selected_department):
+        raise ValueError(RANGE_MISMATCH)
+
+
+def _assert_locked_inbound_ready(scope, setting):
+    if not setting:
+        return
+    if (scope or {}).get('level') != setting:
+        raise ValueError(LOCKED_INBOUND_SCOPE)
+
+
+def _reject_locked_inbound_change(desk, customer_id, allowed=''):
+    setting = _customer_inbound_scope_setting(desk, customer_id)
+    if setting and setting != allowed:
+        raise ValueError(LOCKED_INBOUND_SCOPE)
+    return setting
 
 
 def _product_name(unit, stock_path):
@@ -1834,13 +1928,13 @@ def _stored_payload(conn, row, group, inbound_customer, outbound_customer=None):
     return payload
 
 
-def _set_inbound_customer_from_found(conn, user, found, inbound_customer, stock_path, site=None):
+def _set_inbound_customer_from_found(conn, user, found, inbound_customer, stock_path, site=None, setting=''):
     if not _inbound_range_undecided(inbound_customer):
         return inbound_customer
     if not _selectable_customer(stock_path, user, found.get('customer_id')):
         return inbound_customer
     user_id = _user_id(user)
-    filled = _fill_scope_from_found(inbound_customer, found, site)
+    filled = _fill_scope_from_found(inbound_customer, found, site, setting)
     if filled != inbound_customer:
         _write_scope(conn, 'inbound_customer', user_id, filled)
         return _read_inbound_customer(conn, user_id)
@@ -2314,18 +2408,42 @@ def _record_inbound(path, user, found, now=None, stock_path=None, desk=None):
         group = _read_group_state(conn, user_id)
         inbound_customer = _read_inbound_customer(conn, user_id)
         undecided = _inbound_range_undecided(inbound_customer)
+        setting = ''
         if undecided:
             if _int_or_none(found.get('customer_id')) is None:
                 raise ValueError(NEED_CUSTOMER)
+            setting = _customer_inbound_scope_setting(desk, found.get('customer_id'))
         else:
-            _assert_inbound_customer(found, inbound_customer)
+            setting = _customer_inbound_scope_setting(desk, inbound_customer.get('customer_id'))
+            if setting:
+                inbound_customer = _with_inbound_lock(inbound_customer, desk)
+                _write_scope(conn, 'inbound_customer', user_id, inbound_customer)
+                inbound_customer = _read_inbound_customer(conn, user_id)
+                inbound_customer['locked'] = setting
+                _assert_locked_inbound_ready(inbound_customer, setting)
+                _assert_locked_inbound_item(found, inbound_customer, setting)
+            else:
+                _assert_inbound_customer(found, inbound_customer)
         _assert_inbound_category(found, inbound_customer)
         existing = _open_duplicate(conn, found['barcode'], '入荷')
         if existing:
-            payload = _duplicate_payload(conn, existing, group, inbound_customer)
+            payload = _duplicate_payload(conn, existing, group, _with_inbound_lock(inbound_customer, desk))
             conn.execute('COMMIT')
             return payload
-        site = _selectable_site(desk, user, found.get('customer_id'), found.get('site_id')) if undecided else None
+        site = None
+        if undecided:
+            site = _selectable_site(desk, user, found.get('customer_id'), found.get('site_id'))
+        elif _text(inbound_customer.get('site_id')):
+            site = dict(
+                id=_text(inbound_customer.get('site_id')),
+                name=_text(inbound_customer.get('site_name')),
+            )
+        elif setting:
+            site = _selectable_site(desk, user, found.get('customer_id'), found.get('site_id'))
+        if setting:
+            record_level = _effective_inbound_level(setting, found, site)
+        else:
+            record_level = _inbound_record_level(inbound_customer, site)
         try:
             row = _insert_record(
                 conn,
@@ -2333,19 +2451,21 @@ def _record_inbound(path, user, found, now=None, stock_path=None, desk=None):
                 found,
                 '入荷',
                 now,
-                _inbound_record_level(inbound_customer, site),
+                record_level,
                 inbound_customer.get('category'),
             )
         except sqlite3.IntegrityError:
             existing = _open_duplicate(conn, found['barcode'], '入荷')
             if not existing:
                 raise
-            payload = _duplicate_payload(conn, existing, group, inbound_customer)
+            payload = _duplicate_payload(conn, existing, group, _with_inbound_lock(inbound_customer, desk))
             conn.execute('COMMIT')
             return payload
         _apply_factory_flag_on_new_record(conn, row, found)
-        inbound_customer = _set_inbound_customer_from_found(conn, user, found, inbound_customer, stock_path, site)
-        payload = _stored_payload(conn, row, group, inbound_customer)
+        inbound_customer = _set_inbound_customer_from_found(
+            conn, user, found, inbound_customer, stock_path, site, setting
+        )
+        payload = _stored_payload(conn, row, group, _with_inbound_lock(inbound_customer, desk))
         conn.execute('COMMIT')
         return payload
     except Exception:
@@ -2607,10 +2727,13 @@ def clear_group_inbound(path, user, stock_path=None):
         conn.close()
 
 
-def inbound_customer_state(path, user, stock_path=None):
+def inbound_customer_state(path, user, stock_path=None, desk=None):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
-    inbound_customer = _refresh_customer_name(stock_path, _inbound_customer_for_user(path, user))
+    inbound_customer = _with_inbound_lock(
+        _refresh_customer_name(stock_path, _inbound_customer_for_user(path, user)),
+        desk,
+    )
     return _session_payload(_group_state_for_user(path, user), inbound_customer)
 
 
@@ -2704,7 +2827,7 @@ def _retarget_scope_level(scope, chosen):
     return next_scope
 
 
-def set_inbound_level(path, user, level, stock_path=None):
+def set_inbound_level(path, user, level, stock_path=None, desk=None):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
     user_id = _user_id(user)
@@ -2717,9 +2840,14 @@ def set_inbound_level(path, user, level, stock_path=None):
     try:
         conn.execute('BEGIN IMMEDIATE')
         group = _read_group_state(conn, user_id)
-        inbound_customer = _retarget_scope_level(_read_inbound_customer(conn, user_id), chosen)
+        current = _read_inbound_customer(conn, user_id)
+        _reject_locked_inbound_change(desk, current.get('customer_id'), chosen)
+        inbound_customer = _retarget_scope_level(current, chosen)
         _write_scope(conn, 'inbound_customer', user_id, inbound_customer)
-        inbound_customer = _refresh_customer_name(stock_path, _read_inbound_customer(conn, user_id))
+        inbound_customer = _with_inbound_lock(
+            _refresh_customer_name(stock_path, _read_inbound_customer(conn, user_id)),
+            desk,
+        )
         conn.execute('COMMIT')
         return _session_payload(group, inbound_customer)
     except Exception:
@@ -2732,7 +2860,7 @@ def set_inbound_level(path, user, level, stock_path=None):
         conn.close()
 
 
-def select_inbound_customer(path, user, customer_id, stock_path):
+def select_inbound_customer(path, user, customer_id, stock_path, desk=None):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
     user_id = _user_id(user)
@@ -2746,14 +2874,15 @@ def select_inbound_customer(path, user, customer_id, stock_path):
         conn.execute('BEGIN IMMEDIATE')
         group = _read_group_state(conn, user_id)
         inbound_customer = _read_inbound_customer(conn, user_id)
-        inbound_customer['level'] = 'customer'
+        setting = _customer_inbound_scope_setting(desk, found['id'])
+        inbound_customer['level'] = setting or 'customer'
         inbound_customer['customer_id'] = found['id']
         inbound_customer['customer_name'] = found['name']
         inbound_customer['site_id'] = ''
         inbound_customer['site_name'] = ''
         inbound_customer['department'] = ''
         _write_scope(conn, 'inbound_customer', user_id, inbound_customer)
-        inbound_customer = _read_inbound_customer(conn, user_id)
+        inbound_customer = _with_inbound_lock(_read_inbound_customer(conn, user_id), desk)
         conn.execute('COMMIT')
         return _session_payload(group, inbound_customer)
     except Exception:
@@ -2782,12 +2911,16 @@ def select_inbound_site(path, user, site_id, stock_path, desk):
         found = _selectable_site(desk, user, inbound_customer['customer_id'], site_id)
         if not found:
             raise ValueError('拠点を確認してください。')
-        inbound_customer['level'] = 'site'
+        setting = _customer_inbound_scope_setting(desk, inbound_customer['customer_id'])
+        inbound_customer['level'] = setting or 'site'
         inbound_customer['site_id'] = found['id']
         inbound_customer['site_name'] = found['name']
         inbound_customer['department'] = ''
         _write_scope(conn, 'inbound_customer', user_id, inbound_customer)
-        inbound_customer = _refresh_customer_name(stock_path, _read_inbound_customer(conn, user_id))
+        inbound_customer = _with_inbound_lock(
+            _refresh_customer_name(stock_path, _read_inbound_customer(conn, user_id)),
+            desk,
+        )
         conn.execute('COMMIT')
         return _session_payload(group, inbound_customer)
     except Exception:
@@ -2822,10 +2955,16 @@ def select_inbound_department(path, user, department, stock_path, desk, rental_p
         }
         if chosen not in allowed:
             raise ValueError('部署を確認してください。')
+        setting = _customer_inbound_scope_setting(desk, inbound_customer['customer_id'])
+        if setting == 'site':
+            raise ValueError(LOCKED_INBOUND_SCOPE)
         inbound_customer['level'] = 'department'
         inbound_customer['department'] = chosen
         _write_scope(conn, 'inbound_customer', user_id, inbound_customer)
-        inbound_customer = _refresh_customer_name(stock_path, _read_inbound_customer(conn, user_id))
+        inbound_customer = _with_inbound_lock(
+            _refresh_customer_name(stock_path, _read_inbound_customer(conn, user_id)),
+            desk,
+        )
         conn.execute('COMMIT')
         return _session_payload(group, inbound_customer)
     except Exception:
@@ -3061,7 +3200,7 @@ def clear_inbound_customer(path, user):
         conn.close()
 
 
-def select_inbound_category(path, user, category, stock_path=None):
+def select_inbound_category(path, user, category, stock_path=None, desk=None):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
     user_id = _user_id(user)
@@ -3077,7 +3216,10 @@ def select_inbound_category(path, user, category, stock_path=None):
         conn.execute('BEGIN IMMEDIATE')
         group = _read_group_state(conn, user_id)
         _write_inbound_category(conn, user_id, chosen)
-        inbound_customer = _refresh_customer_name(stock_path, _read_inbound_customer(conn, user_id))
+        inbound_customer = _with_inbound_lock(
+            _refresh_customer_name(stock_path, _read_inbound_customer(conn, user_id)),
+            desk,
+        )
         conn.execute('COMMIT')
         return _session_payload(group, inbound_customer)
     except Exception:
@@ -3090,7 +3232,7 @@ def select_inbound_category(path, user, category, stock_path=None):
         conn.close()
 
 
-def clear_inbound_department(path, user, stock_path=None):
+def clear_inbound_department(path, user, stock_path=None, desk=None):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
     user_id = _user_id(user)
@@ -3103,10 +3245,14 @@ def clear_inbound_department(path, user, stock_path=None):
         inbound_customer = _read_inbound_customer(conn, user_id)
         if not _text(inbound_customer.get('department')):
             raise ValueError('部署が選ばれていません。')
+        _reject_locked_inbound_change(desk, inbound_customer.get('customer_id'), 'site')
         inbound_customer['department'] = ''
         inbound_customer['level'] = 'site'
         _write_scope(conn, 'inbound_customer', user_id, inbound_customer)
-        inbound_customer = _refresh_customer_name(stock_path, _read_inbound_customer(conn, user_id))
+        inbound_customer = _with_inbound_lock(
+            _refresh_customer_name(stock_path, _read_inbound_customer(conn, user_id)),
+            desk,
+        )
         conn.execute('COMMIT')
         return _session_payload(group, inbound_customer)
     except Exception:
@@ -3119,7 +3265,7 @@ def clear_inbound_department(path, user, stock_path=None):
         conn.close()
 
 
-def clear_inbound_site(path, user, stock_path=None):
+def clear_inbound_site(path, user, stock_path=None, desk=None):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
     user_id = _user_id(user)
@@ -3132,12 +3278,16 @@ def clear_inbound_site(path, user, stock_path=None):
         inbound_customer = _read_inbound_customer(conn, user_id)
         if inbound_customer.get('customer_id') is None or not _text(inbound_customer.get('site_id')):
             raise ValueError('拠点が選ばれていません。')
+        _reject_locked_inbound_change(desk, inbound_customer.get('customer_id'))
         inbound_customer['site_id'] = ''
         inbound_customer['site_name'] = ''
         inbound_customer['department'] = ''
         inbound_customer['level'] = 'customer'
         _write_scope(conn, 'inbound_customer', user_id, inbound_customer)
-        inbound_customer = _refresh_customer_name(stock_path, _read_inbound_customer(conn, user_id))
+        inbound_customer = _with_inbound_lock(
+            _refresh_customer_name(stock_path, _read_inbound_customer(conn, user_id)),
+            desk,
+        )
         conn.execute('COMMIT')
         return _session_payload(group, inbound_customer)
     except Exception:

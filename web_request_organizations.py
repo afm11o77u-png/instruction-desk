@@ -10,6 +10,7 @@ import site_name_key
 DELIVERY_METHODS = ('', '自社集配', '福山便', '佐川便', 'ヤマト便')
 COLLECTION_DAYS = ('月', '火', '水', '木', '金', '土', '日')
 SITE_SLIP_FORMATS = ('', '3枚複写伝票')
+INBOUND_SCOPE_LEVELS = ('', 'site', 'department')
 NODE_TEXT_FIELDS = (
     ('kana', 80),
     ('office_code', 40),
@@ -197,6 +198,14 @@ def validate(payload,customers,staff,accounts):
             if not isinstance(car,str) or len(car.strip())>50:
                 raise ValueError('配送号車を確認してください。')
             result[-1]['delivery_car']=car.strip()
+        if kind=='company' and 'inbound_scope_level' in node:
+            level=node['inbound_scope_level']
+            if level is None:
+                level=''
+            if not isinstance(level,str) or level not in INBOUND_SCOPE_LEVELS:
+                raise ValueError('入荷の仕分けを確認してください。')
+            if level:
+                result[-1]['inbound_scope_level']=level
         if 'delivery_method' in node:
             method=node['delivery_method']
             if method not in DELIVERY_METHODS:raise ValueError('配送方法を確認してください。')

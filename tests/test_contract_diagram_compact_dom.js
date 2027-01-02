@@ -167,7 +167,7 @@ function $(window, sel) {
 
   const html = fs.readFileSync(path.join(ROOT, 'request-web.html'), 'utf8')
   assert.ok(html.includes('request-web.css?v=20270102_slip_fields'))
-  assert.ok(html.includes('request-web.js?v=20270102_slip_fields'))
+  assert.ok(html.includes('request-web.js?v=20270102_inbound_scope'))
 
   const { window, errors, posted } = await boot()
   assert.ok($(window, '#settings') && !$(window, '#settings').hidden, '②が表示される: ' + errors.join(' | '))
