@@ -405,24 +405,34 @@
       + `<label class="off-master-size checklabel" hidden><input type="checkbox" name="allow_off_master_size" value="1">在庫にないサイズで登録する</label>`;
   }
 
+  function productUsesInseam(product) {
+    if (!product) return false;
+    if (product.uses_inseam) return true;
+    if (Array.isArray(product.inseams) && product.inseams.length) return true;
+    return /ズボン|パンツ|スラックス|スカート/.test(String(product.name || ''));
+  }
+
   function fillIssueInseamOptions(form, product, current = '') {
     const wrap = form && form.querySelector('#issue-inseam-wrap');
-    const select = form && form.querySelector('[name=inseam_cm]');
-    if (!wrap || !select) return;
+    const input = form && form.querySelector('[name=inseam_cm]');
+    const list = form && form.querySelector('#issue-inseam-options');
+    if (!wrap || !input) return;
     const values = [...(product?.inseams || [])];
     const now = String(current || '').trim();
     if (now && !values.includes(now)) values.unshift(now);
-    if (!values.length) {
-      wrap.hidden = true;
-      select.innerHTML = '';
-      select.required = false;
+    const show = productUsesInseam(product) || !!now;
+    wrap.hidden = !show;
+    input.required = false;
+    input.disabled = !show;
+    if (!show) {
+      input.value = '';
+      if (list) list.innerHTML = '';
       return;
     }
-    wrap.hidden = false;
-    select.required = true;
-    select.innerHTML = '<option value="">選択してください</option>'
-      + values.map((value) => `<option value="${esc(value)}">${esc(value)}</option>`).join('');
-    select.value = now && values.includes(now) ? now : '';
+    if (list) {
+      list.innerHTML = values.map((value) => `<option value="${esc(value)}"></option>`).join('');
+    }
+    input.value = now;
   }
 
   function fillSizeOptions(select, product, currentSize = '') {
@@ -2457,8 +2467,9 @@
       }
       if (!selectedCustomerId) {
         takeBootHomeSummary(null);
-        await loadExchangePending();
-        try { await loadIdcodeSkipped(''); } catch (e) {
+        await loadExchangePending(current);
+        try { await loadIdcodeSkipped('', current); } catch (e) {
+          if (current !== ticket) return;
           idcodeSkippedTotal = 0;
           syncIdcodeSkippedButton();
         }
@@ -6671,7 +6682,7 @@
           <label class="wide">商品・加工<select name="customer_product_id" required>${wearerIssueProductOptions(wearer)}</select></label>
           <p class="wide muted" id="issue-product-service" hidden></p>
           <label>サイズ<select name="size" required></select></label>
-          <label id="issue-inseam-wrap" hidden>総丈<select name="inseam_cm"></select></label>
+          <label id="issue-inseam-wrap" hidden>総丈<input name="inseam_cm" type="text" inputmode="decimal" list="issue-inseam-options" maxlength="40"><datalist id="issue-inseam-options"></datalist></label>
           ${exchangeIssueRow ? '' : '<label>枚数<input name="quantity" type="number" min="1" max="999" value="1" required></label>'}
           ${offMasterSizeFieldsHtml()}
           <label class="wide">備考<textarea name="notes" rows="2" maxlength="2000"></textarea></label>
@@ -6934,9 +6945,20 @@
     if (!editor || editor.departmentContractTicket !== request) return;
     const previousAuto = new Set((editor.autoContractIds || []).map(Number));
     const next = new Set((editor.selectedContracts || []).map(Number));
-    previousAuto.forEach((id) => next.delete(id));
-    ids.forEach((id) => next.add(Number(id)));
+    const sameDepartment = String(editor.autoContractDepartment || '') === String(department || '');
+    if (!sameDepartment) {
+      previousAuto.forEach((id) => next.delete(id));
+      editor.manualUncheckedAuto = [];
+    }
+    const unchecked = new Set((editor.manualUncheckedAuto || []).map(Number));
+    previousAuto.forEach((id) => {
+      if (sameDepartment && !ids.map(Number).includes(id)) next.delete(id);
+    });
+    ids.forEach((id) => {
+      if (!unchecked.has(Number(id))) next.add(Number(id));
+    });
     editor.autoContractIds = ids.map(Number);
+    editor.autoContractDepartment = String(department || '');
     editor.selectedContracts = [...next];
     renderWearerContractPicker(editor.contractChoices || []);
   }
@@ -7050,7 +7072,11 @@
     if (editor.entity === 'wearer') {
       const siteField = $('[name=site_id]');
       editor.selectedContracts = editor.row?.customer_id === customer ? (editor.row.contract_ids || []) : [];
-      if (!editor.row?.id) editor.autoContractIds = [];
+      if (!editor.row?.id) {
+        editor.autoContractIds = [];
+        editor.autoContractDepartment = '';
+        editor.manualUncheckedAuto = [];
+      }
       if (siteField && siteField.tagName === 'SELECT') {
         siteField.innerHTML = '<option value="">拠点未指定</option>' + options(catalog.sites.filter((s) => s.customer_id === customer));
         await loadWearerContracts();
@@ -7243,10 +7269,17 @@
         applyDepartmentContractChecks().catch(error);
       }
       if (e.target.name === 'contract_ids') {
+        const contractId = Number(e.target.value);
         editor.selectedContracts = [...new Set([
-          ...(editor.selectedContracts || editor.row?.contract_ids || []).filter((k) => k !== Number(e.target.value)),
-          ...(e.target.checked ? [Number(e.target.value)] : [])
+          ...(editor.selectedContracts || editor.row?.contract_ids || []).filter((k) => k !== contractId),
+          ...(e.target.checked ? [contractId] : [])
         ])];
+        if (!editor.row?.id) {
+          const unchecked = new Set((editor.manualUncheckedAuto || []).map(Number));
+          if (!e.target.checked && (editor.autoContractIds || []).map(Number).includes(contractId)) unchecked.add(contractId);
+          if (e.target.checked) unchecked.delete(contractId);
+          editor.manualUncheckedAuto = [...unchecked];
+        }
         const selected = $('#wearer-contract-selected');
         if (selected) {
           const names = (editor.contractChoices || []).filter((k) => editor.selectedContracts.includes(k.id)).map((k) => k.name);

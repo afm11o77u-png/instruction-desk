@@ -2248,8 +2248,15 @@ def attach_product_inseams(path, data):
     except sqlite3.Error:
         return data
     for product in data.get('products') or []:
-        product['inseams']=list(by_product.get(int(product['id']), []))
+        values=list(by_product.get(int(product['id']), []))
+        product['inseams']=values
+        product['uses_inseam']=bool(values) or _product_name_uses_inseam(product.get('name'))
     return data
+
+
+def _product_name_uses_inseam(name):
+    text=str(name or '')
+    return any(token in text for token in ('ズボン', 'パンツ', 'スラックス', 'スカート'))
 
 
 def unit_extra_fields(d,row=None):

@@ -13,7 +13,10 @@ const HTML_RAW = fs.readFileSync(path.join(ROOT, 'rental_management/index.html')
 const HTML = HTML_RAW.replace(/<script[\s\S]*?<\/script>/g, '')
 
 const customers = [{ id: 1, name: 'ダミー顧客甲', kana: 'ダミーコウ' }]
-const sites = [{ id: 'site-a', customer_id: 1, name: '本店' }]
+const sites = [
+  { id: 'site-a', customer_id: 1, name: '本店' },
+  { id: 'site-b', customer_id: 1, name: '札幌店' },
+]
 const contracts = [
   { id: 11, customer_id: 1, name: '営業レンタル', service_type: 'レンタル', source_ref: '1:company:k-sales', active: 1 },
   { id: 12, customer_id: 1, name: '営業リース', service_type: 'リース', source_ref: '1:company:k-lease', active: 1 },
@@ -131,6 +134,14 @@ async function boot() {
   created.document.querySelector('#wearer-contract-options input[name=contract_ids][value="12"]').click()
   await settle()
   assert.deepStrictEqual(selectedIds(created.document), ['11', '13'])
+
+  created.$('[name=department]').dispatchEvent(new created.window.Event('input', { bubbles: true }))
+  await settle()
+  assert.deepStrictEqual(selectedIds(created.document), ['11', '13'], '同じ部署の選び直しでは手で外した契約を戻さない')
+  created.$('[name=site_id]').value = 'site-b'
+  created.$('[name=site_id]').dispatchEvent(new created.window.Event('change', { bubbles: true }))
+  await settle()
+  assert.deepStrictEqual(selectedIds(created.document), ['11', '13'], '同じ部署のまま拠点を変えても手で外した契約を戻さない')
 
   created.$('[name=department]').value = '総務部'
   created.$('[name=department]').dispatchEvent(new created.window.Event('input', { bubbles: true }))

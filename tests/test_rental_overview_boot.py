@@ -32,7 +32,8 @@ class OverviewBootEquivalenceTest(unittest.TestCase):
         desk = sqlite3.connect(self.desk)
         desk.row_factory = sqlite3.Row
         try:
-            return rental_management.catalog(desk, self.fixture.path, user or OWNER, can_import=True)
+            data = rental_management.catalog(desk, self.fixture.path, user or OWNER, can_import=True)
+            return rental_management.attach_product_inseams(self.rental, data)
         finally:
             desk.close()
 

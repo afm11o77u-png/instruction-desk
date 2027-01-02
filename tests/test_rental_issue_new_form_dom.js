@@ -203,8 +203,8 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_ops2'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_barcode_issue_ops2'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_ops3'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_barcode_issue_ops3'))
   assert.ok(HTML_RAW.includes('id="issue-new-dialog"'))
 
   const ctx = await boot()
@@ -238,6 +238,8 @@ async function boot() {
   assert.strictEqual(form.querySelector('[name=quantity]').value, '1')
   assert.ok(form.querySelector('[name=customer_product_id]'))
   assert.ok(form.querySelector('[name=size]'))
+  assert.ok(form.querySelector('[name=inseam_cm]'))
+  assert.strictEqual(form.querySelector('[name=inseam_cm]').required, false)
   assert.ok(form.querySelector('[name=notes]'))
   assert.strictEqual(form.querySelector('button[type=submit]').textContent, '登録して渡す')
   assert.strictEqual($('#issue-cancel').textContent, '閉じる')
@@ -262,6 +264,15 @@ async function boot() {
   assert.ok(!labels.some((text) => text.includes('対象外シャツ')), labels.join(' | '))
   assert.ok(!labels.some((text) => text.includes('クリーニングのみ')), labels.join(' | '))
 
+  productSelect.value = '10'
+  productSelect.dispatchEvent(new window.Event('change', { bubbles: true }))
+  await settle()
+  assert.strictEqual(formAfterReopen.querySelector('#issue-inseam-wrap').hidden, false)
+  assert.strictEqual(formAfterReopen.querySelector('[name=inseam_cm]').required, false)
+  productSelect.value = '11'
+  productSelect.dispatchEvent(new window.Event('change', { bubbles: true }))
+  await settle()
+  assert.strictEqual(formAfterReopen.querySelector('#issue-inseam-wrap').hidden, true)
   productSelect.value = '10'
   productSelect.dispatchEvent(new window.Event('change', { bubbles: true }))
   await settle()
