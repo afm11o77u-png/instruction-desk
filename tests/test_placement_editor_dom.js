@@ -22,7 +22,8 @@ function setup() {
   window.$ = (s) => window.document.querySelector(s)
   window.esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
   window.HTMLCanvasElement.prototype.getContext = function () {
-    return {
+    const ctx = {
+      font: '',
       clearRect() {},
       drawImage() {},
       save() {},
@@ -39,6 +40,14 @@ function setup() {
       setLineDash() {},
       fillRect() {},
     }
+    this._ctx = ctx
+    return ctx
+  }
+  if (!window.HTMLDialogElement.prototype.showModal) {
+    window.HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  }
+  if (!window.HTMLDialogElement.prototype.close) {
+    window.HTMLDialogElement.prototype.close = function () { this.open = false }
   }
   window.eval(SRC)
   return window
@@ -192,7 +201,122 @@ function testCloseConfirmWhenDirty() {
   assert.strictEqual(window.placementEditorState(), null)
 }
 
+function dummyText(extra) {
+  return Object.assign({
+    id: 't1',
+    type: 'text',
+    dash: false,
+    color: '#000000',
+    width: 4,
+    x1: 20,
+    y1: 40,
+    x2: 20,
+    y2: 40,
+    text: '見本',
+    font: 'Yu Gothic',
+    fontSize: 24,
+  }, extra || {})
+}
+
+function bindEditor(window, shapes, selectedId) {
+  window.ensurePlacementEditorDialog()
+  const canvas = window.document.getElementById('placementeditorcanvas')
+  canvas.width = 400
+  canvas.height = 480
+  window.bindPlacementEditorForTest({
+    item: { id: 1, hasEdit: false },
+    image: { naturalWidth: 400, naturalHeight: 480 },
+    shapes: shapes.map((s) => JSON.parse(JSON.stringify(s))),
+    initialShapes: shapes.map((s) => JSON.parse(JSON.stringify(s))),
+    undo: [],
+    redo: [],
+    tool: 'select',
+    dash: false,
+    color: '#cc0000',
+    width: 4,
+    font: 'Yu Gothic',
+    fontSize: 24,
+    bold: false,
+    selectedId: selectedId || null,
+  })
+}
+
+function testBoldToggleSaveReloadUndo() {
+  const window = setup()
+  const doc = window.document
+  bindEditor(window, [dummyText()], 't1')
+  const boldBtn = doc.getElementById('placementeditorbold')
+  assert.ok(boldBtn)
+  assert.strictEqual(boldBtn.textContent, 'B')
+  assert.strictEqual(boldBtn.getAttribute('aria-pressed'), 'false')
+  boldBtn.click()
+  assert.strictEqual(window.placementEditorState().shapes[0].bold, true)
+  assert.strictEqual(boldBtn.getAttribute('aria-pressed'), 'true')
+  const saved = window.placementEditorShapesForSave(window.placementEditorState().shapes)
+  assert.strictEqual(saved[0].bold, true)
+  const reloaded = window.placementEditorShapesToLogical(saved)
+  assert.strictEqual(reloaded[0].bold, true)
+  window.undoPlacementEditor()
+  assert.ok(!window.placementEditorState().shapes[0].bold)
+  const legacy = window.placementEditorShapesToLogical([{ type: 'text', width: 4, fontSize: 24, text: 'あ' }])
+  assert.ok(!legacy[0].bold)
+  const legacySave = window.placementEditorShapesForSave([{ type: 'text', width: 4, fontSize: 24, text: 'あ' }])
+  assert.ok(!legacySave[0].bold)
+}
+
+function testBoldSelectDrawHitAndDialog() {
+  const window = setup()
+  const doc = window.document
+  bindEditor(window, [dummyText({ bold: true })], 't1')
+  const boldBtn = doc.getElementById('placementeditorbold')
+  assert.strictEqual(boldBtn.getAttribute('aria-pressed'), 'true')
+  window.placementEditorState().selectedId = null
+  window.placementEditorState().bold = false
+  window.bindPlacementEditorForTest(window.placementEditorState())
+  window.placementEditorState().selectedId = 't1'
+  window.bindPlacementEditorForTest(window.placementEditorState())
+  assert.strictEqual(boldBtn.getAttribute('aria-pressed'), 'true')
+
+  const canvas = doc.getElementById('placementeditorcanvas')
+  window.paintPlacementEditorCanvas(canvas, false)
+  assert.ok(String(canvas._ctx.font).startsWith('bold '))
+
+  const plain = dummyText({ text: 'AAAA', x1: 0, y1: 40 })
+  const heavy = dummyText({ text: 'AAAA', x1: 0, y1: 40, bold: true })
+  assert.strictEqual(window.hitPlacementShape(plain, 60, 40), false)
+  assert.strictEqual(window.hitPlacementShape(heavy, 60, 40), true)
+
+  window.openPlacementTextEditor(window.placementEditorState().shapes[0])
+  const box = doc.getElementById('placementtexteditbold')
+  assert.ok(box)
+  assert.strictEqual(box.checked, true)
+  box.checked = false
+  doc.getElementById('placementtexteditsave').click()
+  assert.ok(!window.placementEditorState().shapes[0].bold)
+  window.undoPlacementEditor()
+  assert.strictEqual(window.placementEditorState().shapes[0].bold, true)
+}
+
+function testBoldAppliesToNewText() {
+  const window = setup()
+  const doc = window.document
+  bindEditor(window, [], null)
+  window.setPlacementEditorTool('text')
+  doc.getElementById('placementeditorbold').click()
+  assert.strictEqual(window.placementEditorState().bold, true)
+  window.prompt = () => '新規'
+  const canvas = doc.getElementById('placementeditorcanvas')
+  canvas.dispatchEvent(new window.MouseEvent('pointerdown', { clientX: 12, clientY: 36, bubbles: true }))
+  const placed = window.placementEditorState().shapes[0]
+  assert.ok(placed)
+  assert.strictEqual(placed.text, '新規')
+  assert.strictEqual(placed.bold, true)
+}
+
 testSampleButtonAndEditorTools()
 testCloseConfirmWhenDirty()
 testSelectedShapeWidth()
+testBoldToggleSaveReloadUndo()
+testBoldSelectDrawHitAndDialog()
+testBoldAppliesToNewText()
 console.log('ok')
