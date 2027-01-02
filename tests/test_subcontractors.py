@@ -283,7 +283,8 @@ class SiteDeliverySlipTest(unittest.TestCase):
         detail_a = cleaning_sort.delivery_slip_detail(
             self.sort, self.factory_a, factory_a[0]['confirmation_id'], self.rental, 'site1'
         )
-        self.assertEqual([row['barcode'] for row in detail_a['rows']], ['UNIT001', 'UNIT001'])
+        self.assertEqual([row['barcode'] for row in detail_a['rows']], ['UNIT001'])
+        self.assertEqual(len(detail_a['rows']), detail_a['outbound_count'])
         with self.assertRaises(ValueError):
             cleaning_sort.delivery_slip_detail(
                 self.sort, self.factory_a, factory_a[0]['confirmation_id'], self.rental, 'site1b'

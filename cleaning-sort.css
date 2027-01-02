@@ -191,21 +191,22 @@ body.cs-outbound .cs-history-table th:nth-child(5),
 .cs-slip-vertical{position:absolute;right:0;top:12mm;bottom:8mm;writing-mode:vertical-rl;font-size:9px;letter-spacing:.12em}
 .cs-delivery-row-print{white-space:nowrap}
 .cs-delivery-row-print button{padding:4px 8px;font-size:12px;margin:0 4px 0 0}
-.cs-receipt-sheet{page-break-after:always;break-after:page;position:relative;width:210mm;height:297mm;padding:10.5mm 9.8mm 8mm 31mm;background:#fff;color:#111;box-sizing:border-box;font-family:var(--font-ui,"Inter","Noto Sans JP","Yu Gothic UI",Meiryo,sans-serif);overflow:hidden}
+.cs-receipt-sheet{page-break-after:always;break-after:page;position:relative;width:210mm;height:297mm;padding:10.5mm 9.8mm 0 31mm;background:#fff;color:#111;box-sizing:border-box;font-family:var(--font-ui,"Inter","Noto Sans JP","Yu Gothic UI",Meiryo,sans-serif);overflow:hidden}
 .cs-receipt-sheet:last-child{page-break-after:auto;break-after:auto}
-.cs-receipt-head{position:relative;min-height:34mm}
+.cs-receipt-head{position:relative;height:38.9mm}
 .cs-receipt-title{margin:0;font-size:22pt;font-weight:700;letter-spacing:.42em;line-height:1.15}
 .cs-receipt-date{position:absolute;right:0;top:0;font-size:10pt;white-space:nowrap}
 .cs-receipt-party{margin:13.5mm 0 0;font-size:16pt;font-weight:700;line-height:1.25}
 .cs-receipt-issuer{position:absolute;right:0;top:20mm;width:62mm;font-size:9pt;line-height:1.45;text-align:left}
-.cs-receipt-table{width:100%;border-collapse:collapse;margin:8mm 0 0;font-size:11pt}
-.cs-receipt-table th,.cs-receipt-table td{border:0;border-bottom:1px solid #222;padding:1.4mm 1mm;font-weight:400;background:transparent;color:#111;text-align:left}
+.cs-receipt-table{width:100%;border-collapse:collapse;margin:0;font-size:11pt}
+.cs-receipt-table th,.cs-receipt-table td{border:0;border-bottom:1px solid #222;padding:0 1mm;height:5.7mm;line-height:5.7mm;font-weight:400;background:transparent;color:#111;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cs-receipt-table td:first-child{max-width:0}
 .cs-receipt-table th{font-size:10.5pt}
 .cs-receipt-table th:nth-child(2),.cs-receipt-table td:nth-child(2),
 .cs-receipt-table th:nth-child(3),.cs-receipt-table td:nth-child(3),
 .cs-receipt-table th:nth-child(4),.cs-receipt-table td:nth-child(4){width:16mm;text-align:center}
 .cs-receipt-table th:nth-child(3),.cs-receipt-table td:nth-child(3){width:10mm}
-.cs-receipt-foot{position:absolute;left:31mm;right:9.8mm;bottom:8mm}
+.cs-receipt-foot{position:absolute;left:31mm;right:9.8mm;top:207.6mm;bottom:auto}
 .cs-receipt-stamp{margin:0 0 0 auto;width:48.8mm;height:14.8mm;border:1px solid #888;display:flex;align-items:center;justify-content:center;font-size:22pt;color:#888;letter-spacing:.2em}
 .cs-receipt-printed{margin:.4mm 0 1.2mm;text-align:right;font-size:8.5pt}
 .cs-receipt-note{height:40.6mm;border:1.5px solid #222;box-sizing:border-box}

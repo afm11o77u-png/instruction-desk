@@ -43,10 +43,11 @@ async function openPage(options = {}) {
     '2026-12-30': [
       { confirmation_id: 11, customer_id: 1, customer_name: '顧客A', party_name: '顧客A　札幌店', site_id: 'site1', site_name: '札幌店', department: '', scope_level: 'site', delivery_date: '2026-12-30', outbound_count: 2, address: '札幌市北区1条', customer_code: 'CP-A', vehicle_no: '5号車', quantity_total: 2, amount_total: 120, copy_flag: 1, slip_key: 'a11', lines: [{ product_name: '白衣', quantity: 2, unit_price: 60, amount: 120 }], receipt_lines: [{ product_name: '白衣', inbound_count: 2, outbound_count: 2 }] },
       { confirmation_id: 12, customer_id: 1, customer_name: '顧客A', party_name: '顧客A　札幌店　製造', site_id: 'site1', site_name: '札幌店', department: '製造', scope_level: 'department', delivery_date: '2026-12-30', outbound_count: 1, address: '', customer_code: 'CP-A', vehicle_no: '', quantity_total: 1, amount_total: 0, copy_flag: 0, slip_key: 'a12', lines: [{ product_name: '帽子', quantity: 1, unit_price: 0, amount: 0 }], receipt_lines: [{ product_name: '帽子', inbound_count: 1, outbound_count: 1 }] },
-      { confirmation_id: 13, customer_id: 2, customer_name: '顧客B', party_name: '顧客B', site_id: '', site_name: '', department: '', scope_level: 'customer', delivery_date: '2026-12-30', outbound_count: 3, address: '', customer_code: '', vehicle_no: '', quantity_total: 10, amount_total: 0, copy_flag: 1, slip_key: 'b13', lines: Array.from({ length: 10 }, (_, i) => ({ product_name: '品' + (i + 1), quantity: 1, unit_price: 0, amount: 0 })), receipt_lines: Array.from({ length: 23 }, (_, i) => ({ product_name: '品' + (i + 1), inbound_count: 1, outbound_count: 1 })) },
+      { confirmation_id: 13, customer_id: 2, customer_name: '顧客B', party_name: '顧客B', site_id: '', site_name: '', department: '', scope_level: 'customer', delivery_date: '2026-12-30', outbound_count: 3, address: '', customer_code: '', vehicle_no: '', quantity_total: 10, amount_total: 0, copy_flag: 1, slip_key: 'b13', lines: Array.from({ length: 10 }, (_, i) => ({ product_name: '品' + (i + 1), quantity: 1, unit_price: 0, amount: 0 })), receipt_lines: Array.from({ length: 27 }, (_, i) => ({ product_name: '品' + (i + 1), inbound_count: 1, outbound_count: 1 })) },
     ],
     '2026-12-29': [
       { confirmation_id: 9, customer_id: 3, customer_name: '顧客C', delivery_date: '2026-12-29', outbound_count: 4 },
+      { confirmation_id: 21, customer_id: 1, customer_name: '顧客A', party_name: '顧客A　札幌店', site_id: 'site1', site_name: '札幌店', department: '', scope_level: 'site', delivery_date: '2026-12-29', outbound_count: 1, copy_flag: 1, slip_key: 'a21', lines: [{ product_name: '白衣', quantity: 1, unit_price: 0, amount: 0 }], receipt_lines: [{ product_name: '白衣', inbound_count: 1, outbound_count: 1 }] },
     ],
   }
   const details = options.details || {
@@ -91,8 +92,8 @@ async function openPage(options = {}) {
         lines: [{ product_name: '白衣', quantity: 2, unit_price: 60, amount: 120 }],
       },
       rows: [
-        { barcode: 'UNIT001', department: '営業', wearer_name: '着用者A', product_name: '白衣', size: 'M', direction: '入荷' },
-        { barcode: 'UNIT001', department: '営業', wearer_name: '着用者A', product_name: '白衣', size: 'M', direction: '出荷' },
+        { barcode: 'UNIT001', site_name: '札幌店', department: '営業', wearer_name: '着用者A', product_name: '白衣', size: 'M' },
+        { barcode: 'UNIT003', site_name: '札幌店', department: '営業', wearer_name: '着用者C', product_name: '白衣', size: 'M' },
       ],
     },
     12: {
@@ -184,10 +185,10 @@ function documentFor(html) {
 
 ;(async () => {
   assert.ok(HTML.includes('href="/cleaning-sort/delivery-slips"'))
-  assert.ok(HTML.includes('/cleaning-sort.css?v=20270102_slip_edit'))
+  assert.ok(HTML.includes('/cleaning-sort.css?v=20270102_slip_fix'))
   assert.ok(!HTML.includes('id="brandtitle"'))
   assert.ok(HTML.indexOf('data-workspace-switch') < HTML.indexOf('<nav class="cs-nav"'))
-  assert.ok(HTML.includes('/cleaning-sort-delivery-slips.js?v=20270102_slip_edit'))
+  assert.ok(HTML.includes('/cleaning-sort-delivery-slips.js?v=20270102_slip_fix'))
   assert.ok(CSS.includes('@page{size:A4 portrait;margin:0}'))
   assert.ok(CSS.includes('.cs-slip-vertical{'))
   assert.ok(CSS.includes('.cs-cols-delivery th:nth-child(5){width:5.5em}'))
@@ -242,15 +243,16 @@ function documentFor(html) {
   assert.strictEqual(document.getElementById('cs-delivery-detail').hidden, false)
   assert.deepStrictEqual(
     [...document.querySelectorAll('#cs-delivery-detail thead th')].map((node) => node.textContent),
-    ['バーコード', '部署名', '個人名', '商品名', 'サイズ', '入荷か出荷か'],
+    ['バーコード', '拠点名', '部署名', '個人名', '商品名', 'サイズ'],
   )
   assert.deepStrictEqual(
     [...document.querySelectorAll('#cs-delivery-detail-rows tr')].map((row) => [...row.children].map((cell) => cell.textContent)),
     [
-      ['UNIT001', '営業', '着用者A', '白衣', 'M', '入荷'],
-      ['UNIT001', '営業', '着用者A', '白衣', 'M', '出荷'],
+      ['UNIT001', '札幌店', '営業', '着用者A', '白衣', 'M'],
+      ['UNIT003', '札幌店', '営業', '着用者C', '白衣', 'M'],
     ],
   )
+  assert.strictEqual(document.querySelectorAll('#cs-delivery-detail-rows tr').length, 2)
   for (const table of document.querySelectorAll('table')) {
     assert.ok(table.classList.contains('cs-fit-table'))
     for (const cell of table.querySelectorAll('th,td')) assert.strictEqual(cell.title, cell.textContent)
@@ -266,10 +268,10 @@ function documentFor(html) {
 
   document.getElementById('cs-delivery-search').value = ''
   document.getElementById('cs-delivery-search').dispatchEvent(new document.defaultView.Event('input', { bubbles: true }))
-  document.querySelector('#cs-delivery-rows input[data-row-key="a12"]').checked = true
+  document.querySelector('#cs-delivery-rows input[data-row-key="2026-12-30:a12"]').checked = true
   document.getElementById('cs-delivery-print-checked').click()
   assert.strictEqual(page.printCalls.length, 1)
-  document.querySelector('#cs-delivery-rows input[data-row-key="a11"]').checked = true
+  document.querySelector('#cs-delivery-rows input[data-row-key="2026-12-30:a11"]').checked = true
   document.getElementById('cs-delivery-print-checked').click()
   assert.strictEqual(page.printCalls.length, 2)
   const checked = printSheets(page.printCalls[1])
@@ -332,9 +334,9 @@ function documentFor(html) {
   assert.ok(!allSheets[0].textContent.includes('顧客A　札幌店　製造'))
 
   const copyButtons = [...document.querySelectorAll('#cs-delivery-rows button[data-print-format="copy"]')]
-  assert.deepStrictEqual(copyButtons.map((button) => button.dataset.rowKey), ['a11', 'b13'])
+  assert.deepStrictEqual(copyButtons.map((button) => button.dataset.rowKey), ['2026-12-30:a11', '2026-12-30:b13'])
   const receiptButtons = [...document.querySelectorAll('#cs-delivery-rows button[data-print-format="receipt"]')]
-  assert.deepStrictEqual(receiptButtons.map((button) => button.dataset.rowKey), ['a11', 'a12', 'b13'])
+  assert.deepStrictEqual(receiptButtons.map((button) => button.dataset.rowKey), ['2026-12-30:a11', '2026-12-30:a12', '2026-12-30:b13'])
 
   document.getElementById('cs-delivery-print-all-receipt').click()
   const receiptAll = receiptSheets(page.printCalls[page.printCalls.length - 1])
@@ -357,25 +359,32 @@ function documentFor(html) {
   assert.ok(receiptAll[1].textContent.includes('顧客A　札幌店　製造　御中'))
   assert.strictEqual(receiptAll[2].dataset.page, '1')
   assert.strictEqual(receiptAll[3].dataset.page, '2')
-  assert.strictEqual(receiptAll[2].querySelectorAll('tbody tr').length, 22)
+  assert.strictEqual(receiptAll[2].querySelectorAll('tbody tr').length, 26)
   assert.strictEqual(receiptAll[3].querySelectorAll('tbody tr').length, 1)
+  const pageItems = Number((SRC.match(/RECEIPT_PAGE_ITEMS = (\d+)/) || [])[1])
+  assert.strictEqual(pageItems, 26)
+  assert.ok(CSS.includes('height:5.7mm'))
+  assert.ok(CSS.includes('top:207.6mm'))
+  assert.ok(CSS.includes('text-overflow:ellipsis'))
+  assert.ok(49.4 + 5.7 * (pageItems + 1) <= 207.6)
+  assert.ok(49.4 + 5.7 * (pageItems + 2) > 207.6)
   assert.ok(receiptAll[2].textContent.includes('納品日: 2026/12/30'))
   assert.ok(receiptAll[3].querySelector('.cs-receipt-stamp'))
   assert.strictEqual(receiptAll[3].querySelector('.cs-receipt-page').textContent, '2')
 
-  document.querySelector('#cs-delivery-rows button[data-print-format="receipt"][data-row-key="a12"]').click()
+  document.querySelector('#cs-delivery-rows button[data-print-format="receipt"][data-row-key="2026-12-30:a12"]').click()
   const oneReceipt = receiptSheets(page.printCalls[page.printCalls.length - 1])
   assert.strictEqual(oneReceipt.length, 1)
   assert.strictEqual(oneReceipt[0].dataset.confirmationId, '12')
   assert.strictEqual(printSheets(page.printCalls[page.printCalls.length - 1]).length, 0)
 
-  document.querySelector('#cs-delivery-rows tr[data-row-key="a12"]').click()
+  document.querySelector('#cs-delivery-rows tr[data-row-key="2026-12-30:a12"]').click()
   await waitForPage()
   assert.strictEqual(document.getElementById('cs-delivery-print-one').hidden, true)
   document.getElementById('cs-delivery-print-one-receipt').click()
   assert.strictEqual(receiptSheets(page.printCalls[page.printCalls.length - 1])[0].dataset.confirmationId, '12')
 
-  document.querySelector('#cs-delivery-rows button[data-edit-format="receipt"][data-row-key="a11"]').click()
+  document.querySelector('#cs-delivery-rows button[data-edit-format="receipt"][data-row-key="2026-12-30:a11"]').click()
   await waitForPage()
   assert.strictEqual(document.getElementById('cs-delivery-edit').hidden, false)
   assert.strictEqual(document.getElementById('cs-delivery-edit-format').textContent, '納品書')
@@ -383,8 +392,36 @@ function documentFor(html) {
   assert.strictEqual(document.querySelectorAll('#cs-delivery-edit-rows tr').length, 2)
   document.querySelector('#cs-delivery-edit-rows button[data-edit-delete="1"]').click()
   assert.strictEqual(document.querySelectorAll('#cs-delivery-edit-rows tr').length, 1)
+  document.querySelector('#cs-delivery-edit-rows input[data-field="product_name"]').value = ''
+  document.getElementById('cs-delivery-edit-save').click()
+  assert.strictEqual(document.getElementById('cs-message').textContent, '品名を確認してください。')
   document.getElementById('cs-delivery-edit-close').click()
   assert.strictEqual(document.getElementById('cs-delivery-edit').hidden, true)
+
+  const to = document.getElementById('cs-delivery-to').value
+  const from = document.getElementById('cs-delivery-from').value
+  const toDate = new Date(to + 'T00:00:00')
+  const prevMonthLast = new Date(toDate.getFullYear(), toDate.getMonth(), 0).getDate()
+  const expectDay = Math.min(toDate.getDate(), prevMonthLast)
+  const expectMonth = toDate.getMonth() === 0 ? 12 : toDate.getMonth()
+  const expectYear = toDate.getMonth() === 0 ? toDate.getFullYear() - 1 : toDate.getFullYear()
+  assert.strictEqual(from, expectYear + '-' + String(expectMonth).padStart(2, '0') + '-' + String(expectDay).padStart(2, '0'))
+
+  document.getElementById('cs-delivery-period-customer').value = '顧客A'
+  document.getElementById('cs-delivery-period-search').click()
+  await waitForPage()
+  document.querySelector('#cs-delivery-rows button[data-print-format="copy"][data-row-key="2026-12-30:a11"]').click()
+  const datedCopy = printSheets(page.printCalls[page.printCalls.length - 1])
+  assert.deepStrictEqual(datedCopy.map((sheet) => sheet.dataset.confirmationId), ['11'])
+  document.querySelector('#cs-delivery-rows input[data-row-key="2026-12-30:a12"]').checked = true
+  const beforeChecked = page.printCalls.length
+  document.getElementById('cs-delivery-print-checked').click()
+  assert.strictEqual(page.printCalls.length, beforeChecked)
+  const beforeBulk = page.printCalls.length
+  document.getElementById('cs-delivery-print-all-receipt').click()
+  const bulkReceipt = receiptSheets(page.printCalls[page.printCalls.length - 1])
+  assert.ok(bulkReceipt.every((sheet) => sheet.dataset.confirmationId !== '21'))
+  assert.ok(page.printCalls.length === beforeBulk + 1)
 
   document.getElementById('cs-delivery-period-customer').value = '顧客B'
   document.getElementById('cs-delivery-period-search').click()
@@ -395,7 +432,7 @@ function documentFor(html) {
   document.getElementById('cs-delivery-slip-date').value = '2026-12-29'
   document.getElementById('cs-delivery-slip-date').dispatchEvent(new document.defaultView.Event('change', { bubbles: true }))
   await waitForPage()
-  assert.deepStrictEqual(rowNames(document), ['顧客C'])
+  assert.deepStrictEqual(rowNames(document), ['顧客C', '顧客A'])
 
   for (const id of ['cs-delivery-import-card', 'cs-delivery-import', 'cs-delivery-import-file', 'cs-delivery-customer-search', 'cs-delivery-customer', 'cs-delivery-site', 'cs-delivery-factory', 'cs-delivery-copy-flag', 'cs-delivery-save-setting']) {
     assert.strictEqual(document.getElementById(id), null, id)

@@ -17,10 +17,19 @@
   const RECEIPT_ISSUER_POSTAL = '〒 063-0836';
   const RECEIPT_ISSUER_ADDRESS = '札幌市西区発寒１６条２丁目３-３０';
   const RECEIPT_ISSUER_TEL = 'TEL：011-215-5703';
-  const RECEIPT_PAGE_ITEMS = 22;
+  const RECEIPT_PAGE_ITEMS = 26;
+  const RECEIPT_ROW_MM = 5.7;
+  const RECEIPT_TABLE_TOP_MM = 49.4;
+  const RECEIPT_STAMP_TOP_MM = 207.6;
+  const SLIP_LINE_LIMIT = 200;
+  const SLIP_NAME_LIMIT = 80;
+  const SLIP_COUNT_LIMIT = 999999;
+  const SLIP_PRICE_LIMIT = 9999999;
 
   let listRows = [];
   let copyRows = [];
+  let dateListRows = [];
+  let dateCopyRows = [];
   let selectedKey = null;
   let detail = null;
   let listMode = 'date';
@@ -36,10 +45,12 @@
     return dateValue(new Date());
   }
 
-  function monthAgoValue() {
-    const now = new Date();
-    const start = new Date(now.getFullYear(), now.getMonth() - 1, now.getDate());
-    return dateValue(start);
+  function monthAgoValue(now) {
+    const date = now || new Date();
+    const year = date.getMonth() === 0 ? date.getFullYear() - 1 : date.getFullYear();
+    const month = date.getMonth() === 0 ? 11 : date.getMonth() - 1;
+    const lastDay = new Date(year, month + 1, 0).getDate();
+    return dateValue(new Date(year, month, Math.min(date.getDate(), lastDay)));
   }
 
   function validDate(value) {
@@ -88,8 +99,10 @@
   }
 
   function rowKey(row) {
-    if (row && row.slip_key) return String(row.slip_key);
-    return String(row.confirmation_id) + ':' + String(row.site_id || '') + ':' + String(row.department || '');
+    const base = row && row.slip_key
+      ? String(row.slip_key)
+      : String(row.confirmation_id) + ':' + String(row.site_id || '') + ':' + String(row.department || '');
+    return String(row && row.delivery_date || '') + ':' + base;
   }
 
   function checkedKeys() {
@@ -133,6 +146,7 @@
   function slipGroupKey(row) {
     const scope = String(row && row.scope_level || '');
     return [
+      String(row && row.delivery_date || ''),
       String(row && row.customer_id || ''),
       scope,
       scope === 'customer' ? '' : String(row && row.site_id || ''),
@@ -203,11 +217,11 @@
     body.innerHTML = rows.map((row) => (
       '<tr>'
       + '<td>' + esc(row.barcode || '') + '</td>'
+      + '<td>' + esc(row.site_name || '') + '</td>'
       + '<td>' + esc(row.department || '') + '</td>'
       + '<td>' + esc(row.wearer_name || '') + '</td>'
       + '<td>' + esc(row.product_name || '') + '</td>'
       + '<td>' + esc(row.size || '') + '</td>'
-      + '<td>' + esc(row.direction || '') + '</td>'
       + '</tr>'
     )).join('');
     fillCellTitles(body);
@@ -409,6 +423,39 @@
     if (section) section.hidden = true;
   }
 
+  function nonNegInt(value) {
+    const text = String(value ?? '').trim();
+    if (!/^(0|[1-9]\d*)$/.test(text)) return null;
+    const number = Number(text);
+    if (number > SLIP_COUNT_LIMIT) return null;
+    return number;
+  }
+
+  function nonNegPrice(value) {
+    const text = String(value ?? '').trim();
+    if (!text) return null;
+    const number = Number(text);
+    if (!Number.isFinite(number) || number < 0 || number > SLIP_PRICE_LIMIT) return null;
+    return number;
+  }
+
+  function validateEditLines(format, lines) {
+    if (!Array.isArray(lines)) return '明細を確認してください。';
+    if (lines.length > SLIP_LINE_LIMIT) return '明細の行数を確認してください。';
+    for (const line of lines) {
+      const name = String(line.product_name || '').trim();
+      if (!name || name.length > SLIP_NAME_LIMIT) return '品名を確認してください。';
+      if (format === 'receipt') {
+        if (nonNegInt(line.inbound_count) == null || nonNegInt(line.outbound_count) == null) {
+          return '数量を確認してください。';
+        }
+      } else if (nonNegInt(line.quantity) == null || nonNegPrice(line.unit_price) == null) {
+        return nonNegInt(line.quantity) == null ? '数量を確認してください。' : '単価を確認してください。';
+      }
+    }
+    return '';
+  }
+
   function editLinesFromDom() {
     return [...document.querySelectorAll('#cs-delivery-edit-rows tr')].map((row) => {
       if (editState.format === 'receipt') {
@@ -484,6 +531,8 @@
     if (data.delivery_date) $('#cs-delivery-slip-date').value = data.delivery_date;
     listRows = data.rows || [];
     copyRows = data.copy_rows || listRows.filter(copySlipAllowed);
+    dateListRows = listRows.slice();
+    dateCopyRows = copyRows.slice();
     renderList();
     showMessage('');
   }
@@ -593,11 +642,17 @@
   });
   $('#cs-delivery-edit-save').addEventListener('click', () => {
     if (!editState) return;
+    const lines = editLinesFromDom();
+    const error = validateEditLines(editState.format, lines);
+    if (error) {
+      showMessage(error, 'bad');
+      return;
+    }
     api('/api/cleaning-sort/delivery-slip-override', overrideBody(
       editState.source,
       editState.format,
       'save',
-      editLinesFromDom(),
+      lines,
       $('#cs-delivery-edit-note').value,
     )).then(() => reloadCurrentList()).then(() => closeEdit()).catch((error) => showMessage(error.message, 'bad'));
   });
@@ -615,18 +670,18 @@
     closeEdit();
   });
   $('#cs-delivery-print-all').addEventListener('click', () => {
-    printRows(listMode === 'search' ? copyRowsFor(visibleRows()) : copyRows, 'copy');
+    printRows(dateCopyRows, 'copy');
   });
   $('#cs-delivery-print-checked').addEventListener('click', () => {
     const keys = new Set(checkedKeys());
-    printRows(copyRowsFor(listRows.filter((row) => keys.has(rowKey(row)))), 'copy');
+    printRows(copyRowsFor(listRows.filter((row) => keys.has(rowKey(row)) && copySlipAllowed(row))), 'copy');
   });
   $('#cs-delivery-print-one').addEventListener('click', () => {
     if (!detail) return;
     printRows(detail.copy_slip ? [detail.copy_slip] : copyRowsFor([detail]), 'copy');
   });
   $('#cs-delivery-print-all-receipt').addEventListener('click', () => {
-    printRows(listMode === 'search' ? visibleRows() : listRows, 'receipt');
+    printRows(dateListRows, 'receipt');
   });
   $('#cs-delivery-print-checked-receipt').addEventListener('click', () => {
     const keys = new Set(checkedKeys());

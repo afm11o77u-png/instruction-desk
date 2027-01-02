@@ -210,13 +210,12 @@ class CleaningSortDeliverySlipsTest(unittest.TestCase):
         self.assertEqual(detail['customer_name'], '顧客A')
         self.assertEqual(detail['delivery_date'], '2026-12-30')
         self.assertEqual(detail['outbound_count'], 1)
+        self.assertEqual(len(detail['rows']), detail['outbound_count'])
         self.assertEqual(
-            [(row['barcode'], row['department'], row['wearer_name'], row['product_name'], row['size'], row['direction']) for row in detail['rows']],
-            [
-                ('UNIT001', '営業', '着用者A', '白衣', 'M', '入荷'),
-                ('UNIT001', '営業', '着用者A', '白衣', 'M', '出荷'),
-            ],
+            [(row['barcode'], row['site_name'], row['department'], row['wearer_name'], row['product_name'], row['size']) for row in detail['rows']],
+            [('UNIT001', '札幌店', '営業', '着用者A', '白衣', 'M')],
         )
+        self.assertNotIn('direction', detail['rows'][0])
 
     def test_source_does_not_read_customer_master_or_stock_desk(self):
         source = (ROOT / 'cleaning_sort.py').read_text(encoding='utf-8')
@@ -390,7 +389,9 @@ class CleaningSortDeliverySlipsHttpTest(unittest.TestCase):
         self.assertEqual(detail['rows'][0]['wearer_name'], '着用者A')
         self.assertEqual(detail['rows'][0]['product_name'], '白衣')
         self.assertEqual(detail['rows'][0]['size'], 'M')
-        self.assertIn(detail['rows'][0]['direction'], ('入荷', '出荷'))
+        self.assertEqual(detail['rows'][0]['site_name'], '札幌店')
+        self.assertEqual(len(detail['rows']), detail['outbound_count'])
+        self.assertNotIn('direction', detail['rows'][0])
         self.assertEqual(detail['lines'][0]['product_name'], '白衣')
         self.assertEqual(detail['lines'][0]['quantity'], 1)
 
@@ -754,7 +755,31 @@ class CleaningSortDeliverySlipPrintDataTest(CleaningSortDeliverySlipsTest):
         self.assertTrue(edited['receipt_edited'])
         self.assertEqual(edited['note'], '手修正')
         self.assertEqual(edited['receipt_lines'], [dict(product_name='作業着', inbound_count=3, outbound_count=2)])
+        self.assertEqual(edited['outbound_count'], 1)
         self.assertEqual(edited['lines'][0]['product_name'], '白衣')
+        for bad in (
+            dict(product_name='', inbound_count=1, outbound_count=1),
+            dict(product_name='作業着', inbound_count=-1, outbound_count=1),
+            dict(product_name='作業着', inbound_count=1.5, outbound_count=1),
+        ):
+            with self.assertRaises(ValueError):
+                cleaning_sort.save_delivery_slip_override(
+                    self.sort, self.floor,
+                    dict(action='save', format='receipt', delivery_date=row['delivery_date'], customer_id=row['customer_id'], scope_level=row['scope_level'], site_id=row['site_id'], department=row['department'], lines=[bad], note=''),
+                    self.rental, self.desk_conn, self.stock,
+                )
+        with self.assertRaises(ValueError):
+            cleaning_sort.save_delivery_slip_override(
+                self.sort, self.floor,
+                dict(action='save', format='copy', delivery_date=row['delivery_date'], customer_id=row['customer_id'], scope_level=row['scope_level'], site_id=row['site_id'], department=row['department'], lines=[dict(product_name='作業着', quantity=1, unit_price=float('inf'))], note=''),
+                self.rental, self.desk_conn, self.stock,
+            )
+        with self.assertRaises(ValueError):
+            cleaning_sort.save_delivery_slip_override(
+                self.sort, self.floor,
+                dict(action='save', format='receipt', delivery_date=row['delivery_date'], customer_id=row['customer_id'], scope_level=row['scope_level'], site_id=row['site_id'], department=row['department'], note=''),
+                self.rental, self.desk_conn, self.stock,
+            )
         cleaning_sort.save_delivery_slip_override(
             self.sort,
             self.floor,

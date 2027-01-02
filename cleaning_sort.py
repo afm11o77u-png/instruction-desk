@@ -7,6 +7,8 @@ import base64
 import csv
 import io
 import json
+import math
+import re
 import sqlite3
 
 DIRECTIONS = ('入荷', '出荷')
@@ -5039,17 +5041,18 @@ def _slip_lines(records, rental_path, stock_path, desk, customer_id):
 
 
 def _detail_rows_from_records(records, rental_path, stock_path, desk):
-    named = _rows_with_display_names(records, rental_path, stock_path, desk)
+    outbound = [row for row in records if _record_text(row, 'direction') == '出荷']
+    named = _rows_with_display_names(outbound, rental_path, stock_path, desk) if outbound else []
     rows = []
     for row in named:
         rows.append(
             dict(
                 barcode=_text(row.get('barcode')),
+                site_name=_text(row.get('site_name')),
                 department=_text(row.get('department')),
                 wearer_name=_text(row.get('wearer_name')),
                 product_name=_text(row.get('product_name')),
                 size=_text(row.get('size')),
-                direction=_text(row.get('direction')),
             )
         )
     return rows
@@ -5216,6 +5219,9 @@ def _visible_slip_units(conn, user, day, rental_path, copy_only=False):
 SLIP_OVERRIDE_FORMATS = ('receipt', 'copy')
 SLIP_NOTE_LIMIT = 200
 SLIP_LINE_LIMIT = 200
+SLIP_COUNT_LIMIT = 999999
+SLIP_PRICE_LIMIT = 9999999
+SLIP_NAME_LIMIT = 80
 
 
 def _slip_override_parts(unit_or_payload):
@@ -5256,27 +5262,64 @@ def _slip_override_row(conn, parts, format_name):
     ).fetchone()
 
 
-def _parse_override_lines(raw, format_name):
-    try:
-        items = json.loads(raw or '[]')
-    except (TypeError, ValueError):
-        items = []
+def _strict_nonneg_int(value, label):
+    if isinstance(value, bool) or value is None or value == '':
+        raise ValueError(label + 'を確認してください。')
+    if isinstance(value, int):
+        number = value
+    elif isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            raise ValueError(label + 'を確認してください。')
+        number = int(value)
+    elif isinstance(value, str) and re.fullmatch(r'0|[1-9]\d*', value.strip()):
+        number = int(value.strip())
+    else:
+        raise ValueError(label + 'を確認してください。')
+    if number < 0 or number > SLIP_COUNT_LIMIT:
+        raise ValueError(label + 'を確認してください。')
+    return number
+
+
+def _strict_nonneg_price(value):
+    if isinstance(value, bool) or value is None or value == '':
+        raise ValueError('単価を確認してください。')
+    if isinstance(value, (int, float)):
+        number = float(value)
+    elif isinstance(value, str):
+        try:
+            number = float(value.strip())
+        except ValueError:
+            raise ValueError('単価を確認してください。')
+    else:
+        raise ValueError('単価を確認してください。')
+    if not math.isfinite(number) or number < 0 or number > SLIP_PRICE_LIMIT:
+        raise ValueError('単価を確認してください。')
+    if number.is_integer():
+        return int(number)
+    return number
+
+
+def _parse_override_lines(items, format_name):
     if not isinstance(items, list):
-        return []
+        raise ValueError('明細を確認してください。')
+    if len(items) > SLIP_LINE_LIMIT:
+        raise ValueError('明細の行数を確認してください。')
     lines = []
-    for item in items[:SLIP_LINE_LIMIT]:
+    for item in items:
         if not isinstance(item, dict):
-            continue
-        name = _text(item.get('product_name'))[:80]
+            raise ValueError('明細を確認してください。')
+        name = _text(item.get('product_name'))
+        if not name or len(name) > SLIP_NAME_LIMIT:
+            raise ValueError('品名を確認してください。')
         if format_name == 'receipt':
             lines.append(dict(
                 product_name=name,
-                inbound_count=max(0, _int_or_none(item.get('inbound_count')) or 0),
-                outbound_count=max(0, _int_or_none(item.get('outbound_count')) or 0),
+                inbound_count=_strict_nonneg_int(item.get('inbound_count'), '預り数'),
+                outbound_count=_strict_nonneg_int(item.get('outbound_count'), '納品数'),
             ))
         else:
-            quantity = max(0, _int_or_none(item.get('quantity')) or 0)
-            price = max(0, _int_or_none(item.get('unit_price')) or 0)
+            quantity = _strict_nonneg_int(item.get('quantity'), '数量')
+            price = _strict_nonneg_price(item.get('unit_price'))
             lines.append(dict(
                 product_name=name,
                 quantity=quantity,
@@ -5286,6 +5329,14 @@ def _parse_override_lines(raw, format_name):
     return lines
 
 
+def _load_override_lines(raw, format_name):
+    try:
+        items = json.loads(raw or '[]')
+        return _parse_override_lines(items, format_name)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return None
+
+
 def _apply_slip_override(conn, payload, format_name):
     parts = _slip_override_parts(payload)
     row = _slip_override_row(conn, parts, format_name)
@@ -5293,16 +5344,17 @@ def _apply_slip_override(conn, payload, format_name):
     payload['note'] = _text(row['note']) if row else ''
     if not row:
         return payload
-    lines = _parse_override_lines(row['lines_json'], format_name)
+    lines = _load_override_lines(row['lines_json'], format_name)
+    if lines is None:
+        payload['edited'] = False
+        payload['note'] = ''
+        return payload
     if format_name == 'receipt':
         payload['receipt_lines'] = lines
-        payload['inbound_count'] = sum(int(item['inbound_count']) for item in lines)
-        payload['outbound_count'] = sum(int(item['outbound_count']) for item in lines)
     else:
         payload['lines'] = lines
-        payload['quantity_total'] = sum(int(item['quantity']) for item in lines)
-        payload['amount_total'] = sum(int(item['amount']) for item in lines)
-        payload['outbound_count'] = payload['quantity_total']
+        payload['quantity_total'] = sum(item['quantity'] for item in lines)
+        payload['amount_total'] = sum(item['amount'] for item in lines)
     return payload
 
 
@@ -5485,7 +5537,9 @@ def save_delivery_slip_override(path, user, body, rental_path=None, desk=None, s
             return dict(ok=True, reset=True)
         if action != 'save':
             raise ValueError('修正の操作を確認してください。')
-        lines = _parse_override_lines(json.dumps(data.get('lines') or [], ensure_ascii=False), format_name)
+        if 'lines' not in data:
+            raise ValueError('明細を確認してください。')
+        lines = _parse_override_lines(data.get('lines'), format_name)
         note = _text(data.get('note'))
         if len(note) > SLIP_NOTE_LIMIT:
             raise ValueError('備考を確認してください。')
