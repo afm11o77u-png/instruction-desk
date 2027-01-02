@@ -162,6 +162,9 @@ button.ss-padd:disabled{opacity:.4;cursor:not-allowed}
 button.ss-addrow{border:0;background:transparent;color:#2b6b46;cursor:pointer;padding:0 6px;font-size:14px;font-weight:700;line-height:1;min-height:0}
 button.ss-addrow:hover{background:#dcebdd;border-radius:3px}
 button.ss-addrow:disabled{opacity:.4;cursor:not-allowed}
+button.ss-addrows{border:0;background:transparent;color:#2b6b46;cursor:pointer;padding:0 5px;margin-left:2px;font-size:11px;font-weight:700;line-height:1;min-height:0}
+button.ss-addrows:hover{background:#dcebdd;border-radius:3px}
+button.ss-addrows:disabled{opacity:.4;cursor:not-allowed}
 
 #ssrowmenu{position:fixed;z-index:80;min-width:148px;padding:4px 0;background:#fff;border:1px solid #c5d6c8;border-radius:6px;box-shadow:0 8px 20px #14382422}
 #ssrowmenu[hidden]{display:none!important}

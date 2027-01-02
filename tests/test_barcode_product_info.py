@@ -334,8 +334,8 @@ class BarcodeProductInfoHTTPTest(unittest.TestCase):
 
     def test_assets_and_button_markup(self):
         html = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
-        self.assertIn('/barcode-product-info.js?v=20270102_barcode_issue_ops3', html)
-        self.assertIn('/barcode-product-info.css?v=20270102_barcode_issue_ops3', html)
+        self.assertIn('/barcode-product-info.js?v=20270102_barcode_issue_merge', html)
+        self.assertIn('/barcode-product-info.css?v=20270102_barcode_issue_merge', html)
         js = (ROOT / 'barcode-product-info.js').read_text(encoding='utf-8')
         self.assertIn('商品情報', js)
         self.assertIn('洗濯回数', js)

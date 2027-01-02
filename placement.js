@@ -454,8 +454,33 @@ function paintPlacementEditorTools(){
   if(textTools) textTools.hidden=placementEditor.tool!=='text' && !(placementEditor.shapes.find(s=>s.id===placementEditor.selectedId)||{}).type==='text';
   const selected=placementEditor.shapes.find(s=>s.id===placementEditor.selectedId);
   if(textTools) textTools.hidden=!(placementEditor.tool==='text' || selected?.type==='text');
+  const boldBtn=root.querySelector('#placementeditorbold');
+  if(boldBtn){
+    const shownBold=selected?.type==='text'?placementEditorTextBold(selected):!!placementEditor.bold;
+    boldBtn.setAttribute('aria-pressed', shownBold?'true':'false');
+    boldBtn.classList.toggle('primary', shownBold);
+  }
   const restore=root.querySelector('#placementeditorrestore');
   if(restore) restore.hidden=!placementEditor.item?.hasEdit;
+}
+function placementEditorShownBold(){
+  if(!placementEditor)return false;
+  const selected=placementEditor.shapes.find(s=>s.id===placementEditor.selectedId);
+  if(selected?.type==='text') return placementEditorTextBold(selected);
+  return !!placementEditor.bold;
+}
+function setPlacementEditorBold(bold){
+  if(!placementEditor)return;
+  const next=!!bold;
+  const selected=placementEditor.shapes.find(s=>s.id===placementEditor.selectedId);
+  placementEditor.bold=next;
+  if(selected?.type==='text' && placementEditorTextBold(selected)!==next){
+    pushPlacementEditorHistory();
+    if(next) selected.bold=true;
+    else delete selected.bold;
+    drawPlacementEditor();
+  }
+  paintPlacementEditorTools();
 }
 function editorPoint(canvas, event){
   const rect=canvas.getBoundingClientRect();
@@ -463,11 +488,13 @@ function editorPoint(canvas, event){
   const y=(event.clientY-rect.top)*(canvas.height/Math.max(1,rect.height));
   return {x,y};
 }
+function placementEditorTextBold(shape){return !!(shape&&shape.bold)}
+function placementEditorTextWidthFactor(shape){return placementEditorTextBold(shape)?0.72:0.6}
 function hitPlacementShape(shape, x, y){
   const pad=Math.max(8, placementEditorPixelWidth(shape.width)*2);
   if(shape.type==='text'){
     const fontPx=placementEditorPixelFont(shape.fontSize);
-    const w=Math.max(24, (shape.text||'').length*fontPx*0.6);
+    const w=Math.max(24, (shape.text||'').length*fontPx*placementEditorTextWidthFactor(shape));
     const h=fontPx+8;
     return x>=shape.x1-4 && x<=shape.x1+w && y>=shape.y1-h && y<=shape.y1+8;
   }
@@ -516,7 +543,7 @@ function drawPlacementShape(ctx, shape, selected){
     ctx.stroke();
   }else if(shape.type==='text'){
     ctx.setLineDash([]);
-    ctx.font=`${placementEditorPixelFont(shape.fontSize)}px "${shape.font||'Yu Gothic'}", sans-serif`;
+    ctx.font=`${placementEditorTextBold(shape)?'bold ':''}${placementEditorPixelFont(shape.fontSize)}px "${shape.font||'Yu Gothic'}", sans-serif`;
     ctx.fillText(shape.text||'', shape.x1, shape.y1);
   }
   if(selected){
@@ -564,18 +591,24 @@ function placementEditorLogicalWidth(px){
   if(n>=1 && n<=20) return n;
   return fromPixel;
 }
+function placementEditorCopyTextBold(shape, next){
+  if(shape.type!=='text')return next;
+  if(shape.bold) next.bold=true;
+  else delete next.bold;
+  return next;
+}
 function placementEditorShapesToLogical(shapes){
   return (shapes||[]).map(shape=>{
     const next={...shape, width:placementEditorLogicalWidth(shape.width)};
     if(shape.type==='text') next.fontSize=placementEditorLogicalFont(shape.fontSize);
-    return next;
+    return placementEditorCopyTextBold(shape, next);
   });
 }
 function placementEditorShapesForSave(shapes){
   return (shapes||[]).map(shape=>{
     const next={...shape, width:placementEditorPixelWidth(shape.width)};
     if(shape.type==='text') next.fontSize=placementEditorPixelFont(shape.fontSize);
-    return next;
+    return placementEditorCopyTextBold(shape, next);
   });
 }
 function paintPlacementEditorCanvas(canvas, withSelection){
@@ -687,6 +720,7 @@ function ensurePlacementEditorDialog(){
     <div id="placementeditortext" class="placementeditortext" hidden>
       <label>フォント<select id="placementeditorfont">${PLACEMENT_EDITOR_FONTS.map(f=>`<option value="${f}">${PLACEMENT_EDITOR_FONT_LABELS[f]}</option>`).join('')}</select></label>
       <label>大きさ<input id="placementeditorsize" type="number" min="10" max="96" value="24"></label>
+      <button type="button" id="placementeditorbold" aria-pressed="false">B</button>
     </div>
     <div class="placementeditorstage"><canvas id="placementeditorcanvas"></canvas></div>
     <p id="placementeditorerror" role="alert"></p>
@@ -737,6 +771,7 @@ function ensurePlacementEditorDialog(){
     const selected=placementEditor.shapes.find(s=>s.id===placementEditor.selectedId);
     if(selected?.type==='text'){pushPlacementEditorHistory();selected.fontSize=size;drawPlacementEditor()}
   };
+  dlg.querySelector('#placementeditorbold').onclick=()=>setPlacementEditorBold(!placementEditorShownBold());
   const canvas=dlg.querySelector('#placementeditorcanvas');
   canvas.addEventListener('pointerdown',e=>{
     if(!placementEditor)return;
@@ -750,6 +785,7 @@ function ensurePlacementEditorDialog(){
       if(hit){
         placementEditor.moveOrigin={x:p.x,y:p.y, shapes:clonePlacementShapes(placementEditor.shapes)};
         if(PLACEMENT_EDITOR_STROKES.includes(hit.type)) placementEditor.width=placementEditorWidth(hit.width);
+        if(hit.type==='text') placementEditor.bold=placementEditorTextBold(hit);
       }
       paintPlacementEditorTools();
       drawPlacementEditor();
@@ -760,8 +796,11 @@ function ensurePlacementEditorDialog(){
       if(!text||!text.trim())return;
       pushPlacementEditorHistory();
       const id='s'+Date.now();
-      placementEditor.shapes.push({id,type:'text',dash:placementEditor.dash,color:placementEditor.color,width:placementEditor.width,x1:p.x,y1:p.y,x2:p.x,y2:p.y,text:text.trim().slice(0,200),font:placementEditor.font,fontSize:placementEditorFontSize(placementEditor.fontSize)});
+      const placed={id,type:'text',dash:placementEditor.dash,color:placementEditor.color,width:placementEditor.width,x1:p.x,y1:p.y,x2:p.x,y2:p.y,text:text.trim().slice(0,200),font:placementEditor.font,fontSize:placementEditorFontSize(placementEditor.fontSize)};
+      if(placementEditorShownBold()) placed.bold=true;
+      placementEditor.shapes.push(placed);
       placementEditor.selectedId=id;
+      paintPlacementEditorTools();
       drawPlacementEditor();
       return;
     }
@@ -832,13 +871,14 @@ function openPlacementTextEditor(shape){
   if(!box){
     box=document.createElement('dialog');
     box.id='placementtextedit';
-    box.innerHTML=`<div class="dialoghead"><h2>文字を直す</h2><button type="button" class="quiet" id="placementtexteditclose">閉じる ×</button></div><div class="dialogbody"><label>文字<input id="placementtexteditvalue" maxlength="200"></label><label>フォント<select id="placementtexteditfont">${PLACEMENT_EDITOR_FONTS.map(f=>`<option value="${f}">${PLACEMENT_EDITOR_FONT_LABELS[f]}</option>`).join('')}</select></label><label>大きさ<input id="placementtexteditsize" type="number" min="10" max="96" value="24"></label></div><div class="dialogactions"><button type="button" class="primary" id="placementtexteditsave">反映</button></div>`;
+    box.innerHTML=`<div class="dialoghead"><h2>文字を直す</h2><button type="button" class="quiet" id="placementtexteditclose">閉じる ×</button></div><div class="dialogbody"><label>文字<input id="placementtexteditvalue" maxlength="200"></label><label>フォント<select id="placementtexteditfont">${PLACEMENT_EDITOR_FONTS.map(f=>`<option value="${f}">${PLACEMENT_EDITOR_FONT_LABELS[f]}</option>`).join('')}</select></label><label>大きさ<input id="placementtexteditsize" type="number" min="10" max="96" value="24"></label><label>太字<input id="placementtexteditbold" type="checkbox"></label></div><div class="dialogactions"><button type="button" class="primary" id="placementtexteditsave">反映</button></div>`;
     document.body.append(box);
     box.querySelector('#placementtexteditclose').onclick=()=>box.close();
   }
   box.querySelector('#placementtexteditvalue').value=shape.text||'';
   box.querySelector('#placementtexteditfont').value=shape.font||'Yu Gothic';
   box.querySelector('#placementtexteditsize').value=String(placementEditorFontSize(shape.fontSize));
+  box.querySelector('#placementtexteditbold').checked=placementEditorTextBold(shape);
   box.querySelector('#placementtexteditsave').onclick=()=>{
     const text=box.querySelector('#placementtexteditvalue').value.trim();
     if(!text){return}
@@ -846,12 +886,16 @@ function openPlacementTextEditor(shape){
     shape.text=text.slice(0,200);
     shape.font=box.querySelector('#placementtexteditfont').value;
     shape.fontSize=placementEditorFontSize(box.querySelector('#placementtexteditsize').value);
+    if(box.querySelector('#placementtexteditbold').checked) shape.bold=true;
+    else delete shape.bold;
     placementEditor.font=shape.font;
     placementEditor.fontSize=shape.fontSize;
+    placementEditor.bold=placementEditorTextBold(shape);
     const fontSel=$('#placementeditorfont');
     const sizeSel=$('#placementeditorsize');
     if(fontSel) fontSel.value=shape.font;
     if(sizeSel) sizeSel.value=String(shape.fontSize);
+    paintPlacementEditorTools();
     drawPlacementEditor();
     box.close();
   };
@@ -893,6 +937,7 @@ async function openPlacementEditor(item){
       width:4,
       font:'Yu Gothic',
       fontSize:24,
+      bold:false,
       selectedId:null,
       draft:null,
       moving:false,
@@ -985,6 +1030,9 @@ window.redoPlacementEditor=redoPlacementEditor;
 window.encodePlacementEditorBlob=encodePlacementEditorBlob;
 window.openPlacementTextEditor=openPlacementTextEditor;
 window.paintPlacementEditorCanvas=paintPlacementEditorCanvas;
+window.setPlacementEditorBold=setPlacementEditorBold;
+window.hitPlacementShape=hitPlacementShape;
+window.drawPlacementShape=drawPlacementShape;
 
 let stockSection='list'
 // 現場３（管理者・閲覧フラグなし）は在庫管理のうち「在庫場所」だけ（サーバー側もほかは断る）

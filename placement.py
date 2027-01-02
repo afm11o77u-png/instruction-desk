@@ -436,6 +436,8 @@ def _parse_overlay(raw, required=True, image_size=None):
             size=shape.get('fontSize', 24)
             if type(size) is not int or size<min_font or size>max_font: raise ValueError('文字の大きさを確認してください。')
             item.update({'text':text,'font':font,'fontSize':size})
+            if shape.get('bold') is True:
+                item['bold']=True
         out.append(item)
     return {'shapes':out}
 

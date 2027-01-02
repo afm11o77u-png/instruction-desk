@@ -78,8 +78,10 @@ async function mount() {
 function testVersionAndRemovedButtons() {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
   const css = fs.readFileSync(path.join(ROOT, 'size-sheets.css'), 'utf8')
-  assert.ok(html.includes('/size-sheets.js?v=20270101_ss_ui1'))
-  assert.ok(html.includes('/size-sheets.css?v=20270101_ss_ui1'))
+  assert.ok(html.includes('/size-sheets.js?v=20270102_ss_add50'))
+  assert.ok(html.includes('/size-sheets.css?v=20270102_ss_add50'))
+  assert.ok(!html.includes('/size-sheets.js?v=20270101_ss_ui1'))
+  assert.ok(!html.includes('/size-sheets.css?v=20270101_ss_ui1'))
   assert.ok(!html.includes('/size-sheets.js?v=20270101_ss_batch5'))
   assert.ok(!html.includes('/size-sheets.css?v=20270101_ss_batch2'))
   assert.ok(css.includes('.ss-lbl-prods input[type="checkbox"]'))
@@ -126,6 +128,28 @@ async function testBottomPlusAddsRow() {
   assert.strictEqual(add.textContent, '＋')
   add.click()
   assert.strictEqual(doc.querySelectorAll('#sstable tbody tr').length, 101)
+}
+
+async function testBottomPlusFiftyAddsRows() {
+  const {window} = await mount()
+  const doc = window.document
+  setCell(window, 0, 'name', 'ダミー太郎')
+  setCell(window, 0, 'item:0', 'M')
+  const before = doc.querySelectorAll('#sstable tbody tr').length
+  assert.strictEqual(before, 100)
+  const add = doc.getElementById('ssaddrow')
+  const add50 = doc.getElementById('ssadd50rows')
+  assert.ok(add)
+  assert.ok(add50)
+  assert.strictEqual(add.textContent, '＋')
+  assert.strictEqual(add50.textContent, '＋50行')
+  assert.strictEqual(add.nextElementSibling, add50)
+  add50.click()
+  assert.strictEqual(doc.querySelectorAll('#sstable tbody tr').length, 150)
+  assert.strictEqual(doc.querySelector('#sstable input.ss-in[data-r="0"][data-k="name"]').value, 'ダミー太郎')
+  assert.strictEqual(doc.querySelector('#sstable input.ss-in[data-r="0"][data-k="item:0"]').value, 'M')
+  assert.strictEqual(doc.querySelector('#sstable input.ss-in[data-r="100"][data-k="name"]').value, '')
+  assert.strictEqual(doc.querySelector('#sstable input.ss-in[data-r="149"][data-k="name"]').value, '')
 }
 
 async function testRowContextMenu() {
@@ -239,6 +263,7 @@ async function testLabelCheckboxesSameSize() {
   testVersionAndRemovedButtons()
   await testHeaderPlusMinus()
   await testBottomPlusAddsRow()
+  await testBottomPlusFiftyAddsRows()
   await testRowContextMenu()
   await testPrintPreviewSwitch()
   await testLabelCheckboxesSameSize()
