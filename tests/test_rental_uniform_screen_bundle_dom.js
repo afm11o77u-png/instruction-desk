@@ -247,8 +247,8 @@ async function boot(search, { canWrite = true } = {}) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_exchange_pending_btn'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_exchange_pending_btn'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_transfer_frames'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_transfer_frames'))
   assert.ok(!HTML_RAW.includes('所有区分'))
   assert.ok(!APP.includes('所有区分'))
   assert.ok(CSS.includes('.roster-ops-menu{position:fixed'))
