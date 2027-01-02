@@ -92,7 +92,7 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_merge'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_merge2'))
   assert.ok(!APP.includes('data-detail-loan="${l.id}"'))
   const page = await boot()
   page.document.querySelector('[data-select-wearer="7"]').click()
