@@ -55,7 +55,7 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML.includes('/rental/style.css?v=20270101_exchange_pending_btn'))
+  assert.ok(HTML.includes('/rental/style.css?v=20270102_tab_speed_frames'))
   assert.ok(CSS.includes('html[data-rental-embed="1"] .rental-side-nav{order:0'))
   assert.ok(CSS.includes('html[data-rental-embed="1"] .rental-brand{display:flex;align-items:center;gap:8px;order:1;margin-left:auto'))
   assert.ok(CSS.includes('html[data-rental-embed="1"] #menu-legacy-import{order:0;margin-left:0}'))

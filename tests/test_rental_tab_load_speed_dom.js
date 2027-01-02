@@ -230,7 +230,7 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_tab_load_speed'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_tab_speed_frames'))
   assert.ok(APP.includes('Promise.all'))
   assert.ok(APP.includes('tabViewCache'))
   assert.ok(APP.includes('clearTabViewCache'))
