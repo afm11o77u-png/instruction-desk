@@ -331,8 +331,8 @@ async function boot(search, { canWrite = true, rosterPayload, transferLists, loo
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_idcode_overwrite3'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_tab_speed_invoice'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_merge2'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_barcode_issue_merge2'))
   assert.ok(HTML_RAW.includes('id="barcode-transfer-panel"'))
   assert.ok(HTML_RAW.includes('id="barcode-transfer-code"'))
   assert.ok(HTML_RAW.includes('id="unit-transfer-dialog"'))
@@ -347,9 +347,8 @@ async function boot(search, { canWrite = true, rosterPayload, transferLists, loo
   assert.strictEqual(uniforms.$('#barcode-transfer-panel').hidden, true)
   uniforms.document.querySelector('[data-select-wearer="7"]').click()
   await settle()
-  const transferBtn = uniforms.document.querySelector('#uniforms-active [data-transfer-unit="700"]')
-  assert.ok(transferBtn)
-  assert.strictEqual(transferBtn.textContent, '異動')
+  assert.ok(!uniforms.document.querySelector('#uniforms-active [data-transfer-unit]'))
+  assert.ok(uniforms.document.querySelector('#uniforms-active [data-print-unit="700"]'))
 
   const transfers = await boot('/rental/transfer-schedules?customer_id=1')
   assert.strictEqual(transfers.$('#barcode-transfer-panel').hidden, false)
@@ -457,20 +456,8 @@ async function boot(search, { canWrite = true, rosterPayload, transferLists, loo
   const fromList = await boot('/rental/uniforms?customer_id=1')
   fromList.document.querySelector('[data-select-wearer="7"]').click()
   await settle()
-  fromList.document.querySelector('#uniforms-active [data-transfer-unit="700"]').click()
-  await settle()
-  assert.strictEqual(fromList.$('#unit-transfer-dialog').open, true)
-  fromList.$('#unit-transfer-date').value = '2026-12-20'
-  fromList.$('#unit-transfer-site').value = 'site-b'
-  fromList.$('#unit-transfer-site').dispatchEvent(new fromList.window.Event('change', { bubbles: true }))
-  await settle()
-  fromList.$('#unit-transfer-wearer').value = '9'
-  fromList.$('#unit-transfer-form').dispatchEvent(new fromList.window.Event('submit', { bubbles: true, cancelable: true }))
-  await settle()
-  assert.strictEqual(fromList.state.unitTransferCalls[0].unit_id, 700)
-  assert.strictEqual(fromList.state.unitTransferCalls.length, 1)
-  assert.strictEqual(fromList.state.unitTransferBatchCalls.length, 0)
-  assert.ok(!fromList.confirmations[0].includes('件のバーコード'))
+  assert.ok(!fromList.document.querySelector('#uniforms-active [data-transfer-unit]'))
+  assert.ok(fromList.document.querySelector('#uniforms-active [data-wearer-detail]'))
 
   const missing = await boot('/rental/transfer-schedules?customer_id=1')
   missing.$('#barcode-transfer-code').value = 'BC-NONE'

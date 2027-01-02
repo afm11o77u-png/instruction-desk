@@ -209,7 +209,7 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_idcode_overwrite3'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_merge2'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(APP.includes('function formatInseamCm(value)'))
   assert.ok(APP.includes("['股下', formatInseamCm(r.inseam_cm)]"))
@@ -232,9 +232,9 @@ async function boot() {
   const numRow = loanRows.find((tr) => tr.textContent.includes('BC-NUM'))
   const txtRow = loanRows.find((tr) => tr.textContent.includes('BC-TXT'))
   assert.ok(numRow && txtRow)
-  assert.ok(!numRow.children[2].querySelector('.roster-inseam'))
-  assert.strictEqual(numRow.children[3].querySelector('small.roster-inseam').textContent, '72cm')
-  assert.strictEqual(txtRow.children[3].querySelector('small.roster-inseam').textContent, '袖10丈3詰')
+  assert.ok(!numRow.children[3].querySelector('.roster-inseam'))
+  assert.strictEqual(numRow.children[4].querySelector('small.roster-inseam').textContent, '72cm')
+  assert.strictEqual(txtRow.children[4].querySelector('small.roster-inseam').textContent, '袖10丈3詰')
 
   const formatSrc = APP.match(/function isNumericInseam\(value\) \{[\s\S]*?\n  function inseamSmallHtml\(value\) \{[\s\S]*?\n  \}/)
   assert.ok(formatSrc)

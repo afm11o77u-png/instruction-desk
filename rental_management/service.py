@@ -1986,6 +1986,8 @@ def _ensure_list_speed_indexes(path):
             c.execute('CREATE INDEX IF NOT EXISTS wearer_contracts_contract ON wearer_contracts(contract_id,wearer_id)')
         if 'wearers' in tables:
             c.execute('CREATE INDEX IF NOT EXISTS wearers_customer_site ON wearers(customer_id,site_id,status,id)')
+        if 'legacy_idcode_skipped_records' in tables:
+            c.execute('CREATE INDEX IF NOT EXISTS idcode_skipped_customer ON legacy_idcode_skipped_records(customer_id,imported_at,id)')
         c.commit()
 
 
@@ -2227,6 +2229,37 @@ def optional_wash_count(value):
     raise ValueError('洗濯回数を確認してください。')
 
 
+def attach_product_inseams(path, data):
+    """商品ごとの登録済み総丈。新規発行の選択肢に使う。"""
+    by_product={}
+    try:
+        with connection(path) as c:
+            if not _table_exists(c, 'units'):
+                return data
+            for row in c.execute(
+                'SELECT product_id, inseam_cm FROM units WHERE inseam_cm IS NOT NULL AND IFNULL(deleted,0)=0'
+            ):
+                value=row['inseam_cm']
+                if value in (None, ''):
+                    continue
+                label=str(int(value)) if float(value)==int(float(value)) else str(value)
+                bucket=by_product.setdefault(int(row['product_id']), [])
+                if label not in bucket:
+                    bucket.append(label)
+    except sqlite3.Error:
+        return data
+    for product in data.get('products') or []:
+        values=list(by_product.get(int(product['id']), []))
+        product['inseams']=values
+        product['uses_inseam']=bool(values) or _product_name_uses_inseam(product.get('name'))
+    return data
+
+
+def _product_name_uses_inseam(name):
+    text=str(name or '')
+    return any(token in text for token in ('ズボン', 'パンツ', 'スラックス', 'スカート'))
+
+
 def unit_extra_fields(d,row=None):
     inseam=optional_inseam(d['inseam_cm'] if 'inseam_cm' in d else (row.get('inseam_cm') if row else None))
     wash=optional_wash_count(d['wash_count'] if 'wash_count' in d else (row.get('wash_count') if row else 0))
@@ -2437,9 +2470,65 @@ def wearer_contract_ids(c,wearer_id):
 
 
 def wearer_contracts_payload(c,wearer_id):
-    rows=[dict(r) for r in c.execute('SELECT k.id,k.name,k.service_type,k.barcode_color,k.name_color,k.default_ownership FROM contracts k JOIN wearer_contracts w ON w.contract_id=k.id WHERE w.wearer_id=? ORDER BY k.id',(wearer_id,))]
+    return wearer_contracts_payloads(c,[wearer_id]).get(int(wearer_id),[])
+
+
+def wearer_contracts_payloads(c,wearer_ids):
+    ids=[]
+    seen=set()
+    for raw in wearer_ids or []:
+        try:ident=int(raw)
+        except (TypeError,ValueError):
+            continue
+        if ident in seen:continue
+        seen.add(ident);ids.append(ident)
+    result={ident:[] for ident in ids}
+    if not ids:return result
+    placeholders=','.join('?' for _ in ids)
+    rows=[dict(r) for r in c.execute(
+        'SELECT w.wearer_id,k.id,k.name,k.service_type,k.barcode_color,k.name_color,k.default_ownership '
+        'FROM contracts k JOIN wearer_contracts w ON w.contract_id=k.id '
+        'WHERE w.wearer_id IN ('+placeholders+') ORDER BY w.wearer_id,k.id',
+        ids,
+    )]
+    contract_ids=[]
+    contract_seen=set()
     for row in rows:
-        row['customer_product_ids']=[r[0] for r in c.execute('SELECT customer_product_id FROM contract_lines WHERE contract_id=? ORDER BY id',(row['id'],))]
+        cid=int(row['id'])
+        if cid not in contract_seen:
+            contract_seen.add(cid);contract_ids.append(cid)
+    lines={}
+    if contract_ids:
+        line_ph=','.join('?' for _ in contract_ids)
+        for item in c.execute(
+            'SELECT contract_id,customer_product_id FROM contract_lines WHERE contract_id IN ('+line_ph+') ORDER BY id',
+            contract_ids,
+        ):
+            lines.setdefault(int(item['contract_id']),[]).append(item['customer_product_id'])
+    for row in rows:
+        wearer_id=int(row.pop('wearer_id'))
+        row['customer_product_ids']=list(lines.get(int(row['id']),[]))
+        result.setdefault(wearer_id,[]).append(row)
+    return result
+
+
+def attach_wearer_loan_counts(c,rows):
+    ids=[int(row['id']) for row in rows or [] if row.get('id') not in (None,'')]
+    counts={ident:0 for ident in ids}
+    if ids:
+        placeholders=','.join('?' for _ in ids)
+        for item in c.execute(
+            'SELECT l.wearer_id,count(*) AS n FROM loans l JOIN units u ON u.id=l.unit_id '
+            'WHERE l.wearer_id IN ('+placeholders+') AND l.returned_date IS NULL AND IFNULL(u.unreturned,0)=0 '
+            'GROUP BY l.wearer_id',
+            ids,
+        ):
+            counts[int(item['wearer_id'])]=int(item['n'])
+    for row in rows or []:
+        if row.get('id') in (None,''):
+            row['loan_count']=0
+        else:
+            row['loan_count']=counts.get(int(row['id']),0)
     return rows
 
 
@@ -2527,8 +2616,10 @@ def save(path,data,user,d,*,conn=None,own_tx=True):
                     cleaning_sort.mark_exchange_issued(c, exchange_target['id'], result.get('barcode'), schema=sort_schema)
                 if own_tx:
                     c.commit()
-                    if action=='issue_new' and result.get('barcode'):
-                        _seed_issued_factory_flag(path, result.get('barcode'))
+                    if action=='issue_new':
+                        barcodes=[item.get('barcode') for item in (result.get('rows') or [result]) if item.get('barcode')]
+                        for barcode in barcodes:
+                            _seed_issued_factory_flag(path, barcode)
                 return result
             if action!='save':raise ValueError('操作を確認してください。')
             cid=scope(data,d.get('customer_id'))
@@ -2632,6 +2723,18 @@ def save(path,data,user,d,*,conn=None,own_tx=True):
 def loan_action(c,data,user,d,row,action):
     today=date.today().isoformat()
     if action=='issue_new' and row is None:
+        quantity=d.get('quantity',1)
+        if quantity in (None,''):quantity=1
+        try:quantity=int(quantity)
+        except (TypeError,ValueError):raise ValueError('枚数を確認してください。')
+        if quantity<1 or quantity>999:raise ValueError('枚数を確認してください。')
+        if quantity>1:
+            if d.get('exchange_id') not in (None,''):raise ValueError('交換の発行は1枚ずつ行ってください。')
+            issued=[]
+            for _ in range(quantity):
+                issued.append(loan_action(c,data,user,dict(d,quantity=1),None,'issue_new'))
+            first=issued[0]
+            return dict(ok=True,id=first['id'],unit_id=first['unit_id'],asset_code=first['asset_code'],barcode=first['barcode'],rows=issued)
         cid=scope(data,d.get('customer_id'))
         wearer=existing(c,'wearers',d.get('wearer_id'),data)
         if wearer['customer_id']!=cid:raise ValueError('顧客の異なる制服・着用者・契約を組み合わせることはできません。')
@@ -3496,7 +3599,16 @@ def get(path,data,params):
                 ))
             return dict(rows=rows)
         if entity=='idcode_skipped':
-            return _idcode_skipped_page(c,where,args,params)
+            return _idcode_skipped_page(c,where,args,params,data)
+        if entity=='department_contracts':
+            from rental_management.legacy_import import match_department_contracts
+            customer_id=scope(data, int(params.get('customer_id')))
+            ids=match_department_contracts(
+                c, data, customer_id, params.get('department') or '',
+                site_id=params.get('site_id') or None,
+                org=data.get('org'),
+            )
+            return dict(contract_ids=ids)
         table={'contracts':'contracts','wearers':'wearers','units':'units','loans':'loans','events':'events'}.get(entity)
         if not table:raise ValueError('表示する台帳を確認してください。')
         ident=params.get('id');search=str(params.get('q','')).strip()[:200];status=params.get('status','')
@@ -3538,7 +3650,7 @@ def get(path,data,params):
         wearers_all=entity=='wearers' and not ident and str(params.get('all') or '').strip() in ('1','true')
         joins='';extra=''
         if entity=='units':joins=' LEFT JOIN loans l ON l.unit_id=t.id AND l.returned_date IS NULL LEFT JOIN wearers w ON w.id=l.wearer_id';extra=',l.id AS loan_id,l.wearer_id,l.relation_type,w.name AS wearer_name,w.employee_code AS wearer_employee_code,w.department AS wearer_department,w.site_id AS wearer_site_id,w.name_label AS wearer_name_label'
-        if entity=='wearers':extra=',(SELECT count(*) FROM loans l JOIN units u ON u.id=l.unit_id WHERE l.wearer_id=t.id AND l.returned_date IS NULL AND IFNULL(u.unreturned,0)=0) AS loan_count'
+        if entity=='wearers' and ident:extra=',(SELECT count(*) FROM loans l JOIN units u ON u.id=l.unit_id WHERE l.wearer_id=t.id AND l.returned_date IS NULL AND IFNULL(u.unreturned,0)=0) AS loan_count'
         if entity=='loans':joins=' JOIN units u ON u.id=t.unit_id JOIN wearers w ON w.id=t.wearer_id JOIN contracts k ON k.id=t.contract_id';extra=',u.asset_code,u.barcode,u.product_id,u.customer_product_id,u.size,u.inseam_cm,u.wash_count,u.branch_no,u.relabel_needed,u.unreturned,u.status AS unit_status,u.custom_item_key,u.custom_item_name,w.name AS wearer_name,w.employee_code,w.name_label AS wearer_name_label,w.notes AS wearer_notes,k.name AS contract_name,k.service_type AS contract_service_type'
         if entity=='wearers' and not ident:
             matched=[dict(r) for r in c.execute('SELECT t.*'+extra+' FROM '+from_table+joins+' WHERE '+where,args)]
@@ -3550,6 +3662,7 @@ def get(path,data,params):
                 rows=matched
             else:
                 rows=matched[(page-1)*limit:page*limit]
+            attach_wearer_loan_counts(c,rows)
         else:
             rows=[dict(r) for r in c.execute('SELECT t.*'+extra+' FROM '+from_table+joins+' WHERE '+where+' ORDER BY t.id DESC LIMIT ? OFFSET ?',(*args,limit,(page-1)*limit))]
             if entity=='wearers':
@@ -3569,9 +3682,10 @@ def get(path,data,params):
                 if hid and (line.get('display_name') or '').strip() and hid not in uniforms:
                     uniforms[hid]=(line.get('display_name') or '').strip()
         contract_refs={r['id']:r['source_ref'] for r in c.execute('SELECT id,source_ref FROM contracts') if r['source_ref']}
+        wearer_contract_map=wearer_contracts_payloads(c,[row['id'] for row in rows]) if entity=='wearers' else {}
         for row in rows:
             if entity=='wearers':
-                row['contracts']=wearer_contracts_payload(c,row['id']);row['contract_ids']=[k['id'] for k in row['contracts']];enrich_wearer_colors(row);row['sort_reading']=wearer_name_sort_reading(row);row.pop('kana_reading',None)
+                row['contracts']=wearer_contract_map.get(int(row['id']),[]);row['contract_ids']=[k['id'] for k in row['contracts']];enrich_wearer_colors(row);row['sort_reading']=wearer_name_sort_reading(row);row.pop('kana_reading',None)
             if entity=='contracts':
                 row['lines']=[dict(r) for r in c.execute('SELECT * FROM contract_lines WHERE contract_id=? ORDER BY id',(row['id'],))]
                 ref=row.get('source_ref')
@@ -3620,9 +3734,9 @@ def get(path,data,params):
         return result
 
 
-def _idcode_skipped_page(c,where,args,params):
+def _idcode_skipped_page(c,where,args,params,data=None):
     if not _reset_table_exists(c,'legacy_idcode_skipped_records'):
-        return dict(rows=[],total=0,page=1,pageSize=0)
+        return dict(rows=[],total=0,page=1,pageSize=0,customers=[])
     customer_total=c.execute('SELECT count(*) FROM legacy_idcode_skipped_records t WHERE '+where,args).fetchone()[0]
     search=str(params.get('q','')).strip()[:200]
     filtered_where,filtered_args=where,list(args)
@@ -3634,7 +3748,20 @@ def _idcode_skipped_page(c,where,args,params):
         'SELECT t.* FROM legacy_idcode_skipped_records t WHERE '+filtered_where+' ORDER BY t.imported_at DESC, t.id DESC',
         filtered_args,
     )]
-    return dict(rows=rows,total=int(customer_total),page=1,pageSize=len(rows))
+    names={int(item['id']):item.get('name') or '' for item in (data or {}).get('customers') or [] if item.get('id') not in (None,'')}
+    counts={}
+    for row in c.execute(
+        'SELECT t.customer_id,count(*) AS n FROM legacy_idcode_skipped_records t WHERE '+where+' GROUP BY t.customer_id',
+        args,
+    ):
+        counts[int(row['customer_id'])]=int(row['n'])
+    customers=[]
+    for cid,n in counts.items():
+        customers.append(dict(customer_id=cid,customer_name=names.get(cid) or ('顧客 #'+str(cid)),count=n))
+    customers.sort(key=lambda item: (item['customer_name'], item['customer_id']))
+    for row in rows:
+        row['customer_name']=names.get(int(row['customer_id'])) or ('顧客 #'+str(row['customer_id']))
+    return dict(rows=rows,total=int(customer_total),page=1,pageSize=len(rows),customers=customers)
 
 
 def _roster_product_key(customer_product_id, product_id, custom_item_key):

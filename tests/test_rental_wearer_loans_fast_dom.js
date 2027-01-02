@@ -245,7 +245,7 @@ async function boot(search, extra = {}) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_idcode_overwrite3'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_merge2'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
 
   const uniforms = await boot('/rental/uniforms?customer_id=1', { loanDelayMs: 80 })
@@ -270,7 +270,9 @@ async function boot(search, extra = {}) {
   await settle()
   assert.strictEqual(uniforms.state.loanCalls.filter((id) => id === 7).length, 1, '再選択では loans を再取得しない')
 
-  uniforms.$('#uniforms-active [data-return-loan="70"]').click()
+  uniforms.document.querySelector('#uniforms-active tr[data-loan-row="70"]').click()
+  await settle()
+  uniforms.$('#uniform-flag-unreturned').click()
   await settle()
   assert.strictEqual(uniforms.$('#loan-return-confirm').open, true)
   uniforms.$('#loan-return-confirm-yes').click()

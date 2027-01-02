@@ -1648,6 +1648,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     return self.reply(200,rental_management.unit_return_batch(RENTAL_DB,data,user,body))
                 if path=='/api/rental/catalog':
                     data['user']={'name':user['name'],'role':user['role'],'manage':bool(user['manage']),'canImport':can_import}
+                    rental_management.attach_product_inseams(RENTAL_DB, data)
                     if str(params.get('include_summary') or '') in ('1','true') and params.get('customer_id'):
                         try:
                             home_cid=int(params.get('customer_id'))
@@ -1720,6 +1721,10 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     data['nodes']=[n for n in rental_orgs.read(c)['nodes'] if n.get('customer_id') in allowed]
                     data['canWrite']=True
                     return self.reply(200,rental_management.save_rental_fee_customers(RENTAL_DB,data,user,body),headers={'Cache-Control':'no-store'})
+                if params.get('entity')=='department_contracts':
+                    import web_request_organizations as rental_orgs
+                    data=dict(data)
+                    data['org']=rental_orgs.read(c)
                 return self.reply(200,rental_management.get(RENTAL_DB,data,params))
             except PermissionError as e:return self.reply(403,{'error':str(e)})
             except (ValueError,TypeError,KeyError) as e:return self.reply(400,{'error':str(e) if isinstance(e,ValueError) else '入力内容を確認してください。'})

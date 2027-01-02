@@ -218,8 +218,8 @@ function pinScroll(wrap, value) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_idcode_overwrite3'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_tab_speed_invoice'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_merge2'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_barcode_issue_merge2'))
   assert.ok(!HTML_RAW.includes('id="uniforms-list-actions"'))
   assert.ok(!HTML_RAW.includes('id="issue-new-toggle"'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
@@ -336,7 +336,7 @@ function pinScroll(wrap, value) {
   assert.ok($('#issue-new-form'))
   assert.ok($('#issue-new-dialog').contains($('#issue-new-form')))
   assert.strictEqual($('#issue-new-form [name=contract_id]'), null)
-  assert.ok($('#issue-new-form [name=issued_date]'))
+  assert.strictEqual($('#issue-new-form [name=issued_date]'), null)
   assert.ok($('#issue-new-form [name=customer_product_id]'))
   assert.ok($('#issue-new-form [name=size]'))
   assert.strictEqual($('#issue-new-form [name=ownership]'), null)

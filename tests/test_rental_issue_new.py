@@ -242,6 +242,17 @@ class IssueNewTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.save(dict(entity='loan', action='issue', unit_id=u, wearer_id=w, contract_id=k, issued_date='2026-11-02'))
 
+    def test_issue_new_quantity_is_atomic(self):
+        k, w = self.seed_rental()
+        res = self.issue_new(w, quantity=3)
+        self.assertEqual(len(res['rows']), 3)
+        barcodes = [row['barcode'] for row in res['rows']]
+        self.assertEqual(barcodes, ['80000001', '80000002', '80000003'])
+        self.assertEqual(self.get('loans', status='使用中', wearer_id=w)['total'], 3)
+        with self.assertRaises(ValueError):
+            self.issue_new(w, quantity=0)
+        self.assertEqual(self.get('loans', status='使用中', wearer_id=w)['total'], 3)
+
     def test_warehouse_cannot_issue_new(self):
         k, w = self.seed_rental()
         with self.assertRaises(PermissionError):
