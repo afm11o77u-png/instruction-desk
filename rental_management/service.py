@@ -1956,8 +1956,19 @@ def initialize(path):
     from rental_management.rental_fees import ensure_tables as ensure_rental_fee_tables
     ensure_rental_fee_tables(path)
     _ensure_list_speed_indexes(path)
+    _ensure_web_exchange_holds(path)
     apply_due_wearer_leaves(path)
     apply_due_transfers(path)
+
+
+def _ensure_web_exchange_holds(path):
+    """WEB交換依頼の未返却（交換）。既存の unreturned とは別に持つ。追加のみ。"""
+    with closing(sqlite3.connect(path,timeout=15)) as c:
+        tables={r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if 'units' not in tables:return
+        import web_request_rental_status as rental_status
+        rental_status._ensure_hold_table(c)
+        c.commit()
 
 
 def _ensure_list_speed_indexes(path):
@@ -2675,6 +2686,11 @@ def loan_action(c,data,user,d,row,action):
         notes=text(d.get('return_notes',''),'返却メモ',1000);now=datetime.now().isoformat(timespec='seconds')
         c.execute('UPDATE loans SET returned_date=?,return_notes=?,version=version+1,updated_at=? WHERE id=?',(returned,notes,now,row['id']))
         c.execute('UPDATE units SET unreturned=0,version=version+1,updated_at=? WHERE id=?',(now,row['unit_id']))
+        try:
+            import web_request_rental_status as rental_status
+            rental_status.clear_hold_for_unit(c, row['unit_id'])
+        except Exception:
+            pass
         emit(c,row['customer_id'],'unit',row['unit_id'],'着用解除' if action=='unassign' else '返却',user,dict(loan_id=row['id'],wearer_id=row['wearer_id'],date=returned,notes=notes));return dict(ok=True,id=row['id'])
     raise ValueError('貸与・返却の操作を確認してください。')
 

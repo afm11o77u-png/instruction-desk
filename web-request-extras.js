@@ -61,10 +61,12 @@
     if (staff && x.stock_name && x.stock_name !== x.name) name = `${esc(x.stock_name)}（WEB表示名：${esc(x.name)}）`;
     const badge = staff && x.manual ? '<span class="badge manual-badge">手入力</span> ' : '';
     const extra = extraBits(x);
+    if (x.barcode) extra.unshift('バーコード ' + esc(x.barcode));
     return `${badge}${name} · ${esc(x.color || '')} / ${esc(x.size || '')} / ${Number(x.qty) || 0}点${x.default_qty ? `（契約 ${esc(x.default_qty)}枚）` : ''} ${esc(x.embroidery || '')}${extra.length ? '<br><small>' + extra.join('　') + '</small>' : ''}`;
   }
   function cartLineHtml(x, i) {
     const extra = extraBits(x);
+    if (x.barcode) extra.unshift('バーコード ' + esc(x.barcode));
     return `<div class="cart-line"><button data-remove="${i}" aria-label="${esc(x.name)}を削除">削除</button><strong>${esc(x.name)}</strong><br>${esc(x.color || '')} / ${esc(x.size || '')} / ${Number(x.qty) || 0}点${extra.length ? '<br><small>' + extra.join('　') + '</small>' : ''}</div>`;
   }
 

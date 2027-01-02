@@ -2543,6 +2543,88 @@ def _needs_unreturned_return(found):
     return UNRETURNED in reasons and RETURNED not in reasons
 
 
+def _needs_exchange_hold_return(rental_path, found):
+    if not found or found.get('deleted'):
+        return False
+    reasons = found.get('reasons') or []
+    if RETURNED in reasons or UNRETURNED in reasons:
+        return False
+    try:
+        import web_request_rental_status as rental_status
+        rental_status.ensure_holds(rental_path)
+        conn = _readonly_rental(rental_path)
+        if conn is None:
+            return False
+        try:
+            return rental_status.has_hold(conn, barcode=found.get('barcode'))
+        finally:
+            conn.close()
+    except Exception:
+        return False
+
+
+def _readonly_rental(path):
+    target = Path(path) if path not in (None, '') else None
+    if target is None or not target.exists():
+        return None
+    conn = sqlite3.connect(target.resolve().as_uri() + '?mode=ro', uri=True, timeout=15)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _complete_exchange_hold_return(rental_path, barcode, user):
+    """未返却（交換）のバーコードが入荷・返却で読まれたら、貸与を返却済みにする。"""
+    code = _text(barcode)
+    if not code:
+        raise ValueError(RETURN_FAILED)
+    today = _today()
+    now = datetime.now().isoformat(timespec='seconds')
+    conn = _rental_write(rental_path)
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        unit_row = conn.execute('SELECT * FROM units WHERE barcode=?', (code,)).fetchone()
+        if not unit_row:
+            raise ValueError(RETURN_FAILED)
+        unit = dict(unit_row)
+        loan_row = conn.execute(
+            'SELECT * FROM loans WHERE unit_id=? AND returned_date IS NULL ORDER BY id DESC LIMIT 1',
+            (unit['id'],),
+        ).fetchone()
+        if not loan_row:
+            raise ValueError(RETURN_FAILED)
+        loan = dict(loan_row)
+        issued = _text(loan.get('issued_date'))
+        if issued and today < issued:
+            raise ValueError(RETURN_FAILED)
+        conn.execute(
+            'UPDATE loans SET returned_date=?,return_notes=?,version=version+1,updated_at=? WHERE id=? AND returned_date IS NULL',
+            (today, '未返却（交換）', now, loan['id']),
+        )
+        try:
+            import web_request_rental_status as rental_status
+            rental_status.clear_hold_for_unit(conn, unit['id'])
+        except Exception:
+            pass
+        relation = _text(loan.get('relation_type')) or '貸与'
+        _emit_rental_event(
+            conn,
+            loan.get('customer_id') or unit.get('customer_id'),
+            unit['id'],
+            '着用解除' if relation == '着用登録' else '返却',
+            user,
+            dict(loan_id=loan['id'], wearer_id=loan.get('wearer_id'), date=today, notes='未返却（交換）'),
+        )
+        conn.execute('COMMIT')
+    except Exception:
+        try:
+            conn.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
 def _rental_write(path):
     if path in (None, ''):
         raise ValueError(RETURN_FAILED)
@@ -2608,6 +2690,11 @@ def _complete_unreturned_return(rental_path, barcode, user):
             'UPDATE units SET unreturned=0,version=version+1,updated_at=? WHERE id=?',
             (now, unit['id']),
         )
+        try:
+            import web_request_rental_status as rental_status
+            rental_status.clear_hold_for_unit(conn, unit['id'])
+        except Exception:
+            pass
         relation = _text(loan.get('relation_type')) or '貸与'
         _emit_rental_event(
             conn,
@@ -2668,6 +2755,7 @@ def record(path, rental_path, stock_path, desk, user, direction, barcode, record
         if not after or UNRETURNED in after_reasons or RETURNED not in after_reasons:
             raise ValueError(RETURN_FAILED)
         raise ValueError(PULL_OR_DISCARD)
+    exchange_hold = kind == '入荷' and _needs_exchange_hold_return(rental_path, found)
     if found['reasons']:
         raise ValueError('\n'.join(found['reasons']))
     now = _recorded_at(recorded_date)
@@ -2675,6 +2763,19 @@ def record(path, rental_path, stock_path, desk, user, direction, barcode, record
         payload = _record_inbound(path, user, found, now, stock_path, desk)
     else:
         payload = _record_outbound(path, user, found, now, rental_path)
+    if exchange_hold:
+        try:
+            _complete_exchange_hold_return(rental_path, found['barcode'], user)
+        except ValueError as err:
+            if str(err) == RETURN_FAILED:
+                raise
+            raise ValueError(RETURN_FAILED) from err
+        except Exception as err:
+            raise ValueError(RETURN_FAILED) from err
+        after = lookup_barcode(rental_path, stock_path, desk, found['barcode'])
+        after_reasons = (after or {}).get('reasons') or []
+        if not after or RETURNED not in after_reasons:
+            raise ValueError(RETURN_FAILED)
     return _with_history_fields(
         _payload_with_display_name(payload, rental_path, stock_path, desk),
         rental_path,
@@ -6699,17 +6800,31 @@ def accept_exchange_on_conn(conn, rental_path, stock_path, desk, user, barcode, 
         (unit['id'],),
     ).fetchone()
     unreturned = int(unit['unreturned'] or 0)
-    if not loan and unreturned == 0:
+    held = False
+    try:
+        import web_request_rental_status as rental_status
+        held = rental_status.has_hold(conn, unit_id=unit['id'], schema=rental_schema)
+    except Exception:
+        held = False
+    latest = conn.execute(
+        'SELECT * FROM ' + loans + ' WHERE unit_id=? ORDER BY id DESC LIMIT 1',
+        (unit['id'],),
+    ).fetchone()
+    exchange_returned = bool(
+        latest and _text(latest['returned_date']) and _text(latest['return_notes']) == '未返却（交換）'
+    )
+    if not loan and unreturned == 0 and not held and not exchange_returned:
         raise ValueError(ALREADY_RETURNED)
+    info_loan = loan or latest
     wearer = None
     contract = None
-    if loan:
-        wearer = conn.execute('SELECT * FROM ' + wearers + ' WHERE id=?', (loan['wearer_id'],)).fetchone()
+    if info_loan:
+        wearer = conn.execute('SELECT * FROM ' + wearers + ' WHERE id=?', (info_loan['wearer_id'],)).fetchone()
         try:
-            contract = conn.execute('SELECT * FROM ' + contracts + ' WHERE id=?', (loan['contract_id'],)).fetchone()
+            contract = conn.execute('SELECT * FROM ' + contracts + ' WHERE id=?', (info_loan['contract_id'],)).fetchone()
         except sqlite3.Error:
             contract = None
-    returned_before = loan['returned_date'] if loan else None
+    returned_before = info_loan['returned_date'] if info_loan else None
     stamp = datetime.now().isoformat(timespec='seconds')
     if loan:
         conn.execute(
@@ -6720,6 +6835,11 @@ def accept_exchange_on_conn(conn, rental_path, stock_path, desk, user, barcode, 
         'UPDATE ' + units + ' SET unreturned=0, version=version+1, updated_at=? WHERE id=?',
         (stamp, unit['id']),
     )
+    try:
+        import web_request_rental_status as rental_status
+        rental_status.clear_hold_for_unit(conn, unit['id'], schema=rental_schema)
+    except Exception:
+        pass
     after_unit = conn.execute('SELECT * FROM ' + units + ' WHERE id=?', (unit['id'],)).fetchone()
     after_loan = conn.execute('SELECT * FROM ' + loans + ' WHERE id=?', (loan['id'],)).fetchone() if loan else None
     if int(after_unit['unreturned'] or 0) != 0 or (loan and not _text(after_loan['returned_date'])):
@@ -6746,19 +6866,19 @@ def accept_exchange_on_conn(conn, rental_path, stock_path, desk, user, barcode, 
             _site_name(desk, site_id),
             department,
             category,
-            loan['wearer_id'] if loan else None,
+            info_loan['wearer_id'] if info_loan else None,
             wearer_name or NO_WEARER,
             _int_or_none(unit['customer_product_id']),
             _text(found.get('product_name')),
             _text(unit['size']),
             _inseam_text(unit['inseam_cm'] if 'inseam_cm' in unit.keys() else None),
-            loan['contract_id'] if loan else None,
+            info_loan['contract_id'] if info_loan else None,
             now,
             _user_field(user, 'id', None),
             _text(_user_field(user, 'name')),
             kind,
             EXCHANGE_PENDING,
-            loan['id'] if loan else None,
+            info_loan['id'] if info_loan else None,
             returned_before,
             unreturned,
             today,

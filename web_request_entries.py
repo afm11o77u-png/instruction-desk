@@ -10,7 +10,7 @@ from datetime import datetime
 GENDERS = ('', '男性', '女性')  # 着用者の性別：空も可（過去データ互換）。不正な値は拒否する
 STATUSES = ('受付待ち', '受付済み', '差し戻し', '取消済み')
 ITEM_KEYS = ('id', 'name', 'stock_name', 'code', 'color', 'size', 'old_size', 'qty', 'customer_product_id', 'product_id', 'embroidery',
-             'default_qty', 'hem_processing', 'processing_days', 'hem_length', 'manual', 'note', 'maker', 'processing')
+             'default_qty', 'hem_processing', 'processing_days', 'hem_length', 'manual', 'note', 'maker', 'processing', 'barcode')
 
 
 def ensure(c):
@@ -116,7 +116,7 @@ def create(c, path, user, d):
     return get(c, path, user, rid)
 
 
-def set_status(c, path, user, d):
+def set_status(c, path, user, d, rental_path=None):
     ensure(c)
     r = get(c, path, user, d.get('id') if isinstance(d.get('id'), str) else '')
     if r.get('status') == '取消済み':
@@ -133,9 +133,29 @@ def set_status(c, path, user, d):
         try: by = _text(user['name'], 80) if user else ''
         except (KeyError, IndexError, TypeError): by = ''
         payload.update(returnReason=reason, returnedAt=now, returnedBy=by)
-    c.execute('UPDATE web_request_entries SET status=?,payload=?,updated_at=?,updated_by=?,version=version+1 WHERE id=?',
-              (st, json.dumps(payload, ensure_ascii=False), now, user['id'] if user else None, r['id']))
-    c.commit()
+    try:
+        c.execute('BEGIN IMMEDIATE')
+    except Exception:
+        pass
+    try:
+        c.execute('UPDATE web_request_entries SET status=?,payload=?,updated_at=?,updated_by=?,version=version+1 WHERE id=?',
+                  (st, json.dumps(payload, ensure_ascii=False), now, user['id'] if user else None, r['id']))
+        if rental_path:
+            import web_request_rental_status as rental_status
+            result = rental_status.sync_holds_on_status(c, rental_path, r, st, user) or {}
+            warnings = result.get('warnings') or []
+            if warnings:
+                payload['exchangeHoldWarnings'] = warnings
+                c.execute('UPDATE web_request_entries SET payload=? WHERE id=?',
+                          (json.dumps(payload, ensure_ascii=False), r['id']))
+            elif st == '受付済み' and payload.get('exchangeHoldWarnings'):
+                payload.pop('exchangeHoldWarnings', None)
+                c.execute('UPDATE web_request_entries SET payload=? WHERE id=?',
+                          (json.dumps(payload, ensure_ascii=False), r['id']))
+        c.commit()
+    except Exception:
+        c.rollback()
+        raise
     return get(c, path, user, r['id'])
 
 
@@ -158,10 +178,10 @@ def cancel(c, path, user, d):
     return get(c, path, user, r['id'])
 
 
-def link(c, request_id, order_id, user):
+def link(c, request_id, order_id, user, rental_path=None):
     """指示書の保存（同じトランザクション内）から呼ぶ。依頼がなければ保存自体を止める（誤ったひも付けを防ぐ）。"""
     ensure(c)
-    row = c.execute('SELECT status FROM web_request_entries WHERE id=?', (request_id,)).fetchone() if isinstance(request_id, str) else None
+    row = c.execute('SELECT * FROM web_request_entries WHERE id=?', (request_id,)).fetchone() if isinstance(request_id, str) else None
     if not row:
         raise ValueError('ひも付けるWEB依頼が見つかりません。依頼番号を確認してください。')
     now = datetime.now().isoformat(timespec='seconds')
@@ -171,3 +191,16 @@ def link(c, request_id, order_id, user):
     if row['status'] == '受付待ち':
         c.execute("UPDATE web_request_entries SET status='受付済み',updated_at=?,updated_by=?,version=version+1 WHERE id=? AND status='受付待ち'",
                   (now, uid, request_id))
+        if rental_path:
+            import web_request_rental_status as rental_status
+            payload = json.loads(row['payload'])
+            result = rental_status.sync_holds_on_status(
+                c, rental_path,
+                dict(id=row['id'], status='受付待ち', customer_id=row['customer_id'], node_id=row['node_id'], payload=payload),
+                '受付済み', user,
+            ) or {}
+            warnings = result.get('warnings') or []
+            if warnings:
+                payload['exchangeHoldWarnings'] = warnings
+                c.execute('UPDATE web_request_entries SET payload=? WHERE id=?',
+                          (json.dumps(payload, ensure_ascii=False), row['id']))
