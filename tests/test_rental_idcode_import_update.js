@@ -28,6 +28,8 @@ function previewBody(extra = {}) {
   return {
     counts: {
       rows: 5, import_new: 2, import_update: 3, deleted: 0, skip_conflict: 0, skip_excluded: 0, errors: 0,
+      skip_unchanged: 1, factory_flag_changes: 2, return_to_returned: 1, return_to_unreturned: 1,
+      return_to_loaned: 1, return_to_relabel: 0, return_to_discard: 0, keep_closed: 1,
       unresolved_products: 0, unresolved_sizes: 0, off_master_size: 0,
     },
     errors: [],
@@ -129,7 +131,7 @@ async function boot() {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_transfer_frames'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_idcode_overwrite'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(APP.includes('更新 ${n.import_update || 0}'))
   assert.ok(APP.includes('import_update: n.import_update || 0'))
@@ -152,6 +154,12 @@ async function boot() {
   assert.ok(summary.textContent.includes('取込 2'), summary.textContent)
   assert.ok(summary.textContent.includes('更新 3'), summary.textContent)
   assert.ok(summary.textContent.includes('取込 2 ／ 更新 3'), summary.textContent)
+  assert.ok(summary.textContent.includes('工場フラグ変更 2'), summary.textContent)
+  assert.ok(summary.textContent.includes('返却 1'), summary.textContent)
+  assert.ok(summary.textContent.includes('未返却 1'), summary.textContent)
+  assert.ok(summary.textContent.includes('貸与中 1'), summary.textContent)
+  assert.ok(summary.textContent.includes('変更なし 1'), summary.textContent)
+  assert.ok(summary.textContent.includes('返却済み維持 1'), summary.textContent)
 
   const apply = $('#idcode-import-apply')
   assert.ok(apply)

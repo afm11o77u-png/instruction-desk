@@ -193,7 +193,7 @@ function statCard(document, label) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_transfer_frames'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_idcode_overwrite'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_transfer_frames'))
   assert.ok(!HTML_RAW.includes('/rental/app.js?v=20270101_list_speed'))
   assert.ok(!HTML_RAW.includes('/rental/style.css?v=20270101_ui_fonts'))

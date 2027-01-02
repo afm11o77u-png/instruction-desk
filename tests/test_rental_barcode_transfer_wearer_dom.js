@@ -193,7 +193,7 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_transfer_frames'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_idcode_overwrite'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_transfer_frames'))
   assert.ok(HTML_RAW.includes('id="barcode-transfer-wearer-btn"'))
   assert.ok(HTML_RAW.includes('id="barcode-transfer-wearer-dialog"'))

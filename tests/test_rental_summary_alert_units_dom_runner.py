@@ -31,7 +31,7 @@ def _ensure_jsdom() -> None:
 
 class RentalSummaryAlertUnitsDomTest(unittest.TestCase):
     def test_cache_bust_versions(self):
-        self.assertIn('/rental/app.js?v=20270102_transfer_frames', HTML)
+        self.assertIn('/rental/app.js?v=20270102_idcode_overwrite', HTML)
         self.assertIn('/rental/style.css?v=20270102_transfer_frames', HTML)
 
     def test_summary_alert_cards_popup_and_wearer(self):

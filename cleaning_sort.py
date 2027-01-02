@@ -2253,6 +2253,90 @@ def _legacy_status_from_payload(payload):
     return data.get('状態フラグ', '')
 
 
+def overwrite_factory_flags_for_import(conn, rows, user=None, schema=''):
+    """識別コード取り込み用。指定バーコードの工場フラグを旧システムの状態で上書きする。
+
+    呼び出し側が BEGIN 済みの接続を渡す。ファイルにないバーコードは触らない。
+    起動時補完の「未保存だけ入れる」動きは変えない。
+    """
+    flags = _schema_table(schema, 'factory_flags')
+    undo = _schema_table(schema, 'scan_undo')
+    now = _now()
+    changed = 0
+    seen = set()
+    for raw_barcode, legacy_status in rows or []:
+        code = _text(raw_barcode)
+        if not code or code in seen:
+            continue
+        seen.add(code)
+        next_status = factory_flag_from_legacy_status(legacy_status)
+        previous = conn.execute(
+            'SELECT status, product_name, page_set_at FROM ' + flags + ' WHERE barcode=?',
+            (code,),
+        ).fetchone()
+        current = _normalize_factory_flag(previous['status']) if previous else None
+        if previous is not None and current == next_status:
+            continue
+        product_name = _text(previous['product_name']) if previous else ''
+        page_set_at = previous['page_set_at'] if previous else None
+        conn.execute(
+            'INSERT INTO ' + flags + '(barcode, status, product_name, updated_at, page_set_at) VALUES(?,?,?,?,?) '
+            'ON CONFLICT(barcode) DO UPDATE SET status=excluded.status, updated_at=excluded.updated_at',
+            (code, next_status, product_name, now, page_set_at),
+        )
+        last_record = None
+        try:
+            last_record = conn.execute(
+                'SELECT MAX(id) FROM ' + _schema_table(schema, 'records') + ' WHERE barcode=?',
+                (code,),
+            ).fetchone()
+        except sqlite3.Error:
+            last_record = None
+        unit = None
+        try:
+            unit = conn.execute(
+                'SELECT customer_id, size FROM units WHERE barcode=?',
+                (code,),
+            ).fetchone()
+        except sqlite3.Error:
+            unit = None
+        conn.execute(
+            'INSERT INTO ' + undo + '(kind,barcode,acted_at,user_id,user_name,customer_id,customer_name,site_name,department,'
+            'wearer_name,product_name,size,inseam_cm,discarded_on,factory_flag,deleted_record_id,before_json) '
+            'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            (
+                'factory',
+                code,
+                now,
+                _user_id(user),
+                _text(_user_field(user, 'name')) if user else '識別コード取込',
+                _int_or_none(unit['customer_id']) if unit else None,
+                '',
+                '',
+                '',
+                '',
+                product_name,
+                _text(unit['size']) if unit else '',
+                '',
+                _today(),
+                next_status,
+                None,
+                json.dumps(dict(
+                    existed=bool(previous),
+                    status=current if previous else FACTORY_FLAG_NONE,
+                    product_name=product_name,
+                    page_set_at=_text(page_set_at) if page_set_at else '',
+                    last_record_id=_int_or_none(last_record[0]) if last_record else None,
+                    after_status=next_status,
+                    after_page_set_at=_text(page_set_at) if page_set_at else '',
+                    source='idcode_import',
+                ), ensure_ascii=False),
+            ),
+        )
+        changed += 1
+    return changed
+
+
 def backfill_factory_flags_from_legacy(path, rental_path):
     """取り込み控えがあるバーコードのうち、工場フラグ未保存のものだけ控えの状態を入れる。"""
     if rental_path in (None, ''):
