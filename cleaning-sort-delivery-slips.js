@@ -23,12 +23,23 @@
   let copyRows = [];
   let selectedKey = null;
   let detail = null;
+  let listMode = 'date';
+  let editState = null;
+
+  function dateValue(date) {
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return date.getFullYear() + '-' + month + '-' + day;
+  }
 
   function todayValue() {
+    return dateValue(new Date());
+  }
+
+  function monthAgoValue() {
     const now = new Date();
-    const month = String(now.getMonth() + 1).padStart(2, '0');
-    const day = String(now.getDate()).padStart(2, '0');
-    return now.getFullYear() + '-' + month + '-' + day;
+    const start = new Date(now.getFullYear(), now.getMonth() - 1, now.getDate());
+    return dateValue(start);
   }
 
   function validDate(value) {
@@ -52,14 +63,28 @@
   }
 
   function visibleRows() {
+    if (listMode !== 'date') return listRows.slice();
     const query = searchValue();
     if (!query) return listRows.slice();
-    return listRows.filter((row) => (
-      String(row.customer_name || '').includes(query)
-      || String(row.party_name || '').includes(query)
-      || String(row.site_name || '').includes(query)
-      || String(row.department || '').includes(query)
-    ));
+    return listRows.filter((row) => String(row.customer_name || '').includes(query));
+  }
+
+  function slipEdited(row) {
+    return Boolean(row && (row.receipt_edited || row.copy_edited || row.edited));
+  }
+
+  function overrideBody(row, format, action, lines, note) {
+    return {
+      action: action,
+      format: format,
+      delivery_date: row.delivery_date,
+      customer_id: row.customer_id,
+      scope_level: row.scope_level,
+      site_id: row.site_id || '',
+      department: row.department || '',
+      lines: lines,
+      note: note,
+    };
   }
 
   function rowKey(row) {
@@ -131,10 +156,16 @@
     const body = $('#cs-delivery-rows');
     const empty = $('#cs-delivery-empty');
     const rows = visibleRows();
-    body.innerHTML = rows.map((row) => (
-      '<tr class="cs-delivery-row' + (selectedKey === rowKey(row) ? ' is-current' : '') + '" data-confirmation-id="' + esc(row.confirmation_id) + '" data-site-id="' + esc(row.site_id || '') + '" data-department="' + esc(row.department || '') + '" data-row-key="' + esc(rowKey(row)) + '">'
+    let lastDate = '';
+    body.innerHTML = rows.map((row) => {
+      const group = listMode === 'search' && row.delivery_date !== lastDate
+        ? '<tr class="cs-delivery-date-group"><td colspan="6">' + esc(slashDate(row.delivery_date)) + '</td></tr>'
+        : '';
+      lastDate = row.delivery_date || lastDate;
+      return group
+      + '<tr class="cs-delivery-row' + (selectedKey === rowKey(row) ? ' is-current' : '') + '" data-confirmation-id="' + esc(row.confirmation_id) + '" data-site-id="' + esc(row.site_id || '') + '" data-department="' + esc(row.department || '') + '" data-row-key="' + esc(rowKey(row)) + '">'
       + '<td class="cs-delivery-check"><input type="checkbox" data-row-key="' + esc(rowKey(row)) + '" data-confirmation-id="' + esc(row.confirmation_id) + '"></td>'
-      + '<td>' + esc(row.customer_name || '') + '</td>'
+      + '<td>' + esc(row.customer_name || '') + (slipEdited(row) ? '<span class="cs-delivery-edited">修正あり</span>' : '') + '</td>'
       + '<td>' + esc(siteLabel(row)) + '</td>'
       + '<td>' + esc(row.department || '') + '</td>'
       + '<td>' + esc(row.outbound_count) + '</td>'
@@ -143,9 +174,13 @@
       + (copySlipAllowed(row)
         ? '<button type="button" data-print-format="copy" data-row-key="' + esc(rowKey(row)) + '">納品書(三枚複写)</button>'
         : '')
+      + '<button type="button" data-edit-format="receipt" data-row-key="' + esc(rowKey(row)) + '">修正</button>'
+      + (copySlipAllowed(row)
+        ? '<button type="button" data-edit-format="copy" data-row-key="' + esc(rowKey(row)) + '">修正(三枚複写)</button>'
+        : '')
       + '</td>'
-      + '</tr>'
-    )).join('');
+      + '</tr>';
+    }).join('');
     fillCellTitles(body);
     empty.hidden = !!rows.length;
   }
@@ -230,9 +265,10 @@
   }
 
   function slipCopy(title, row, pageLines, pageNo, pageCount, showTotals) {
+    const noteText = row.note ? esc(row.note) : '摘要';
     const rightNote = title === '受領書'
       ? '<div class="cs-slip-note-box cs-slip-stamp">受領印</div>'
-      : '<div class="cs-slip-note-box">摘要</div>';
+      : '<div class="cs-slip-note-box">' + noteText + '</div>';
     const leftLines = pageLines.slice(0, LEFT_ROWS);
     const rightLines = pageLines.slice(LEFT_ROWS, PAGE_ITEMS);
     const totals = showTotals
@@ -258,7 +294,7 @@
       + '<span class="cs-slip-date">' + esc(slashDate(row.delivery_date)) + '</span></div>'
       + rightTable(rightLines, totals)
       + '</div></div>'
-      + '<div class="cs-slip-notes"><div class="cs-slip-note-box">摘要</div>' + rightNote + '</div>'
+      + '<div class="cs-slip-notes"><div class="cs-slip-note-box">' + noteText + '</div>' + rightNote + '</div>'
       + '<div class="cs-slip-issuer"><div class="cs-slip-issuer-name">' + ISSUER_NAME + '</div><div>' + ISSUER_ADDRESS + '</div></div>'
       + '<div class="cs-slip-vertical">' + VERTICAL_NOTE + '</div>'
       + '</section>';
@@ -318,7 +354,7 @@
       + '<div class="cs-receipt-foot">'
       + '<div class="cs-receipt-stamp">印</div>'
       + '<div class="cs-receipt-printed">' + esc(printed) + '</div>'
-      + '<div class="cs-receipt-note"></div>'
+      + '<div class="cs-receipt-note">' + esc(row.note || '') + '</div>'
       + '<div class="cs-receipt-page">' + esc(pageNo) + '</div>'
       + '</div></article>';
   }
@@ -367,10 +403,75 @@
     return result;
   }
 
+  function closeEdit() {
+    editState = null;
+    const section = $('#cs-delivery-edit');
+    if (section) section.hidden = true;
+  }
+
+  function editLinesFromDom() {
+    return [...document.querySelectorAll('#cs-delivery-edit-rows tr')].map((row) => {
+      if (editState.format === 'receipt') {
+        return {
+          product_name: row.querySelector('[data-field="product_name"]').value,
+          inbound_count: row.querySelector('[data-field="inbound_count"]').value,
+          outbound_count: row.querySelector('[data-field="outbound_count"]').value,
+        };
+      }
+      const quantity = Number(row.querySelector('[data-field="quantity"]').value || 0);
+      const unitPrice = Number(row.querySelector('[data-field="unit_price"]').value || 0);
+      return {
+        product_name: row.querySelector('[data-field="product_name"]').value,
+        quantity: quantity,
+        unit_price: unitPrice,
+        amount: quantity * unitPrice,
+      };
+    });
+  }
+
+  function renderEditRows(lines) {
+    const body = $('#cs-delivery-edit-rows');
+    const receipt = editState.format === 'receipt';
+    body.innerHTML = (lines || []).map((line, index) => {
+      if (receipt) {
+        return '<tr data-edit-index="' + index + '">'
+          + '<td><input data-field="product_name" value="' + esc(line.product_name || '') + '"></td>'
+          + '<td><input data-field="inbound_count" type="number" min="0" value="' + esc(line.inbound_count || 0) + '"></td>'
+          + '<td><input data-field="outbound_count" type="number" min="0" value="' + esc(line.outbound_count || 0) + '"></td>'
+          + '<td><button type="button" data-edit-delete="' + index + '">削除</button></td>'
+          + '</tr>';
+      }
+      const quantity = Number(line.quantity || 0);
+      const price = Number(line.unit_price || 0);
+      return '<tr data-edit-index="' + index + '">'
+        + '<td><input data-field="product_name" value="' + esc(line.product_name || '') + '"></td>'
+        + '<td><input data-field="quantity" type="number" min="0" value="' + esc(quantity) + '"></td>'
+        + '<td><input data-field="unit_price" type="number" min="0" value="' + esc(price) + '"></td>'
+        + '<td class="cs-delivery-edit-amount">' + esc(quantity * price) + '</td>'
+        + '<td><button type="button" data-edit-delete="' + index + '">削除</button></td>'
+        + '</tr>';
+    }).join('');
+  }
+
+  function openEdit(row, format) {
+    const source = format === 'copy' ? (row.copy_slip || copyRowsFor([row])[0] || row) : row;
+    editState = { row: row, source: source, format: format };
+    $('#cs-delivery-edit').hidden = false;
+    $('#cs-delivery-edit-format').textContent = format === 'copy' ? '納品書(三枚複写)' : '納品書';
+    $('#cs-delivery-edit-note-label').childNodes[0].textContent = format === 'copy' ? '摘要' : '備考';
+    $('#cs-delivery-edit-head').innerHTML = format === 'receipt'
+      ? '<tr><th>品名</th><th>預り数</th><th>納品数</th><th></th></tr>'
+      : '<tr><th>品名</th><th>数量</th><th>単価</th><th>金額</th><th></th></tr>';
+    renderEditRows(format === 'receipt' ? (source.receipt_lines || []) : (source.lines || []));
+    $('#cs-delivery-edit-note').value = source.note || '';
+  }
+
   async function loadList() {
     const date = String($('#cs-delivery-slip-date').value || '').trim();
     selectedKey = null;
     detail = null;
+    listMode = 'date';
+    closeEdit();
     renderDetail();
     if (!validDate(date)) {
       listRows = [];
@@ -385,6 +486,39 @@
     copyRows = data.copy_rows || listRows.filter(copySlipAllowed);
     renderList();
     showMessage('');
+  }
+
+  async function loadPeriodSearch() {
+    const start = String($('#cs-delivery-from').value || '').trim();
+    const end = String($('#cs-delivery-to').value || '').trim();
+    selectedKey = null;
+    detail = null;
+    listMode = 'search';
+    closeEdit();
+    renderDetail();
+    if (!validDate(start) || !validDate(end)) {
+      listRows = [];
+      copyRows = [];
+      renderList();
+      showMessage('日付を確認してください。', 'bad');
+      return;
+    }
+    const data = await api(
+      '/api/cleaning-sort/delivery-slips?date_from=' + encodeURIComponent(start)
+      + '&date_to=' + encodeURIComponent(end)
+      + '&customer_name=' + encodeURIComponent(String($('#cs-delivery-period-customer').value || '').trim())
+      + '&site_name=' + encodeURIComponent(String($('#cs-delivery-period-site').value || '').trim())
+      + '&department=' + encodeURIComponent(String($('#cs-delivery-period-department').value || '').trim())
+    );
+    listRows = data.rows || [];
+    copyRows = data.copy_rows || listRows.filter(copySlipAllowed);
+    renderList();
+    showMessage('');
+  }
+
+  async function reloadCurrentList() {
+    if (listMode === 'search') await loadPeriodSearch();
+    else await loadList();
   }
 
   async function loadDetail(row) {
@@ -418,14 +552,70 @@
       }
       return;
     }
+    const editButton = event.target.closest('button[data-edit-format]');
+    if (editButton) {
+      const row = listRows.find((item) => rowKey(item) === editButton.dataset.rowKey);
+      if (!row) return;
+      loadDetail(row).then(() => openEdit(detail || row, editButton.dataset.editFormat)).catch((error) => showMessage(error.message, 'bad'));
+      return;
+    }
     const node = event.target.closest('[data-row-key]');
     if (!node) return;
     const row = listRows.find((item) => rowKey(item) === node.dataset.rowKey);
     if (!row) return;
     loadDetail(row).catch((error) => showMessage(error.message, 'bad'));
   });
+  $('#cs-delivery-period-search').addEventListener('click', () => {
+    loadPeriodSearch().catch((error) => showMessage(error.message, 'bad'));
+  });
+  $('#cs-delivery-edit-add').addEventListener('click', () => {
+    if (!editState) return;
+    const lines = editLinesFromDom();
+    lines.push(editState.format === 'receipt'
+      ? { product_name: '', inbound_count: 0, outbound_count: 0 }
+      : { product_name: '', quantity: 0, unit_price: 0, amount: 0 });
+    renderEditRows(lines);
+  });
+  $('#cs-delivery-edit-rows').addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-edit-delete]');
+    if (!button || !editState) return;
+    const lines = editLinesFromDom();
+    lines.splice(Number(button.dataset.editDelete), 1);
+    renderEditRows(lines);
+  });
+  $('#cs-delivery-edit-rows').addEventListener('input', (event) => {
+    if (!editState || editState.format !== 'copy') return;
+    const row = event.target.closest('tr');
+    if (!row) return;
+    const quantity = Number(row.querySelector('[data-field="quantity"]').value || 0);
+    const price = Number(row.querySelector('[data-field="unit_price"]').value || 0);
+    row.querySelector('.cs-delivery-edit-amount').textContent = String(quantity * price);
+  });
+  $('#cs-delivery-edit-save').addEventListener('click', () => {
+    if (!editState) return;
+    api('/api/cleaning-sort/delivery-slip-override', overrideBody(
+      editState.source,
+      editState.format,
+      'save',
+      editLinesFromDom(),
+      $('#cs-delivery-edit-note').value,
+    )).then(() => reloadCurrentList()).then(() => closeEdit()).catch((error) => showMessage(error.message, 'bad'));
+  });
+  $('#cs-delivery-edit-reset').addEventListener('click', () => {
+    if (!editState) return;
+    api('/api/cleaning-sort/delivery-slip-override', overrideBody(
+      editState.source,
+      editState.format,
+      'reset',
+      [],
+      '',
+    )).then(() => reloadCurrentList()).then(() => closeEdit()).catch((error) => showMessage(error.message, 'bad'));
+  });
+  $('#cs-delivery-edit-close').addEventListener('click', () => {
+    closeEdit();
+  });
   $('#cs-delivery-print-all').addEventListener('click', () => {
-    printRows(copyRows, 'copy');
+    printRows(listMode === 'search' ? copyRowsFor(visibleRows()) : copyRows, 'copy');
   });
   $('#cs-delivery-print-checked').addEventListener('click', () => {
     const keys = new Set(checkedKeys());
@@ -436,7 +626,7 @@
     printRows(detail.copy_slip ? [detail.copy_slip] : copyRowsFor([detail]), 'copy');
   });
   $('#cs-delivery-print-all-receipt').addEventListener('click', () => {
-    printRows(listRows, 'receipt');
+    printRows(listMode === 'search' ? visibleRows() : listRows, 'receipt');
   });
   $('#cs-delivery-print-checked-receipt').addEventListener('click', () => {
     const keys = new Set(checkedKeys());
@@ -451,6 +641,8 @@
 
   async function boot() {
     $('#cs-delivery-slip-date').value = todayValue();
+    $('#cs-delivery-from').value = monthAgoValue();
+    $('#cs-delivery-to').value = todayValue();
     try {
       const me = await fetch('/api/me', { cache: 'no-store', signal: pageAbort.signal });
       const payload = await me.json();

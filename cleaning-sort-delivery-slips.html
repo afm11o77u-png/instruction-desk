@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>納品書発行 | クリーニング仕分け</title>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/fonts.css?v=20270101_ui_fonts"><link rel="stylesheet" href="/cleaning-sort.css?v=20270102_receipt_slip">
+  <link rel="stylesheet" href="/fonts.css?v=20270101_ui_fonts"><link rel="stylesheet" href="/cleaning-sort.css?v=20270102_slip_edit">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20270101_ui_fonts">
   <link rel="stylesheet" href="/view-as.css?v=20261230_nav_cache">
 </head>
@@ -30,9 +30,8 @@
           <header class="cs-heading">
             <h1>納品書発行</h1>
           </header>
-          <section class="cs-card" aria-labelledby="cs-delivery-filter-title">
-            <h2 id="cs-delivery-filter-title">納品日</h2>
-            <div class="cs-delivery-filters">
+          <section class="cs-card" aria-label="納品日">
+            <div class="cs-delivery-filters cs-delivery-date-row">
               <label for="cs-delivery-slip-date">納品日
                 <input id="cs-delivery-slip-date" name="delivery_date" type="date">
               </label>
@@ -47,6 +46,31 @@
             <div class="cs-delivery-actions">
               <button type="button" class="primary" id="cs-delivery-print-all-receipt">納品書を一括印刷</button>
               <button type="button" id="cs-delivery-print-checked-receipt">チェックした顧客の納品書を印刷</button>
+            </div>
+            <div class="cs-delivery-period">
+              <div class="cs-delivery-period-range">
+                <label for="cs-delivery-from">期間
+                  <input id="cs-delivery-from" type="date">
+                </label>
+                <span>〜</span>
+                <label for="cs-delivery-to">
+                  <input id="cs-delivery-to" type="date">
+                </label>
+              </div>
+              <div class="cs-delivery-period-fields">
+                <label for="cs-delivery-period-customer">顧客名
+                  <input id="cs-delivery-period-customer" type="search" autocomplete="off">
+                </label>
+                <label for="cs-delivery-period-site">拠点名
+                  <input id="cs-delivery-period-site" type="search" autocomplete="off">
+                </label>
+                <label for="cs-delivery-period-department">部署名
+                  <input id="cs-delivery-period-department" type="search" autocomplete="off">
+                </label>
+              </div>
+              <div class="cs-delivery-actions">
+                <button type="button" id="cs-delivery-period-search">検索</button>
+              </div>
             </div>
             <p id="cs-message" role="status"></p>
           </section>
@@ -94,6 +118,27 @@
             </div>
             <p id="cs-delivery-detail-empty" class="cs-empty">この確定の記録はありません。</p>
           </section>
+          <section class="cs-card" id="cs-delivery-edit" hidden aria-labelledby="cs-delivery-edit-title">
+            <h2 id="cs-delivery-edit-title">修正</h2>
+            <p id="cs-delivery-edit-format"></p>
+            <div class="cs-table-wrap">
+              <table class="cs-fit-table" id="cs-delivery-edit-table">
+                <thead id="cs-delivery-edit-head"></thead>
+                <tbody id="cs-delivery-edit-rows"></tbody>
+              </table>
+            </div>
+            <p>
+              <button type="button" id="cs-delivery-edit-add">行を追加</button>
+            </p>
+            <label for="cs-delivery-edit-note" id="cs-delivery-edit-note-label">備考
+              <textarea id="cs-delivery-edit-note" rows="3" maxlength="200"></textarea>
+            </label>
+            <div class="cs-delivery-actions">
+              <button type="button" class="primary" id="cs-delivery-edit-save">保存</button>
+              <button type="button" id="cs-delivery-edit-reset">元に戻す</button>
+              <button type="button" id="cs-delivery-edit-close">閉じる</button>
+            </div>
+          </section>
         </div>
       </div>
     </main>
@@ -101,7 +146,7 @@
   <div id="cs-delivery-print" hidden></div>
   <script src="/desk-history.js?v=20261231_browser_history3"></script>
   <script src="/workspace-switcher.js?v=20270101_sidebar_pip2"></script>
-  <script src="/cleaning-sort-delivery-slips.js?v=20270102_receipt_slip"></script>
+  <script src="/cleaning-sort-delivery-slips.js?v=20270102_slip_edit"></script>
   <script src="/view-as-banner.js?v=20261230_nav_cache"></script>
 </body>
 </html>

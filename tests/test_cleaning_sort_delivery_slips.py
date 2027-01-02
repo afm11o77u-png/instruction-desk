@@ -727,6 +727,88 @@ class CleaningSortDeliverySlipPrintDataTest(CleaningSortDeliverySlipsTest):
         cleaning_sort.save_site_delivery_setting(self.sort, self.owner, 1, 'site1', '', 1)
         self.assertEqual(self.listed()['rows'][0]['copy_flag'], 1)
 
+    def test_slip_override_save_reset_and_period_search(self):
+        self.confirm_pair('UNIT001', delivery_date='2026-12-30')
+        row = self.listed()['rows'][0]
+        before = cleaning_sort.history(self.sort)['rows']
+        saved = cleaning_sort.save_delivery_slip_override(
+            self.sort,
+            self.floor,
+            dict(
+                action='save',
+                format='receipt',
+                delivery_date=row['delivery_date'],
+                customer_id=row['customer_id'],
+                scope_level=row['scope_level'],
+                site_id=row['site_id'],
+                department=row['department'],
+                lines=[dict(product_name='作業着', inbound_count=3, outbound_count=2)],
+                note='手修正',
+            ),
+            self.rental,
+            self.desk_conn,
+            self.stock,
+        )
+        self.assertTrue(saved['ok'])
+        edited = self.listed()['rows'][0]
+        self.assertTrue(edited['receipt_edited'])
+        self.assertEqual(edited['note'], '手修正')
+        self.assertEqual(edited['receipt_lines'], [dict(product_name='作業着', inbound_count=3, outbound_count=2)])
+        self.assertEqual(edited['lines'][0]['product_name'], '白衣')
+        cleaning_sort.save_delivery_slip_override(
+            self.sort,
+            self.floor,
+            dict(
+                action='save',
+                format='copy',
+                delivery_date=row['delivery_date'],
+                customer_id=row['customer_id'],
+                scope_level=row['scope_level'],
+                site_id=row['site_id'],
+                department=row['department'],
+                lines=[dict(product_name='作業着', quantity=2, unit_price=50)],
+                note='摘要修正',
+            ),
+            self.rental,
+            self.desk_conn,
+            self.stock,
+        )
+        copy_row = self.listed()['copy_rows'][0]
+        self.assertEqual(copy_row['lines'], [dict(product_name='作業着', quantity=2, unit_price=50, amount=100)])
+        self.assertEqual(copy_row['amount_total'], 100)
+        self.assertEqual(copy_row['note'], '摘要修正')
+        self.assertEqual(cleaning_sort.history(self.sort)['rows'], before)
+        cleaning_sort.save_delivery_slip_override(
+            self.sort,
+            self.floor,
+            dict(
+                action='reset',
+                format='receipt',
+                delivery_date=row['delivery_date'],
+                customer_id=row['customer_id'],
+                scope_level=row['scope_level'],
+                site_id=row['site_id'],
+                department=row['department'],
+            ),
+            self.rental,
+            self.desk_conn,
+            self.stock,
+        )
+        restored = self.listed()['rows'][0]
+        self.assertFalse(restored['receipt_edited'])
+        self.assertEqual(restored['receipt_lines'][0]['product_name'], '白衣')
+        found = cleaning_sort.delivery_slips(
+            self.sort, self.floor, None, self.rental, self.desk_conn, self.stock,
+            '2026-12-01', '2026-12-31', '顧客A', '', '',
+        )
+        self.assertEqual(len(found['rows']), 1)
+        self.assertEqual(found['rows'][0]['customer_name'], '顧客A')
+        missed = cleaning_sort.delivery_slips(
+            self.sort, self.floor, None, self.rental, self.desk_conn, self.stock,
+            '2026-12-01', '2026-12-31', 'いない顧客', '', '',
+        )
+        self.assertEqual(missed['rows'], [])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -141,6 +141,18 @@ body.cs-outbound .cs-history-table th:nth-child(5),
 .cs-undone{color:#6b655c}
 .cs-delivery-filters{display:flex;flex-direction:column;gap:12px;align-items:stretch}
 .cs-delivery-filters label{display:flex;flex-direction:column;gap:6px;font-weight:600;min-width:0}
+.cs-delivery-date-row{flex-direction:row;flex-wrap:wrap;align-items:end}
+.cs-delivery-date-row label{flex:1 1 140px}
+.cs-delivery-period{margin:16px 0 0;padding:12px 0 0;border-top:1px solid #cfc8bc}
+.cs-delivery-period-range,.cs-delivery-period-fields{display:flex;flex-wrap:wrap;align-items:end;gap:8px}
+.cs-delivery-period-range{margin:0 0 10px}
+.cs-delivery-period-fields label{display:flex;flex-direction:column;gap:6px;font-weight:600;flex:1 1 110px;min-width:0}
+.cs-delivery-edited{display:inline-block;margin-left:6px;font-size:11px;color:#6b655c}
+.cs-delivery-date-group td{font-weight:700;background:#f3f0ea}
+#cs-delivery-edit label{display:flex;flex-direction:column;gap:6px;font-weight:600;margin:10px 0 0}
+#cs-delivery-edit textarea{padding:8px 10px;border:1px solid #cfc8bc;border-radius:3px;background:#fff;resize:vertical}
+#cs-delivery-edit input{width:100%;min-width:0}
+.cs-receipt-note{padding:2mm 3mm;font-size:10pt;white-space:pre-wrap}
 .cs-delivery-actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}
 .cs-delivery-row{cursor:pointer}
 .cs-delivery-row.is-current{background:#f3f0ea}

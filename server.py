@@ -1272,11 +1272,11 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if path=='/api/cleaning-sort/barcode-delete' and not mutating:
                     return self.reply(200, cleaning_sort.deleted_history(CLEANING_SORT_DB, user, (query.get('from') or [None])[0], (query.get('to') or [None])[0], (query.get('customer_id') or [None])[0], (query.get('offset') or [None])[0], STOCK_DB), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/delivery-slips' and not mutating:
-                    return self.reply(200, cleaning_sort.delivery_slips(CLEANING_SORT_DB, user, (query.get('delivery_date') or [None])[0], RENTAL_DB, c, STOCK_DB), headers={'Cache-Control':'no-store'})
+                    return self.reply(200, cleaning_sort.delivery_slips(CLEANING_SORT_DB, user, (query.get('delivery_date') or [None])[0], RENTAL_DB, c, STOCK_DB, (query.get('date_from') or [None])[0], (query.get('date_to') or [None])[0], (query.get('customer_name') or [''])[0], (query.get('site_name') or [''])[0], (query.get('department') or [''])[0]), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/delivery-slip' and not mutating:
                     return self.reply(200, cleaning_sort.delivery_slip_detail(CLEANING_SORT_DB, user, (query.get('confirmation_id') or [None])[0], RENTAL_DB, (query.get('site_id') or [None])[0], c, STOCK_DB, (query.get('department') or [None])[0]), headers={'Cache-Control':'no-store'})
                 length=int(self.headers.get('Content-Length') or 0)
-                limit=200000 if path in ('/api/cleaning-sort/customer-delivery-flags','/api/subcontractors') else 10000
+                limit=200000 if path in ('/api/cleaning-sort/customer-delivery-flags','/api/subcontractors','/api/cleaning-sort/delivery-slip-override') else 10000
                 if not 0<length<=limit: raise ValueError('送信する内容を確認してください。')
                 body=json.loads(self.rfile.read(length))
                 if record:
@@ -1330,6 +1330,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     return self.reply(200, cleaning_sort.factory_flag_set(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c, user, body.get('barcode'), body.get('status')))
                 if path=='/api/cleaning-sort/customer-delivery-flags':
                     return self.reply(200, cleaning_sort.import_customer_delivery_flags(CLEANING_SORT_DB, user, body, RENTAL_DB))
+                if path=='/api/cleaning-sort/delivery-slip-override':
+                    return self.reply(200, cleaning_sort.save_delivery_slip_override(CLEANING_SORT_DB, user, body, RENTAL_DB, c, STOCK_DB))
                 if mark_returned:
                     return self.reply(200, cleaning_sort.mark_returned(CLEANING_SORT_DB, RENTAL_DB, STOCK_DB, c, user, body.get('barcode')))
                 if mark_deleted:
@@ -2078,7 +2080,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if path in ('/rental','/rental/uniforms','/rental/wearers','/rental/transfers','/rental/transfer-schedules','/rental/rental-fees','/rental/data-view','/rental/app.js','/rental/style.css','/api/rental/catalog','/api/rental/records','/api/rental/organization','/api/rental/wearer_roster','/api/rental/wearer_roster.xlsx','/api/rental/wearer_transfers','/api/rental/wearer_transfer_process','/api/rental/wearer_transfer_plan','/api/rental/unit_transfer_lookup','/api/rental/rental_fees','/api/rental/rental_fee_customers','/api/rental/rental_invoice','/api/rental/delivery_view','/api/rental/delivery_view.xlsx','/api/rental/exchanges','/api/rental/barcode-product'):return self.serve_rental(path)
         if path=='/inbound-outbound':
             return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': '/cleaning-sort'})
-        if path in ('/cleaning-sort','/cleaning-sort/outbound','/factory-flags','/cleaning-sort/returns','/cleaning-sort/barcode-delete','/cleaning-sort/deleted-data','/cleaning-sort/delivery-slips','/api/cleaning-sort/history','/api/cleaning-sort/match','/api/cleaning-sort/confirmations','/api/cleaning-sort/group-inbound','/api/cleaning-sort/inbound-customer','/api/cleaning-sort/outbound-customer','/api/cleaning-sort/outbound-compare','/api/cleaning-sort/unconfirmed-inbound','/api/cleaning-sort/customers','/api/cleaning-sort/sites','/api/cleaning-sort/departments','/api/cleaning-sort/returns','/api/cleaning-sort/barcode-delete','/api/cleaning-sort/delivery-slips','/api/cleaning-sort/delivery-slip','/api/cleaning-sort/customer-delivery-flags','/api/cleaning-sort/exchanges','/api/factory-flags','/api/factory-flags/lookup','/api/factory-flags/history'):return self.serve_cleaning_sort(path)
+        if path in ('/cleaning-sort','/cleaning-sort/outbound','/factory-flags','/cleaning-sort/returns','/cleaning-sort/barcode-delete','/cleaning-sort/deleted-data','/cleaning-sort/delivery-slips','/api/cleaning-sort/history','/api/cleaning-sort/match','/api/cleaning-sort/confirmations','/api/cleaning-sort/group-inbound','/api/cleaning-sort/inbound-customer','/api/cleaning-sort/outbound-customer','/api/cleaning-sort/outbound-compare','/api/cleaning-sort/unconfirmed-inbound','/api/cleaning-sort/customers','/api/cleaning-sort/sites','/api/cleaning-sort/departments','/api/cleaning-sort/returns','/api/cleaning-sort/barcode-delete','/api/cleaning-sort/delivery-slips','/api/cleaning-sort/delivery-slip','/api/cleaning-sort/delivery-slip-override','/api/cleaning-sort/customer-delivery-flags','/api/cleaning-sort/exchanges','/api/factory-flags','/api/factory-flags/lookup','/api/factory-flags/history'):return self.serve_cleaning_sort(path)
         if path == '/api/contact-note': return self.serve_personal_note(shared=True)
         if path == '/api/personal-formats': return self.serve_personal_formats()
         if path == '/api/personal-note': return self.serve_personal_note()
@@ -2623,6 +2625,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
         if route == '/api/cleaning-sort/exchanges':return self.serve_cleaning_sort(route, exchange=True)
         if route == '/api/cleaning-sort/exchange-cancel':return self.serve_cleaning_sort(route, exchange_cancel=True)
         if route == '/api/cleaning-sort/customer-delivery-flags':return self.serve_cleaning_sort(route)
+        if route == '/api/cleaning-sort/delivery-slip-override':return self.serve_cleaning_sort(route)
         if route == '/api/rental/save':return self.serve_rental(route,save=True)
         if route == '/api/rental/barcode-product':return self.serve_rental(route, barcode_product=True)
         if route in ('/api/size-sheet-barcode/preview', '/api/size-sheet-barcode/issue'):

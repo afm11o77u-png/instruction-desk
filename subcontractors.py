@@ -476,6 +476,7 @@ FACTORY_API_GET = {
     '/api/cleaning-sort/departments',
     '/api/cleaning-sort/delivery-slips',
     '/api/cleaning-sort/delivery-slip',
+    '/api/cleaning-sort/delivery-slip-override',
 }
 FACTORY_API_POST = {
     '/api/logout',
@@ -486,6 +487,7 @@ FACTORY_API_POST = {
     '/api/cleaning-sort/group-inbound',
     '/api/cleaning-sort/inbound-customer',
     '/api/cleaning-sort/outbound-customer',
+    '/api/cleaning-sort/delivery-slip-override',
 }
 FACTORY_AUTH_PATHS = {
     '/api/login',

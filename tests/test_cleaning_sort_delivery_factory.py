@@ -238,8 +238,8 @@ class CleaningSortDeliveryFactoryTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             cleaning_sort.delivery_slip_detail(self.sort, self.factory_a, allowed['confirmation']['id'], self.rental)
         js = (ROOT / 'cleaning-sort-delivery-slips.js').read_text(encoding='utf-8')
-        self.assertIn("printRows(copyRows, 'copy')", js)
-        self.assertIn("printRows(listRows, 'receipt')", js)
+        self.assertIn("printRows(listMode === 'search' ? copyRowsFor(visibleRows()) : copyRows, 'copy')", js)
+        self.assertIn("printRows(listMode === 'search' ? visibleRows() : listRows, 'receipt')", js)
         self.assertIn("printRows(copyRowsFor(listRows.filter((row) => keys.has(rowKey(row)))), 'copy')", js)
         self.assertIn("printRows(listRows.filter((row) => keys.has(rowKey(row))), 'receipt')", js)
 

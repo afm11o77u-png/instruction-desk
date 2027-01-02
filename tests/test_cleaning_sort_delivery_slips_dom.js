@@ -125,21 +125,32 @@ async function openPage(options = {}) {
   window.print = () => {
     printCalls.push(window.document.getElementById('cs-delivery-print').innerHTML)
   }
-  window.fetch = async (url) => {
+  window.fetch = async (url, options) => {
     if (url === '/api/me') {
       return jsonResponse(200, { user: { name: '現場担当', role: 'floor', must_change: 0 } })
     }
     const parsed = new URL(url, 'http://127.0.0.1')
+    if (options && options.method === 'POST' && parsed.pathname === '/api/cleaning-sort/delivery-slip-override') {
+      return jsonResponse(200, { ok: true })
+    }
     if (parsed.pathname === '/api/cleaning-sort/delivery-slips') {
       const date = parsed.searchParams.get('delivery_date')
-      listCalls.push(date)
-      const rows = (slips[date] || []).slice()
+      const dateFrom = parsed.searchParams.get('date_from')
+      listCalls.push(date || dateFrom)
+      let rows = (slips[date] || []).slice()
+      if (dateFrom) {
+        const customer = parsed.searchParams.get('customer_name') || ''
+        rows = Object.values(slips).flat().filter((row) => !customer || String(row.customer_name || '').includes(customer))
+      }
       return jsonResponse(200, {
         delivery_date: date,
         today: todayValue(),
         rows,
         copy_rows: rows.filter((row) => Number(row.copy_flag) === 1),
       })
+    }
+    if (parsed.pathname === '/api/cleaning-sort/delivery-slip-override') {
+      return jsonResponse(200, { ok: true })
     }
     if (parsed.pathname === '/api/cleaning-sort/delivery-slip') {
       const id = Number(parsed.searchParams.get('confirmation_id'))
@@ -173,10 +184,10 @@ function documentFor(html) {
 
 ;(async () => {
   assert.ok(HTML.includes('href="/cleaning-sort/delivery-slips"'))
-  assert.ok(HTML.includes('/cleaning-sort.css?v=20270102_receipt_slip'))
+  assert.ok(HTML.includes('/cleaning-sort.css?v=20270102_slip_edit'))
   assert.ok(!HTML.includes('id="brandtitle"'))
   assert.ok(HTML.indexOf('data-workspace-switch') < HTML.indexOf('<nav class="cs-nav"'))
-  assert.ok(HTML.includes('/cleaning-sort-delivery-slips.js?v=20270102_receipt_slip'))
+  assert.ok(HTML.includes('/cleaning-sort-delivery-slips.js?v=20270102_slip_edit'))
   assert.ok(CSS.includes('@page{size:A4 portrait;margin:0}'))
   assert.ok(CSS.includes('.cs-slip-vertical{'))
   assert.ok(CSS.includes('.cs-cols-delivery th:nth-child(5){width:5.5em}'))
@@ -188,6 +199,14 @@ function documentFor(html) {
   const page = await openPage()
   const { document } = page
   assert.strictEqual(document.querySelector('h1').textContent, '納品書発行')
+  assert.strictEqual([...document.querySelectorAll('h2')].filter((node) => node.textContent === '納品日').length, 0)
+  assert.strictEqual(document.querySelector('label[for="cs-delivery-slip-date"]').childNodes[0].textContent.trim(), '納品日')
+  assert.ok(document.getElementById('cs-delivery-search'))
+  assert.ok(document.getElementById('cs-delivery-from').value)
+  assert.ok(document.getElementById('cs-delivery-to').value)
+  assert.ok(document.getElementById('cs-delivery-period-customer'))
+  assert.ok(document.getElementById('cs-delivery-period-site'))
+  assert.ok(document.getElementById('cs-delivery-period-department'))
   assert.ok(document.querySelector('.cs-topbar'))
   assert.strictEqual(document.getElementById('brandtitle'), null)
   assert.strictEqual(document.querySelector('.cs-topbar').firstElementChild, document.querySelector('[data-workspace-switch]'))
@@ -355,6 +374,23 @@ function documentFor(html) {
   assert.strictEqual(document.getElementById('cs-delivery-print-one').hidden, true)
   document.getElementById('cs-delivery-print-one-receipt').click()
   assert.strictEqual(receiptSheets(page.printCalls[page.printCalls.length - 1])[0].dataset.confirmationId, '12')
+
+  document.querySelector('#cs-delivery-rows button[data-edit-format="receipt"][data-row-key="a11"]').click()
+  await waitForPage()
+  assert.strictEqual(document.getElementById('cs-delivery-edit').hidden, false)
+  assert.strictEqual(document.getElementById('cs-delivery-edit-format').textContent, '納品書')
+  document.getElementById('cs-delivery-edit-add').click()
+  assert.strictEqual(document.querySelectorAll('#cs-delivery-edit-rows tr').length, 2)
+  document.querySelector('#cs-delivery-edit-rows button[data-edit-delete="1"]').click()
+  assert.strictEqual(document.querySelectorAll('#cs-delivery-edit-rows tr').length, 1)
+  document.getElementById('cs-delivery-edit-close').click()
+  assert.strictEqual(document.getElementById('cs-delivery-edit').hidden, true)
+
+  document.getElementById('cs-delivery-period-customer').value = '顧客B'
+  document.getElementById('cs-delivery-period-search').click()
+  await waitForPage()
+  assert.deepStrictEqual([...document.querySelectorAll('#cs-delivery-rows tr.cs-delivery-row')].map((row) => row.children[1].textContent), ['顧客B'])
+  assert.ok(document.querySelector('.cs-delivery-date-group'))
 
   document.getElementById('cs-delivery-slip-date').value = '2026-12-29'
   document.getElementById('cs-delivery-slip-date').dispatchEvent(new document.defaultView.Event('change', { bubbles: true }))

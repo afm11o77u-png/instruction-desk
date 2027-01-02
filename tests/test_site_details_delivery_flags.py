@@ -212,7 +212,7 @@ class SiteDetailsDeliveryFlagsTest(unittest.TestCase):
         self.assertEqual(status, 200)
         for text in ('担当工場', 'cs-delivery-import', 'cs-delivery-customer', 'cs-delivery-factory', 'cs-delivery-copy-flag'):
             self.assertNotIn(text, html)
-        self.assertIn('cleaning-sort-delivery-slips.js?v=20270102_receipt_slip', html)
+        self.assertIn('cleaning-sort-delivery-slips.js?v=20270102_slip_edit', html)
 
     def confirm(self, cid, handle, sites):
         data = dict(
