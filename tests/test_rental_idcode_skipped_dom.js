@@ -105,13 +105,22 @@ function makeFetch() {
         }
       }
       if (entity === 'idcode_skipped') {
-        const all = skippedByCustomer[customerId] || []
+        const source = customerId
+          ? (skippedByCustomer[customerId] || [])
+          : Object.keys(skippedByCustomer).flatMap((id) => skippedByCustomer[id] || [])
         const term = String(q.get('q') || '').trim()
         const rows = term
-          ? all.filter((row) => [row.barcode, row.old_product_code, row.old_product_name, row.old_size, row.wearer_name, row.employee_code, row.site_name]
+          ? source.filter((row) => [row.barcode, row.old_product_code, row.old_product_name, row.old_size, row.wearer_name, row.employee_code, row.site_name]
             .some((value) => String(value || '').includes(term)))
-          : all
-        return { ok: true, json: async () => ({ rows, total: all.length, page: 1, pageSize: rows.length }) }
+          : source
+        const counts = {}
+        source.forEach((row) => { counts[row.customer_id] = (counts[row.customer_id] || 0) + 1 })
+        const customerCounts = Object.keys(counts).map((id) => ({
+          customer_id: Number(id),
+          customer_name: customers.find((c) => String(c.id) === String(id))?.name || ('顧客 #' + id),
+          count: counts[id],
+        }))
+        return { ok: true, json: async () => ({ rows, total: source.length, page: 1, pageSize: rows.length, customers: customerCounts }) }
       }
       return { ok: true, json: async () => ({ rows: [], total: 0, page: 1, pageSize: 50 }) }
     }
@@ -140,13 +149,14 @@ async function boot(customerId) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_transfer_frames'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_ui'))
   assert.ok(HTML_RAW.includes('/org-diagram-height.js?v=20261212_idcode_pick_target'))
   assert.ok(HTML.includes('id="idcode-skipped-open"'))
   assert.ok(HTML.includes('id="idcode-skipped-dialog"'))
-  const unassignedAt = HTML.indexOf('id="unassigned-panel"')
+  const customerAt = HTML.indexOf('id="menu-customer-name"')
   const buttonAt = HTML.indexOf('id="idcode-skipped-open"')
-  assert.ok(unassignedAt >= 0 && buttonAt > unassignedAt)
+  const navAt = HTML.indexOf('id="customer-nav"')
+  assert.ok(customerAt >= 0 && buttonAt > customerAt && navAt > buttonAt)
 
   const withRows = await boot(1)
   const openBtn = withRows.$('#idcode-skipped-open')

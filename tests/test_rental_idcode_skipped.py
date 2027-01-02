@@ -280,6 +280,10 @@ class IdcodeSkippedRecordTest(unittest.TestCase):
         other = r.get(self.path, self.data, dict(entity='idcode_skipped', customer_id='2'))
         self.assertEqual(other['total'], 1)
         self.assertEqual(other['rows'][0]['barcode'], 'BC-B1')
+        all_rows = r.get(self.path, self.data, dict(entity='idcode_skipped'))
+        self.assertEqual(all_rows['total'], 3)
+        self.assertEqual({item['customer_id']: item['count'] for item in all_rows['customers']}, {1: 2, 2: 1})
+        self.assertEqual({row['customer_name'] for row in all_rows['rows']}, {'会社A', '会社B'})
         with self.assertRaises(PermissionError):
             r.get(self.path, dict(self.data, customers=[dict(id=1, name='会社A')]), dict(
                 entity='idcode_skipped', customer_id='2',

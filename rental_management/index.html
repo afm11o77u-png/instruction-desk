@@ -6,8 +6,8 @@
   <title>ユニフォーム管理 | 指示書デスク</title>
   <script>if(new URLSearchParams(location.search).get('embed')==='1')document.documentElement.dataset.rentalEmbed='1'</script>
   <link rel="icon" href="/favicon.png">
-  <link rel="stylesheet" href="/fonts.css?v=20270101_ui_fonts"><link rel="stylesheet" href="/rental/style.css?v=20270102_transfer_frames">
-  <link rel="stylesheet" href="/barcode-product-info.css?v=20270101_product_info">
+  <link rel="stylesheet" href="/fonts.css?v=20270101_ui_fonts"><link rel="stylesheet" href="/rental/style.css?v=20270102_barcode_issue_ui">
+  <link rel="stylesheet" href="/barcode-product-info.css?v=20270102_barcode_issue_ui">
   <link rel="stylesheet" href="/workspace-switcher.css?v=20270101_ui_fonts">
   <link rel="stylesheet" href="/view-as.css">
   <script>
@@ -36,6 +36,8 @@
           <span id="menu-customer-value">未選択</span>
           <span id="menu-customer-hint" class="menu-customer-hint">選択</span>
         </button>
+        <button type="button" id="idcode-skipped-open" class="rental-menu-action" hidden>旧データ未取込（0件）</button>
+        <button type="button" id="exchange-pending-open" class="rental-menu-action" hidden>交換待ち（0件）</button>
         <div id="customer-nav">
           <a data-tab="home" href="/rental">概要</a>
           <a data-tab="wearers_roster" href="/rental/wearers">着用者一覧</a>
@@ -541,18 +543,16 @@
               <button id="wearers-batch-transfer" type="button">まとめて異動</button>
             </div>
           </section>
-          <button type="button" id="idcode-skipped-open" hidden>旧データ未取込（0件）</button>
           <div id="units-print-bar" class="units-print-bar" hidden>
-            <button id="print-labels" type="button">ラベル印刷</button>
+            <button id="print-labels" type="button" hidden>ラベル印刷</button>
             <button id="units-batch-transfer" type="button" hidden>まとめて異動</button>
             <button id="units-batch-return" type="button" hidden>まとめて返却</button>
-            <span id="print-labels-hint" class="muted"></span>
+            <span id="print-labels-hint" class="muted" hidden></span>
           </div>
         </section>
         </div>
       </section>
 
-      <button type="button" id="exchange-pending-open" hidden>交換待ち（0件）</button>
       <dialog id="exchange-pending-dialog" aria-labelledby="exchange-pending-title">
         <div class="dialog-header">
           <h2 id="exchange-pending-title">交換待ち</h2>
@@ -881,6 +881,9 @@
       <button id="idcode-skipped-close" type="button">閉じる</button>
     </div>
     <div class="customer-list-tools">
+      <label class="idcode-skipped-customer-label">顧客
+        <select id="idcode-skipped-customer"></select>
+      </label>
       <input id="idcode-skipped-search" type="search" placeholder="バーコード・商品・着用者などを入力" autocomplete="off">
     </div>
     <div class="table-wrap">
@@ -966,8 +969,8 @@
   <script src="/barcode-label.js?v=20261222_sync_wearer_contracts"></script>
   <script src="/org-diagram-height.js?v=20261212_idcode_pick_target"></script>
   <script src="/desk-history.js?v=20261231_browser_history3"></script>
-  <script src="/rental/app.js?v=20270102_transfer_frames"></script>
-  <script src="/barcode-product-info.js?v=20270101_product_info"></script>
+  <script src="/rental/app.js?v=20270102_barcode_issue_ui"></script>
+  <script src="/barcode-product-info.js?v=20270102_barcode_issue_ui"></script>
   <script src="/workspace-switcher.js?v=20270101_sidebar_pip2"></script>
   <script src="/view-as-banner.js"></script>
 </body>

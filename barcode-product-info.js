@@ -61,6 +61,7 @@
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.id = 'barcode-product-open';
+    btn.className = 'rental-menu-action';
     btn.textContent = '商品情報';
     host.after(btn);
     btn.onclick = openPanel;
@@ -404,7 +405,9 @@
 
   async function boot() {
     try {
-      catalog = await api('/api/rental/catalog');
+      catalog = window.__rentalCatalogRequest
+        ? await window.__rentalCatalogRequest
+        : await api('/api/rental/catalog');
     } catch (_) {
       catalog = { customers: [], products: [], handles: [], sites: [], canWrite: false };
     }

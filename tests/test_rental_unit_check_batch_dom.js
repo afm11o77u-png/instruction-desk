@@ -330,23 +330,26 @@ async function fillTransferDialog(ctx) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_transfer_frames'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_transfer_frames'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_barcode_issue_ui'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_barcode_issue_ui'))
   assert.ok(HTML_RAW.includes('id="units-batch-transfer"'))
   assert.ok(HTML_RAW.includes('id="units-batch-return"'))
   assert.ok(HTML_RAW.includes('id="units-print-bar"'))
   assert.ok(!HTML_RAW.includes('id="units-check-all"'))
 
   const idle = await boot()
-  assert.strictEqual(idle.$('#units-print-bar').hidden, false)
+  assert.strictEqual(idle.$('#units-print-bar').hidden, true)
   assert.strictEqual(idle.$('#units-batch-transfer').hidden, true)
   assert.strictEqual(idle.$('#units-batch-return').hidden, true)
+  assert.strictEqual(idle.$('#print-labels').hidden, true)
 
   const uniforms = await boot()
   await selectWearer(uniforms)
+  assert.strictEqual(uniforms.$('#units-print-bar').hidden, false)
   assert.strictEqual(uniforms.$('#units-batch-transfer').hidden, false)
   assert.strictEqual(uniforms.$('#units-batch-return').hidden, false)
-  assert.ok(uniforms.$('#print-labels-hint').textContent.includes('印刷'))
+  assert.strictEqual(uniforms.$('#print-labels').hidden, true)
+  assert.strictEqual(uniforms.$('#print-labels-hint').hidden, true)
   assert.ok(uniforms.document.querySelector('#uniforms-active [data-transfer-unit="700"]'))
   assert.ok(uniforms.document.querySelector('#uniforms-active [data-return-loan="70"]'))
 
