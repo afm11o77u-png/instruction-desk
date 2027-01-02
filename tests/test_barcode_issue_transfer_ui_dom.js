@@ -86,7 +86,7 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_exchange_pending_btn'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_transfer_frames'))
   assert.ok(INDEX.includes('/app.js?v=20270101_delay_shortage_rows'))
   assert.ok(!INDEX.includes('/app.js?v=20270101_barcode_issue_bar'))
   assert.ok(!INDEX.includes('/app.js?v=20270101_floor_delay'))
@@ -125,11 +125,14 @@ async function boot(search) {
   assert.strictEqual(transfers.$('#transfer-process').hidden, false)
   assert.strictEqual(transfers.$('#barcode-transfer-panel').hidden, false)
   const workspace = transfers.$('#transfer-workspace')
-  const kids = [...workspace.children]
-  const processIndex = kids.findIndex((node) => node.id === 'transfer-process')
-  const barcodeIndex = kids.findIndex((node) => node.id === 'barcode-transfer-panel')
-  const listIndex = kids.findIndex((node) => node.querySelector && node.querySelector('#transfer-list-title'))
-  assert.ok(processIndex >= 0 && barcodeIndex > processIndex && listIndex > barcodeIndex)
+  const personnel = transfers.$('#personnel-transfer-frame')
+  const product = transfers.$('#product-transfer-frame')
+  assert.ok(personnel && personnel.contains(transfers.$('#transfer-process')))
+  assert.ok(product && product.contains(transfers.$('#barcode-transfer-panel')))
+  assert.ok(personnel.compareDocumentPosition(product) & transfers.window.Node.DOCUMENT_POSITION_FOLLOWING)
+  const listTitle = transfers.$('#transfer-list-title')
+  assert.ok(product.compareDocumentPosition(listTitle) & transfers.window.Node.DOCUMENT_POSITION_FOLLOWING)
+  assert.ok(workspace.contains(personnel) && workspace.contains(product) && workspace.contains(listTitle))
   assert.strictEqual(transfers.document.querySelector('.rental-menu [data-tab="transfers"]').textContent, '異動処理')
   assert.strictEqual(transfers.document.title, '異動処理 | 指示書デスク')
   assert.strictEqual(transfers.$('#menu-customer-value').textContent, 'ダミー顧客甲')

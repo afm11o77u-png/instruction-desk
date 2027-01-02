@@ -193,8 +193,8 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270101_exchange_pending_btn'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270101_exchange_pending_btn'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_transfer_frames'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_transfer_frames'))
   assert.ok(HTML_RAW.includes('id="barcode-transfer-wearer-btn"'))
   assert.ok(HTML_RAW.includes('id="barcode-transfer-wearer-dialog"'))
   assert.ok(HTML_RAW.includes('id="barcode-transfer-wearer-all"'))
@@ -212,13 +212,13 @@ async function boot(search) {
   page.$('#barcode-transfer-wearer-btn').click()
   await settle()
   assert.strictEqual(page.$('#barcode-transfer-wearer-pop').hidden, false)
-  const optionNames = [...page.document.querySelectorAll('#barcode-transfer-wearer-options [data-barcode-transfer-wearer]')].map((el) => el.textContent)
+  const optionNames = [...page.document.querySelectorAll('#barcode-transfer-wearer-options [data-barcode-transfer-wearer]')].map((el) => (el.querySelector('.barcode-transfer-wearer-name') || el).textContent)
   assert.deepStrictEqual(optionNames, ['ダミー太郎', 'ダミー花子'])
 
   page.$('#barcode-transfer-wearer-search').value = '花子'
   page.$('#barcode-transfer-wearer-search').dispatchEvent(new page.window.Event('input', { bubbles: true }))
   await settle()
-  const filtered = [...page.document.querySelectorAll('#barcode-transfer-wearer-options [data-barcode-transfer-wearer]')].map((el) => el.textContent)
+  const filtered = [...page.document.querySelectorAll('#barcode-transfer-wearer-options [data-barcode-transfer-wearer]')].map((el) => (el.querySelector('.barcode-transfer-wearer-name') || el).textContent)
   assert.deepStrictEqual(filtered, ['ダミー花子'])
 
   page.$('#barcode-transfer-wearer-search').value = ''

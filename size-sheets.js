@@ -853,7 +853,7 @@ function ssRenderTable(){
   }).join('')+'</tbody>';
 
   const addDisabled=ssState.rows.length>=MAX_ROWS?' disabled':'';
-  const tfoot=`<tfoot><tr class="ss-addrow-row"><td class="ss-no"></td><td class="ss-addrow-cell" colspan="${cols.length}"><button type="button" class="ss-addrow" id="ssaddrow" title="行を追加" aria-label="行を追加"${addDisabled}>＋</button></td></tr></tfoot>`;
+  const tfoot=`<tfoot><tr class="ss-addrow-row"><td class="ss-no"></td><td class="ss-addrow-cell" colspan="${cols.length}"><button type="button" class="ss-addrow" id="ssaddrow" title="行を追加" aria-label="行を追加"${addDisabled}>＋</button><button type="button" class="ss-addrows" id="ssadd50rows" title="50行追加" aria-label="50行追加"${addDisabled}>＋50行</button></td></tr></tfoot>`;
 
   $('#sstable').innerHTML=thead+tbody+tfoot;
   ssHideRowMenu();
@@ -1286,6 +1286,11 @@ function ssRemoveProductAt(idx){
 }
 
 function ssOnClick(e){
+  const addFifty=e.target.closest('#ssadd50rows,button.ss-addrows');
+  if(addFifty){
+    ssAddFiftyRows();
+    return;
+  }
   const addRow=e.target.closest('#ssaddrow,button.ss-addrow');
   if(addRow){
     ssAddOneRow();
@@ -1422,6 +1427,19 @@ function ssAddOneRow(){
   ssActiveEditKey=null;
   ssPushUndo();
   ssEnsureRows(ssState.rows.length+1);
+  ssState.dirty=true;
+  ssRenderTable();
+  ssUpdateStatus();
+}
+
+function ssAddFiftyRows(){
+  if(ssState.rows.length>=MAX_ROWS){
+    toast(`行数は最大${MAX_ROWS}行までです。`);
+    return;
+  }
+  ssActiveEditKey=null;
+  ssPushUndo();
+  ssEnsureRows(ssState.rows.length+50);
   ssState.dirty=true;
   ssRenderTable();
   ssUpdateStatus();
