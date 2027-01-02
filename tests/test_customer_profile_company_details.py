@@ -131,6 +131,31 @@ class CompanyDetailsSaveTest(unittest.TestCase):
         company = next(n for n in saved['nodes'] if n['kind'] == 'company')
         self.assertEqual(company.get('delivery_method') or '', '')
 
+    def test_company_and_site_save_delivery_car(self):
+        loaded = w.save(self.c, self.path, dict(action='load_site_details', customer_id=1), self.owner)
+        company = w.save(self.c, self.path, self._base(loaded, deliveryCar='3号車'), self.owner)
+        company_node = next(n for n in company['nodes'] if n['kind'] == 'company')
+        self.assertEqual(company_node.get('delivery_car'), '3号車')
+        site = w.save(self.c, self.path, dict(
+            action='save_site_details', customer_id=1, node_id='site',
+            orgVersion=company['orgVersion'], customerUpdatedAt=company['customerUpdatedAt'],
+            officialName='札幌店', kana='', postalCode='061', address='北区',
+            phone='', fax='', contact='', email='', memo='',
+            deliveryCar='',
+        ), self.owner)
+        site_node = next(n for n in site['nodes'] if n['id'] == 'site')
+        self.assertEqual(site_node.get('delivery_car'), '')
+        kept = next(n for n in site['nodes'] if n['kind'] == 'company')
+        self.assertEqual(kept.get('delivery_car'), '3号車')
+        filled = w.save(self.c, self.path, dict(
+            action='save_site_details', customer_id=1, node_id='site',
+            orgVersion=site['orgVersion'], customerUpdatedAt=site['customerUpdatedAt'],
+            officialName='札幌店', kana='', postalCode='061', address='北区',
+            phone='', fax='', contact='', email='', memo='',
+            deliveryCar='5号車',
+        ), self.owner)
+        self.assertEqual(next(n for n in filled['nodes'] if n['id'] == 'site').get('delivery_car'), '5号車')
+
     def test_site_saves_delivery_and_slip_without_touching_company(self):
         with closing(stock.connect(self.path)) as s, s:
             stock.save_customer(s, {

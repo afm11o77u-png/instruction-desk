@@ -4590,7 +4590,434 @@ def _confirmation_sites(conn, confirmation_id):
     return grouped
 
 
-def delivery_slips(path, user, delivery_date=None, rental_path=None):
+SLIP_FULLWIDTH_SPACE = '\u3000'
+
+
+def _record_text(row, key):
+    return _text(row[key]) if key in row.keys() else ''
+
+
+def _confirmation_records(conn, confirmation_id):
+    return conn.execute(
+        'SELECT barcode, department, wearer_name, product_name, size, direction, site_id, site_name, scope_level '
+        'FROM records WHERE confirmation_id=? AND cancelled=0 ORDER BY id',
+        (confirmation_id,),
+    ).fetchall()
+
+
+def _inbound_scope_level(records):
+    levels = []
+    for row in records:
+        if _record_text(row, 'direction') != '入荷':
+            continue
+        level = _record_text(row, 'scope_level')
+        if level in SCOPE_LEVELS:
+            levels.append(level)
+    if 'department' in levels:
+        return 'department'
+    if 'site' in levels:
+        return 'site'
+    if 'customer' in levels:
+        return 'customer'
+    if any(_record_text(row, 'site_id') or _record_text(row, 'site_name') for row in records):
+        return 'site'
+    return 'customer'
+
+
+def _site_keys(records):
+    keys = []
+    seen = set()
+    for row in records:
+        site_id = _record_text(row, 'site_id')
+        site_name = _record_text(row, 'site_name')
+        key = site_id or site_name
+        if key in seen:
+            continue
+        seen.add(key)
+        keys.append(key)
+    return keys
+
+
+def _mixed_sites(records):
+    keys = [key for key in _site_keys(records) if key]
+    return len(keys) > 1
+
+
+def _slip_unit_key(customer_id, scope, site_id, department, mixed_sites):
+    ident = _int_or_none(customer_id)
+    site = _text(site_id)
+    dept = _text(department)
+    if scope == 'department':
+        return (ident, 'department', site, dept)
+    if scope == 'site' or mixed_sites:
+        return (ident, 'site', site, '')
+    return (ident, 'customer', '', '')
+
+
+def _slip_party_name(customer_name, site_name, department, scope, mixed_sites):
+    parts = [_text(customer_name)]
+    site = _text(site_name)
+    if site == UNSET_SITE_NAME:
+        site = ''
+    if site and (scope in ('site', 'department') or mixed_sites):
+        parts.append(site)
+    if scope == 'department' and _text(department):
+        parts.append(_text(department))
+    return SLIP_FULLWIDTH_SPACE.join(part for part in parts if part)
+
+
+def _org_node_for_customer(desk, customer_id, kind, site_id=''):
+    ident = _int_or_none(customer_id)
+    wanted_site = _text(site_id)
+    if ident is None:
+        return None
+    for node in _org_nodes(desk):
+        if node.get('kind') != kind:
+            continue
+        if _int_or_none(node.get('customer_id')) != ident:
+            continue
+        if kind == 'site' and str(node.get('id') or '') != wanted_site:
+            continue
+        return node
+    return None
+
+
+def _stock_customer_slip_fields(stock_path, customer_id):
+    ident = _int_or_none(customer_id)
+    empty = dict(address='', counterparty_code='')
+    if ident is None or not stock_path:
+        return empty
+    conn = _readonly(stock_path)
+    if conn is None:
+        return empty
+    try:
+        cols = {row[1] for row in conn.execute('PRAGMA table_info(customers)')}
+        address_sql = 'address' if 'address' in cols else "'' AS address"
+        code_sql = 'counterparty_code' if 'counterparty_code' in cols else "'' AS counterparty_code"
+        row = conn.execute(
+            f'SELECT {address_sql}, {code_sql} FROM customers WHERE id=?',
+            (ident,),
+        ).fetchone()
+        if not row:
+            return empty
+        return dict(
+            address=_text(row['address']),
+            counterparty_code=_text(row['counterparty_code']),
+        )
+    except sqlite3.Error:
+        return empty
+    finally:
+        conn.close()
+
+
+def _slip_address(desk, stock_path, customer_id, site_id):
+    site = _org_node_for_customer(desk, customer_id, 'site', site_id) if site_id else None
+    site_address = _text((site or {}).get('address'))
+    if site_address:
+        return site_address
+    company = _org_node_for_customer(desk, customer_id, 'company')
+    company_address = _text((company or {}).get('address'))
+    if company_address:
+        return company_address
+    return _stock_customer_slip_fields(stock_path, customer_id)['address']
+
+
+def _slip_vehicle(desk, customer_id, site_id):
+    site = _org_node_for_customer(desk, customer_id, 'site', site_id) if site_id else None
+    site_car = _text((site or {}).get('delivery_car'))
+    if site_car:
+        return site_car
+    company = _org_node_for_customer(desk, customer_id, 'company')
+    return _text((company or {}).get('delivery_car'))
+
+
+def _slip_code(stock_path, customer_id):
+    return _stock_customer_slip_fields(stock_path, customer_id)['counterparty_code']
+
+
+def _remember_cleaning_fee(found, conflicts, key, fee):
+    if key in (None, ''):
+        return
+    if key in conflicts:
+        return
+    if key in found and found[key] != fee:
+        conflicts.add(key)
+        found.pop(key, None)
+        return
+    found[key] = fee
+
+
+def _walk_cleaning_fees(cfg, found, conflicts):
+    if not isinstance(cfg, dict):
+        return
+    from rental_management.service import custom_item_key
+    contracts = []
+    if isinstance(cfg.get('company_contracts'), list):
+        contracts.extend(item for item in cfg.get('company_contracts') or [] if isinstance(item, dict))
+    for dep in cfg.get('departments') or []:
+        if not isinstance(dep, dict):
+            continue
+        contracts.extend(item for item in dep.get('contracts') or [] if isinstance(item, dict))
+    for contract in contracts:
+        for uniform in contract.get('uniforms') or []:
+            if not isinstance(uniform, dict) or 'cleaning_fee' not in uniform:
+                continue
+            fee = uniform.get('cleaning_fee')
+            if isinstance(fee, bool) or not isinstance(fee, int):
+                continue
+            hid = uniform.get('customer_product_id')
+            if hid not in (None, ''):
+                try:
+                    _remember_cleaning_fee(found, conflicts, int(hid), fee)
+                except (TypeError, ValueError):
+                    pass
+            name = _text(uniform.get('display_name'))
+            if name:
+                _remember_cleaning_fee(found, conflicts, custom_item_key(name), fee)
+                _remember_cleaning_fee(found, conflicts, name, fee)
+
+
+def _cleaning_fee_lookup(desk, customer_id):
+    found = {}
+    conflicts = set()
+    ident = _int_or_none(customer_id)
+    if desk is None or ident is None:
+        return found
+    try:
+        import web_requests
+        profile = web_requests.read_config(desk, ident)
+        publication = profile.get('publication') if isinstance(profile, dict) else None
+        cfg = None
+        if isinstance(publication, dict) and isinstance(publication.get('config'), dict):
+            cfg = publication.get('config')
+        elif isinstance(profile, dict):
+            cfg = profile.get('draft')
+        _walk_cleaning_fees(cfg, found, conflicts)
+    except Exception:
+        pass
+    try:
+        from common_contracts import records
+        for entry in records(desk, {ident}) or []:
+            contract = entry.get('contract') if isinstance(entry, dict) else None
+            _walk_cleaning_fees(dict(company_contracts=[contract] if isinstance(contract, dict) else []), found, conflicts)
+    except Exception:
+        pass
+    return found
+
+
+def _unit_price_for_item(fees, customer_product_id, product_name):
+    from rental_management.service import custom_item_key
+    hid = _int_or_none(customer_product_id)
+    if hid is not None and hid in fees:
+        return int(fees[hid])
+    name = _text(product_name)
+    key = custom_item_key(name) if name else ''
+    if key and key in fees:
+        return int(fees[key])
+    if name and name in fees:
+        return int(fees[name])
+    return 0
+
+
+def _slip_lines(records, rental_path, stock_path, desk, customer_id):
+    outbound = [row for row in records if _record_text(row, 'direction') == '出荷']
+    named = _rows_with_display_names(outbound, rental_path, stock_path, desk) if outbound else []
+    units = _units_by_barcodes(rental_path, [_record_text(row, 'barcode') for row in named]) if named else {}
+    fees = _cleaning_fee_lookup(desk, customer_id)
+    grouped = []
+    seen = {}
+    for row in named:
+        name = _text(row.get('product_name'))
+        if name not in seen:
+            seen[name] = dict(product_name=name, quantity=0, unit_price=0, amount=0)
+            grouped.append(seen[name])
+        item = seen[name]
+        item['quantity'] += 1
+        unit = units.get(_text(row.get('barcode'))) or {}
+        price = _unit_price_for_item(fees, unit.get('customer_product_id'), name)
+        item['unit_price'] = price
+        item['amount'] = int(item['unit_price']) * int(item['quantity'])
+    quantity_total = sum(int(item['quantity']) for item in grouped)
+    amount_total = sum(int(item['amount']) for item in grouped)
+    return grouped, quantity_total, amount_total
+
+
+def _detail_rows_from_records(records, rental_path, stock_path, desk):
+    named = _rows_with_display_names(records, rental_path, stock_path, desk)
+    rows = []
+    for row in named:
+        rows.append(
+            dict(
+                barcode=_text(row.get('barcode')),
+                department=_text(row.get('department')),
+                wearer_name=_text(row.get('wearer_name')),
+                product_name=_text(row.get('product_name')),
+                size=_text(row.get('size')),
+                direction=_text(row.get('direction')),
+            )
+        )
+    return rows
+
+
+def _empty_slip_unit(customer_id, customer_name, delivery_date, confirmation_id):
+    return dict(
+        confirmation_id=confirmation_id,
+        confirmation_ids=[confirmation_id] if confirmation_id is not None else [],
+        customer_id=_int_or_none(customer_id),
+        customer_name=_text(customer_name),
+        site_id='',
+        site_name='',
+        department='',
+        scope_level='customer',
+        mixed_sites=False,
+        delivery_date=_text(delivery_date),
+        records=[],
+    )
+
+
+def _units_from_confirmation(confirmation, records):
+    ident = confirmation['id']
+    customer_id = _int_or_none(confirmation['customer_id'])
+    customer_name = _text(confirmation['customer_name'])
+    delivery_date = _text(confirmation['delivery_date'])
+    if not records:
+        return [_empty_slip_unit(customer_id, customer_name, delivery_date, ident)]
+    scope = _inbound_scope_level(records)
+    mixed = _mixed_sites(records)
+    grouped = []
+    seen = {}
+    for row in records:
+        site_id = _record_text(row, 'site_id')
+        site_name = _record_text(row, 'site_name')
+        department = _record_text(row, 'department')
+        key = _slip_unit_key(customer_id, scope, site_id, department, mixed)
+        item = seen.get(key)
+        if item is None:
+            item = dict(
+                confirmation_id=ident,
+                confirmation_ids=[ident],
+                customer_id=customer_id,
+                customer_name=customer_name,
+                site_id=site_id,
+                site_name=site_name,
+                department=department if scope == 'department' else '',
+                scope_level=scope,
+                mixed_sites=mixed,
+                delivery_date=delivery_date,
+                records=[],
+            )
+            seen[key] = item
+            grouped.append(item)
+        elif site_name and not item['site_name'] and key[1] != 'customer':
+            item['site_name'] = site_name
+        item['records'].append(row)
+    return grouped
+
+
+def _merge_slip_units(units):
+    merged = []
+    seen = {}
+    for unit in units:
+        key = _slip_unit_key(
+            unit['customer_id'],
+            unit['scope_level'],
+            unit['site_id'],
+            unit['department'],
+            unit['mixed_sites'],
+        )
+        current = seen.get(key)
+        if current is None:
+            seen[key] = unit
+            merged.append(unit)
+            continue
+        for confirmation_id in unit['confirmation_ids']:
+            if confirmation_id not in current['confirmation_ids']:
+                current['confirmation_ids'].append(confirmation_id)
+        current['records'].extend(unit['records'])
+        if unit['site_name'] and not current['site_name']:
+            current['site_name'] = unit['site_name']
+        if unit['customer_name'] and not current['customer_name']:
+            current['customer_name'] = unit['customer_name']
+    return merged
+
+
+def _slip_payload(unit, rental_path, stock_path, desk, include_rows=False):
+    records = unit['records']
+    lines, quantity_total, amount_total = _slip_lines(
+        records, rental_path, stock_path, desk, unit['customer_id']
+    )
+    outbound_count = sum(1 for row in records if _record_text(row, 'direction') == '出荷')
+    payload = dict(
+        confirmation_id=unit['confirmation_id'],
+        confirmation_ids=list(unit['confirmation_ids']),
+        customer_id=unit['customer_id'],
+        customer_name=unit['customer_name'],
+        party_name=_slip_party_name(
+            unit['customer_name'],
+            unit['site_name'],
+            unit['department'],
+            unit['scope_level'],
+            unit['mixed_sites'],
+        ),
+        site_id=unit['site_id'],
+        site_name=unit['site_name'],
+        department=unit['department'],
+        scope_level=unit['scope_level'],
+        delivery_date=unit['delivery_date'],
+        outbound_count=outbound_count,
+        address=_slip_address(desk, stock_path, unit['customer_id'], unit['site_id']),
+        customer_code=_slip_code(stock_path, unit['customer_id']),
+        vehicle_no=_slip_vehicle(desk, unit['customer_id'], unit['site_id']),
+        lines=lines,
+        quantity_total=quantity_total,
+        amount_total=amount_total,
+        slip_key=':'.join((
+            str(unit['customer_id'] or ''),
+            unit['scope_level'],
+            unit['site_id'] or '',
+            unit['department'] or '',
+            str(unit['confirmation_id'] or ''),
+        )),
+    )
+    if include_rows:
+        payload['rows'] = _detail_rows_from_records(records, rental_path, stock_path, desk)
+    return payload
+
+
+def _mark_customer_mixed_sites(units):
+    sites_by_customer = {}
+    for unit in units:
+        if unit['scope_level'] != 'customer':
+            continue
+        key = unit['site_id'] or unit['site_name']
+        if not key:
+            continue
+        sites_by_customer.setdefault(unit['customer_id'], set()).add(key)
+    mixed = {customer_id for customer_id, sites in sites_by_customer.items() if len(sites) > 1}
+    for unit in units:
+        if unit['scope_level'] == 'customer' and unit['customer_id'] in mixed:
+            unit['mixed_sites'] = True
+    return units
+
+
+def _visible_slip_units(conn, user, day, rental_path):
+    rows = conn.execute(
+        'SELECT id, customer_id, customer_name, delivery_date, outbound_count, customer_code '
+        'FROM confirmations WHERE delivery_date=? ORDER BY id',
+        (day,),
+    ).fetchall()
+    units = []
+    for row in rows:
+        records = _confirmation_records(conn, row['id'])
+        for unit in _units_from_confirmation(row, records):
+            flag_row = _flag_for_confirmation(conn, row, rental_path, unit['site_id'])
+            if not _slip_allowed_for_user(user, flag_row):
+                continue
+            units.append(unit)
+    return _merge_slip_units(_mark_customer_mixed_sites(units))
+
+
+def delivery_slips(path, user, delivery_date=None, rental_path=None, desk=None, stock_path=None):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
     day = _today() if delivery_date in (None, '') else _parse_record_date(delivery_date)
@@ -4598,28 +5025,10 @@ def delivery_slips(path, user, delivery_date=None, rental_path=None):
         _upgrade_delivery_flags(conn, rental_path)
         _attach_flag_customer_ids(conn, rental_path)
         conn.commit()
-        rows = conn.execute(
-            'SELECT id, customer_id, customer_name, delivery_date, outbound_count, customer_code '
-            'FROM confirmations WHERE delivery_date=? ORDER BY id',
-            (day,),
-        ).fetchall()
-        visible = []
-        for row in rows:
-            for site in _confirmation_sites(conn, row['id']):
-                flag_row = _flag_for_confirmation(conn, row, rental_path, site['site_id'])
-                if not _slip_allowed_for_user(user, flag_row):
-                    continue
-                visible.append(
-                    dict(
-                        confirmation_id=row['id'],
-                        customer_id=_int_or_none(row['customer_id']),
-                        customer_name=_text(row['customer_name']),
-                        site_id=site['site_id'],
-                        site_name=site['site_name'],
-                        delivery_date=_text(row['delivery_date']),
-                        outbound_count=int(site['outbound_count'] or 0),
-                    )
-                )
+        visible = [
+            _slip_payload(unit, rental_path, stock_path, desk)
+            for unit in _visible_slip_units(conn, user, day, rental_path)
+        ]
         return dict(
             delivery_date=day,
             today=_today(),
@@ -4627,59 +5036,43 @@ def delivery_slips(path, user, delivery_date=None, rental_path=None):
         )
 
 
-def delivery_slip_detail(path, user, confirmation_id, rental_path=None, site_id=None):
+def delivery_slip_detail(path, user, confirmation_id, rental_path=None, site_id=None, desk=None, stock_path=None, department=None):
     if not can_open(user):
         raise PermissionError('ログインしてからクリーニング仕分けを開いてください。')
     ident = _int_or_none(confirmation_id)
     if ident is None:
         raise ValueError('確定を確認してください。')
     site = None if site_id is None else _text(site_id)
+    dept = None if department is None else _text(department)
     with closing(_connect(path)) as conn:
         _upgrade_delivery_flags(conn, rental_path)
         confirmation = conn.execute('SELECT * FROM confirmations WHERE id=?', (ident,)).fetchone()
         if not confirmation:
             raise ValueError('確定を確認してください。')
-        sites = _confirmation_sites(conn, ident)
-        if site is None:
-            site = sites[0]['site_id'] if len(sites) == 1 else None
-        if site is None:
+        day = _text(confirmation['delivery_date'])
+        units = _visible_slip_units(conn, user, day, rental_path)
+        matched = [
+            unit for unit in units
+            if ident in unit['confirmation_ids']
+            and (site is None or unit['site_id'] == site)
+            and (dept is None or unit['department'] == dept or unit['scope_level'] != 'department')
+        ]
+        if site is None and len(matched) > 1:
             raise ValueError('拠点を確認してください。')
-        chosen = next((item for item in sites if item['site_id'] == site), None)
-        if chosen is None:
+        if not matched:
+            sites = _confirmation_sites(conn, ident)
+            if site is None:
+                site = sites[0]['site_id'] if len(sites) == 1 else None
+            if site is None:
+                raise ValueError('拠点を確認してください。')
+            flag_row = _flag_for_confirmation(conn, confirmation, rental_path, site)
+            if not _slip_allowed_for_user(user, flag_row):
+                raise ValueError(SLIP_NOT_ALLOWED)
             raise ValueError(SLIP_NOT_ALLOWED)
-        flag_row = _flag_for_confirmation(conn, confirmation, rental_path, site)
-        if not _slip_allowed_for_user(user, flag_row):
+        chosen = matched[0]
+        if site is not None and chosen['site_id'] != site and chosen['scope_level'] != 'customer':
             raise ValueError(SLIP_NOT_ALLOWED)
-        records = conn.execute(
-            'SELECT barcode, department, wearer_name, product_name, size, direction, site_id '
-            'FROM records WHERE confirmation_id=? AND cancelled=0 ORDER BY id',
-            (ident,),
-        ).fetchall()
-        detail_rows = []
-        for row in records:
-            row_site = _text(row['site_id']) if 'site_id' in row.keys() else ''
-            if row_site != site:
-                continue
-            detail_rows.append(
-                dict(
-                    barcode=_text(row['barcode']),
-                    department=_text(row['department']) if 'department' in row.keys() else '',
-                    wearer_name=_text(row['wearer_name']),
-                    product_name=_text(row['product_name']),
-                    size=_text(row['size']),
-                    direction=_text(row['direction']),
-                )
-            )
-        return dict(
-            confirmation_id=confirmation['id'],
-            customer_id=_int_or_none(confirmation['customer_id']),
-            customer_name=_text(confirmation['customer_name']),
-            site_id=site,
-            site_name=chosen['site_name'],
-            delivery_date=_text(confirmation['delivery_date']),
-            outbound_count=int(chosen['outbound_count'] or 0),
-            rows=detail_rows,
-        )
+        return _slip_payload(chosen, rental_path, stock_path, desk, include_rows=True)
 
 
 def save_site_delivery_setting(path, user, customer_id, site_id, factory_auth_code='', copy_flag=0):

@@ -186,8 +186,23 @@ function assertCompany(window, which) {
   {
     const { window, calls, confirms } = await boot()
     assertCompany(window, 'A')
+    const slipUse = $(window, '#details-slip-use')
+    assert.ok(slipUse)
+    assert.strictEqual(slipUse.querySelector('h3').textContent, '納品書で使用')
+    assert.ok(slipUse.contains($(window, '#details-counterparty-code')))
+    assert.ok(slipUse.contains($(window, '#details-company-delivery-car')))
+    assert.ok(slipUse.contains($(window, '#details-address')))
+    assert.strictEqual($(window, '#details-company-car-wrap').hidden, false)
+    assert.strictEqual($(window, '#details-site-car-wrap').hidden, true)
+    assert.ok(!slipUse.contains($(window, '#details-slip-format')))
+    $(window, '#details-company-delivery-car').value = '8号車'
     $(window, '#details-list [data-details-node="si-11"]').click()
     assert.strictEqual($(window, '#details-form-title').textContent, '拠点の詳細')
+    assert.strictEqual($(window, '#details-counterparty-wrap').hidden, true)
+    assert.strictEqual($(window, '#details-company-car-wrap').hidden, true)
+    assert.strictEqual($(window, '#details-site-car-wrap').hidden, false)
+    assert.ok($(window, '#details-slip-use').contains($(window, '#details-site-delivery-car')))
+    assert.ok($(window, '#details-slip-use').contains($(window, '#details-address')))
     calls.length = 0
     pick(window, 22)
     assertCompany(window, 'B')

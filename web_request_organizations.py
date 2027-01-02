@@ -190,6 +190,13 @@ def validate(payload,customers,staff,accounts):
             value=node[field]
             if not isinstance(value,str) or len(value)>limit:raise ValueError('組織の所在地・連絡先を確認してください。')
             result[-1][field]=value.strip()
+        if kind in ('company', 'site') and 'delivery_car' in node:
+            car=node['delivery_car']
+            if car is None:
+                car=''
+            if not isinstance(car,str) or len(car.strip())>50:
+                raise ValueError('配送号車を確認してください。')
+            result[-1]['delivery_car']=car.strip()
         if 'delivery_method' in node:
             method=node['delivery_method']
             if method not in DELIVERY_METHODS:raise ValueError('配送方法を確認してください。')

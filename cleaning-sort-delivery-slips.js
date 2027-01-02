@@ -10,7 +10,9 @@
   const ISSUER_NAME = '株式会社　エンパイアー　札幌発寒支店';
   const ISSUER_ADDRESS = '札幌市西区発寒16条2丁目3番30　TEL(011)215-5703';
   const VERTICAL_NOTE = '左記の通り納品しますので御引合わせ願います。';
-  const DETAIL_ROWS = 6;
+  const LEFT_ROWS = 5;
+  const RIGHT_ITEM_ROWS = 4;
+  const PAGE_ITEMS = LEFT_ROWS + RIGHT_ITEM_ROWS;
 
   let listRows = [];
   let selectedKey = null;
@@ -46,11 +48,17 @@
   function visibleRows() {
     const query = searchValue();
     if (!query) return listRows.slice();
-    return listRows.filter((row) => String(row.customer_name || '').includes(query));
+    return listRows.filter((row) => (
+      String(row.customer_name || '').includes(query)
+      || String(row.party_name || '').includes(query)
+      || String(row.site_name || '').includes(query)
+      || String(row.department || '').includes(query)
+    ));
   }
 
   function rowKey(row) {
-    return String(row.confirmation_id) + ':' + String(row.site_id || '');
+    if (row && row.slip_key) return String(row.slip_key);
+    return String(row.confirmation_id) + ':' + String(row.site_id || '') + ':' + String(row.department || '');
   }
 
   function checkedKeys() {
@@ -66,15 +74,37 @@
     });
   }
 
+  function spacedTitle(title) {
+    return String(title || '').split('').join(' ');
+  }
+
+  function slashDate(value) {
+    const text = String(value || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text.replace(/-/g, '/');
+    return text;
+  }
+
+  function formatNumber(value) {
+    if (value === '' || value == null) return '';
+    const number = Number(value);
+    if (!Number.isFinite(number)) return '';
+    return String(number);
+  }
+
+  function siteLabel(row) {
+    return row.site_name || '拠点未設定';
+  }
+
   function renderList() {
     const body = $('#cs-delivery-rows');
     const empty = $('#cs-delivery-empty');
     const rows = visibleRows();
     body.innerHTML = rows.map((row) => (
-      '<tr class="cs-delivery-row' + (selectedKey === rowKey(row) ? ' is-current' : '') + '" data-confirmation-id="' + esc(row.confirmation_id) + '" data-site-id="' + esc(row.site_id || '') + '" data-row-key="' + esc(rowKey(row)) + '">'
+      '<tr class="cs-delivery-row' + (selectedKey === rowKey(row) ? ' is-current' : '') + '" data-confirmation-id="' + esc(row.confirmation_id) + '" data-site-id="' + esc(row.site_id || '') + '" data-department="' + esc(row.department || '') + '" data-row-key="' + esc(rowKey(row)) + '">'
       + '<td class="cs-delivery-check"><input type="checkbox" data-row-key="' + esc(rowKey(row)) + '" data-confirmation-id="' + esc(row.confirmation_id) + '"></td>'
       + '<td>' + esc(row.customer_name || '') + '</td>'
-      + '<td>' + esc(row.site_name || '拠点未設定') + '</td>'
+      + '<td>' + esc(siteLabel(row)) + '</td>'
+      + '<td>' + esc(row.department || '') + '</td>'
       + '<td>' + esc(row.outbound_count) + '</td>'
       + '</tr>'
     )).join('');
@@ -107,45 +137,106 @@
     empty.hidden = !!rows.length;
   }
 
-  function blank() {
-    return '<span class="cs-slip-blank"></span>';
+  function blankUnderline(value) {
+    return '<span class="cs-slip-blank">' + esc(value || '') + '</span>';
   }
 
-  function detailTable() {
-    const head = '<tr><th>品名</th><th>数量</th><th>単価</th><th>金額（円）：税別</th></tr>';
-    const row = '<tr><td></td><td></td><td></td><td></td></tr>';
-    return '<table><thead>' + head + '</thead><tbody>' + row.repeat(DETAIL_ROWS) + '</tbody></table>';
+  function itemCells(line) {
+    if (!line) return '<td></td><td></td><td></td><td></td>';
+    return '<td>' + esc(line.product_name || '') + '</td>'
+      + '<td class="cs-slip-num">' + esc(formatNumber(line.quantity)) + '</td>'
+      + '<td class="cs-slip-num">' + esc(formatNumber(line.unit_price)) + '</td>'
+      + '<td class="cs-slip-num">' + esc(formatNumber(line.amount)) + '</td>';
   }
 
-  function slipCopy(title, deliveryDate) {
-    const stamp = title === '受領書'
-      ? '<div class="cs-slip-stamp">受領印</div>'
-      : '';
+  function leftTable(lines) {
+    const head = '<tr><th>品　　名</th><th>数 量</th><th>単　価</th><th>金額（円）：税別</th></tr>';
+    const rows = [];
+    for (let i = 0; i < LEFT_ROWS; i += 1) {
+      rows.push('<tr>' + itemCells(lines[i]) + '</tr>');
+    }
+    return '<table><thead>' + head + '</thead><tbody>' + rows.join('') + '</tbody></table>';
+  }
+
+  function rightTable(lines, totals) {
+    const head = '<tr><th>品　　名</th><th>数 量</th><th>単　価</th><th>金額（円）：税別</th></tr>';
+    const rows = [];
+    for (let i = 0; i < RIGHT_ITEM_ROWS; i += 1) {
+      rows.push('<tr>' + itemCells(lines[i]) + '</tr>');
+    }
+    if (totals) {
+      rows.push(
+        '<tr class="cs-slip-total-row"><td>合　計</td>'
+        + '<td class="cs-slip-num">' + esc(formatNumber(totals.quantity)) + '</td>'
+        + '<td></td>'
+        + '<td class="cs-slip-num">' + esc(formatNumber(totals.amount)) + '</td></tr>'
+      );
+    } else {
+      rows.push('<tr class="cs-slip-total-row"><td>合　計</td><td></td><td></td><td></td></tr>');
+    }
+    return '<table><thead>' + head + '</thead><tbody>' + rows.join('') + '</tbody></table>';
+  }
+
+  function slipPages(lines) {
+    const items = Array.isArray(lines) ? lines : [];
+    if (!items.length) return [[]];
+    const pages = [];
+    for (let i = 0; i < items.length; i += PAGE_ITEMS) {
+      pages.push(items.slice(i, i + PAGE_ITEMS));
+    }
+    return pages;
+  }
+
+  function slipCopy(title, row, pageLines, pageNo, pageCount, showTotals) {
+    const rightNote = title === '受領書'
+      ? '<div class="cs-slip-note-box cs-slip-stamp">受領印</div>'
+      : '<div class="cs-slip-note-box">摘要</div>';
+    const leftLines = pageLines.slice(0, LEFT_ROWS);
+    const rightLines = pageLines.slice(LEFT_ROWS, PAGE_ITEMS);
+    const totals = showTotals
+      ? { quantity: row.quantity_total, amount: row.amount_total }
+      : null;
     return '<section class="cs-slip-copy" data-slip-title="' + esc(title) + '">'
       + '<div class="cs-slip-head">'
-      + '<h2 class="cs-slip-title">' + esc(title) + '</h2>'
+      + '<h2 class="cs-slip-title">' + esc(spacedTitle(title)) + '</h2>'
       + '<div class="cs-slip-meta">'
-      + '<span>コード' + blank() + '</span>'
-      + '<span>号車' + blank() + '</span>'
-      + '<span>ページ' + blank() + '</span>'
+      + '<div>コード:' + blankUnderline(row.customer_code) + '</div>'
+      + '<div>号車:' + blankUnderline(row.vehicle_no) + '</div>'
+      + '<div class="cs-slip-page">' + esc(pageNo) + ' / ' + esc(pageCount) + '</div>'
       + '</div></div>'
-      + '<div class="cs-slip-party">'
-      + '<div class="cs-slip-line"><b>住所</b>' + blank() + '</div>'
-      + '<div class="cs-slip-line"><b>氏名</b>' + blank() + '<b>日付</b><span class="cs-slip-date">' + esc(deliveryDate || '') + '</span></div>'
+      + '<div class="cs-slip-tables">'
+      + '<div class="cs-slip-col">'
+      + '<div class="cs-slip-address">' + esc(row.address || '') + '</div>'
+      + '<div class="cs-slip-party-line"><span class="cs-slip-party-name">' + esc(row.party_name || row.customer_name || '') + '</span></div>'
+      + leftTable(leftLines)
       + '</div>'
-      + '<div class="cs-slip-tables">' + detailTable() + detailTable() + '</div>'
-      + '<div class="cs-slip-foot"><span>合計' + blank() + '</span><span>合計数量' + blank() + '</span></div>'
-      + '<div class="cs-slip-note"><div class="cs-slip-note-box">摘要' + blank() + '</div>' + stamp + '</div>'
-      + '<div class="cs-slip-issuer"><div>' + ISSUER_NAME + '</div><div>' + ISSUER_ADDRESS + '</div></div>'
+      + '<div class="cs-slip-col">'
+      + '<div class="cs-slip-address">' + esc(row.address || '') + '</div>'
+      + '<div class="cs-slip-party-line"><span class="cs-slip-party-name">' + esc(row.party_name || row.customer_name || '') + '</span>'
+      + '<span class="cs-slip-date">' + esc(slashDate(row.delivery_date)) + '</span></div>'
+      + rightTable(rightLines, totals)
+      + '</div></div>'
+      + '<div class="cs-slip-notes"><div class="cs-slip-note-box">摘要</div>' + rightNote + '</div>'
+      + '<div class="cs-slip-issuer"><div class="cs-slip-issuer-name">' + ISSUER_NAME + '</div><div>' + ISSUER_ADDRESS + '</div></div>'
       + '<div class="cs-slip-vertical">' + VERTICAL_NOTE + '</div>'
       + '</section>';
   }
 
-  function slipSheet(row) {
-    const date = row.delivery_date || '';
-    return '<article class="cs-slip-sheet" data-confirmation-id="' + esc(row.confirmation_id) + '" data-site-id="' + esc(row.site_id || '') + '">'
-      + SLIP_TITLES.map((title) => slipCopy(title, date)).join('')
+  function slipSheet(row, pageLines, pageNo, pageCount, showTotals) {
+    return '<article class="cs-slip-sheet" data-confirmation-id="' + esc(row.confirmation_id) + '" data-site-id="' + esc(row.site_id || '') + '" data-department="' + esc(row.department || '') + '" data-page="' + esc(pageNo) + '">'
+      + SLIP_TITLES.map((title) => slipCopy(title, row, pageLines, pageNo, pageCount, showTotals)).join('')
       + '</article>';
+  }
+
+  function sheetsForRow(row) {
+    const pages = slipPages(row.lines || []);
+    return pages.map((pageLines, index) => slipSheet(
+      row,
+      pageLines,
+      index + 1,
+      pages.length,
+      index === pages.length - 1,
+    )).join('');
   }
 
   function printRows(rows) {
@@ -155,7 +246,7 @@
       return;
     }
     root.hidden = false;
-    root.innerHTML = rows.map(slipSheet).join('');
+    root.innerHTML = rows.map(sheetsForRow).join('');
     window.print();
   }
 
@@ -198,9 +289,13 @@
     showMessage('');
   }
 
-  async function loadDetail(confirmationId, siteId) {
-    const data = await api('/api/cleaning-sort/delivery-slip?confirmation_id=' + encodeURIComponent(confirmationId) + '&site_id=' + encodeURIComponent(siteId || ''));
-    selectedKey = String(confirmationId) + ':' + String(siteId || '');
+  async function loadDetail(row) {
+    const data = await api(
+      '/api/cleaning-sort/delivery-slip?confirmation_id=' + encodeURIComponent(row.confirmation_id)
+      + '&site_id=' + encodeURIComponent(row.site_id || '')
+      + '&department=' + encodeURIComponent(row.department || '')
+    );
+    selectedKey = rowKey(row);
     detail = data;
     renderList();
     renderDetail();
@@ -214,9 +309,11 @@
   });
   $('#cs-delivery-rows').addEventListener('click', (event) => {
     if (event.target.closest('input[type="checkbox"]')) return;
-    const row = event.target.closest('[data-confirmation-id]');
+    const node = event.target.closest('[data-row-key]');
+    if (!node) return;
+    const row = listRows.find((item) => rowKey(item) === node.dataset.rowKey);
     if (!row) return;
-    loadDetail(Number(row.dataset.confirmationId), row.dataset.siteId || '').catch((error) => showMessage(error.message, 'bad'));
+    loadDetail(row).catch((error) => showMessage(error.message, 'bad'));
   });
   $('#cs-delivery-print-all').addEventListener('click', () => {
     printRows(listRows);
