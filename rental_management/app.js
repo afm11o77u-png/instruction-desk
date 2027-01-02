@@ -2582,7 +2582,7 @@
         if (current === ticket && cacheGen === tabViewCacheGen) {
           tabViewStale = false;
           syncInvoiceActionLock();
-          rememberTabView(tabViewCacheKey(), cacheGen);
+          rememberFeesTabIfReady(cacheGen);
         }
         if (location.hash === '#delivery-view') {
           const box = $('#delivery-view');
@@ -4612,7 +4612,9 @@
     rentalFeesState = result;
     rentalFeesMonth = result.month || rentalFeesMonth;
     renderRentalFees();
+    const cacheGen = tabViewCacheGen;
     await Promise.all([refreshDeliveryView(), refreshRentalInvoice()]);
+    rememberFeesTabIfReady(cacheGen);
   }
 
   function rentalFeeCustomersMonthValue() {
@@ -4882,9 +4884,15 @@
     const cacheGen = tabViewCacheGen;
     const result = await api('/api/rental/rental_invoice?' + query);
     if (current != null && current !== ticket) return;
+    if (cacheGen !== tabViewCacheGen) return;
     rentalInvoiceState = result;
-    if (cacheGen === tabViewCacheGen) tabViewStale = false;
+    tabViewStale = false;
     renderRentalInvoice();
+  }
+
+  function rememberFeesTabIfReady(cacheGen) {
+    if (cacheGen !== tabViewCacheGen) return;
+    if (!rentalFeesState || !deliveryViewState || !rentalInvoiceState) return;
     rememberTabView(tabViewCacheKey(), cacheGen);
   }
 
@@ -4949,12 +4957,18 @@
   }
 
   async function saveRentalFeeCustomers(body) {
-    const result = await api('/api/rental/rental_fee_customers', Object.assign({
-      month: rentalFeeCustomersMonthValue()
-    }, body));
-    rentalFeeCustomersState = result;
-    rentalFeeCustomersMonth = result.month || rentalFeeCustomersMonth;
-    renderRentalFeeCustomers();
+    try {
+      const result = await api('/api/rental/rental_fee_customers', Object.assign({
+        month: rentalFeeCustomersMonthValue()
+      }, body));
+      rentalFeeCustomersState = result;
+      rentalFeeCustomersMonth = result.month || rentalFeeCustomersMonth;
+      renderRentalFeeCustomers();
+    } finally {
+      if (isRentalFeesPage() && selectedCustomerId && rentalFeesHasSite()) {
+        await refreshRentalInvoice();
+      }
+    }
   }
 
   async function refreshTransferList(current) {

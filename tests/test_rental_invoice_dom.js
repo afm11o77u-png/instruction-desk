@@ -233,8 +233,8 @@ async function boot(search, options) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_tab_speed_review'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_tab_speed_review'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_tab_speed_invoice'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_tab_speed_invoice'))
   assert.ok(HTML_RAW.includes('>料金・請求</a>'))
   assert.ok(!HTML_RAW.includes('>料金</a>'))
   assert.ok(!HTML_RAW.includes('データ閲覧'))

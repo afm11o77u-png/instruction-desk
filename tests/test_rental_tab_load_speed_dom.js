@@ -60,6 +60,20 @@ function rosterPayload(customerId, name) {
   }
 }
 
+function feeCustomersPayload() {
+  return {
+    month: currentMonth(),
+    can_write: true,
+    customers: [{
+      customer_id: 1,
+      name: 'ダミー顧客甲',
+      closing_day: 31,
+      billed: false,
+      sites: [],
+    }],
+  }
+}
+
 function feePayload() {
   return {
     customer_id: 1,
@@ -71,7 +85,17 @@ function feePayload() {
     department_unassigned: 0,
     divisor: 'month_days',
     can_write: true,
-    rows: [],
+    rows: [{
+      department: '営業部',
+      contract_id: 10,
+      contract_name: '夏レンタル',
+      service_type: 'レンタル',
+      monthly_fee: 10000,
+      headcount: 1,
+      subtotal: 10000,
+      people: [],
+      members: [],
+    }],
     people: [],
     monthly_subtotal: 10000,
     cleaning_rows: [],
@@ -97,13 +121,13 @@ function deliveryPayload() {
   }
 }
 
-function invoicePayload(total) {
+function invoicePayload(total, scope) {
   return {
     customer_id: 1,
     customer_name: 'ダミー顧客甲',
     month: currentMonth(),
     kind: 'レンタル',
-    scope: 'site',
+    scope: scope || 'site',
     site_id: 'all',
     site_name: 'すべて',
     split_by_site: true,
@@ -142,6 +166,12 @@ function makeFetch(state) {
       if (u.startsWith('/api/rental/rental_invoice')) {
         return { ok: true, json: async () => invoicePayload(state.invoiceTotal) }
       }
+      if (u.startsWith('/api/rental/rental_fees')) {
+        return { ok: true, json: async () => feePayload() }
+      }
+      if (u.startsWith('/api/rental/rental_fee_customers')) {
+        return { ok: true, json: async () => feeCustomersPayload() }
+      }
       return { ok: true, json: async () => ({ ok: true }) }
     }
     if (u.startsWith('/api/rental/catalog')) {
@@ -170,11 +200,16 @@ function makeFetch(state) {
     if (u.startsWith('/api/rental/delivery_view')) {
       return { ok: true, json: async () => deliveryPayload() }
     }
+    if (u.startsWith('/api/rental/rental_fee_customers')) {
+      return { ok: true, json: async () => feeCustomersPayload() }
+    }
     if (u.startsWith('/api/rental/rental_invoice')) {
+      const q = new URL(u, 'http://local').searchParams
+      const payload = invoicePayload(state.invoiceTotal, q.get('scope') || 'site')
       if (state.delayInvoice) {
         await new Promise((resolve) => state.invoiceWaiters.push(resolve))
       }
-      return { ok: true, json: async () => invoicePayload(state.invoiceTotal) }
+      return { ok: true, json: async () => payload }
     }
     if (u.startsWith('/api/rental/wearer_transfers')) {
       return { ok: true, json: async () => ({ rows: [], total: 0 }) }
@@ -246,7 +281,7 @@ async function boot(search) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_tab_speed_review'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_tab_speed_invoice'))
   assert.ok(APP.includes('Promise.all'))
   assert.ok(APP.includes('tabViewCache'))
   assert.ok(APP.includes('clearTabViewCache'))
@@ -413,6 +448,47 @@ async function boot(search) {
   assert.ok(freshConfirm)
   assert.strictEqual(freshConfirm.disabled, false)
   assert.ok(fees.$('#rental-invoice-sheet').textContent.includes('22,000'))
+
+  const customers = await boot('/rental/rental-fees?customer_id=1&site_id=all')
+  customers.$('#rental-fees-customers-btn').click()
+  await settle()
+  const billed = customers.document.querySelector('[data-rental-fee-billed="1"]')
+  assert.ok(billed)
+  billed.click()
+  await settle()
+  const afterBilled = customers.document.querySelector('[data-rental-invoice-confirm-site="site-a"]')
+  assert.ok(afterBilled)
+  assert.strictEqual(afterBilled.disabled, false)
+
+  const customersFail = await boot('/rental/rental-fees?customer_id=1&site_id=all')
+  customersFail.$('#rental-fees-customers-btn').click()
+  await settle()
+  customersFail.state.failPost = true
+  customersFail.document.querySelector('[data-rental-fee-billed="1"]').click()
+  await settle()
+  customersFail.state.failPost = false
+  const afterFail = customersFail.document.querySelector('[data-rental-invoice-confirm-site="site-a"]')
+  assert.ok(afterFail)
+  assert.strictEqual(afterFail.disabled, false)
+
+  const raced = await boot('/rental/rental-fees?customer_id=1&site_id=all')
+  raced.state.delayInvoice = true
+  raced.document.querySelector('[data-rental-invoice-scope="company"]').click()
+  await settle(4)
+  raced.state.delayInvoice = false
+  raced.state.invoiceTotal = 30000
+  const feeInput = raced.document.querySelector('[data-rental-contract-fee]')
+  assert.ok(feeInput)
+  feeInput.value = '12000'
+  feeInput.dispatchEvent(new raced.window.Event('change', { bubbles: true }))
+  await settle()
+  raced.state.invoiceWaiters.splice(0).forEach((resolve) => resolve())
+  await settle()
+  assert.ok(raced.$('#rental-invoice-sheet').textContent.includes('33,000'))
+  assert.ok(!raced.$('#rental-invoice-sheet').textContent.includes('11,000'))
+  const racedBtn = raced.$('#rental-invoice-confirm')
+  assert.ok(racedBtn)
+  assert.strictEqual(racedBtn.disabled, false)
 
   console.log('ok')
 })().catch((err) => {
