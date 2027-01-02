@@ -42,6 +42,7 @@
       site_id: '',
       site_name: '',
       department: '',
+      locked: '',
     };
   }
 
@@ -157,6 +158,7 @@
       site_id: data.inbound_site_id || '',
       site_name: data.inbound_site_name || '',
       department: data.inbound_department || '',
+      locked: data.inbound_scope_locked || '',
     };
   }
 
@@ -286,14 +288,15 @@
     }
     if (!pick) return;
     pick.hidden = scope.customer_id != null;
-    if (sitePick) sitePick.hidden = scope.customer_id == null || !!scope.site_id;
-    if (departmentPick) departmentPick.hidden = !scope.site_id || !!scope.department;
+    const locked = scope.locked || '';
+    if (sitePick) sitePick.hidden = scope.customer_id == null || (!!scope.site_id && !locked);
+    if (departmentPick) departmentPick.hidden = !scope.site_id || locked === 'site' || (!!scope.department && locked !== 'department');
     const label = rangeLabel(scope);
     name.hidden = !label;
     name.textContent = label;
     clear.hidden = !scopeHasRange(scope);
-    if (departmentClear) departmentClear.hidden = !scope.department;
-    if (siteClear) siteClear.hidden = !scope.site_id;
+    if (departmentClear) departmentClear.hidden = !scope.department || locked === 'department';
+    if (siteClear) siteClear.hidden = !scope.site_id || !!locked;
     const category = $('.cs-category');
     if (category) category.hidden = scope.customer_id == null;
     const categoryValue = $('#cs-category-value');

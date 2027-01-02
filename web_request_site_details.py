@@ -140,6 +140,29 @@ def _apply_site_slip_and_barcode(node, d):
             raise ValueError('バーコードラベルの指定を確認してください。')
 
 
+INBOUND_SCOPE_LEVELS = ('', 'site', 'department')
+
+
+def _company_has_sites(org_nodes, cid):
+    return any(n.get('kind') == 'site' and n.get('customer_id') == cid for n in org_nodes)
+
+
+def _apply_inbound_scope_level(node, d, org_nodes, cid):
+    if 'inboundScopeLevel' not in d:
+        return
+    if not _company_has_sites(org_nodes, cid):
+        return
+    level = d.get('inboundScopeLevel')
+    if level is None:
+        level = ''
+    if not isinstance(level, str) or level not in INBOUND_SCOPE_LEVELS:
+        raise ValueError('入荷の仕分けを確認してください。')
+    if level:
+        node['inbound_scope_level'] = level
+    else:
+        node.pop('inbound_scope_level', None)
+
+
 def _apply_delivery_car(node, d):
     if 'deliveryCar' not in d:
         return
@@ -240,6 +263,7 @@ def save(c, path, d, user, cid, data):
         node['email'] = email
         node['memo'] = memo
         _apply_delivery_car(node, d)
+        _apply_inbound_scope_level(node, d, org['nodes'], cid)
         if company_is_destination(org['nodes'], cid):
             _apply_delivery_fields(node, d)
         if 'staffUserIds' in d:
