@@ -90,7 +90,18 @@ async function bootIndex(user, url) {
   return { window, errors }
 }
 
-async function bootPicking(user, carry = 'in') {
+const DEFAULT_CARRY_DAY = {
+  canOutbound: true,
+  printedAt: '',
+  sources: [],
+  manual: [
+    { key: 'carry:2026-12-20:aaaaaaaaaaaa', customer: 'ダミー商事', name: 'ダミー上着', maker: '仕入先', sku: 'MK-01', size: 'M', condition: '新品', quantity: 1, note: '', stockLinked: true, canSelectOutbound: true, outbound: false },
+    { key: 'carry:2026-12-20:bbbbbbbbbbbb', customer: 'ダミー商事', name: 'ダミー上着', maker: '仕入先', sku: 'MK-01', size: 'M', condition: '新品', quantity: 1, note: '', stockLinked: true, canSelectOutbound: false, outbound: true, outboundBy: 'sales', outboundAt: '2026-12-20T10:00:00' },
+    { key: 'carry:2026-12-20:cccccccccccc', customer: 'ダミー商事', name: 'ダミー上着', maker: '仕入先', sku: 'MK-01', size: 'L', condition: '新品', quantity: 1, note: '', stockLinked: true, canSelectOutbound: true, outbound: false, undoBy: 'sales', undoAt: '2026-12-20T11:00:00' },
+  ],
+}
+
+async function bootPicking(user, carry = 'in', carryDay = DEFAULT_CARRY_DAY) {
   const html = PICKING.replace(/<script[\s\S]*?<\/script>/g, '')
   const errors = []
   const virtualConsole = new VirtualConsole()
@@ -126,16 +137,10 @@ async function bootPicking(user, carry = 'in') {
         }
         if (pathName === '/api/picking/carry-month') return jsonResponse(window, { month: '2026-12', days: [], missing: 0 })
         if (pathName === '/api/picking/carry-day') {
-          return jsonResponse(window, {
-            canOutbound: true,
-            printedAt: '',
-            sources: [],
-            manual: [
-              { key: 'carry:2026-12-20:aaaaaaaaaaaa', customer: 'ダミー商事', name: 'ダミー上着', maker: '仕入先', sku: 'MK-01', size: 'M', condition: '新品', quantity: 1, note: '', stockLinked: true, canSelectOutbound: true, outbound: false },
-              { key: 'carry:2026-12-20:bbbbbbbbbbbb', customer: 'ダミー商事', name: 'ダミー上着', maker: '仕入先', sku: 'MK-01', size: 'M', condition: '新品', quantity: 1, note: '', stockLinked: true, canSelectOutbound: false, outbound: true, outboundBy: 'sales', outboundAt: '2026-12-20T10:00:00' },
-              { key: 'carry:2026-12-20:cccccccccccc', customer: 'ダミー商事', name: 'ダミー上着', maker: '仕入先', sku: 'MK-01', size: 'L', condition: '新品', quantity: 1, note: '', stockLinked: true, canSelectOutbound: true, outbound: false, undoBy: 'sales', undoAt: '2026-12-20T11:00:00' },
-            ],
-          })
+          return jsonResponse(window, carryDay)
+        }
+        if (pathName === '/api/picking/carry-check') {
+          return jsonResponse(window, { ok: true })
         }
         if (pathName === '/api/picking/carry-outbound/preview') {
           const chosen = body.locations && body.locations['carry:2026-12-20:aaaaaaaaaaaa']
@@ -175,7 +180,7 @@ async function bootPicking(user, carry = 'in') {
     window.document.body.appendChild(script)
   }
   if (carry === 'in') await waitFor(() => window.document.querySelector('#carryinrows .carrypickbtn'), `入力画面が開くこと: ${errors.join(' / ')}`)
-  else await waitFor(() => window.document.querySelector('#carryoutlist [data-carry-out]'), `一覧画面が開くこと: ${errors.join(' / ')}`)
+  else await waitFor(() => window.document.querySelector('#carryoutlist table') || window.document.querySelector('#carryoutlist p'), `一覧画面が開くこと: ${errors.join(' / ')}`)
   return { window, calls, errors }
 }
 
@@ -232,8 +237,86 @@ async function testSalesSeesOutboundAndActor() {
   assert.ok(window.document.querySelector('[data-carry-undo]'))
 }
 
+function headerLabels(window) {
+  return [...window.document.querySelectorAll('#carryoutlist thead th')].map((th) => th.textContent.replace(/\s+/g, ''))
+}
+
+async function waitCarryOutIdle(window) {
+  await waitFor(() => window.document.getElementById('carryprint') && !window.document.getElementById('carryprint').disabled, '一覧の操作が終わること')
+}
+
+async function clickOutboundEvenIfDisabled(window) {
+  await waitCarryOutIdle(window)
+  const button = window.document.getElementById('carryoutbound')
+  button.disabled = false
+  button.click()
+  await waitFor(() => window.document.getElementById('message').textContent, 'エラーが出ること')
+  return window.document.getElementById('message').textContent
+}
+
+async function testCarryOutPickColumnAndUnlinkedStatus() {
+  const mixed = {
+    canOutbound: true,
+    printedAt: '',
+    sources: [],
+    manual: [
+      { key: 'carry:2026-12-20:aaaaaaaaaaaa', customer: 'ダミー商事', name: 'ダミー上着', maker: '仕入先', sku: 'MK-01', size: 'M', condition: '新品', quantity: 1, note: '', stockLinked: true, canSelectOutbound: true, outbound: false },
+      { key: 'carry:2026-12-20:dddddddddddd', customer: 'ダミー商事', name: '未登録上着', maker: '仕入先', sku: 'MK-99', size: 'M', condition: '新品', quantity: 1, note: '', stockLinked: false, canSelectOutbound: false, outbound: false },
+      { key: 'carry:2026-12-20:bbbbbbbbbbbb', customer: 'ダミー商事', name: 'ダミー上着', maker: '仕入先', sku: 'MK-01', size: 'M', condition: '新品', quantity: 1, note: '', stockLinked: true, canSelectOutbound: false, outbound: true, outboundBy: 'sales', outboundAt: '2026-12-20T10:00:00' },
+      { key: 'carry:2026-12-20:cccccccccccc', customer: 'ダミー商事', name: 'ダミー上着', maker: '仕入先', sku: 'MK-01', size: 'L', condition: '新品', quantity: 1, note: '', stockLinked: true, canSelectOutbound: true, outbound: false, undoBy: 'sales', undoAt: '2026-12-20T11:00:00' },
+    ],
+  }
+  const { window } = await bootPicking(dummyUser('sales'), 'out', mixed)
+  const labels = headerLabels(window)
+  assert.strictEqual(labels[0], '在庫から減らす')
+  assert.strictEqual(labels[labels.length - 1], '出庫')
+  assert.strictEqual(labels[labels.length - 2], '確認')
+  const rows = [...window.document.querySelectorAll('#carryoutlist tbody tr')]
+  assert.strictEqual(rows[1].lastElementChild.textContent, '在庫未登録')
+  assert.ok(!rows[1].querySelector('[data-carry-out]'))
+  assert.ok(rows[2].textContent.includes('出庫済　sales　2026-12-20T10:00:00'))
+  assert.ok(rows[3].textContent.includes('未出庫　取消　sales　2026-12-20T11:00:00'))
+}
+
+async function testOutboundButtonDisabledAndErrors() {
+  const linked = await bootPicking(dummyUser('sales'), 'out')
+  await waitCarryOutIdle(linked.window)
+  const linkedBtn = linked.window.document.getElementById('carryoutbound')
+  assert.strictEqual(linkedBtn.disabled, true)
+  const check = linked.window.document.querySelector('#carryoutlist [data-carry-check]')
+  check.checked = true
+  check.dispatchEvent(new linked.window.Event('change'))
+  await waitFor(() => linked.calls.some((c) => c.pathName === '/api/picking/carry-check'), '確認チェックが送られること')
+  await waitCarryOutIdle(linked.window)
+  await waitFor(() => linked.window.document.getElementById('carryoutbound').disabled === true, '確認だけでは在庫から減らすが押せないこと')
+  assert.strictEqual(await clickOutboundEvenIfDisabled(linked.window), '左端の『在庫から減らす』で行を選んでください。')
+  const pick = linked.window.document.querySelector('#carryoutlist [data-carry-out]')
+  pick.checked = true
+  pick.dispatchEvent(new linked.window.Event('change'))
+  assert.strictEqual(linked.window.document.getElementById('carryoutbound').disabled, false)
+  pick.checked = false
+  pick.dispatchEvent(new linked.window.Event('change'))
+  assert.strictEqual(linked.window.document.getElementById('carryoutbound').disabled, true)
+
+  const unlinked = await bootPicking(dummyUser('sales'), 'out', {
+    canOutbound: true,
+    printedAt: '',
+    sources: [],
+    manual: [
+      { key: 'carry:2026-12-20:dddddddddddd', customer: 'ダミー商事', name: '未登録上着', maker: '仕入先', sku: 'MK-99', size: 'M', condition: '新品', quantity: 1, note: '', stockLinked: false, canSelectOutbound: false, outbound: false },
+    ],
+  })
+  await waitCarryOutIdle(unlinked.window)
+  const unlinkedBtn = unlinked.window.document.getElementById('carryoutbound')
+  assert.strictEqual(unlinkedBtn.hidden, false)
+  assert.strictEqual(unlinkedBtn.disabled, true)
+  assert.strictEqual(unlinked.window.document.querySelector('#carryoutlist tbody tr').lastElementChild.textContent, '在庫未登録')
+  assert.strictEqual(await clickOutboundEvenIfDisabled(unlinked.window), '在庫と結びついた行がありません。')
+}
+
 async function testLocationChangeDoesNotReopenDialog() {
   const { window, errors } = await bootPicking(dummyUser('owner', { manage: 1 }), 'out')
+  await waitCarryOutIdle(window)
   window.document.querySelector('#carryoutlist [data-carry-out]').checked = true
   window.document.querySelector('#carryoutlist [data-carry-out]').dispatchEvent(new window.Event('change'))
   window.document.getElementById('carryoutbound').click()
@@ -257,14 +340,17 @@ async function testUnknownBarcodeDoesNotAddRow() {
 }
 
 ;(async () => {
-  assert.ok(PICKING.includes('/picking.js?v=20270101_carry_actor'))
-  assert.ok(!PICKING.includes('/picking.js?v=20270101_carry_undo'))
-  assert.ok(PICKING.includes('/picking.css?v=20270101_carry_stock'))
+  assert.ok(PICKING.includes('/picking.js?v=20270102_carry_out_pick'))
+  assert.ok(!PICKING.includes('/picking.js?v=20270101_carry_actor'))
+  assert.ok(PICKING.includes('/picking.css?v=20270102_carry_out_pick'))
+  assert.ok(!PICKING.includes('/picking.css?v=20270101_carry_stock'))
   assert.ok(!PICKING.includes('/picking.js?v=20261126_route'))
   await testMenuSplit()
   await testPickerCascade()
   await testUnknownBarcodeDoesNotAddRow()
   await testSalesSeesOutboundAndActor()
+  await testCarryOutPickColumnAndUnlinkedStatus()
+  await testOutboundButtonDisabledAndErrors()
   await testLocationChangeDoesNotReopenDialog()
   console.log('ok')
 })().catch((err) => {
