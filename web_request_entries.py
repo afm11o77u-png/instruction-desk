@@ -27,9 +27,9 @@ def _text(v, limit=200):
     return v.strip()[:limit] if isinstance(v, str) else ''
 
 
-def _visible(c, path, user, account_id=None, page_id=None):
+def _visible(c, path, user, account_id=None, page_id=None, customer_account=None):
     import web_requests
-    data = web_requests.state(c, path, user, account_id, page_id)
+    data = web_requests.state(c, path, user, account_id, page_id, customer_account=customer_account)
     return data, {x['id'] for x in data['customers']}
 
 
@@ -55,10 +55,21 @@ def _row(c, r, names=None):
     return dict(p, customerName=k.get('name') or '', customerCode=k.get('customer_code') or '', nodeName=nodes.get(r['node_id']) or '', id=r['id'], customerId=r['customer_id'], nodeId=r['node_id'], status=r['status'], createdAt=r['created_at'], version=r['version'], sheets=links)
 
 
-def listing(c, path, user):
+def _customer_node_ok(data, row, customer_account):
+    if not customer_account:
+        return True
+    allowed_nodes = set(data.get('allowedNodeIds') or [])
+    node = row['node_id'] or ''
+    if node:
+        return node in allowed_nodes
+    import customer_accounts
+    return customer_accounts._scope_all(customer_account)
+
+
+def listing(c, path, user, customer_account=None):
     ensure(c)
-    data, allowed = _visible(c, path, user)
-    rows = [r for r in c.execute('SELECT * FROM web_request_entries ORDER BY created_at, id') if r['customer_id'] in allowed]
+    data, allowed = _visible(c, path, user, customer_account=customer_account)
+    rows = [r for r in c.execute('SELECT * FROM web_request_entries ORDER BY created_at, id') if r['customer_id'] in allowed and _customer_node_ok(data, r, customer_account)]
     names = _names(data)
     return dict(
         requests=[_row(c, r, names) for r in rows],
@@ -66,26 +77,43 @@ def listing(c, path, user):
     )
 
 
-def get(c, path, user, rid):
+def get(c, path, user, rid, customer_account=None):
     ensure(c)
-    data, allowed = _visible(c, path, user)
+    data, allowed = _visible(c, path, user, customer_account=customer_account)
     r = c.execute('SELECT * FROM web_request_entries WHERE id=?', (rid,)).fetchone()
-    if not r or r['customer_id'] not in allowed: raise PermissionError('この依頼を確認できません。')
+    if not r or r['customer_id'] not in allowed or not _customer_node_ok(data, r, customer_account): raise PermissionError('この依頼を確認できません。')
     return _row(c, r, _names(data))
 
 
-def create(c, path, user, d):
+def create(c, path, user, d, customer_account=None):
     ensure(c)
-    if d.get('previewCustomerId') is not None:
+    if customer_account is None and d.get('previewCustomerId') is not None:
         raise ValueError('この画面は確認専用です。依頼は送信できません。')
-    account = d.get('requesterAccountId') if type(d.get('requesterAccountId')) is int else None
-    page = d.get('requestPageId') if isinstance(d.get('requestPageId'), str) and d.get('requestPageId') and account is None else None
-    data, allowed = _visible(c, path, user, account, page)
+    if customer_account is not None:
+        d = dict(d)
+        d['customerId'] = int(customer_account['customer_id'])
+        d['requesterAccountId'] = None
+        d['requestPageId'] = None
+        d['previewCustomerId'] = None
+        d['requesterName'] = customer_account['name']
+        account = None
+        page = None
+    else:
+        account = d.get('requesterAccountId') if type(d.get('requesterAccountId')) is int else None
+        page = d.get('requestPageId') if isinstance(d.get('requestPageId'), str) and d.get('requestPageId') and account is None else None
+    data, allowed = _visible(c, path, user, account, page, customer_account=customer_account)
     cid = d.get('customerId')
     if type(cid) is not int or cid not in allowed: raise PermissionError('この顧客へ依頼できません。')
     node = d.get('nodeId') or None
     nodes = {n['id']: n for n in data['organizations']['nodes']}
-    if node is not None and (node not in nodes or nodes[node]['customer_id'] != cid or node not in data['allowedNodeIds']): raise ValueError('依頼先の店舗を確認してください。')
+    if node is not None and (node not in nodes or nodes[node]['customer_id'] != cid or node not in data['allowedNodeIds']):
+        if customer_account is not None:
+            raise PermissionError('依頼先の店舗を確認してください。')
+        raise ValueError('依頼先の店舗を確認してください。')
+    if customer_account is not None:
+        sites = [n for n in data['organizations']['nodes'] if n.get('customer_id') == cid and n.get('kind') == 'site' and n['id'] in set(data.get('allowedNodeIds') or [])]
+        if sites and (not node or node not in data['allowedNodeIds']):
+            raise PermissionError('依頼先の店舗を確認してください。')
     items = d.get('items')
     if not isinstance(items, list) or not 1 <= len(items) <= 100: raise ValueError('制服を1つ以上選んでください。')
     clean = []
@@ -110,10 +138,11 @@ def create(c, path, user, d):
                    returnOld=_text(d.get('returnOld'), 40),
                    notes=_text(d.get('notes'), 1000), organizationPath=_text(d.get('organizationPath'), 300), requesterName=_text(d.get('requesterName'), 100),
                    requesterAccountId=account, requestPageId=page, items=clean)
+    created_by = None if customer_account is not None else (user['id'] if user else None)
     c.execute('INSERT INTO web_request_entries(id,customer_id,node_id,payload,status,created_at,created_by) VALUES(?,?,?,?,?,?,?)',
-              (rid, cid, node, json.dumps(payload, ensure_ascii=False), '受付待ち', now.isoformat(timespec='seconds'), user['id'] if user else None))
+              (rid, cid, node, json.dumps(payload, ensure_ascii=False), '受付待ち', now.isoformat(timespec='seconds'), created_by))
     c.commit()
-    return get(c, path, user, rid)
+    return get(c, path, user, rid, customer_account=customer_account)
 
 
 def set_status(c, path, user, d, rental_path=None):
@@ -159,9 +188,9 @@ def set_status(c, path, user, d, rental_path=None):
     return get(c, path, user, r['id'])
 
 
-def cancel(c, path, user, d):
+def cancel(c, path, user, d, customer_account=None):
     ensure(c)
-    r = get(c, path, user, d.get('id') if isinstance(d.get('id'), str) else '')
+    r = get(c, path, user, d.get('id') if isinstance(d.get('id'), str) else '', customer_account=customer_account)
     if r.get('status') != '受付待ち':
         raise ValueError('受付待ちの依頼だけ取り消せます。')
     if r.get('sheets'):
@@ -169,13 +198,14 @@ def cancel(c, path, user, d):
     now = datetime.now().isoformat(timespec='seconds')
     row = c.execute('SELECT payload FROM web_request_entries WHERE id=?', (r['id'],)).fetchone()
     payload = json.loads(row['payload'])
-    try: by = _text(user['name'], 80) if user else ''
+    try: by = _text(customer_account['name'], 80) if customer_account else (_text(user['name'], 80) if user else '')
     except (KeyError, IndexError, TypeError): by = ''
     payload.update(cancelledAt=now, cancelledBy=by)
+    updated_by = None if customer_account is not None else (user['id'] if user else None)
     c.execute('UPDATE web_request_entries SET status=?,payload=?,updated_at=?,updated_by=?,version=version+1 WHERE id=?',
-              ('取消済み', json.dumps(payload, ensure_ascii=False), now, user['id'] if user else None, r['id']))
+              ('取消済み', json.dumps(payload, ensure_ascii=False), now, updated_by, r['id']))
     c.commit()
-    return get(c, path, user, r['id'])
+    return get(c, path, user, r['id'], customer_account=customer_account)
 
 
 def link(c, request_id, order_id, user, rental_path=None):

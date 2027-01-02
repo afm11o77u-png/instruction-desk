@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>WEB依頼ログイン | エンパイアー</title>
+  <link rel="icon" href="/favicon.png">
+  <link rel="stylesheet" href="/fonts.css?v=20270101_ui_fonts">
+  <link rel="stylesheet" href="/request-web-login.css?v=20270102_customer_login">
+</head>
+<body>
+  <main>
+    <img src="/logo.jpg" alt="エンパイアー">
+    <h1>ユニフォーム WEB依頼</h1>
+    <form id="login-form">
+      <label>ログインID（メール）<input name="login" type="email" maxlength="254" required autocomplete="username"></label>
+      <label>パスワード<input name="password" type="password" maxlength="128" required autocomplete="current-password"></label>
+      <p id="error" role="alert"></p>
+      <button type="submit">ログイン</button>
+    </form>
+  </main>
+  <script src="/request-web-login.js?v=20270102_customer_login"></script>
+</body>
+</html>

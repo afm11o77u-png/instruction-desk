@@ -162,10 +162,13 @@ def _preview_ids(params):
     return account, page, customer
 
 
-def visible_scope(desk, stock, user, params=None):
+def visible_scope(desk, stock, user, params=None, customer_account=None):
     import web_requests
-    account, page, preview_customer = _preview_ids(params)
-    state = web_requests.state(desk, stock, user, account, page, preview_customer)
+    if customer_account is not None:
+        state = web_requests.state(desk, stock, user, customer_account=customer_account)
+    else:
+        account, page, preview_customer = _preview_ids(params)
+        state = web_requests.state(desk, stock, user, account, page, preview_customer)
     customers = {int(x['id']): x for x in state.get('customers') or []}
     nodes = {n['id']: n for n in (state.get('organizations') or {}).get('nodes') or []}
     allowed_nodes = set(state.get('allowedNodeIds') or [])
@@ -254,9 +257,9 @@ def _item_status(factory_flag, held):
     return status, cleaning
 
 
-def listing(desk, stock, rental_path, sort_path, user, params=None):
+def listing(desk, stock, rental_path, sort_path, user, params=None, customer_account=None):
     params = params or {}
-    scope = visible_scope(desk, stock, user, params)
+    scope = visible_scope(desk, stock, user, params, customer_account=customer_account)
     customer_id = _int(params.get('customer_id'))
     if customer_id is None:
         if len(scope['customers']) == 1:
@@ -359,12 +362,12 @@ def listing(desk, stock, rental_path, sort_path, user, params=None):
     )
 
 
-def lookup_barcode(desk, stock, rental_path, sort_path, user, params=None):
+def lookup_barcode(desk, stock, rental_path, sort_path, user, params=None, customer_account=None):
     params = params or {}
     code = _text(params.get('barcode'), 80)
     if not code:
         raise ValueError('バーコード番号を入力してください。')
-    scope = visible_scope(desk, stock, user, params)
+    scope = visible_scope(desk, stock, user, params, customer_account=customer_account)
     data = _catalog_data(desk, stock, scope)
     ensure_holds(rental_path)
     found = cleaning_sort.lookup_barcode(rental_path, stock, desk, code)

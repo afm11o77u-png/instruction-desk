@@ -34,6 +34,7 @@ import web_request_entries
 import web_request_product_display
 import product_display as customer_product_display
 import customer_accounts
+import customer_portal
 import personal_notes
 import personal_formats
 import rental_management
@@ -89,7 +90,7 @@ def inject_request_web_asset_versions(html_bytes):
         return html_bytes
     import re
     for name in REQUEST_WEB_VERSIONED_ASSETS:
-        version = '20270102_rental_site3' if name == 'request-web-rental-status.js' else ('20270102_rental_hold2' if name in ('request-web.css', 'request-web.js') else REQUEST_WEB_ASSET_VERSION)
+        version = '20270102_customer_login' if name in ('request-web.css', 'request-web.js', 'request-web-rental-status.js', 'web-request-extras.js', 'request-organizations.js') else REQUEST_WEB_ASSET_VERSION
         text = re.sub(
             rf'(/{re.escape(name)})(?:\?v=[^"\']*)?',
             rf'\1?v={version}',
@@ -2058,9 +2059,170 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             return self.reply(403, {'error':'この操作は利用できません。'})
         return self.reply(403, 'この画面は利用できません。', 'text/plain; charset=utf-8')
 
+    def customer_account_now(self):
+        with connect() as c:
+            return customer_accounts.session_account(self, c)
+
+    def reject_customer_access(self, path, method='GET'):
+        account = self.customer_account_now()
+        self.customer_account = account
+        if not account:
+            return None
+        if customer_portal.path_allowed(path, method, True):
+            return None
+        if path.startswith('/api/'):
+            return self.reply(403, {'error':'この操作は利用できません。'})
+        return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': '/request-web'})
+
+    def serve_customer_login_file(self, path):
+        files = {
+            '/request-web-login': 'request-web-login.html',
+            '/request-web-login.html': 'request-web-login.html',
+            '/request-web-login.js': 'request-web-login.js',
+            '/request-web-login.css': 'request-web-login.css',
+        }
+        name = files.get(path)
+        if not name:
+            return None
+        f = ROOT / name
+        if not f.is_file():
+            return self.reply(404, {'error':'見つかりません。'})
+        kind = {'html':'text/html; charset=utf-8','js':'text/javascript; charset=utf-8','css':'text/css; charset=utf-8'}[f.suffix[1:]]
+        return self.reply(200, f.read_bytes(), kind)
+
+    def serve_customer_get(self, path):
+        account = getattr(self, 'customer_account', None)
+        login_file = self.serve_customer_login_file(path)
+        if login_file is not None:
+            if account and path in ('/request-web-login', '/request-web-login.html'):
+                return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': '/request-web'})
+            return login_file
+        if path in ('/fonts.css',) or customer_portal.font_file(path) or path in ('/logo.jpg', '/favicon.png'):
+            return None
+        if not account:
+            return None
+        if path == '/api/customer-me':
+            return self.reply(200, customer_accounts.public_session(account), headers={'Cache-Control':'no-store'})
+        if path in ('/request-web', '/request-web.html', '/request-web.css', '/request-web.js', '/request-web-rental-status.js', '/web-request-extras.js', '/desk-history.js', '/customer-data.js', '/customer-directory.js', '/request-organizations.js', '/workspace-switcher.js', '/workspace-switcher.css', '/mascots.png', '/request-building.png'):
+            files = {
+                '/request-web':'request-web.html', '/request-web.html':'request-web.html',
+                '/request-web.css':'request-web.css', '/request-web.js':'request-web.js',
+                '/request-web-rental-status.js':'request-web-rental-status.js',
+                '/web-request-extras.js':'web-request-extras.js', '/desk-history.js':'desk-history.js',
+                '/customer-data.js':'customer-data.js', '/customer-directory.js':'customer-directory.js',
+                '/request-organizations.js':'request-organizations.js',
+                '/workspace-switcher.js':'workspace-switcher.js', '/workspace-switcher.css':'workspace-switcher.css',
+                '/mascots.png':'mascots.png', '/request-building.png':'request-building.png',
+            }
+            f = ROOT / files[path]
+            if not f.is_file():
+                return self.reply(404, {'error':'not found'})
+            data = f.read_bytes()
+            if files[path] == 'request-web.html':
+                data = inject_request_web_asset_versions(data)
+                text = data.decode('utf-8')
+                if 'data-customer-session="1"' not in text.split('<html', 1)[-1][:80]:
+                    text = text.replace('<html lang="ja">', '<html lang="ja" data-customer-session="1">', 1)
+                data = text.encode('utf-8')
+            kinds = {'html':'text/html; charset=utf-8','js':'text/javascript; charset=utf-8','css':'text/css; charset=utf-8','jpg':'image/jpeg','png':'image/png'}
+            return self.reply(200, data, kinds[f.suffix[1:]])
+        if customer_portal.photo_path(path):
+            with connect() as c:
+                if not customer_portal.photo_allowed(c, STOCK_DB, account, int(path.rsplit('/',1)[1])):
+                    return self.reply(404, {'error':'写真がありません。'})
+                found = web_request_product_display.photo(c, int(path.rsplit('/',1)[1]))
+            if not found: return self.reply(404, {'error':'写真がありません。'})
+            return self.reply(200, found[0], found[1], {'Content-Disposition':'inline', 'Content-Security-Policy':"default-src 'none'; img-src 'self' data:; sandbox"})
+        if path == '/api/web-request/rental-status':
+            with connect() as c:
+                try:
+                    from urllib.parse import urlparse as _rs_up, parse_qs as _rs_pq
+                    qs={k:v[0] for k,v in _rs_pq(_rs_up(self.path).query).items()}
+                    qs.pop('account_id', None); qs.pop('preview_account', None); qs.pop('page_id', None); qs.pop('preview_page', None); qs.pop('preview_customer', None)
+                    import web_request_rental_status as rental_status
+                    user = customer_portal.dummy_user()
+                    if qs.get('barcode'):
+                        return self.reply(200, rental_status.lookup_barcode(c, STOCK_DB, RENTAL_DB, CLEANING_SORT_DB, user, qs, customer_account=account), headers={'Cache-Control':'no-store'})
+                    return self.reply(200, rental_status.listing(c, STOCK_DB, RENTAL_DB, CLEANING_SORT_DB, user, qs, customer_account=account), headers={'Cache-Control':'no-store'})
+                except PermissionError as e: return self.reply(403, {'error':str(e)})
+                except ValueError as e: return self.reply(400, {'error':str(e)})
+                except sqlite3.Error: return self.reply(503, {'error':'貸与状況を読み取れません。'})
+        if path == '/api/web-request/requests':
+            with connect() as c:
+                try:
+                    from urllib.parse import urlparse as _wr_up, parse_qs as _wr_pq
+                    rid=_wr_pq(_wr_up(self.path).query).get('id',[None])[0]
+                    return self.reply(200, customer_portal.get_request(c, STOCK_DB, account, rid) if rid else customer_portal.listing(c, STOCK_DB, account))
+                except PermissionError as e: return self.reply(403, {'error':str(e)})
+                except ValueError as e: return self.reply(400, {'error':str(e)})
+                except sqlite3.Error: return self.reply(503, {'error':'依頼を読み取れません。'})
+        if path == '/api/web-request/settings':
+            with connect() as c:
+                try:
+                    state = customer_portal.scoped_state(c, STOCK_DB, account)
+                    state['localTerms']={k:local_terms.get(k) for k in ('wr.default.part','wr.default.name') if local_terms.get(k)}
+                    return self.reply(200, state)
+                except PermissionError as e: return self.reply(403, {'error':str(e)})
+                except ValueError as e: return self.reply(400, {'error':str(e)})
+                except sqlite3.Error: return self.reply(503, {'error':'在庫の顧客・商品を読み取れません。先に在庫管理を確認してください。'})
+        return None
+
+    def serve_customer_post(self, route):
+        account = getattr(self, 'customer_account', None)
+        if route == '/api/customer-login':
+            with connect() as c:
+                try:
+                    n=int(self.headers.get('Content-Length') or 0)
+                    if not 0<n<=4000: raise ValueError('送信内容を確認してください。')
+                    d=json.loads(self.rfile.read(n))
+                    if not isinstance(d, dict): raise ValueError('送信内容を確認してください。')
+                    code, body = customer_accounts.login(self, c, d)
+                    c.commit()
+                    return self.reply(code, body)
+                except (ValueError, TypeError) as e:
+                    return self.reply(400, {'error': str(e)})
+        if not account:
+            return None
+        if route == '/api/customer-logout':
+            with connect() as c:
+                code, body = customer_accounts.logout(self, c)
+                c.commit()
+                return self.reply(code, body)
+        if route == '/api/web-request/requests':
+            with connect() as c:
+                try:
+                    n = int(self.headers.get('Content-Length') or 0)
+                    if n < 1 or n > 2000000: raise ValueError('送信内容を確認してください。')
+                    d = json.loads(self.rfile.read(n))
+                    if not isinstance(d, dict): raise ValueError('送信内容を確認してください。')
+                    if d.get('action') == 'create':
+                        return self.reply(200, customer_portal.create_request(c, STOCK_DB, account, d.get('request') if isinstance(d.get('request'), dict) else {}))
+                    if d.get('action') == 'cancel':
+                        return self.reply(200, customer_portal.cancel_request(c, STOCK_DB, account, d))
+                    return self.reply(403, {'error':'この操作は利用できません。'})
+                except PermissionError as e: return self.reply(403, {'error':str(e)})
+                except ValueError as e: return self.reply(400, {'error':str(e)})
+                except sqlite3.Error: return self.reply(503, {'error':'保存できませんでした。'})
+        if route == '/api/web-request/settings':
+            with connect() as c:
+                try:
+                    n = int(self.headers.get('Content-Length') or 0)
+                    if n < 1 or n > 200000: raise ValueError('送信内容を確認してください。')
+                    d = json.loads(self.rfile.read(n))
+                    if not isinstance(d, dict): raise ValueError('送信内容を確認してください。')
+                    return self.reply(200, customer_portal.settings_post(c, STOCK_DB, account, d))
+                except PermissionError as e: return self.reply(403, {'error':str(e)})
+                except ValueError as e: return self.reply(400, {'error':str(e)})
+                except sqlite3.Error: return self.reply(503, {'error':'設定を読み取れません。'})
+        return self.reply(403, {'error':'この操作は利用できません。'})
+
     def do_GET(self):
         if self.headers.get('Host') not in ALLOWED_HOSTS: return self.reply(403, {'error':'接続先アドレスを確認してください。'})
         path=self.path.split('?')[0]
+        blocked_customer=self.reject_customer_access(path, 'GET')
+        if blocked_customer: return blocked_customer
+        customer_handled=self.serve_customer_get(path)
+        if customer_handled is not None: return customer_handled
         blocked=self.reject_subcontractor_access(path, 'GET')
         if blocked: return blocked
         if path == '/workspace-config.js':
@@ -2537,6 +2699,8 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             with closing(connect()) as c:
                 request_user = self.session_user(c)
                 if not request_user:
+                    if path in ('/request-web', '/request-web.css', '/request-web.js', '/request-web-rental-status.js', '/request-building.png'):
+                        return self.reply(302, b'', 'text/plain; charset=utf-8', {'Location': '/request-web-login'})
                     return self.reply(401, 'ログインしてからWEB依頼を開いてください。', 'text/plain; charset=utf-8')
                 if not web_requests.can_open(request_user):
                     return self.reply(403, 'WEB依頼は主管理者・管理者・担当者だけが利用できます。', 'text/plain; charset=utf-8')
@@ -2613,6 +2777,14 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
     def do_POST(self):
         if self.headers.get('Host') not in ALLOWED_HOSTS: return self.reply(403, {'error':'接続先アドレスを確認してください。'})
         route=self.path.split('?')[0]
+        blocked_customer=self.reject_customer_access(route, 'POST')
+        if blocked_customer: return blocked_customer
+        if route == '/api/customer-login' or getattr(self, 'customer_account', None):
+            if self.headers.get('X-Desk-Request')!='1': return self.reply(403,{'error':'画面を再読み込みして操作してください。'})
+            if self.headers.get('Origin') and self.headers['Origin'] not in ALLOWED_ORIGINS:
+                return self.reply(403,{'error':'接続元を確認してください。'})
+            handled=self.serve_customer_post(route)
+            if handled is not None: return handled
         blocked_factory=self.reject_subcontractor_access(route, 'POST')
         if blocked_factory: return blocked_factory
         with connect() as c:
@@ -2706,7 +2878,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     return self.reply(403, {'error':'主管理者・管理者だけが利用できます。'})
                 try:
                     n=int(self.headers.get('Content-Length') or 0)
-                    if not 0<n<=10000: raise ValueError('送信内容を確認してください。')
+                    if not 0<n<=20000: raise ValueError('送信内容を確認してください。')
                     d=json.loads(self.rfile.read(n))
                     if not isinstance(d,dict): raise ValueError('送信内容を確認してください。')
                     result=customer_accounts.save(c,STOCK_DB,d,u)

@@ -14,9 +14,11 @@
   function previewQuery() {
     const data = desk().getData ? desk().getData() : {};
     const q = new URLSearchParams();
-    if (data.previewAccountId) q.set('account_id', String(data.previewAccountId));
-    if (data.previewPageId) q.set('page_id', data.previewPageId);
-    if (data.previewCustomerId) q.set('preview_customer', String(data.previewCustomerId));
+    if (!data.customerSession) {
+      if (data.previewAccountId) q.set('account_id', String(data.previewAccountId));
+      if (data.previewPageId) q.set('page_id', data.previewPageId);
+      if (data.previewCustomerId) q.set('preview_customer', String(data.previewCustomerId));
+    }
     const cid = desk().customerId ? desk().customerId() : 0;
     if (cid) q.set('customer_id', String(cid));
     if (siteId) q.set('site_id', siteId);

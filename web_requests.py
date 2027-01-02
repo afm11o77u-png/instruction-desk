@@ -100,7 +100,7 @@ def permitted(profile,u):
     cfg=profile['draft']; assigned=[cfg.get('primary_user_id'),cfg.get('backup_user_id')]
     return not any(assigned) or u['id'] in assigned
 
-def state(c,path,user=None,preview_account_id=None,preview_page_id=None,preview_customer_id=None):
+def state(c,path,user=None,preview_account_id=None,preview_page_id=None,preview_customer_id=None,customer_account=None):
     data=catalog(path)
     with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)) as s:
         s.row_factory=sqlite3.Row
@@ -110,8 +110,20 @@ def state(c,path,user=None,preview_account_id=None,preview_page_id=None,preview_
     assigned=organizations.staff_ids(org,user['id']) if user else set()
     data['profiles']=[x for x in profiles if permitted(x,user) or x['customer_id'] in assigned]
     preview_count=sum(x is not None for x in (preview_account_id,preview_page_id,preview_customer_id))
-    preview=preview_count>0
-    if preview:
+    preview=preview_count>0 or customer_account is not None
+    if customer_account is not None:
+        import customer_accounts as customer_login
+        cid=int(customer_account['customer_id'])
+        customer=next((x for x in data['customers'] if x['id']==cid),None)
+        if customer is None:raise PermissionError('この会社は確認できません。')
+        scope={cid};visible=customer_login.allowed_node_ids(c,customer_account,org);can_request=True
+        data['customerSession']=True
+        data['previewAccountId']=customer_account['id']
+        data['previewAccountName']=customer_account['name']
+        data['profiles']=[x for x in profiles if x['customer_id'] in scope]
+        data['previewCanRequest']=can_request
+        user=dict(role='sales',manage=0,id=-1)
+    elif preview:
         if not organizations.admin(user):raise PermissionError('顧客向け表示の確認は管理者が行ってください。')
         if preview_count>1:raise ValueError('確認する利用者かページ、または会社を1つ選んでください。')
         if preview_customer_id is not None:

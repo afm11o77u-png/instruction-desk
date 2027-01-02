@@ -405,7 +405,7 @@ class RentalStatusWiringTest(unittest.TestCase):
         entries_py = (root / 'web_request_entries.py').read_text(encoding='utf-8')
         self.assertIn('data-tab="rental-status"', html)
         self.assertIn('id="rental-status"', html)
-        self.assertIn('request-web-rental-status.js?v=20270102_rental_site3', html)
+        self.assertIn('request-web-rental-status.js?v=20270102_customer_login', html)
         self.assertIn('/api/web-request/rental-status', server)
         self.assertIn('rental_path', entries_py)
         self.assertNotIn('apply_holds_for_request', entries_py.split('def create')[1].split('def set_status')[0])

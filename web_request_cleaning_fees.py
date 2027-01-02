@@ -322,7 +322,7 @@ def library_config_for_nodes(c, path, user, customer_id, node_ids=None):
     return dict(config=cfg, version=lib['version'], data=data, customer_id=customer_id)
 
 
-def customer_live_fees(c, path, user, preview_account_id=None, preview_page_id=None, preview_customer_id=None, node_id=None):
+def customer_live_fees(c, path, user, preview_account_id=None, preview_page_id=None, preview_customer_id=None, node_id=None, customer_account=None):
     """お客さん／プレビュー用：live_config と同じ範囲。履歴なし。"""
     import web_requests as w
     import web_request_organizations as organizations
@@ -332,6 +332,7 @@ def customer_live_fees(c, path, user, preview_account_id=None, preview_page_id=N
         preview_account_id=preview_account_id,
         preview_page_id=preview_page_id,
         preview_customer_id=preview_customer_id,
+        customer_account=customer_account,
     )
     if not data.get('customers'):
         raise PermissionError('料金表を見る権限がありません。')
