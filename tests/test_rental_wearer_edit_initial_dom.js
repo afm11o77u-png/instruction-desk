@@ -256,7 +256,7 @@ function assertRegisteredForm($, expectedStart) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_idcode_overwrite'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_idcode_overwrite2'))
   assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_transfer_frames'))
 
   const uniforms = await boot('/rental/uniforms?customer_id=1')

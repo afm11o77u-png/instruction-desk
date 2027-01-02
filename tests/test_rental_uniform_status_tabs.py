@@ -20,7 +20,7 @@ HTML = (ROOT / 'rental_management' / 'index.html').read_text(encoding='utf-8')
 APP = (ROOT / 'rental_management' / 'app.js').read_text(encoding='utf-8')
 CSS = (ROOT / 'rental_management' / 'style.css').read_text(encoding='utf-8')
 DOM_JS = ROOT / 'tests' / 'test_rental_uniform_status_tabs_dom.js'
-APP_VERSION = '20270102_idcode_overwrite'
+APP_VERSION = '20270102_idcode_overwrite2'
 STYLE_VERSION = '20270102_transfer_frames'
 ID_HEADERS = list(idcode.REQUIRED_HEADERS)
 
@@ -230,7 +230,9 @@ class UniformStatusTabsTest(unittest.TestCase):
         again = idcode.preview(self.path, self.data, dict(file=_b64(again_blob), filename='id2.xlsx'))
         self.assertEqual(again['counts']['import_new'], 0)
         self.assertEqual(again['counts']['import_update'], 3)
-        self.assertEqual(again['counts']['skip_conflict'], 1)
+        self.assertEqual(again['counts']['skip_conflict'], 0)
+        self.assertEqual(again['counts']['keep_closed'], 1)
+        self.assertEqual(again['counts']['errors'], 0)
         updated = idcode.apply(
             self.path, self.data, self.owner,
             dict(
@@ -251,9 +253,11 @@ class UniformStatusTabsTest(unittest.TestCase):
 
         same = idcode.preview(self.path, self.data, dict(file=_b64(again_blob), filename='id2.xlsx'))
         self.assertEqual(same['counts']['import_update'], 0)
-        self.assertEqual(same['counts']['skip_conflict'], 4)
+        self.assertEqual(same['counts']['skip_conflict'], 0)
+        self.assertEqual(same['counts']['keep_closed'], 1)
+        self.assertEqual(same['counts']['skip_unchanged'], 3)
 
-    def test_idcode_reimport_updates_only_unreturned_for_same_customer(self):
+    def test_idcode_reimport_overwrites_relabel_and_unreturned_for_same_customer(self):
         now = '2026-01-01T00:00:00'
         with r.connection(self.path) as c:
             c.execute(
@@ -324,7 +328,7 @@ class UniformStatusTabsTest(unittest.TestCase):
         with r.connection(self.path) as c:
             after = dict(c.execute("SELECT status, relabel_needed, unreturned FROM units WHERE barcode='KEEP1'").fetchone())
         self.assertEqual(after['status'], '修理')
-        self.assertEqual(after['relabel_needed'], 1)
+        self.assertEqual(after['relabel_needed'], 0)
         self.assertEqual(after['unreturned'], 1)
 
         other = _xlsx([

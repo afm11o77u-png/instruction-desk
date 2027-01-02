@@ -3861,6 +3861,9 @@ def _close_loan_like_return(c, user, unit, returned_date, notes=''):
     ).fetchone()
     returned = returned_date or date.today().isoformat()
     if loan:
+        issued = loan['issued_date'] if 'issued_date' in loan.keys() else ''
+        if issued and returned < issued:
+            returned = issued
         relation = loan['relation_type'] if 'relation_type' in loan.keys() else '貸与'
         c.execute(
             'UPDATE loans SET returned_date=?, return_notes=?, version=version+1, updated_at=? WHERE id=?',

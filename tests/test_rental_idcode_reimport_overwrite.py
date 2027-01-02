@@ -286,6 +286,20 @@ class IdcodeReimportOverwriteTest(unittest.TestCase):
         self.assertEqual(holds, 1)
         self.assertEqual(loans, 0)
 
+    def test_existing_return_date_not_before_issued_date(self):
+        self._apply([
+            _id_row(MasterCode='DT1', KID='K1', 商品コード='OP1', サイズ='M', 返却フラグ='0', 登録年月日='2024-06-01'),
+        ], expected_new=1, expected_update=0)
+        self._apply([
+            _id_row(
+                MasterCode='DT1', KID='K1', 商品コード='OP1', サイズ='M',
+                返却フラグ='2', 登録年月日='2024-06-01', 最終入荷日='2024-01-15',
+            ),
+        ])
+        _unit, loan = self._unit('DT1')
+        self.assertEqual(loan['issued_date'], '2024-06-01')
+        self.assertEqual(loan['returned_date'], '2024-06-01')
+
     def test_return_overwrite_clears_web_exchange_hold(self):
         self._apply([
             _id_row(MasterCode='H1', KID='K1', 商品コード='OP1', サイズ='M', 返却フラグ='0', 登録年月日='2024-01-01'),
