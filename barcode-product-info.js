@@ -28,7 +28,16 @@
       err.status = response.status;
       throw err;
     }
+    if (body) notifyRentalDataChanged();
     return result;
+  }
+
+  function notifyRentalDataChanged() {
+    const event = new CustomEvent('rental-data-changed');
+    window.dispatchEvent(event);
+    try {
+      if (window.parent && window.parent !== window) window.parent.dispatchEvent(new CustomEvent('rental-data-changed'));
+    } catch (_) { /* cross-origin parent */ }
   }
 
   function dash(value) {

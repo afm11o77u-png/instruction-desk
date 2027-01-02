@@ -247,8 +247,8 @@ function checkedValues(boxes) {
 }
 
 ;(async () => {
-  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_transfer_frames'))
-  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_transfer_frames'))
+  assert.ok(HTML_RAW.includes('/rental/app.js?v=20270102_tab_speed_invoice'))
+  assert.ok(HTML_RAW.includes('/rental/style.css?v=20270102_tab_speed_invoice'))
   assert.ok(HTML_RAW.includes('/workspace-switcher.css?v=20270101_ui_fonts'))
   assert.ok(HTML_RAW.includes('/workspace-switcher.js?v=20270101_sidebar_pip2'))
   assert.ok(CSS.includes('body.check-drag-selecting'))

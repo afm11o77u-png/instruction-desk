@@ -210,6 +210,9 @@
   let rosterSort = { key: '', dir: '' };
   let rosterDialogSort = { key: '', dir: '' };
   const wearerViewCache = new Map();
+  const tabViewCache = new Map();
+  let tabViewStale = false;
+  let tabViewCacheGen = 0;
 
   const titles = {
     contracts: '契約台帳',
@@ -679,12 +682,19 @@
   }
 
   async function api(url, body) {
-    const response = await fetch(url, body
-      ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Desk-Request': '1' }, body: JSON.stringify(body) }
-      : { cache: 'no-store' });
-    const result = await response.json();
-    if (!response.ok) throw Error(result.error || '処理できませんでした。');
-    return result;
+    if (body) clearTabViewCache();
+    try {
+      const response = await fetch(url, body
+        ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Desk-Request': '1' }, body: JSON.stringify(body) }
+        : { cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok) throw Error(result.error || '処理できませんでした。');
+      if (body) clearTabViewCache();
+      return result;
+    } catch (error) {
+      if (body) clearTabViewCache();
+      throw error;
+    }
   }
   async function records(entity, extra = {}) {
     const q = new URLSearchParams({ entity, ...(cid() ? { customer_id: cid() } : {}), ...extra });
@@ -695,6 +705,164 @@
   }
   function clearWearerViewCache() {
     wearerViewCache.clear();
+  }
+  function cloneTabView(value) {
+    if (typeof structuredClone === 'function') return structuredClone(value);
+    return JSON.parse(JSON.stringify(value));
+  }
+  function clearTabViewCache() {
+    tabViewCache.clear();
+    tabViewCacheGen += 1;
+    if (isRentalFeesPage() && (tabViewStale || rentalInvoiceState)) {
+      tabViewStale = true;
+    }
+    syncInvoiceActionLock();
+  }
+  function tabViewCacheKey() {
+    const customer = String(selectedCustomerId || '');
+    if (!customer && !isTransferPage()) return '';
+    if (isTransferPage()) return ['transfer', customer, pageMode].join('\t');
+    if (isRentalFeesPage()) {
+      return ['fees', customer, rentalFeesMonth || '', rentalFeesSiteId || '', rentalFeesDepartment || 'all', rentalFeesKind || '', rentalInvoiceScope || 'site', deliveryViewMode || 'product'].join('\t');
+    }
+    if (tab === 'wearers_roster') {
+      return ['roster', customer, ($('#search') && $('#search').value) || '', ($('#status') && $('#status').value) || '', wearerListSiteId(), wearerListDepartment()].join('\t');
+    }
+    if (tab === 'home') {
+      return ['home', customer, structureView || 'all', structureCategoryKey || '', structureAllCategoryKey || '', structureSiteId || ''].join('\t');
+    }
+    return '';
+  }
+  function syncInvoiceActionLock() {
+    const locked = !!tabViewStale;
+    const confirmBtn = $('#rental-invoice-confirm');
+    const cancelBtn = $('#rental-invoice-cancel');
+    if (confirmBtn) confirmBtn.disabled = locked;
+    if (cancelBtn) cancelBtn.disabled = locked;
+    document.querySelectorAll('[data-rental-invoice-confirm-site], [data-rental-invoice-cancel-site]').forEach((btn) => {
+      btn.disabled = locked;
+    });
+  }
+  function rememberTabView(key, gen) {
+    if (!key) return;
+    if (gen != null && gen !== tabViewCacheGen) return;
+    if (isTransferPage()) {
+      tabViewCache.set(key, cloneTabView({
+        kind: 'transfer',
+        transferListRows,
+        transferProcessState,
+      }));
+      return;
+    }
+    if (isRentalFeesPage()) {
+      tabViewCache.set(key, cloneTabView({
+        kind: 'fees',
+        rentalFeesState,
+        rentalFeesMonth,
+        rentalFeesSiteId,
+        rentalFeesDepartment,
+        rentalFeesDepartments,
+        rentalFeesDepartmentUnassigned,
+        rentalFeesKind,
+        deliveryViewState,
+        deliveryViewMonth,
+        deliveryViewSiteId,
+        deliveryViewService,
+        rentalInvoiceState,
+        rentalInvoiceScope,
+      }));
+      return;
+    }
+    if (tab === 'wearers_roster') {
+      tabViewCache.set(key, cloneTabView({
+        kind: 'roster',
+        rosterRows,
+        rosterProducts,
+        total: Number(($('#result-count') && $('#result-count').textContent || '').replace(/[^\d]/g, '')) || rosterRows.length,
+        wearerSiteUnassigned,
+        wearerSiteCountsLoaded,
+        wearerDepartments,
+        wearerDepartmentUnassigned,
+      }));
+      return;
+    }
+    if (tab === 'home') {
+      tabViewCache.set(key, cloneTabView({
+        kind: 'home',
+        companySummaryCache,
+        structureCache,
+        siteSummaryCache,
+        structureSiteId,
+      }));
+    }
+  }
+  function restoreTabView(cached) {
+    if (!cached) return false;
+    if (cached.kind === 'transfer' && isTransferPage()) {
+      transferListRows = cached.transferListRows || [];
+      transferProcessState = cached.transferProcessState || null;
+      const kind = pageMode === 'transfers' ? 'applied' : 'scheduled';
+      const title = $('#transfer-list-title');
+      const lead = $('#transfer-list-lead');
+      if (title) title.textContent = kind === 'applied' ? '異動一覧' : '異動予定';
+      if (lead) lead.textContent = descriptions[kind === 'applied' ? 'transfers' : 'transfer_schedules'];
+      syncTransferKindTabs();
+      renderTransferList();
+      syncTransferProcessChrome();
+      if (selectedCustomerId) renderTransferProcess();
+      return true;
+    }
+    if (cached.kind === 'fees' && isRentalFeesPage()) {
+      rentalFeesState = cached.rentalFeesState || null;
+      rentalFeesMonth = cached.rentalFeesMonth || rentalFeesMonth;
+      rentalFeesSiteId = cached.rentalFeesSiteId || rentalFeesSiteId;
+      rentalFeesDepartment = cached.rentalFeesDepartment || rentalFeesDepartment;
+      rentalFeesDepartments = cached.rentalFeesDepartments || [];
+      rentalFeesDepartmentUnassigned = cached.rentalFeesDepartmentUnassigned || 0;
+      rentalFeesKind = cached.rentalFeesKind || rentalFeesKind;
+      deliveryViewState = cached.deliveryViewState || null;
+      deliveryViewMonth = cached.deliveryViewMonth || deliveryViewMonth;
+      deliveryViewSiteId = cached.deliveryViewSiteId || deliveryViewSiteId;
+      deliveryViewService = cached.deliveryViewService || deliveryViewService;
+      rentalInvoiceState = cached.rentalInvoiceState || null;
+      rentalInvoiceScope = cached.rentalInvoiceScope || rentalInvoiceScope;
+      syncRentalFeesKindButtons();
+      syncRentalFeesSitePicker();
+      renderRentalFees();
+      renderDeliveryView();
+      renderRentalInvoice();
+      return true;
+    }
+    if (cached.kind === 'roster' && tab === 'wearers_roster') {
+      rosterRows = cached.rosterRows || [];
+      rosterProducts = cached.rosterProducts || [];
+      wearerSiteUnassigned = cached.wearerSiteUnassigned || 0;
+      wearerSiteCountsLoaded = !!cached.wearerSiteCountsLoaded;
+      wearerDepartments = cached.wearerDepartments || [];
+      wearerDepartmentUnassigned = cached.wearerDepartmentUnassigned || 0;
+      syncWearerSitePicker();
+      syncWearerDepartmentPicker();
+      renderWearerRoster();
+      if ($('#result-count')) $('#result-count').textContent = Number(cached.total || rosterRows.length).toLocaleString() + '件';
+      return true;
+    }
+    if (cached.kind === 'home' && tab === 'home') {
+      companySummaryCache = cached.companySummaryCache || companySummaryCache;
+      if (cached.structureCache) structureCache = cached.structureCache;
+      if (cached.siteSummaryCache) siteSummaryCache = cached.siteSummaryCache;
+      if (cached.structureSiteId) structureSiteId = cached.structureSiteId;
+      paintCachedStructure();
+      if (structureSiteId && cachedSiteSummary(structureSiteId)) {
+        const site = cachedSiteSummary(structureSiteId);
+        renderSummary($('#summary'), site, { siteName: structureSiteName(structureSiteId) || site.site_name || '', siteId: structureSiteId });
+        bindSummaryAlertCards();
+      } else if (companySummaryCache) {
+        renderSummary($('#summary'), companySummaryCache);
+        bindSummaryAlertCards();
+      }
+      return true;
+    }
+    return false;
   }
   function cachedWearerView(wearerId) {
     return wearerViewCache.get(wearerCacheKey(wearerId)) || null;
@@ -2354,6 +2522,35 @@
   async function refresh() {
     clearWearerViewCache();
     const current = ++ticket;
+    const cacheGen = tabViewCacheGen;
+    const cacheKey = tabViewCacheKey();
+    const cached = cacheKey ? tabViewCache.get(cacheKey) : null;
+    if (cached && restoreTabView(cached)) {
+      tabViewStale = true;
+      syncInvoiceActionLock();
+    } else {
+      if (isRentalFeesPage() && rentalInvoiceState) {
+        tabViewStale = true;
+      } else {
+        tabViewStale = false;
+      }
+      syncInvoiceActionLock();
+      if (tab === 'wearers_roster') {
+        rosterRows = [];
+        rosterProducts = [];
+        renderWearerRoster();
+      } else if (isTransferPage()) {
+        transferListRows = [];
+        renderTransferList();
+      } else if (isRentalFeesPage() && rentalFeesHasSite()) {
+        rentalFeesState = null;
+        deliveryViewState = null;
+        rentalInvoiceState = null;
+        renderRentalFees();
+        renderDeliveryView();
+        renderRentalInvoice();
+      }
+    }
     const structureJob = structureVisible()
       ? renderStructure(current, selectedCustomerId)
       : Promise.resolve();
@@ -2361,21 +2558,32 @@
     try {
       if (isTransferPage()) {
         takeBootHomeSummary(null);
-        await refreshTransferList(current);
-        await refreshTransferProcess(current);
+        await Promise.all([refreshTransferList(current), refreshTransferProcess(current)]);
         await structureJob;
+        if (current === ticket) {
+          tabViewStale = false;
+          syncInvoiceActionLock();
+          rememberTabView(tabViewCacheKey(), cacheGen);
+        }
         return;
       }
       if (isRentalFeesPage()) {
         takeBootHomeSummary(null);
         if (selectedCustomerId) {
           syncRentalFeesSitePicker();
-          await refreshRentalFees(current);
-          await refreshDeliveryView(current);
-          await refreshRentalInvoice(current);
+          await Promise.all([
+            refreshRentalFees(current),
+            refreshDeliveryView(current),
+            refreshRentalInvoice(current),
+          ]);
         }
         if (rentalFeeCustomersOpen) await refreshRentalFeeCustomers(current);
         await structureJob;
+        if (current === ticket && cacheGen === tabViewCacheGen) {
+          tabViewStale = false;
+          syncInvoiceActionLock();
+          rememberFeesTabIfReady(cacheGen);
+        }
         if (location.hash === '#delivery-view') {
           const box = $('#delivery-view');
           if (box && typeof box.scrollIntoView === 'function') box.scrollIntoView({ block: 'start' });
@@ -2392,10 +2600,14 @@
         const keepAllCategoryKey = structureView === 'all' ? structureAllCategoryKey : null;
         const keepCategory = !!selectedCustomerId && (structureView === 'category' || !!keepAllCategoryKey);
         resetStructureSiteSummary();
+        if (cached && cached.kind === 'home') {
+          if (cached.companySummaryCache) companySummaryCache = cached.companySummaryCache;
+          if (cached.siteSummaryCache) siteSummaryCache = cached.siteSummaryCache;
+        }
         if (!keepCategory) {
           const s = takeBootHomeSummary(selectedCustomerId) || await records('summary');
-          companySummaryCache = s;
           if (current === ticket) {
+            companySummaryCache = s;
             renderSummary($('#summary'), s);
             bindSummaryAlertCards();
           }
@@ -2417,6 +2629,10 @@
           }
         }
         if (current === ticket) prefetchSiteSummaries(current, selectedCustomerId);
+        if (current === ticket) {
+          tabViewStale = false;
+          rememberTabView(tabViewCacheKey(), cacheGen);
+        }
         return;
       }
       takeBootHomeSummary(null);
@@ -2442,6 +2658,10 @@
         renderWearerRoster();
         $('#result-count').textContent = total.toLocaleString() + '件';
         await structureJob;
+        if (current === ticket) {
+          tabViewStale = false;
+          rememberTabView(tabViewCacheKey(), cacheGen);
+        }
         return;
       }
       const entity = ledgerEntity();
@@ -2554,6 +2774,7 @@
       if ($('#editor').open) $('#editor').close();
     }
     const customerChanged = selectedCustomerId !== customer.id;
+    if (customerChanged) clearTabViewCache();
     selectedCustomerId = customer.id;
     if (!keepImport) importOpen = false;
     tab = normalizeTab(nextTab);
@@ -2619,6 +2840,7 @@
         if ($('#editor').open) $('#editor').close();
       }
       selectedCustomerId = null;
+      clearTabViewCache();
       clearBarcodeTransferQueue();
       importOpen = nextImport;
       tab = defaultTab();
@@ -2633,6 +2855,7 @@
     }
     if (!catalog.customers.some((c) => c.id === customerId)) {
       selectedCustomerId = null;
+      clearTabViewCache();
       clearBarcodeTransferQueue();
       importOpen = nextImport;
       tab = defaultTab();
@@ -2652,6 +2875,7 @@
       if ($('#editor').open) $('#editor').close();
     }
     const customerChanged = selectedCustomerId !== customerId;
+    if (customerChanged) clearTabViewCache();
     selectedCustomerId = customerId;
     importOpen = nextImport;
     tab = nextTab;
@@ -4388,8 +4612,9 @@
     rentalFeesState = result;
     rentalFeesMonth = result.month || rentalFeesMonth;
     renderRentalFees();
-    await refreshDeliveryView();
-    await refreshRentalInvoice();
+    const cacheGen = tabViewCacheGen;
+    await Promise.all([refreshDeliveryView(), refreshRentalInvoice()]);
+    rememberFeesTabIfReady(cacheGen);
   }
 
   function rentalFeeCustomersMonthValue() {
@@ -4586,10 +4811,11 @@
     }
     if (options && options.siteActions && catalog.canWrite) {
       html += '<div class="rental-invoice-actions">';
+      const locked = tabViewStale ? ' disabled' : '';
       if (confirmed) {
-        html += '<button type="button" data-rental-invoice-cancel-site="' + esc(siteId || 'all') + '">確定取り消し</button>';
+        html += '<button type="button" data-rental-invoice-cancel-site="' + esc(siteId || 'all') + '"' + locked + '>確定取り消し</button>';
       } else if (!invoice.legacy_all) {
-        html += '<button type="button" data-rental-invoice-confirm-site="' + esc(siteId) + '">確定</button>';
+        html += '<button type="button" data-rental-invoice-confirm-site="' + esc(siteId) + '"' + locked + '>確定</button>';
       }
       html += '</div>';
     }
@@ -4623,9 +4849,11 @@
         html += invoicePageHtml(invoice, { siteActions: true });
       });
       sheet.innerHTML = html;
+      syncInvoiceActionLock();
       return;
     }
     sheet.innerHTML = invoicePageHtml(state);
+    syncInvoiceActionLock();
   }
 
   async function refreshRentalInvoice(current) {
@@ -4653,10 +4881,19 @@
     if (rentalInvoiceScope !== 'company' && rentalFeesSiteId && rentalFeesSiteId !== 'all') {
       query.set('site_id', rentalFeesSiteId);
     }
+    const cacheGen = tabViewCacheGen;
     const result = await api('/api/rental/rental_invoice?' + query);
     if (current != null && current !== ticket) return;
+    if (cacheGen !== tabViewCacheGen) return;
     rentalInvoiceState = result;
+    tabViewStale = false;
     renderRentalInvoice();
+  }
+
+  function rememberFeesTabIfReady(cacheGen) {
+    if (cacheGen !== tabViewCacheGen) return;
+    if (!rentalFeesState || !deliveryViewState || !rentalInvoiceState) return;
+    rememberTabView(tabViewCacheKey(), cacheGen);
   }
 
   async function saveRentalInvoice(action, siteId) {
@@ -4676,13 +4913,13 @@
   }
 
   async function confirmRentalInvoice(invoice, siteId) {
-    if (!catalog.canWrite || !invoice) return;
+    if (!catalog.canWrite || !invoice || tabViewStale) return;
     if (!confirm(invoiceConfirmMessage(invoice))) return;
     await saveRentalInvoice('confirm', siteId);
   }
 
   async function cancelRentalInvoice(siteId) {
-    if (!catalog.canWrite) return;
+    if (!catalog.canWrite || tabViewStale) return;
     if (!confirm('確定を取り消して下書きに戻しますか？')) return;
     await saveRentalInvoice('cancel', siteId);
   }
@@ -4720,12 +4957,18 @@
   }
 
   async function saveRentalFeeCustomers(body) {
-    const result = await api('/api/rental/rental_fee_customers', Object.assign({
-      month: rentalFeeCustomersMonthValue()
-    }, body));
-    rentalFeeCustomersState = result;
-    rentalFeeCustomersMonth = result.month || rentalFeeCustomersMonth;
-    renderRentalFeeCustomers();
+    try {
+      const result = await api('/api/rental/rental_fee_customers', Object.assign({
+        month: rentalFeeCustomersMonthValue()
+      }, body));
+      rentalFeeCustomersState = result;
+      rentalFeeCustomersMonth = result.month || rentalFeeCustomersMonth;
+      renderRentalFeeCustomers();
+    } finally {
+      if (isRentalFeesPage() && selectedCustomerId && rentalFeesHasSite()) {
+        await refreshRentalInvoice();
+      }
+    }
   }
 
   async function refreshTransferList(current) {
@@ -7676,20 +7919,24 @@
   });
   $('#rental-invoice-print')?.addEventListener('click', () => printRentalInvoice());
   $('#rental-invoice-confirm')?.addEventListener('click', () => {
+    if (tabViewStale) return;
     confirmRentalInvoice(rentalInvoiceState).catch(error);
   });
   $('#rental-invoice-cancel')?.addEventListener('click', () => {
+    if (tabViewStale) return;
     cancelRentalInvoice().catch(error);
   });
   $('#rental-invoice-sheet')?.addEventListener('click', (event) => {
     const confirmSite = event.target.closest('[data-rental-invoice-confirm-site]');
     if (confirmSite) {
+      if (tabViewStale || confirmSite.disabled) return;
       const siteId = confirmSite.getAttribute('data-rental-invoice-confirm-site') || '';
       confirmRentalInvoice(rentalInvoiceBySite(siteId), siteId).catch(error);
       return;
     }
     const cancelSite = event.target.closest('[data-rental-invoice-cancel-site]');
     if (cancelSite) {
+      if (tabViewStale || cancelSite.disabled) return;
       cancelRentalInvoice(cancelSite.getAttribute('data-rental-invoice-cancel-site') || '').catch(error);
     }
   });
@@ -9018,6 +9265,11 @@
 
   window.deskEmbedCanLeave = () => confirmLeaveDirty();
   window.deskDialogIsDirty = (dlg) => !!(dirty && dlg && dlg.id === 'editor');
+  window.addEventListener('rental-data-changed', () => {
+    clearTabViewCache();
+    clearWearerViewCache();
+    refresh().catch(error);
+  });
   window.addEventListener('popstate', () => {
     const stayCustomer = selectedCustomerId;
     const stayTab = tab;

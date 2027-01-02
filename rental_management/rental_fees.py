@@ -686,11 +686,17 @@ def _matches_cleaning_site(item_site, wanted):
     return current == wanted
 
 
-def cleaning_fee_rows(sort_path, rental_path, data, customer_id, month, kind, site_id, department=''):
+def cleaning_fee_rows(sort_path, rental_path, data, customer_id, month, kind, site_id, department='', cache=None):
     from rental_management.delivery_view import collect_delivery_items
-    items, _month_days = collect_delivery_items(
-        sort_path, rental_path, customer_id, month, slim=True,
-    )
+    cache_key = ('cleaning_items', str(sort_path or ''), str(rental_path or ''), int(customer_id), str(month))
+    if cache is not None and cache_key in cache:
+        items = cache[cache_key]
+    else:
+        items, _month_days = collect_delivery_items(
+            sort_path, rental_path, customer_id, month, slim=True,
+        )
+        if cache is not None:
+            cache[cache_key] = items
     wanted = KIND_LEASE if kind == KIND_LEASE else KIND_CL
     matched = [item for item in items if item.get('service_type') == wanted]
     site_unassigned = sum(1 for item in matched if not str(item.get('site_id') or '').strip())
@@ -729,38 +735,67 @@ def cleaning_fee_rows(sort_path, rental_path, data, customer_id, month, kind, si
     )
 
 
-def _monthly_fees_payload(path, data, customer_id, month, site_id, kind, department=''):
+def _monthly_fees_payload(path, data, customer_id, month, site_id, kind, department='', cache=None):
     month_start, month_end, month_day_count = month_bounds(month)
     service_types = monthly_service_types(kind)
-    with connection(path) as c:
-        divisor_key = _settings_divisor(c, customer_id)
-        divisor = divisor_days(divisor_key, month_day_count)
-        contract_fee_map = _contract_fee_map(c, customer_id)
-        wearer_fee_map = _wearer_fee_map(c, customer_id)
-        period_map = _period_map(c, customer_id, month)
-        contracts = _load_rental_contracts(c, customer_id, service_types)
-        contract_by_id = {int(row['id']): row for row in contracts}
-        contract_departments = _contract_departments(c, data, customer_id)
-        wearers = _load_wearers(c, customer_id)
-        site_unassigned = _site_unassigned_count(wearers)
-        site_people = []
-        for wearer in wearers:
-            if not is_eligible_wearer(wearer, month_start, month_end, kind):
-                continue
-            if not wearer_matches_site(wearer, site_id):
-                continue
-            site_people.append(_person_payload(
-                wearer,
-                month_start=month_start,
-                month_end=month_end,
+    base_key = ('monthly_base', str(path or ''), int(customer_id), str(month), tuple(service_types))
+    cached_base = cache.get(base_key) if cache is not None else None
+    if cached_base is not None:
+        divisor_key = cached_base['divisor_key']
+        divisor = cached_base['divisor']
+        contract_fee_map = cached_base['contract_fee_map']
+        wearer_fee_map = cached_base['wearer_fee_map']
+        period_map = cached_base['period_map']
+        contracts = cached_base['contracts']
+        contract_by_id = cached_base['contract_by_id']
+        contract_departments = cached_base['contract_departments']
+        wearers = cached_base['wearers']
+        site_unassigned = cached_base['site_unassigned']
+        month_day_count = cached_base['month_day_count']
+    else:
+        with connection(path) as c:
+            divisor_key = _settings_divisor(c, customer_id)
+            divisor = divisor_days(divisor_key, month_day_count)
+            contract_fee_map = _contract_fee_map(c, customer_id)
+            wearer_fee_map = _wearer_fee_map(c, customer_id)
+            period_map = _period_map(c, customer_id, month)
+            contracts = _load_rental_contracts(c, customer_id, service_types)
+            contract_by_id = {int(row['id']): row for row in contracts}
+            contract_departments = _contract_departments(c, data, customer_id)
+            wearers = _load_wearers(c, customer_id)
+            site_unassigned = _site_unassigned_count(wearers)
+        if cache is not None:
+            cache[base_key] = dict(
+                divisor_key=divisor_key,
                 divisor=divisor,
                 contract_fee_map=contract_fee_map,
                 wearer_fee_map=wearer_fee_map,
                 period_map=period_map,
-                kind=kind,
-            ))
-        departments, department_unassigned = department_choices(person.get('department') for person in site_people)
-        people = [person for person in site_people if matches_department(person.get('department'), department)]
+                contracts=contracts,
+                contract_by_id=contract_by_id,
+                contract_departments=contract_departments,
+                wearers=wearers,
+                site_unassigned=site_unassigned,
+                month_day_count=month_day_count,
+            )
+    site_people = []
+    for wearer in wearers:
+        if not is_eligible_wearer(wearer, month_start, month_end, kind):
+            continue
+        if not wearer_matches_site(wearer, site_id):
+            continue
+        site_people.append(_person_payload(
+            wearer,
+            month_start=month_start,
+            month_end=month_end,
+            divisor=divisor,
+            contract_fee_map=contract_fee_map,
+            wearer_fee_map=wearer_fee_map,
+            period_map=period_map,
+            kind=kind,
+        ))
+    departments, department_unassigned = department_choices(person.get('department') for person in site_people)
+    people = [person for person in site_people if matches_department(person.get('department'), department)]
 
     groups = {}
     for person in people:
@@ -839,14 +874,14 @@ def _monthly_fees_payload(path, data, customer_id, month, site_id, kind, departm
     )
 
 
-def rental_fees_state(path, data, params, sort_path=None):
+def rental_fees_state(path, data, params, sort_path=None, cache=None):
     customer_id = scope(data, int(params.get('customer_id')))
     month = parse_month(params.get('month'))
     site_id = parse_site_id(params.get('site_id'))
     department = parse_department(params.get('department'))
     kind = parse_kind(params.get('kind') or params.get('service_type'))
     if kind == KIND_ALL:
-        return rental_fees_all_state(path, data, params, sort_path=sort_path)
+        return rental_fees_all_state(path, data, params, sort_path=sort_path, cache=cache)
     ensure_tables(path)
     monthly = dict(
         month_days=month_bounds(month)[2],
@@ -860,14 +895,14 @@ def rental_fees_state(path, data, params, sort_path=None):
         subtotal=0,
     )
     if kind in (KIND_RENTAL, KIND_LEASE):
-        monthly = _monthly_fees_payload(path, data, customer_id, month, site_id, kind, department)
+        monthly = _monthly_fees_payload(path, data, customer_id, month, site_id, kind, department, cache=cache)
     cleaning = dict(
         rows=[], quantity=0, unset_count=0, subtotal=0, site_unassigned=0,
         departments=[], department_unassigned=0,
     )
     if kind in (KIND_LEASE, KIND_CL):
         cleaning = cleaning_fee_rows(
-            _sort_db_path(path, sort_path), path, data, customer_id, month, kind, site_id, department,
+            _sort_db_path(path, sort_path), path, data, customer_id, month, kind, site_id, department, cache=cache,
         )
     departments = list(monthly.get('departments') or [])
     for name in cleaning.get('departments') or []:
@@ -913,12 +948,12 @@ def rental_fees_state(path, data, params, sort_path=None):
     )
 
 
-def rental_fees_all_state(path, data, params, sort_path=None):
+def rental_fees_all_state(path, data, params, sort_path=None, cache=None):
     parts = []
     for kind in KINDS:
         next_params = dict(params or {})
         next_params['kind'] = kind
-        parts.append(rental_fees_state(path, data, next_params, sort_path=sort_path))
+        parts.append(rental_fees_state(path, data, next_params, sort_path=sort_path, cache=cache))
     monthly_subtotal = sum(int(part.get('monthly_subtotal') or 0) for part in parts)
     cleaning_subtotal = sum(int(part.get('cleaning_subtotal') or 0) for part in parts)
     tax_base = monthly_subtotal + cleaning_subtotal
@@ -1522,9 +1557,9 @@ def _invoice_cleaning_lines(fees_payload):
     return lines
 
 
-def _site_invoice_block(path, data, customer_id, month, kind, site_id, sort_path):
+def _site_invoice_block(path, data, customer_id, month, kind, site_id, sort_path, cache=None):
     params = dict(customer_id=customer_id, month=month, kind=kind, site_id=site_id or SITE_ALL)
-    fees_payload = rental_fees_state(path, data, params, sort_path=sort_path)
+    fees_payload = rental_fees_state(path, data, params, sort_path=sort_path, cache=cache)
     subtotal = int(fees_payload.get('subtotal') or 0)
     tax = tax_amount(subtotal)
     return dict(
@@ -1593,20 +1628,22 @@ def _attach_billed(path, payload):
     return payload
 
 
-def compute_invoice_payload(path, data, customer_id, month, kind, invoice_scope, site_id, sort_path=None):
+def compute_invoice_payload(path, data, customer_id, month, kind, invoice_scope, site_id, sort_path=None, cache=None):
     customer_name = _invoice_customer_name(data, customer_id)
+    if cache is None:
+        cache = {}
     if invoice_scope == INVOICE_SCOPE_COMPANY:
         site_defs = _invoice_sites_for_customer(path, data, customer_id)
         blocks = []
         for site in site_defs:
             block = _site_invoice_block(
-                path, data, customer_id, month, kind, site.get('site_id') or '', sort_path,
+                path, data, customer_id, month, kind, site.get('site_id') or '', sort_path, cache=cache,
             )
             if site.get('name'):
                 block['site_name'] = site['name']
             blocks.append(block)
         if not blocks:
-            blocks.append(_site_invoice_block(path, data, customer_id, month, kind, '', sort_path))
+            blocks.append(_site_invoice_block(path, data, customer_id, month, kind, '', sort_path, cache=cache))
         subtotal = sum(int(block['subtotal'] or 0) for block in blocks)
         tax = tax_amount(subtotal)
         return dict(
@@ -1631,7 +1668,7 @@ def compute_invoice_payload(path, data, customer_id, month, kind, invoice_scope,
             issuer='',
         )
     wanted = '' if not site_id or site_id == SITE_ALL else site_id
-    block = _site_invoice_block(path, data, customer_id, month, kind, wanted, sort_path)
+    block = _site_invoice_block(path, data, customer_id, month, kind, wanted, sort_path, cache=cache)
     return dict(
         customer_id=customer_id,
         customer_name=customer_name,
@@ -1663,14 +1700,14 @@ def _payload_from_confirmed_row(row, data):
     return payload
 
 
-def _invoice_payload_for_site(path, data, customer_id, month, kind, invoice_scope, site_id, sort_path=None):
+def _invoice_payload_for_site(path, data, customer_id, month, kind, invoice_scope, site_id, sort_path=None, cache=None):
     stored_site = '' if invoice_scope == INVOICE_SCOPE_COMPANY else (site_id or '')
     with connection(path) as c:
         row = _confirmed_invoice_row(c, customer_id, month, kind, invoice_scope, stored_site)
     if row:
         return _payload_from_confirmed_row(row, data)
     payload = compute_invoice_payload(
-        path, data, customer_id, month, kind, invoice_scope, site_id, sort_path=sort_path,
+        path, data, customer_id, month, kind, invoice_scope, site_id, sort_path=sort_path, cache=cache,
     )
     payload['can_write'] = bool(data.get('canWrite'))
     return payload
@@ -1683,7 +1720,7 @@ def _named_invoice_sites(path, data, customer_id):
     ]
 
 
-def _include_unassigned_invoice(path, data, customer_id, month, kind, sort_path=None):
+def _include_unassigned_invoice(path, data, customer_id, month, kind, sort_path=None, cache=None):
     with connection(path) as c:
         if _has_unassigned_wearer(c, customer_id):
             return True
@@ -1691,29 +1728,29 @@ def _include_unassigned_invoice(path, data, customer_id, month, kind, sort_path=
             return True
     if kind in (KIND_LEASE, KIND_CL):
         cleaning = cleaning_fee_rows(
-            _sort_db_path(path, sort_path), path, data, customer_id, month, kind, SITE_UNASSIGNED,
+            _sort_db_path(path, sort_path), path, data, customer_id, month, kind, SITE_UNASSIGNED, cache=cache,
         )
         if int(cleaning.get('quantity') or 0) or cleaning.get('rows'):
             return True
     return False
 
 
-def _split_invoice_site_defs(path, data, customer_id, month, kind, sort_path=None):
+def _split_invoice_site_defs(path, data, customer_id, month, kind, sort_path=None, cache=None):
     named = _named_invoice_sites(path, data, customer_id)
     if not named:
         return _invoice_sites_for_customer(path, data, customer_id)
     rows = list(named)
-    if _include_unassigned_invoice(path, data, customer_id, month, kind, sort_path=sort_path):
+    if _include_unassigned_invoice(path, data, customer_id, month, kind, sort_path=sort_path, cache=cache):
         rows.append(dict(site_id=SITE_UNASSIGNED, name=UNASSIGNED_SITE_NAME, category_name=''))
     return rows
 
 
-def _split_site_invoices_state(path, data, customer_id, month, kind, sort_path=None):
+def _split_site_invoices_state(path, data, customer_id, month, kind, sort_path=None, cache=None):
     invoices = []
-    for site in _split_invoice_site_defs(path, data, customer_id, month, kind, sort_path=sort_path):
+    for site in _split_invoice_site_defs(path, data, customer_id, month, kind, sort_path=sort_path, cache=cache):
         site_id = site.get('site_id') or ''
         invoice = _invoice_payload_for_site(
-            path, data, customer_id, month, kind, INVOICE_SCOPE_SITE, site_id, sort_path=sort_path,
+            path, data, customer_id, month, kind, INVOICE_SCOPE_SITE, site_id, sort_path=sort_path, cache=cache,
         )
         if site.get('name'):
             invoice['site_name'] = site['name']
@@ -1752,12 +1789,13 @@ def rental_invoice_state(path, data, params, sort_path=None):
     if scope_name == INVOICE_SCOPE_COMPANY:
         site_id = ''
     ensure_tables(path)
+    cache = {}
     if scope_name == INVOICE_SCOPE_SITE and not site_id and _named_invoice_sites(path, data, customer_id):
         return _attach_billed(path, _split_site_invoices_state(
-            path, data, customer_id, month, kind, sort_path=sort_path,
+            path, data, customer_id, month, kind, sort_path=sort_path, cache=cache,
         ))
     payload = _invoice_payload_for_site(
-        path, data, customer_id, month, kind, scope_name, site_id, sort_path=sort_path,
+        path, data, customer_id, month, kind, scope_name, site_id, sort_path=sort_path, cache=cache,
     )
     return _attach_billed(path, payload)
 

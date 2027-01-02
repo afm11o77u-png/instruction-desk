@@ -23,6 +23,7 @@ CREATE INDEX IF NOT EXISTS contracts_customer ON contracts(customer_id,active,id
 CREATE TABLE IF NOT EXISTS contract_lines(id INTEGER PRIMARY KEY,contract_id INTEGER NOT NULL REFERENCES contracts(id),customer_product_id INTEGER NOT NULL,product_id INTEGER NOT NULL,quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 999),UNIQUE(contract_id,customer_product_id));
 CREATE TABLE IF NOT EXISTS wearers(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,employee_code TEXT NOT NULL DEFAULT '',name TEXT NOT NULL,kana TEXT NOT NULL DEFAULT '',site_id TEXT,department TEXT NOT NULL DEFAULT '',contract_id INTEGER REFERENCES contracts(id),status TEXT NOT NULL DEFAULT '在籍',joined_date TEXT NOT NULL DEFAULT '',left_date TEXT NOT NULL DEFAULT '',size_notes TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE,kana_reading TEXT,leave_scheduled_date TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS wearers_customer ON wearers(customer_id,status,id);
+CREATE INDEX IF NOT EXISTS wearers_customer_site ON wearers(customer_id,site_id,status,id);
 CREATE UNIQUE INDEX IF NOT EXISTS wearers_customer_employee_code ON wearers(customer_id, employee_code) WHERE IFNULL(employee_code,'') != '';
 CREATE TABLE IF NOT EXISTS units(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,asset_code TEXT NOT NULL UNIQUE,barcode TEXT NOT NULL UNIQUE,customer_product_id INTEGER NOT NULL,product_id INTEGER NOT NULL,size TEXT NOT NULL,status TEXT NOT NULL DEFAULT '待機',acquired_date TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,external_key TEXT UNIQUE,inseam_cm REAL,wash_count INTEGER NOT NULL DEFAULT 0,branch_no TEXT NOT NULL DEFAULT '',relabel_needed INTEGER NOT NULL DEFAULT 0,unreturned INTEGER NOT NULL DEFAULT 0,deleted INTEGER NOT NULL DEFAULT 0,deleted_at TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS units_customer ON units(customer_id,status,id);
@@ -1983,6 +1984,8 @@ def _ensure_list_speed_indexes(path):
             c.execute('CREATE INDEX IF NOT EXISTS wearers_leave_scheduled ON wearers(leave_scheduled_date)')
         if 'wearer_contracts' in tables:
             c.execute('CREATE INDEX IF NOT EXISTS wearer_contracts_contract ON wearer_contracts(contract_id,wearer_id)')
+        if 'wearers' in tables:
+            c.execute('CREATE INDEX IF NOT EXISTS wearers_customer_site ON wearers(customer_id,site_id,status,id)')
         c.commit()
 
 
@@ -3101,19 +3104,90 @@ def _include_sites(params):
     return str((params or {}).get('include_sites') or '').strip() in ('1', 'true', 'yes')
 
 
+def _id_chunks(ids, size=400):
+    values=list(ids or [])
+    for i in range(0, len(values), size):
+        yield values[i:i+size]
+
+
 def _customer_site_summaries(c, data, cid, allowed, where, args):
+    """拠点ごとの概要。拠点ごとに同じ集計を繰り返さず、1回の読み取りで分ける。"""
     allowed_set=set(allowed)
     cid_int=None
     if cid not in (None, ''):
         try:cid_int=int(cid)
         except (TypeError, ValueError):cid_int=None
-    result={}
+    sites=[]
     for site in data.get('sites') or []:
         if site.get('customer_id') not in allowed_set:continue
         if cid_int is not None and site.get('customer_id')!=cid_int:continue
         sid=str(site.get('id') or '')
         if not sid:continue
-        result[sid]=_site_summary(c, data, cid, allowed, where, args, sid)
+        sites.append(site)
+    if not sites:
+        return {}
+    contracts_n=c.execute('SELECT count(*) FROM contracts t WHERE '+where,args).fetchone()[0]
+    wearers_by_site={}
+    active_by_site={}
+    for row in c.execute('SELECT site_id,status FROM wearers t WHERE '+where,args):
+        sid=str(row['site_id'] or '')
+        if not sid:continue
+        wearers_by_site[sid]=wearers_by_site.get(sid,0)+1
+        if (row['status'] or '')=='在籍':
+            active_by_site[sid]=active_by_site.get(sid,0)+1
+    loaned_by_site={}
+    assigned_by_site={}
+    pending_by_site={}
+    service_by_site={}
+    units_by_site={}
+    for row in c.execute(
+        "SELECT w.site_id AS site_id,w.status AS wearer_status,t.relation_type AS relation_type,"
+        "t.unit_id AS unit_id,u.customer_product_id AS customer_product_id,u.size AS size,"
+        "u.custom_item_key AS custom_item_key,COALESCE(ct.service_type,'') AS service_type "
+        "FROM loans t JOIN wearers w ON w.id=t.wearer_id "
+        "LEFT JOIN units u ON u.id=t.unit_id "
+        "LEFT JOIN contracts ct ON ct.id=t.contract_id "
+        "WHERE "+where+" AND t.returned_date IS NULL",
+        args,
+    ):
+        sid=str(row['site_id'] or '')
+        if not sid:continue
+        relation=row['relation_type'] or ''
+        if relation=='貸与':
+            loaned_by_site[sid]=loaned_by_site.get(sid,0)+1
+            if (row['wearer_status'] or '')=='退職':
+                pending_by_site[sid]=pending_by_site.get(sid,0)+1
+        elif relation=='着用登録':
+            assigned_by_site[sid]=assigned_by_site.get(sid,0)+1
+        service_key=row['service_type'] or ''
+        bucket=service_by_site.setdefault(sid,{})
+        bucket[service_key]=bucket.get(service_key,0)+1
+        if row['customer_product_id'] is None and row['size'] is None and row['custom_item_key'] is None:
+            continue
+        units_by_site.setdefault(sid,{})[int(row['unit_id'])]=row
+    result={}
+    for site in sites:
+        sid=str(site.get('id') or '')
+        loaned=loaned_by_site.get(sid,0)
+        assigned=assigned_by_site.get(sid,0)
+        unit_rows=list((units_by_site.get(sid) or {}).values())
+        departments=len(overview_department_names(data, cid, sid))
+        result[sid]=dict(
+            contracts=contracts_n,
+            wearers=wearers_by_site.get(sid,0),
+            active_wearers=active_by_site.get(sid,0),
+            loaned=loaned,
+            assigned=assigned,
+            in_use=loaned+assigned,
+            in_use_by_service=_summary_service_breakdown(dict(service_by_site.get(sid) or {})),
+            return_pending=pending_by_site.get(sid,0),
+            units=len(unit_rows),
+            off_master_size=sum(1 for u in unit_rows if counts_as_off_master_size(data,u)),
+            sites=departments,
+            departments=departments,
+            site_id=sid,
+            site_name=site.get('name') or '',
+        )
     return result
 
 
@@ -3757,42 +3831,53 @@ def wearer_qty_marks_by_id(c, data, wearer_ids, customer_id=None):
     result={wid: dict(marks=[], over=False, under=False) for wid in ids}
     if not ids:
         return result
-    placeholders=','.join('?' for _ in ids)
     contracts_by={}
     contract_ids=set()
-    for row in c.execute(
-        'SELECT w.wearer_id,k.id,k.service_type FROM wearer_contracts w '
-        'JOIN contracts k ON k.id=w.contract_id WHERE w.wearer_id IN ('+placeholders+') ORDER BY k.id',
-        ids,
-    ):
-        contracts_by.setdefault(int(row['wearer_id']), []).append(dict(id=int(row['id']), service_type=row['service_type'] or ''))
-        contract_ids.add(int(row['id']))
+    in_use_by={}
+    wearer_customer={}
+    for chunk in _id_chunks(ids):
+        placeholders=','.join('?' for _ in chunk)
+        for row in c.execute(
+            'SELECT w.wearer_id,k.id,k.service_type FROM wearer_contracts w '
+            'JOIN contracts k ON k.id=w.contract_id WHERE w.wearer_id IN ('+placeholders+') ORDER BY k.id',
+            chunk,
+        ):
+            contracts_by.setdefault(int(row['wearer_id']), []).append(dict(id=int(row['id']), service_type=row['service_type'] or ''))
+            contract_ids.add(int(row['id']))
+        for row in c.execute(
+            'SELECT l.wearer_id,u.customer_product_id,u.product_id,u.custom_item_key,u.custom_item_name '
+            'FROM loans l JOIN units u ON u.id=l.unit_id '
+            'WHERE l.wearer_id IN ('+placeholders+') AND l.returned_date IS NULL AND IFNULL(u.unreturned,0)=0',
+            chunk,
+        ):
+            in_use_by.setdefault(int(row['wearer_id']), []).append(dict(row))
+        for row in c.execute('SELECT id,customer_id FROM wearers WHERE id IN ('+placeholders+')', chunk):
+            wearer_customer[int(row['id'])]=int(row['customer_id'])
+    for wearer_id, contracts in contracts_by.items():
+        contracts.sort(key=lambda item: int(item['id']))
     lines_by={}
     custom_by={}
     if contract_ids:
-        contract_ph=','.join('?' for _ in contract_ids)
-        contract_list=list(contract_ids)
-        for row in c.execute(
-            'SELECT contract_id,customer_product_id,product_id,quantity FROM contract_lines WHERE contract_id IN ('+contract_ph+')',
-            contract_list,
-        ):
-            lines_by.setdefault(int(row['contract_id']), []).append(dict(row))
-        for row in c.execute(
-            'SELECT contract_id,item_key,display_name FROM contract_custom_lines WHERE contract_id IN ('+contract_ph+')',
-            contract_list,
-        ):
-            custom_by.setdefault(int(row['contract_id']), []).append(dict(row))
-    in_use_by={}
-    for row in c.execute(
-        'SELECT l.wearer_id,u.customer_product_id,u.product_id,u.custom_item_key,u.custom_item_name '
-        'FROM loans l JOIN units u ON u.id=l.unit_id '
-        'WHERE l.wearer_id IN ('+placeholders+') AND l.returned_date IS NULL AND IFNULL(u.unreturned,0)=0',
-        ids,
-    ):
-        in_use_by.setdefault(int(row['wearer_id']), []).append(dict(row))
-    wearer_customer={}
-    for row in c.execute('SELECT id,customer_id FROM wearers WHERE id IN ('+placeholders+')', ids):
-        wearer_customer[int(row['id'])]=int(row['customer_id'])
+        for chunk in _id_chunks(sorted(contract_ids)):
+            contract_ph=','.join('?' for _ in chunk)
+            for row in c.execute(
+                'SELECT contract_id,customer_product_id,product_id,quantity FROM contract_lines WHERE contract_id IN ('+contract_ph+')',
+                chunk,
+            ):
+                lines_by.setdefault(int(row['contract_id']), []).append(dict(row))
+            for row in c.execute(
+                'SELECT contract_id,item_key,display_name FROM contract_custom_lines WHERE contract_id IN ('+contract_ph+')',
+                chunk,
+            ):
+                custom_by.setdefault(int(row['contract_id']), []).append(dict(row))
+    name_cache={}
+    def cached_product_name(product_id, custom_item_name, customer_product_id, cid):
+        key=(product_id, custom_item_name, customer_product_id, cid)
+        found=name_cache.get(key)
+        if found is None:
+            found=roster_product_name(data, product_id, custom_item_name, customer_product_id, cid)
+            name_cache[key]=found
+        return found
     for wearer_id in ids:
         cid=customer_id if customer_id not in (None, '') else wearer_customer.get(wearer_id)
         contract_qty={}
@@ -3802,8 +3887,8 @@ def wearer_qty_marks_by_id(c, data, wearer_ids, customer_id=None):
             cleaning=_qty_cleaning_service(contract.get('service_type'))
             for line in lines_by.get(contract['id'], []):
                 key=_roster_product_key(line.get('customer_product_id'), line.get('product_id'), '')
-                names.setdefault(key, roster_product_name(
-                    data, line.get('product_id'), '', line.get('customer_product_id'), cid,
+                names.setdefault(key, cached_product_name(
+                    line.get('product_id'), '', line.get('customer_product_id'), cid,
                 ))
                 if cleaning:
                     skip_keys.add(key)
@@ -3823,8 +3908,8 @@ def wearer_qty_marks_by_id(c, data, wearer_ids, customer_id=None):
         for unit in in_use_by.get(wearer_id, []):
             key=_roster_product_key(unit.get('customer_product_id'), unit.get('product_id'), unit.get('custom_item_key'))
             possessed[key]=possessed.get(key, 0)+1
-            names.setdefault(key, roster_product_name(
-                data, unit.get('product_id'), unit.get('custom_item_name'),
+            names.setdefault(key, cached_product_name(
+                unit.get('product_id'), unit.get('custom_item_name'),
                 unit.get('customer_product_id'), cid,
             ))
             if is_custom_item_key(unit.get('custom_item_key') or ''):
@@ -3888,48 +3973,61 @@ def wearer_roster(path, data, params):
         unreturned_by={}
         transfer_scheduled_by={}
         if ids:
-            placeholders=','.join('?' for _ in ids)
-            for row in c.execute(
-                'SELECT w.wearer_id,k.id,k.name,k.service_type FROM wearer_contracts w '
-                'JOIN contracts k ON k.id=w.contract_id WHERE w.wearer_id IN ('+placeholders+') ORDER BY k.id',
-                ids,
-            ):
-                contracts_by.setdefault(row['wearer_id'], []).append(dict(id=row['id'], name=row['name'], service_type=row['service_type']))
-            for row in c.execute(
-                'SELECT l.id AS loan_id,l.issued_date,l.wearer_id,u.customer_product_id,u.product_id,u.size,'
-                'u.custom_item_key,u.custom_item_name,u.inseam_cm '
-                'FROM loans l JOIN units u ON u.id=l.unit_id '
-                'WHERE l.wearer_id IN ('+placeholders+') AND l.returned_date IS NULL AND IFNULL(u.unreturned,0)=0',
-                ids,
-            ):
-                in_use_by.setdefault(row['wearer_id'], []).append(dict(row))
-            for row in c.execute(
-                'SELECT l.wearer_id, count(*) AS n FROM loans l JOIN units u ON u.id=l.unit_id '
-                'WHERE l.wearer_id IN ('+placeholders+') AND l.returned_date IS NULL AND IFNULL(u.unreturned,0)=1 '
-                'GROUP BY l.wearer_id',
-                ids,
-            ):
-                unreturned_by[row['wearer_id']]=int(row['n'])
-            if _wearer_transfers_ready(c):
+            for chunk in _id_chunks(ids):
+                placeholders=','.join('?' for _ in chunk)
                 for row in c.execute(
-                    "SELECT wearer_id,transfer_date FROM wearer_transfers "
-                    "WHERE wearer_id IN ("+placeholders+") AND status='scheduled'",
-                    ids,
+                    'SELECT w.wearer_id,k.id,k.name,k.service_type FROM wearer_contracts w '
+                    'JOIN contracts k ON k.id=w.contract_id WHERE w.wearer_id IN ('+placeholders+') ORDER BY k.id',
+                    chunk,
                 ):
-                    transfer_scheduled_by[row['wearer_id']]=row['transfer_date'] or ''
+                    contracts_by.setdefault(row['wearer_id'], []).append(dict(id=row['id'], name=row['name'], service_type=row['service_type']))
+                for row in c.execute(
+                    'SELECT l.id AS loan_id,l.issued_date,l.wearer_id,u.customer_product_id,u.product_id,u.size,'
+                    'u.custom_item_key,u.custom_item_name,u.inseam_cm '
+                    'FROM loans l JOIN units u ON u.id=l.unit_id '
+                    'WHERE l.wearer_id IN ('+placeholders+') AND l.returned_date IS NULL AND IFNULL(u.unreturned,0)=0',
+                    chunk,
+                ):
+                    in_use_by.setdefault(row['wearer_id'], []).append(dict(row))
+                for row in c.execute(
+                    'SELECT l.wearer_id, count(*) AS n FROM loans l JOIN units u ON u.id=l.unit_id '
+                    'WHERE l.wearer_id IN ('+placeholders+') AND l.returned_date IS NULL AND IFNULL(u.unreturned,0)=1 '
+                    'GROUP BY l.wearer_id',
+                    chunk,
+                ):
+                    unreturned_by[row['wearer_id']]=int(row['n'])
+                if _wearer_transfers_ready(c):
+                    for row in c.execute(
+                        "SELECT wearer_id,transfer_date FROM wearer_transfers "
+                        "WHERE wearer_id IN ("+placeholders+") AND status='scheduled'",
+                        chunk,
+                    ):
+                        transfer_scheduled_by[row['wearer_id']]=row['transfer_date'] or ''
+            for wearer_id, contracts in contracts_by.items():
+                contracts.sort(key=lambda item: int(item['id']))
         product_order=[]
         product_seen=set()
         rows=[]
+        name_cache={}
+        code_cache={}
         for wearer in wearers:
             grouped={}
             in_use_units=in_use_by.get(wearer['id'], [])
             for unit in in_use_units:
                 key=_roster_product_key(unit.get('customer_product_id'), unit.get('product_id'), unit.get('custom_item_key'))
-                name=roster_product_name(
-                    data, unit.get('product_id'), unit.get('custom_item_name'),
-                    unit.get('customer_product_id'), wearer.get('customer_id'),
-                )
-                code=roster_product_code(data, unit.get('product_id'), unit.get('customer_product_id'))
+                name_key=(unit.get('product_id'), unit.get('custom_item_name'), unit.get('customer_product_id'), wearer.get('customer_id'))
+                name=name_cache.get(name_key)
+                if name is None:
+                    name=roster_product_name(
+                        data, unit.get('product_id'), unit.get('custom_item_name'),
+                        unit.get('customer_product_id'), wearer.get('customer_id'),
+                    )
+                    name_cache[name_key]=name
+                code_key=(unit.get('product_id'), unit.get('customer_product_id'))
+                code=code_cache.get(code_key)
+                if code is None:
+                    code=roster_product_code(data, unit.get('product_id'), unit.get('customer_product_id'))
+                    code_cache[code_key]=code
                 bucket=grouped.setdefault(key, dict(key=key, name=name, code=code, sizes={}, count=0))
                 size=str(unit.get('size') or '').strip() or '（未設定）'
                 bucket['sizes'][size]=bucket['sizes'].get(size, 0)+1
