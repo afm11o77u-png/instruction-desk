@@ -88,7 +88,7 @@ def inject_request_web_asset_versions(html_bytes):
         return html_bytes
     import re
     for name in REQUEST_WEB_VERSIONED_ASSETS:
-        version = '20270102_inbound_scope' if name in ('request-web.css', 'request-web.js') else REQUEST_WEB_ASSET_VERSION
+        version = '20270102_slip_fields' if name == 'request-web.css' else ('20270102_inbound_scope' if name == 'request-web.js' else REQUEST_WEB_ASSET_VERSION)
         text = re.sub(
             rf'(/{re.escape(name)})(?:\?v=[^"\']*)?',
             rf'\1?v={version}',
