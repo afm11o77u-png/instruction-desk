@@ -7,9 +7,10 @@
     ['slips', '入荷・出荷・納品書のみ'],
   ];
   let currentTab = 'employees';
-  let customerState = { customers: [], accounts: [] };
+  let customerState = { customers: [], accounts: [], sites: [] };
   let customerEditing = null;
   let customerMode = 'create';
+  let customerPickedSites = [];
   let importPreview = [];
 
   const gaInline = location.pathname === '/general-admin';
@@ -81,9 +82,14 @@
     return `<button type="button" id="customer-new">顧客IDを追加</button>
 <label>一覧を検索<input id="customer-search" placeholder="顧客名・担当者名・メールアドレス"></label>
 <p id="customer-message" role="status"></p>
-<div class="tablewrap">${accountsTable('customers')}<thead><tr><th>顧客</th><th>担当者</th><th>ログインID（メール）</th><th>通知先</th><th>状態</th><th>操作</th></tr></thead><tbody id="customer-rows"></tbody></table></div>
+<div class="tablewrap">${accountsTable('customers')}<thead><tr><th>顧客</th><th>担当者</th><th>ログインID（メール）</th><th>通知先</th><th>見られる範囲</th><th>状態</th><th>操作</th></tr></thead><tbody id="customer-rows"></tbody></table></div>
 <dialog id="customer-editor"><form id="customer-form"><h2 id="customer-title"></h2>
 <label>顧客<select name="customer_id" required></select></label>
+<section id="customer-scope-box"><p>見られる範囲</p>
+<label class="checklabel"><input type="radio" name="scope_mode" value="all" checked> すべての拠点</label>
+<label class="checklabel"><input type="radio" name="scope_mode" value="pick"> 拠点を選ぶ</label>
+<button type="button" id="customer-scope-open" hidden>拠点を選ぶ</button>
+<p id="customer-scope-summary" class="small"></p></section>
 <label>担当者名<input name="name" maxlength="80" required></label>
 <label>ログインID（メールアドレス）<input name="email" type="email" maxlength="254" required autocomplete="off"></label>
 <label>通知先メール（空欄ならログインIDと同じ）<input name="notification_email" type="email" maxlength="254"></label>
@@ -92,7 +98,11 @@
 <label>パスワード<input name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password"></label>
 <label>パスワードの確認<input name="confirm" type="password" autocomplete="new-password"></label></section>
 <p id="customer-error" role="alert"></p>
-<button type="submit">保存</button> <button type="button" id="customer-cancel">キャンセル</button></form></dialog>`;
+<button type="submit">保存</button> <button type="button" id="customer-cancel">キャンセル</button></form></dialog>
+<dialog id="customer-scope-dialog"><div class="customer-scope-head"><strong>拠点を選ぶ</strong><button type="button" id="customer-scope-close">閉じる</button></div>
+<input id="customer-scope-search" type="search" placeholder="拠点名で検索">
+<div id="customer-scope-list" class="customer-scope-list"></div>
+<button type="button" id="customer-scope-apply">この拠点にする</button></dialog>`;
   }
 
   function subcontractorsHtml(rows) {
@@ -192,13 +202,49 @@
     $('#customer-rows').innerHTML = customerState.accounts.map((a) => ({
       ...a,
       customer: customerState.customers.find((c) => c.id === a.customer_id)?.name || `顧客ID ${a.customer_id}（現在は無効）`,
-    })).filter((a) => [a.customer, a.email, a.name, a.notification_email].join(' ').toLowerCase().includes(q)).map((a) => (
-      `<tr><td>${esc(a.customer)}</td><td>${esc(a.name)}</td><td>${esc(a.email)}</td><td>${esc(a.notification_email || a.email)}</td><td>${a.active ? '有効' : '停止'}</td><td><button data-edit="${a.id}">編集・停止</button><button data-reset="${a.id}">パスワード再設定</button></td></tr>`
+    })).filter((a) => [a.customer, a.email, a.name, a.notification_email, customerScopeText(a)].join(' ').toLowerCase().includes(q)).map((a) => (
+      `<tr><td>${esc(a.customer)}</td><td>${esc(a.name)}</td><td>${esc(a.email)}</td><td>${esc(a.notification_email || a.email)}</td><td>${esc(customerScopeText(a))}</td><td>${a.active ? '有効' : '停止'}</td><td><button data-edit="${a.id}">編集・停止</button><button data-reset="${a.id}">パスワード再設定</button></td></tr>`
     )).join('');
     $('#customer-rows').querySelectorAll('button').forEach((b) => {
       b.onclick = () => openCustomer(customerState.accounts.find((a) => a.id === +(b.dataset.edit || b.dataset.reset)), b.dataset.reset ? 'reset' : 'update');
     });
     fillAccountsCellTitles();
+  }
+
+  function companySites(cid) {
+    return (customerState.sites || []).filter((s) => s.customer_id === Number(cid));
+  }
+
+  function customerScopeText(account) {
+    if (!account || (account.scope_all !== 0 && account.scope_all !== false)) return 'すべて';
+    const names = (account.site_ids || []).map((id) => (customerState.sites || []).find((s) => s.id === id)?.name || id);
+    return names.length ? names.join('、') : '拠点なし';
+  }
+
+  function syncCustomerScopeUi() {
+    const form = $('#customer-form');
+    const cid = Number(form.elements.customer_id.value);
+    const sites = companySites(cid);
+    const box = $('#customer-scope-box');
+    if (box) box.hidden = customerMode === 'reset' || !cid;
+    const pick = form.elements.scope_mode?.value === 'pick' && sites.length;
+    form.querySelectorAll('[name=scope_mode]').forEach((el) => {
+      el.disabled = !sites.length;
+      el.closest('label').hidden = !sites.length;
+    });
+    const openBtn = $('#customer-scope-open');
+    if (openBtn) openBtn.hidden = !pick;
+    const summary = $('#customer-scope-summary');
+    if (!summary) return;
+    summary.textContent = !cid ? '' : !sites.length ? '拠点のない会社です。会社全体が見られます。' : form.elements.scope_mode.value === 'all' ? '今後増えた拠点も含みます。' : (customerPickedSites.length ? customerPickedSites.map((id) => sites.find((s) => s.id === id)?.name || id).join('、') : '拠点が選ばれていません。');
+  }
+
+  function renderCustomerScopeList() {
+    const form = $('#customer-form');
+    const cid = Number(form.elements.customer_id.value);
+    const q = ($('#customer-scope-search').value || '').toLowerCase();
+    const sites = companySites(cid).filter((s) => !q || s.name.toLowerCase().includes(q));
+    $('#customer-scope-list').innerHTML = sites.map((s) => `<label class="checklabel"><input type="checkbox" value="${esc(s.id)}" ${customerPickedSites.includes(s.id) ? 'checked' : ''}> ${esc(s.name)}</label>`).join('') || '<p class="small">該当する拠点はありません。</p>';
   }
 
   function openCustomer(account, action) {
@@ -211,6 +257,9 @@
     form.elements.customer_id.innerHTML = '<option value="">顧客を選択</option>' + customerState.customers.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
     for (const k of ['name', 'email', 'notification_email', 'customer_id']) form.elements[k].value = account?.[k] || '';
     form.elements.active.value = account?.active === 0 ? '0' : '1';
+    customerPickedSites = [...(account?.site_ids || [])];
+    const all = !account || (account.scope_all !== 0 && account.scope_all !== false);
+    if (form.elements.scope_mode) form.elements.scope_mode.value = all || !companySites(account?.customer_id).length ? 'all' : 'pick';
     for (const k of ['name', 'email', 'notification_email', 'customer_id', 'active']) {
       form.elements[k].disabled = action === 'reset';
       form.elements[k].parentElement.hidden = action === 'reset';
@@ -218,6 +267,7 @@
     $('#customer-passwords').hidden = action === 'update';
     form.elements.password.required = action !== 'update';
     form.elements.confirm.required = action !== 'update';
+    syncCustomerScopeUi();
     $('#customer-editor').showModal();
   }
 
@@ -227,12 +277,33 @@
     $('#customer-new').onclick = () => openCustomer(null, 'create');
     $('#customer-cancel').onclick = () => $('#customer-editor').close();
     $('#customer-search').oninput = renderCustomers;
+    $('#customer-form').elements.customer_id.onchange = () => {
+      customerPickedSites = [];
+      if ($('#customer-form').elements.scope_mode) $('#customer-form').elements.scope_mode.value = 'all';
+      syncCustomerScopeUi();
+    };
+    $('#customer-form').querySelectorAll('[name=scope_mode]').forEach((el) => { el.onchange = syncCustomerScopeUi; });
+    $('#customer-scope-open').onclick = () => {
+      $('#customer-scope-search').value = '';
+      renderCustomerScopeList();
+      $('#customer-scope-dialog').showModal();
+    };
+    $('#customer-scope-close').onclick = () => $('#customer-scope-dialog').close();
+    $('#customer-scope-search').oninput = renderCustomerScopeList;
+    $('#customer-scope-apply').onclick = () => {
+      customerPickedSites = [...$('#customer-scope-list').querySelectorAll('input:checked')].map((x) => x.value);
+      $('#customer-scope-dialog').close();
+      syncCustomerScopeUi();
+    };
     $('#customer-form').onsubmit = async (e) => {
       e.preventDefault();
       $('#customer-error').textContent = '';
       const d = Object.fromEntries(new FormData(e.currentTarget));
       d.action = customerMode;
       d.active = d.active === '1';
+      d.scope_all = d.scope_mode !== 'pick' || !companySites(d.customer_id).length;
+      d.site_ids = d.scope_all ? [] : customerPickedSites;
+      delete d.scope_mode;
       if (customerEditing) {
         d.id = customerEditing.id;
         d.version = customerEditing.version;
@@ -242,6 +313,10 @@
         return;
       }
       delete d.confirm;
+      if (customerMode !== 'reset' && !d.scope_all && !d.site_ids.length) {
+        $('#customer-error').textContent = '見られる拠点を1つ以上選んでください。';
+        return;
+      }
       try {
         await api('/api/customer-accounts', d);
         $('#customer-editor').close();

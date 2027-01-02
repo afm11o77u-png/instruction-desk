@@ -334,7 +334,7 @@ class AuthMixin:
             c.execute('INSERT INTO sessions(token,user_id,expires,view_as) VALUES(?,?,?,?)',(digest(token),uid,time.time()+SESSION_IDLE_SECONDS,''))
         else:
             c.execute('INSERT INTO sessions(token,user_id,expires) VALUES(?,?,?)',(digest(token),uid,time.time()+SESSION_IDLE_SECONDS))
-        self.cookie=[session_cookie(token),'desk_gate=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0']
+        self.cookie=[session_cookie(token),'desk_gate=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0','desk_customer_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0']
 
     def gate_user(self,c):
         try:

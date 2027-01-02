@@ -49,8 +49,8 @@ class DeskAdminSwitcherSourceTest(unittest.TestCase):
         self.assertIn("ssNav.hidden=!['owner','floor2','floor3'].includes(role)", account)
         self.assertNotIn('syncDeskSettings', account)
         self.assertIn('/account.js?v=20270101_labeldesk_perm', index)
-        self.assertIn('/account.css?v=20261230_ga_subcontractors', index)
-        self.assertIn('/users-admin.js?v=20261230_ga_accounts_fit', index)
+        self.assertIn('/account.css?v=20270102_customer_login', index)
+        self.assertIn('/users-admin.js?v=20270102_customer_login', index)
         self.assertIn('/workspace-switcher.js?v=20270101_sidebar_pip2', index)
 
     def test_server_permissions_unchanged(self):

@@ -67,3 +67,6 @@ body.general-admin #memodesk .memo-layout{align-items:stretch}
 @media(max-width:1100px){body.general-admin main.ga-content,body.general-admin .ga-content{margin:0;margin-left:0;max-width:none;width:auto}}
 @media(max-width:800px){.ga-layout{grid-template-columns:1fr}.ga-menu{border-right:0;border-bottom:1px solid #cfc8bc}}
 @media(max-width:720px){body.general-admin main.ga-content,body.general-admin .ga-content{margin:0;margin-left:0;max-width:none;width:auto;padding:16px 12px 24px}}
+#customer-scope-dialog{width:min(420px,95vw)}
+.customer-scope-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px}
+.customer-scope-list{max-height:240px;overflow:auto;border:1px solid #d6e2d8;border-radius:8px;padding:8px;margin:10px 0;background:#fff}

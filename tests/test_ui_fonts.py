@@ -33,6 +33,7 @@ PAGES = (
     'cleaning-sort-barcode-delete.html',
     'cleaning-sort-delivery-slips.html',
     'customer-accounts.html',
+    'request-web-login.html',
     'users.html',
     'stock-desk/static/index.html',
     'stock-desk/static/ishikari-2f.html',

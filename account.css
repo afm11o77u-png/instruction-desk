@@ -35,3 +35,6 @@ body:not(.authenticated)>aside,body:not(.authenticated)>main{display:none}#auths
 
 #viewas-banner{position:sticky;top:0;z-index:40;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px;padding:10px 14px;background:#d9f0c7;color:#1f3b28;border-bottom:1px solid #9dceae;font-weight:700;text-align:center}
 #viewas-banner button{background:#fff;border:1px solid #7eaa90;color:#1f3b28;border-radius:6px;padding:6px 12px;cursor:pointer}
+#customer-scope-dialog{width:min(420px,95vw)}
+.customer-scope-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px}
+.customer-scope-list{max-height:240px;overflow:auto;border:1px solid #d6e2d8;border-radius:8px;padding:8px;margin:10px 0;background:#fff}
