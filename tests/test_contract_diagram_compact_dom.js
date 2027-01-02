@@ -166,8 +166,8 @@ function $(window, sel) {
   assert.ok(!css.includes('.contract-sites{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px'), '旧い大きい拠点カード指定は残さない')
 
   const html = fs.readFileSync(path.join(ROOT, 'request-web.html'), 'utf8')
-  assert.ok(html.includes('request-web.css?v=20270101_ui_fonts'))
-  assert.ok(html.includes('request-web.js?v=20261231_import_contract_changes'))
+  assert.ok(html.includes('request-web.css?v=20270102_slip_fields'))
+  assert.ok(html.includes('request-web.js?v=20270102_slip_fields'))
 
   const { window, errors, posted } = await boot()
   assert.ok($(window, '#settings') && !$(window, '#settings').hidden, '②が表示される: ' + errors.join(' | '))

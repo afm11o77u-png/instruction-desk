@@ -464,4 +464,8 @@ html.cleaning-fee-cheatsheet-host .cleaning-fee-cheatsheet-bar{cursor:default}
 .cleaning-fee-table th,.cleaning-fee-table td,.cleaning-fee-history th,.cleaning-fee-history td{border-bottom:1px solid #ddd;padding:.35rem .45rem;text-align:left;vertical-align:top}
 .customer-fee-actions{margin:.5rem 0}
 
+.details-slip-use.contract-group{position:relative;padding:8px 10px 4px;background:#eaf4ed;border:1px solid #c4d8cb;border-radius:8px;margin:16px 0}
+.details-slip-use.contract-group h3{margin:0 0 4px;font-size:13px}
+.details-slip-use.contract-group label{margin:10px 0}
+
 @media screen{body{font-family:var(--font-ui,"Yu Gothic UI",Meiryo,sans-serif)}}

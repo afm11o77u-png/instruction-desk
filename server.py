@@ -88,7 +88,7 @@ def inject_request_web_asset_versions(html_bytes):
         return html_bytes
     import re
     for name in REQUEST_WEB_VERSIONED_ASSETS:
-        version = '20270101_site_staff2' if name in ('request-web.css', 'request-web.js') else REQUEST_WEB_ASSET_VERSION
+        version = '20270102_slip_fields' if name in ('request-web.css', 'request-web.js') else REQUEST_WEB_ASSET_VERSION
         text = re.sub(
             rf'(/{re.escape(name)})(?:\?v=[^"\']*)?',
             rf'\1?v={version}',
@@ -1272,9 +1272,9 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if path=='/api/cleaning-sort/barcode-delete' and not mutating:
                     return self.reply(200, cleaning_sort.deleted_history(CLEANING_SORT_DB, user, (query.get('from') or [None])[0], (query.get('to') or [None])[0], (query.get('customer_id') or [None])[0], (query.get('offset') or [None])[0], STOCK_DB), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/delivery-slips' and not mutating:
-                    return self.reply(200, cleaning_sort.delivery_slips(CLEANING_SORT_DB, user, (query.get('delivery_date') or [None])[0], RENTAL_DB), headers={'Cache-Control':'no-store'})
+                    return self.reply(200, cleaning_sort.delivery_slips(CLEANING_SORT_DB, user, (query.get('delivery_date') or [None])[0], RENTAL_DB, c, STOCK_DB), headers={'Cache-Control':'no-store'})
                 if path=='/api/cleaning-sort/delivery-slip' and not mutating:
-                    return self.reply(200, cleaning_sort.delivery_slip_detail(CLEANING_SORT_DB, user, (query.get('confirmation_id') or [None])[0], RENTAL_DB, (query.get('site_id') or [None])[0]), headers={'Cache-Control':'no-store'})
+                    return self.reply(200, cleaning_sort.delivery_slip_detail(CLEANING_SORT_DB, user, (query.get('confirmation_id') or [None])[0], RENTAL_DB, (query.get('site_id') or [None])[0], c, STOCK_DB, (query.get('department') or [None])[0]), headers={'Cache-Control':'no-store'})
                 length=int(self.headers.get('Content-Length') or 0)
                 limit=200000 if path in ('/api/cleaning-sort/customer-delivery-flags','/api/subcontractors') else 10000
                 if not 0<length<=limit: raise ValueError('送信する内容を確認してください。')

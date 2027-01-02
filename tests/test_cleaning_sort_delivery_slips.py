@@ -177,10 +177,14 @@ class CleaningSortDeliverySlipsTest(unittest.TestCase):
         )
         listed = cleaning_sort.delivery_slips(self.sort, self.floor, '2026-12-30')
         ids = [row['confirmation_id'] for row in listed['rows']]
-        self.assertEqual(ids, [first['confirmation']['id'], second['confirmation']['id']])
-        self.assertEqual([row['customer_name'] for row in listed['rows']], ['顧客A', '顧客A'])
-        self.assertEqual([row['outbound_count'] for row in listed['rows']], [1, 1])
-        self.assertNotIn(other['confirmation']['id'], ids)
+        self.assertEqual(len(listed['rows']), 1)
+        self.assertEqual(listed['rows'][0]['customer_name'], '顧客A')
+        self.assertEqual(listed['rows'][0]['outbound_count'], 2)
+        self.assertEqual(
+            set(listed['rows'][0]['confirmation_ids']),
+            {first['confirmation']['id'], second['confirmation']['id']},
+        )
+        self.assertNotIn(other['confirmation']['id'], listed['rows'][0]['confirmation_ids'])
         empty = cleaning_sort.delivery_slips(self.sort, self.floor, '2026-12-28')
         self.assertEqual(empty['rows'], [])
 
@@ -193,9 +197,12 @@ class CleaningSortDeliverySlipsTest(unittest.TestCase):
         self.record('出荷', item['barcode'])
         second = self.confirm(1, '2026-12-30')
         listed = cleaning_sort.delivery_slips(self.sort, self.floor, '2026-12-30')
-        ids = [row['confirmation_id'] for row in listed['rows']]
-        self.assertEqual(ids, [first['confirmation']['id'], second['confirmation']['id']])
-        self.assertEqual([row['outbound_count'] for row in listed['rows']], [1, 1])
+        self.assertEqual(len(listed['rows']), 1)
+        self.assertEqual(listed['rows'][0]['outbound_count'], 2)
+        self.assertEqual(
+            set(listed['rows'][0]['confirmation_ids']),
+            {first['confirmation']['id'], second['confirmation']['id']},
+        )
 
     def test_delivery_slip_detail_uses_confirmation_records(self):
         result = self.confirm_pair('UNIT001', delivery_date='2026-12-30')
@@ -214,7 +221,6 @@ class CleaningSortDeliverySlipsTest(unittest.TestCase):
     def test_source_does_not_read_customer_master_or_stock_desk(self):
         source = (ROOT / 'cleaning_sort.py').read_text(encoding='utf-8')
         slips = source[source.index('def delivery_slips('):source.index('def factory_flag_of(')]
-        self.assertNotIn('FROM customers', slips)
         self.assertNotIn('stock-desk', slips)
         self.assertNotIn('list_customers', slips)
         html = (ROOT / 'cleaning-sort-delivery-slips.html').read_text(encoding='utf-8')
@@ -226,6 +232,8 @@ class CleaningSortDeliverySlipsTest(unittest.TestCase):
         self.assertIn('札幌市西区発寒16条2丁目3番30　TEL(011)215-5703', js)
         self.assertIn('左記の通り納品しますので御引合わせ願います。', js)
         self.assertIn('金額（円）：税別', js)
+        self.assertIn('品　　名', js)
+        self.assertIn('合　計', js)
         self.assertIn('@page{size:A4 portrait;margin:0}', (ROOT / 'cleaning-sort.css').read_text(encoding='utf-8'))
         self.assertIn('id="cs-delivery-print-all"', html)
         self.assertIn('id="cs-delivery-print-checked"', html)
@@ -377,6 +385,292 @@ class CleaningSortDeliverySlipsHttpTest(unittest.TestCase):
         self.assertEqual(detail['rows'][0]['product_name'], '白衣')
         self.assertEqual(detail['rows'][0]['size'], 'M')
         self.assertIn(detail['rows'][0]['direction'], ('入荷', '出荷'))
+        self.assertEqual(detail['lines'][0]['product_name'], '白衣')
+        self.assertEqual(detail['lines'][0]['quantity'], 1)
+
+
+class CleaningSortDeliverySlipPrintDataTest(CleaningSortDeliverySlipsTest):
+    def setUp(self):
+        super().setUp()
+        with sqlite3.connect(self.stock) as stock:
+            stock.execute("ALTER TABLE customers ADD COLUMN address TEXT DEFAULT ''")
+            stock.execute("ALTER TABLE customers ADD COLUMN counterparty_code TEXT DEFAULT ''")
+            stock.execute("UPDATE customers SET address='顧客住所A', counterparty_code='CP-A' WHERE id=1")
+            stock.execute("UPDATE customers SET address='顧客住所B', counterparty_code='CP-B' WHERE id=2")
+            stock.execute("INSERT INTO products VALUES(2, 'A02', '帽子', '白', 1, NULL, '制服')")
+            stock.execute("INSERT INTO product_sizes VALUES(2, 2, 'M', 1)")
+            stock.execute("INSERT INTO customer_products VALUES(11, 1, 2, '刺繍', 1)")
+        self.data['products'].append(dict(id=2, code='A02', name='帽子', color='白', sizes=['M']))
+        self.data['handles'].append(dict(id=11, customer_id=1, product_id=2, embroidery='刺繍'))
+        payload = json.loads(self.desk_conn.execute('SELECT payload FROM web_request_org_settings WHERE id=1').fetchone()[0])
+        for node in payload['nodes']:
+            if node['id'] == 'co1':
+                node['address'] = '会社住所A'
+                node['delivery_car'] = '3号車'
+            if node['id'] == 'site1':
+                node['address'] = '拠点住所A'
+                node['delivery_car'] = '5号車'
+        self.desk_conn.execute(
+            'UPDATE web_request_org_settings SET payload=? WHERE id=1',
+            (json.dumps(payload, ensure_ascii=False),),
+        )
+        self.desk_conn.execute(
+            'INSERT OR REPLACE INTO web_request_customer_settings(customer_id, version, draft, publication, status) VALUES(?,?,?,?,?)',
+            (1, 1, json.dumps({
+                'departments': [{
+                    'id': 'dep1',
+                    'name': '営業',
+                    'contracts': [{
+                        'id': 'ct1',
+                        'name': 'CL契約',
+                        'active': True,
+                        'service_type': 'CL',
+                        'uniforms': [
+                            {'id': 'u1', 'customer_product_id': 10, 'display_name': '白衣', 'cleaning_fee': 120, 'active': True},
+                            {'id': 'u2', 'customer_product_id': 11, 'display_name': '帽子', 'cleaning_fee': 0, 'active': True},
+                        ],
+                    }],
+                }],
+            }, ensure_ascii=False), None, 'draft'),
+        )
+        self.desk_conn.commit()
+
+    def listed(self, day='2026-12-30'):
+        return cleaning_sort.delivery_slips(
+            self.sort, self.floor, day, self.rental, self.desk_conn, self.stock
+        )
+
+    def test_print_lines_use_outbound_qty_and_registered_price(self):
+        self.confirm_pair('UNIT001', delivery_date='2026-12-30')
+        row = self.listed()['rows'][0]
+        self.assertEqual(row['customer_code'], 'CP-A')
+        self.assertEqual(row['vehicle_no'], '3号車')
+        self.assertEqual(row['address'], '顧客住所A')
+        self.assertEqual(row['lines'], [dict(product_name='白衣', quantity=1, unit_price=120, amount=120)])
+        self.assertEqual(row['quantity_total'], 1)
+        self.assertEqual(row['amount_total'], 120)
+
+    def test_blank_address_and_company_vehicle_fallback(self):
+        payload = json.loads(self.desk_conn.execute('SELECT payload FROM web_request_org_settings WHERE id=1').fetchone()[0])
+        for node in payload['nodes']:
+            if node['id'] == 'site1':
+                node['address'] = ''
+                node['delivery_car'] = ''
+        self.desk_conn.execute(
+            'UPDATE web_request_org_settings SET payload=? WHERE id=1',
+            (json.dumps(payload, ensure_ascii=False),),
+        )
+        self.desk_conn.commit()
+        with sqlite3.connect(self.stock) as stock:
+            stock.execute("UPDATE customers SET address='' WHERE id=1")
+        self.confirm_pair('UNIT001', delivery_date='2026-12-30')
+        row = self.listed()['rows'][0]
+        self.assertEqual(row['address'], '会社住所A')
+        self.assertEqual(row['vehicle_no'], '3号車')
+        payload = json.loads(self.desk_conn.execute('SELECT payload FROM web_request_org_settings WHERE id=1').fetchone()[0])
+        for node in payload['nodes']:
+            if node['id'] == 'co1':
+                node['address'] = ''
+                node['delivery_car'] = ''
+        self.desk_conn.execute(
+            'UPDATE web_request_org_settings SET payload=? WHERE id=1',
+            (json.dumps(payload, ensure_ascii=False),),
+        )
+        self.desk_conn.commit()
+        row = self.listed()['rows'][0]
+        self.assertEqual(row['address'], '')
+        self.assertEqual(row['vehicle_no'], '')
+
+    def test_department_scope_splits_slips_and_party_name(self):
+        cleaning_sort.set_inbound_level(self.sort, self.floor, 'department', self.stock)
+        first = self.setup_in_use(barcode='UNIT001', department='営業')
+        second = self.setup_in_use(barcode='UNIT002', wearer_name='着用者B', employee_code='EMP02', department='製造')
+        cleaning_sort.select_inbound_customer(self.sort, self.floor, 1, self.stock)
+        cleaning_sort.select_inbound_site(self.sort, self.floor, 'site1', self.stock, self.desk_conn)
+        cleaning_sort.select_inbound_department(self.sort, self.floor, '営業', self.stock, self.desk_conn, self.rental)
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        self.record('入荷', first['barcode'])
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        self.record('出荷', first['barcode'])
+        cleaning_sort.select_inbound_department(self.sort, self.floor, '製造', self.stock, self.desk_conn, self.rental)
+        self.record('入荷', second['barcode'])
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        self.record('出荷', second['barcode'])
+        self.confirm(1, '2026-12-30')
+        rows = self.listed()['rows']
+        self.assertEqual(sorted(row['department'] for row in rows), ['営業', '製造'])
+        names = sorted(row['party_name'] for row in rows)
+        self.assertEqual(names, ['顧客A　札幌店　営業', '顧客A　札幌店　製造'])
+        self.assertTrue(all(row['scope_level'] == 'department' for row in rows))
+
+    def test_site_scope_keeps_one_slip_per_site(self):
+        cleaning_sort.set_inbound_level(self.sort, self.floor, 'site', self.stock)
+        first = self.setup_in_use(barcode='UNIT001', department='営業')
+        second = self.setup_in_use(barcode='UNIT002', wearer_name='着用者B', employee_code='EMP02', department='製造')
+        cleaning_sort.select_inbound_customer(self.sort, self.floor, 1, self.stock)
+        cleaning_sort.select_inbound_site(self.sort, self.floor, 'site1', self.stock, self.desk_conn)
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        self.record('入荷', first['barcode'])
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        self.record('出荷', first['barcode'])
+        self.record('入荷', second['barcode'])
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        self.record('出荷', second['barcode'])
+        self.confirm(1, '2026-12-30')
+        rows = self.listed()['rows']
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['scope_level'], 'site')
+        self.assertEqual(rows[0]['party_name'], '顧客A　札幌店')
+        self.assertEqual(rows[0]['outbound_count'], 2)
+        self.assertEqual(rows[0]['department'], '')
+
+    def test_unregistered_price_prints_zero(self):
+        self.confirm_pair('UNIT001', delivery_date='2026-12-30')
+        self.desk_conn.execute('DELETE FROM web_request_customer_settings WHERE customer_id=1')
+        self.desk_conn.commit()
+        row = self.listed()['rows'][0]
+        self.assertEqual(row['lines'][0]['unit_price'], 0)
+        self.assertEqual(row['lines'][0]['amount'], 0)
+
+    def test_customer_scope_keeps_one_slip_when_sites_mix(self):
+        payload = json.loads(self.desk_conn.execute('SELECT payload FROM web_request_org_settings WHERE id=1').fetchone()[0])
+        payload['nodes'].append({'id': 'site1b', 'kind': 'site', 'name': '函館店', 'customer_id': 1, 'parent_id': 'co1', 'address': '拠点住所B', 'delivery_car': '9号車'})
+        self.desk_conn.execute(
+            'UPDATE web_request_org_settings SET payload=? WHERE id=1',
+            (json.dumps(payload, ensure_ascii=False),),
+        )
+        self.desk_conn.commit()
+        self.data['sites'].append(dict(id='site1b', customer_id=1, name='函館店'))
+        first = self.setup_in_use(barcode='UNIT001', site_id='site1', department='営業')
+        second = self.setup_in_use(barcode='UNIT002', wearer_name='着用者B', employee_code='EMP02', site_id='site1b', department='製造')
+        cleaning_sort.select_inbound_customer(self.sort, self.floor, 1, self.stock)
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        self.record('入荷', first['barcode'])
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        self.record('出荷', first['barcode'])
+        self.record('入荷', second['barcode'])
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        self.record('出荷', second['barcode'])
+        self.confirm(1, '2026-12-30')
+        rows = self.listed()['rows']
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['scope_level'], 'customer')
+        self.assertEqual(rows[0]['party_name'], '顧客A')
+        self.assertEqual(rows[0]['outbound_count'], 2)
+        self.assertEqual(rows[0]['address'], '顧客住所A')
+        self.assertEqual(rows[0]['vehicle_no'], '3号車')
+
+    def test_site_scope_uses_site_address_and_vehicle(self):
+        cleaning_sort.set_inbound_level(self.sort, self.floor, 'site', self.stock)
+        item = self.setup_in_use(barcode='UNIT001', site_id='site1')
+        cleaning_sort.select_inbound_customer(self.sort, self.floor, 1, self.stock)
+        cleaning_sort.select_inbound_site(self.sort, self.floor, 'site1', self.stock, self.desk_conn)
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        self.record('入荷', item['barcode'])
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        self.record('出荷', item['barcode'])
+        self.confirm(1, '2026-12-30')
+        row = self.listed()['rows'][0]
+        self.assertEqual(row['scope_level'], 'site')
+        self.assertEqual(row['address'], '拠点住所A')
+        self.assertEqual(row['vehicle_no'], '5号車')
+
+    def test_company_address_falls_back_after_customer_master(self):
+        with sqlite3.connect(self.stock) as stock:
+            stock.execute("UPDATE customers SET address='' WHERE id=1")
+        self.confirm_pair('UNIT001', delivery_date='2026-12-30')
+        row = self.listed()['rows'][0]
+        self.assertEqual(row['address'], '会社住所A')
+
+    def test_current_draft_price_wins_over_publication_and_zero_stays_zero(self):
+        self.desk_conn.execute(
+            'UPDATE web_request_customer_settings SET publication=? WHERE customer_id=1',
+            (json.dumps({
+                'config': {
+                    'departments': [{
+                        'id': 'dep1',
+                        'name': '営業',
+                        'contracts': [{
+                            'id': 'ct1',
+                            'name': 'CL契約',
+                            'service_type': 'CL',
+                            'uniforms': [
+                                {'id': 'u1', 'customer_product_id': 10, 'display_name': '白衣', 'cleaning_fee': 999},
+                            ],
+                        }],
+                    }],
+                },
+            }, ensure_ascii=False),),
+        )
+        self.desk_conn.commit()
+        self.confirm_pair('UNIT001', delivery_date='2026-12-30')
+        row = self.listed()['rows'][0]
+        self.assertEqual(row['lines'][0]['unit_price'], 120)
+        hat = self.setup_in_use(barcode='UNIT002', wearer_name='着用者B', employee_code='EMP02', handle=11)
+        cleaning_sort.select_inbound_customer(self.sort, self.floor, 1, self.stock)
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        self.record('入荷', hat['barcode'])
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        self.record('出荷', hat['barcode'])
+        self.confirm(1, '2026-12-30')
+        lines = { (item['product_name'], item['unit_price']): item for item in self.listed()['rows'][0]['lines'] }
+        self.assertEqual(lines[('帽子', 0)]['amount'], 0)
+
+    def test_same_product_different_department_prices_stay_separate_rows(self):
+        self.desk_conn.execute(
+            'UPDATE web_request_customer_settings SET draft=? WHERE customer_id=1',
+            (json.dumps({
+                'departments': [
+                    {
+                        'id': 'dep1',
+                        'name': '営業',
+                        'contracts': [{
+                            'id': 'ct1',
+                            'name': 'CL契約',
+                            'active': True,
+                            'service_type': 'CL',
+                            'uniforms': [
+                                {'id': 'u1', 'customer_product_id': 10, 'display_name': '白衣', 'cleaning_fee': 100, 'active': True},
+                            ],
+                        }],
+                    },
+                    {
+                        'id': 'dep2',
+                        'name': '製造',
+                        'contracts': [{
+                            'id': 'ct2',
+                            'name': 'CL契約',
+                            'active': True,
+                            'service_type': 'CL',
+                            'uniforms': [
+                                {'id': 'u2', 'customer_product_id': 10, 'display_name': '白衣', 'cleaning_fee': 250, 'active': True},
+                            ],
+                        }],
+                    },
+                ],
+            }, ensure_ascii=False),),
+        )
+        self.desk_conn.commit()
+        first = self.setup_in_use(barcode='UNIT001', department='営業')
+        second = self.setup_in_use(barcode='UNIT002', wearer_name='着用者B', employee_code='EMP02', department='製造')
+        with sqlite3.connect(self.rental) as rental_db:
+            rental_db.execute("UPDATE contracts SET source_ref='1:dep1:ct1' WHERE id=?", (first['contract'],))
+            rental_db.execute("UPDATE contracts SET source_ref='1:dep2:ct2' WHERE id=?", (second['contract'],))
+        cleaning_sort.select_inbound_customer(self.sort, self.floor, 1, self.stock)
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        self.record('入荷', first['barcode'])
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        self.record('出荷', first['barcode'])
+        self.record('入荷', second['barcode'])
+        cleaning_sort.select_outbound_customer(self.sort, self.floor, 1, self.stock)
+        self.record('出荷', second['barcode'])
+        self.confirm(1, '2026-12-30')
+        lines = sorted(self.listed()['rows'][0]['lines'], key=lambda item: item['unit_price'])
+        self.assertEqual(
+            [(item['product_name'], item['quantity'], item['unit_price'], item['amount']) for item in lines],
+            [('白衣', 1, 100, 100), ('白衣', 1, 250, 250)],
+        )
+        self.assertEqual(self.listed()['rows'][0]['amount_total'], 350)
 
 
 if __name__ == '__main__':

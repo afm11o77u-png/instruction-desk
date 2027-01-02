@@ -140,6 +140,20 @@ def _apply_site_slip_and_barcode(node, d):
             raise ValueError('バーコードラベルの指定を確認してください。')
 
 
+def _apply_delivery_car(node, d):
+    if 'deliveryCar' not in d:
+        return
+    car = d.get('deliveryCar')
+    if car is None:
+        car = ''
+    if not isinstance(car, str):
+        raise ValueError('配送号車を確認してください。')
+    car = car.strip()
+    if len(car) > 50:
+        raise ValueError('配送号車を確認してください。')
+    node['delivery_car'] = car
+
+
 def _apply_delivery_fields(node, d):
     if 'deliveryMethod' not in d and 'collectionDays' not in d:
         return
@@ -225,6 +239,7 @@ def save(c, path, d, user, cid, data):
         node['contact'] = contact
         node['email'] = email
         node['memo'] = memo
+        _apply_delivery_car(node, d)
         if company_is_destination(org['nodes'], cid):
             _apply_delivery_fields(node, d)
         if 'staffUserIds' in d:
@@ -242,6 +257,7 @@ def save(c, path, d, user, cid, data):
         node['email'] = email
         node['memo'] = memo
         _apply_site_slip_and_barcode(node, d)
+        _apply_delivery_car(node, d)
         _apply_delivery_fields(node, d)
         if 'staffUserIds' in d:
             set_node_staff(org, node, d.get('staffUserIds') or [], {x['id'] for x in data.get('organizationStaff', data['staff'])})
