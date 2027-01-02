@@ -2897,6 +2897,38 @@ def lookup_site_size(site_size_map, size_map, cid, code, site_id, old_size):
     return size_map.get((cid, code, old_size), '')
 
 
+def _stored_factory_flags(path):
+    """工場フラグDBの保存値。未作成なら空。"""
+    import cleaning_sort
+    sort_path = Path(cleaning_sort.sort_db_beside_rental(path))
+    if not sort_path.exists():
+        return {}
+    stored = {}
+    try:
+        conn = rental.connection(sort_path)
+    except Exception:
+        return {}
+    with conn as c:
+        try:
+            rows = c.execute('SELECT barcode, status FROM factory_flags')
+        except Exception:
+            return {}
+        for row in rows:
+            stored[str(row['barcode'] or '')] = cleaning_sort._normalize_factory_flag(row['status'])
+    return stored
+
+
+def _desired_factory_flag(legacy_status):
+    import cleaning_sort
+    return cleaning_sort.factory_flag_from_legacy_status(legacy_status)
+
+
+def _existing_unit_closed(unit, latest_returned):
+    if (unit.get('status') or '') == '廃棄':
+        return True
+    return bool(latest_returned.get(unit['id']))
+
+
 def build_plan(path, data, table, product_names, *, product_map=None, size_map=None, kid_types=None, org=None, ledger=None, inseam_overrides=None, split_site_keys=None, split_site_keys_specified=False):
     kid_types = kid_types or {}
     cleaned_product_map, incoming_site_products = _split_incoming_product_maps(product_map)
@@ -2985,12 +3017,18 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         existing_keys = {r[0] for r in c.execute("SELECT external_key FROM units WHERE IFNULL(external_key,'')!=''")}
         existing_units_by_barcode = {
             r['barcode']: dict(r)
-            for r in c.execute('SELECT id, customer_id, barcode, external_key, unreturned FROM units')
+            for r in c.execute(
+                'SELECT id, customer_id, barcode, external_key, unreturned, relabel_needed, status FROM units'
+            )
         }
         existing_units_by_key = {
             r['external_key']: dict(r)
-            for r in c.execute("SELECT id, customer_id, barcode, external_key, unreturned FROM units WHERE IFNULL(external_key,'')!=''")
+            for r in c.execute(
+                "SELECT id, customer_id, barcode, external_key, unreturned, relabel_needed, status "
+                "FROM units WHERE IFNULL(external_key,'')!=''"
+            )
         }
+        stored_factory_flags = _stored_factory_flags(path)
         latest_loan_returned = {
             r['unit_id']: r['returned_date']
             for r in c.execute(
@@ -3013,8 +3051,17 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         actions = []
         skip_conflict = 0
         skip_excluded = 0
+        skip_unchanged = 0
+        keep_closed = 0
+        factory_flag_changes = 0
+        return_to_returned = 0
+        return_to_unreturned = 0
+        return_to_loaned = 0
+        return_to_relabel = 0
+        return_to_discard = 0
         ignored_missing_kid = 0
         skipped_records = []
+        factory_flag_rows = []
         today = date.today().isoformat()
         groups = {}
         base_sites = {}
@@ -3232,13 +3279,66 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                 for k in LEGACY_KEEP
             }
             if existing_unit:
-                desired_unreturned = int(bool(unreturned))
-                if latest_loan_returned.get(existing_unit['id']):
-                    desired_unreturned = 0
+                unit_id = existing_unit['id']
+                current_status = existing_unit.get('status') or ''
                 current_unreturned = int(existing_unit.get('unreturned') or 0)
-                if desired_unreturned == current_unreturned:
-                    skip_conflict += 1
-                    errors.append(error_item(row_no, '既存のバーコードまたは外部キーと衝突しています', **detail))
+                current_relabel = int(existing_unit.get('relabel_needed') or 0)
+                closed = _existing_unit_closed(existing_unit, latest_loan_returned)
+                desired_active = loan_mode == 'active'
+                keep_closed_row = closed and desired_active
+                desired_unreturned = 0 if loan_mode == 'closed' else int(bool(unreturned))
+                desired_relabel = 0 if loan_mode == 'closed' else int(bool(relabel))
+                desired_status = current_status or '待機'
+                if status == '廃棄':
+                    desired_status = '廃棄'
+                elif current_status == '廃棄':
+                    desired_status = '廃棄'
+                    desired_unreturned = 0
+                    desired_relabel = 0
+                close_loan = (loan_mode == 'closed' or desired_status == '廃棄') and not closed
+                unit_changed = False
+                change_kind = ''
+                if keep_closed_row:
+                    keep_closed += 1
+                else:
+                    if desired_status == '廃棄' and current_status != '廃棄':
+                        unit_changed = True
+                        change_kind = 'discard'
+                    elif close_loan or (loan_mode == 'closed' and (current_unreturned or current_relabel or not closed)):
+                        if not closed:
+                            unit_changed = True
+                            change_kind = 'discard' if desired_status == '廃棄' else 'returned'
+                    if not unit_changed and not closed:
+                        if desired_unreturned != current_unreturned or desired_relabel != current_relabel:
+                            unit_changed = True
+                            if desired_unreturned:
+                                change_kind = 'unreturned'
+                            elif desired_relabel:
+                                change_kind = 'relabel'
+                            else:
+                                change_kind = 'loaned'
+                    if desired_status != current_status and desired_status == '廃棄':
+                        unit_changed = True
+                        change_kind = 'discard'
+                desired_flag = _desired_factory_flag(legacy_payload.get('状態フラグ'))
+                current_flag = stored_factory_flags.get(master)
+                factory_changed = current_flag != desired_flag
+                factory_flag_rows.append((master, legacy_payload.get('状態フラグ')))
+                if factory_changed:
+                    factory_flag_changes += 1
+                if change_kind == 'returned':
+                    return_to_returned += 1
+                elif change_kind == 'unreturned':
+                    return_to_unreturned += 1
+                elif change_kind == 'loaned':
+                    return_to_loaned += 1
+                elif change_kind == 'relabel':
+                    return_to_relabel += 1
+                elif change_kind == 'discard':
+                    return_to_discard += 1
+                if not unit_changed and not factory_changed:
+                    if not keep_closed_row:
+                        skip_unchanged += 1
                     continue
                 actions.append(dict(
                     row=row_no,
@@ -3246,10 +3346,16 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                     ready=True,
                     off_master=False,
                     payload=dict(
-                        unit_id=existing_unit['id'],
+                        unit_id=unit_id,
                         customer_id=cid,
                         barcode=master,
-                        unreturned=desired_unreturned,
+                        unreturned=desired_unreturned if not keep_closed_row else current_unreturned,
+                        relabel_needed=desired_relabel if not keep_closed_row else current_relabel,
+                        status=desired_status if not keep_closed_row else current_status,
+                        close_loan=bool(close_loan and not keep_closed_row),
+                        returned_date=(returned_date or today) if (close_loan and not keep_closed_row) else '',
+                        keep_closed=bool(keep_closed_row),
+                        unit_changed=bool(unit_changed),
                     ),
                     legacy=legacy_payload,
                 ))
@@ -3326,6 +3432,8 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
                 ),
                 legacy=legacy_payload,
             ))
+            if actions[-1].get('ready'):
+                factory_flag_rows.append((master, legacy_payload.get('状態フラグ')))
 
     product_groups = []
     unresolved_products = 0
@@ -3477,6 +3585,11 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
 
     error_rows = {e['row'] for e in errors}
     import_actions = [a for a in actions if a['ready'] and a['row'] not in error_rows]
+    ready_barcodes = {a['payload'].get('barcode') for a in import_actions}
+    factory_flag_rows = [
+        row for row in factory_flag_rows
+        if row[0] in ready_barcodes or row[0] in existing_barcodes
+    ]
     counts = dict(
         rows=len(table),
         deleted=deleted,
@@ -3485,6 +3598,14 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
         errors=len(errors),
         skip_conflict=skip_conflict,
         skip_excluded=skip_excluded,
+        skip_unchanged=skip_unchanged,
+        keep_closed=keep_closed,
+        factory_flag_changes=factory_flag_changes,
+        return_to_returned=return_to_returned,
+        return_to_unreturned=return_to_unreturned,
+        return_to_loaned=return_to_loaned,
+        return_to_relabel=return_to_relabel,
+        return_to_discard=return_to_discard,
         ignored_missing_kid=ignored_missing_kid,
         unresolved_products=unresolved_products,
         unresolved_sizes=unresolved_sizes,
@@ -3495,6 +3616,7 @@ def build_plan(path, data, table, product_names, *, product_map=None, size_map=N
     has_work = len(import_actions) > 0 or len(skipped_records) > 0
     return dict(
         actions=import_actions,
+        factory_flag_rows=factory_flag_rows,
         skipped_records=skipped_records,
         errors=[dict(item) for item in errors[:ERROR_DETAIL_LIMIT]],
         error_overflow=max(0, len(errors) - ERROR_DETAIL_LIMIT),
@@ -3661,6 +3783,7 @@ def preview(path, data, body, *, org=None, desk=None):
         split_site_keys_specified=split_specified,
     )
     plan.pop('actions', None)
+    plan.pop('factory_flag_rows', None)
     plan.pop('skipped_records', None)
     plan['file_hash'] = file_digest
     plan['product_file_hash'] = product_digest
@@ -3696,7 +3819,7 @@ def preview(path, data, body, *, org=None, desk=None):
 
 
 def _seed_imported_factory_flags(path):
-    """取り込み控えの状態フラグを、工場フラグ未保存のバーコードへ入れる。"""
+    """互換用。起動時と同じく、工場フラグ未保存のバーコードだけ控えの状態を入れる。"""
     import cleaning_sort
     cleaning_sort.backfill_factory_flags_from_legacy(
         cleaning_sort.sort_db_beside_rental(path),
@@ -3714,6 +3837,55 @@ def backup_rental(path, backup_dir):
     return str(dest)
 
 
+def _upsert_unit_legacy(c, unit_id, payload, now):
+    blob = json.dumps(payload or {}, ensure_ascii=False)
+    existing = c.execute('SELECT unit_id FROM unit_legacy WHERE unit_id=?', (unit_id,)).fetchone()
+    if existing:
+        c.execute(
+            'UPDATE unit_legacy SET payload=?, updated_at=? WHERE unit_id=?',
+            (blob, now, unit_id),
+        )
+        return
+    c.execute(
+        'INSERT INTO unit_legacy(unit_id,payload,created_at,updated_at) VALUES(?,?,?,?)',
+        (unit_id, blob, now, now),
+    )
+
+
+def _close_loan_like_return(c, user, unit, returned_date, notes=''):
+    """既存の返却処理と同じく貸与を閉じ、未返却を外し、WEB交換holdを消す。"""
+    now = datetime.now().isoformat(timespec='seconds')
+    loan = c.execute(
+        'SELECT * FROM loans WHERE unit_id=? AND returned_date IS NULL ORDER BY id DESC LIMIT 1',
+        (unit['id'],),
+    ).fetchone()
+    returned = returned_date or date.today().isoformat()
+    if loan:
+        issued = loan['issued_date'] if 'issued_date' in loan.keys() else ''
+        if issued and returned < issued:
+            returned = issued
+        relation = loan['relation_type'] if 'relation_type' in loan.keys() else '貸与'
+        c.execute(
+            'UPDATE loans SET returned_date=?, return_notes=?, version=version+1, updated_at=? WHERE id=?',
+            (returned, notes, now, loan['id']),
+        )
+        action = '着用解除' if relation == '着用登録' else '返却'
+        rental.emit(
+            c, unit['customer_id'], 'unit', unit['id'], action, user,
+            dict(loan_id=loan['id'], wearer_id=loan['wearer_id'], date=returned, notes=notes),
+        )
+    c.execute(
+        'UPDATE units SET unreturned=0, version=version+1, updated_at=? WHERE id=?',
+        (now, unit['id']),
+    )
+    try:
+        import web_request_rental_status as rental_status
+        rental_status.clear_hold_for_unit(c, unit['id'])
+    except Exception:
+        pass
+    return loan['id'] if loan else None
+
+
 def _update_existing_unit(c, data, user, item):
     payload = item['payload']
     unit_id = int(payload['unit_id'])
@@ -3724,7 +3896,16 @@ def _update_existing_unit(c, data, user, item):
     if expected_cid is not None and int(unit['customer_id']) != int(expected_cid):
         raise ValueError('既存のバーコードまたは外部キーと衝突しています')
     now = datetime.now().isoformat(timespec='seconds')
+    _upsert_unit_legacy(c, unit_id, item.get('legacy') or {}, now)
+    if payload.get('keep_closed') or not payload.get('unit_changed'):
+        rental.emit(c, unit['customer_id'], 'unit', unit_id, '取込更新', user, dict(payload, id=unit_id))
+        return unit_id
+    if payload.get('close_loan'):
+        _close_loan_like_return(c, user, unit, payload.get('returned_date') or '')
+        unit = dict(c.execute('SELECT * FROM units WHERE id=?', (unit_id,)).fetchone() or unit)
     unreturned = int(bool(payload.get('unreturned')))
+    relabel = int(bool(payload.get('relabel_needed')))
+    status = payload.get('status') or unit.get('status') or '待機'
     loan = c.execute(
         'SELECT id, returned_date FROM loans WHERE unit_id=? ORDER BY id DESC LIMIT 1',
         (unit_id,),
@@ -3732,8 +3913,8 @@ def _update_existing_unit(c, data, user, item):
     if loan and loan['returned_date']:
         unreturned = 0
     c.execute(
-        'UPDATE units SET unreturned=?, version=version+1, updated_at=? WHERE id=?',
-        (unreturned, now, unit_id),
+        'UPDATE units SET unreturned=?, relabel_needed=?, status=?, version=version+1, updated_at=? WHERE id=?',
+        (unreturned, relabel, status, now, unit_id),
     )
     rental.emit(c, unit['customer_id'], 'unit', unit_id, '取込更新', user, dict(payload, id=unit_id, unreturned=unreturned))
     return unit_id
@@ -3873,6 +4054,7 @@ def apply(path, data, user, body, *, backup_dir, org=None, desk=None):
             raise ValueError('プレビューと内容が変わりました。もう一度プレビューしてください。')
     actions = plan['actions']
     skipped_records = plan.get('skipped_records') or []
+    factory_flag_rows = plan.get('factory_flag_rows') or []
     if not actions and not skipped_records:
         _save_display_names(desk, body)
         return dict(
@@ -3880,8 +4062,12 @@ def apply(path, data, user, body, *, backup_dir, org=None, desk=None):
             product_file_hash=product_digest, contract_file_hash=contract_digest, backup='',
         )
 
+    import cleaning_sort
+    sort_path = cleaning_sort.sort_db_beside_rental(path)
+    cleaning_sort.initialize(sort_path)
     backup_path = backup_rental(path, backup_dir)
     with rental.connection(path) as c:
+        c.execute('ATTACH DATABASE ? AS sort', (str(Path(sort_path).resolve()),))
         c.execute('BEGIN IMMEDIATE')
         try:
             for item in actions:
@@ -3891,6 +4077,9 @@ def apply(path, data, user, body, *, backup_dir, org=None, desk=None):
                     _insert_unit_and_loan(c, data, user, item)
             if actions or skipped_records:
                 save_skipped_records(c, skipped_records)
+            cleaning_sort.overwrite_factory_flags_for_import(
+                c, factory_flag_rows, user, schema='sort',
+            )
             # persist maps from body
             product_map, size_map, site_product_map, site_size_map = maps_from_body(body)
             save_maps(
@@ -3903,7 +4092,11 @@ def apply(path, data, user, body, *, backup_dir, org=None, desk=None):
         except Exception:
             c.rollback()
             raise
-    _seed_imported_factory_flags(path)
+        finally:
+            try:
+                c.execute('DETACH DATABASE sort')
+            except Exception:
+                pass
     _save_display_names(desk, body)
     return dict(
         ok=True, saved=len(actions), counts=plan['counts'], file_hash=digest,

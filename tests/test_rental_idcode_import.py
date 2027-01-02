@@ -214,9 +214,11 @@ class Schema7AndIdcodeTest(unittest.TestCase):
         again = idcode.preview(self.path, self.data, dict(file=_b64(blob), filename='id.xlsx'))
         self.assertEqual(again['product_map'].get('1|OPZ'), 10)
         self.assertEqual(again['size_map'].get('1|OPZ|L'), 'L')
-        # same barcode with unchanged unreturned stays a conflict
-        self.assertEqual(again['counts']['skip_conflict'], 1)
+        # same barcode with unchanged flags is counted as 変更なし
+        self.assertEqual(again['counts']['skip_conflict'], 0)
+        self.assertEqual(again['counts']['skip_unchanged'], 1)
         self.assertEqual(again['counts']['import_update'], 0)
+        self.assertEqual(again['counts']['errors'], 0)
 
     def test_unresolved_size_rows_list_source_line_numbers(self):
         rows = [
@@ -2383,7 +2385,7 @@ class IdcodeImportLimitTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         app = (root / 'rental_management' / 'app.js').read_text(encoding='utf-8')
         html = (root / 'rental_management' / 'index.html').read_text(encoding='utf-8')
-        self.assertIn('/rental/app.js?v=20270102_tab_speed_invoice', html)
+        self.assertIn('/rental/app.js?v=20270102_idcode_overwrite3', html)
         self.assertIn('/org-diagram-height.js?v=20261212_idcode_pick_target', html)
         self.assertIn('idcodeFile.size > 15000000', app)
         self.assertIn('識別コードマスタは15MB以下にしてください。', app)

@@ -10361,7 +10361,7 @@
       ? `<p class="idcode-apply-block-reason">${esc(applyReason)}</p>`
       : '';
     out.innerHTML = `
-      <p class="legacy-import-summary">総行 ${n.rows || 0} ／ 取込 ${n.import_new || 0} ／ 更新 ${n.import_update || 0} ／ 削除 ${n.deleted || 0} ／ 衝突 ${n.skip_conflict || 0} ／ 取り込まない ${n.skip_excluded || 0} ／ エラー ${n.errors || 0} ／ 未対応商品 ${n.unresolved_products || 0}・サイズ ${n.unresolved_sizes || 0} ／ 在庫にないサイズで取り込む：${n.off_master_size || 0}枚</p>
+      <p class="legacy-import-summary">総行 ${n.rows || 0} ／ 取込 ${n.import_new || 0} ／ 更新 ${n.import_update || 0} ／ 削除 ${n.deleted || 0} ／ 衝突 ${n.skip_conflict || 0} ／ 変更なし ${n.skip_unchanged || 0} ／ 取り込まない ${n.skip_excluded || 0} ／ エラー ${n.errors || 0} ／ 未対応商品 ${n.unresolved_products || 0}・サイズ ${n.unresolved_sizes || 0} ／ 在庫にないサイズで取り込む：${n.off_master_size || 0}枚 ／ 工場フラグ変更 ${n.factory_flag_changes || 0} ／ 返却 ${n.return_to_returned || 0} ／ 未返却 ${n.return_to_unreturned || 0} ／ 貸与中 ${n.return_to_loaned || 0} ／ 再ラベル ${n.return_to_relabel || 0} ／ 廃棄 ${n.return_to_discard || 0} ／ 返却済みのため変更しない ${n.keep_closed || 0}</p>
       ${dirtyNotice}
       <h3>旧商品コードの対応</h3>
       <div class="legacy-import-map">${groups || '<p class="muted">ありません。</p>'}</div>
