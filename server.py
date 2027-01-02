@@ -57,6 +57,7 @@ REQUEST_WEB_ASSET_VERSION = '20270101_site_staff2'
 REQUEST_WEB_VERSIONED_ASSETS = (
     'request-web.css',
     'request-web.js',
+    'request-web-rental-status.js',
     'request-organizations.js',
     'web-request-extras.js',
     'collection-days-import.js',
@@ -88,7 +89,7 @@ def inject_request_web_asset_versions(html_bytes):
         return html_bytes
     import re
     for name in REQUEST_WEB_VERSIONED_ASSETS:
-        version = '20270102_slip_fields' if name == 'request-web.css' else ('20270102_inbound_scope' if name == 'request-web.js' else REQUEST_WEB_ASSET_VERSION)
+        version = '20270102_rental_status' if name in ('request-web.css', 'request-web.js', 'request-web-rental-status.js') else REQUEST_WEB_ASSET_VERSION
         text = re.sub(
             rf'(/{re.escape(name)})(?:\?v=[^"\']*)?',
             rf'\1?v={version}',
@@ -2107,6 +2108,21 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 found = web_request_product_display.photo(c, int(path.rsplit('/',1)[1]))
             if not found: return self.reply(404, {'error':'写真がありません。'})
             return self.reply(200, found[0], found[1], {'Content-Disposition':'inline', 'Content-Security-Policy':"default-src 'none'; img-src 'self' data:; sandbox"})
+        if path == '/api/web-request/rental-status':
+            with connect() as c:
+                u = self.session_user(c)
+                if not web_requests.can_open(u):
+                    return self.reply(403, {'error':'主管理者・管理者・担当者だけが利用できます。'})
+                try:
+                    from urllib.parse import urlparse as _rs_up, parse_qs as _rs_pq
+                    qs={k:v[0] for k,v in _rs_pq(_rs_up(self.path).query).items()}
+                    import web_request_rental_status as rental_status
+                    if qs.get('barcode'):
+                        return self.reply(200, rental_status.lookup_barcode(c, STOCK_DB, RENTAL_DB, CLEANING_SORT_DB, u, qs), headers={'Cache-Control':'no-store'})
+                    return self.reply(200, rental_status.listing(c, STOCK_DB, RENTAL_DB, CLEANING_SORT_DB, u, qs), headers={'Cache-Control':'no-store'})
+                except PermissionError as e: return self.reply(403, {'error':str(e)})
+                except ValueError as e: return self.reply(400, {'error':str(e)})
+                except sqlite3.Error: return self.reply(503, {'error':'貸与状況を読み取れません。'})
         if path == '/api/web-request/requests':
             with connect() as c:
                 u = self.session_user(c)
@@ -2506,7 +2522,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
             return self.reply(200,rows)
         if path in ('/kintai', '/kintai/attendance', '/kintai/register', '/kintai/summary', '/kintai/daily'):
             path = '/'
-        files={'/contract-products.js':'contract-products.js','/customer-data.js':'customer-data.js','/workspace-switcher.js':'workspace-switcher.js','/workspace-switcher.css':'workspace-switcher.css','/customer-directory.js':'customer-directory.js','/customer-contracts':'request-web.html','/request-organizations.js':'request-organizations.js','/request-web':'request-web.html','/request-web.css':'request-web.css','/request-web.js':'request-web.js','/web-request-extras.js':'web-request-extras.js','/web-request-desk.js':'web-request-desk.js','/collection-days-import.js':'collection-days-import.js','/request-building.png':'request-building.png','/memos.js':'memos.js','/repair.js':'repair.js','/repair.css':'repair.css','/shipping.js':'shipping.js','/placement.js':'placement.js','/names.js':'names.js','/name-source.js':'name-source.js','/name-source.css':'name-source.css','/size-sheets.js':'size-sheets.js','/size-sheets.css':'size-sheets.css','/size-sheet-barcode-issue.js':'size-sheet-barcode-issue.js','/size-sheet-barcode-issue.css':'size-sheet-barcode-issue.css','/barcode-product-info.js':'barcode-product-info.js','/barcode-product-info.css':'barcode-product-info.css','/kintai.js':'kintai.js','/kintai-tot-attendance.js':'kintai-tot-attendance.js','/kintai-shift.js':'kintai-shift.js','/kintai-bihin.js':'kintai-bihin.js','/kintai-crimp.js':'kintai-crimp.js','/picking':'picking.html','/picking-history':'picking-history.html','/users':'users.html','/users.js':'users.js','/users.css':'users.css','/picking-history.js':'picking-history.js','/picking-board':'picking-board.html','/picking-board.js':'picking-board.js','/picking.js':'picking.js','/picking-route.js':'picking-route.js','/picking.css':'picking.css','/':'index.html','/personal-formats.js':'personal-formats.js','/app.js':'app.js','/work-batches.js':'work-batches.js','/picking-sort.js':'picking-sort.js','/processed-stats.js':'processed-stats.js','/barcode-delivery.js':'barcode-delivery.js','/barcode-label.js':'barcode-label.js','/style.css':'style.css','/account.js':'account.js','/account.css':'account.css','/users-admin.js':'users-admin.js','/view-as-banner.js':'view-as-banner.js','/view-as.css':'view-as.css','/box_ticket.js':'box_ticket.js','/fixed_label.js':'fixed_label.js','/handwrite_label.js':'handwrite_label.js','/label_paste.js':'label_paste.js','/sheet.js':'sheet.js','/sheet.css':'sheet.css','/display-mode.js':'display-mode.js','/display-mode.css':'display-mode.css','/desk-views.js':'desk-views.js','/desk-nav.js':'desk-nav.js','/desk-history.js':'desk-history.js','/desk-sidebar-float.js':'desk-sidebar-float.js','/desk-sidebar-float.css':'desk-sidebar-float.css','/sidebar-cards.css':'sidebar-cards.css','/org-diagram-height.js':'org-diagram-height.js','/logo.jpg':'logo.jpg','/favicon.png':'favicon.png','/mascots.png':'mascots.png','/general-admin.js':'general-admin.js','/general-admin.css':'general-admin.css'}
+        files={'/contract-products.js':'contract-products.js','/customer-data.js':'customer-data.js','/workspace-switcher.js':'workspace-switcher.js','/workspace-switcher.css':'workspace-switcher.css','/customer-directory.js':'customer-directory.js','/customer-contracts':'request-web.html','/request-organizations.js':'request-organizations.js','/request-web':'request-web.html','/request-web.css':'request-web.css','/request-web.js':'request-web.js','/request-web-rental-status.js':'request-web-rental-status.js','/web-request-extras.js':'web-request-extras.js','/web-request-desk.js':'web-request-desk.js','/collection-days-import.js':'collection-days-import.js','/request-building.png':'request-building.png','/memos.js':'memos.js','/repair.js':'repair.js','/repair.css':'repair.css','/shipping.js':'shipping.js','/placement.js':'placement.js','/names.js':'names.js','/name-source.js':'name-source.js','/name-source.css':'name-source.css','/size-sheets.js':'size-sheets.js','/size-sheets.css':'size-sheets.css','/size-sheet-barcode-issue.js':'size-sheet-barcode-issue.js','/size-sheet-barcode-issue.css':'size-sheet-barcode-issue.css','/barcode-product-info.js':'barcode-product-info.js','/barcode-product-info.css':'barcode-product-info.css','/kintai.js':'kintai.js','/kintai-tot-attendance.js':'kintai-tot-attendance.js','/kintai-shift.js':'kintai-shift.js','/kintai-bihin.js':'kintai-bihin.js','/kintai-crimp.js':'kintai-crimp.js','/picking':'picking.html','/picking-history':'picking-history.html','/users':'users.html','/users.js':'users.js','/users.css':'users.css','/picking-history.js':'picking-history.js','/picking-board':'picking-board.html','/picking-board.js':'picking-board.js','/picking.js':'picking.js','/picking-route.js':'picking-route.js','/picking.css':'picking.css','/':'index.html','/personal-formats.js':'personal-formats.js','/app.js':'app.js','/work-batches.js':'work-batches.js','/picking-sort.js':'picking-sort.js','/processed-stats.js':'processed-stats.js','/barcode-delivery.js':'barcode-delivery.js','/barcode-label.js':'barcode-label.js','/style.css':'style.css','/account.js':'account.js','/account.css':'account.css','/users-admin.js':'users-admin.js','/view-as-banner.js':'view-as-banner.js','/view-as.css':'view-as.css','/box_ticket.js':'box_ticket.js','/fixed_label.js':'fixed_label.js','/handwrite_label.js':'handwrite_label.js','/label_paste.js':'label_paste.js','/sheet.js':'sheet.js','/sheet.css':'sheet.css','/display-mode.js':'display-mode.js','/display-mode.css':'display-mode.css','/desk-views.js':'desk-views.js','/desk-nav.js':'desk-nav.js','/desk-history.js':'desk-history.js','/desk-sidebar-float.js':'desk-sidebar-float.js','/desk-sidebar-float.css':'desk-sidebar-float.css','/sidebar-cards.css':'sidebar-cards.css','/org-diagram-height.js':'org-diagram-height.js','/logo.jpg':'logo.jpg','/favicon.png':'favicon.png','/mascots.png':'mascots.png','/general-admin.js':'general-admin.js','/general-admin.css':'general-admin.css'}
         if path=='/general-admin':
             with closing(connect()) as c:
                 ga_user=self.session_user(c)
@@ -2515,7 +2531,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                 if ga_user['must_change']:
                     return self.reply(403, '最初に仮パスワードを変更してください。', 'text/plain; charset=utf-8')
             files[path]='general-admin.html'
-        if path in ('/customer-data.js', '/customer-directory.js', '/customer-contracts', '/request-organizations.js', '/collection-days-import.js', '/request-web', '/request-web.css', '/request-web.js', '/request-building.png'):
+        if path in ('/customer-data.js', '/customer-directory.js', '/customer-contracts', '/request-organizations.js', '/collection-days-import.js', '/request-web', '/request-web.css', '/request-web.js', '/request-web-rental-status.js', '/request-building.png'):
             with closing(connect()) as c:
                 request_user = self.session_user(c)
                 if not request_user:
@@ -2740,7 +2756,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     d = json.loads(self.rfile.read(n))
                     if not isinstance(d, dict): raise ValueError('送信内容を確認してください。')
                     if d.get('action') == 'create': return self.reply(200, web_request_entries.create(c, STOCK_DB, u, d.get('request') if isinstance(d.get('request'), dict) else {}))
-                    if d.get('action') == 'status': return self.reply(200, web_request_entries.set_status(c, STOCK_DB, u, d))
+                    if d.get('action') == 'status': return self.reply(200, web_request_entries.set_status(c, STOCK_DB, u, d, RENTAL_DB))
                     if d.get('action') == 'cancel': return self.reply(200, web_request_entries.cancel(c, STOCK_DB, u, d))
                     raise ValueError('操作を確認してください。')
                 except PermissionError as e: return self.reply(403, {'error':str(e)})
@@ -3201,7 +3217,7 @@ class Handler(AuthMixin, BaseHTTPRequestHandler):
                     fix_received_and_number(c,payload,previous,None)
                     if payload['status']!='下書き': check_posting(payload)
                     cur=c.execute('INSERT INTO orders(version,payload) VALUES(1,?)',(json.dumps(payload,ensure_ascii=False),)); oid=cur.lastrowid; action='下書きを作成' if payload['status']=='下書き' else '新規作成・投函'
-                if payload.get('webRequestId'): web_request_entries.link(c, payload['webRequestId'], oid, current)
+                if payload.get('webRequestId'): web_request_entries.link(c, payload['webRequestId'], oid, current, RENTAL_DB)
                 if payload.get('postingReady') and not previous.get('postingReady'):
                     action = '投函待ちに保存'
                 elif previous.get('postingReady') and payload['status'] == '下書き' and not payload.get('postingReady'):

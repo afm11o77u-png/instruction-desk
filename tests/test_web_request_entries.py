@@ -63,7 +63,7 @@ class EntriesTest(unittest.TestCase):
 
     def test_wiring(self):
         server = (ROOT / 'server.py').read_text(encoding='utf-8'); js = (ROOT / 'request-web.js').read_text(encoding='utf-8'); desk_js = (ROOT / 'web-request-desk.js').read_text(encoding='utf-8'); cp = (ROOT / 'contract-products.js').read_text(encoding='utf-8')
-        self.assertIn("web_request_entries.link(c, payload['webRequestId'], oid, current)", server)
+        self.assertIn("web_request_entries.link(c, payload['webRequestId'], oid, current, RENTAL_DB)", server)
         self.assertNotIn('localStorage.setItem(key', js); self.assertIn('data-web-sheet=', desk_js); self.assertIn('指示書作成済み', desk_js)
         self.assertIn("'破損交換':'消耗・破損交換'", cp); self.assertIn('要確認：手入力の制服', cp); self.assertIn("input.name='webRequestId'", cp)
 
